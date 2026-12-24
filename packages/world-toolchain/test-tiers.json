@@ -6,13 +6,8 @@
   },
   "test/playtest-failures.journey.test.ts": {
     "tier": 0,
-    "seconds": 27,
-    "claim": "Installed playtest states not-installed, refused and timed-out agent runs with short reasons free of planted credentials, tokens and home paths"
-  },
-  "test/playtest-agent-errors.journey.test.ts": {
-    "tier": 0,
-    "seconds": 23,
-    "claim": "Installed playtest states a login refusal, an error result with exit 0 and a non-executable agent as distinct failures, and keeps home paths out of recorded calls"
+    "seconds": 5,
+    "claim": "Playtest states not-installed, refused, error-result, unstartable and timed-out agent runs apart with short reasons, stops a hung player, and keeps planted credentials, private and shared guest tokens and home paths out of results and recorded calls"
   },
   "test/playtest-compare.journey.test.ts": {
     "tier": 0,
@@ -35,9 +30,10 @@
     "claim": "Installed group playtest with a gateway key refuses to start a world without --spend-cap, and with one starts a capped referee whose replayed unavailable, ruled and over-budget answers count only the ruled odd action, reports the unruled ones and the referee's provider-reported spend apart from the player's, and keeps the key out of the player's environment, transcripts, report and output"
   },
   "test/group-playtest.journey.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 25,
-    "claim": "Installed group playtest runs six scripted Claude Code players at once in the shared-lighthouse pack and three privately, ends a session only once every part of its goal (place, win, talk, stay, odd actions) is met, reports each part met or not with its call and each odd action with the world's answer, reports a player that arrives but never talks as not reaching its goal, shows hall players' exchanged speech in each transcript and in who perceived whom with its kind, and names a broken world's out-of-sight Lamp in its opening and hall as violations with run and call"
+    "claim": "Installed group playtest runs six scripted Claude Code players at once in the shared-lighthouse pack and three privately, ends a session only once every part of its goal (place, win, talk, stay, odd actions) is met, reports each part met or not with its call and each odd action with the world's answer, reports a player that arrives but never talks as not reaching its goal, shows hall players' exchanged speech in each transcript and in who perceived whom with its kind, and names a broken world's out-of-sight Lamp in its opening and hall as violations with run and call",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/package.journey.test.ts": {
     "tier": 0,
@@ -51,17 +47,18 @@
   },
   "test/local-world.journey.test.ts": {
     "tier": 0,
-    "seconds": 25,
-    "claim": "Installed local world audits a player grant, streams settled poses with Why, refuses ungranted moves, records private play and Talk, restricts MCP inspection to the owner, re-runs a recorded decision under two variants through the installed SDK with typed budget and grant refusals, ships the byte-identical fixture pack as examples/fixture whose world dev run streams the beacon hall, and shuts down cleanly"
+    "seconds": 20,
+    "claim": "Installed local world audits a player grant, streams settled poses with Why, refuses ungranted moves, records private play and Talk, restricts MCP inspection to the owner, re-runs a recorded decision under two variants through the installed SDK with typed budget and grant refusals, ships the byte-identical fixture pack as examples/fixture, and shuts down cleanly"
   },
   "test/playtest-golden.journey.test.ts": {
     "tier": 0,
-    "seconds": 22,
-    "claim": "Installed playtest saves a won cave run as a token-free golden, replays it over local MCP and names the step a pack with a removed exit fails at; a golden keeps only the winning game's actions without the agent's words, refers to the player and same-named things so a replay finds them, and a replay fails on an unreadable golden"
+    "seconds": 16,
+    "claim": "Installed playtest saves a recorded won cave run as a token-free golden, replays it over local MCP and names the step a pack with a removed exit fails at; a golden keeps only the winning game's actions without the agent's words, refers to the player and same-named things so a replay finds them, and a replay fails on an unreadable golden"
   },
   "test/playtest-live-golden.journey.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 17,
-    "claim": "Installed replay skips an AI-ruled golden unless live and reports per ruled step how many scripted repeats matched"
+    "claim": "Installed replay skips an AI-ruled golden unless live and reports per ruled step how many scripted repeats matched",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   }
 }

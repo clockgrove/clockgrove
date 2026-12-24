@@ -14,10 +14,10 @@ name: Qualification
 run-name: ${{ inputs.hosted && format('Qualification (hosted {0})', inputs.hosted) || inputs.only && inputs.only != 'all' && format('Qualification (only {0})', inputs.only) || 'Qualification' }}
 on:
   # Decision (2026-10-27): once a day; the `stale` job skips the day when this workflow already
-  # succeeded on main's head. 03:17 UTC
+  # succeeded on main's head. 10:17 UTC
   # avoids the top of the hour, when GitHub delays scheduled runs most.
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "17 10 * * *"
   workflow_dispatch:
     inputs:
       only:

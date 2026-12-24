@@ -7201,10 +7201,14 @@ export function createPrivateGameWorld(
       if (!culprit || !then?.ok || culprit.actor === guestId) return refusal;
       const entry = journal[culprit.action - 1]!;
       const who = members.find((member) => member.guestId === culprit.actor)?.name;
-      const told = (what: string): Refusal => ({
-        ...refusal,
-        reason: `${refusal.reason} Since you last looked, ${who ?? "another visitor"} ${what}.`,
-      });
+      // What happened comes first; the advice for an unknown thing doesn't fit once the cause is known.
+      const told = (what: string): Refusal => {
+        const news = `Since you last looked, ${who ?? "another visitor"} ${what}.`;
+        return {
+          ...refusal,
+          reason: refusal.code === "unknown-target" ? news : `${news} ${refusal.reason}`,
+        };
+      };
       // A recall tells a visitor who has not found the hidden thing nothing of it.
       const recalledThing =
         entry.kind === "action" && entry.event.kind === "recalled"

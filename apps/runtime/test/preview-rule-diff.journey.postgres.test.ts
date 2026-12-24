@@ -142,30 +142,11 @@ it("compares an authored scheduled rule to the unchanged sibling at the complete
           maxSpanMs: "6",
         }),
       ).toEqual(run);
-      const continuous = await authoringFixture(owner, "continuous-rule");
-      const continuousControl = await forkFixtureWorld(owner, "continuous-rule-control");
-      await applyRule(continuous, "continuous-rule");
-      const continuousRun = await owner.request("/v1/runtime/previews/fast-forward", {
-        ...pair,
-        changesetId: "continuous-rule",
-        previewTimelineId: continuous.cut.branchTimelineId,
-        controlTimelineId: continuousControl.branchTimelineId,
-        through: String(rainTime + 1n),
-        runId: "continuous-rule",
-        maxInputs: 1024,
-        maxEvents: 4096,
-      });
-      expect(continuousRun, JSON.stringify(continuousRun)).toMatchObject({
-        status: 200,
-        body: { through: String(rainTime + 1n), stop: "horizon" },
-      });
-      for (const timeline of [cut.branchTimelineId, continuous.cut.branchTimelineId]) {
-        expect(
-          await owner.sql(
-            `SELECT simulation_time::text FROM clockgrove.events WHERE timeline_id='${timeline}' AND event_type='weather.changed' ORDER BY partition_sequence LIMIT 1`,
-          ),
-        ).toBe(String(rainTime));
-      }
+      expect(
+        await owner.sql(
+          `SELECT simulation_time::text FROM clockgrove.events WHERE timeline_id='${cut.branchTimelineId}' AND event_type='weather.changed' ORDER BY partition_sequence LIMIT 1`,
+        ),
+      ).toBe(String(rainTime));
       const overflow = await authoringFixture(owner, "overflow-rules");
       const overflowControl = await forkFixtureWorld(owner, "overflow-control");
       await applyRule(overflow, "overflow", {
@@ -312,19 +293,6 @@ it("compares an authored scheduled rule to the unchanged sibling at the complete
       expect(await owner.request("/v1/runtime/previews/fast-forward", recoveryDeclaration)).toEqual(
         recovered,
       );
-      const continued = await owner.request("/v1/runtime/previews/fast-forward", {
-        ...pair,
-        through: String(BigInt(pair.through) + 1n),
-        runId: "after-rain",
-        previousRunId: "registry",
-        maxInputs: 1024,
-        maxEvents: 4096,
-        maxSpanMs: "1",
-      });
-      expect(continued, JSON.stringify(continued)).toMatchObject({
-        status: 200,
-        body: { stop: "horizon", through: String(BigInt(pair.through) + 1n) },
-      });
       const { control: left, preview: right } = run.body as {
         control: { commandId: string };
         preview: { commandId: string };

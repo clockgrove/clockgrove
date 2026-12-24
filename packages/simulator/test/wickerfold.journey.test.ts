@@ -23,9 +23,7 @@ const pack = await quietWickerfold();
 const POLICY = "policies/behavior.json";
 const policy = (decodeResource(pack.source.resources[POLICY]!, POLICY) as { policy: Rec })
   .policy as unknown as WorldBehaviorPolicy;
-const scenarioNamed = (name: string) =>
-  pack.scenarios.find((file) => file.name === name)!.document as Rec;
-const day = scenarioNamed("wickerfold-day");
+const day = pack.scenarios.find((file) => file.name === "wickerfold-day")!.document as Rec;
 
 async function build(source: typeof pack.source) {
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
