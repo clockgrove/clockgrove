@@ -21,7 +21,8 @@
     "TMPDIR",
     "CLOCKGROVE_TEST_TIMINGS_DIR",
     "CLOCKGROVE_TEST_TIMINGS_LANE",
-    "GITHUB_JOB"
+    "GITHUB_JOB",
+    "GITHUB_STEP_SUMMARY"
   ],
   "tasks": {
     "transit": {
