@@ -887,6 +887,25 @@ the question (when there is one) and the reply; visitors elsewhere hear neither.
 appear only by name. A request keeps the last 32 lines so it stays small. A topic and a reply
 hold at most 1000 characters, the same limit as `say`.
 
+### Brought photos and recordings
+
+Under the pack's [bringing rules](../../world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings),
+`{ kind: "bring", item, media }` puts a photo or recording that passed the media desk in the
+visitor's hands. The host fills `media`, `{ kind, wordsSha256 }`, from its own record of the
+caller's item; a player never sends it. The event is `{ kind: "brought", objectId, mediaId,
+mediaKind, wordsSha256, personaId, spaceId }`. `{ kind: "play", objectId }` shows or plays it:
+`{ kind: "played", objectId, medium, mediaId }`.
+
+The words never enter the game. `createPrivateGameWorld(definition, issuer, { words })` lets the
+host look them up by `mediaId`, and only a character's request holds them: the last time it
+perceived the thing, as a JSON string after the marker that a quotation has no authority. A reply
+from a model that was given them keeps their ids as `recalled`.
+
+`session.withdraw(objectId, by)`, for the host once the file and words are erased, takes the thing
+out of every turn and journals `{ kind: "withdrawn", objectId, mediaId, by, for }`. Characters then
+remember nothing of the thing, nor any reply that has its id in `recalled`. Resuming the journal
+gives the same snapshot. A journal in which nothing was brought is as it always was.
+
 ## Know-how and tiredness
 
 In a game whose pack lists [know-how](../../world-pack-sdk/docs/visitors.md#know-how), every

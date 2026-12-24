@@ -123,6 +123,7 @@ doesn't link here.
 - [docs/protocols/private-games/expeditions.md](protocols/private-games/expeditions.md): what uses up the light, and what takes no turn
 - [docs/protocols/private-games/hosted.md](protocols/private-games/hosted.md): a deployed world's games and guest tokens
 - [docs/protocols/private-games/list.md](protocols/private-games/list.md): the owner's list of games
+- [docs/protocols/private-games/media.md](protocols/private-games/media.md): bringing in a photo or recording, and which acts take a turn
 - [docs/protocols/private-games/model-costs.md](protocols/private-games/model-costs.md): what a private game cost
 - [docs/protocols/private-games/model-requests.md](protocols/private-games/model-requests.md): reading what a private game asked a model
 - [docs/protocols/private-games/narrator.md](protocols/private-games/narrator.md): the voice a private game is told in

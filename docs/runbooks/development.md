@@ -222,7 +222,7 @@ Contract drift: `node scripts/contract-drift.mjs`, part of `pnpm check`, compare
 - the production Worker in workerd (Miniflare) on `127.0.0.1:<port>`, with the pack's `runtime.json` as its model and approver bindings. The composition is `apps/runtime/local/world.ts`. Its entry, `apps/runtime/local/world-entry.ts`, adds the remote MCP installation operator, governed research over it, and the `local-external-effects` queue that runs actors' tool calls;
 - a deterministic MCP server for that operator, `apps/runtime/local/mcp-fixture.ts`.
 
-It serves the runtime's HTTP routes and the scene socket only. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
+It serves the runtime's HTTP routes and the scene socket only. Set `MEDIA_DESK` and `MEDIA_DESK_SIGNING_JWK` to use a [media desk](../protocols/media-desk.md#turning-it-on), in the shared world and in private games. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
 
 ```text
 pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
@@ -320,4 +320,4 @@ pnpm run qualify:wave0
 - In GitHub Actions it requires every canonical receipt, the run and candidate identities and the full build inventory; both clone builds must equal the CI build.
 - Local receipts cover the local checks. See [Freezing Wave 0](wave0-evidence.md) for the staging evidence and review that settle the exit checklist.
 
-[word-budget]: # (3820)
+[word-budget]: # (3826)

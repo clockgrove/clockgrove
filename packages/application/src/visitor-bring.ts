@@ -1,15 +1,22 @@
+import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import { createWorldState, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import {
-  type BringingPolicy,
-  decodeOpaqueId,
-  type ObjectId,
-  type SpaceId,
-  type WorldPersonaId,
-} from "@clockgrove/contracts";
-import { createWorldState, sha256Hex, type WorldEntity, type WorldState } from "@clockgrove/domain";
-import { BROUGHT_ARCHETYPES, type VisitorMap } from "@clockgrove/kernel";
+  BROUGHT_ARCHETYPES,
+  type BroughtKind,
+  bringingRule,
+  broughtItem,
+  broughtObjectId,
+  type VisitorMap,
+  withoutThing as without,
+} from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "./partition-state.js";
 
-export type BroughtKind = "photo" | "sound";
+export {
+  type BroughtKind,
+  broughtNeedsLight,
+  broughtObjectId,
+  perceivedWords,
+} from "@clockgrove/kernel";
 
 /**
  * What the command's lock found of the desk item a bring names: the caller's own item, kept or
@@ -58,12 +65,6 @@ export interface WithdrawnPayload {
   readonly spaceId: SpaceId;
   readonly revision: string;
   readonly simulationTime: string;
-}
-
-/** One desk item makes at most one thing; its id doesn't spell out the media id. */
-export function broughtObjectId(item: string): ObjectId {
-  const digest = sha256Hex(new TextEncoder().encode(item)).slice(0, 32);
-  return decodeOpaqueId(`brought.${digest}`, "ObjectId");
 }
 
 function broughtEntity(
@@ -174,37 +175,6 @@ export function replayBrought(state: WorldState, payload: unknown): WorldState {
   });
 }
 
-/**
- * The state without the thing, whatever names it included: what it held takes its place, loose or in
- * the same container, and assets bound to it and its authored relationships go with it.
- */
-function without(state: WorldState, objectId: ObjectId): WorldState {
-  const holder = state.entities.find((entity) => entity.objectId === objectId)?.containment
-    ?.containerId;
-  const entities = state.entities
-    .filter((entity) => entity.objectId !== objectId)
-    .map((entity) => {
-      if (entity.containment?.containerId !== objectId) return entity;
-      const { containerId: _gone, ...rest } = entity.containment;
-      return {
-        ...entity,
-        containment: { ...rest, ...(holder !== undefined && { containerId: holder }) },
-      };
-    });
-  return {
-    ...state,
-    entities,
-    ...(state.assetBindings && {
-      assetBindings: state.assetBindings.filter(({ subjectId }) => subjectId !== objectId),
-    }),
-    ...(state.structuralRelationships && {
-      structuralRelationships: state.structuralRelationships.filter(
-        ({ fromId, toId }) => fromId !== objectId && toId !== objectId,
-      ),
-    }),
-  };
-}
-
 /** What the journal's own check says of a caller taking a brought thing out. */
 export interface Withdrawal {
   readonly by: WithdrawnPayload["by"];
@@ -282,42 +252,7 @@ export function shownWithout(state: WorldState, withdrawn: ReadonlySet<string>):
   return gone.reduce((shown, { objectId }) => createWorldState(without(shown, objectId)), state);
 }
 
-function bringingRule(bringing: BringingPolicy | undefined, kind: BroughtKind) {
-  if (!bringing || bringing.level === "off") return;
-  return kind === "photo" ? bringing.photograph : bringing.recording;
-}
-
-/** What the rules say the file becomes ("a print"). */
-function becomes(bringing: BringingPolicy | undefined, kind: BroughtKind): string {
-  return (
-    bringingRule(bringing, kind)?.becomes ?? (kind === "photo" ? "a photograph" : "a recording")
-  );
-}
-
-/** Whether seeing a brought thing takes light, as the bringing rules say. */
-export function broughtNeedsLight(
-  bringing: BringingPolicy | undefined,
-  kind: BroughtKind,
-): boolean {
-  return kind === "photo" && (bringing?.photograph?.needsLight ?? true);
-}
-
-// The room a perception's description has for words, as the pack's own found media are held to.
-const WORDS_LIMIT = 4000;
-
-/** A brought thing's words as a perceiver gets them: cut to what one perception can carry. */
-export function perceivedWords(words: string): string {
-  return words.length <= WORDS_LIMIT
-    ? words
-    : `${words.slice(0, WORDS_LIMIT - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
-}
-
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-
-/**
- * The visitor map with the partition's brought things added, so a visitor sees, carries, hides,
- * puts down, gives and plays or views them as they do any other thing.
- */
+/** The visitor map with the partition's brought things added (`broughtItem`). */
 export function withBrought(policy: VisitorMap, brought: readonly BroughtThing[]): VisitorMap {
   if (brought.length === 0) return policy;
   // One map per pack and list, so what the kernel indexes of it is found again by the next act or look.
@@ -333,25 +268,6 @@ const broughtMaps = new WeakMap<VisitorMap, WeakMap<readonly BroughtThing[], Vis
 function mapWithBrought(policy: VisitorMap, brought: readonly BroughtThing[]): VisitorMap {
   return {
     ...policy,
-    entities: [
-      ...policy.entities,
-      ...brought.map((thing) => {
-        const thingIs = becomes(policy.bringing, thing.mediaKind);
-        return {
-          id: thing.objectId,
-          // Its name drops the article: "a print" is named "Print".
-          name: capital(thingIs.replace(/^(?:a|an|the) /iu, "")),
-          description: `${capital(thingIs)} a visitor brought into the world.`,
-          // Played or viewed like found media, by the rules of its kind; the words stay behind.
-          media: {
-            kind: thing.mediaKind === "photo" ? ("photograph" as const) : ("recording" as const),
-            mediaId: thing.mediaId,
-            needsLight: broughtNeedsLight(policy.bringing, thing.mediaKind),
-            ...(thing.mediaKind === "sound" &&
-              policy.bringing?.recording?.needsPlayer && { needsPlayer: true as const }),
-          },
-        };
-      }),
-    ],
+    entities: [...policy.entities, ...brought.map((thing) => broughtItem(policy.bringing, thing))],
   };
 }

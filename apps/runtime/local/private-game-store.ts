@@ -13,6 +13,8 @@ export function openGameStore(directory: string, now: () => number) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   // Node gives up at once on a file another process is writing; wait for it to finish instead.
   const db = new DatabaseSync(join(directory, "games.sqlite"), { timeout: 5_000 });
+  // What is deleted is overwritten in the file too, so no erased words stay in its free pages.
+  db.exec("PRAGMA secure_delete = ON");
   const statements = new Map<string, StatementSync>();
   const sql: GameSql = {
     exec: (text) => db.exec(text),

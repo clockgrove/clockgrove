@@ -28,13 +28,17 @@ const before = await client.moveVisitor(player, "north");
 const host = await client.joinVisitor(owner);
 const guest = await client.joinVisitor(third);
 // The summary reads only transactions below the cluster's snapshot xmin, which a concurrent
-// transaction elsewhere can hold back; wait until the guest's join is readable before marking.
-let initial = await client.readAwaySummary(owner.credential, scope, signal);
-for (let tries = 0; initial.readThroughEventId !== guest.commandId + ":event:0"; tries++) {
-  if (tries === 200) throw new Error("guest join never became readable: " + initial.readThroughEventId);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  initial = await client.readAwaySummary(owner.credential, scope, signal);
-}
+// transaction elsewhere can hold back; wait until the last command's event is readable.
+const summaryThrough = async ({ commandId }) => {
+  const last = commandId + ":event:0";
+  for (let tries = 0; ; tries++) {
+    const summary = await client.readAwaySummary(owner.credential, scope, signal);
+    if (summary.readThroughEventId === last) return summary;
+    if (tries === 200) throw new Error(last + " never became readable: " + summary.readThroughEventId);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
+const initial = await summaryThrough(guest);
 await client.markSummaryRead(owner.credential, scope, initial.readThroughEventId, signal);
 const join = await client.joinVisitor(player);
 const missing = await client.moveVisitor(player, "west");
@@ -50,7 +54,7 @@ await client.moveVisitor(player, "down");
 const back = await client.moveVisitor(player, "south");
 const again = await client.moveVisitor(player, "north");
 const returned = await client.moveVisitor(owner, "north");
-const { items } = await client.readAwaySummary(owner.credential, scope, signal);
+const { items } = await summaryThrough(returned);
 const entries = [];
 for (const item of items) {
   for (const source of item.sources) {

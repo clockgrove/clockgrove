@@ -61,6 +61,7 @@ BEGIN
       AND evaluation.outcome_code='evaluated' AND shadow.status='succeeded'
       AND shadow.outcome_code IN ('agreeing','disagreeing') AND shadow.output_artifact_id IS NOT NULL;
   IF comparisons=0 OR disagreements*10000<=comparisons*ceiling_bp THEN RETURN false; END IF;
+  PERFORM clockgrove.ensure_world_graph(t, w);
   SELECT simulation_time INTO simulation FROM clockgrove.partition_states
     WHERE (tenant_id,world_id,timeline_id,space_id)=(t,w,tl,s) FOR SHARE;
   IF NOT FOUND OR NOT EXISTS (

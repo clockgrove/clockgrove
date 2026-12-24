@@ -53,6 +53,7 @@ function ownerOf(entry: GameEvent, owners: readonly string[], starter: string) {
       return entry.hearing.personaId as string;
     case "won":
     case "recalled":
+    case "withdrawn":
       return entry.for;
     case "left":
       return entry.guestId;
@@ -162,6 +163,8 @@ export function didTo(
       return `moved ${thing}`;
     case "use":
       return `used ${thing}`;
+    case "brought":
+      return `brought ${thing}`;
     case "recalled":
       return `called back ${thing}`;
     case "gave":

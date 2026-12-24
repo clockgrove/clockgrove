@@ -19,7 +19,8 @@ CREATE FUNCTION clockgrove.guard_partition_schedule() RETURNS trigger
     AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN
-    IF clockgrove.retiring_physical_branch(OLD.tenant_id, OLD.timeline_id) THEN RETURN OLD; END IF;
+    IF clockgrove.expiring_worlds(OLD.tenant_id)
+      OR clockgrove.retiring_physical_branch(OLD.tenant_id, OLD.timeline_id) THEN RETURN OLD; END IF;
     IF OLD.status <> 'done' OR OLD.updated_at >= statement_timestamp() - interval '90 days' THEN
       RAISE EXCEPTION 'partition schedules are retired only when done for 90 days'
         USING ERRCODE = 'CG006';
@@ -47,7 +48,8 @@ CREATE FUNCTION clockgrove.guard_partition_state() RETURNS trigger
     AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN
-    IF clockgrove.retiring_physical_branch(OLD.tenant_id, OLD.timeline_id) THEN RETURN OLD; END IF;
+    IF clockgrove.expiring_worlds(OLD.tenant_id)
+      OR clockgrove.retiring_physical_branch(OLD.tenant_id, OLD.timeline_id) THEN RETURN OLD; END IF;
     RAISE EXCEPTION 'partition states are never deleted' USING ERRCODE = 'CG006';
   END IF;
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
@@ -515,7 +517,7 @@ GRANT SELECT,INSERT ON TABLE clockgrove.snapshots TO clockgrove_runtime;
 CREATE FUNCTION clockgrove.keep_pinned_snapshot() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM clockgrove.fork_manifests m WHERE m.tenant_id=OLD.tenant_id
+  IF NOT clockgrove.expiring_worlds(OLD.tenant_id) AND EXISTS (SELECT 1 FROM clockgrove.fork_manifests m WHERE m.tenant_id=OLD.tenant_id
       AND m.world_id=OLD.world_id AND m.parent_timeline_id=OLD.timeline_id
       AND m.manifest->'baseSnapshots' @> jsonb_build_array(jsonb_build_object('snapshotId',OLD.snapshot_id))) THEN
     RAISE EXCEPTION 'a retained branch pins this live snapshot' USING ERRCODE='CG006';

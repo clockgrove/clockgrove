@@ -8,6 +8,7 @@ import { type CostRow, costTotals } from "./cost-totals.js";
 import { type callRecord, completion } from "./private-game-calls.js";
 
 import { GAME_EVENT_PAGE, type GameEventQuery } from "./private-game-events.js";
+import { openGameMediaStore } from "./private-game-media-store.js";
 import {
   changedNews,
   type NewsAgreement,
@@ -187,6 +188,13 @@ export type GuestActionState =
   | { state: "run"; bytes?: string; listener?: string };
 
 const bodies = new WeakMap<Response, string>();
+
+/** `response` with its body as `change` leaves it; what a keyed act keeps stays as it was. */
+export function changedAnswer(response: Response, change: (body: string) => string): Response {
+  const text = bodies.get(response);
+  const changed = text === undefined ? undefined : change(text);
+  return changed === undefined || changed === text ? response : new Response(changed, response);
+}
 
 /** A no-store JSON response whose body text a keyed act can keep as its answer. */
 export function jsonAnswer(value: unknown, status = 200): Response {
@@ -382,6 +390,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       return run(time);
     });
   }
+  const media = openGameMediaStore(db, now, access);
   const load = first(`
     UPDATE games SET expires_at = max(expires_at, ? + lifetime_ms)
     WHERE id = ? AND ${member} RETURNING state, status
@@ -571,6 +580,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     if (departed !== undefined) delete visitors[departed];
     const updated = stored({ journal, ...(endings && { endings }), visitors });
     if (change(updated, turn, outcome, id, prior).length !== 1) return false;
+    media.shown(id, journal.slice(kept.journal.length));
     keepRows(id, rows);
     return true;
   }
@@ -651,6 +661,36 @@ export function openGameStore(db: GameSql, now: () => number) {
   const callAudit = statement("INSERT INTO game_call_audit VALUES (?, ?, ?, ?, ?, ?)");
   return {
     key,
+    /** What the games keep of brought photos and recordings, and the desk work still to do. */
+    media,
+    /**
+     * Erases `item`'s words in game `id`, with each reported model input that may quote them, and
+     * saves the journal and the world's rows `run` leaves when the item had become a thing, all in
+     * one transaction. The deletion is not play: it logs no call and leaves the game's expiry as it was.
+     */
+    eraseMedia(
+      id: string,
+      item: { item: string; kind: "photo" | "sound"; viewer: string },
+      world: { tenantId: string; worldId: string },
+      run: (
+        journal: GameEvent[],
+      ) => { turns: number; journal: GameEvent[]; rows: GameRows } | undefined,
+    ): boolean {
+      return access((time) => {
+        const game = inspectGame(id);
+        if (typeof game?.state !== "string") return false;
+        media.eraseWords(id, item.viewer, world, item, time);
+        const saved = parsed(game.state);
+        const next = run(saved.journal);
+        if (!next) return false;
+        // Only the journal and the rows change: how the game stands and each visitor's state are play's to write.
+        const updated = stored({ ...saved, journal: next.journal });
+        if (change(updated, next.turns, String(game.status), id, game.state).length !== 1)
+          throw new Error("Game changed inside its transaction");
+        keepRows(id, next.rows);
+        return true;
+      });
+    },
     /**
      * Where the world's dealing of holdings stands, as the simulator's `dealt()` last said; kept
      * apart from any game, so a game retired or a store opened again never deals a hand twice.
@@ -1222,7 +1262,8 @@ export function openGameStore(db: GameSql, now: () => number) {
           typeof target === "number" ? target : actionSequence(id, owner, target)?.sequence;
         // Only the visitor who made a call completes it.
         if (typeof sequence !== "number" || !callOf(id, sequence, owner)) return "unknown-call";
-        if (finish(JSON.stringify(value), time, id, sequence).length) return sequence;
+        const kept = media.reported(id, owner, sequence, JSON.stringify(value));
+        if (finish(kept, time, id, sequence).length) return sequence;
         return exists(id, sequence) ? "call-completed" : "unknown-call";
       });
     },

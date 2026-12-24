@@ -99,12 +99,18 @@ function playerGoal(rules: Rules) {
 
 export function guestRecap(game: Game, rules: Rules, turns: Map<number, GameAnswer>): object {
   const current = game.read();
-  const answers = gameJournal(game, false).map((entry, index) => {
+  const journal = gameJournal(game, false);
+  // A turn replayed as it was then may still name a thing deleted since; the recap never does.
+  const gone = new Set(
+    journal.flatMap((entry) => (entry.kind === "withdrawn" ? [entry.objectId] : [])),
+  );
+  const answers = journal.map((entry, index) => {
     const position = index + 1;
     const answer = turns.get(position);
     if (!answer) return { position, ...entry };
-    const { turn, outcome, score, sounds, speech, found, refusal, lightLeft } =
+    const { turn, outcome, score, sounds, speech, refusal, lightLeft, ...told } =
       playerAnswer(answer);
+    const found = told.found?.filter(({ id }) => !gone.has(id));
     return { position, ...entry, turn, outcome, score, sounds, speech, found, refusal, lightLeft };
   });
   return {
