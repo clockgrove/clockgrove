@@ -44,6 +44,9 @@ const configuration = [
   /^infra\/opentofu\/.*(?:\.tf(?:\.json)?|\.terraform\.lock\.hcl)$/u,
   /^infra\/environments\/.*\.json$/u,
   /^worlds\/fixture\/(?:deploy|resources)\/.*\.json$/u,
+  // The media desk's image, which a world's deploy builds (docs/runbooks/media-desk-deploy.md).
+  /^\.dockerignore$/u,
+  /^apps\/media-desk\/(?:Dockerfile|package\.json|NOTICE\.md|cloudflare\/.+|licenses\/.+|src\/.+)$/u,
 ];
 
 // Vitest resolves one config per packages/* project before filtering to cloud.

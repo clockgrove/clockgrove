@@ -1,0 +1,22 @@
+# What a Docker build from the repository's root may read: the media desk's image
+# (apps/media-desk/Dockerfile). Wrangler gives Docker the Dockerfile on standard input, so Docker
+# reads this file and never a `Dockerfile.dockerignore`. Everything is left out but what is named.
+*
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps
+!packages
+!templates/game-target/package.json
+**/node_modules
+**/dist
+**/.turbo
+**/.wrangler
+**/.release
+**/.env
+**/.env.*
+**/.dev.vars
+**/.dev.vars.*
+**/*.tsbuildinfo
