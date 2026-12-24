@@ -19,7 +19,7 @@ A `503` `turn_interrupted` is retriable: the same `messageId` resumes the talk a
 A memory of heard speech is found by the words heard, among the resident's newest 512 heard lines, as
 well as by where it was heard. This holds for a member's Talk too.
 
-The guest MCP tool is [`shared_talk`](mcp.md#guest-shared-play), for a character the look lists in
+The guest MCP tool is [`shared_talk`](mcp/guest-shared-play.md), for a character the look lists in
 `residents`. A `pending` answer carries the `talkId` to send again with the same words. Guests read
 the answer as `speech` by an `inhabitant`; the [perception feed](perception-feed.md) gives a signed-in
 visitor a description that names the resident. A member's Talk stays

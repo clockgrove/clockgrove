@@ -38,8 +38,6 @@ const alone = [
   "test/cave-private-game.journey.postgres.test.ts",
   "test/private-game-referee.journey.postgres.test.ts",
   "test/visitor-journal.journey.postgres.test.ts",
-  "test/wave7-staging.postgres.test.ts",
-  "test/wave8-staging.postgres.test.ts",
   // Competing Worker builds pushed the guest journeys' sequential visitor events past 30 s (#1766).
   "test/guest-shared-join.journey.postgres.test.ts",
   "test/guest-shared-speech.journey.postgres.test.ts",

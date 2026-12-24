@@ -96,7 +96,7 @@ it("calls back at the entry what a visitor who left carried last, and nothing a 
   play(ada, take("stone"), { kind: "drop", objectId: id("stone") });
   expect(cal.act(recall("stone")).refusal).toEqual({
     code: "not-held",
-    reason: "No other visitor holds that. Since you last looked, Ada dropped the stone.",
+    reason: "Since you last looked, Ada dropped the stone. No other visitor holds that.",
   });
   ada.leave();
   const home = cal.act(recall("stone"));

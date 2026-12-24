@@ -115,8 +115,7 @@ const secrets = {
 };
 
 // A world pack written by hand for this test, nothing from this checkout's worlds/: one clock
-// policy, one named random stream and no actors. The SDK validates and builds it, and its seed
-// projection is the recorded one (the first test).
+// policy, one named random stream and no actors.
 const clockPolicy =
   '{"decisionIntervalMs":{"$bigint":"60000"},"epoch":{"$bigint":"0"},"simulationMillisecondsPerWallMillisecond":1,"type":"clockgrove.clock-policy","wallEpoch":"2026-06-01T00:00:00.000Z"}';
 const quaySpace =
