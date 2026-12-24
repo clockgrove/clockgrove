@@ -131,6 +131,8 @@ export interface PrivateGameRules {
   readonly win?: GameFact | { readonly points: readonly string[] };
   readonly visitors?: { readonly maximum: number };
   readonly characters?: readonly PrivateGameCharacter[];
+  /** Fire catches, spreads and burns only when the author turns it on. */
+  readonly fire?: true;
   readonly skillTests?: readonly SkillTest[];
   /** Secret orders settled together, round by round; an ordinary game only. */
   readonly rounds?: RoundRules;
@@ -479,10 +481,13 @@ export function parseGame(
       "fastenings",
       "knowHow",
       "tiredness",
+      "fire",
     ],
     path,
     code,
   );
+  if (Object.hasOwn(game, "fire") && game.fire !== true)
+    fail(code, `${path}.fire`, "expected true; omit fire to leave it off");
   function fact(raw: unknown, at: string): GameFact {
     if (!isRecord(raw)) fail(code, at, "expected a game event");
     const kind = raw.kind;
@@ -686,6 +691,7 @@ export function parseGame(
       fail(code, `${path}.win`, "the win cannot wait on a good or poor try");
   }
   return {
+    ...(game.fire === true && { fire: true as const }),
     ...(Object.hasOwn(game, "hints") && { hints: parseHints(game.hints, `${path}.hints`, ids) }),
     ...(points && { points }),
     ...(maximumScore !== undefined && { maximumScore }),

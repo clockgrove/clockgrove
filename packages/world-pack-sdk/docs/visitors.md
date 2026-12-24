@@ -401,6 +401,10 @@ An ordinary game or a `cave` can declare how many visitors may share it with
 sets the ceiling at 8, and validation refuses a maximum above it. An `expedition`
 game takes no `visitors`.
 
+Fire is off unless an ordinary game says `"fire": true` (any other value is refused
+`INVALID_POLICY`). Then dry fuel catches, spreads and burns
+([fire, water, heat and cold](../../simulator/docs/private-game.md#fire-water-heat-and-cold)).
+
 Nobody's body is harmed in an ordinary game unless it declares `"harm": true`. Then
 every player must agree to harm when they start or join, or they are refused
 ([breakage](../../simulator/docs/breakage.md)). Any other value is refused.

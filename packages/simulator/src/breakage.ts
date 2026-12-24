@@ -299,12 +299,12 @@ export interface LiveThing {
 /** One change to a thing or a body, citing the journal position of the act that caused it. */
 export interface DamageChange {
   readonly cause: number;
-  /** The acting visitor's guest id. */
-  readonly by: string;
+  /** The acting visitor's guest id, or whoever set the fire; none for a fire the author set. */
+  readonly by?: string;
   readonly act: string;
   /** A thing's pack id, or a visitor's person handle for a body. */
   readonly thing: string;
-  readonly how: "blow" | "fall" | "load" | "wear" | "mend" | "restore";
+  readonly how: "blow" | "fall" | "load" | "wear" | "mend" | "restore" | "fire";
   readonly from: string;
   readonly to: string;
   /** What a break left in the thing's place, and what spilled from inside it. */
@@ -322,6 +322,8 @@ export interface Wreck<Entity> {
   readonly entity: Entity;
   readonly live?: LiveThing;
   readonly pieces: readonly string[];
+  /** It burned: it lies there as ash, with no pieces. */
+  readonly ash?: true;
   readonly claim?: string;
   readonly allowed?: readonly string[];
 }

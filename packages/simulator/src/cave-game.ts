@@ -396,7 +396,8 @@ export function caveSessions(
       case "touch":
       case "refill":
       case "whisper":
-      // Two together is the ordinary game's; a cave plays by its own rules.
+      // Pouring, holding and two together are the ordinary game's; a cave plays by its own rules.
+      case "pour":
       case "lift":
       case "hold":
       case "leg-up":
