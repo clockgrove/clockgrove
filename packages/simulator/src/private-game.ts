@@ -1991,8 +1991,35 @@ export function createPrivateGameWorld(
       shared: false,
       charges: 0,
     };
+    // A table opened at given turns only looks ahead or back; a new one begins.
+    if (!turns) greet(table, guestId, 1);
     session(table, guestId, name, 1);
     return table;
+  }
+
+  /** Whoever comes to a place a fire already reaches takes in its light, smoke and sound. */
+  function greet(
+    { turns, journal }: Pick<Table, "turns" | "journal">,
+    guestId: string,
+    cause: number,
+  ) {
+    const top = turns.at(-1)!;
+    if (!elementsOf || !top.elements) return;
+    const at = top.places.get(guestId)!;
+    for (const cue of fireCues(
+      elementsOf,
+      top.elements,
+      whereabouts(top),
+      policy.spaces,
+      at,
+      bodySensed,
+    ))
+      journal.push({
+        kind: "perception",
+        cause,
+        for: guestId,
+        perception: { kind: "fire", ...cue },
+      });
   }
 
   /** The table's active turns (its first is the origin) and whether the game is finished. */
@@ -2069,6 +2096,7 @@ export function createPrivateGameWorld(
             for: member.guestId,
             perception: { kind: "arrived", person },
           });
+    greet(table, guestId, position);
     return session(table, guestId, name, position);
   }
 
@@ -6340,8 +6368,9 @@ export function createPrivateGameWorld(
       route = undefined;
       turns.length = 1;
       lastSeen = 0;
-      journal.push({ kind: "start-over" });
-      return remember(journal.length, read());
+      const position = journal.push({ kind: "start-over" });
+      greet(table, guestId, position);
+      return remember(position, read());
     }
     /**
      * What the scene works from: the state without other visitors' holdings, which look leaves

@@ -9,7 +9,7 @@ import {
   toldElements,
   type Where,
 } from "./elements.js";
-import { bodySenses, sensedFacts } from "./plain-facts.js";
+import { bodySenses, type KnownFact, sensedFacts } from "./plain-facts.js";
 import type { PrivateGameDefinition, Refusal } from "./private-game.js";
 
 /** A pour, a carried thing held to another, or a burned thing put back, by pack ids. */
@@ -26,6 +26,13 @@ export interface PlayedReach {
   readonly near: readonly string[];
   /** The light burning in the visitor's hands, if any. */
   readonly lit?: string;
+}
+
+/** What burns where, and where the person who takes it in stands. */
+interface FireSide {
+  readonly elements: Elements;
+  readonly where: ReadonlyMap<string, Where>;
+  readonly spaceId: string;
 }
 
 /** An act as the one command text a cave or an expedition records: its kind, then its ids. */
@@ -59,11 +66,26 @@ export function playedAct(key: string): PlayedAct | undefined {
   return act && playedKey(act) === key ? act : undefined;
 }
 
+/** The pack with only the facts the elements move or are moved by, and the visitor's senses. */
+const movedFacts = (policy: PrivateGameDefinition["policy"]) => ({
+  ...policy,
+  facts: (policy.facts ?? []).filter(({ fact }) => ["sky", "water", "senses"].includes(fact)),
+});
+
+/** What the senses reach of a place's sky and water, where the pack sorts no thing. */
+export function placeFacts(
+  { policy }: PrivateGameDefinition,
+  spaceId: string,
+  lit: boolean,
+): KnownFact[] {
+  return sensedFacts(movedFacts(policy), spaceId, lit, [], []);
+}
+
 /**
  * The element rules as a cave or an expedition plays them, or undefined when its pack sorts no
  * material and declares no state. The game's own rules for a thing win: what it names (`played`)
- * never catches fire, so a game that could be won still can be, and the contents of what it
- * measures itself (`measured`, an expedition's light) stay as they are.
+ * never burns, so a game that could be won still can be, and what it measures itself (`measured`,
+ * an expedition's light) is no holder: its contents are the game's to count and to tell.
  */
 export function playedElements(
   { policy }: PrivateGameDefinition,
@@ -79,23 +101,25 @@ export function playedElements(
     readonly called: (id: string) => string;
   },
 ) {
-  const authored = elementRules(policy, bodies);
+  const authored = elementRules(policy, bodies, played);
   if (!authored) return;
+  const counted = new Set(measured.filter((id) => authored.capacity.has(id)));
   const rules = {
     ...authored,
-    unburnable: new Set([...authored.unburnable, ...played]),
-    sealed: {
-      ...authored.sealed,
-      contents: new Set([...authored.sealed.contents, ...measured]),
+    capacity: new Map([...authored.capacity].filter(([id]) => !counted.has(id))),
+    start: {
+      ...authored.start,
+      things: Object.fromEntries(
+        Object.entries(authored.start.things).map(([id, thing]) => {
+          const { holds: _, amount: __, ...rest } = thing;
+          return [id, counted.has(id) ? rest : thing];
+        }),
+      ),
     },
   };
   const facts = policy.facts ?? [];
   const senses = bodySenses(policy);
-  // Only what the elements move is told here, beside the sky and water that move it.
-  const told = {
-    ...policy,
-    facts: facts.filter(({ fact }) => ["sky", "water", "senses"].includes(fact)),
-  };
+  const told = movedFacts(policy);
   const mass = (id: string) => {
     const grams = facts.find((entry) => entry.subject === id && entry.fact === "mass")?.value;
     return typeof grams === "number" ? grams : undefined;
@@ -148,6 +172,8 @@ export function playedElements(
       const other = act.kind === "hold" ? act.targetId : act.into;
       const absent = reachRefusal(reach, act.objectId, other, called);
       if (absent) return absent;
+      if (act.kind === "pour" && [act.objectId, act.into].some((id) => id && counted.has(id)))
+        return refuse("sealed", act, called);
       const made = step(elements, { was: where, where, actor: "", reach, act });
       return made.ok ? undefined : refuse(made.code, act, called);
     },
@@ -170,17 +196,12 @@ export function playedElements(
         (id) => toldElements(rules, elements, id),
       );
     },
-    /** The fire cues that begin for someone who was at `from` and is now at `to`. */
-    cues(
-      before: { readonly elements: Elements; readonly where: ReadonlyMap<string, Where> },
-      after: { readonly elements: Elements; readonly where: ReadonlyMap<string, Where> },
-      from: string,
-      to: string,
-    ): FireCue[] {
-      const at = (side: typeof before, spaceId: string) =>
-        fireCues(rules, side.elements, side.where, policy.spaces, spaceId, senses);
-      const had = new Set(at(before, from).map(({ text }) => text));
-      return at(after, to).filter(({ text }) => !had.has(text));
+    /** The fire cues that begin for someone between two sides; all there are when they arrive. */
+    cues(before: FireSide | undefined, after: FireSide): FireCue[] {
+      const at = ({ elements, where, spaceId }: FireSide) =>
+        fireCues(rules, elements, where, policy.spaces, spaceId, senses);
+      const had = new Set(before && at(before).map(({ text }) => text));
+      return at(after).filter(({ text }) => !had.has(text));
     },
   };
 }

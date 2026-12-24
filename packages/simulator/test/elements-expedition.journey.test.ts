@@ -22,6 +22,16 @@ const light = { kind: "light", target: lantern } as const;
 const hold = (targetId: typeof lantern) => ({ kind: "hold", objectId: lantern, targetId }) as const;
 const go = (exit: string) => ({ kind: "move", exit }) as const;
 
+const FROM_THE_MOUTH = [
+  ["sight", "Firelight flickers through the way to the mouth."],
+  ["smell", "Smoke drifts in from the mouth."],
+  ["hearing", "You hear a fire crackle beyond the mouth."],
+].map(([sense, text], index) => ({
+  position: index + 2,
+  cause: 1,
+  perception: { kind: "fire", sense, text },
+}));
+
 it("a held lantern softens wax and fire burns, spreads its cues and goes out in an expedition", async () => {
   const { act, matter, session, world } = await playIn(
     await expeditionSource(
@@ -55,7 +65,10 @@ it("a held lantern softens wax and fire burns, spreads its cues and goes out in 
   expect(soft.lightLeft?.left).toBe(4);
   const lit = act(hold(rag));
   expect(words(lit, rag)[1]).toBe("It is burning.");
-  expect(session.perceptions().map(({ perception }) => perception)).toEqual([
+  // The stool's fire reached the hut as the game began, and the rag's as it caught.
+  const felt = session.perceptions();
+  expect(felt.slice(0, 3)).toEqual(FROM_THE_MOUTH);
+  expect(felt.slice(3).map(({ perception }) => perception)).toEqual([
     { kind: "fire", sense: "sight", text: "A fire burns here." },
     { kind: "fire", sense: "smell", text: "You smell smoke." },
     { kind: "fire", sense: "hearing", text: "You hear a fire crackle." },
@@ -94,6 +107,8 @@ it("pours conserve every measure in an expedition, a fatal one asks first, and i
   expect(session.act({ kind: "pour", objectId: lantern, into: bucket }).refusal?.code).toBe(
     "sealed",
   );
+  // `lightLeft` alone counts it, so no fact tells another amount.
+  expect(words(session.read(), lantern)).toEqual([]);
   for (const exit of ["mouth", "seep", "stairs", "ledge", "gallery"]) act(go(exit));
   act(light);
   expect(session.act({ kind: "pickup", objectId: stone }).refusal?.code).toBe("confirm");
@@ -137,4 +152,38 @@ it("pours conserve every measure in an expedition, a fatal one asks first, and i
   const plain = checkWinnability({ ...definition, policy: { ...bare, game } });
   expect(plain.status).toBe("ok");
   expect(checkWinnability(definition)).toEqual(plain);
+});
+
+it("a fire already burning when an expedition begins reaches a visitor who stays one exit away", async () => {
+  const { act, matter, session, world } = await playIn(
+    await expeditionSource(
+      [
+        ["stool", "material", "pine"],
+        ["stool", "heat", "burning"],
+      ],
+      { fire: true },
+    ),
+  );
+  expect(session.perceptions()).toEqual(FROM_THE_MOUTH);
+  for (let turn = 0; turn < 3; turn++) act({ kind: "wait" });
+  expect(matter()).toEqual([{ kind: "burned", objectId: stool }]);
+  expect(session.perceptions()).toEqual(FROM_THE_MOUTH);
+  // Starting over, it burns and is noticed again.
+  session.startOver();
+  const again = session.perceptions().slice(3);
+  expect(again.map(({ perception }) => perception)).toEqual(
+    FROM_THE_MOUTH.map(({ perception }) => perception),
+  );
+  expect(world.replay(session.snapshot().journal)).toEqual(session.snapshot());
+});
+
+it("an expedition tells a place's sky and water with nothing sorted in the pack", async () => {
+  const { act, session } = await playIn(
+    await expeditionSource([
+      ["hut", "sky", "rain"],
+      ["mouth", "water", "shallow"],
+    ]),
+  );
+  expect(words(session.read(), "here")).toEqual(["Rain falls here."]);
+  expect(words(act(go("mouth")), "here")).toEqual(["Shallow water covers the ground here."]);
 });

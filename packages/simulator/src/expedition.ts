@@ -7,6 +7,7 @@ import {
   type PlayedAct,
   type PlayedReach,
   playedAct,
+  placeFacts,
   playedElements,
 } from "./played-elements.js";
 import type { PrivateGameDefinition, Refusal } from "./private-game.js";
@@ -202,19 +203,16 @@ export function bindExpedition({ policy, state }: PrivateGameDefinition, home: S
   }
   /** What the senses reach of the elements at the visitor's place, always in daylight. */
   function facts(s: ExpeditionState) {
-    if (!elementsOf || !s.elements) return [];
+    if (!elementsOf || !s.elements) return placeFacts({ policy, state }, s.place, true);
     const { spaceId, carried, near } = reachOf(s);
     return elementsOf.facts(s.elements, spaceId, true, [...near, ...carried]);
   }
-  /** The fire cues that begin for the visitor between two states. */
-  function cues(before: ExpeditionState, after: ExpeditionState): FireCue[] {
-    if (!elementsOf || !before.elements || !after.elements) return [];
-    return elementsOf.cues(
-      { elements: before.elements, where: whereabouts(before) },
-      { elements: after.elements, where: whereabouts(after) },
-      before.place,
-      after.place,
-    );
+  /** The fire cues that begin for the visitor between two states, or as they come to one. */
+  function cues(before: ExpeditionState | undefined, after: ExpeditionState): FireCue[] {
+    const side = (s: ExpeditionState | undefined) =>
+      s?.elements && { elements: s.elements, where: whereabouts(s), spaceId: s.place };
+    const now = side(after);
+    return elementsOf && now ? elementsOf.cues(side(before), now) : [];
   }
   /** The start as the searches see it: the elements move no item, so no position tells them. */
   function plain(): ExpeditionState {

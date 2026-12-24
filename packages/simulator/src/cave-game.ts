@@ -607,7 +607,14 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         for (let p = from; p <= journal.length; p++) places.set(p, answer.look.name);
       return answer;
     }
-    remember(1, read());
+    /** A fire already burning at the start reaches the player as the game begins. */
+    function begin() {
+      const cause = journal.length;
+      for (const cue of cave.cues(undefined, current().state, actor))
+        journal.push({ kind: "perception", cause, perception: { kind: "fire", ...cue } });
+      return remember(cause, read());
+    }
+    begin();
 
     function blocked(s: CaveState) {
       if (s.won) return deny("won", "All treasures are home.");
@@ -816,7 +823,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     function startOver() {
       turns.length = 1;
       journal.push({ kind: "start-over" });
-      return remember(journal.length, read());
+      return begin();
     }
     /** Whether the cave would accept `input` now, its characters choosing their fallbacks. */
     function accepts(input: GameAction) {
@@ -897,8 +904,17 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     const arrived: SharedMember[] = [];
     function join(subject: string, at: number) {
       if (views.has(subject)) return;
-      views.set(subject, board.visitor(decodeOpaqueId(subject, "SubjectId")).state());
+      const state = board.visitor(decodeOpaqueId(subject, "SubjectId")).state();
+      views.set(subject, state);
       arrived.push({ subject, at });
+      // A fire already burning reaches the newcomer as they come, after the board's last turn.
+      for (const cue of cave.cues(undefined, state, subject))
+        feed.push({
+          position: feed.length + 1,
+          cause: at,
+          actor: subject,
+          perception: { kind: "fire", ...cue },
+        });
     }
     function note(actor: string, before: CaveState, record: CaveRecord, said?: string) {
       const after = board.visitor(decodeOpaqueId(actor, "SubjectId")).state();
@@ -980,7 +996,8 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       }
       function prepare(input: GameAction) {
         const before = board.visitor(id).state();
-        if (before.won) return deny("won", "All treasures are home.");
+        // The board has no undo, so what burned can be put back even once it is won.
+        if (before.won && input.kind !== "restore") return deny("won", "All treasures are home.");
         if (input.kind === "say")
           return policyDenied("Speech is not shared on this board. Talk to someone instead.");
         if (input.kind === "talk" && speakers.has(input.characterId))

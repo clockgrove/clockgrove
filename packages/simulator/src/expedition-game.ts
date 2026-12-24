@@ -229,7 +229,14 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
         for (let p = from; p <= journal.length; p++) places.set(p, answer.look.name);
       return answer;
     };
-    remember(read());
+    /** A fire already burning at the start reaches the player as the game begins. */
+    function begin() {
+      const cause = journal.length;
+      for (const cue of bound.cues(undefined, game.view().state))
+        journal.push({ kind: "perception", cause, perception: { kind: "fire", ...cue } });
+      return remember(read(), cause);
+    }
+    begin();
 
     function act(action: GameAction): GameAnswer {
       last = [];
@@ -329,7 +336,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       seen.length = 0;
       turn = 0;
       journal.push({ kind: "start-over" });
-      return remember(read());
+      return begin();
     }
     /** A talk to one of the pack's characters: the caller's answer resolved, or the journaled one. */
     function talkTo(

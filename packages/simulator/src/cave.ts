@@ -16,6 +16,7 @@ import {
   type PlayedAct,
   type PlayedReach,
   playedAct,
+  placeFacts,
   playedElements,
   playedKey,
 } from "./played-elements.js";
@@ -485,7 +486,8 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   function elementRefusal(s: CaveState, actor: string, act: PlayedAct): Refusal | undefined {
     const reach = reachOf(s, actor);
     if (act.kind === "restore") {
-      if (reach.spaceId !== home)
+      // Once the cave is won nobody walks, so what burned can be put back from anywhere.
+      if (reach.spaceId !== home && !s.won)
         return { code: "policy-denied", reason: "You can put things back only from home." };
       return s.elements?.things[act.objectId]?.ash
         ? undefined
@@ -519,9 +521,11 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     text: string,
     actor: string,
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
-    if (state.won) return { ok: false, reason: "All treasures are home." };
-    const { visible, moves, place } = menu(state, actor);
     const act = playedAct(text);
+    // A won cave has no undo on a shared board: what burned there can still be put back.
+    if (state.won && act?.kind !== "restore")
+      return { ok: false, reason: "All treasures are home." };
+    const { visible, moves, place } = menu(state, actor);
     if (act) return yield* chosen(state, elementMove(state, actor, act), place, actor);
     const parsed = yield* parseCommand(text, visible, actor);
     if ("reason" in parsed) return { ok: false, reason: parsed.reason };
@@ -654,20 +658,21 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   }
   /** What `actor`'s senses reach of the elements where they are: the place's and each thing's. */
   function facts(s: CaveState, actor: string) {
-    if (!elementsOf || !s.elements) return [];
     const { spaceId, carried, near, lit } = reachOf(s, actor);
     const sees = !rooms.get(spaceId)!.dark || lit !== undefined;
+    if (!elementsOf || !s.elements) return placeFacts({ policy, state: seed }, spaceId, sees);
     return elementsOf.facts(s.elements, spaceId, sees, [...near, ...carried]);
   }
-  /** The fire cues that begin for `actor` between two of their states. */
-  function cues(before: CaveState, after: CaveState, actor: string): FireCue[] {
-    if (!elementsOf || !before.elements || !after.elements) return [];
-    return elementsOf.cues(
-      { elements: before.elements, where: whereabouts(before) },
-      { elements: after.elements, where: whereabouts(after) },
-      placeOf(before, actor),
-      placeOf(after, actor),
-    );
+  /** The fire cues that begin for `actor` between two of their states, or as they come to one. */
+  function cues(before: CaveState | undefined, after: CaveState, actor: string): FireCue[] {
+    const side = (s: CaveState | undefined) =>
+      s?.elements && {
+        elements: s.elements,
+        where: whereabouts(s),
+        spaceId: placeOf(s, actor),
+      };
+    const now = side(after);
+    return elementsOf && now ? elementsOf.cues(side(before), now) : [];
   }
   // A room number, a holder string and a one-element credit array cannot alias.
   const roomNumbers = new Map(policy.spaces.map((room, i) => [room.id, i]));

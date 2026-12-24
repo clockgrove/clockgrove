@@ -209,3 +209,30 @@ it("the pieces of a burning, wet or hot thing start as it was", async () => {
   expect(states(again, board("chair"))).toEqual([]);
   expect(world.replay(session.snapshot().journal)).toEqual(session.snapshot());
 });
+
+it("a fire the author set reaches each visitor as they come, and none burns a sealed thing", async () => {
+  const { session, issuer, world } = await play(
+    [
+      ["chair", "material", "pine"],
+      ["chair", "heat", "burning"],
+      ["desk", "material", "oak"],
+      ["desk", "condition", "whole", "sealed"],
+      ["desk", "heat", "burning"],
+    ],
+    { fire: true, visitors: { maximum: 2 } },
+  );
+  expect(states(session.read(), desk)[1]).toBe("heat hot: It is hot to the touch.");
+  const cues = ["A fire burns here.", "You smell smoke.", "You hear a fire crackle."];
+  const felt = (visitor: { perceptions: typeof session.perceptions }) =>
+    visitor
+      .perceptions()
+      .flatMap(({ cause, perception }) =>
+        perception.kind === "fire" ? [[cause, perception.text]] : [],
+      );
+  expect(felt(session)).toEqual(cues.map((text) => [1, text]));
+  const joined = world.join(issuer, session, { name: "Bo" });
+  if (!joined.ok) throw new Error("join refused");
+  expect(felt(joined.session)).toEqual(cues.map((text) => [1, text]));
+  expect(felt(session)).toHaveLength(3);
+  expect(world.replay(session.snapshot().journal)).toEqual(session.snapshot());
+});

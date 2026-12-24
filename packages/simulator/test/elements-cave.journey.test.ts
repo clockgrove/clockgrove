@@ -264,6 +264,109 @@ it("one shared cave board burns, records and restores for every member, or each 
   expect([own.fires(own.alice), own.fires(own.bob)]).toEqual([3, 0]);
 });
 
+it("a cave thing its rules name starts hot, not burning, and lights nothing", async () => {
+  const { act, matter, session } = await playIn(
+    await caveSource([...FUEL, ["key", "heat", "burning"]], { fire: true }),
+  );
+  expect(words(session.read(), key)).toEqual(["It feels dry.", "It is hot to the touch."]);
+  expect(session.perceptions()).toEqual([]);
+  act(pickup(key));
+  act(pickup(rag));
+  for (let turn = 0; turn < 4; turn++) {
+    act({ kind: "wait" });
+    expect(matter()).toBeUndefined();
+  }
+});
+
+it("water poured on a thing a cave character then carries off is spilled where it was poured", async () => {
+  const { act, matter } = await playIn(await caveSource([...WATER, ...FUEL]));
+  act(pickup(jug));
+  act(pickup(key));
+  expect(seen(act(go("mouth")), stone)).toBe(true);
+  const after = act({ kind: "pour", objectId: jug, into: stone });
+  expect(seen(after, stone)).toBe(false);
+  expect(matter()).toEqual([
+    {
+      kind: "spilled",
+      from: jug,
+      onto: stone,
+      spaceId: "cave.mouth",
+      substance: "water",
+      amount: 3,
+      soaked: true,
+    },
+  ]);
+});
+
+it("a fire already burning in a cave reaches each visitor as they come", async () => {
+  const { session, world, issuer } = await playIn(
+    await caveSource([...FUEL, ["stool", "heat", "burning"]], { fire: true }),
+  );
+  const cues = [
+    "Firelight flickers through the way to the mouth.",
+    "Smoke drifts in from the mouth.",
+    "You hear a fire crackle beyond the mouth.",
+  ];
+  const felt = (feed: ReturnType<typeof session.perceptions>) =>
+    feed.flatMap(({ cause, perception }) =>
+      perception.kind === "fire" ? [[cause, perception.text]] : [],
+    );
+  expect(felt(session.perceptions())).toEqual(cues.map((text) => [1, text]));
+  expect(world.replay(session.snapshot().journal)).toEqual(session.snapshot());
+
+  const open = world.sharedCave(issuer);
+  const board = open("board");
+  const alice = board.visitor("alice");
+  expect(alice.act({ kind: "wait" }).refusal).toBeUndefined();
+  const bob = board.visitor("bob");
+  expect(felt(alice.perceptions(0))).toEqual(cues.map((text) => [0, text]));
+  expect(felt(bob.perceptions(0))).toEqual(cues.map((text) => [1, text]));
+  const again = open("board", board.journal(), board.members());
+  for (const id of ["alice", "bob"])
+    expect(again.visitor(id).perceptions(0)).toEqual(board.visitor(id).perceptions(0));
+});
+
+it("a cave tells a place's sky and water with nothing sorted in the pack", async () => {
+  const { act, session } = await playIn(
+    await caveSource([
+      ["hut", "sky", "rain"],
+      ["mouth", "water", "shallow"],
+    ]),
+  );
+  expect(words(session.read(), "here")).toEqual(["Rain falls here."]);
+  act(pickup(key));
+  expect(words(act(go("mouth")), "here")).toEqual(["Shallow water covers the ground here."]);
+});
+
+it("what burned on the winning turn of a shared cave board is put back after the win", async () => {
+  const { world, issuer } = await playIn(await caveSource(FUEL, { fire: true }));
+  const open = world.sharedCave(issuer);
+  const board = open("board");
+  const [alice, bob] = [board.visitor("alice"), board.visitor("bob")];
+  const act = (action: Parameters<typeof alice.act>[0]) => {
+    const answer = alice.act(action);
+    expect(answer.refusal).toBeUndefined();
+    return answer;
+  };
+  for (const action of [pickup(lantern), light, pickup(key), go("mouth"), go("seep")]) act(action);
+  while (!seen(alice.read(), stone)) act({ kind: "wait" });
+  for (const action of [pickup(stone), go("mouth"), go("hut")]) act(action);
+  act({ kind: "drop", objectId: key });
+  for (const action of [pickup(key), go("mouth")]) expect(bob.act(action).refusal).toBeUndefined();
+  for (const action of [hold(rag), { kind: "wait" } as const]) act(action);
+  expect(act({ kind: "deposit", objectId: stone }).outcome).toBe("won");
+  expect(board.journal().at(-1)!.matter).toEqual([
+    { kind: "burned", objectId: rag, ashGrams: 3, goneGrams: 297 },
+  ]);
+  expect(alice.act({ kind: "wait" }).refusal?.code).toBe("won");
+  // Bob is still at the mouth and can no longer walk home, and puts the rag back from there.
+  const back = bob.act({ kind: "restore", objectId: rag });
+  expect([back.refusal, back.outcome]).toEqual([undefined, "won"]);
+  expect(words(alice.read(), rag)).toEqual([]);
+  expect(alice.act({ kind: "restore", objectId: rag }).refusal?.code).toBe("not-broken");
+  expect(open("board", board.journal(), board.members()).journal()).toEqual(board.journal());
+});
+
 function seen(answer: GameAnswer, id: string) {
   return answer.look.ok && answer.look.entities.some((entity) => entity.id === id);
 }

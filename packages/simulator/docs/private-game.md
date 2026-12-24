@@ -343,7 +343,7 @@ The material's class decides how it takes water and fire. It is what the pack bu
 author set, never read from the material's words; a material without one is left alone. Characters
 are bodies, not things. A `sealed` `wetness` or `heat` never changes, a holder whose `holds` or
 `amount` is sealed refuses `pour` with `sealed`, and a thing whose `condition` or `mass` is sealed
-never catches fire.
+never catches fire: declared `burning` it starts `hot`, unless its `heat` is sealed too.
 
 | Cause | Effect |
 | --- | --- |
@@ -394,16 +394,18 @@ wax when hot as "It is hot and has gone soft." by sight and touch; a holder's `h
 A visitor at a burning place gets `{ kind: "fire", sense, text }` in their feed as it begins:
 "A fire burns here.", "You smell smoke." and "You hear a fire crackle."; one exit away, the glow,
 smoke and crackle come through that exit ("Firelight flickers through the way to the south.").
-Only the senses the `visitor` body has.
+Only the senses the `visitor` body has. A fire already burning reaches a visitor as they come: when
+the game starts, starts over or they join, with that entry as the `cause`.
 
 ### Elements in caves and expeditions
 
 Caves (private or on a shared board) and expeditions play by the same rules without being asked, and
 fire is off there too until `game.fire` is `true` beside `cave` or `expedition`. The game's own rules
 for a thing win. A cave's light, treasures, fork, trinkets, keys, tools and their targets, and an
-expedition's light and treasure, get wet, warm and hot but never catch fire, so `pack winnability`
+expedition's light and treasure, get wet, warm and hot but never burn (declared `burning`, they
+start `hot`), so `pack winnability`
 gives the same answer with or without element facts. The contents of an expedition's light are what
-`lightLeft` counts, so pouring from it or into it is refused `sealed`.
+`lightLeft` counts, so no fact tells them and pouring from it or into it is refused `sealed`.
 
 `pour`, and `hold` with a `targetId`, take a whole turn, as `wait` does: the collector walks, a lit
 expedition light burns one unit, and a fatal one is refused `confirm` first. They name what the
@@ -413,10 +415,12 @@ the elements still, as it leaves the cave and the light.
 
 In a cave, `{ kind: "restore", objectId }` at home puts back a thing that burned to ash, by its id or
 name: whole, dry and as warm as before it caught, where its ash lies. It takes a turn. On a shared
-board any member can, as nobody owns the board. It is refused `policy-denied` away from home and
+board any member can, as nobody owns the board, and even after the cave is won, then from any room (a
+won private cave has undo instead). It is refused `policy-denied` away from home and
 `not-broken` for a thing that has not burned. An expedition has undo and starting over only. A shared
 board's records carry each turn's `matter`. With per-visitor renewal, each member's own hunt has its
-own fires and water.
+own fires and water. A fire already burning when a member comes to the board has the board's last
+turn as its `cause`, 0 before the first.
 
 The text sessions `world.cave` and `world.expedition` take these acts as `hold ["ID","TARGET"]`,
 `pour ["ID"]` or `pour ["ID","INTO"]` and, in a cave, `restore ["ID"]`: the pack ids as a JSON list.
