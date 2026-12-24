@@ -126,7 +126,7 @@ The run keeps only `pilot/summary.json` (digests, and the `stored` folder under 
 | Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch (`only`: one job, partial; `hosted`: one staging command); never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves, Wave 8 local qualification and advisory scan. Evidence retained 90 days. |
 | REUSE (`.github/workflows/reuse.yml`) | PRs, merge queue, main | `reuse lint`. |
 
-- Quality runs only package tests and `test:runtime` files a change can affect; `runtime.yml` runs all on the newest main. After the queue, main's push runs only `checks`.
+- Quality runs only package tests and `test:runtime` files a change can affect; `runtime.yml` runs all on newest main. After the queue, main's push runs only `checks`.
 - Only `templates/game-target/` launches a browser in Quality: its tier 0 side-on journey, per PR. Qualification's nightly `game-target-replay` runs `replay:quest`. Local runs reuse `~/.cache/ms-playwright`. The browser checker enforces this ([testing.md](testing.md#lasting-tests)).
 - Only `pnpm-lock.yaml` or `scripts/supply-chain.mjs` changes trigger `verify:supply-chain`. Infrastructure checks require changes to `infra/`, `tests/infra/`, `tests/cloud/`, deploy workflows or a file their scripts import.
 - Candidates allow only `test:runtime` in `extensions.missingCommands`.
