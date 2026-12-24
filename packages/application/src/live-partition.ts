@@ -121,7 +121,7 @@ export class LivePartition {
 
   /**
    * The partition as stored after the act: with `unmoved`, its world as the act found it. Encodes the
-   * header and the changed rows, and hashes the header.
+   * changed rows, and the header when its document is first read.
    */
   encode(beside: Beside, unmoved = false): LivePartitionCommit {
     const world = this.#world;
@@ -134,17 +134,25 @@ export class LivePartition {
     const changed = this.changes().filter(({ table }) => table !== WORLD_HEADER_TABLE);
     const version = world.version();
     const { revision, simulationTime } = world.current;
+    const stored = encodeStateDocument(world.physicalHeader, beside);
     let rows: EncodedPartitionState["rows"] | undefined;
     return {
       state: {
         revision,
         simulationTime,
-        ...encodeStateDocument(world.physicalHeader, beside),
+        documentVersion: stored.documentVersion,
+        get document() {
+          return stored.document;
+        },
+        get documentHash() {
+          return stored.documentHash;
+        },
         stateHash: world.stateHash,
         get rows() {
           rows ??= encodePartitionRows(version.state()).rows;
           return rows;
         },
+        schedules: stored.schedules,
       },
       rowChanges: {
         put: changed.flatMap(({ table, key, after }) =>

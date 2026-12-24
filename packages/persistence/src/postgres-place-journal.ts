@@ -100,8 +100,6 @@ interface PlaceMemory {
   readonly visitors: PlaceVisitors;
   /** The learned cognition acts have read, by actor, each fenced by its version. */
   readonly learned: Map<string, HeldLearnedCognition>;
-  /** The stored state document as PostgreSQL holds it, which names its processes' deadlines. */
-  encodedDocument: unknown;
   /** The same place with its world live, which `locked` hands each act's step. */
   live: LivePartition;
   /** Whether the stored state still carries private cognition of its own, so every act runs alone. */
@@ -352,6 +350,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   #writing: Promise<void> | undefined;
   /** Resolves when the next batch commits or the memory is thrown away: `#writing` spans batches. */
   #settled = Promise.withResolvers<void>();
+  /** Set while the last write's connection stays open: gives it the next write. */
+  #lingering: ((done: () => void) => void) | undefined;
   /**
    * The database has no `commit_place_batch` (42883): code deployed ahead of its schema upgrade
    * (docs/runbooks/database.md, "Schema upgrades"). Every act then runs alone, as before the batch.
@@ -686,7 +686,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         revision: memory.locked.revision,
         headSequence: memory.headSequence,
         continuation: memory.continuation,
-        clock: clockStateOf(memory.locked, memory.encodedDocument, memory.simulationTime),
+        clock: clockStateOf(memory.locked, memory.live, memory.simulationTime),
         clockPolicyText: memory.clockPolicyText,
         clockPolicy: memory.clockPolicy,
       };
@@ -935,10 +935,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       memory.scope.spaceId !== scope.spaceId
     )
       return undefined;
-    return factsOf(
-      memory,
-      clockStateOf(memory.locked, memory.encodedDocument, memory.simulationTime),
-    );
+    return factsOf(memory, clockStateOf(memory.locked, memory.live, memory.simulationTime));
   }
 
   /**
@@ -1047,7 +1044,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         return Promise.resolve({
           revision: locked.revision,
           simulationTime: memory.simulationTime,
-          nextDueAt: clockStateOf(locked, memory.encodedDocument, memory.simulationTime).nextDueAt,
+          nextDueAt: clockStateOf(locked, memory.live, memory.simulationTime).nextDueAt,
           ...(locked.continuation === undefined ? {} : { continuation: locked.continuation }),
         });
       },
@@ -1213,7 +1210,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           const simulationTime = BigInt(
             (row.aggregate as { simulationTime: string }).simulationTime,
           );
-          const encodedDocument = (row.aggregate as { document: unknown }).document;
           // The reads remembered while this loaded are this memory's from the start.
           const remembered = this.#seeds;
           this.#seeds = new Map();
@@ -1234,7 +1230,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             cognition,
             visitors,
             learned: new Map(),
-            encodedDocument,
             rows: () => decodeStateRows((row.aggregate as { rows: unknown }).rows),
             admittedHorizon: BigInt(row.horizon as string),
             remembered,
@@ -1243,7 +1238,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               revision: locked.revision,
               headSequence,
               continuation: continuationOf(continuation),
-              clock: clockStateOf(locked, encodedDocument, simulationTime),
+              clock: clockStateOf(locked, live, simulationTime),
               clockPolicyText: (row.clock_policy as string | null) ?? null,
               clockPolicy,
             },
@@ -1262,19 +1257,38 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     if (this.#writing || this.#writable() === 0) return;
     const written = Promise.withResolvers<void>();
     this.#writing = written.promise;
-    void this.#writeQueued(() => {
+    const done = () => {
       this.#writing = undefined;
       written.resolve();
       this.#pump();
-    });
+    };
+    const open = this.#lingering;
+    this.#lingering = undefined;
+    if (open) open(done);
+    else void this.#writeQueued(done);
+  }
+
+  /** Hands the open connection to the next write, or `undefined` once none has come for a while. */
+  #linger(): Promise<(() => void) | undefined> {
+    const next = Promise.withResolvers<(() => void) | undefined>();
+    const timer = setTimeout(() => {
+      this.#lingering = undefined;
+      next.resolve(undefined);
+    }, WRITE_CONNECTION_LINGER_MS);
+    this.#lingering = (done) => {
+      clearTimeout(timer);
+      next.resolve(done);
+    };
+    return next.promise;
   }
 
   /**
-   * Writes batches, one after another on one connection, until nothing is queued: a busy place pays
-   * for connecting, and PostgreSQL for planning the stored function, once and not at every batch. A
-   * failed batch ends the connection, and the next opens its own. `done` runs once the last batch is
-   * settled, before the connection closes: the next write does not wait for that. A journal given
-   * one client holds it for each batch's one call only, so its lookups take their turn between them.
+   * Writes batches, one after another on one connection, until none has come for
+   * `WRITE_CONNECTION_LINGER_MS`: a busy place pays for connecting, and PostgreSQL for planning the
+   * stored function, once and not at every batch. A failed batch ends the connection, and the next
+   * opens its own. `done` runs once the last queued batch is settled: no act waits for the connection
+   * to close. A journal given one client holds it for each batch's one call only, so its lookups take
+   * their turn between them.
    */
   async #writeQueued(done: () => void): Promise<void> {
     if (this.#client !== undefined) return void (await this.#write(this.#open).finally(done));
@@ -1282,10 +1296,17 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     try {
       await this.#open(async (client) => {
         began = true;
-        try {
-          while ((await this.#write((work) => work(client))) && this.#writable() > 0);
-        } finally {
-          done();
+        for (let settled: (() => void) | undefined = done; settled !== undefined; ) {
+          let next: Promise<(() => void) | undefined> | undefined;
+          try {
+            let wrote: boolean;
+            do wrote = await this.#write((work) => work(client));
+            while (wrote && this.#writable() > 0);
+            if (wrote) next = this.#linger();
+          } finally {
+            settled();
+          }
+          settled = await next;
         }
       });
     } catch (error) {
@@ -1529,6 +1550,12 @@ function rollbackWatching(
 const UNDEFINED_FUNCTION = "42883";
 /** How many recent batch sizes a journal keeps; its counters keep the totals. */
 const BATCH_HISTORY = 64;
+/**
+ * How long a write's connection stays open for the next batch. Decision (issue 1968): 1 s, past a far
+ * database's round trip and the answered clients' next acts, short enough that a quiet place soon
+ * holds no socket. No batch waits for it.
+ */
+const WRITE_CONNECTION_LINGER_MS = 1_000;
 
 /** The visitor a visitor act runs as; none for any other act. */
 function callerOf(request: JournalExecuteRequest): PlaceCaller | undefined {
@@ -1766,7 +1793,7 @@ const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(
 /** The clock facts of a place state that an act can change. */
 function clockStateOf(
   locked: LockedPartitionState,
-  encodedDocument: unknown,
+  live: LivePartition,
   simulationTime: bigint,
 ): PlaceClockState {
   return {
@@ -1774,7 +1801,7 @@ function clockStateOf(
     revision: locked.revision,
     continuation: locked.continuation !== undefined,
     nextDueAt: leastDue([
-      processDeadline(encodedDocument),
+      processDeadline(live.head),
       ...locked.schedules.map((schedule) => BigInt(schedule.dueAt)),
     ]),
   };
@@ -1825,7 +1852,6 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
   // `append_command` stores `continuation ?? null`: a committed state without one has none.
   const continuation = append.continuation ?? undefined;
   memory.continuation = continuationOf(continuation);
-  memory.encodedDocument = state.document;
   memory.rows = () => state.rows;
   memory.simulationTime = state.simulationTime;
   if (append.rowChanges !== undefined) {
@@ -1869,33 +1895,14 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
 }
 
 /**
- * The earliest deadline among the document's processes and promises: what PostgreSQL derives as
- * `partition_states.next_process_due_at` (`clockgrove.world_process_deadline`), from the same
- * canonical node.
+ * The earliest deadline among the state's processes and promises: what PostgreSQL derives from the
+ * stored document as `partition_states.next_process_due_at` (`clockgrove.world_process_deadline`).
  */
-function processDeadline(document: unknown): bigint | null {
-  const field = (node: unknown, name: string): unknown =>
-    Array.isArray(node) && Array.isArray(node[1])
-      ? (node[1] as unknown[]).find(
-          (entry): entry is [string, unknown] => Array.isArray(entry) && entry[0] === name,
-        )?.[1]
-      : undefined;
-  const state = field(field(document, "header"), "state");
-  let least: bigint | null = null;
-  for (const [section, name] of [
-    ["processes", "nextAt"],
-    ["promises", "deadline"],
-  ] as const) {
-    const list = field(state, section);
-    if (!Array.isArray(list) || !Array.isArray(list[1])) continue;
-    for (const cursor of list[1] as unknown[]) {
-      const next = field(cursor, name);
-      if (!Array.isArray(next) || next[0] !== "bigint" || typeof next[1] !== "string") continue;
-      const due = BigInt(next[1]);
-      if (least === null || due < least) least = due;
-    }
-  }
-  return least;
+function processDeadline({ processes, promises }: LivePartition["head"]): bigint | null {
+  return leastDue([
+    ...(processes ?? []).map(({ nextAt }) => nextAt),
+    ...(promises ?? []).map(({ deadline }) => deadline),
+  ]);
 }
 
 function continuationOf(
@@ -1977,7 +1984,8 @@ function storedAnswers(
   headSequence: bigint,
   row: unknown,
 ): JournalExecuteResult[] {
-  const { streamSequence, recordedAt } = (row as { written?: Record<string, unknown> }).written ?? {};
+  const { streamSequence, recordedAt } =
+    (row as { written?: Record<string, unknown> }).written ?? {};
   if (typeof streamSequence !== "string" || typeof recordedAt !== "string")
     throw new TypeError("PostgreSQL returned a malformed place batch");
   let stream = BigInt(streamSequence);
