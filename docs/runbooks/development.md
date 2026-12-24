@@ -195,13 +195,10 @@ Exceptions live in `scripts/supply-chain.mjs`, keyed by exact `name@version`:
 
 An `OR` licence passes when any alternative is allowed. A transient registry failure is retried, up to 5 attempts in all, then reported as `registry unavailable`, not as a licence failure.
 
-Contract drift: `scripts/contracts.generated.json` holds one digest per contract file, so a contract change cannot land without its digest line. The contract version is one `sha256:` digest of the set, never hand-assigned. Drift is measured on parsed syntax; formatting, comments and import order do not count. `node scripts/contract-drift.mjs . --generate` rewrites the inventory and prints the version.
+Contract drift: `node scripts/contract-drift.mjs`, part of `pnpm check`, compares the checkout, uncommitted files included, with its [base commit](testing.md#budget-checked-by-pnpm-check). It prints the contract version and names each contract added, changed or removed. Drift is measured on parsed syntax; formatting, comments and import order do not count. No hash is committed and nothing is regenerated.
 
-- The inventory also records the scene protocol's pinned sources and text (`sceneSpecification`) and the successor vocabulary (`successorVocabulary`).
-- Generation refuses a changed pinned source while `docs/protocols/scene-protocol.md` is unchanged.
-- Generation refuses an inventory that does not parse or lacks `sceneSpecification`. On a merge conflict, take the default branch's inventory, then regenerate.
-
-
+- A changed scene protocol source or successor vocabulary is refused while `docs/protocols/scene-protocol.md` is unchanged.
+- Without a base commit the check fails: fetch `origin/main` or set `CONTRACT_BASE_COMMIT`.
 
 ## Runtime composition
 

@@ -12,7 +12,6 @@ import type {
 } from "@clockgrove/application";
 import {
   canonicalBytes,
-  encodeCanonicalNode,
   JOURNAL_EVENT_REGISTRY,
   mintAuthorityDecisionId,
   TRUSTED_ID_PREFIX,
@@ -1391,19 +1390,19 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     if (job.actorId === null) return true;
     // Canonical death commits hold this same physical state row before cognition writes.
     // Heads before states, as begin_command.
-    const physical = await this.client.query(
-      `SELECT state.partition_id, state.document @> $4::jsonb AS present
-         FROM clockgrove.lock_partition_states($1,$2,$3,ARRAY(
-           SELECT partition_id FROM clockgrove.partition_states
-            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND document @> $4::jsonb)) state`,
-      [
-        job.tenantId,
-        job.worldId,
-        job.timelineId,
-        JSON.stringify(encodeCanonicalNode({ state: { entities: [{ objectId: job.actorId }] } })),
-      ],
+    const actor = [job.tenantId, job.worldId, job.timelineId, job.actorId];
+    const locked = await this.client.query(
+      `SELECT held FROM clockgrove.lock_partition_states($1,$2,$3,ARRAY(
+         SELECT clockgrove.partitions_holding($1,$2,$3,$4))) AS held`,
+      actor,
     );
-    return (physical.rows as Row[]).every((row) => row.present === true);
+    if (locked.rows.length === 0) return true;
+    // A second statement, so it reads what the commit that held the lock left.
+    const present = await this.client.query(
+      "SELECT count(*)::integer AS held FROM clockgrove.partitions_holding($1,$2,$3,$4)",
+      actor,
+    );
+    return Number((present.rows[0] as Row).held) >= locked.rows.length;
   }
 
   // A workflow retry may reach the job before the durable reaction does.

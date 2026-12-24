@@ -1037,6 +1037,9 @@ export class PostgreSqlCommandOwner {
    * Runs a client act at earned time: the due work before it first, then `act` under the time and
    * clock policy it earned, again after any boundary it meets or a clock change since. With `place`,
    * the due work steps on the place's memory and goes into its batches before the act.
+   *
+   * After its boundary step the act runs at that step's time, or where the place has moved on to
+   * since. Time read again then would owe another step: a water holder integrates over any span.
    */
   private async withEarnedClock<T>(
     scope: RuntimeScope,
@@ -1048,12 +1051,14 @@ export class PostgreSqlCommandOwner {
   ): Promise<T> {
     const apart = <R>(work: () => Promise<R>) => (place ? place.journal.exclusive(work) : work());
     const budget = newCatchUpBudget();
+    let settledAt: bigint | undefined;
+    const wallTime = () => settledAt ?? trustedWallTime();
     for (;;) {
-      const remembered = place && (await this.earnedInPlace(place, scope, trustedWallTime, budget));
+      const remembered = place && (await this.earnedInPlace(place, scope, wallTime, budget));
       const run =
         remembered ??
         (await apart(() =>
-          this.catchUpToEarned(scope, trustedWallTime(), ownerGeneration, budget, correlationId),
+          this.catchUpToEarned(scope, wallTime(), ownerGeneration, budget, correlationId),
         ));
       const attempted = performance.now();
       try {
@@ -1067,12 +1072,14 @@ export class PostgreSqlCommandOwner {
           if (run.earned === undefined) throw error;
           // The boundaries ran as their own step; the command's transaction runs again after them.
           // On a place's memory that step goes into its batches, and the memory stays.
+          const boundaryAt = trustedWallTime();
+          settledAt = boundaryAt;
           const facts = place?.journal.clockFacts(scope);
           if (place !== undefined && facts !== undefined)
-            await this.boundaryInPlace(place, scope, facts, trustedWallTime(), budget);
+            await this.boundaryInPlace(place, scope, facts, boundaryAt, budget);
           else
             await apart(() =>
-              this.boundaryStep(scope, trustedWallTime(), ownerGeneration, budget, correlationId),
+              this.boundaryStep(scope, boundaryAt, ownerGeneration, budget, correlationId),
             );
           this.retried(scope, "catching_up");
         }
@@ -1082,7 +1089,11 @@ export class PostgreSqlCommandOwner {
           ++budget.used > OVERDUE_DEADLINE_LIMIT
         )
           throw error;
-        else this.retried(scope);
+        else {
+          // Time under the new policy is read afresh.
+          settledAt = undefined;
+          this.retried(scope);
+        }
       }
     }
   }
@@ -1525,6 +1536,12 @@ export class PostgreSqlCommandOwner {
       `route:${input.scope.spaceId}:${authorization.principalId}`,
       route,
     ) ?? route());
+    const visitors = async () =>
+      this.carryingVisitors(
+        authorization,
+        input.scope,
+        await this.reader.installedResources(authorization, input.scope, ["policies", "spaces"]),
+      );
     const previewHead = previewPrefix
       ? await this.reader.clockOwner(input.scope, ownerGeneration, undefined, context.correlationId)
       : undefined;
@@ -1645,14 +1662,10 @@ export class PostgreSqlCommandOwner {
           : {}),
         ...(isVisitorCommand(command.type)
           ? {
-              visitors: await this.carryingVisitors(
-                authorization,
-                input.scope,
-                await this.reader.installedResources(authorization, input.scope, [
-                  "policies",
-                  "spaces",
-                ]),
-              ),
+              visitors: await (place?.journal.remember(
+                `visitors:${input.scope.worldId}:${authorization.principalId}`,
+                visitors,
+              ) ?? visitors()),
             }
           : {}),
         ...(kernel ? { kernel } : {}),
@@ -1685,8 +1698,7 @@ export class PostgreSqlCommandOwner {
     const policyVersion = facts.policy.version;
     if (!facts.policy.running) return { policyVersion };
     const earned = clockEarnedSimulationTime(facts.policy, wallTime);
-    if (facts.continuation || (facts.nextDueAt !== null && facts.nextDueAt <= earned))
-      return undefined;
+    if (facts.continuation || dueBefore(facts, earned)) return undefined;
     return earned > facts.simulationTime ? { earned, policyVersion } : { policyVersion };
   }
 
@@ -1825,7 +1837,7 @@ export class PostgreSqlCommandOwner {
     for (;;) {
       if (owner === undefined || owner.previewStopped || !owner.policy.running) return undefined;
       const earned = clockEarnedSimulationTime(owner.policy, wallTime);
-      if (!owner.continuation && (owner.nextDueAt === null || owner.nextDueAt > earned))
+      if (!owner.continuation && !dueBefore(owner, earned))
         return earned > owner.simulationTime
           ? { earned, policyVersion: owner.policy.version }
           : undefined;
@@ -2702,6 +2714,14 @@ export function clockAdvanceComplete(owner: ClockOwnerState, through: bigint): b
 function nextThrough(owner: Pick<ClockOwnerState, "nextDueAt" | "simulationTime">): bigint {
   const { nextDueAt, simulationTime } = owner;
   return nextDueAt === null || nextDueAt < simulationTime ? simulationTime : nextDueAt;
+}
+
+/** Whether work is due at or before the time an act runs at: `earned`, or stored time when later. */
+function dueBefore(
+  { nextDueAt, simulationTime }: Pick<ClockOwnerState, "nextDueAt" | "simulationTime">,
+  earned: bigint,
+): boolean {
+  return nextDueAt !== null && (nextDueAt <= earned || nextDueAt <= simulationTime);
 }
 
 /**

@@ -1,11 +1,9 @@
 import {
   type BranchChangesetCatalog,
-  decodeCanonicalNode,
   type ForkResult,
   type RuntimeAuthorizationScope,
 } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
@@ -14,6 +12,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { recordCommittedRuleFirings } from "../../src/rule-firings.js";
 import { PostgreSqlCommandOwner } from "../../src/world-commands.js";
+import { decodeStored, storedState } from "../stored-state.js";
 import { advanceCommand } from "../world-fixture.js";
 import { fixtureForkAuthor, forkFixtureWorld } from "./fork.js";
 import type { NativeWorldOwner } from "./native-harness.js";
@@ -108,12 +107,10 @@ export function authoringPhysicalState(
 ) {
   return owner.withSqlClient(async (db) => {
     const row = await db.query(
-      "SELECT document FROM clockgrove.partition_states WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4",
+      `SELECT ${storedState()} AS stored FROM clockgrove.partition_states WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4`,
       [scope.tenantId, scope.worldId, timelineId, scope.spaceId],
     );
-    return (
-      decodeCanonicalNode((row.rows[0] as { document: unknown }).document) as { state: WorldState }
-    ).state;
+    return decodeStored((row.rows[0] as { stored: unknown }).stored).state;
   });
 }
 

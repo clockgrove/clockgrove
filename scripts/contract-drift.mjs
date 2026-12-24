@@ -1,8 +1,14 @@
+// Contract hashes are computed here, never committed (issue 2137): the contract version from the
+// sources, and drift from a comparison of the checkout with its base commit.
+//
+//   node scripts/contract-drift.mjs [root]   names each contract changed since the base
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { baseCommit } from "./check-test-budget.mjs";
 
 const sourceDirectory = "packages/contracts/src";
 const { SyntaxKind } = ts;
@@ -66,7 +72,7 @@ export function contractDigest(name, text) {
   };
   return createHash("sha256").update(serialize(file)).digest("hex");
 }
-// Inventory checks and regeneration often revisit the same sources. Compare the exact bytes so
+// The checks often revisit the same sources. Compare the exact bytes so
 // edits, including ones that leave file metadata unchanged, always recompute the digest.
 const digestCache = new Map();
 const maxCachedDigests = 256;
@@ -98,7 +104,50 @@ export async function contractInventory(root) {
     (name) => readFile(path.join(root, sourceDirectory, name), "utf8"),
   );
 }
-// The contract version is derived from the committed per-file digests, never hand-assigned, so two
+function gitOutput(root, args, input) {
+  return execFileSync("git", args, { cwd: root, input, maxBuffer: 64 * 1024 * 1024 });
+}
+// The texts of `names` at a commit, by name; a file the commit does not hold is left out.
+function textsAt(root, revision, names) {
+  const requests = names.map((name) => `${revision}:${name}\n`).join("");
+  const output = gitOutput(root, ["cat-file", "--batch"], requests);
+  const texts = {};
+  let offset = 0;
+  for (const name of names) {
+    const end = output.indexOf("\n", offset);
+    const size = / blob (\d+)$/u.exec(output.toString("utf8", offset, end))?.[1];
+    offset = end + 1;
+    if (size === undefined) continue;
+    texts[name] = output.toString("utf8", offset, offset + Number(size));
+    offset += Number(size) + 1;
+  }
+  return texts;
+}
+// The contract sources at a commit, by their path under the source directory.
+function contractSourcesAt(root, revision) {
+  const names = gitOutput(root, [
+    "ls-tree",
+    "-rz",
+    "--name-only",
+    revision,
+    "--",
+    `${sourceDirectory}/`,
+  ])
+    .toString()
+    .split("\0")
+    .filter((name) => name.endsWith(".ts"));
+  return Object.fromEntries(
+    Object.entries(textsAt(root, revision, names)).map(([name, text]) => [
+      name.slice(sourceDirectory.length + 1),
+      text,
+    ]),
+  );
+}
+export async function contractInventoryAt(root, revision) {
+  const sources = contractSourcesAt(root, revision);
+  return inventory(Object.keys(sources), (name) => sources[name]);
+}
+// The contract version is derived from the per-file digests, never hand-assigned, so two
 // pull requests that change different contracts merge in either order without predicting each
 // other's number (issue 237). Any change to a contract's meaning changes its digest, so it changes
 // the version; the same contract set always has the same version.
@@ -111,8 +160,7 @@ export function contractVersion(files) {
 // and each top-level statement except imports, with function declaration bodies left out. Fixes
 // inside a decoder function do not move it; a field, type, alias, constant (arrow functions
 // included), class body, export, signature or new scene file does. Each file is digested by the
-// contract-drift parse, so formatting and comments never count. The committed value lives in
-// `successorVocabulary` of the generated inventory (issue 686), never in a hand-edited file.
+// contract-drift parse, so formatting and comments never count.
 export function successorVocabularyDigest(sources) {
   const files = Object.keys(sources)
     .filter((name) => /^scene-[\w-]+\.ts$/u.test(name))
@@ -144,10 +192,8 @@ export async function contractSources(root) {
   );
 }
 
-// The scene protocol specification describes these sources. Their digests and the digest of the
-// specification's text are recorded in the generated inventory, so a protocol change cannot be
-// regenerated without its specification in the diff, and no digest is written in the prose.
-export const INVENTORY = "scripts/contracts.generated.json";
+// The scene protocol specification describes these sources: a change to one of them, or to the
+// successor vocabulary, is refused unless the same change edits the specification's text.
 export const SCENE_SPEC = "docs/protocols/scene-protocol.md";
 export const PINNED_SOURCES = [
   "packages/contracts/schema/scene-connection.mjs",
@@ -167,105 +213,70 @@ export const PINNED_SOURCES = [
   "packages/client/src/scene-stream.ts",
   "packages/client/src/world-client.ts",
 ];
-const regenerate = `node scripts/contract-drift.mjs . --generate`;
-async function sceneSpecification(root) {
-  const sources = {};
+// The checkout, uncommitted files included, against its base: CONTRACT_BASE_COMMIT in CI (the first
+// parent of a pull request's or the merge queue's commit), else Pendulum's base, else the merge
+// base with origin/main.
+function comparisonBase(root, base = baseCommit(root)) {
+  if (!base)
+    throw new Error(
+      "contract drift: no base commit to compare with; fetch origin/main or set CONTRACT_BASE_COMMIT",
+    );
+  return base;
+}
+// Compared as the blob git would store: a checkout's line-ending conversion is no edit.
+function specificationChanged(root, base) {
+  const blob = gitOutput(root, ["hash-object", `--path=${SCENE_SPEC}`, SCENE_SPEC]);
+  const before = gitOutput(root, ["ls-tree", base, "--", SCENE_SPEC]);
+  return !before.toString().includes(blob.toString().trim());
+}
+async function changedPinnedSources(root, base) {
+  const before = textsAt(root, base, PINNED_SOURCES);
+  const changed = [];
   for (const name of PINNED_SOURCES) {
     const text = await readFile(path.join(root, name), "utf8").catch(() => undefined);
     if (text === undefined) throw new Error(`scene protocol specification: ${name} is missing`);
-    sources[name] = cachedContractDigest(
-      name.startsWith(`${sourceDirectory}/`) ? name.slice(sourceDirectory.length + 1) : name,
-      text,
-    );
+    if (
+      before[name] !== text &&
+      (before[name] === undefined ||
+        contractDigest(name, before[name]) !== contractDigest(name, text))
+    )
+      changed.push(name);
   }
-  const document = createHash("sha256")
-    .update(await readFile(path.join(root, SCENE_SPEC), "utf8"))
-    .digest("hex");
-  return { document, sources };
-}
-async function expectedInventory(root) {
-  return {
-    files: await contractInventory(root),
-    sceneSpecification: await sceneSpecification(root),
-    successorVocabulary: successorVocabularyDigest(await contractSources(root)),
-  };
-}
-async function committedInventory(root) {
-  return JSON.parse(await readFile(path.join(root, INVENTORY), "utf8"));
-}
-// The committed inventory's successor vocabulary digest, for the vocabulary pin.
-export async function committedVocabularyDigest(root) {
-  return (await committedInventory(root)).successorVocabulary;
-}
-// The entries of two inventories that differ, as `section` or `section.name` paths.
-function differences(committed, expected) {
-  const changed = [];
-  const walk = (left, right, prefix) => {
-    for (const key of new Set([...Object.keys(left ?? {}), ...Object.keys(right ?? {})])) {
-      const [a, b] = [left?.[key], right?.[key]];
-      const name = prefix ? `${prefix}.${key}` : key;
-      if (a && b && typeof a === "object" && typeof b === "object") walk(a, b, name);
-      else if (a !== b) changed.push(name);
-    }
-  };
-  walk(committed, expected, "");
   return changed;
 }
-
-// Refuses a committed inventory that differs from the sources and the specification, so a contract
-// change cannot land without its digest line in the diff; returns the contract version and files.
-export async function checkContractDrift(root) {
-  const committed = await committedInventory(root);
-  const expected = await expectedInventory(root);
-  const changed = differences(committed, expected);
-  if (changed.length)
-    throw new Error(
-      `contract drift: regenerate ${INVENTORY} with ${regenerate} (${changed.join(", ")} differ)`,
-    );
-  return { version: contractVersion(expected.files), files: expected.files };
-}
-// Refuses to record a changed scene protocol source while the specification text is unchanged
-// against the committed inventory, so a protocol change carries its specification change. Only a
-// missing inventory skips that rule; one that does not parse (conflict markers, say) or has no
-// `sceneSpecification` is refused, so the rule cannot be bypassed by a broken inventory.
-// A blank line between entries keeps neighbouring digests in separate merge hunks, so pull requests
-// that change adjacent contract files merge without a textual conflict.
-export async function generateContractInventory(root) {
-  let committed;
-  try {
-    committed = await committedInventory(root);
-  } catch (error) {
-    if (error?.code !== "ENOENT")
-      throw new Error(
-        `${INVENTORY} cannot be read (${error.message}); take the default branch's ${INVENTORY}, then run ${regenerate}`,
-      );
-  }
-  const expected = await expectedInventory(root);
-  const previous = committed?.sceneSpecification;
-  if (committed && !previous)
-    throw new Error(
-      `${INVENTORY} has no sceneSpecification; take the default branch's ${INVENTORY}, then run ${regenerate}`,
-    );
-  if (previous && previous.document === expected.sceneSpecification.document) {
-    const changed = PINNED_SOURCES.filter(
-      (name) => previous.sources?.[name] !== expected.sceneSpecification.sources[name],
-    );
-    if (changed.length)
-      throw new Error(
-        `scene protocol specification drift: ${changed.join(", ")} changed but ${SCENE_SPEC} did not; update ${SCENE_SPEC} for the change, then run ${regenerate}`,
-      );
-  }
-  await writeFile(
-    path.join(root, INVENTORY),
-    `${JSON.stringify(expected, null, 2).replaceAll(/,\n( +")/gu, ",\n\n$1")}\n`,
+// The vocabulary digest the checkout must have: the base's, or its own once the change edits the
+// specification, which is where a vocabulary change is reviewed.
+export async function reviewedVocabularyDigest(root, declaredBase) {
+  const base = comparisonBase(root, declaredBase);
+  return successorVocabularyDigest(
+    specificationChanged(root, base) ? await contractSources(root) : contractSourcesAt(root, base),
   );
-  return { version: contractVersion(expected.files), files: expected.files };
 }
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const root = path.resolve(process.argv[2] ?? ".");
-  const generate = process.argv.includes("--generate");
-  const { version } = generate
-    ? await generateContractInventory(root)
-    : await checkContractDrift(root);
-  console.log(`contract inventory ${version} ${generate ? "written" : "verified"}`);
+// Names each contract whose meaning differs from the base, so no contract change is silent, and
+// refuses a changed scene protocol source whose specification did not change.
+export async function checkContractDrift(root, declaredBase) {
+  const base = comparisonBase(root, declaredBase);
+  const before = await contractInventoryAt(root, base);
+  const files = await contractInventory(root);
+  const changed = [...new Set([...Object.keys(before), ...Object.keys(files)])]
+    .filter((name) => before[name] !== files[name])
+    .sort()
+    .map((name) => {
+      const kind = !(name in before) ? "added" : !(name in files) ? "removed" : "changed";
+      return `${kind} ${sourceDirectory}/${name}`;
+    });
+  const version = contractVersion(files);
+  console.log(`contracts ${version}: ${changed.length} differ from ${base}`);
+  for (const line of changed) console.log(`  ${line}`);
+  // An annotation shows on the pull request; a passing job's log alone is rarely opened.
+  if (changed.length && process.env.GITHUB_ACTIONS === "true")
+    console.log(`::notice title=Contracts changed::${changed.join(", ")}`);
+  const pinned = await changedPinnedSources(root, base);
+  if (pinned.length && !specificationChanged(root, base))
+    throw new Error(
+      `scene protocol specification drift: ${pinned.join(", ")} changed but ${SCENE_SPEC} did not; update ${SCENE_SPEC} for the change`,
+    );
+  return { version, files, changed };
 }
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  await checkContractDrift(path.resolve(process.argv[2] ?? "."));

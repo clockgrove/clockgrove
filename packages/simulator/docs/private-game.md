@@ -374,7 +374,8 @@ back empty if restored. The pieces of a broken thing start as wet, as hot and as
 In a [shared game](breakage.md#shared-games) a thing another visitor claimed takes no harm from what
 a visitor without the claimer's yes set going. Holding a flame to it, pouring onto it (unless it is
 burning) or pouring out of it is refused `not-yours`. A fire that visitor lit or carried there, and
-the sun, rain or water they carried the thing into, leave it as it is. Water still puts it out.
+the sun, rain or water they carried the thing into, leave it as it is. Water still puts it out. Nor
+does their fire take a part that [holds up](structures.md#consent) another's claimed one.
 
 A holder is a thing with a `capacity`; it holds `water`, `oil` or `grain`. `{ kind: "pour",
 objectId, into? }` pours a carried holder into another holder within reach, the excess spilling

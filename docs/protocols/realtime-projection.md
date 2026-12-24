@@ -187,9 +187,9 @@ The diagnostic `DiagnosticSceneProjection` and `ProjectionMessage`, and the HTTP
 ([living-yard observation](living-yard-observation.md)), are separate contracts that the scene
 reducer does not change.
 
-`pnpm check` pins the scene vocabulary: `scripts/contract-vocabulary.mjs` compares a digest of the
-`scene-*.ts` declarations with `successorVocabulary` in `scripts/contracts.generated.json`, and
-refuses module augmentation and namespaces in contract files.
+`pnpm check` pins the scene vocabulary: `scripts/contract-vocabulary.mjs` refuses `scene-*.ts`
+declarations that differ from the base commit's unless the change edits the
+[specification](scene-protocol.md), and module augmentation and namespaces in contract files.
 
 ## Executable wire examples
 

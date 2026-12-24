@@ -229,8 +229,8 @@ its kind, enqueue order and time, deadline and start time, plus:
 Mailbox order is admission order only; PostgreSQL assigns canonical order at commit.
 
 - **Place batches.** A live place's client act, once stepped into memory (`PostgreSqlPlaceJournal`),
-  frees the lane but keeps its slot and deadline until its batch commits. Clock and rule controls
-  and due work batch. Clock steps free it during writes.
+  frees the lane but keeps its slot and deadline until its batch commits. All but
+  referee acts and confirmations batch. Clock steps free it during writes.
 
 - **Depth.** A client request beyond `maxDepth` client entries (active included) is refused 503
   `owner_mailbox_full`, as `admission` shows; `depth` counts all.

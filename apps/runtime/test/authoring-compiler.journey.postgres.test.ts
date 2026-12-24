@@ -248,7 +248,7 @@ it("retries a genuinely interrupted compiler from its durable state without appl
     expect(started.status).toBe(200);
     expect(decodeCanonicalNode(started.body as never)).toMatchObject({ state: "compiling" });
     const physical = await owner.sql(
-      "SELECT document::text FROM clockgrove.partition_states ORDER BY partition_id",
+      "SELECT state_hash || document::text FROM clockgrove.partition_states ORDER BY partition_id",
     );
     const failed = await invoke("interrupt", { effect: "compile" });
     expect(failed.status).toBe(500);
@@ -268,7 +268,7 @@ it("retries a genuinely interrupted compiler from its durable state without appl
     );
     expect(
       await owner.sql(
-        "SELECT document::text FROM clockgrove.partition_states ORDER BY partition_id",
+        "SELECT state_hash || document::text FROM clockgrove.partition_states ORDER BY partition_id",
       ),
     ).toBe(physical);
     const recovered = await invoke("step");
@@ -291,7 +291,7 @@ it("retries a genuinely interrupted compiler from its durable state without appl
     );
     expect(
       await owner.sql(
-        "SELECT document::text FROM clockgrove.partition_states ORDER BY partition_id",
+        "SELECT state_hash || document::text FROM clockgrove.partition_states ORDER BY partition_id",
       ),
     ).toBe(physical);
   });
