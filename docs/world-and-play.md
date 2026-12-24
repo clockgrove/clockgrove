@@ -90,11 +90,42 @@ document that doesn't link here.
 - [docs/protocols/gazette.md](protocols/gazette.md): a day's paper, and how guests read it
 - [docs/protocols/learning.md](protocols/learning.md): when a learned policy expires
 - [docs/protocols/living-yard-observation.md](protocols/living-yard-observation.md): reading the clock, the day and its feed
-- [docs/protocols/mcp.md](protocols/mcp.md): guests' tools
+- [docs/protocols/mcp/effect-ledger.md](protocols/mcp/effect-ledger.md): a Talk turn's share of remote calls
+- [docs/protocols/mcp/guest-play.md](protocols/mcp/guest-play.md): guests' tools for private games
+- [docs/protocols/mcp/guest-shared-play.md](protocols/mcp/guest-shared-play.md): guests' tools for a shared world
+- [docs/protocols/mcp/owner-events.md](protocols/mcp/owner-events.md): private games started, won or left idle
+- [docs/protocols/mcp/research.md](protocols/mcp/research.md): a Talk turn that waits for a remote call
+- [docs/protocols/mcp/visitor-events.md](protocols/mcp/visitor-events.md): telling a player what happens, and when a game ends
+- [docs/protocols/mcp/writes.md](protocols/mcp/writes.md): who approves a Talk turn's write
 - [docs/protocols/media-desk.md](protocols/media-desk.md): sound for private games and shared-space turns
 - [docs/protocols/personal-details.md](protocols/personal-details.md): the check on players' words, private games included
 - [docs/protocols/preview.md](protocols/preview.md): a stopped preview's clock
 - [docs/protocols/private-games.md](protocols/private-games.md): private games over HTTP
+- [docs/protocols/private-games/actions.md](protocols/private-games/actions.md): what a player may do, and what each act names
+- [docs/protocols/private-games/answers.md](protocols/private-games/answers.md): what an answer to a turn says
+- [docs/protocols/private-games/assists.md](protocols/private-games/assists.md): help that takes no turn
+- [docs/protocols/private-games/carry-on.md](protocols/private-games/carry-on.md): a pass to go on in another app
+- [docs/protocols/private-games/caves.md](protocols/private-games/caves.md): caves for one or several
+- [docs/protocols/private-games/characters.md](protocols/private-games/characters.md): talking to characters, and the turn it takes
+- [docs/protocols/private-games/client-calls.md](protocols/private-games/client-calls.md): playing a turn from a program, and the owner's record of calls
+- [docs/protocols/private-games/copy.md](protocols/private-games/copy.md): copying a game up to a turn
+- [docs/protocols/private-games/deploy-files.md](protocols/private-games/deploy-files.md): serving private games from a deployed world
+- [docs/protocols/private-games/expeditions.md](protocols/private-games/expeditions.md): what uses up the light, and what takes no turn
+- [docs/protocols/private-games/hosted.md](protocols/private-games/hosted.md): a deployed world's games and guest tokens
+- [docs/protocols/private-games/list.md](protocols/private-games/list.md): the owner's list of games
+- [docs/protocols/private-games/model-costs.md](protocols/private-games/model-costs.md): what a private game cost
+- [docs/protocols/private-games/model-requests.md](protocols/private-games/model-requests.md): reading what a private game asked a model
+- [docs/protocols/private-games/narrator.md](protocols/private-games/narrator.md): the voice a private game is told in
+- [docs/protocols/private-games/news.md](protocols/private-games/news.md): news while a player is away
+- [docs/protocols/private-games/perceptions.md](protocols/private-games/perceptions.md): following what a player notices
+- [docs/protocols/private-games/play-together.md](protocols/private-games/play-together.md): inviting, joining and leaving
+- [docs/protocols/private-games/programs.md](protocols/private-games/programs.md): programs that play for guests
+- [docs/protocols/private-games/referee.md](protocols/private-games/referee.md): acts in a player's own words, and which take a turn
+- [docs/protocols/private-games/refusals.md](protocols/private-games/refusals.md): refused acts, which take no turn
+- [docs/protocols/private-games/requests.md](protocols/private-games/requests.md): reading, acting, undoing and starting over
+- [docs/protocols/private-games/start-and-resume.md](protocols/private-games/start-and-resume.md): how a guest starts a game, and how long it lasts
+- [docs/protocols/private-games/storage-and-limits.md](protocols/private-games/storage-and-limits.md): how many turns and games are kept
+- [docs/protocols/private-games/together.md](protocols/private-games/together.md): acts that take two in a private game
 - [docs/protocols/rules.md](protocols/rules.md): rules that fire as time advances
 - [docs/protocols/runs.md](protocols/runs.md): the attempts at a Talk turn
 - [docs/protocols/runtime-world-commands.md](protocols/runtime-world-commands.md): clock commands and overdue work

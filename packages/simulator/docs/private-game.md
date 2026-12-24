@@ -732,7 +732,7 @@ steadied way, a lift of what is too much for one, a yes and letting go, with who
 
 ## Find a way back or list actions
 
-The host can offer these reads when the player enables [assists](../../../docs/protocols/private-games.md).
+The host can offer these reads when the player enables [assists](../../../docs/protocols/private-games/assists.md).
 Neither spends a turn or changes the journal.
 
 - `game.wayBack("Lighthouse hall")` returns the shortest list of `{ exit, place }` steps
@@ -1069,7 +1069,7 @@ resumed.view().commands; // includes "go seep"
 ```
 
 `world.start(issuer)`, `resume` and `replay` also play an expedition in the structured actions
-of any private game, as the [HTTP protocol](../../../docs/protocols/private-games.md#expeditions)
+of any private game, as the [HTTP protocol](../../../docs/protocols/private-games/expeditions.md)
 describes. Its journal records each action with the expedition command it played, so resume and
 replay rebuild the game and refuse a journal whose commands differ. A character the pack lists in
 `game.characters` beside the expedition stands in its seeded place, is listed in `people` there

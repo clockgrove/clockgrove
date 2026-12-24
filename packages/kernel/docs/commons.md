@@ -104,7 +104,7 @@ and rejects a revision gap or an earlier time.
 the visitor's anchor. The look lists the made objects in its space as
 `made: [{ id, name, description }]` and the open proposals as
 `proposals: [{ id, settingId, optionId, yes, no }]`. [Guests](../../../docs/world-and-play.md#player) use the MCP tool `shared_commons`
-([MCP](../../../docs/protocols/mcp.md)).
+([MCP](../../../docs/protocols/mcp/guest-shared-play.md)).
 
 ## Visitor plots
 
@@ -123,7 +123,7 @@ a commons refusal is. Success commits `{ revision, simulationTime, fact }` with 
 state rather than `applyCommonsFact`, at the event's recorded simulation time. A watering,
 clearing or planting fact's `growth` records `growingMs`,
 `wetnessRemainder` and `integratedAt` as decimal strings, as the journal stores no bigints;
-replay reads them back as bigints. Guests read their plot with `shared_plot {plotId?, since?}` ([MCP](../../../docs/protocols/mcp.md)),
+replay reads them back as bigints. Guests read their plot with `shared_plot {plotId?, since?}` ([MCP](../../../docs/protocols/mcp/guest-shared-play.md)),
 served by `POST /v1/runtime/visitors/plot`. Only the holder or a helper may read it; otherwise it
 answers `not-yours`. Without `plotId`, a persona holding no plot gets `{plot: null, open}`: each
 open plot as `{id, name, placeId, free}`, so a guest learns the ids to claim. It lists only a plot

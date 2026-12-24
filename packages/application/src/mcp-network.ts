@@ -34,7 +34,8 @@ export function safeMcpNetworkRefusal(error: unknown): McpRefusal | undefined {
 /**
  * Verify the original HTTPS hostname and connect only to admittedAddresses. Only the deployment-owned
  * fixture staging adapter for mcp-staging.clockgrove.dev may substitute Workers strict public fetch
- * for IP pinning. SafeMcpHttpClient still checks DNS before and after each hop (docs/protocols/mcp.md).
+ * for IP pinning. SafeMcpHttpClient still checks DNS before and after each hop
+ * (docs/protocols/mcp/discovery.md).
  * It must honor manual redirects and the abort signal, without logging credentials or bodies.
  */
 export interface McpNetworkPort {

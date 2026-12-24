@@ -91,7 +91,7 @@ filter, a `words` or `full` level with neither kind, and a key of the other kind
 ## Guests in the shared space
 
 Set `sharedGuests: true` to let [guests](../../../docs/world-and-play.md#player) join the world's shared space through its
-`/mcp` ([guest shared play](../../../docs/protocols/mcp.md#guest-shared-play)). Omitted or false,
+`/mcp` ([guest shared play](../../../docs/protocols/mcp/guest-shared-play.md)). Omitted or false,
 guests play only private games.
 
 A guest's token grants no media. Optional `guestMedia` lists the kinds the world's owner grants every

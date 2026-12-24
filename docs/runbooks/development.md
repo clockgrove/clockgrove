@@ -285,7 +285,7 @@ A world debugger is a client's view. The engine serves its evidence to the owner
 
 A pack's checks are `clockgrove pack build` and `pack test` ([CLI](../../packages/simulator/docs/cli.md#pack-commands)).
 
-A coding agent reads the same evidence through a deployed world's first-party MCP endpoint, `https://<your-origin>/mcp` ([world MCP](../protocols/mcp.md#first-party-server-readiness), [setup](runtime.md#first-party-world-mcp-connection)). It passes an owner token from one of the world's [trusted issuers](runtime.md#trusted-token-issuers), obtained from the game's own sign-in; the engine issues none. Each exchange reads under the owner's current grants. `pnpm dev:world` relays no MCP.
+A coding agent reads the same evidence through a deployed world's first-party MCP endpoint, `https://<your-origin>/mcp` ([world MCP](../protocols/mcp/world-tools.md), [setup](runtime.md#first-party-world-mcp-connection)). It passes an owner token from one of the world's [trusted issuers](runtime.md#trusted-token-issuers), obtained from the game's own sign-in; the engine issues none. Each exchange reads under the owner's current grants. `pnpm dev:world` relays no MCP.
 
 - **Claude Code:** `claude mcp add --transport http clockgrove https://<your-origin>/mcp --header "Authorization: Bearer <token>"`.
 - **Codex:** in `~/.codex/config.toml` add `[mcp_servers.clockgrove]` with `url = "https://<your-origin>/mcp"` and `bearer_token_env_var = "CLOCKGROVE_MCP_TOKEN"`; start Codex with that variable set.

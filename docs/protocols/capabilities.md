@@ -37,7 +37,7 @@ carry no actor, principal, world or timeline override.
 
 `actor-write` writes only the actor's own attention or cognition, never the world or an outside
 system. Like `read`, it needs no per-call approval. `inspect` and `why` run through the governed
-research loop ([MCP](mcp.md#governed-research)); without research
+research loop ([MCP](mcp/research.md)); without research
 composition they are refused `not_executable`. A registered capability alone never activates an
 adapter.
 
@@ -76,7 +76,7 @@ delegate them.
 
 | Grant | Allows |
 | --- | --- |
-| `runtime:mcp-install` | Install, review, bind and revoke remote MCP servers ([MCP](mcp.md#canonical-installation-governance)). |
+| `runtime:mcp-install` | Install, review, bind and revoke remote MCP servers ([MCP](mcp/installations.md#canonical-installation-governance)). |
 | `runtime:usage-webhook` | Register a usage webhook or a usage admission hook ([usage](usage.md)). |
 | `runtime:world-purchase` | Report purchase grants and refunds, and define [offers](usage.md#offers) ([purchase grants](usage.md#purchase-grants)). No other grant implies it, and an actor or system identity never holds it by ownership. |
 | `runtime:world-ingest` | Post a source to a world ([context ingestion](context-ingestion.md)). Must be granted explicitly; owners do not hold it by default. |
@@ -167,7 +167,7 @@ optional `command` carries the same facts (`TalkCommandOutcome`, [conversations]
 ## Remote MCP capabilities
 
 `resolveMcpCapabilityRegistry` adds reviewed remote tool versions to this registry; see
-[binding admission](mcp.md#scoped-binding-policy-and-registry-admission). Remote metadata is data,
+[binding admission](mcp/bindings.md). Remote metadata is data,
 never instructions. Version names encode the full pin. The model sees only held capability names
 and bounded input schemas, as untrusted catalog data.
 
@@ -175,7 +175,7 @@ Local actors reload admission through `actor_mcp_admission` before claim, model 
 proposal. Installation and binding changes announce their revision through `reconcileCapabilities`;
 a missed notification cannot keep a stale grant. Hosted remote admission is off; internal
 definitions still work there. Protected writes need an exact per-call approval
-([governed writes](mcp.md#governed-writes-and-human-controls)).
+([governed writes](mcp/writes.md#governed-writes-and-human-controls)).
 
 ## Proactive delivery producer
 
