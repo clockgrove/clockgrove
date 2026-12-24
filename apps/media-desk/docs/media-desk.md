@@ -444,7 +444,7 @@ It works the same for every kind of private game, played alone or with others, b
 
 ### Why strips
 
-"Show me why" (issue 1801) draws the chain of causes behind something the player perceived as one picture of three to six captioned panels (`src/picture/why-strip.ts`). The game gives the chain ([`GET /why?chain=ID`](../../../docs/protocols/private-games.md)), and the client SDK's `whyPanels` turns it into panels in the chain's own words:
+"Show me why" (issue 1801) draws the chain of causes behind something the player perceived as one picture of three to six captioned panels (`src/picture/why-strip.ts`). The game gives the chain ([`GET /why?chain=ID`](../../../docs/protocols/private-games/requests.md)), and the client SDK's `whyPanels` turns it into panels in the chain's own words:
 
 - One panel for each step, the latest six of a longer chain. In a chain of one or two steps each change is told as its act and then its outcome, and a single change alone begins with how the thing was.
 - A step the player did not perceive is a mystery panel, captioned "Something happened that you didn't see." The game sends nothing else of it, so neither the desk nor the painter knows it. Being told of it changes nothing; a player who saw it has it in their chain.

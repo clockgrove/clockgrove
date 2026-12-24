@@ -1623,8 +1623,8 @@ Lowering capacity below reserved units is refused.
 ## External-effects recovery
 
 The local research composition runs a typed consumer for admitted effect intents on the
-`external-effects` Queue ([MCP execution boundary](../protocols/mcp.md#queue-execution-boundary),
-[canonical admission](../protocols/mcp.md#canonical-read-admission)). Hosted
+`external-effects` Queue ([MCP execution boundary](../protocols/mcp/effect-ledger.md#queue-execution-boundary),
+[canonical admission](../protocols/mcp/effect-ledger.md#canonical-read-admission)). Hosted
 activation stays guarded.
 
 **Kill switch.** With the privileged admission connection, call
@@ -1668,7 +1668,7 @@ above 0, at most 15 s); the 60 s window is fixed. A sealed result is reused; an 
 
 ### Recording an uncertain-write finding
 
-On fixture staging, `clockgrove_runtime` appends scoped [resolutions](../protocols/mcp.md#uncertainty-resolution)
+On fixture staging, `clockgrove_runtime` appends scoped [resolutions](../protocols/mcp/writes.md#uncertainty-resolution)
 through `/v1/runtime/effects/resolve`. The executor has no ledger access.
 
 1. Confirm the attempt is terminal `uncertain`. If its intent is unsettled, call
@@ -1731,7 +1731,7 @@ server-to-client requests.
 | `changeset_prepare`, `changeset_apply` | always refused `changesets_unavailable_until_wave_7` |
 
 Why shows the MCP channel, named by the verifying issuer
-([readiness contract](../protocols/mcp.md#first-party-server-readiness)).
+([readiness contract](../protocols/mcp/world-tools.md#command-attribution-and-receipts)).
 
 ### Limits and revocation
 
@@ -1769,7 +1769,7 @@ with `runtime:world-operate`. Locally, `approvals`, `approval`, `decide`, `revok
 - `resolve` takes full scope, effect and attempt IDs, and `done` or `failed`. It never resends the
   call.
 - `retry` needs declared idempotency and a fresh exact approval under new identities
-  ([governed writes](../protocols/mcp.md#governed-writes-and-human-controls)).
+  ([governed writes](../protocols/mcp/writes.md#governed-writes-and-human-controls)).
 
 **Approver.** `WORLD_APPROVER` (the world's `runtime.json` `approver`) names who approves
 protected writes routed to an operator, such as an actor's proactive call: `{"principal":"<id>"}` or

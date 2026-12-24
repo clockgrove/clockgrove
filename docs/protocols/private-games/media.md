@@ -1,0 +1,54 @@
+# Bring a photo or recording
+
+Where the pack's [bringing rules](../../../packages/world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings)
+allow it and the world has a [media desk](../media-desk.md), hosted or in `pnpm dev:world`, a player
+brings their own photo or recording into their game. The desk's routes are the shared world's
+([Routes](../media-desk.md#routes)) at `POST /v1/private-games/{gameId}/media/{route}`, `route` being
+`status`, `consent`, `ticket`, `report`, `receipt`, `collect`, `link` or `erase`, with the same
+bodies without the four scope ids: `{"version": 1, …}`. Over `/mcp` they are `game_media`,
+`game_media_page`, `game_media_bring` and `game_media_delete`. A world without a desk answers 503
+`media_desk_off`. Caves and expeditions take nothing in, so they give no ticket.
+
+The desk knows a player as `game:<game id>:<player id>`, so an item and its receipt belong to one
+game. The rules' `perVisitor` and `worldTotal` count within that game.
+
+`act` with `{"kind": "bring", "item"}`, `item` being the caller's own item that passed, puts the
+new thing in their hands, at the cost of a turn. It is then carried, hidden, put down and given
+like any other. Another's item, or an unknown or deleted one, is refused `absent`; one already in
+the game `unavailable`. `{"kind": "play", "objectId"}` shows the photograph or plays the recording
+to everyone there. The answer has `media: {objectId, medium, mediaId, words?}` and the others' feed
+`{kind: "media", person, text, medium, mediaId, words?}`. Refusals: `not-media`, `too-dark`,
+`unplayable`, `no-player`. A character there may later quote the words when it
+[talks](../../../packages/simulator/docs/private-game.md#brought-photos-and-recordings).
+
+The game's store keeps the words apart from the journal and adds them, cut to 4,000 characters, as
+an answer leaves. The journal, kept answers and call records hold only the ids, who brought it,
+where, and the words' SHA-256.
+
+**Delete it.** `POST …/media/erase` with `item` or `thing`, for whoever brought it, also after they
+left the game, or the world's owner: in a deployed world the caller whose verified token's mapped
+`role` claim is `owner`, in `pnpm dev:world` its owner. Anyone else gets 404 `media_item_not_found`
+and nothing is erased. The desk erases the file first; if it doesn't confirm, the answer is 502
+`media_desk_unreachable` and all stays as it was. Then one transaction:
+
+- erases the words;
+- takes the thing out of every turn, so no undo brings it back, takes no turn itself, and works in
+  a finished game;
+- journals `{kind: "withdrawn", objectId, by}`, `by` being `bringer` or `owner`, and tells the
+  bringer and whoever held it;
+- erases the inputs of every model call an app reported since the item came, or reports later for a
+  call already made, as they may quote the words. Their costs stay.
+
+What a character already said stays in the journal, but no later prompt draws on it. The answer is
+`{"erased": true, "thing": "withdrawn"}`, without `thing` for an item never brought in.
+
+**When the game expires**, its words go with it in the same transaction, and each file the desk
+still keeps is queued. The desk is asked until it confirms, after a minute, then twice as long each
+time up to a day. A page upload the player never collected is looked up 23 hours after its ticket and
+erased too. The Durable Object's alarm does this hosted; the running process, once a minute, in
+`pnpm dev:world`.
+
+An item has one owner, so the world owner's copy of a game something was brought into answers 409
+`media-brought`.
+
+[word-budget]: # (549)

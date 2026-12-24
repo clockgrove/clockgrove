@@ -336,7 +336,7 @@ effect and IDs against the original menu and current world before applying it.
 The selected canonical pair stays in private evidence. Irreversible effects
 still require confirmation of the same action and hints.
 
-For local [private games](private-games.md), `world dev --referee-script <file>`
+For local [private games](private-games/referee.md), `world dev --referee-script <file>`
 or `runLocalWorld({ refereeScript })` can supply a JSON object keyed by the exact
 action text. A recorded mark includes `kind`, `grade` and, for an unfixed pair,
 the selected public `toolId` and `targetId`. Missing entries refuse with

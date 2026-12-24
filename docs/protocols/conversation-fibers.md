@@ -358,7 +358,7 @@ Research adds a bounded tool loop to the same fiber. A model proposal is checkpo
 `tool_waiting` and never streamed as an answer. Admission creates the scoped effect and outbox; the
 `external-effects` Queue consumer executes it. `tool_completed` wakes the same actor, session and
 message, reads the recorded result and resumes through `model_running`. A recorded call never invokes
-the adapter again ([MCP execution](mcp.md)).
+the adapter again ([MCP execution](mcp/effect-ledger.md#queue-execution-boundary)).
 
 | Bound (`MCP_READ_TURN_DEFAULTS`) | Default |
 | --- | --- |
@@ -417,7 +417,7 @@ durable, cancellable phase with the same call identity and encrypted proposal as
 - Proactive activations stay pending while approval or tool work waits.
 - Participants can read their session's uncertainty; resolution is operator-only.
 
-See [governed writes](mcp.md#governed-writes-and-human-controls).
+See [governed writes](mcp/writes.md#governed-writes-and-human-controls).
 
 ## Personality in Talk
 
