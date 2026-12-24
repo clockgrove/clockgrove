@@ -1767,6 +1767,9 @@ export class PostgreSqlCommandOwner {
    * As `catchUpToEarned`, on the place's memory (issue 1968, decision of 2026-12-23): each due step
    * is stepped into the memory and queued for the next batch, and the act that found it due steps
    * on top of it, without waiting for its write. If that write fails, the act's write fails with it.
+   * A refusal does wait: it is an answer, so the steps it stands on are written first. If the
+   * place had moved on without this memory, their write is refused as stale and the memory thrown
+   * away: they were not work the place still owed, and the act decides again, once, afresh.
    * `undefined` once the memory cannot say (a step ran alone and the memory was thrown away), so the
    * caller catches up through PostgreSQL.
    */
@@ -1776,6 +1779,8 @@ export class PostgreSqlCommandOwner {
     wallTime: () => bigint,
     budget: CatchUpBudget,
   ): Promise<ClockRun | undefined> {
+    /** The last step, and the read of the place it stepped on. */
+    let stepped: Readonly<{ answer: Promise<unknown>; loads: number }> | undefined;
     for (;;) {
       const facts = place.journal.clockFacts(scope);
       if (facts === undefined) {
@@ -1789,10 +1794,33 @@ export class PostgreSqlCommandOwner {
       }
       const run = this.earnedInMemory(place.journal, scope, wallTime());
       if (run !== undefined) return run;
-      if (spent(budget)) throw new WorldCatchingUpError();
-      await timedInMemory(budget, () =>
+      if (spent(budget)) {
+        // Later acts step meanwhile and go into the next batch.
+        place.stepped?.();
+        try {
+          await stepped?.answer;
+        } catch (error) {
+          if (
+            !(
+              error instanceof JournalRevisionConflictError &&
+              (error.kind === "partition" || error.kind === "clock-policy")
+            )
+          )
+            throw error;
+        }
+        const kept =
+          (await place.journal.ready(scope)) &&
+          (stepped === undefined || stepped.loads === place.journal.loads);
+        if (kept || budget.redecided) throw new WorldCatchingUpError();
+        Object.assign(budget, newCatchUpBudget(), { redecided: true });
+        stepped = undefined;
+        this.retried(scope);
+        continue;
+      }
+      const { answer } = await timedInMemory(budget, () =>
         this.dueWorkInPlace(place, scope, facts, nextThrough(facts), false, false),
       );
+      stepped = { answer, loads: place.journal.loads };
     }
   }
 
@@ -2848,6 +2876,8 @@ interface CatchUpBudget {
   slowestMs: number;
   /** Time since `startedAt` that does not count: waiting for the database while work steps in memory. */
   uncountedMs: number;
+  /** Set once the act decided again because the place had moved on without the owner's memory. */
+  redecided: boolean;
 }
 
 const newCatchUpBudget = (): CatchUpBudget => ({
@@ -2855,6 +2885,7 @@ const newCatchUpBudget = (): CatchUpBudget => ({
   startedAt: performance.now(),
   slowestMs: 0,
   uncountedMs: 0,
+  redecided: false,
 });
 
 /** Counts a step about to start and tells whether the step count or latency budget is spent. */
