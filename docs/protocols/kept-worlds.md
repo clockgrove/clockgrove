@@ -3,7 +3,7 @@
 A kept world is an ordinary world, in the town's own tenant and tables, that one person keeps. Many
 are born from one stored pack version, and each is deleted once nobody has played it for long enough.
 Code: `packages/application/src/world-start.ts`, `packages/persistence/src/postgres-kept-worlds.ts`,
-`db/schema/27_kept_worlds.sql`.
+`db/schema/27_kept_worlds.sql`. Who starts one, and who may enter: [private worlds](private-worlds.md).
 
 ## Birth
 

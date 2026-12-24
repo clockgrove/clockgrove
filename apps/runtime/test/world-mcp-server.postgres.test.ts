@@ -44,6 +44,9 @@ fixtureIt(
           "runtime_action",
           "changeset_prepare",
           "changeset_apply",
+          "world_start",
+          "world_enter",
+          "world_invite",
           "command_submit",
         ]);
         expect(tools.tools.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(

@@ -2,8 +2,9 @@
 // test-seconds: 40
 // test-claim: A person starts a private world over /mcp or HTTP and passes on an invitation to play or only to watch; a watcher can do no act, a player may leave and return, and the pack's one player limit holds there as in the town.
 // test-reason: Entry crosses the MCP tools, guest tokens, HTTP routes and the database's own admission.
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
-import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
+import { eventClient, guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 
 it("starts a world by /mcp and HTTP, and lets in only whom its entry says", async () => {
   const start = await guestWorlds(onTestFinished);
@@ -109,5 +110,31 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   expect(await call("enter_world", { worldId: open.world.worldId })).toMatchObject({
     error: false,
     value: { as: "play", entry: "anyone" },
+  });
+
+  // Over the signed-in /mcp, which is the town owner's here: a world for one, and why others stay out.
+  const { client } = eventClient("person");
+  onTestFinished(() => client.close());
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`), {
+      requestInit: { headers: { authorization: `Bearer ${world.owner.credential}` } },
+    }),
+  );
+  const signedIn = async (name: string, args: object) => {
+    const { content } = await client.callTool({
+      name,
+      arguments: { version: 1, ...world.scope, ...args },
+    });
+    return JSON.parse((content as { text: string }[])[0]!.text);
+  };
+  const owned = await signedIn("world_start", { key: "one", entry: "one" });
+  expect(owned).toMatchObject({ ok: true, value: { as: "play", entry: "one" } });
+  expect(await signedIn("world_invite", owned.value.world)).toMatchObject({
+    code: "operation_refused",
+    reason: "This world was started for one person alone.",
+  });
+  expect(await signedIn("world_enter", { invitation })).toMatchObject({
+    code: "authorization_refused",
+    reason: "That invitation is not to a world you can enter now.",
   });
 }, 120_000);

@@ -158,6 +158,8 @@ with `usage_refused:<cause>`. Step summaries name the cause.
 
 ### Budgets
 
+A [private world](private-worlds.md#the-operators-limits) spends within its town's budgets.
+
 `POST /v1/runtime/usage/budget` sets one budget and answers `{ "budgets": [...] }`:
 
 ```json
@@ -314,4 +316,4 @@ path never reads it.
 Event rows, webhook rows, budgets, tallies, hooks, offers and presentations are kept for the world's
 life (`db/retention.json`). Reservations go when captured. Modes are one row per space.
 
-[word-budget]: # (2400)
+[word-budget]: # (2407)

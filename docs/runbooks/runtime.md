@@ -1727,6 +1727,7 @@ server-to-client requests.
 | `world_directory`, `world_status`, `entity_inspect`, `command_receipt`, `run_receipt`, `run_search`, `model_call_search`, `world_journal`, `event_why` | the existing read authorization of each API |
 | `runtime_state` | `runtime:world-inspect` and `operator_evidence`, with the inspector's redaction and RLS |
 | `runtime_action` | `runtime:world-operate`, with the actions API's audit and limits |
+| `world_start`, `world_enter`, `world_invite` | `runtime:world-command` ([private worlds](../protocols/private-worlds.md)) |
 | `command_submit` | the canonical command envelope ([world commands](../protocols/runtime-world-commands.md)) and its grants |
 | `changeset_prepare`, `changeset_apply` | always refused `changesets_unavailable_until_wave_7` |
 
@@ -1785,4 +1786,4 @@ protected writes routed to an operator, such as an actor's proactive call: `{"pr
 Approvals expire after 600 s by default. A pending call that loses its grant, installation, binding or
 membership is refused canonically; restore nothing to approve it.
 
-[word-budget]: # (14830)
+[word-budget]: # (14838)

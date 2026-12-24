@@ -18,7 +18,6 @@ import {
   WORLD_SEED_COMMAND_APPLIED,
   WorldStartRefusedError,
 } from "@clockgrove/application";
-import { sha256Hex } from "@clockgrove/kernel";
 
 import { executeJournalStatement, mapDatabaseError } from "./postgres-journal.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -29,6 +28,7 @@ import {
   readProvisionedWorld,
 } from "./postgres-world-provisioning.js";
 import type { R2ObjectEraser } from "./r2-bucket.js";
+import { sha256Hex } from "./r2-bucket.js";
 
 /**
  * The worlds people keep (issue 2164). A birth is one transaction with a fixed number of statements:
@@ -184,13 +184,14 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     authorization: RuntimeAuthorizationContext,
     way: { readonly invitation: string } | { readonly worldId: string },
   ): Promise<EnteredWorld | undefined> {
+    const words = "invitation" in way ? await digest(way.invitation) : null;
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
         `SELECT entered_world_id AS "worldId", entered_timeline_id AS "timelineId",
                 entered_space_id AS "spaceId", entered_as AS "as", world_entry AS entry
            FROM clockgrove.enter_world($1, $2, $3)`,
         "invitation" in way
-          ? [authorization.tenantId, null, digest(way.invitation)]
+          ? [authorization.tenantId, null, words]
           : [authorization.tenantId, way.worldId, null],
       ),
     );
@@ -203,12 +204,13 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     kind: EnteredWorld["as"],
     invitation: string,
   ): Promise<"invited" | "refused" | "one"> {
+    const words = await digest(invitation);
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query("SELECT clockgrove.invite_to_world($1, $2, $3, $4) AS answer", [
         authorization.tenantId,
         worldId,
         kind,
-        digest(invitation),
+        words,
       ]),
     );
     return (rows[0] as { answer: "invited" | "refused" | "one" }).answer;

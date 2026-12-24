@@ -52,6 +52,9 @@ fixtureIt(
           ["runtime_action", false],
           ["changeset_prepare", true],
           ["changeset_apply", true],
+          ["world_start", false],
+          ["world_enter", false],
+          ["world_invite", false],
           ["command_submit", false],
         ]);
         expect(
