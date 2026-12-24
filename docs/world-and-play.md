@@ -78,21 +78,34 @@ document that doesn't link here.
 
 - [apps/media-desk/docs/media-desk.md](../apps/media-desk/docs/media-desk.md): pictures, sound and radio plays of a player's turns
 - [apps/runtime/README.md](../apps/runtime/README.md): clock controls
+- [docs/protocols/capabilities.md](protocols/capabilities.md): what an actor may call in a turn
+- [docs/protocols/captured-observations.md](protocols/captured-observations.md): a report's wall time as world time
+- [docs/protocols/channels.md](protocols/channels.md): which Talk turns may send a reply
+- [docs/protocols/consolidation.md](protocols/consolidation.md): memory upkeep by the simulated day
+- [docs/protocols/context-assembly.md](protocols/context-assembly.md): what a Talk turn is given, and turns a mute holds
 - [docs/protocols/conversation-fibers.md](protocols/conversation-fibers.md): how a Talk turn recovers
 - [docs/protocols/conversations.md](protocols/conversations.md): Talk sessions, messages and turns
+- [docs/protocols/decision-shadow.md](protocols/decision-shadow.md): judging whether a turn was needed
 - [docs/protocols/diff.md](protocols/diff.md): the clocks of two compared previews
 - [docs/protocols/gazette.md](protocols/gazette.md): a day's paper, and how guests read it
+- [docs/protocols/learning.md](protocols/learning.md): when a learned policy expires
 - [docs/protocols/living-yard-observation.md](protocols/living-yard-observation.md): reading the clock, the day and its feed
 - [docs/protocols/mcp.md](protocols/mcp.md): guests' tools
+- [docs/protocols/media-desk.md](protocols/media-desk.md): sound for private games and shared-space turns
 - [docs/protocols/personal-details.md](protocols/personal-details.md): the check on players' words, private games included
 - [docs/protocols/preview.md](protocols/preview.md): a stopped preview's clock
 - [docs/protocols/private-games.md](protocols/private-games.md): private games over HTTP
+- [docs/protocols/rules.md](protocols/rules.md): rules that fire as time advances
+- [docs/protocols/runs.md](protocols/runs.md): the attempts at a Talk turn
 - [docs/protocols/runtime-world-commands.md](protocols/runtime-world-commands.md): clock commands and overdue work
 - [docs/protocols/scene-protocol.md](protocols/scene-protocol.md): world time on the wire
+- [docs/protocols/scene-semantic-validation.md](protocols/scene-semantic-validation.md): the day and hour worked out from world time
 - [docs/protocols/sensitive-text.md](protocols/sensitive-text.md): the screen on players' words, private games included
+- [docs/protocols/shared-contracts.md](protocols/shared-contracts.md): the order of scheduled work
 - [docs/protocols/timelines.md](protocols/timelines.md): the clock of a fork
 - [docs/protocols/usage.md](protocols/usage.md): what a paused world refuses
 - [docs/protocols/visitor-anchors.md](protocols/visitor-anchors.md): how visitors and guests enter and move
+- [docs/protocols/world-graph.md](protocols/world-graph.md): what was true at a given time
 - [docs/runbooks/database.md](runbooks/database.md): the stored clock policy
 - [docs/runbooks/development.md](runbooks/development.md): a local world's clock and recorded rulings
 - [docs/runbooks/infrastructure.md](runbooks/infrastructure.md): deploying private games
@@ -102,12 +115,21 @@ document that doesn't link here.
 - [examples/world-packs/shared-lighthouse/README.md](../examples/world-packs/shared-lighthouse/README.md): a world open to guests
 - [packages/client/README.md](../packages/client/README.md): the client's clock and private-game calls
 - [packages/create-clockgrove/plugin/skills/make-a-world/references/storytellers.md](../packages/create-clockgrove/plugin/skills/make-a-world/references/storytellers.md): programs that play for guests
+- [packages/domain/docs/environment.md](../packages/domain/docs/environment.md): the length of a day and its phases
+- [packages/domain/docs/plots.md](../packages/domain/docs/plots.md): growth settled up to now
+- [packages/domain/docs/surfaces.md](../packages/domain/docs/surfaces.md): marks that heal with time
 - [packages/kernel/docs/commons.md](../packages/kernel/docs/commons.md): guests' plots, rooms and votes
 - [packages/kernel/docs/environment.md](../packages/kernel/docs/environment.md): day, night and weather
+- [packages/kernel/docs/executor.md](../packages/kernel/docs/executor.md): acts that leave the clock where it was
+- [packages/kernel/docs/relationships.md](../packages/kernel/docs/relationships.md): feelings that fade with time
+- [packages/kernel/docs/rules.md](../packages/kernel/docs/rules.md): the order of rules that fire at one time
 - [packages/kernel/docs/scheduler.md](../packages/kernel/docs/scheduler.md): catching up on time that has passed
 - [packages/kernel/docs/spatial-movement.md](../packages/kernel/docs/spatial-movement.md): the time a move takes
 - [packages/kernel/docs/together.md](../packages/kernel/docs/together.md): acts that take two
+- [packages/kernel/docs/utility-decisions.md](../packages/kernel/docs/utility-decisions.md): decisions that move the clock or leave it
 - [packages/kernel/docs/visitor-senses.md](../packages/kernel/docs/visitor-senses.md): what a visitor senses, private games included
+- [packages/model-gateway/docs/model-gateway.md](../packages/model-gateway/docs/model-gateway.md): how long a Talk turn may wait for a model
+- [packages/simulator/docs/away-report.md](../packages/simulator/docs/away-report.md): what happened while a player was away
 - [packages/simulator/docs/breakage.md](../packages/simulator/docs/breakage.md): breaking and mending in private games
 - [packages/simulator/docs/cli.md](../packages/simulator/docs/cli.md): checking that a private game can be won
 - [packages/simulator/docs/genesis.md](../packages/simulator/docs/genesis.md): a world's first moment
@@ -117,6 +139,7 @@ document that doesn't link here.
 - [packages/simulator/docs/scenarios.md](../packages/simulator/docs/scenarios.md): advancing time in a scenario
 - [packages/simulator/docs/structures.md](../packages/simulator/docs/structures.md): buildings in private games
 - [packages/simulator/docs/world-brief.md](../packages/simulator/docs/world-brief.md): authoring encounters played by turns
+- [packages/world-pack-sdk/docs/collections.md](../packages/world-pack-sdk/docs/collections.md): an actor's one command a turn
 - [packages/world-pack-sdk/docs/facts.md](../packages/world-pack-sdk/docs/facts.md): plain facts, and their use in private games
 - [packages/world-pack-sdk/docs/source-and-compatibility.md](../packages/world-pack-sdk/docs/source-and-compatibility.md): a pack's clock policy
 - [packages/world-pack-sdk/docs/visitors.md](../packages/world-pack-sdk/docs/visitors.md): a pack's guests and private game

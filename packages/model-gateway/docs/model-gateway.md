@@ -72,7 +72,7 @@ Production bounds:
   runtime refuses a world model configuration whose actor alias has `maxInputTokens` below 311,944: the
   actor request's fixed parts (311,920) plus one token of context. The error names alias, limit, fixed
   parts and minimum.
-- **Timeouts.** First text within 15 s, then at most 10 s of silence, and 60 s per route attempt. A turn
+- **Timeouts.** First text within 15 s, then at most 10 s of silence, and 60 s per route attempt. A [turn](../../../docs/world-and-play.md#words-with-no-special-meaning)
   that falls back after a first-byte timeout lasts at most 15 s + 60 s.
 
 A reply cut at the output cap completes with `finishReason` `length`; a structured one fails

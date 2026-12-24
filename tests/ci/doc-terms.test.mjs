@@ -15,6 +15,7 @@ const script = "scripts/check-doc-terms.mjs";
 const plain = `# Guide
 
 Take a seat at the table. The [clock](../words.md#time) never skips a beat.
+A [seat](#tables) is not a role, and a [table](#tables) is locked while it changes.
 Each copy is stored once, and the name of a table is the first column. A seat is not a role.
 The \`seat\` rule picks one. A table is locked while it changes.
 
@@ -67,6 +68,9 @@ it("passes plain use and names each document that defines one of the four words"
     "## Seat",
     "Seats are the places in a game.",
     "Each player's place is called a seat.",
+    "A [seat](#game) is a place in a game.",
+    "**[Beat][time]:** the time one act takes.",
+    "| [Table](#game) | Where a game is played |",
   ];
   await write("packages/kernel/docs/words.md", `${definitions.join("\n\n")}\n`);
   await write("docs/protocols/more.md", "A **table** is\nwhere a game is played.\n");

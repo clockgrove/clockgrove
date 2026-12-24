@@ -15,7 +15,7 @@ happened to their plot while they were away. It is pure: no clock, locale or I/O
   starts a sentence.
 
 The result is frozen: `{ lines, eventCount }`, one line per reported event. Each line starts with
-`Day D HH:MM`, where day 1 begins at simulation time 0 and a day is 86,400,000 ms. Sentences:
+`Day D HH:MM`, where day 1 begins at [simulation time](../../../docs/world-and-play.md#time) 0 and a day is 86,400,000 ms. Sentences:
 
 | Type | Sentence |
 | --- | --- |

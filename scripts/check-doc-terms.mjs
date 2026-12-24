@@ -47,11 +47,15 @@ const glossaryRow = new RegExp(`^\\|\\s*${mark}*${term}${mark}*\\s*\\|([^|]*)`, 
 const delimiterRow = /^\|[ \t:|-]+$/u;
 
 const blank = (text) => text.replace(/[^\n]/gu, " ");
-/** The document's prose, on the same lines: fenced code and code spans are names, not words. */
+// [label](destination), [label][reference] or [label]; an image's text is not prose.
+const link = /(?<!!)\[((?:[^[\]]|\[[^[\]]*\])*)\]((?:\((?:[^()]|\([^()]*\))*\)|\[[^[\]]*\])?)/gu;
+/** The document's prose, on the same lines: fenced code and code spans are names, not words, and a
+ * link reads as its label. */
 const prose = (source) =>
   source
     .replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*?^ {0,3}\1[^\n]*$/gmu, blank)
-    .replace(/(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])+?(?<!`)\1(?!`)/gu, blank);
+    .replace(/(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])+?(?<!`)\1(?!`)/gu, blank)
+    .replace(link, (_, label, target) => label + target.replace(/[^\n]/gu, ""));
 
 /** Where `source` gives one of the four words a meaning of its own, as "line N: text". */
 function definedTerms(source) {
