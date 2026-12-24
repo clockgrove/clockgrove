@@ -128,8 +128,11 @@ const JSON_MEDIA_TYPE = "application/json";
 type TurnProposal = DocumentProposal & { readonly capabilities?: readonly string[] };
 
 /** A command proposal's artifact ID carries this infix; a document proposal's does not. */
-const COMMAND_ARTIFACT_INFIX = ":command:";
-const isCommandArtifact = (artifactId: string) => artifactId.includes(COMMAND_ARTIFACT_INFIX);
+const COMMAND_ARTIFACT_ROLE = "command";
+/** Names what a turn stores by its run, so an erase finds it even when nothing refers to it (issue 1930). */
+const turnArtifactId = (fiber: TurnFiber, role: string, id: string) =>
+  [fiber.sessionId, role, ...(fiber.runId === null ? [] : [fiber.runId]), id].join(":");
+const isCommandArtifact = (artifactId: string) => artifactId.includes(`:${COMMAND_ARTIFACT_ROLE}:`);
 const nullable = (value: unknown) => (value === null || value === undefined ? null : String(value));
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -1156,14 +1159,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
     // The answer's keys are fresh: an orphaned answer never collides with a later one.
     const answer = crypto.randomUUID();
-    const replyArtifact = `${fiber.sessionId}:reply:${answer}`;
+    const replyArtifact = turnArtifactId(fiber, "reply", answer);
     await this.put(participant, stored, replyArtifact, response.text, "conversation_busy");
     // A proposal is checkpointed with the reply, so a recovered attempt commits the same one. It
     // holds actor document content, so it is the actor's private cognition (issue 17).
     let proposalArtifact: string | undefined;
     let guideProposal: StoredCommandProposal | undefined;
     if (response.proposal !== undefined) {
-      proposalArtifact = `${fiber.sessionId}:proposal:${answer}`;
+      proposalArtifact = turnArtifactId(fiber, "proposal", answer);
       await this.put(
         participant,
         stored,
@@ -1177,7 +1180,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     // A capability call is checkpointed the same way, its issue time fixed so a retry rebuilds the
     // same command bytes. A response carries one proposal kind: a document wins a tie.
     if (proposalArtifact === undefined && response.command !== undefined) {
-      proposalArtifact = `${fiber.sessionId}${COMMAND_ARTIFACT_INFIX}${answer}`;
+      proposalArtifact = turnArtifactId(fiber, COMMAND_ARTIFACT_ROLE, answer);
       guideProposal = { ...response.command, issuedAt: new Date().toISOString() };
       await this.put(
         participant,
@@ -1653,7 +1656,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const state = await this.researchState(participant, fiber);
     let promptArtifact: string | undefined;
     if (state.calls.length > 0) {
-      promptArtifact = `${fiber.sessionId}:research-prompt:${crypto.randomUUID()}`;
+      promptArtifact = turnArtifactId(fiber, "research-prompt", crypto.randomUUID());
       const input = await this.turnInput(participant, fiber);
       await this.put(
         participant,
@@ -1834,7 +1837,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     entry: TurnToolCall,
   ): Promise<TurnFiber | undefined> {
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
-    const artifactId = `${fiber.sessionId}:research:${crypto.randomUUID()}`;
+    const artifactId = turnArtifactId(fiber, "research", crypto.randomUUID());
     await this.put(
       participant,
       stored,

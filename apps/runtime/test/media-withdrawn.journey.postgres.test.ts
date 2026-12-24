@@ -5,9 +5,10 @@
 //  event the deleting caller caused takes the thing out, and nobody else can. Characters no longer
 //  recall it or decide by it, the prompts that quoted it are erased, also a running turn's, one no
 //  turn claimed and one that quoted a reply, their replies stay, no table holds its words outside
-//  those replies, every line those turns noted goes and no other line does, a turn committing what an
-//  earlier attempt left finishes, a look back or a branch doesn't show it, one brought while
-//  the desk is asked or only on a branch is deleted too, and the notice says what deleting can't undo.
+//  those replies, every line those turns noted goes and no other line does, one said twice included,
+//  a turn committing what an earlier attempt left finishes, a look back or a branch doesn't show it,
+//  one brought while the desk is asked or only on a branch is deleted too, an owner demoted meanwhile
+//  completes it, and the notice says what deleting can't undo.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import {
@@ -346,6 +347,32 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       await pilots("long", operator, [{ op: "create", path: context, content: long }]);
       await pilots("retold", by(pilot), patch(1, TAPE));
       await pilots("longer", operator, patch(2, TAPE, longer));
+      // A marked turn repeats a line the note already had, and an operator takes the repeat out: the
+      // line that is left is the operator's own.
+      const packer = await ask("beacon.pilot");
+      const list = `sessions/${packer.sessionId}/summary.md`;
+      const home = "Go home.";
+      const edit = (expectedVersion: number, ...lines: string[]) => [
+        { op: "patch", path: list, expectedVersion, content: lines.join("\n") },
+      ];
+      await pilots("list", operator, [{ op: "create", path: list, content: `${rope}\n${home}` }]);
+      await pilots("repeated", by(packer), edit(1, rope, home, rope));
+      await pilots("unrepeated", operator, edit(2, rope, home));
+      const lists = async () =>
+        (
+          await sql(`SELECT string_agg(replace(version.content, E'\n', '/'), '|' ORDER BY version.version)
+            FROM clockgrove.actor_documents AS document JOIN clockgrove.actor_document_versions AS version
+              USING (tenant_id,document_id) WHERE document.path='${list}'`)
+        ).trim();
+      expect(await lists()).toBe(`${rope}/${home}|${rope}/${home}/${rope}|${rope}/${home}`);
+      // Which of two like lines an edit carried on, and where a moved one came from.
+      const from = async (before: string, told: string, after: string) =>
+        (
+          await sql(`SELECT clockgrove.carried_lines('{${before}}','{${told}}','{${after}}')`)
+        ).trim();
+      expect(await from("rope,home,rope", "f,f,t", "home,rope")).toBe("{2,3}");
+      expect(await from("rope,rope", "t,f", "rope")).toBe("{2}");
+      expect(await from("sign,home", "t,f", "home,sign,new")).toBe("{2,1,NULL}");
       const pilotsNotes = async () =>
         (
           await sql(`SELECT string_agg(version.content, '|' ORDER BY version.version) FROM clockgrove.actor_documents AS document
@@ -508,6 +535,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         `${context}=active:${lamp}\n${rope}\n${pier}\n${notes}=archived:`,
       );
       expect(await pilotsNotes()).toBe(`${long}|${long}|${longer}`);
+      expect(await lists()).toBe(Array(3).fill(`${rope}/${home}`).join("|"));
       // The message whose id only looks like a prompt's is still in its chat.
       expect(await early.said()).toContain("What do you remember of the beacon?");
       expect(await early.prompt()).toEqual(expect.any(String));
@@ -608,6 +636,33 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(await words(owned)).toBe("erased|-");
       expect((await withdrawals())[2]).toMatchObject({ item: owned, by: "owner" });
 
+      // An owner made a player while the desk is asked completes the deletion they were allowed. One
+      // made a player before that, when the desk couldn't confirm, erases nothing.
+      const demoted = await passed("photo", await smallPhoto());
+      await submit("bring-demoted", "visitor.bring", { item: demoted });
+      down = true;
+      expect((await erase({ item: demoted }, OTHER)).status).toBe(502);
+      down = false;
+      await member("outsider", "roles=ARRAY['player']");
+      expect(await erase({ item: demoted }, OTHER)).toEqual(missing);
+      expect(await words(demoted)).toBe(`kept|${SIGN}`);
+      await member("outsider", "roles=ARRAY['owner']");
+      meanwhile = async () => {
+        meanwhile = async () => {};
+        await member("outsider", "roles=ARRAY['player']");
+      };
+      expect(await erase({ item: demoted }, OTHER)).toEqual({
+        status: 200,
+        body: { erased: true, thing: "withdrawn" },
+      });
+      expect(await words(demoted)).toBe("erased|-");
+      expect(desk.items.has(demoted)).toBe(false);
+      expect((await withdrawals())[3]).toMatchObject({
+        item: demoted,
+        by: "owner",
+        who: "principal-outsider",
+      });
+
       // A file and words erased whose withdrawal was lost: deleting again only takes the thing out.
       const lost = await passed("photo", await smallPhoto());
       await submit("bring-lost", "visitor.bring", { item: lost });
@@ -618,8 +673,8 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         status: 200,
         body: { erased: true, thing: "withdrawn" },
       });
-      expect(erased).toHaveLength(3);
-      expect(await withdrawals()).toHaveLength(4);
+      expect(erased).toHaveLength(4);
+      expect(await withdrawals()).toHaveLength(5);
 
       // Brought while the desk is asked to erase it, it still leaves.
       const raced = await passed("photo", await smallPhoto());
@@ -631,7 +686,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         status: 200,
         body: { erased: true, thing: "withdrawn" },
       });
-      expect(await withdrawals()).toHaveLength(5);
+      expect(await withdrawals()).toHaveLength(6);
 
       // One brought only on a branch is deleted there; the live world never had it.
       const tried = await passed("photo", await smallPhoto());

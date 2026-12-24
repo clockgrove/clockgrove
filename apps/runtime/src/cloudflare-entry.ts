@@ -75,6 +75,7 @@ import {
   activationEventPage,
   activationEventSubscribers,
   activationPerceptionSubscribers,
+  beginMediaDeletion,
   type CognitiveEmbeddingRoute,
   controlPreviewRun,
   conversationMessageLimit,
@@ -512,6 +513,10 @@ function mediaDeskPort(
       find: (authorization, asked, key) =>
         withHyperdrivePostgreSqlClient(connection, (client) =>
           deletableMedia(client, authorization, asked, key),
+        ),
+      begin: (authorization, asked, item) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          beginMediaDeletion(client, authorization, asked, item),
         ),
       forget: (authorization, asked, item, own) =>
         withHyperdrivePostgreSqlClient(connection, async (client) => {

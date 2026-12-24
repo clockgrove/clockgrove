@@ -336,7 +336,7 @@ const BODY_STATEMENTS = new Set([
 // Built-in functions the schema calls, unqualified or in pg_catalog. A schema function may not take
 // one of these names, so an unqualified call always reaches pg_catalog.
 const BUILTINS = new Set(
-  `array_agg array_append array_ndims array_position array_remove bool_and bool_or btrim cardinality
+  `array_agg array_append array_fill array_ndims array_position array_remove bool_and bool_or btrim cardinality
   char_length clock_timestamp convert_from convert_to count current_setting date_trunc decode encode extract
   floor format gen_random_uuid generate_series hashtext hashtextextended isfinite json_typeof jsonb_agg
   jsonb_array_elements jsonb_array_elements_text jsonb_array_length jsonb_build_array

@@ -313,10 +313,30 @@ async function readDeletable(
 }
 
 /**
- * Forgets an item in the caller's open transaction, under the lock a bring of it shares, so the
- * thing it became is found even if it was brought just now: the words, characters' memories of it
- * and the prompts that quoted it. Answers with that thing, if there is one, and the storage keys of
- * erased artifacts still in the bucket.
+ * Begins the deletion of `item`, before the desk is asked to erase it; false when its caller may not
+ * delete the thing it became. Once begun, its caller completes it, also if they may no longer delete.
+ */
+export function beginMediaDeletion(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  item: string,
+): Promise<boolean> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      "SELECT clockgrove.begin_media_deletion($1,$2,$3,$4,$5,$6) AS begun",
+      deletionValues(authorization, scope, item),
+    );
+    return (rows[0] as { begun: boolean }).begun;
+  });
+}
+
+/**
+ * Forgets an item whose deletion its caller has begun, in their open transaction, under the lock a
+ * bring of it shares, so the thing it became is found even if it was brought just now: the words,
+ * characters' memories of it and the prompts that quoted it. Answers with that thing, if there is
+ * one, and the storage keys of erased artifacts still in the bucket. Throws, forgetting nothing, when
+ * the item was brought and its caller never began to delete it.
  */
 export async function forgetBroughtMedia(
   client: PostgreSqlClient,
@@ -324,18 +344,14 @@ export async function forgetBroughtMedia(
   scope: MediaDeletionScope,
   item: string,
 ): Promise<{ readonly brought?: DeletableMedia; readonly stored: readonly string[] }> {
-  await client.query(`SELECT pg_advisory_xact_lock(${MEDIA_ITEM_LOCK})`, [
-    scope.tenantId,
-    scope.worldId,
-    item,
-  ]);
-  const brought = await readDeletable(client, authorization, scope, item);
-  if (!brought?.deletesAs) return { stored: [] };
+  const key = [scope.tenantId, scope.worldId, item];
+  await client.query(`SELECT pg_advisory_xact_lock(${MEDIA_ITEM_LOCK})`, key);
   const { rows } = await client.query(
-    "SELECT storage_key AS key FROM clockgrove.forget_brought_media($1,$2,$3,$4,$5,$6)",
-    deletionValues(authorization, scope, item),
+    "SELECT storage_key AS key FROM clockgrove.forget_brought_media($1,$2,$3)",
+    key,
   );
-  return { brought, stored: (rows as { key: string }[]).map(({ key }) => key) };
+  const brought = await readDeletable(client, authorization, scope, item);
+  return { ...(brought && { brought }), stored: (rows as { key: string }[]).map(({ key }) => key) };
 }
 
 /**

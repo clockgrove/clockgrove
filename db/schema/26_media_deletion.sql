@@ -27,6 +27,21 @@ ALTER TABLE clockgrove.media_forgettings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.media_forgettings FORCE ROW LEVEL SECURITY;
 CREATE INDEX media_forgettings_unswept_idx ON clockgrove.media_forgettings (forgotten_at) WHERE swept_at IS NULL;
 
+-- A deletion its caller was allowed, recorded before the desk is asked to erase the file: once the desk
+-- has, its caller completes it, whatever they have since become. One row per item and caller.
+CREATE TABLE clockgrove.media_deletions (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  item_id text NOT NULL,
+  principal_id text NOT NULL,
+  deletes_as text NOT NULL CHECK (deletes_as IN ('bringer', 'owner')),
+  begun_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  PRIMARY KEY (tenant_id, world_id, item_id, principal_id),
+  FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds(tenant_id, world_id) ON DELETE CASCADE
+);
+ALTER TABLE clockgrove.media_deletions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.media_deletions FORCE ROW LEVEL SECURITY;
+
 -- The runs whose context held a forgotten thing's words, so whatever they still write is erased too.
 CREATE TABLE clockgrove.media_forgotten_runs (
   tenant_id text NOT NULL,
@@ -120,6 +135,17 @@ RETURNS text LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalo
 $$;
 REVOKE ALL ON FUNCTION clockgrove.deletes_brought_as(text,text,text,text,text,boolean) FROM PUBLIC;
 
+-- As whom the caller was allowed the deletion of an item they have begun; NULL if none. One begun before
+-- the item was brought counts only for whoever then brought it.
+CREATE FUNCTION clockgrove.begun_deletion_as(t text, w text, item text, bringer text) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT d.deletes_as FROM clockgrove.media_deletions AS d
+   WHERE clockgrove.has_runtime_context(t) AND (d.tenant_id, d.world_id, d.item_id) = (t, w, item)
+     AND d.principal_id = clockgrove.runtime_principal_id()
+     AND (d.deletes_as = 'owner' OR d.principal_id = bringer)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.begun_deletion_as(text,text,text,text) FROM PUBLIC;
+
 -- The brought thing `key` names, by its own id or its desk item's, for whoever may delete it, with
 -- whether they do as its bringer or as the owner. NULL there: they brought it, and may no longer
 -- delete it, so nothing of it is erased. `here`: it stands in this place, not withdrawn;
@@ -149,12 +175,41 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
          bool_or((b.space_id, b.timeline_id) <> (s, tl) AND NOT b.timeline_id = ANY (b.withdrawn)) OVER (),
          may.deletes_as
     FROM brought AS b CROSS JOIN line
-   CROSS JOIN LATERAL (SELECT clockgrove.deletes_brought_as(t, w, tl, s, b.principal_id, claimed) AS deletes_as) AS may
+   -- Once its words are erased, whoever began the deletion may still take the thing out.
+   CROSS JOIN LATERAL (SELECT coalesce(clockgrove.deletes_brought_as(t, w, tl, s, b.principal_id, claimed),
+     CASE WHEN NOT clockgrove.brought_media_held(t, w, b.payload ->> 'objectId')
+       THEN clockgrove.begun_deletion_as(t, w, b.payload ->> 'mediaId', b.principal_id) END) AS deletes_as) AS may
    WHERE clockgrove.has_runtime_context(t) AND (may.deletes_as IS NOT NULL OR b.principal_id = clockgrove.runtime_principal_id())
    ORDER BY 6 DESC, 7 DESC LIMIT 1
 $$;
 REVOKE ALL ON FUNCTION clockgrove.deletable_brought_media(text,text,text,text,text,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.deletable_brought_media(text,text,text,text,text,boolean) TO clockgrove_runtime;
+
+-- Begins the deletion of an item, before the desk is asked: true when the caller may delete the thing it
+-- became, by the one rule, or it became none yet. Records older than an item's erased marker go.
+CREATE FUNCTION clockgrove.begin_media_deletion(t text, w text, tl text, s text, item text, claimed boolean)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  bringer text;
+  allowed text := 'bringer';
+BEGIN
+  IF NOT clockgrove.has_runtime_context(t) THEN RETURN false; END IF;
+  SELECT e.principal_id INTO bringer FROM clockgrove.events AS e
+   WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought' AND e.payload ->> 'mediaId' = item LIMIT 1;
+  IF bringer IS NOT NULL THEN
+    SELECT b.deletes_as INTO allowed FROM clockgrove.deletable_brought_media(t, w, tl, s, item, claimed) AS b;
+    IF allowed IS NULL THEN RETURN false; END IF;
+  END IF;
+  DELETE FROM clockgrove.media_deletions AS d
+   WHERE d.tenant_id = t AND d.world_id = w AND d.begun_at < statement_timestamp() - interval '8 days';
+  INSERT INTO clockgrove.media_deletions (tenant_id, world_id, item_id, principal_id, deletes_as)
+    VALUES (t, w, item, clockgrove.runtime_principal_id(), allowed)
+    ON CONFLICT (tenant_id, world_id, item_id, principal_id)
+    DO UPDATE SET deletes_as = EXCLUDED.deletes_as, begun_at = EXCLUDED.begun_at;
+  RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.begin_media_deletion(text,text,text,text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.begin_media_deletion(text,text,text,text,text,boolean) TO clockgrove_runtime;
 
 -- Erases what a run stored of the words it recalled: its prompts, model calls, decision evidence,
 -- tool checkpoints and proposals, and an answer never sent. What was said stays: a line a character
@@ -175,14 +230,16 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
       WHERE call.tenant_id = t AND call.run_id = run
     UNION SELECT call.artifact_id FROM clockgrove.decision_call_recoveries AS call
       WHERE call.tenant_id = t AND call.run_id = run
-    -- Checkpoints name their session, not their run: those stored from this run on, before the next.
+    -- What a turn stored, whether or not a step or its fiber ever named it, names its run. One without
+    -- a run in its name was stored from this run on, before the session's next.
     UNION SELECT kept.artifact_id FROM own JOIN clockgrove.artifact_references AS kept
         ON kept.tenant_id = t AND starts_with(kept.artifact_id, own.session_id || ':')
-       AND substr(kept.artifact_id, length(own.session_id) + 2) ~ '^(proposal|command|research|reply):'
-       AND kept.created_at >= own.started_at
-      WHERE NOT EXISTS (SELECT 1 FROM clockgrove.agent_runs AS later
-        WHERE later.tenant_id = t AND later.session_id = own.session_id
-          AND later.started_at > own.started_at AND later.started_at <= kept.created_at)
+     CROSS JOIN LATERAL (SELECT substr(kept.artifact_id, length(own.session_id) + 2) AS name) AS rest
+      WHERE rest.name ~ '^(proposal|command|research|research-prompt|reply):'
+        AND CASE WHEN rest.name ~ '^[a-z-]+:run-[0-9a-f-]{36}:' THEN starts_with(regexp_replace(rest.name, '^[a-z-]+:', ''), run || ':')
+          ELSE kept.created_at >= own.started_at AND NOT EXISTS (SELECT 1 FROM clockgrove.agent_runs AS later
+            WHERE later.tenant_id = t AND later.session_id = own.session_id
+              AND later.started_at > own.started_at AND later.started_at <= kept.created_at) END
   ), needed(artifact_id) AS (
     SELECT message.content_artifact_id FROM own JOIN clockgrove.conversation_messages AS message
         ON message.tenant_id = t AND message.session_id = own.session_id
@@ -198,18 +255,94 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.scrub_run_media(text,text) FROM PUBLIC;
 
+-- Where each line of a version came from in the one before: the place it was carried on from, or NULL
+-- where it was written anew. The longest run of lines both hold in the same order is carried on, then
+-- what was moved. Where the same line stood twice and the edit doesn't say which one is left, it is one
+-- that isn't `told`. Versions too different to compare that way (250,000 pairs) count as moved.
+CREATE FUNCTION clockgrove.carried_lines(before text[], told boolean[], here text[]) RETURNS integer[]
+LANGUAGE plpgsql IMMUTABLE SET search_path TO pg_catalog AS $$
+DECLARE
+  origin integer[] := array_fill(NULL::integer, ARRAY[cardinality(here)]);
+  shared integer := least(cardinality(before), cardinality(here));
+  head integer := 0;
+  tail integer := 0;
+  high integer;
+  wide integer;
+  best integer[];
+  cell integer;
+  i integer;
+  j integer;
+BEGIN
+  WHILE head < shared AND before[head + 1] = here[head + 1] AND NOT told[head + 1] LOOP
+    head := head + 1;
+    origin[head] := head;
+  END LOOP;
+  WHILE head + tail < shared AND before[cardinality(before) - tail] = here[cardinality(here) - tail]
+    AND NOT told[cardinality(before) - tail] LOOP
+    origin[cardinality(here) - tail] := cardinality(before) - tail;
+    tail := tail + 1;
+  END LOOP;
+  high := cardinality(before) - head - tail;
+  wide := cardinality(here) - head - tail;
+  IF high > 0 AND wide > 0 AND high * wide <= 250000 THEN
+    -- best[i * (wide + 1) + j + 1]: the most that the lines after the i-th and the j-th have in common.
+    best := array_fill(0, ARRAY[(high + 1) * (wide + 1)]);
+    FOR up IN 1..high LOOP
+      i := high - up;
+      FOR back IN 1..wide LOOP
+        j := wide - back;
+        cell := i * (wide + 1) + j + 1;
+        best[cell] := greatest(best[cell + 1], best[cell + wide + 1],
+          CASE WHEN before[head + i + 1] = here[head + j + 1]
+            THEN best[cell + wide + 2] + CASE WHEN told[head + i + 1] THEN 9999 ELSE 10000 END END);
+      END LOOP;
+    END LOOP;
+    i := 0;
+    j := 0;
+    WHILE i < high AND j < wide LOOP
+      cell := i * (wide + 1) + j + 1;
+      IF before[head + i + 1] = here[head + j + 1]
+        AND best[cell] = best[cell + wide + 2] + (CASE WHEN told[head + i + 1] THEN 9999 ELSE 10000 END) THEN
+        origin[head + j + 1] := head + i + 1;
+        i := i + 1;
+        j := j + 1;
+      ELSIF best[cell] = best[cell + wide + 1] THEN
+        i := i + 1;
+      ELSE
+        j := j + 1;
+      END IF;
+    END LOOP;
+  END IF;
+  RETURN ARRAY(
+    WITH anew AS (
+      SELECT h.place, h.line, row_number() OVER (PARTITION BY h.line ORDER BY h.place) AS nth
+        FROM unnest(here) WITH ORDINALITY AS h(line, place) WHERE origin[h.place] IS NULL
+    ), gone AS (
+      SELECT b.place, b.line, row_number() OVER (PARTITION BY b.line ORDER BY told[b.place], b.place) AS nth
+        FROM unnest(before) WITH ORDINALITY AS b(line, place)
+       WHERE NOT EXISTS (SELECT 1 FROM unnest(origin) AS o(place) WHERE o.place = b.place)
+    )
+    SELECT coalesce(o.place, gone.place::integer) FROM unnest(origin) WITH ORDINALITY AS o(place, at)
+      LEFT JOIN anew ON anew.place = o.at
+      LEFT JOIN gone ON (gone.line, gone.nth) = (anew.line, anew.nth)
+     ORDER BY o.at);
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.carried_lines(text[],boolean[],text[]) FROM PUBLIC;
+
 -- Where the lines of every document these runs wrote came from, version by version: `told` are the
 -- places of the lines one of them added, there or in an earlier version that every version since has
 -- carried on. What the line says never counts. `added`: this version is such a run's own and adds
--- some. A line that was taken out and later written anew is its new writer's. The same line standing
--- several times is counted, a told one first.
+-- some. A line that was taken out and later written anew is its new writer's.
 CREATE FUNCTION clockgrove.document_lines_of(t text, runs text[])
 RETURNS TABLE(document text, edition integer, lines text[], told integer[], added boolean)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   written record;
   before text[];
-  carried text[];
+  marked boolean[];
+  said text[];
+  places integer[];
+  origin integer[];
 BEGIN
   FOR written IN
     SELECT v.document_id, v.version, v.content, coalesce(change.run_id = ANY (runs), false) AS own
@@ -223,25 +356,24 @@ BEGIN
   LOOP
     IF document IS DISTINCT FROM written.document_id THEN
       before := '{}';
-      carried := '{}';
+      marked := '{}';
     END IF;
     document := written.document_id;
     edition := written.version;
     lines := string_to_array(written.content, E'\n');
-    WITH here AS (
-      SELECT btrim(l.line, E' \t\r') AS said, l.place, row_number() OVER (PARTITION BY btrim(l.line, E' \t\r') ORDER BY l.place) AS nth
-        FROM unnest(lines) WITH ORDINALITY AS l(line, place)
-    ), stood AS (
-      SELECT btrim(b.line, E' \t\r') AS said, count(*) AS n FROM unnest(before) AS b(line) GROUP BY 1
-    ), theirs AS (
-      SELECT c.said, count(*) AS n FROM unnest(carried) AS c(said) GROUP BY 1
-    )
-    SELECT coalesce(array_agg(here.place::integer ORDER BY here.place), '{}'), coalesce(array_agg(here.said), '{}'),
-           coalesce(bool_or(here.nth > coalesce(stood.n, 0)), false)
-      INTO told, carried, added
-      FROM here LEFT JOIN stood ON stood.said = here.said LEFT JOIN theirs ON theirs.said = here.said
-     WHERE here.said <> '' AND (here.nth <= coalesce(theirs.n, 0) OR written.own AND here.nth > coalesce(stood.n, 0));
-    before := lines;
+    SELECT coalesce(array_agg(btrim(l.line, E' \t\r') ORDER BY l.place), '{}'), coalesce(array_agg(l.place::integer ORDER BY l.place), '{}')
+      INTO said, places FROM unnest(lines) WITH ORDINALITY AS l(line, place) WHERE btrim(l.line, E' \t\r') <> '';
+    IF written.own OR true = ANY (marked) THEN
+      origin := clockgrove.carried_lines(before, marked, said);
+      SELECT coalesce(array_agg(coalesce(marked[o.place], written.own) ORDER BY o.at), '{}'),
+             coalesce(bool_or(o.place IS NULL), false) AND written.own
+        INTO marked, added FROM unnest(origin) WITH ORDINALITY AS o(place, at);
+    ELSE
+      marked := array_fill(false, ARRAY[cardinality(said)]);
+      added := false;
+    END IF;
+    told := ARRAY(SELECT places[m.at] FROM unnest(marked) WITH ORDINALITY AS m(is_told, at) WHERE m.is_told ORDER BY m.at);
+    before := said;
     RETURN QUERY SELECT document, edition, lines, told, added;
   END LOOP;
 END $$;
@@ -458,16 +590,24 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.forget_media_thing(text,text,text,text) FROM PUBLIC;
 
--- The same, for the two who may delete it; for anyone else it does nothing.
-CREATE FUNCTION clockgrove.forget_brought_media(t text, w text, tl text, s text, item text, claimed boolean)
-RETURNS TABLE(storage_key text)
-LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT erased.storage_key FROM clockgrove.deletable_brought_media(t, w, tl, s, item, claimed) AS b
-   CROSS JOIN LATERAL clockgrove.forget_media_thing(t, w, b.item, b.thing) AS erased
-   WHERE b.deletes_as IS NOT NULL
-$$;
-REVOKE ALL ON FUNCTION clockgrove.forget_brought_media(text,text,text,text,text,boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.forget_brought_media(text,text,text,text,text,boolean) TO clockgrove_runtime;
+-- The same, to complete a deletion its caller has begun. An item that never became a thing has nothing to
+-- forget; one whose deletion they never began is refused, so nothing is taken for done that isn't.
+CREATE FUNCTION clockgrove.forget_brought_media(t text, w text, item text) RETURNS TABLE(storage_key text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  thing text;
+  bringer text;
+BEGIN
+  SELECT e.payload ->> 'objectId', e.principal_id INTO thing, bringer FROM clockgrove.events AS e
+   WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought' AND e.payload ->> 'mediaId' = item LIMIT 1;
+  IF thing IS NULL THEN RETURN; END IF;
+  IF clockgrove.begun_deletion_as(t, w, item, bringer) IS NULL THEN
+    RAISE EXCEPTION 'media deletion not begun' USING ERRCODE = '42501';
+  END IF;
+  RETURN QUERY SELECT erased.storage_key FROM clockgrove.forget_media_thing(t, w, item, thing) AS erased;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.forget_brought_media(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.forget_brought_media(text,text,text) TO clockgrove_runtime;
 
 -- What a marked run writes after it was marked is erased as it ends or records a decision.
 CREATE FUNCTION clockgrove.scrub_forgotten_run() RETURNS trigger

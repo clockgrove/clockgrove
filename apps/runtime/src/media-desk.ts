@@ -919,6 +919,15 @@ export interface BroughtMedia {
     key: string,
   ): Promise<DeletableMedia | undefined>;
   /**
+   * Records that the caller may delete the item, before the desk is asked, so they complete the
+   * deletion whatever they become meanwhile; false when they may not.
+   */
+  begin(
+    authorization: RuntimeAuthorizationContext,
+    asked: MediaDeletionScope,
+    item: string,
+  ): Promise<boolean>;
+  /**
    * Forgets the item's words, characters' memories of it and every prompt that quoted it, and settles
    * the caller's `own` item as erased, in one transaction no bring of it can cut into. Answers with
    * the thing it became, also one brought only just now.
@@ -1410,12 +1419,13 @@ export async function answerMedia(
     else if (brought === undefined || !(brought.held || brought.here || brought.elsewhere))
       return refused(404, "media_item_not_found");
   }
-  if (brought?.deletesAs === null) return refused(404, "media_item_not_found");
   // The world forgets the item only once the desk confirms, so it never forgets an item the desk
   // still keeps; the marker it leaves refuses the item's receipt from then on.
   // The desk knows the item as its sender's, whoever deletes it. One already erased, whose thing is
   // still there because its withdrawal was lost, has nothing left at the desk.
   const item = target?.item ?? brought!.item;
+  if (port.brought !== undefined && !(await port.brought.begin(authorization, asked, item)))
+    return refused(404, "media_item_not_found");
   const kept = target !== undefined || brought!.held;
   if (kept && !(await deskErase(port, scope, target ? sender : brought!.sender, item)))
     return refused(502, "media_desk_unreachable");

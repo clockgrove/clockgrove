@@ -18,6 +18,7 @@ import {
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { canonicalBytes } from "@clockgrove/kernel";
 import {
+  beginMediaDeletion,
   forgetBroughtMedia,
   PostgreSqlArtifactStore,
   PostgreSqlJournalRangeSource,
@@ -128,18 +129,20 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
       (await submit("early", { thing: hand.thing }, null, identity, "visitor.withdraw")).value,
     ).toMatchObject({ refusal: { code: "unavailable" } });
     for (const { item, thing } of brought) {
-      const spaceId = route.spaceId;
+      const place = { tenantId, worldId, timelineId, spaceId: route.spaceId };
       const forget = () =>
         withClient(fixture.environment, (client) =>
           withClientTransaction(client, { authorization }, () =>
-            forgetBroughtMedia(
-              client,
-              authorization,
-              { tenantId, worldId, timelineId, spaceId },
-              item,
-            ),
+            forgetBroughtMedia(client, authorization, place, item),
           ),
         );
+      // Only a deletion that was begun, so allowed, forgets anything.
+      await expect(forget()).rejects.toMatchObject({ code: "42501" });
+      expect(
+        await withClient(fixture.environment, (client) =>
+          beginMediaDeletion(client, authorization, place, item),
+        ),
+      ).toBe(true);
       // Asked twice, it forgets the same.
       const forgotten = { brought: { item, thing, here: true, elsewhere: false }, stored: [] };
       expect([await forget(), await forget()]).toMatchObject([forgotten, forgotten]);
