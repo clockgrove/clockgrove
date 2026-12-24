@@ -101,16 +101,26 @@ export function standingSoundActive(
   return origin !== undefined && !silent(policy, sound, origin, burning);
 }
 
-export function audibleStandingSounds(
+/** A standing sound as heard from a place, with the exit it is heard through. */
+export interface HeardSound {
+  /** The standing sound's id. */
+  readonly sound: string;
+  /** Exactly what `audibleStandingSounds` gives for it. */
+  readonly text: string;
+  /** The first exit on the shortest open route towards a source in another room. */
+  readonly exit?: string;
+}
+
+export function heardStandingSounds(
   policy: SoundMap,
   spaceId: SpaceId,
   burning: ReadonlySet<string>,
   state?: WorldState,
-): readonly string[] {
+): readonly HeardSound[] {
   if (!policy.standingSounds?.length) return [];
   const rooms = openRooms(policy);
   let directions: ReturnType<typeof routes> | undefined;
-  return policy.standingSounds.flatMap((sound) => {
+  return policy.standingSounds.flatMap((sound): HeardSound[] => {
     const origin = source(sound, state);
     if (
       !origin ||
@@ -118,14 +128,28 @@ export function audibleStandingSounds(
       !routes(rooms, origin, sound.radius).has(spaceId)
     )
       return [];
-    if (origin !== spaceId && sound.fromByExit) {
+    if (origin !== spaceId) {
       directions ??= routes(rooms, spaceId, rooms.size);
       const exit = directions.get(origin);
-      if (exit && Object.hasOwn(sound.fromByExit, exit))
-        return [`${sound.description} ${sound.fromByExit[exit]}`];
+      if (exit) {
+        const from =
+          sound.fromByExit && Object.hasOwn(sound.fromByExit, exit)
+            ? ` ${sound.fromByExit[exit]}`
+            : "";
+        return [{ sound: sound.id, text: `${sound.description}${from}`, exit }];
+      }
     }
-    return [sound.description];
+    return [{ sound: sound.id, text: sound.description }];
   });
+}
+
+export function audibleStandingSounds(
+  policy: SoundMap,
+  spaceId: SpaceId,
+  burning: ReadonlySet<string>,
+  state?: WorldState,
+): readonly string[] {
+  return heardStandingSounds(policy, spaceId, burning, state).map((heard) => heard.text);
 }
 
 /** Compare the whole act so moving a flame between two silencing rooms makes no false return. */

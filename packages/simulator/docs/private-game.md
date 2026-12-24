@@ -279,8 +279,10 @@ Every answer has `light`: `daylight` in a room not marked dark, `lantern` when a
 light the player senses makes a dark room visible, and `dark` otherwise.
 Keep canonical object ids in host rules and snapshots private.
 
-With standing sounds, `sounds` lists the descriptions audible now. A turn that stops
-or restores a sound includes `changes`. Call `whySounds()` for all active changes.
+With standing sounds, `sounds` lists the descriptions audible now. `heard` gives
+each one's standing sound id (`sound`), its `text` and, when it comes from another
+room, the `exit` it is heard through. A turn that stops
+or restores a sound includes `changes`; each change names its standing sound in `sound`. Call `whySounds()` for all active changes.
 Each identifies the causing act by kind and journal position (`cause`) and the guest's
 hearing by its own `position`. A point with
 `when: { kind: "sound-stopped", soundId: "hum" }` cites that hearing in `why()`.

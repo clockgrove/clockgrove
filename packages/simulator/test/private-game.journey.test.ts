@@ -409,7 +409,14 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
   game.act(pickup);
   const light = { kind: "light", target: hammer } as const;
   const extinguish = { kind: "extinguish", target: hammer } as const;
-  const silence = { kind: "sound-stopped", text: "Silence.", cause: 3, act: "light", position: 4 };
+  const silence = {
+    kind: "sound-stopped",
+    text: "Silence.",
+    cause: 3,
+    act: "light",
+    position: 4,
+    sound: "hum",
+  };
   const lit = game.act(light);
   expect(lit).toMatchObject({
     look: { name: "Lighthouse hall" },
@@ -445,6 +452,7 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
     cause: 6,
     act: "extinguish",
     position: 7,
+    sound: "hum",
   };
   expect(game.act(extinguish).changes).toEqual([returns]);
   expect(game.why()[1]).toEqual({
@@ -513,14 +521,17 @@ it("follows a sounding object through carrying, daylight, dropping and placement
   expect(game.act(pickup).inventory.map(({ id }) => id)).toEqual([hammer]);
   expect(game.act(north).sounds).toEqual(["Ringing"]);
   expect(game.act({ kind: "drop", objectId: hammer }).inventory).toEqual([]);
-  expect(game.act(south).sounds).toEqual(["Ringing from the north."]);
+  expect(game.act(south)).toMatchObject({
+    sounds: ["Ringing from the north."],
+    heard: [{ sound: "chime", text: "Ringing from the north.", exit: "north" }],
+  });
   game.act(north);
   expect(game.act(up).sounds).toEqual(["Ringing from below."]);
   game.act(down);
   game.act(pickup);
   expect(game.act(up)).toMatchObject({
     sounds: [],
-    changes: [{ kind: "sound-stopped", text: "Quiet.", act: "move" }],
+    changes: [{ kind: "sound-stopped", text: "Quiet.", act: "move", sound: "chime" }],
   });
   expect(game.act(down)).toMatchObject({
     sounds: ["Ringing"],

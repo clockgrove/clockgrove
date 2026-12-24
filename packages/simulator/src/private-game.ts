@@ -23,7 +23,9 @@ import {
   emptyVisitorSenses,
   fitDenial,
   freeHands,
+  type HeardSound,
   type HelpKind,
+  heardStandingSounds,
   helperDenial,
   type LadenEffects,
   type LiveDecisionRecord,
@@ -616,6 +618,8 @@ export interface SoundExplanation {
   /** The kind of action that caused it, given only when that action is the hearer's own. */
   readonly act?: GameAction["kind"];
   readonly position: number;
+  /** The standing sound's id. */
+  readonly sound?: string;
 }
 
 /** One position of a game's shared world, with each visitor's place in it. */
@@ -781,6 +785,8 @@ export interface GameAnswer extends Guest {
   readonly speech?: readonly PrivateGameSpeech[];
   readonly refusal?: Refusal;
   readonly sounds?: readonly string[];
+  /** Each sound in `sounds`, by its standing sound's id, with the exit it is heard through. */
+  readonly heard?: readonly HeardSound[];
   /**
    * In a game with limited light: the light, by the pack's id and name, and how much of its
    * capacity is left.
@@ -2401,14 +2407,13 @@ export function createPrivateGameWorld(
             .map(({ id }) => inhabitant(id)),
         ],
         ...(hasSounds
-          ? {
-              sounds: audibleStandingSounds(
-                policy,
-                spaceId,
-                new Set(burningSpaces(state, senses)),
-                state,
-              ),
-            }
+          ? (() => {
+              const burning = new Set(burningSpaces(state, senses));
+              return {
+                sounds: audibleStandingSounds(policy, spaceId, burning, state),
+                heard: heardStandingSounds(policy, spaceId, burning, state),
+              };
+            })()
           : {}),
         ...(found?.length ? { found } : {}),
         ...(changes?.length ? { changes } : {}),
@@ -5393,6 +5398,7 @@ export function createPrivateGameWorld(
             cause,
             act: kind,
             position,
+            sound: hearing.soundId,
           };
           const listener = members.find((member) => member.personaId === hearing.personaId)!;
           heard.push({ guestId: listener.guestId, change });
