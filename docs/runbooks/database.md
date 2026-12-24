@@ -298,7 +298,7 @@ Trigger `event_dispatches_preview_effect_policy` (BEFORE INSERT on `clockgrove.e
 
 Schema `clockgrove_birth` (`db/schema/05_birth.sql`) holds world birth; the runtime has `USAGE`. Every table carries `tenant_id` with forced RLS policy `tenant_isolation`, and composite foreign keys keep references inside one scope.
 
-`provisioning_cases` is the only birth table the runtime may update. The other nine (packs, installations, birth state, schedules, random streams, cognitive seed refs) reject UPDATE, DELETE and TRUNCATE for every role (`reject_mutation`, `CG006`).
+`provisioning_cases` is the only birth table the runtime may update. The others reject UPDATE, DELETE and TRUNCATE for every role (`reject_mutation`, `CG006`), except [kept worlds](../protocols/kept-worlds.md), whose expiry deletes a world's rows.
 
 Case transitions (`guard_case_transition`, `CG006`): `requested -> seeding | failed`, `seeding -> verified | failed`, `verified -> ready | failed`. A case becomes `ready` only when its world is. Reusing a case identity with a different request raises `ProvisioningCaseConflictError`. A new case for an installed `packId`/`version` with another `contentHash` raises `PackVersionConflictError`.
 

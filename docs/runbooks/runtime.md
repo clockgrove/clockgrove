@@ -537,7 +537,7 @@ Every Wrangler file declares two Cron Triggers (`runtimeBindingManifest.crons`,
 
 | Cron | Runs |
 | --- | --- |
-| `*/5 * * * *` | the world-reactions sweep, the provisioning, catch-up and ingestion reconcilers, the research sweep, usage-webhook delivery, [media-deletion](../protocols/media-desk.md#deleting-it) and the moderation retention sweep, each settling independently |
+| `*/5 * * * *` | the world-reactions sweep, provisioning, catch-up and ingestion reconcilers, research sweep, usage-webhook delivery, [media-deletion](../protocols/media-desk.md#deleting-it), [kept-world expiry](../protocols/kept-worlds.md#expiry) and moderation retention sweep, each settling independently |
 | `2,7,12,17,22,27,32,37,42,47,52,57 * * * *` | `sweepPartitionSnapshots` only, so a replay cut off at the CPU limit takes no recovery with it |
 
 - **What is due.** `clockgrove.snapshot_due_partitions` lists partitions of ready worlds with no open
