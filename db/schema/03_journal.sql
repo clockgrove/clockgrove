@@ -859,7 +859,8 @@ BEGIN
       DETAIL = jsonb_build_object('generation', v_state.clock_owner_generation::text,
         'revision', v_state.revision::text, 'headSequence', v_head::text)::text;
   END IF;
-  -- An actor's learned cognition changes only with one of these events, whose sequence only grows.
+  -- An actor's learned cognition changes only with one of these events, whose sequence only grows,
+  -- or when the world forgets a deleted thing, whose count only grows: so their sum tells either.
   -- Read as the world's owner reads it; each act below installs its own caller again.
   IF p_place ? 'learned' THEN
     PERFORM set_config('app.privacy_ceiling', p_acts#>>'{0,authority,ownerCeiling}', true),
@@ -868,7 +869,8 @@ BEGIN
     IF EXISTS (
       SELECT 1 FROM jsonb_to_recordset(p_place->'learned') AS held(actor_id text, version text)
        WHERE held.version IS DISTINCT FROM (
-         SELECT coalesce(max(learned.actor_sequence), 0)::text FROM clockgrove.cognitive_events AS learned
+         SELECT (coalesce(max(learned.actor_sequence), 0) + clockgrove.media_epoch(v_tenant, v_world))::text
+           FROM clockgrove.cognitive_events AS learned
           WHERE learned.tenant_id = v_tenant AND learned.world_id = v_world
             AND learned.timeline_id = v_timeline AND learned.actor_id = held.actor_id
             AND learned.event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text,
@@ -920,6 +922,11 @@ BEGIN
             v_act#>>'{visitor,personaId}', NULL, other.event_id)) THEN
       RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
         DETAIL = jsonb_build_object('revision', v_begun#>>'{aggregate,revision}')::text;
+    END IF;
+    -- An item is erased under this lock (`PostgreSqlMediaItems`), so it is brought first or not at all.
+    IF v_act ? 'bringing' THEN
+      PERFORM pg_advisory_xact_lock_shared(hashtextextended(
+        'media_desk_items/' || v_tenant || '/' || v_world || '/' || (v_act#>>'{bringing,item}'), 1926));
     END IF;
     IF v_act ? 'bringing' AND NOT EXISTS (
          SELECT 1 FROM clockgrove.media_desk_items AS desk
@@ -2080,7 +2087,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.streams TO clockgrove_runt
 
 -- Lock the live membership even on a preview. The pinned facts cap both participants. With no sender,
 -- a recipient is judged for an open physical command, or for the world's owner reading its listeners.
-CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text, expected_roles text[] DEFAULT NULL, recipient_event text DEFAULT NULL)
+CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text, expected_roles text[] DEFAULT NULL, recipient_event text DEFAULT NULL, sender_grant text DEFAULT 'runtime:world-command')
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH route AS MATERIALIZED (
     SELECT coalesce(l.parent_timeline_id,tl) AS live_id, f.physical_members->s AS members,
@@ -2108,14 +2115,17 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
     FROM route CROSS JOIN participants a JOIN clockgrove.world_memberships m
       USING (principal_id,membership_id,persona_id)
     CROSS JOIN LATERAL (SELECT route.members->m.principal_id AS facts, to_jsonb(expected_roles) AS roles_json,
-      clockgrove.branch_membership_revoked(t,w,tl,s,m.principal_id) AS revoked) pinned
+      clockgrove.branch_membership_revoked(t,w,tl,s,m.principal_id) AS revoked,
+      -- Taking one's own deleted thing out needs only the right to observe.
+      CASE WHEN a.is_sender AND sender_grant='runtime:world-observe' THEN sender_grant
+        ELSE 'runtime:world-command' END AS needed) pinned
     WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=route.live_id AND m.space_id=s
       AND m.principal_id NOT LIKE 'system:%' AND clockgrove.membership_in_force(m)
-      AND NOT ('actor'=ANY(m.roles)) AND 'runtime:world-command'=ANY(m.grants)
+      AND NOT ('actor'=ANY(m.roles)) AND pinned.needed=ANY(m.grants)
       AND (NOT a.is_sender OR expected_roles IS NULL OR (m.roles @> expected_roles AND m.roles <@ expected_roles))
       AND (tl=route.live_id OR (
         facts->>'membership'=m.membership_id AND facts->>'persona'=m.persona_id
-        AND facts->'grants' ? 'runtime:world-command' AND facts->'categories' ? 'public_scene'
+        AND facts->'grants' ? pinned.needed AND facts->'categories' ? 'public_scene'
         AND (NOT a.is_sender OR expected_roles IS NULL OR
           (facts->'roles' @> roles_json AND facts->'roles' <@ roles_json))
         AND NOT pinned.revoked))
@@ -2145,8 +2155,8 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
     )))
     AND (recipient_event IS NULL OR EXISTS (SELECT 1 FROM valid WHERE NOT is_sender))
 $$;
-REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text,text) TO clockgrove_runtime;
 
 -- The author acts from a current live membership. Preview membership grants no lifecycle authority.
 CREATE FUNCTION clockgrove.archive_physical_branch(p_tenant text, p_world text, p_live_timeline text, p_branch text, p_space text, p_membership text)

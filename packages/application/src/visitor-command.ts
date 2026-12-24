@@ -105,6 +105,14 @@ function speechRecipient(value: unknown) {
   );
 }
 
+/**
+ * The grant a visitor command needs. Taking a deleted thing out needs only what erasing its file and
+ * words needed, so a narrowed caller never leaves the thing standing.
+ */
+export function visitorCommandGrant(type: string): string {
+  return type === VISITOR_WITHDRAW ? "runtime:world-observe" : "runtime:world-command";
+}
+
 export function isVisitorCommand(type: string) {
   return (
     type === VISITOR_USE ||
@@ -480,7 +488,7 @@ export function visitorAction(
     attribution.effectiveActorId !== inputs.personaId ||
     !inputs.worldMembershipId ||
     inputs.worldMembershipId !== attribution.worldMembershipId ||
-    !inputs.grants.some((grant) => grant === "runtime:world-command") ||
+    !inputs.grants.some((grant) => grant === visitorCommandGrant(command.type)) ||
     !inputs.privacyCeiling.allowedCategories.some((category) => category === "public_scene") ||
     !authorization.privacyCeiling.allowedCategories.some((category) => category === "public_scene")
   )

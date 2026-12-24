@@ -871,6 +871,30 @@ export class PostgreSqlConversationStore implements ConversationStore {
       )
     )
       throw new ConversationRefusedError("conversation_muted");
+    // A photo or recording deleted while the context was read may be in it: it is read again.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const claimed = await this.claimPrepared(
+        participant,
+        fiber,
+        stored,
+        needsRun,
+        holder,
+        capabilityRevision,
+      );
+      if (claimed !== "outdated") return claimed;
+    }
+    throw new ConversationRefusedError("conversation_busy");
+  }
+
+  /** Prepares the turn's context and claims it with that; `outdated` when a deletion came between. */
+  private async claimPrepared(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    stored: StoredSession,
+    needsRun: boolean,
+    holder: string,
+    capabilityRevision: number,
+  ): Promise<TurnFiber | undefined | "outdated"> {
     let start: Awaited<ReturnType<PostgreSqlConversationStore["prepareRun"]>> | undefined;
     try {
       start = needsRun ? await this.prepareRun(participant, stored, fiber) : undefined;
@@ -890,6 +914,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
     try {
       return await this.transaction(participant, async () => {
+        // Before any row is locked: a deletion holds this lock while it locks sessions.
+        if (start !== undefined) {
+          const checked = await this.client.query(
+            "SELECT clockgrove.prompt_outdated($1,$2,$3,$4) AS outdated",
+            [
+              fiber.scope.tenantId,
+              fiber.scope.worldId,
+              start.mediaEpoch,
+              start.run.promptArtifactId,
+            ],
+          );
+          if ((checked.rows[0] as { outdated: boolean }).outdated) return "outdated";
+        }
         if (needsRun) await this.requireTurnSession(fiber.scope, fiber.sessionId);
         const current = await this.lockedFiber(fiber, start);
         if (current === undefined || TERMINAL_TURN_PHASES.includes(current.phase)) return undefined;
@@ -2269,6 +2306,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
         count,
         this.historyWindow,
       );
+      // The chat keeps what the actor said from a memory of something since deleted; no prompt
+      // quotes it again.
+      const { rows: unsaid } = await this.client.query(
+        "SELECT clockgrove.media_forgotten_replies($1,$2) AS id",
+        [tenantId, request.sessionId],
+      );
+      const forgotten = new Set((unsaid as { id: string }[]).map(({ id }) => id));
       const disclosure =
         stored.row.voice_mode === "cognitive"
           ? await this.disclosure(tenantId, request.scope.worldId, String(stored.row.actor_id))
@@ -2282,11 +2326,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
           tokenBudget: this.contextTokenBudget,
           historyWindow: this.historyWindow,
           documents: await this.documents.candidates(tenantId, request.sessionId),
-          messages: messages.map((row) => ({
-            messageId: String(row.message_id),
-            sequence: Number(row.sequence),
-            role: row.role as "caretaker" | "actor",
-          })),
+          messages: messages
+            .filter((row) => !forgotten.has(String(row.message_id)))
+            .map((row) => ({
+              messageId: String(row.message_id),
+              sequence: Number(row.sequence),
+              role: row.role as "caretaker" | "actor",
+            })),
         },
         disclosure,
       );
@@ -2566,9 +2612,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     readonly manifest: ContextManifest;
     readonly selectionSucceeded: boolean;
     readonly grounding: string | null;
+    /** How many deleted photos and recordings the world had forgotten before any of this was read. */
+    readonly mediaEpoch: string;
   }> {
     // Keep these reads in one existing preparation transaction; never cache across claims.
-    const { revision, fields } = await this.transaction(participant, async () => {
+    const { revision, fields, mediaEpoch } = await this.transaction(participant, async () => {
       if (await this.runs.full(participant.tenantId, fiber.sessionId))
         throw new ConversationRefusedError("conversation_full");
       const fields = await this.actorPublicFields(
@@ -2581,15 +2629,16 @@ export class PostgreSqlConversationStore implements ConversationStore {
         fiber.previewFixtureRunKey === undefined,
       );
       const captured = await this.client.query(
-        `SELECT coalesce(s.revision,0) AS revision
+        `SELECT coalesce(s.revision,0) AS revision, clockgrove.media_epoch($1,$2)::text AS epoch
         FROM clockgrove.timeline_partitions p LEFT JOIN clockgrove.partition_states s
           USING (tenant_id,world_id,timeline_id,partition_id)
         WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.partition_id=$4`,
         [fiber.scope.tenantId, fiber.scope.worldId, fiber.scope.timelineId, stored.partitionId],
       );
-      const revision = (captured.rows[0] as Row | undefined)?.revision;
-      if (revision === undefined) throw new Error("conversation context revision unavailable");
-      return { revision, fields };
+      const read = captured.rows[0] as Row | undefined;
+      if (read?.revision === undefined)
+        throw new Error("conversation context revision unavailable");
+      return { revision: read.revision, fields, mediaEpoch: String(read.epoch) };
     });
     const count = Number(stored.row.message_count);
     const caretakerMessages = (count + 2) / 2;
@@ -2665,6 +2714,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const row = stored.row;
     return {
       selectionSucceeded,
+      mediaEpoch,
       grounding:
         stored.row.voice_mode === "canonical"
           ? null

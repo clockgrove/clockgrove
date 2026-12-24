@@ -272,27 +272,106 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.brought_media_held(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.brought_media_held(text,text,text) TO clockgrove_runtime;
 
+-- One row for each brought thing the characters forgot. How many a world has is its forgetting epoch:
+-- what was read under an earlier one may hold a forgotten thing's words. `swept_at`: the late sweep
+-- has erased what was written while the forgetting ran.
+CREATE TABLE clockgrove.media_forgettings (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  object_id text NOT NULL,
+  forgotten_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  swept_at timestamptz,
+  PRIMARY KEY (tenant_id, world_id, object_id),
+  FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds(tenant_id, world_id) ON DELETE CASCADE
+);
+ALTER TABLE clockgrove.media_forgettings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.media_forgettings FORCE ROW LEVEL SECURITY;
+CREATE INDEX media_forgettings_unswept_idx ON clockgrove.media_forgettings (forgotten_at) WHERE swept_at IS NULL;
+
+-- The runs whose context held a forgotten thing's words, so whatever they still write is erased too.
+CREATE TABLE clockgrove.media_forgotten_runs (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  run_id text NOT NULL,
+  object_id text NOT NULL,
+  marked_at timestamptz NOT NULL,
+  PRIMARY KEY (tenant_id, run_id, object_id),
+  FOREIGN KEY (tenant_id, world_id, object_id)
+    REFERENCES clockgrove.media_forgettings(tenant_id, world_id, object_id) ON DELETE CASCADE
+);
+ALTER TABLE clockgrove.media_forgotten_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.media_forgotten_runs FORCE ROW LEVEL SECURITY;
+CREATE INDEX media_forgotten_runs_thing_idx ON clockgrove.media_forgotten_runs (tenant_id, world_id, object_id);
+
+-- Erased artifacts whose stored object is still to be deleted.
+CREATE INDEX artifact_references_erased_idx ON clockgrove.artifact_references (tenant_id, storage_key)
+  WHERE erased_at IS NOT NULL AND storage_key IS NOT NULL;
+
+CREATE FUNCTION clockgrove.media_epoch(t text, w text) RETURNS bigint
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT count(*) FROM clockgrove.media_forgettings AS f
+   WHERE clockgrove.has_runtime_context(t) AND f.tenant_id = t AND f.world_id = w
+$$;
+REVOKE ALL ON FUNCTION clockgrove.media_epoch(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.media_epoch(text,text) TO clockgrove_runtime;
+
+-- Whether a prompt prepared under the epoch `seen` may hold something forgotten since; it is erased
+-- if so. The lock holds off a forgetting until the claim that asks has recorded the prompt's run.
+CREATE FUNCTION clockgrove.prompt_outdated(t text, w text, seen bigint, prompt text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t, 'conversation') THEN
+    RAISE EXCEPTION 'prompt check refused' USING ERRCODE = '42501';
+  END IF;
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || t || '/' || w, 1930));
+  IF clockgrove.media_epoch(t, w) = seen THEN RETURN false; END IF;
+  UPDATE clockgrove.artifact_references AS kept SET inline_content = NULL, erased_at = statement_timestamp()
+   WHERE kept.tenant_id = t AND kept.world_id = w AND kept.artifact_id = prompt AND kept.erased_at IS NULL
+     AND kept.artifact_id ~ ':prompt:run-[0-9a-f-]{36}$'
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.agent_runs AS r
+       WHERE r.tenant_id = t AND r.run_id = right(kept.artifact_id, 40));
+  RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.prompt_outdated(text,text,bigint,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.prompt_outdated(text,text,bigint,text) TO clockgrove_runtime;
+
+-- The replies a session's later prompts leave out: said from a memory since forgotten. The saved
+-- chat keeps them.
+CREATE FUNCTION clockgrove.media_forgotten_replies(t text, s text) RETURNS SETOF text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT DISTINCT r.input_message_id || ':reply'
+    FROM clockgrove.agent_runs AS r JOIN clockgrove.media_forgotten_runs AS f USING (tenant_id, run_id)
+   WHERE clockgrove.runtime_conversation_participant(t, s) AND r.tenant_id = t AND r.session_id = s
+$$;
+REVOKE ALL ON FUNCTION clockgrove.media_forgotten_replies(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.media_forgotten_replies(text,text) TO clockgrove_runtime;
+
 -- The brought thing `key` names, by its own id or its desk item's, for the two who may delete it:
--- whoever brought it, and a member who holds the world owner's `runtime:world-repair` in this place.
--- `here`: it stands in this place, not withdrawn. Nobody else learns that it exists.
-CREATE FUNCTION clockgrove.deletable_brought_media(t text, w text, tl text, s text, key text)
-RETURNS TABLE(item text, thing text, sender text, kind text, held boolean, here boolean)
+-- whoever brought it, and the world's owner. A membership holds `owner`, or the caller's verified
+-- token names it (`claimed`), never for a character or a system identity. `here`: it stands in this
+-- place, not withdrawn; `elsewhere`: it still stands where it was brought, in another place or timeline. Nobody else learns that it exists.
+CREATE FUNCTION clockgrove.deletable_brought_media(t text, w text, tl text, s text, key text, claimed boolean)
+RETURNS TABLE(item text, thing text, sender text, kind text, held boolean, here boolean, elsewhere boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH line AS (
     SELECT l.timeline_id, l.parent_timeline_id FROM clockgrove.timelines AS l
      WHERE (l.tenant_id, l.world_id, l.timeline_id) = (t, w, tl)
   ), brought AS (
-    SELECT e.* FROM clockgrove.events AS e
+    SELECT e.*, ARRAY(SELECT gone.timeline_id FROM clockgrove.events AS gone
+        WHERE gone.tenant_id = t AND gone.world_id = w AND gone.event_type = 'visitor.withdrawn'
+          AND gone.payload ->> 'objectId' = e.payload ->> 'objectId') AS withdrawn
+      FROM clockgrove.events AS e
      WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought'
        AND key IN (e.payload ->> 'objectId', e.payload ->> 'mediaId')
   )
   SELECT b.payload ->> 'mediaId', b.payload ->> 'objectId', b.principal_id, b.payload ->> 'mediaKind',
          clockgrove.brought_media_held(t, w, b.payload ->> 'objectId'),
-         b.space_id = s AND b.timeline_id IN (line.timeline_id, line.parent_timeline_id)
-           AND NOT EXISTS (SELECT 1 FROM clockgrove.events AS gone
-             WHERE gone.tenant_id = t AND gone.world_id = w AND gone.event_type = 'visitor.withdrawn'
-               AND gone.payload ->> 'objectId' = b.payload ->> 'objectId'
-               AND gone.timeline_id IN (line.timeline_id, line.parent_timeline_id))
+         b.space_id = s AND NOT ARRAY[line.timeline_id, line.parent_timeline_id] && b.withdrawn
+           -- A branch holds what its parent held when it was forked.
+           AND (b.timeline_id = tl OR b.timeline_id = line.parent_timeline_id AND EXISTS (
+             SELECT 1 FROM clockgrove.public_graph_fork_cut(t, w, tl) AS cut
+              WHERE cut.partition_id = b.partition_id AND b.partition_sequence <= cut.head_sequence)),
+         bool_or((b.space_id, b.timeline_id) <> (s, tl) AND NOT b.timeline_id = ANY (b.withdrawn)) OVER ()
     FROM brought AS b CROSS JOIN line
    WHERE clockgrove.has_runtime_context(t)
      AND (b.principal_id = clockgrove.runtime_principal_id() OR EXISTS (
@@ -300,71 +379,240 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
         WHERE m.tenant_id = t AND m.world_id = w AND m.space_id = s
           AND m.timeline_id IN (line.timeline_id, line.parent_timeline_id)
           AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
-          AND 'runtime:world-repair' = ANY (m.grants)))
-   ORDER BY 6 DESC LIMIT 1
+          AND ('owner' = ANY (m.roles) OR claimed) AND NOT 'actor' = ANY (m.roles)
+          AND m.principal_id NOT LIKE 'system:%'))
+   ORDER BY 6 DESC, 7 DESC LIMIT 1
 $$;
-REVOKE ALL ON FUNCTION clockgrove.deletable_brought_media(text,text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.deletable_brought_media(text,text,text,text,text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.deletable_brought_media(text,text,text,text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.deletable_brought_media(text,text,text,text,text,boolean) TO clockgrove_runtime;
 
--- Erases what a run stored of the words it recalled: its prompts, its model calls' own copies and
--- decision evidence. The reply is not touched: a line a character said can't be taken back. A
--- document the run wrote goes back to what it held before the run, or is archived empty.
+-- Whether a line a character noted may tell what the words said: they share a word, by its stem and
+-- leaving out common ones. When the words are gone, or are in a script written without spaces, any may.
+CREATE FUNCTION clockgrove.line_tells_words(words text, line text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $$
+  SELECT words IS NULL OR words ~ '[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]'
+    OR tsvector_to_array(to_tsvector('pg_catalog.english', words || ' photo photograph picture image recording'))
+      && tsvector_to_array(to_tsvector('pg_catalog.english', line))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.line_tells_words(text,text) FROM PUBLIC;
+
+-- Erases what a run stored of the words it recalled: its prompts, model calls, decision evidence,
+-- tool checkpoints and proposals, and an answer never sent. What was said stays: a line a character
+-- said can't be taken back. A turn still committing a world command keeps that command until it ends.
 CREATE FUNCTION clockgrove.scrub_run_media(t text, run text) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-DECLARE
-  written record;
-  earlier text;
-BEGIN
-  UPDATE clockgrove.artifact_references SET inline_content = NULL, erased_at = statement_timestamp()
-   WHERE tenant_id = t AND erased_at IS NULL AND artifact_id IN (
-     SELECT r.prompt_artifact_id FROM clockgrove.agent_runs AS r WHERE r.tenant_id = t AND r.run_id = run
-     UNION SELECT step.input_artifact_id FROM clockgrove.run_steps AS step
-       WHERE step.tenant_id = t AND step.run_id = run AND step.kind = 'model_attempt'
-     UNION SELECT 'talk-call:' || encode(sha256(convert_to(call.call_id, 'UTF8')), 'hex')
-       FROM clockgrove.model_calls AS call WHERE call.tenant_id = t AND call.run_id = run
-     UNION SELECT call.artifact_id FROM clockgrove.decision_calls AS call
-       WHERE call.tenant_id = t AND call.run_id = run
-     UNION SELECT call.artifact_id FROM clockgrove.decision_call_recoveries AS call
-       WHERE call.tenant_id = t AND call.run_id = run);
-  FOR written IN
-    SELECT v.document_id, v.version FROM clockgrove.actor_document_versions AS v
-      JOIN clockgrove.document_change_sets AS change USING (tenant_id, change_set_id)
-     WHERE v.tenant_id = t AND change.run_id = run ORDER BY v.document_id, v.version
-  LOOP
-    SELECT v.content INTO earlier FROM clockgrove.actor_document_versions AS v
-     WHERE v.tenant_id = t AND v.document_id = written.document_id AND v.version < written.version
-     ORDER BY v.version DESC LIMIT 1;
-    IF NOT FOUND THEN earlier := NULL; END IF;
-    UPDATE clockgrove.actor_document_versions
-       SET content = coalesce(earlier, ''), byte_length = octet_length(coalesce(earlier, '')),
-           source_hash = encode(sha256(convert_to(coalesce(earlier, ''), 'UTF8')), 'hex'),
-           state = CASE WHEN earlier IS NULL THEN 'archived' ELSE state END
-     WHERE tenant_id = t AND document_id = written.document_id AND version = written.version;
-    IF earlier IS NULL THEN
-      UPDATE clockgrove.actor_documents SET state = 'archived'
-       WHERE tenant_id = t AND document_id = written.document_id AND current_version = written.version;
-    END IF;
-  END LOOP;
-END $$;
+LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH own AS (
+    SELECT r.session_id, r.prompt_artifact_id, r.started_at, r.status FROM clockgrove.agent_runs AS r
+     WHERE r.tenant_id = t AND r.run_id = run
+  ), stored(artifact_id) AS (
+    SELECT own.prompt_artifact_id FROM own
+    UNION SELECT unnest(ARRAY[step.input_artifact_id, step.output_artifact_id]) FROM clockgrove.run_steps AS step
+      WHERE step.tenant_id = t AND step.run_id = run
+    UNION SELECT 'talk-call:' || encode(sha256(convert_to(call.call_id, 'UTF8')), 'hex')
+      FROM clockgrove.model_calls AS call WHERE call.tenant_id = t AND call.run_id = run
+    UNION SELECT call.artifact_id FROM clockgrove.decision_calls AS call
+      WHERE call.tenant_id = t AND call.run_id = run
+    UNION SELECT call.artifact_id FROM clockgrove.decision_call_recoveries AS call
+      WHERE call.tenant_id = t AND call.run_id = run
+    -- Checkpoints name their session, not their run: those stored from this run on, before the next.
+    UNION SELECT kept.artifact_id FROM own JOIN clockgrove.artifact_references AS kept
+        ON kept.tenant_id = t AND starts_with(kept.artifact_id, own.session_id || ':')
+       AND substr(kept.artifact_id, length(own.session_id) + 2) ~ '^(proposal|command|research|reply):'
+       AND kept.created_at >= own.started_at
+      WHERE NOT EXISTS (SELECT 1 FROM clockgrove.agent_runs AS later
+        WHERE later.tenant_id = t AND later.session_id = own.session_id
+          AND later.started_at > own.started_at AND later.started_at <= kept.created_at)
+  ), needed(artifact_id) AS (
+    SELECT message.content_artifact_id FROM own JOIN clockgrove.conversation_messages AS message
+        ON message.tenant_id = t AND message.session_id = own.session_id
+    UNION SELECT unnest(ARRAY[fiber.input_artifact_id] || CASE
+        WHEN own.status = 'running' AND fiber.phase = 'committing' THEN ARRAY[fiber.reply_artifact_id, fiber.proposal_artifact_id] END)
+      FROM own JOIN clockgrove.conversation_turn_fibers AS fiber
+        ON fiber.tenant_id = t AND fiber.session_id = own.session_id
+  )
+  UPDATE clockgrove.artifact_references AS erased SET inline_content = NULL, erased_at = statement_timestamp()
+   WHERE erased.tenant_id = t AND erased.erased_at IS NULL
+     AND erased.artifact_id IN (SELECT stored.artifact_id FROM stored)
+     AND NOT EXISTS (SELECT 1 FROM needed WHERE needed.artifact_id = erased.artifact_id)
+$$;
 REVOKE ALL ON FUNCTION clockgrove.scrub_run_media(text,text) FROM PUBLIC;
 
+-- Takes out of characters' documents the lines these runs added since then that may tell the words,
+-- and the same lines wherever a later version carries them, whoever wrote it. What such a line
+-- replaced comes back; every other line stays. A version left with nothing is archived.
+CREATE FUNCTION clockgrove.scrub_run_documents(t text, runs text[], words text, since timestamptz) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  document text;
+  written record;
+  gone text[];
+  before text[];
+  lines text[];
+  told text[];
+  cleaned text;
+BEGIN
+  FOR document IN
+    SELECT DISTINCT v.document_id FROM clockgrove.actor_document_versions AS v
+      JOIN clockgrove.document_change_sets AS change USING (tenant_id, change_set_id)
+     WHERE v.tenant_id = t AND change.run_id = ANY (runs) AND v.created_at >= since ORDER BY 1
+  LOOP
+    PERFORM 1 FROM clockgrove.actor_documents AS d WHERE d.tenant_id = t AND d.document_id = document FOR UPDATE;
+    gone := '{}';
+    before := '{}';
+    FOR written IN
+      SELECT v.version, v.content, coalesce(change.run_id = ANY (runs), false) AND v.created_at >= since AS own
+        FROM clockgrove.actor_document_versions AS v
+        JOIN clockgrove.document_change_sets AS change USING (tenant_id, change_set_id)
+       WHERE v.tenant_id = t AND v.document_id = document ORDER BY v.version
+    LOOP
+      lines := string_to_array(written.content, E'\n');
+      SELECT coalesce(array_agg(DISTINCT line), '{}') INTO told FROM unnest(lines) AS line
+       WHERE line = ANY (gone) OR written.own AND btrim(line) <> '' AND NOT line = ANY (before)
+         AND clockgrove.line_tells_words(words, line);
+      IF told <> '{}' THEN
+        gone := gone || told;
+        SELECT coalesce(string_agg(kept.line, E'\n' ORDER BY kept.place, kept.within), '') INTO cleaned FROM (
+          SELECT line, place, 0::bigint AS within FROM unnest(lines) WITH ORDINALITY AS own(line, place)
+           WHERE NOT line = ANY (told)
+          UNION ALL SELECT line, (SELECT min(place) FROM unnest(lines) WITH ORDINALITY AS own(line, place)
+              WHERE own.line = ANY (told)), within
+            FROM unnest(before) WITH ORDINALITY AS earlier(line, within)
+           WHERE btrim(line) <> '' AND NOT line = ANY (lines)
+        ) AS kept;
+        IF btrim(cleaned, E' \t\r\n') = '' THEN cleaned := ''; END IF;
+        UPDATE clockgrove.actor_document_versions AS v
+           SET content = cleaned, byte_length = octet_length(cleaned),
+               source_hash = encode(sha256(convert_to(cleaned, 'UTF8')), 'hex'),
+               state = CASE WHEN cleaned = '' THEN 'archived' ELSE v.state END
+         WHERE v.tenant_id = t AND v.document_id = document AND v.version = written.version;
+        IF cleaned = '' THEN
+          UPDATE clockgrove.actor_documents AS d SET state = 'archived'
+           WHERE d.tenant_id = t AND d.document_id = document AND d.current_version = written.version;
+        END IF;
+        lines := string_to_array(cleaned, E'\n');
+      END IF;
+      before := lines;
+    END LOOP;
+  END LOOP;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.scrub_run_documents(text,text[],text,timestamptz) FROM PUBLIC;
+
+-- The runs whose context held a forgotten episode or belief, and those that read what such a run
+-- left behind: a document line it added, in whichever version carries it, or its reply in the chat.
+CREATE FUNCTION clockgrove.runs_recalling(t text, w text, recalled text[]) RETURNS text[]
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  touched text[];
+  more text[];
+BEGIN
+  SELECT coalesce(array_agg(DISTINCT m.run_id), '{}') INTO touched
+    FROM clockgrove.context_manifests AS m CROSS JOIN LATERAL jsonb_array_elements(m.entries) AS entry
+   WHERE m.tenant_id = t AND m.world_id = w AND entry ->> 'decision' = 'included'
+     AND entry ->> 'source' IN ('episode', 'belief') AND entry ->> 'sourceId' = ANY (recalled);
+  WHILE touched <> '{}' LOOP
+    WITH written AS (
+      SELECT v.document_id, v.version, ARRAY(
+          SELECT line FROM unnest(string_to_array(v.content, E'\n')) AS line
+           WHERE btrim(line) <> '' AND NOT EXISTS (SELECT 1 FROM clockgrove.actor_document_versions AS earlier
+             WHERE (earlier.tenant_id, earlier.document_id, earlier.version) = (t, v.document_id, v.version - 1)
+               AND line = ANY (string_to_array(earlier.content, E'\n')))) AS added
+        FROM clockgrove.document_change_sets AS change
+        JOIN clockgrove.actor_document_versions AS v USING (tenant_id, change_set_id)
+       WHERE change.tenant_id = t AND change.run_id = ANY (touched)
+    ), carried AS (
+      SELECT DISTINCT v.document_id, v.version::text AS version FROM written
+        JOIN clockgrove.actor_document_versions AS v ON v.tenant_id = t AND v.document_id = written.document_id
+         AND v.version >= written.version AND string_to_array(v.content, E'\n') && written.added
+    ), said AS (
+      SELECT DISTINCT r.session_id, r.input_message_id || ':reply' AS message_id FROM clockgrove.agent_runs AS r
+       WHERE r.tenant_id = t AND r.run_id = ANY (touched)
+    ), read AS (
+      SELECT m.run_id, m.session_id, entry ->> 'source' AS source, entry ->> 'sourceId' AS source_id,
+             entry ->> 'version' AS version
+        FROM clockgrove.context_manifests AS m CROSS JOIN LATERAL jsonb_array_elements(m.entries) AS entry
+       WHERE m.tenant_id = t AND m.world_id = w AND NOT m.run_id = ANY (touched)
+         AND entry ->> 'decision' = 'included' AND entry ->> 'source' IN ('document', 'message')
+    )
+    SELECT array_agg(DISTINCT found.run_id) INTO more FROM (
+      SELECT read.run_id FROM read JOIN carried ON read.source = 'document'
+         AND (read.source_id, read.version) = (carried.document_id, carried.version)
+      UNION ALL SELECT read.run_id FROM read JOIN said ON read.source = 'message'
+         AND (read.session_id, read.source_id) = (said.session_id, said.message_id)
+      UNION ALL SELECT child.run_id FROM clockgrove.agent_runs AS child
+       WHERE child.tenant_id = t AND child.parent_run_id = ANY (touched) AND NOT child.run_id = ANY (touched)
+    ) AS found;
+    EXIT WHEN more IS NULL;
+    touched := touched || more;
+  END LOOP;
+  RETURN touched;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.runs_recalling(text,text,text[]) FROM PUBLIC;
+
+-- Ends the open turns of marked runs, whose context can't be read again, and erases what the runs
+-- stored. A turn already committing a world command ends by itself, unless this is the late sweep.
+CREATE FUNCTION clockgrove.end_forgotten_runs(t text, runs text[], late boolean) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  turn record;
+  run text;
+BEGIN
+  FOR turn IN
+    SELECT f.session_id, f.message_id, f.run_id FROM clockgrove.conversation_turn_fibers AS f
+     WHERE f.tenant_id = t AND f.run_id = ANY (runs)
+       AND f.phase NOT IN ('finalizing', 'completed', 'rejected', 'cancelled', 'failed', 'abandoned')
+       AND (late OR f.phase <> 'committing' OR f.proposal_artifact_id IS NULL
+         OR NOT starts_with(f.proposal_artifact_id, f.session_id || ':command:'))
+     ORDER BY f.session_id, f.message_id FOR UPDATE
+  LOOP
+    UPDATE clockgrove.run_steps AS step SET status = 'failed', outcome_code = 'interrupted',
+           summary = 'Policy shadow interrupted; provider call not repeated'
+     WHERE step.tenant_id = t AND step.run_id = turn.run_id AND step.kind = 'policy_shadow' AND step.status = 'running';
+    UPDATE clockgrove.agent_runs AS r SET status = 'cancelled', outcome_code = 'media_forgotten'
+     WHERE r.tenant_id = t AND r.run_id = turn.run_id AND r.status = 'running';
+    UPDATE clockgrove.conversation_turn_fibers AS f
+       SET phase = 'cancelled', outcome_code = 'media_forgotten', lease_holder = NULL
+     WHERE f.tenant_id = t AND f.session_id = turn.session_id AND f.message_id = turn.message_id;
+  END LOOP;
+  FOREACH run IN ARRAY runs LOOP
+    PERFORM clockgrove.scrub_run_media(t, run);
+  END LOOP;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.end_forgotten_runs(text,text[],boolean) FROM PUBLIC;
+
+-- Erases prompts stored for a turn whose claim never came, which no run names.
+CREATE FUNCTION clockgrove.erase_unclaimed_prompts(t text, w text, until timestamptz) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  UPDATE clockgrove.artifact_references AS kept SET inline_content = NULL, erased_at = statement_timestamp()
+   WHERE kept.tenant_id = t AND kept.world_id = w AND kept.erased_at IS NULL AND kept.created_at <= until
+     AND kept.artifact_id ~ ':prompt:run-[0-9a-f-]{36}$'
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.agent_runs AS r
+       WHERE r.tenant_id = t AND r.run_id = right(kept.artifact_id, 40))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.erase_unclaimed_prompts(text,text,timestamptz) FROM PUBLIC;
+
 -- Forgets a brought item: its words, characters' memories of it, and the prompts and documents that
--- quoted them, in one transaction. A turn still running is scrubbed when it ends. It writes the same
--- every time, and answers with the storage keys of erased prompts too large to be kept in a row.
+-- quoted them, in one transaction, whatever turn is running. It writes the same every time, and
+-- answers with the storage keys of the world's erased artifacts still in the bucket.
 CREATE FUNCTION clockgrove.forget_media_thing(t text, w text, item text, gone text)
 RETURNS TABLE(storage_key text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   about text[];
-  episodes text[];
-  turn record;
+  recalled text[];
+  runs text[];
+  said text;
+  fresh boolean;
 BEGIN
   -- The retrieval cache's lock comes first, as in every write of a character's memory, then the one
-  -- an ending turn shares: that turn is either already ended here, or sees the item erased.
+  -- a turn's claim shares: its run is either recorded already, or sees the new epoch.
   PERFORM pg_advisory_xact_lock(hashtextextended(t || ':' || w, 740)),
           pg_advisory_xact_lock(hashtextextended('brought-media/' || t || '/' || w, 1930));
-  UPDATE clockgrove.media_desk_items SET state = 'erased', words = NULL, recorded_at = statement_timestamp()
-   WHERE tenant_id = t AND world_id = w AND item_id = item AND state <> 'erased';
+  SELECT kept.words INTO said FROM clockgrove.media_desk_items AS kept
+   WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, item);
+  UPDATE clockgrove.media_desk_items AS kept SET state = 'erased', words = NULL, recorded_at = statement_timestamp()
+   WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, item) AND kept.state <> 'erased';
+  INSERT INTO clockgrove.media_forgettings (tenant_id, world_id, object_id) VALUES (t, w, gone) ON CONFLICT DO NOTHING;
+  fresh := FOUND;
   -- Its events, then what cites them, however far: a perception, its episode, a belief drawn from it.
   WITH RECURSIVE cited(event_id) AS (
     SELECT e.event_id FROM clockgrove.events AS e
@@ -378,70 +626,450 @@ BEGIN
      AND (own.payload ->> 'sourceEventId' = cited.event_id
        OR own.payload #> '{provenance,sources}' @> jsonb_build_array(jsonb_build_object('id', cited.event_id)))
   ) SELECT coalesce(array_agg(cited.event_id), '{}') INTO about FROM cited;
-  SELECT coalesce(array_agg(own.payload ->> 'episodeId'), '{}') INTO episodes
+  SELECT coalesce(array_agg(coalesce(own.payload ->> 'beliefId', own.payload ->> 'episodeId')), '{}') INTO recalled
     FROM clockgrove.cognitive_events AS own
-   WHERE own.tenant_id = t AND own.world_id = w AND own.event_type = 'EpisodeRecorded' AND own.event_id = ANY (about);
+   WHERE own.tenant_id = t AND own.world_id = w AND own.event_type IN ('EpisodeRecorded', 'BeliefRevised')
+     AND own.event_id = ANY (about);
   -- Search rows are a projection of the journal: without these it is what a rebuild now writes, and
   -- their embeddings go with them.
   DELETE FROM clockgrove.cognitive_search AS known
    WHERE known.tenant_id = t AND known.world_id = w AND known.event_id = ANY (about);
-  -- The turns that recalled an episode of it, or read a document such a turn wrote.
-  FOR turn IN
-    WITH RECURSIVE read AS (
-      SELECT m.run_id, entry ->> 'source' AS source, entry ->> 'sourceId' AS source_id, entry ->> 'version' AS version
-        FROM clockgrove.context_manifests AS m
-        JOIN clockgrove.agent_runs AS r ON (r.tenant_id, r.run_id) = (m.tenant_id, m.run_id)
-        CROSS JOIN LATERAL jsonb_array_elements(m.entries) AS entry
-       WHERE m.tenant_id = t AND m.world_id = w AND r.status <> 'running' AND entry ->> 'decision' = 'included'
-    ), touched(run_id) AS (
-      SELECT read.run_id FROM read WHERE read.source = 'episode' AND read.source_id = ANY (episodes)
-      UNION SELECT read.run_id FROM touched
-        JOIN clockgrove.document_change_sets AS change ON change.tenant_id = t AND change.run_id = touched.run_id
-        JOIN clockgrove.actor_document_versions AS v ON (v.tenant_id, v.change_set_id) = (t, change.change_set_id)
-        JOIN read ON read.source = 'document' AND read.source_id = v.document_id AND read.version = v.version::text
-    ) SELECT touched.run_id FROM touched
-  LOOP
-    PERFORM clockgrove.scrub_run_media(t, turn.run_id);
-  END LOOP;
+  runs := clockgrove.runs_recalling(t, w, recalled);
+  -- A turn committing now finishes first, or finds itself ended.
+  PERFORM 1 FROM clockgrove.conversation_sessions AS open WHERE open.tenant_id = t AND open.session_id IN (
+      SELECT r.session_id FROM clockgrove.agent_runs AS r WHERE r.tenant_id = t AND r.run_id = ANY (runs))
+    ORDER BY open.session_id FOR UPDATE;
+  WITH marked AS (
+    INSERT INTO clockgrove.media_forgotten_runs AS f (tenant_id, world_id, run_id, object_id, marked_at)
+      SELECT t, w, run, gone, clock_timestamp() FROM unnest(runs) AS run
+      ON CONFLICT DO NOTHING RETURNING f.run_id
+  ) SELECT coalesce(array_agg(marked.run_id), '{}') INTO recalled FROM marked;
+  PERFORM clockgrove.end_forgotten_runs(t, runs, false);
+  -- Only the first time: by then the words say which of a run's lines tell them.
+  PERFORM clockgrove.scrub_run_documents(t, recalled, said, '-infinity');
+  IF fresh THEN PERFORM clockgrove.erase_unclaimed_prompts(t, w, 'infinity'); END IF;
   RETURN QUERY SELECT kept.storage_key FROM clockgrove.artifact_references AS kept
     WHERE kept.tenant_id = t AND kept.world_id = w AND kept.erased_at IS NOT NULL AND kept.storage_key IS NOT NULL;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.forget_media_thing(text,text,text,text) FROM PUBLIC;
 
 -- The same, for the two who may delete it; for anyone else it does nothing.
-CREATE FUNCTION clockgrove.forget_brought_media(t text, w text, tl text, s text, item text)
+CREATE FUNCTION clockgrove.forget_brought_media(t text, w text, tl text, s text, item text, claimed boolean)
 RETURNS TABLE(storage_key text)
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT erased.storage_key FROM clockgrove.deletable_brought_media(t, w, tl, s, item) AS b
+  SELECT erased.storage_key FROM clockgrove.deletable_brought_media(t, w, tl, s, item, claimed) AS b
    CROSS JOIN LATERAL clockgrove.forget_media_thing(t, w, b.item, b.thing) AS erased
 $$;
-REVOKE ALL ON FUNCTION clockgrove.forget_brought_media(text,text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.forget_brought_media(text,text,text,text,text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.forget_brought_media(text,text,text,text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.forget_brought_media(text,text,text,text,text,boolean) TO clockgrove_runtime;
 
--- A turn that recalled a memory forgotten while it ran keeps its prompt until it ends, and no longer.
-CREATE FUNCTION clockgrove.scrub_ended_run_media() RETURNS trigger
+-- What a marked run writes after it was marked is erased as it ends or records a decision.
+CREATE FUNCTION clockgrove.scrub_forgotten_run() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  marked timestamptz;
 BEGIN
-  PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || NEW.tenant_id || '/' || NEW.world_id, 1930));
-  IF EXISTS (SELECT 1 FROM clockgrove.erased_brought_things(NEW.tenant_id, NEW.world_id))
-     AND EXISTS (SELECT 1 FROM clockgrove.agent_runs AS r
-       JOIN clockgrove.context_manifests AS m USING (tenant_id, run_id)
-       CROSS JOIN LATERAL jsonb_array_elements(m.entries) AS entry
-       JOIN clockgrove.cognitive_events AS own ON own.tenant_id = r.tenant_id AND own.world_id = r.world_id
-        AND own.event_type = 'EpisodeRecorded' AND own.payload ->> 'episodeId' = entry ->> 'sourceId'
-      WHERE r.tenant_id = NEW.tenant_id AND r.run_id = NEW.run_id AND r.status <> 'running'
-        AND entry ->> 'decision' = 'included' AND entry ->> 'source' = 'episode'
-        AND clockgrove.about_erased_media(r.tenant_id, r.world_id, own.event_id)
-        AND NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_search AS known
-          WHERE known.tenant_id = r.tenant_id AND known.event_id = own.event_id)) THEN
-    PERFORM clockgrove.scrub_run_media(NEW.tenant_id, NEW.run_id);
+  SELECT max(f.marked_at) INTO marked FROM clockgrove.media_forgotten_runs AS f
+   WHERE f.tenant_id = NEW.tenant_id AND f.run_id = NEW.run_id;
+  IF marked IS NOT NULL THEN
+    PERFORM clockgrove.scrub_run_media(NEW.tenant_id, NEW.run_id),
+            clockgrove.scrub_run_documents(NEW.tenant_id, ARRAY[NEW.run_id], NULL, marked);
   END IF;
   RETURN NULL;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.scrub_ended_run_media() FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.scrub_forgotten_run() FROM PUBLIC;
 CREATE TRIGGER agent_runs_scrub_media AFTER UPDATE OF status ON clockgrove.agent_runs
-  FOR EACH ROW WHEN (NEW.status <> 'running') EXECUTE FUNCTION clockgrove.scrub_ended_run_media();
+  FOR EACH ROW WHEN (NEW.status <> 'running') EXECUTE FUNCTION clockgrove.scrub_forgotten_run();
 CREATE TRIGGER decision_calls_scrub_media AFTER INSERT ON clockgrove.decision_calls
-  FOR EACH ROW WHEN (NEW.run_id IS NOT NULL) EXECUTE FUNCTION clockgrove.scrub_ended_run_media();
+  FOR EACH ROW WHEN (NEW.run_id IS NOT NULL) EXECUTE FUNCTION clockgrove.scrub_forgotten_run();
 CREATE TRIGGER decision_call_recoveries_scrub_media AFTER INSERT ON clockgrove.decision_call_recoveries
-  FOR EACH ROW WHEN (NEW.run_id IS NOT NULL) EXECUTE FUNCTION clockgrove.scrub_ended_run_media();
+  FOR EACH ROW WHEN (NEW.run_id IS NOT NULL) EXECUTE FUNCTION clockgrove.scrub_forgotten_run();
+
+-- The scheduled sweep, which needs nobody to come back. An hour after a forgetting, when no call that
+-- was under way then can still be, it erases what was stored late and ends turns whose owner was
+-- lost. It answers with up to 100 storage keys of erased artifacts, from any world, still in the bucket.
+CREATE FUNCTION clockgrove.sweep_forgotten_media() RETURNS TABLE(storage_key text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  due record;
+  marked record;
+  runs text[];
+BEGIN
+  FOR due IN SELECT f.tenant_id AS t, f.world_id AS w, f.object_id AS thing FROM clockgrove.media_forgettings AS f
+    WHERE f.swept_at IS NULL AND f.forgotten_at <= statement_timestamp() - interval '1 hour'
+    ORDER BY f.forgotten_at LIMIT 20
+  LOOP
+    CONTINUE WHEN NOT pg_try_advisory_xact_lock(hashtextextended('brought-media/' || due.t || '/' || due.w, 1930));
+    SELECT coalesce(array_agg(f.run_id), '{}') INTO runs FROM clockgrove.media_forgotten_runs AS f
+     WHERE (f.tenant_id, f.world_id, f.object_id) = (due.t, due.w, due.thing);
+    PERFORM 1 FROM clockgrove.conversation_sessions AS open WHERE open.tenant_id = due.t AND open.session_id IN (
+        SELECT r.session_id FROM clockgrove.agent_runs AS r WHERE r.tenant_id = due.t AND r.run_id = ANY (runs))
+      ORDER BY open.session_id FOR UPDATE;
+    PERFORM clockgrove.end_forgotten_runs(due.t, runs, true);
+    FOR marked IN SELECT f.run_id, max(f.marked_at) AS at FROM clockgrove.media_forgotten_runs AS f
+      WHERE f.tenant_id = due.t AND f.run_id = ANY (runs) GROUP BY f.run_id
+    LOOP
+      PERFORM clockgrove.scrub_run_documents(due.t, ARRAY[marked.run_id], NULL, marked.at);
+    END LOOP;
+    PERFORM clockgrove.erase_unclaimed_prompts(due.t, due.w, statement_timestamp() - interval '15 minutes');
+    UPDATE clockgrove.media_forgettings AS f SET swept_at = statement_timestamp()
+     WHERE (f.tenant_id, f.world_id, f.object_id) = (due.t, due.w, due.thing);
+  END LOOP;
+  RETURN QUERY SELECT kept.storage_key FROM clockgrove.artifact_references AS kept
+    WHERE kept.erased_at IS NOT NULL AND kept.storage_key IS NOT NULL LIMIT 100;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.sweep_forgotten_media() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.sweep_forgotten_media() TO clockgrove_runtime;
+
+-- Records that erased artifacts' objects are gone from the bucket.
+CREATE FUNCTION clockgrove.erased_objects_deleted(keys text[]) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  UPDATE clockgrove.artifact_references AS kept SET storage_key = NULL
+   WHERE kept.erased_at IS NOT NULL AND kept.storage_key = ANY (keys)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.erased_objects_deleted(text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.erased_objects_deleted(text[]) TO clockgrove_runtime;
+
+-- A withdrawal needs only the right to observe.
+DROP FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text);
+CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text, expected_roles text[] DEFAULT NULL, recipient_event text DEFAULT NULL, sender_grant text DEFAULT 'runtime:world-command')
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH route AS MATERIALIZED (
+    SELECT coalesce(l.parent_timeline_id,tl) AS live_id, f.physical_members->s AS members,
+      (head->>'headSequence')::bigint AS cut
+    FROM clockgrove.timeline_partitions h
+    JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
+    LEFT JOIN clockgrove.fork_manifests f ON f.tenant_id=t AND f.world_id=w
+      AND f.branch_timeline_id=tl AND f.parent_timeline_id=l.parent_timeline_id
+    LEFT JOIN LATERAL jsonb_array_elements(f.manifest->'partitionHeads') head
+      ON head->>'partitionId'=p AND head->>'spaceId'=s
+    WHERE t=clockgrove.runtime_tenant_id() AND h.tenant_id=t AND h.world_id=w AND h.timeline_id=tl
+      AND h.partition_id=p AND h.space_id=s AND l.state='active' AND clockgrove.world_is_ready(t,w)
+      AND (l.kind='live' OR (l.kind='branch' AND l.retired_at IS NULL AND head IS NOT NULL))
+  ), participants AS MATERIALIZED (
+    SELECT clockgrove.runtime_principal_id() AS principal_id, membership AS membership_id,
+      persona AS persona_id,true AS is_sender
+    UNION ALL
+    SELECT e.principal_id,e.attribution->>'worldMembershipId',e.attribution->>'personaId',false
+      FROM route JOIN clockgrove.events e ON e.tenant_id=t AND e.world_id=w
+       AND (e.timeline_id=tl OR (e.timeline_id=route.live_id AND e.partition_sequence<=route.cut))
+       AND e.partition_id=p AND e.space_id=s AND e.event_id=recipient_event
+       AND e.event_type='VisitorTransition' AND e.privacy_class='public_scene'
+  ), candidates AS MATERIALIZED (
+    SELECT a.is_sender,m.privacy_ceiling
+    FROM route CROSS JOIN participants a JOIN clockgrove.world_memberships m
+      USING (principal_id,membership_id,persona_id)
+    CROSS JOIN LATERAL (SELECT route.members->m.principal_id AS facts, to_jsonb(expected_roles) AS roles_json,
+      clockgrove.branch_membership_revoked(t,w,tl,s,m.principal_id) AS revoked,
+      -- Taking one's own deleted thing out needs only the right to observe.
+      CASE WHEN a.is_sender AND sender_grant='runtime:world-observe' THEN sender_grant
+        ELSE 'runtime:world-command' END AS needed) pinned
+    WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=route.live_id AND m.space_id=s
+      AND m.principal_id NOT LIKE 'system:%' AND clockgrove.membership_in_force(m)
+      AND NOT ('actor'=ANY(m.roles)) AND pinned.needed=ANY(m.grants)
+      AND (NOT a.is_sender OR expected_roles IS NULL OR (m.roles @> expected_roles AND m.roles <@ expected_roles))
+      AND (tl=route.live_id OR (
+        facts->>'membership'=m.membership_id AND facts->>'persona'=m.persona_id
+        AND facts->'grants' ? pinned.needed AND facts->'categories' ? 'public_scene'
+        AND (NOT a.is_sender OR expected_roles IS NULL OR
+          (facts->'roles' @> roles_json AND facts->'roles' <@ roles_json))
+        AND NOT pinned.revoked))
+    FOR SHARE OF m
+  ), valid AS (
+    SELECT is_sender FROM candidates
+    WHERE privacy_ceiling = jsonb_build_object(
+        'version', 1, 'allowedCategories', privacy_ceiling->'allowedCategories')
+      AND CASE WHEN jsonb_typeof(privacy_ceiling->'allowedCategories') = 'array' THEN (
+        SELECT count(*) = count(DISTINCT value) FILTER (WHERE value IN (
+          'public_scene', 'private_cognition', 'conversation', 'credential', 'operator_evidence'))
+        FROM jsonb_array_elements_text(privacy_ceiling->'allowedCategories')
+      ) ELSE false END
+      AND privacy_ceiling->'allowedCategories' ? 'public_scene'
+  )
+  SELECT (EXISTS (SELECT 1 FROM valid WHERE is_sender)
+    OR (membership IS NULL AND persona IS NULL AND recipient_event IS NOT NULL
+      AND current_setting('app.world_step', true)=w
+      AND current_setting('app.world_step_timeline', true)=tl)
+    OR (membership IS NULL AND persona IS NULL AND recipient_event IS NOT NULL AND EXISTS (
+      SELECT 1 FROM (SELECT nullif(current_setting('app.journal_command', true), '')::jsonb AS cmd) opened
+      JOIN clockgrove.authority_decisions d ON d.tenant_id=t AND d.world_id=w AND d.timeline_id=tl
+        AND d.command_id=cmd->>'commandId' AND d.authority_decision_id=cmd->>'authorityDecisionId'
+      WHERE d.outcome='allow' AND cmd#>>'{route,partitionId}'=p AND cmd#>>'{route,spaceId}'=s
+        AND d.inputs->>'principalId'=clockgrove.runtime_principal_id()
+        AND cmd->>'basisRevision' IS NOT NULL
+    )))
+    AND (recipient_event IS NULL OR EXISTS (SELECT 1 FROM valid WHERE NOT is_sender))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text,text) TO clockgrove_runtime;
+
+-- A batch checks the forgetting epoch, and holds an item it brings.
+CREATE OR REPLACE FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_failure_stage text DEFAULT NULL::text) RETURNS jsonb
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+  v_tenant text := p_place->>'tenantId';
+  v_world text := p_place->>'worldId';
+  v_timeline text := p_place->>'timelineId';
+  v_partition text := p_place->>'partitionId';
+  v_state clockgrove.partition_states%ROWTYPE;
+  v_head bigint;
+  v_epoch integer;
+  v_content text;
+  v_act jsonb;
+  v_begun jsonb;
+  v_results jsonb := '[]'::jsonb;
+BEGIN
+  IF v_tenant IS NULL OR v_world IS NULL OR v_timeline IS NULL OR v_partition IS NULL
+     OR jsonb_typeof(p_acts) IS DISTINCT FROM 'array' OR jsonb_array_length(p_acts) = 0
+     OR p_place->>'generation' IS NULL OR p_place->>'revision' IS NULL
+     OR p_place->>'headSequence' IS NULL THEN
+    RAISE EXCEPTION 'malformed place batch' USING ERRCODE = '22023';
+  END IF;
+  IF p_failure_stage IS NOT NULL AND p_failure_stage <> 'before-commit' THEN
+    RAISE EXCEPTION 'unknown place batch failure stage' USING ERRCODE = '22023';
+  END IF;
+  -- The place is read and locked under the first act's authorization, as its lone command would.
+  PERFORM set_config('app.tenant_id', v_tenant, true),
+          set_config('lock_timeout', coalesce(p_place->>'lockTimeoutMs', '3000') || 'ms', true),
+          set_config('app.principal_id', p_acts#>>'{0,authority,principalId}', true),
+          set_config('app.privacy_ceiling', p_acts#>>'{0,authority,privacyCeiling}', true),
+          set_config('app.caller_kind', coalesce(p_acts#>>'{0,authority,callerKind}', ''), true),
+          set_config('app.authentication_method',
+            coalesce(p_acts#>>'{0,authority,authenticationMethod}', ''), true);
+  SELECT head.head_sequence, head.routing_epoch INTO v_head, v_epoch
+    FROM clockgrove.timeline_partitions AS head
+   WHERE head.tenant_id = v_tenant AND head.timeline_id = v_timeline AND head.partition_id = v_partition
+   FOR UPDATE;
+  SELECT * INTO v_state FROM clockgrove.partition_states AS state
+   WHERE state.tenant_id = v_tenant AND state.world_id = v_world AND state.timeline_id = v_timeline
+     AND state.partition_id = v_partition
+   FOR UPDATE;
+  IF NOT FOUND OR v_head IS NULL THEN
+    RAISE EXCEPTION 'journal route not found' USING ERRCODE = 'CG005';
+  END IF;
+  -- Heads and state first, then world and timeline, in the order a lone command takes them.
+  -- A rule control or ecology intervention orders its event with physical commands in every
+  -- partition of the world, so a batch holding one takes the world row as its lone command would.
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_acts) AS acts(act)
+              WHERE act->>'commandType' IN ('DisableRule', 'EnableRule', 'EcologyIntervention')) THEN
+    PERFORM 1 FROM clockgrove.worlds AS world
+      JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
+     WHERE world.tenant_id = v_tenant AND world.world_id = v_world AND timeline.timeline_id = v_timeline
+       AND world.lifecycle_status = 'ready' AND timeline.state = 'active' AND timeline.kind = 'live'
+     FOR NO KEY UPDATE OF world FOR SHARE OF timeline;
+  ELSE
+    PERFORM 1 FROM clockgrove.worlds AS world
+      JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
+     WHERE world.tenant_id = v_tenant AND world.world_id = v_world AND timeline.timeline_id = v_timeline
+       AND world.lifecycle_status = 'ready' AND timeline.state = 'active' AND timeline.kind = 'live'
+     FOR SHARE OF world, timeline;
+  END IF;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'journal route not found' USING ERRCODE = 'CG005';
+  END IF;
+  SELECT installation.content_hash INTO v_content
+    FROM clockgrove_birth.pack_installations AS installation
+   WHERE installation.tenant_id = v_tenant AND installation.world_id = v_world;
+  IF v_state.clock_owner_generation::text IS DISTINCT FROM p_place->>'generation'
+     OR v_state.revision::text IS DISTINCT FROM p_place->>'revision'
+     OR v_head::text IS DISTINCT FROM p_place->>'headSequence'
+     OR v_content IS DISTINCT FROM p_place->>'packContentHash'
+     -- What can change without a new revision or head: an eventless chunk's continuation, the policy.
+     OR v_state.continuation_hash IS DISTINCT FROM p_place->>'continuationHash'
+     OR v_state.continuation_command_id IS DISTINCT FROM p_place->>'continuationCommandId'
+     -- By value: the owner names a policy it wrote itself as its own canonical JSON.
+     OR v_state.clock_policy IS DISTINCT FROM (p_place->>'clockPolicy')::jsonb
+     OR (p_place ? 'routingEpoch' AND v_epoch::text IS DISTINCT FROM p_place->>'routingEpoch') THEN
+    RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
+      DETAIL = jsonb_build_object('generation', v_state.clock_owner_generation::text,
+        'revision', v_state.revision::text, 'headSequence', v_head::text)::text;
+  END IF;
+  -- An actor's learned cognition changes only with one of these events, whose sequence only grows,
+  -- or when the world forgets a deleted thing, whose count only grows: so their sum tells either.
+  -- Read as the world's owner reads it; each act below installs its own caller again.
+  IF p_place ? 'learned' THEN
+    PERFORM set_config('app.privacy_ceiling', p_acts#>>'{0,authority,ownerCeiling}', true),
+            set_config('app.world_step', v_world, true),
+            set_config('app.world_step_timeline', v_timeline, true);
+    IF EXISTS (
+      SELECT 1 FROM jsonb_to_recordset(p_place->'learned') AS held(actor_id text, version text)
+       WHERE held.version IS DISTINCT FROM (
+         SELECT (coalesce(max(learned.actor_sequence), 0) + clockgrove.media_epoch(v_tenant, v_world))::text
+           FROM clockgrove.cognitive_events AS learned
+          WHERE learned.tenant_id = v_tenant AND learned.world_id = v_world
+            AND learned.timeline_id = v_timeline AND learned.actor_id = held.actor_id
+            AND learned.event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text,
+              'EpisodeAccessibilityChanged'::text, 'EpisodeRecorded'::text]))
+    ) THEN
+      RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
+        DETAIL = jsonb_build_object('revision', v_state.revision::text)::text;
+    END IF;
+  END IF;
+  FOR v_act IN SELECT act FROM jsonb_array_elements(p_acts) AS acts(act) LOOP
+    -- The fence above holds for this place only: every act must target it.
+    IF v_act#>>'{begin,target,tenantId}' IS DISTINCT FROM v_tenant
+       OR v_act#>>'{begin,target,worldId}' IS DISTINCT FROM v_world
+       OR v_act#>>'{begin,target,timelineId}' IS DISTINCT FROM v_timeline
+       OR v_act#>>'{begin,route,partitionId}' IS DISTINCT FROM v_partition THEN
+      RAISE EXCEPTION 'place act outside its place' USING ERRCODE = '22023';
+    END IF;
+    PERFORM set_config('app.principal_id', v_act#>>'{authority,principalId}', true),
+            set_config('app.privacy_ceiling', v_act#>>'{authority,privacyCeiling}', true),
+            set_config('app.world_step', '', true), set_config('app.world_step_timeline', '', true),
+            set_config('app.caller_kind', coalesce(v_act#>>'{authority,callerKind}', ''), true),
+            set_config('app.authentication_method',
+              coalesce(v_act#>>'{authority,authenticationMethod}', ''), true);
+    IF v_act#>>'{authority,correlationId}' IS NOT NULL THEN
+      PERFORM set_config('application_name', v_act#>>'{authority,correlationId}', true);
+    END IF;
+    PERFORM set_config('app.trace_id', coalesce(v_act#>>'{authority,traceId}', ''), true);
+    v_begun := clockgrove.begin_command(decode(v_act->>'commandBytes', 'hex'),
+      (v_act->'begin') || '{"withoutRows": true}'::jsonb);
+    IF v_begun->>'status' IS DISTINCT FROM 'begun' THEN
+      RAISE EXCEPTION 'place act already decided' USING ERRCODE = 'CG041',
+        DETAIL = v_act#>>'{begin,commandId}';
+    END IF;
+    IF v_begun#>>'{aggregate,revision}' IS DISTINCT FROM v_act->>'basisRevision' THEN
+      RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
+        DETAIL = jsonb_build_object('revision', v_begun#>>'{aggregate,revision}')::text;
+    END IF;
+    -- The memberships read here stay locked until the batch commits, as a lone visitor command's do.
+    IF v_act ? 'visitor' AND NOT clockgrove.visitor_authorized(v_tenant, v_world, v_timeline, v_partition,
+         v_act#>>'{begin,route,spaceId}', v_act#>>'{visitor,membershipId}', v_act#>>'{visitor,personaId}',
+         ARRAY(SELECT jsonb_array_elements_text(v_act#>'{visitor,roles}'))) THEN
+      RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
+        DETAIL = v_act#>>'{begin,commandId}';
+    END IF;
+    IF v_act ? 'reached' AND EXISTS (
+         SELECT 1 FROM jsonb_to_recordset(v_act->'reached') AS other(event_id text, authorized boolean)
+          WHERE other.authorized IS DISTINCT FROM clockgrove.visitor_authorized(v_tenant, v_world,
+            v_timeline, v_partition, v_act#>>'{begin,route,spaceId}', v_act#>>'{visitor,membershipId}',
+            v_act#>>'{visitor,personaId}', NULL, other.event_id)) THEN
+      RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
+        DETAIL = jsonb_build_object('revision', v_begun#>>'{aggregate,revision}')::text;
+    END IF;
+    -- An item is erased under this lock (`PostgreSqlMediaItems`), so it is brought first or not at all.
+    IF v_act ? 'bringing' THEN
+      PERFORM pg_advisory_xact_lock_shared(hashtextextended(
+        'media_desk_items/' || v_tenant || '/' || v_world || '/' || (v_act#>>'{bringing,item}'), 1926));
+    END IF;
+    IF v_act ? 'bringing' AND NOT EXISTS (
+         SELECT 1 FROM clockgrove.media_desk_items AS desk
+          WHERE desk.tenant_id = v_tenant AND desk.world_id = v_world
+            AND desk.item_id = v_act#>>'{bringing,item}' AND desk.kind = v_act#>>'{bringing,kind}'
+            AND desk.state IN ('kept', 'words') AND desk.principal_id = clockgrove.runtime_principal_id()
+            AND encode(sha256(convert_to(desk.words, 'UTF8')), 'hex') = v_act#>>'{bringing,wordsSha256}') THEN
+      RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
+        DETAIL = v_act#>>'{begin,commandId}';
+    END IF;
+    -- What an act named and its owner did not find is refused; one that has come since runs alone.
+    IF v_act#>'{absent,item}' IS NOT NULL AND EXISTS (
+         SELECT 1 FROM clockgrove.media_desk_items AS desk
+          WHERE desk.tenant_id = v_tenant AND desk.world_id = v_world
+            AND desk.item_id = v_act#>>'{absent,item}' AND desk.state IN ('kept', 'words')
+            AND desk.principal_id = clockgrove.runtime_principal_id()) THEN
+      RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
+        DETAIL = v_act#>>'{begin,commandId}';
+    END IF;
+    IF v_act#>'{absent,lead}' IS NOT NULL THEN
+      PERFORM set_config('app.privacy_ceiling', v_act#>>'{authority,ownerCeiling}', true),
+              set_config('app.world_step', v_world, true),
+              set_config('app.world_step_timeline', v_timeline, true);
+      -- As `readWitnessedLead` reads it.
+      IF EXISTS (
+           SELECT 1 FROM clockgrove.cognitive_events AS perceived
+             JOIN clockgrove.events AS offered ON offered.tenant_id = perceived.tenant_id
+              AND offered.event_id = perceived.payload->>'sourceEventId'
+            WHERE perceived.tenant_id = v_tenant AND perceived.world_id = v_world
+              AND perceived.timeline_id = v_timeline
+              AND perceived.actor_id = v_act#>>'{absent,lead,recipientId}'
+              AND perceived.event_id = v_act#>>'{absent,lead,perceptionId}'
+              AND perceived.event_type = 'PerceptionRecorded' AND perceived.schema_version = 2
+              AND perceived.payload->>'sourceEventType' = 'social.lead-offered'
+              AND perceived.payload->>'detailLevel' = 'full'
+              AND perceived.payload->'perceived'->>'actorId' = v_act#>>'{absent,lead,guideId}'
+              AND perceived.payload->'perceived'->>'targetId' = v_act#>>'{absent,lead,recipientId}'
+              AND offered.world_id = v_world AND offered.timeline_id = v_timeline
+              AND offered.partition_id = v_partition
+              AND offered.command_id = v_act#>>'{absent,lead,invitationId}'
+              AND offered.event_type = 'social.lead-offered') THEN
+        RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
+          DETAIL = v_act#>>'{begin,commandId}';
+      END IF;
+      PERFORM set_config('app.privacy_ceiling', v_act#>>'{authority,privacyCeiling}', true),
+              set_config('app.world_step', '', true), set_config('app.world_step_timeline', '', true);
+    END IF;
+    IF v_act ? 'proposal' THEN
+      PERFORM 1 FROM clockgrove.run_steps AS step
+        JOIN clockgrove.agent_runs AS run USING (tenant_id, run_id, session_id)
+        JOIN clockgrove.conversation_sessions AS session USING (tenant_id, session_id)
+       WHERE step.tenant_id = v_tenant AND step.evaluation_id = v_act#>>'{proposal,evaluationId}'
+         AND step.kind = 'policy_evaluation' AND step.outcome_code = 'evaluated'
+         AND step.status = 'succeeded' AND step.policy_proposal_hash = v_act#>>'{proposal,hash}'
+         AND run.world_id = v_world AND run.timeline_id = v_timeline AND run.partition_id = v_partition
+         AND run.actor_id = v_act#>>'{proposal,actorId}'
+         AND run.principal_id = clockgrove.runtime_principal_id()
+         AND session.actor_id = run.actor_id AND session.world_id = run.world_id
+         AND session.timeline_id = run.timeline_id AND session.state IN ('active', 'archived')
+         AND clockgrove.runtime_actor_memory_reader(session.tenant_id, session.world_id,
+           session.timeline_id, session.actor_id)
+         FOR NO KEY UPDATE OF session;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
+          DETAIL = v_act#>>'{begin,commandId}';
+      END IF;
+    END IF;
+    -- What the act's routine decisions read, under the world owner's ceiling, before its append.
+    IF v_act ? 'cognition' THEN
+      PERFORM set_config('app.privacy_ceiling', v_act#>>'{authority,ownerCeiling}', true),
+              set_config('app.world_step', v_world, true),
+              set_config('app.world_step_timeline', v_timeline, true);
+      INSERT INTO clockgrove.decision_utility_inputs
+        (tenant_id, timeline_id, partition_id, command_id, draft_index, principal_id,
+         authority_decision_id, document, input_hash)
+      SELECT v_tenant, v_timeline, v_partition, v_act#>>'{begin,commandId}', (capture.ordinal - 1)::integer,
+             v_act#>>'{authority,principalId}', v_act#>>'{begin,authorityDecision,authorityDecisionId}',
+             (capture.item->>'document')::json, capture.item->>'hash'
+        FROM jsonb_array_elements(v_act#>'{cognition,captures}') WITH ORDINALITY AS capture(item, ordinal);
+      INSERT INTO clockgrove.decision_cognition_reads
+        (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,
+         privacy_class, document_version, document, reads_hash, principal_id, authority_decision_id)
+      SELECT v_tenant, v_timeline, v_partition, v_act#>>'{begin,commandId}', item.draft_index,
+             item.object_id, item.simulation_time::bigint, 'private_cognition', item.document_version,
+             item.document, item.reads_hash, v_act#>>'{authority,principalId}',
+             v_act#>>'{begin,authorityDecision,authorityDecisionId}'
+        FROM jsonb_to_recordset(v_act#>'{cognition,records}') AS item(draft_index integer,
+             object_id text, simulation_time text, document_version integer, document jsonb,
+             reads_hash text);
+      PERFORM set_config('app.privacy_ceiling', v_act#>>'{authority,privacyCeiling}', true),
+              set_config('app.world_step', '', true), set_config('app.world_step_timeline', '', true);
+    END IF;
+    -- What a visitor sensed or heard is private evidence, appended under that ceiling alone.
+    IF v_act->'evidence' = 'true'::jsonb THEN
+      PERFORM set_config('app.privacy_ceiling',
+        '{"version":1,"allowedCategories":["public_scene","operator_evidence"]}', true);
+    END IF;
+    v_results := v_results || jsonb_build_array(clockgrove.append_command(v_act->'append'));
+    IF v_act->'evidence' = 'true'::jsonb THEN
+      PERFORM set_config('app.privacy_ceiling', v_act#>>'{authority,privacyCeiling}', true);
+    END IF;
+    -- A clock control's policy, in the transaction that appends its change, as a lone command writes it.
+    IF v_act ? 'clockPolicy' THEN
+      UPDATE clockgrove.partition_states SET clock_policy = v_act->'clockPolicy'
+       WHERE tenant_id = v_tenant AND timeline_id = v_timeline AND partition_id = v_partition;
+    END IF;
+    -- The graph its committed events project, as the world's system principal (issue 543).
+    IF v_act ? 'graph' THEN
+      PERFORM set_config('app.principal_id', 'system:world:' || v_world, true),
+              set_config('app.privacy_ceiling', '{"version":1,"allowedCategories":["public_scene"]}', true);
+      PERFORM clockgrove.project_world_graph(v_tenant, v_world, v_timeline, v_act->'graph');
+    END IF;
+  END LOOP;
+  IF p_failure_stage = 'before-commit' THEN
+    RAISE EXCEPTION 'injected failure before place batch commit';
+  END IF;
+  RETURN v_results;
+END;
+$$;
+

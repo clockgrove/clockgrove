@@ -161,6 +161,18 @@ export function callerRoles(stored: readonly RoleId[], claimed: string | undefin
   ];
 }
 
+/** Whether a caller is the world's owner, by `callerRoles`: never a character or a system identity. */
+export function isWorldOwner(caller: {
+  readonly principalId?: string | null;
+  readonly roles: readonly string[];
+}): boolean {
+  return (
+    caller.roles.includes("owner") &&
+    !caller.roles.includes("actor") &&
+    caller.principalId?.startsWith("system:") === false
+  );
+}
+
 export interface RuntimeAuthorizationScope {
   readonly tenantId: TenantId;
   readonly worldId: WorldId;

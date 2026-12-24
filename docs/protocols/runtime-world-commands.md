@@ -143,7 +143,7 @@ integrating actors and plants.
 | Clock controls | `runtime:world-clock` |
 | `object.move_within_space` | `runtime:world-move-object` |
 | `surface.repair` | `runtime:world-repair` |
-| [`visitor.withdraw`](media-desk.md#deleting-it) | `runtime:world-command`; owner's: `runtime:world-repair` |
+| [`visitor.withdraw`](media-desk.md#deleting-it) | `runtime:world-observe` (bringer, owner) |
 | `purchase.grant`, `purchase.refund` | Built only by `POST /v1/runtime/purchases` under `runtime:world-purchase` ([purchase grants](usage.md#purchase-grants)) |
 
 All require committed world participation. Grants are independent. This route refuses both

@@ -89,13 +89,17 @@ export {
   currentVisitorView,
   type DeletableMedia,
   deletableMedia,
+  erasedObjectsDeleted,
   forgetBroughtMedia,
+  MEDIA_ITEM_LOCK,
+  type MediaDeletion,
   presentVisitors,
   replayVisitorAnchor,
   replayVisitorRoute,
   scenePossessions,
   sceneVisitorAnchor,
   sceneVisitorAnchors,
+  sweepForgottenMedia,
   withdrawnThings,
 } from "./postgres-visitors.js";
 export * from "./postgres-wake-triage.js";

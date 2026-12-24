@@ -174,11 +174,14 @@ export function replayBrought(state: WorldState, payload: unknown): WorldState {
   });
 }
 
-/** The entities without the thing; what it held takes its place, loose or in the same container. */
-function without(state: WorldState, objectId: ObjectId): WorldState["entities"] {
+/**
+ * The state without the thing, whatever names it included: what it held takes its place, loose or in
+ * the same container, and assets bound to it and its authored relationships go with it.
+ */
+function without(state: WorldState, objectId: ObjectId): WorldState {
   const holder = state.entities.find((entity) => entity.objectId === objectId)?.containment
     ?.containerId;
-  return state.entities
+  const entities = state.entities
     .filter((entity) => entity.objectId !== objectId)
     .map((entity) => {
       if (entity.containment?.containerId !== objectId) return entity;
@@ -188,6 +191,18 @@ function without(state: WorldState, objectId: ObjectId): WorldState["entities"] 
         containment: { ...rest, ...(holder !== undefined && { containerId: holder }) },
       };
     });
+  return {
+    ...state,
+    entities,
+    ...(state.assetBindings && {
+      assetBindings: state.assetBindings.filter(({ subjectId }) => subjectId !== objectId),
+    }),
+    ...(state.structuralRelationships && {
+      structuralRelationships: state.structuralRelationships.filter(
+        ({ fromId, toId }) => fromId !== objectId && toId !== objectId,
+      ),
+    }),
+  };
 }
 
 /**
@@ -221,8 +236,7 @@ export function withdrawThing(
       reason: "Erase its file and words first (media erase).",
     };
   const next = createWorldState({
-    ...state,
-    entities: without(state, objectId),
+    ...without(state, objectId),
     revision: state.revision + 1n,
   });
   return {
@@ -250,8 +264,7 @@ export function replayWithdrawn(state: WorldState, payload: unknown): WorldState
   if (!state.entities.some((entity) => entity.objectId === event.objectId))
     throw new PartitionStateIntegrityError("malformed-document");
   return createWorldState({
-    ...state,
-    entities: without(state, event.objectId),
+    ...without(state, event.objectId),
     revision: state.revision + 1n,
     simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
   });
@@ -263,10 +276,7 @@ export function replayWithdrawn(state: WorldState, payload: unknown): WorldState
  */
 export function shownWithout(state: WorldState, withdrawn: ReadonlySet<string>): WorldState {
   const gone = state.entities.filter((entity) => withdrawn.has(entity.objectId));
-  return gone.reduce(
-    (shown, { objectId }) => createWorldState({ ...shown, entities: without(shown, objectId) }),
-    state,
-  );
+  return gone.reduce((shown, { objectId }) => createWorldState(without(shown, objectId)), state);
 }
 
 function bringingRule(bringing: BringingPolicy | undefined, kind: BroughtKind) {

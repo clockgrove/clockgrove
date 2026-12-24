@@ -208,7 +208,6 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { WorldState } from "@clockgrove/domain";
-import { sha256Hex } from "@clockgrove/domain";
 import {
   ActorMuteRefusedError,
   currentTrace,
@@ -2064,6 +2063,7 @@ export class RuntimeWorker {
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       if (!prepared.ready) return refusal(note, "world_not_ready", 409);
       let context: TrustedContext;
+      const grant = options.grant ?? worldCommandGrant(input);
       try {
         context = await this.authenticator.authorize(
           { ...identified, commandId: input.command.commandId },
@@ -2071,8 +2071,13 @@ export class RuntimeWorker {
             requestId: input.command.context.requestId,
             correlationId: input.command.context.correlationId,
           },
-          options.grant ?? worldCommandGrant(input),
-          physicalBranch && isBranchPhysicalCommand(input.command.type) ? "command" : undefined,
+          grant,
+          // A branch gives observing and commanding as separate rights.
+          physicalBranch && isBranchPhysicalCommand(input.command.type)
+            ? grant === OBSERVE_GRANT
+              ? "read"
+              : "command"
+            : undefined,
           prepared.standing,
         );
       } catch (error) {
@@ -2925,7 +2930,13 @@ export class RuntimeWorker {
       const input = decodeMediaRequest(route, await request.json());
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...input.scope, ...metadata };
-      const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      // What was brought on a branch is deleted there, as it was brought: by its members' own right.
+      const context = await this.authenticator.authorize(
+        identified,
+        metadata,
+        OBSERVE_GRANT,
+        route === "erase" ? "read" : undefined,
+      );
       assertContextScope(context, input.scope);
       if (context.personaId === undefined) throw new AuthorizationRefusedError("media refused");
       note.authorization = "authorized";
@@ -2933,7 +2944,7 @@ export class RuntimeWorker {
       note.outcome = answer.status < 400 ? "read" : "refused";
       if (answer.withdraw !== undefined) {
         const gone = await this.withdrawMedia(original, input.scope, context, answer.withdraw);
-        return jsonResponse({ ...answer.body, thing: gone ? "withdrawn" : "standing" });
+        return jsonResponse(gone ? answer.body : { ...answer.body, thing: "standing" });
       }
       return jsonResponse(answer.body, answer.status);
     } catch (error) {
@@ -2943,7 +2954,8 @@ export class RuntimeWorker {
 
   /**
    * Takes an erased thing out of the world as the deleting caller's own command, so its event names
-   * its cause. The command's id is the caller's and the thing's, so asking again takes it out once.
+   * its cause. Each attempt is a command of its own, so one refused is not the answer for ever; a
+   * thing already out is `absent`, so it is taken out once.
    * False when the world couldn't take it now: the file and the words are already gone.
    */
   private async withdrawMedia(
@@ -2953,12 +2965,8 @@ export class RuntimeWorker {
     thing: string,
   ): Promise<boolean> {
     const { principalId, personaId, worldMembershipId } = context;
-    const { tenantId, worldId, timelineId, spaceId } = scope;
-    const name = [principalId, tenantId, worldId, timelineId, spaceId, thing].join("\0");
-    const commandId = decodeOpaqueId(
-      `media-withdraw:${sha256Hex(new TextEncoder().encode(name))}`,
-      "CommandId",
-    );
+    const { tenantId, worldId, timelineId } = scope;
+    const commandId = decodeOpaqueId(`media-withdraw:${crypto.randomUUID()}`, "CommandId");
     const note: RequestNote = { ids: {}, outcome: "refused", authorization: "not_evaluated" };
     let withdrawn = false;
     await this.submitWorldCommand(
@@ -3012,7 +3020,7 @@ export class RuntimeWorker {
         return jsonResponse({}, worldResultStatus(result));
       },
       // Deleting is taken in every world mode, as a clock control is.
-      { physicalCommand: true, modeExempt: true },
+      { physicalCommand: true, modeExempt: true, recordDenial: false },
     );
     return withdrawn;
   }

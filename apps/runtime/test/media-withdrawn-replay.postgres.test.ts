@@ -2,7 +2,8 @@
 // test-seconds: 7
 // test-claim: Taking a deleted photo or recording out of the world replays: from birth and from a
 //  snapshot, to a state without the thing wherever it lay (in a hand, a chest or on the floor),
-//  equal to what the commands left, in the scene feed and the rule pass too. A world with nothing
+//  equal to what the commands left, in the scene feed and the rule pass too. What a turn stores
+//  after the deletion is swept, out of the bucket too, with nobody coming back. A world with nothing
 //  deleted replays to exactly the bytes it had, and a deletion changes no byte of the record before it.
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -28,10 +29,11 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { sweepDeletedMedia } from "../src/cloudflare-entry.js";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
 import { visitorFixture } from "./visitor-fixture.js";
-import { type DatabaseFixture, withClient } from "./world-fixture.js";
+import { connectionString, type DatabaseFixture, withClient } from "./world-fixture.js";
 
 it("replays a deletion to a world without the thing, and an undeleted world byte for byte", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
@@ -130,11 +132,16 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
       const forget = () =>
         withClient(fixture.environment, (client) =>
           withClientTransaction(client, { authorization }, () =>
-            forgetBroughtMedia(client, { tenantId, worldId, timelineId, spaceId }, item),
+            forgetBroughtMedia(
+              client,
+              { scope: { tenantId, worldId, timelineId, spaceId }, owner: false },
+              item,
+            ),
           ),
         );
       // Asked twice, it forgets the same.
-      expect([await forget(), await forget()]).toEqual([[], []]);
+      const forgotten = { brought: { item, thing, here: true, elsewhere: false }, stored: [] };
+      expect([await forget(), await forget()]).toMatchObject([forgotten, forgotten]);
       const gone = await act(`withdraw-${thing}`, { thing }, "visitor.withdraw");
       expect(gone.events.map(({ type }) => type)).toEqual([VISITOR_WITHDRAWN]);
       // Its cause is on it: the caller's command and who they are; and only ids are recorded.
@@ -151,6 +158,27 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
         (await submit(`again-${thing}`, { thing }, null, identity, "visitor.withdraw")).value,
       ).toMatchObject({ refusal: { code: "absent" } });
     }
+    // A prompt stored late, too large for its row, whose turn never claimed it.
+    const late = `late:prompt:run-${randomUUID()}`;
+    const hash = "a".repeat(64);
+    const key = `durable/${Buffer.from(tenantId).toString("hex")}/sha256/${hash}`;
+    await sql(`INSERT INTO clockgrove.artifact_data_keys (tenant_id,world_id,privacy_class,key_version,kek_id,wrapped_key)
+        VALUES ('${tenantId}','${worldId}','conversation',1,'kek',decode(repeat('00',61),'hex'));
+      INSERT INTO clockgrove.artifact_references (tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,
+          content_hash,media_type,storage_key,byte_length,privacy_class,retention_class,encryption,data_key_version,created_at)
+        VALUES ('${tenantId}','${worldId}','${timelineId}','${route.partitionId}','${route.spaceId}','${late}',
+          'sha256:${hash}','application/json','${key}',200000,'conversation','durable','aes-256-gcm-v1',1,now()-interval '20 minutes')`);
+    const deleted: string[] = [];
+    const sweep = () =>
+      sweepDeletedMedia({
+        HYPERDRIVE: { connectionString: connectionString(fixture.environment) },
+        ARTIFACTS_BUCKET: { delete: async (gone: string) => void deleted.push(gone) },
+      } as unknown as Parameters<typeof sweepDeletedMedia>[0]);
+    expect(await sweep()).toEqual({ objects: 0 });
+    await sql("UPDATE clockgrove.media_forgettings SET forgotten_at=now()-interval '2 hours'");
+    expect(await sweep()).toEqual({ objects: 1 });
+    expect(await sweep()).toEqual({ objects: 0 });
+    expect(deleted).toEqual([key]);
     // The bringer's hands hold only what wasn't deleted.
     expect((await act("drop-kept", { kind: "drop", objectId: kept.thing })).value).toMatchObject({
       inventory: [],

@@ -3,14 +3,25 @@
 // test-claim: Whoever brought a photo or recording, or the world's owner, really deletes it: the
 //  desk is asked to erase the file as its sender's, the words are erased, a `visitor.withdrawn`
 //  event the deleting caller caused takes the thing out, and nobody else can. Characters no longer
-//  recall it, the prompts that quoted it are erased, also of a turn that ends later, their replies
-//  stay, no table holds its words outside those replies, a look back or a branch doesn't show it,
-//  and the notice says what deleting can't undo.
+//  recall it or decide by it, the prompts that quoted it are erased, also a running turn's, one no
+//  turn claimed and one that quoted a reply, their replies stay, no table holds its words outside
+//  those replies, unrelated notes stay, a look back or a branch doesn't show it, one brought while
+//  the desk is asked or only on a branch is deleted too, and the notice says what deleting can't undo.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { broughtObjectId, type RuntimeAuthorizationContext } from "@clockgrove/application";
+import {
+  broughtObjectId,
+  createPartitionSnapshot,
+  type RuntimeAuthorizationContext,
+} from "@clockgrove/application";
 import type { ContextInspection, PrincipalId, RunWalk, TalkReceipt } from "@clockgrove/contracts";
-import { PostgreSqlActorDocuments, withClientTransaction } from "@clockgrove/persistence";
+import {
+  PostgreSqlActorDocuments,
+  PostgreSqlArtifactStore,
+  PostgreSqlSnapshotStore,
+  readTimelineLearnedCognition,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { decodeJwt, type JWK } from "jose";
 import { expect, it, onTestFinished } from "vitest";
 import { fixture as deskFile, smallPhoto, startDesk } from "../../media-desk/test/recorded.js";
@@ -60,8 +71,11 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
   const signer = mediaDeskSigner({ url: desk.url, ...config }, ORIGIN);
   const erased: unknown[] = [];
   let down = false;
+  // What happens in the world while the desk is asked to erase.
+  let meanwhile = async () => {};
   const server = createServer(async (request, response) => {
     const { authorization } = request.headers;
+    await meanwhile();
     const answer = down
       ? Response.json({ error: "store" }, { status: 503 })
       : await fetch(`${desk.url}${request.url}`, {
@@ -90,7 +104,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id)
           SELECT tenant_id,'principal-outsider' FROM clockgrove.tenants ON CONFLICT DO NOTHING;
         INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-          SELECT tenant_id,world_id,timeline_id,space_id,'principal-outsider','member-outsider','persona-outsider',roles,
+          SELECT tenant_id,world_id,timeline_id,space_id,'principal-outsider','member-outsider','persona-outsider',ARRAY['player'],
             ARRAY['runtime:world-observe','runtime:world-command'],'${ceiling}',now()
           FROM clockgrove.world_memberships WHERE principal_id='principal-runtime' AND space_id='${owner.scope.spaceId}'`);
       // A move names the revision it acts on; the other visitor commands name none.
@@ -102,16 +116,18 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
               ),
             )
           : null;
-      const send = async (key: string, type: string, fields: object = {}, credential?: string) =>
-        owner.submit(
+      const send = async (key: string, type: string, fields: object = {}, line = timelineId) => {
+        const command = advanceCommand(owner.world, key, 0n, await revisionFor(type));
+        return owner.submit(
           {
-            ...advanceCommand(owner.world, key, 0n, await revisionFor(type)),
+            ...command,
+            target: { ...command.target, timelineId: line as typeof command.target.timelineId },
             type,
             payload: { schemaVersion: 1, ...fields },
           },
-          {},
-          credential,
+          { timelineId: line },
         );
+      };
       const submit = async (...args: Parameters<typeof send>) => {
         const result = await send(...args);
         expect(result.status, JSON.stringify(result.body)).toBe(200);
@@ -142,6 +158,29 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
 
       await submit("join", "visitor.join");
       await submit("north", "visitor.move", { exit: "north" });
+      // A branch takes commands only from a snapshot, with no rule pass outstanding.
+      const partitionId = (
+        await sql(
+          `SELECT partition_id FROM clockgrove.timeline_partitions WHERE space_id='${owner.scope.spaceId}'`,
+        )
+      ).trim();
+      await owner.withSqlClient((client) =>
+        createPartitionSnapshot(
+          {
+            tenantId,
+            principalId: `system:world:${worldId}`,
+            privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+          } as unknown as RuntimeAuthorizationContext,
+          { ...owner.scope, partitionId } as unknown as Parameters<
+            typeof createPartitionSnapshot
+          >[1],
+          {
+            snapshots: new PostgreSqlSnapshotStore(client),
+            artifacts: new PostgreSqlArtifactStore(client),
+          },
+        ),
+      );
+      const trial = await forkAsFixtureMember(owner, "trial");
       // Sent through the desk's own intake, which keeps the file and signs the receipt.
       const passed = async (kind: "photo" | "sound", file: Uint8Array) => {
         const sender = "principal-runtime" as PrincipalId;
@@ -182,6 +221,8 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       const passes = `/scene/perception-passes?${new URLSearchParams(owner.scope)}`;
       expect((await owner.request(passes, null)).status).toBe(200);
 
+      const promptOf = async (runId: string) =>
+        ((await post("/v1/runtime/runs/inspect", { runId })).body as RunWalk).runs[0]?.prompt?.text;
       let asked = 0;
       const ask = async (actorId: string) => {
         const created = await post("/v1/runtime/conversations/create", { actorId });
@@ -195,10 +236,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         expect(talk.status, JSON.stringify(talk.body)).toBe(200);
         const { manifest } = (await post("/v1/runtime/context/inspect", { sessionId, turn: 1 }))
           .body as ContextInspection;
-        const run = async () =>
-          ((await post("/v1/runtime/runs/inspect", { runId: manifest.runId })).body as RunWalk)
-            .runs[0];
-        const prompt = async () => (await run())?.prompt?.text;
+        const prompt = () => promptOf(manifest.runId);
         const said = async () =>
           JSON.stringify((await post("/v1/runtime/conversations/read", { sessionId })).body);
         const { reply } = talk.body as TalkReceipt;
@@ -210,7 +248,45 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(await pilot.prompt()).toContain(SIGN);
       expect(await pilot.prompt()).toContain(TAPE);
       expect(keeper.reply).toContain(SIGN);
-      // The keeper's turn wrote the words into notes it had, and into new ones of its own.
+      // The chat goes on: the next turn's prompt quotes the reply.
+      const goOn = async () => {
+        asked += 1;
+        const talk = await post("/v1/runtime/talk", {
+          sessionId: keeper.sessionId,
+          messageId: `ask-${asked}`,
+          text: "How is the weather?",
+        });
+        expect(talk.status, JSON.stringify(talk.body)).toBe(200);
+        return (
+          await sql(
+            `SELECT run_id FROM clockgrove.agent_runs WHERE input_message_id='ask-${asked}'`,
+          )
+        ).trim();
+      };
+      const chatted = await goOn();
+      expect(await promptOf(chatted)).toContain(SIGN);
+      // A prompt stored for a turn that another claim overtook, so no run names it.
+      const unclaimed = `${keeper.sessionId}:prompt:run-${randomUUID()}`;
+      await sql(`INSERT INTO clockgrove.artifact_references SELECT (jsonb_populate_record(kept,
+          jsonb_build_object('artifact_id','${unclaimed}'))).* FROM clockgrove.artifact_references AS kept
+        JOIN clockgrove.agent_runs AS run ON run.prompt_artifact_id=kept.artifact_id WHERE run.run_id='${keeper.runId}'`);
+      const learned = async () => {
+        const authorization = {
+          tenantId,
+          principalId: "principal-runtime",
+          privacyCeiling: JSON.parse(ceiling),
+        } as unknown as RuntimeAuthorizationContext;
+        const scope = owner.scope as unknown as Parameters<typeof readTimelineLearnedCognition>[2];
+        const known = await owner.withSqlClient((client) =>
+          readTimelineLearnedCognition(client, authorization, scope, ["beacon.master"]),
+        );
+        return JSON.stringify(known, (_, value) =>
+          typeof value === "bigint" ? value.toString() : value,
+        );
+      };
+      expect(await learned()).toContain(print);
+      // The keeper's turn wrote the words into notes it had, beside a plan of its own, and into new
+      // notes, since archived with their text.
       const notes = `sessions/${keeper.sessionId}/summary.md`;
       const write = async (changeSetId: string, proposer: object, operations: object[]) => {
         const change = {
@@ -237,8 +313,16 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         { op: "create", path: context, content: "Keep the lamp lit." },
       ]);
       await write("noted", writing, [
-        { op: "patch", path: context, expectedVersion: 1, content: `Remember: ${SIGN}` },
+        {
+          op: "patch",
+          path: context,
+          expectedVersion: 1,
+          content: `Remember: ${SIGN}\nMeet the pilot at dawn.`,
+        },
         { op: "create", path: notes, content: SIGN },
+      ]);
+      await write("tidied", { kind: "operator" }, [
+        { op: "archive", path: notes, expectedVersion: 1 },
       ]);
       const documents = async () =>
         (
@@ -320,17 +404,13 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(await withdrawals()).toEqual([]);
       down = false;
 
-      // A turn still running when the photo is deleted is scrubbed when it ends.
-      const [status, turn] = (
-        await sql(
-          `SELECT status||'|'||turn FROM clockgrove.agent_runs WHERE run_id='${pilot.runId}'`,
-        )
-      )
-        .trim()
-        .split("|");
+      // A turn whose owner was lost still runs when the photo is deleted.
       await sql(
         `ALTER TABLE clockgrove.agent_runs DISABLE TRIGGER USER;
+         ALTER TABLE clockgrove.conversation_turn_fibers DISABLE TRIGGER USER;
          UPDATE clockgrove.agent_runs SET status='running', ended_at=NULL, turn=NULL WHERE run_id='${pilot.runId}';
+         UPDATE clockgrove.conversation_turn_fibers SET phase='model_running' WHERE run_id='${pilot.runId}';
+         ALTER TABLE clockgrove.conversation_turn_fibers ENABLE TRIGGER USER;
          ALTER TABLE clockgrove.agent_runs ENABLE TRIGGER USER`,
       );
       expect(await erase({ thing: print })).toEqual({
@@ -345,18 +425,34 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         item: photo,
         by: "bringer",
         who: "principal-runtime",
-        command: expect.stringMatching(/^media-withdraw:[0-9a-f]{64}$/u),
+        command: expect.stringMatching(/^media-withdraw:[0-9a-f-]{36}$/u),
       };
       expect(await withdrawals()).toEqual([first]);
       expect(await keeper.prompt()).toBeNull();
-      expect(await pilot.prompt()).toContain(SIGN);
-      await sql(
-        `SELECT set_config('app.tenant_id','${owner.scope.tenantId}',false), set_config('app.principal_id','principal-runtime',false);
-         UPDATE clockgrove.agent_runs SET status='${status}', ended_at=now(), turn=${turn} WHERE run_id='${pilot.runId}'`,
-      );
+      // The running turn is ended with its prompt, without waiting for anyone to come back.
       expect(await pilot.prompt()).toBeNull();
-      // Notes that were there before go back to what they said; the turn's own are emptied.
-      expect(await documents()).toBe(`${context}=active:Keep the lamp lit.\n${notes}=archived:`);
+      expect(
+        await sql(`SELECT run.status, fiber.phase FROM clockgrove.agent_runs AS run
+          JOIN clockgrove.conversation_turn_fibers AS fiber USING (tenant_id,run_id) WHERE run_id='${pilot.runId}'`),
+      ).toMatch(/^cancelled\W+cancelled\s*$/u);
+      expect(await promptOf(chatted)).toBeNull();
+      expect(
+        await sql(
+          `SELECT inline_content IS NULL AND erased_at IS NOT NULL FROM clockgrove.artifact_references WHERE artifact_id='${unclaimed}'`,
+        ),
+      ).toMatch(/^t/u);
+      // A prompt prepared before the deletion can't be claimed after it.
+      expect(
+        await sql(`SELECT set_config('app.tenant_id','${tenantId}',false), set_config('app.principal_id','principal-runtime',false),
+            set_config('app.privacy_ceiling','${ceiling}',false);
+          SELECT 'outdated '||clockgrove.prompt_outdated('${tenantId}','${worldId}',0,'none')||clockgrove.prompt_outdated('${tenantId}','${worldId}',1,'none')`),
+      ).toContain("outdated truefalse");
+      expect(await learned()).not.toContain(print);
+      // Notes that were there before say what they said, and the turn's unrelated plan stays; its
+      // own notes are emptied in every version.
+      expect(await documents()).toBe(
+        `${context}=active:Keep the lamp lit.\nMeet the pilot at dawn.\n${notes}=archived:`,
+      );
       expect(await memories(print)).toBe("about 0, differing 0, others true");
       expect((await drawn()).trim()).toBe("0");
       expect(await memories(cassette)).toMatch(/^about [1-9]/u);
@@ -375,6 +471,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
               WHERE run_id IN ('${keeper.runId}','${pilot.runId}') AND kind='model_attempt')`),
       ).toMatch(/^t\W+t\s*$/u);
       expect(await keeper.said()).toContain(SIGN);
+      expect(await promptOf(await goOn())).not.toContain(SIGN);
       const later = await ask("beacon.master");
       expect(later.reply).not.toContain("photograph a visitor brought");
       expect(await later.prompt()).not.toContain(print);
@@ -388,9 +485,15 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(JSON.stringify(after.entities)).toContain(cassette);
       expect(after.stateHash).toBe(recorded.stateHash);
 
-      // The world's owner deletes what another player brought; the desk knows it as its sender's.
-      await sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-repair')
-        WHERE principal_id='principal-outsider'`);
+      // A right to repair the world is not its owner's: only the owner, who may merely observe here,
+      // deletes what another player brought; the desk knows it as its sender's.
+      const outsider = (fields: string) =>
+        sql(
+          `UPDATE clockgrove.world_memberships SET ${fields} WHERE principal_id='principal-outsider'`,
+        );
+      await outsider("grants=array_append(grants,'runtime:world-repair')");
+      expect(await erase({ thing: cassette }, OTHER)).toEqual(missing);
+      await outsider("grants=ARRAY['runtime:world-observe'], roles=ARRAY['owner']");
       expect(await erase({ thing: cassette }, OTHER)).toEqual({
         status: 200,
         body: { erased: true, thing: "withdrawn" },
@@ -416,6 +519,32 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       });
       expect(erased).toHaveLength(2);
       expect(await withdrawals()).toHaveLength(3);
+
+      // Brought while the desk is asked to erase it, it still leaves.
+      const raced = await passed("photo", await smallPhoto());
+      meanwhile = async () => {
+        meanwhile = async () => {};
+        await submit("bring-raced", "visitor.bring", { item: raced });
+      };
+      expect(await erase({ item: raced })).toEqual({
+        status: 200,
+        body: { erased: true, thing: "withdrawn" },
+      });
+      expect(await withdrawals()).toHaveLength(4);
+
+      // One brought only on a branch is deleted there; the live world never had it.
+      const tried = await passed("photo", await smallPhoto());
+      const onTrial = { timelineId: trial.branchTimelineId };
+      const line = [{ item: tried }, trial.branchTimelineId] as const;
+      const brought = await send("bring-tried", "visitor.bring", ...line);
+      expect(brought.status, JSON.stringify(brought.body)).toBe(200);
+      expect(await shownIn("/v1/runtime/scene", onTrial)).toContain(broughtObjectId(tried));
+      expect(await erase({ item: tried, ...onTrial })).toEqual({
+        status: 200,
+        body: { erased: true, thing: "withdrawn" },
+      });
+      expect(await shownIn("/v1/runtime/scene", onTrial)).not.toContain(broughtObjectId(tried));
+      expect(await words(tried)).toBe("erased|-");
 
       const { notice } = (await post("/v1/runtime/media/status")).body as {
         notice: { deleting: string };

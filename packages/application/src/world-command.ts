@@ -69,6 +69,7 @@ import {
   visitorInventory,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
+import { isWorldOwner } from "./authentication.js";
 import {
   allowDecision,
   callerDecisionInputs,
@@ -206,9 +207,6 @@ export const DUE_WORK_ADVANCE_BUDGET = Object.freeze({ maxInputs: 16, maxEvents:
 
 /** Trusted commands derive every byte from their identity, so a retry sends identical bytes. */
 export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
-
-/** The world owner's own right to undo what was left in it: a surface's marks, a brought thing. */
-export const OWNER_REPAIR_GRANT = "runtime:world-repair";
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
@@ -1601,14 +1599,13 @@ function runKernel(
         : append;
     }
     if (result.withdraw) {
-      const { grants } = authorityDecision.inputs;
       const withdrawn = withdrawThing(
         state,
         locked.brought ?? [],
         result.withdraw.thing,
         locked.withdrawalHeld !== false,
         personaId,
-        grants.some((grant) => grant === OWNER_REPAIR_GRANT),
+        isWorldOwner(authorityDecision.inputs),
       );
       if (!withdrawn.ok) return visitorRefusal(withdrawn);
       return appendControl(

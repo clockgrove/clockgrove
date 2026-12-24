@@ -9,7 +9,9 @@ import {
   MEDIA_ITEM_ID,
   type RuntimeAuthorizationContext,
   replayVisitorSenses,
+  VISITOR_WITHDRAW,
   type VisitorHoldings,
+  visitorCommandGrant,
   visitorPossession,
   visitorSoundChanges,
   type WorldPartitionScope,
@@ -70,11 +72,16 @@ function historyValues(scope: VisitorScope, cut?: Cut) {
   return [...values.slice(0, 5), cut?.parent ?? null, cut?.sequence ?? null, ...values.slice(5)];
 }
 
-async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: readonly string[]) {
+async function authorize(
+  client: PostgreSqlClient,
+  scope: VisitorScope,
+  roles?: readonly string[],
+  type = "visitor.join",
+) {
   const values = visitorValues(scope);
   const result = await client.query(
-    `SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [...values, roles ?? null],
+    `SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9)`,
+    [...values, roles ?? null, visitorCommandGrant(type)],
   );
   if (result.rows.length !== 1)
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
@@ -204,6 +211,10 @@ async function readBrought(
   }));
 }
 
+/** The key a desk item's writes lock, of a tenant ($1), world ($2) and item ($3). */
+export const MEDIA_ITEM_LOCK =
+  "hashtextextended('media_desk_items' || '/' || $1 || '/' || $2 || '/' || $3, 1926)";
+
 /**
  * The caller's own desk item a bring names, kept or reduced to its words: its kind and the SHA-256
  * of its words, computed in the database so the words never reach the command. The table's policy
@@ -214,6 +225,12 @@ export async function readBringingItem(
   scope: Pick<Route, "tenantId" | "worldId">,
   item: string,
 ): Promise<BringingItem | undefined> {
+  // An item is erased under this lock, so it is brought first or not at all.
+  await client.query(`SELECT pg_advisory_xact_lock_shared(${MEDIA_ITEM_LOCK})`, [
+    scope.tenantId,
+    scope.worldId,
+    item,
+  ]);
   const { rows } = await client.query(
     `SELECT kind,encode(sha256(convert_to(words,'UTF8')),'hex') AS "wordsSha256"
        FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3
@@ -243,7 +260,7 @@ export function broughtMediaWords(
   });
 }
 
-/** A brought thing its caller may delete: they brought it, or hold the world owner's repair grant. */
+/** A brought thing its caller may delete: they brought it, or own the world. */
 export interface DeletableMedia {
   readonly item: string;
   readonly thing: string;
@@ -253,41 +270,86 @@ export interface DeletableMedia {
   readonly held: boolean;
   /** It stands in the place asked about, not withdrawn. */
   readonly here: boolean;
+  /** It still stands where it was brought, in another place or timeline. */
+  readonly elsewhere: boolean;
+}
+
+/** Who asks to delete, and where: `owner` when their verified roles name them the world's owner. */
+export interface MediaDeletion {
+  readonly scope: Pick<Route, "tenantId" | "worldId" | "timelineId" | "spaceId">;
+  readonly owner: boolean;
 }
 
 /** The brought thing `key` names, by its own id or its desk item's; undefined for anyone else. */
 export function deletableMedia(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
-  scope: MediaPlace,
+  asked: MediaDeletion,
   key: string,
 ): Promise<DeletableMedia | undefined> {
-  return withClientTransaction(client, { authorization }, async () => {
-    const { rows } = await client.query(
-      `SELECT item, thing, sender, held, here
-         FROM clockgrove.deletable_brought_media($1,$2,$3,$4,$5)`,
-      [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, key],
-    );
-    return rows[0] as DeletableMedia | undefined;
-  });
+  return withClientTransaction(client, { authorization }, () => readDeletable(client, asked, key));
 }
 
-type MediaPlace = Pick<Route, "tenantId" | "worldId" | "timelineId" | "spaceId">;
+const askedValues = ({ scope, owner }: MediaDeletion, key: string) => [
+  scope.tenantId,
+  scope.worldId,
+  scope.timelineId,
+  scope.spaceId,
+  key,
+  owner,
+];
+
+async function readDeletable(client: PostgreSqlClient, asked: MediaDeletion, key: string) {
+  const { rows } = await client.query(
+    `SELECT item, thing, sender, held, here, elsewhere
+       FROM clockgrove.deletable_brought_media($1,$2,$3,$4,$5,$6)`,
+    askedValues(asked, key),
+  );
+  return rows[0] as DeletableMedia | undefined;
+}
 
 /**
- * Forgets a brought item in the caller's open transaction: its words, characters' memories of it and
- * the prompts that quoted it. Answers with the storage keys of erased prompts kept outside the row.
+ * Forgets an item in the caller's open transaction, under the lock a bring of it shares, so the
+ * thing it became is found even if it was brought just now: the words, characters' memories of it
+ * and the prompts that quoted it. Answers with that thing, if there is one, and the storage keys of
+ * erased artifacts still in the bucket.
  */
 export async function forgetBroughtMedia(
   client: PostgreSqlClient,
-  scope: MediaPlace,
+  asked: MediaDeletion,
   item: string,
-): Promise<readonly string[]> {
+): Promise<{ readonly brought?: DeletableMedia; readonly stored: readonly string[] }> {
+  await client.query(`SELECT pg_advisory_xact_lock(${MEDIA_ITEM_LOCK})`, [
+    asked.scope.tenantId,
+    asked.scope.worldId,
+    item,
+  ]);
+  const brought = await readDeletable(client, asked, item);
+  if (brought === undefined) return { stored: [] };
   const { rows } = await client.query(
-    "SELECT storage_key AS key FROM clockgrove.forget_brought_media($1,$2,$3,$4,$5)",
-    [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, item],
+    "SELECT storage_key AS key FROM clockgrove.forget_brought_media($1,$2,$3,$4,$5,$6)",
+    askedValues(asked, item),
+  );
+  return { brought, stored: (rows as { key: string }[]).map(({ key }) => key) };
+}
+
+/**
+ * The scheduled sweep of what a forgetting's running turns stored late, in any world. Answers with
+ * the storage keys of erased artifacts still in the bucket, at most 100.
+ */
+export async function sweepForgottenMedia(client: PostgreSqlClient): Promise<readonly string[]> {
+  const { rows } = await withClientTransaction(client, {}, () =>
+    client.query("SELECT storage_key AS key FROM clockgrove.sweep_forgotten_media()"),
   );
   return (rows as { key: string }[]).map(({ key }) => key);
+}
+
+/** Records that erased artifacts' objects are gone from the bucket, so no sweep asks for them again. */
+export async function erasedObjectsDeleted(
+  client: PostgreSqlClient,
+  keys: readonly string[],
+): Promise<void> {
+  await client.query("SELECT clockgrove.erased_objects_deleted($1)", [keys]);
 }
 
 /** Restrict the temporary evidence ceiling to a trusted query in the visitor transaction. */
@@ -617,7 +679,13 @@ export async function lockedVisitorAnchor(
   payload: unknown,
   policy?: InstalledVisitorPolicy["policy"],
 ) {
-  const { values, cut } = await authorize(client, scope, roles);
+  const thing = namedThing(payload);
+  const { values, cut } = await authorize(
+    client,
+    scope,
+    roles,
+    thing === undefined ? undefined : VISITOR_WITHDRAW,
+  );
   const { rows } = await client.query(
     `${history} ORDER BY partition_sequence DESC LIMIT 1`,
     values,
@@ -627,7 +695,6 @@ export async function lockedVisitorAnchor(
   const brought = await readBrought(client, scope, cut);
   const item = namedDeskItem(payload);
   const bringing = item === undefined ? undefined : await readBringingItem(client, scope, item);
-  const thing = namedThing(payload);
   const withdrawalHeld =
     thing === undefined
       ? undefined

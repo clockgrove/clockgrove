@@ -238,7 +238,7 @@ export async function visitorFixture(
     personaId: decodeOpaqueId("reader-persona", "WorldPersonaId"),
   };
   await sql(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-    VALUES ('${target.tenantId}','${target.worldId}','${target.timelineId}','${route.spaceId}','reader','reader-member','reader-persona',ARRAY['member'],ARRAY['runtime:world-command'],'${JSON.stringify(authorization.privacyCeiling)}',now())`);
+    VALUES ('${target.tenantId}','${target.worldId}','${target.timelineId}','${route.spaceId}','reader','reader-member','reader-persona',ARRAY['member'],ARRAY['runtime:world-command','runtime:world-observe'],'${JSON.stringify(authorization.privacyCeiling)}',now())`);
   const validated = await validateWorldPack(
     source,
     createSimulatorPackPorts({ sha256: sha256Hex }),
@@ -299,7 +299,9 @@ export async function visitorFixture(
               authentication: authorization.authentication,
               privacyCeiling: authorization.privacyCeiling,
               roles: [decodeOpaqueId("member", "RoleId")],
-              grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
+              grants: ["runtime:world-command", "runtime:world-observe"].map((grant) =>
+                decodeOpaqueId(grant, "GrantRef"),
+              ),
             },
           }),
         },

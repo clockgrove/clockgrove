@@ -1079,7 +1079,10 @@ export async function readWitnessedLead(
 
 /** What a place's owner keeps of one actor's learned cognition. */
 export interface HeldLearnedCognition extends StoredLearnedCognition {
-  /** The actor's newest event that changes what a decision reads (`actor_sequence`, 0 for none). */
+  /**
+   * The actor's newest event that changes what a decision reads (`actor_sequence`, 0 for none), plus
+   * how many deleted things the world forgot. Each only grows, so the sum changes when either does.
+   */
   readonly version: bigint;
 }
 
@@ -1096,7 +1099,8 @@ export async function readHeldLearnedCognition(
   if (learned === "malformed-row") return learned;
   const versions = await client.query(
     `SELECT actor.actor_id, (
-         SELECT coalesce(max(learned.actor_sequence), 0)::text FROM clockgrove.cognitive_events AS learned
+         SELECT (coalesce(max(learned.actor_sequence), 0) + clockgrove.media_epoch($1, $2))::text
+           FROM clockgrove.cognitive_events AS learned
           WHERE learned.tenant_id = $1 AND learned.world_id = $2 AND learned.timeline_id = $3
             AND learned.actor_id = actor.actor_id
             AND learned.event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text,
@@ -1149,6 +1153,10 @@ export async function readTimelineLearnedCognition(
   });
 }
 
+/** Leaves out what was learned from a photo or recording since deleted, once a world has any. */
+export const stillRemembered = (event: string) =>
+  `AND ((SELECT clockgrove.media_epoch($1, $2)) = 0 OR NOT clockgrove.about_erased_media($1, $2, ${event}))`;
+
 /**
  * The learned cognition a command's decisions read, as recorded when it starts: one statement, under
  * the world owner's ceiling, inside the command's transaction. For each actor, its held current
@@ -1172,18 +1180,20 @@ export async function readLearnedCognition(
       ? `WITH ${COGNITIVE_OVERLAY_CTE},
      inherited_beliefs AS (
        SELECT DISTINCT ON (event.actor_id, event.payload->>'beliefId')
-              event.actor_id, event.payload->>'beliefId' AS belief_id, event.payload
+              event.actor_id, event.payload->>'beliefId' AS belief_id, event.payload,
+              event.event_id AS revision_event_id
          FROM cognitive_overlay event
         WHERE event.timeline_id <> $3 AND event.event_type = 'BeliefRevised'
           AND event.schema_version = 2 AND event.actor_id = ANY($4::text[])
         ORDER BY event.actor_id, event.payload->>'beliefId', (event.payload->>'revision')::integer DESC
      ),
      held_beliefs AS (
-       SELECT actor_id, belief_id, status, confidence, payload
+       SELECT actor_id, belief_id, status, confidence, payload, revision_event_id
          FROM clockgrove.actor_beliefs WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
        UNION ALL
        SELECT inherited.actor_id, inherited.belief_id, inherited.payload->>'status',
-              (inherited.payload->>'confidence')::integer, inherited.payload
+              (inherited.payload->>'confidence')::integer, inherited.payload,
+              inherited.revision_event_id
          FROM inherited_beliefs inherited
         WHERE NOT EXISTS (SELECT 1 FROM clockgrove.actor_beliefs local
           WHERE local.tenant_id = $1 AND local.world_id = $2 AND local.timeline_id = $3
@@ -1195,6 +1205,7 @@ export async function readLearnedCognition(
          SELECT belief.payload FROM held_beliefs AS belief
           WHERE belief.actor_id = actor.actor_id AND belief.status IN ('active', 'weakened', 'consolidated')
             AND coalesce(belief.payload->>'evidenceStatus', '') <> 'contradicted'
+            ${stillRemembered("belief.revision_event_id")}
           ORDER BY belief.confidence DESC, belief.belief_id
           LIMIT $5
        ) AS held
@@ -1204,6 +1215,7 @@ export async function readLearnedCognition(
        CROSS JOIN LATERAL (
          SELECT belief.payload FROM held_beliefs AS belief
           WHERE belief.actor_id = actor.actor_id AND (belief.status = 'contradicted' OR belief.payload->>'evidenceStatus' = 'contradicted')
+            ${stillRemembered("belief.revision_event_id")}
           ORDER BY belief.confidence DESC, belief.belief_id
           LIMIT $5
        ) AS refuted
@@ -1229,6 +1241,7 @@ export async function readLearnedCognition(
             AND EXISTS (
               SELECT 1 FROM jsonb_array_elements_text(episode.payload->'participants') AS other (id)
                WHERE other.id <> actor.actor_id)
+            ${stillRemembered("episode.event_id")}
           ORDER BY episode.event_id
           LIMIT $5
        ) AS recorded`
@@ -1239,6 +1252,7 @@ export async function readLearnedCognition(
           WHERE belief.tenant_id = $1 AND belief.timeline_id = $3
             AND belief.actor_id = actor.actor_id AND belief.status IN ('active', 'weakened', 'consolidated')
             AND coalesce(belief.payload->>'evidenceStatus', '') <> 'contradicted'
+            ${stillRemembered("belief.revision_event_id")}
           ORDER BY belief.confidence DESC, belief.belief_id
           LIMIT $5
        ) AS held
@@ -1249,6 +1263,7 @@ export async function readLearnedCognition(
          SELECT belief.payload FROM clockgrove.actor_beliefs AS belief
           WHERE belief.tenant_id = $1 AND belief.timeline_id = $3
             AND belief.actor_id = actor.actor_id AND (belief.status = 'contradicted' OR belief.payload->>'evidenceStatus' = 'contradicted')
+            ${stillRemembered("belief.revision_event_id")}
           ORDER BY belief.confidence DESC, belief.belief_id
           LIMIT $5
        ) AS refuted
@@ -1275,6 +1290,7 @@ export async function readLearnedCognition(
             AND EXISTS (
               SELECT 1 FROM jsonb_array_elements_text(episode.payload->'participants') AS other (id)
                WHERE other.id <> actor.actor_id)
+            ${stillRemembered("episode.event_id")}
           ORDER BY episode.event_id
           LIMIT $5
        ) AS recorded`,

@@ -11,9 +11,12 @@ import {
   mediaReceipt,
   physicalSources,
   rebuildActorCognition,
+  replayWithdrawn,
+  shownWithout,
   VISITOR_PLAY,
   type WorldCommandAppend,
   type WorldPerceptionPolicy,
+  withdrawThing,
 } from "../src/index.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
@@ -254,4 +257,34 @@ it("names a required player in a refusal only as the visitor's senses show it", 
   expect((await play("Tape", withPlayer("listen"))).append.stableResult).toMatchObject({
     refusal: { code: "no-player", reason: "You need a working player within reach." },
   });
+});
+
+it("takes a deleted thing out with the assets and relationships bound to it, live and replayed", () => {
+  const bound = createWorldState({
+    ...state,
+    assetBindings: ["tape", "witness"].map((subjectId) => ({
+      bindingId: `look.${subjectId}`,
+      assetId: "fixture.asset",
+      subjectId,
+      slot: "look",
+    })),
+    structuralRelationships: [
+      { id: "beside", kind: "beside", fromId: "witness", toId: "away" },
+      { id: "watches", kind: "watches", fromId: "witness", toId: "tape" },
+    ],
+  } as never);
+  const brought = [{ objectId: "tape", personaId: "ada", mediaId: "item", mediaKind: "sound" }];
+  const withdrawn = withdrawThing(
+    bound,
+    brought as never,
+    "tape" as never,
+    false,
+    "ada" as never,
+    false,
+  );
+  if (!withdrawn.ok) throw new Error(withdrawn.reason);
+  expect(withdrawn.next.assetBindings?.map(({ subjectId }) => subjectId)).toEqual(["witness"]);
+  expect(withdrawn.next.structuralRelationships?.map(({ id }) => id)).toEqual(["beside"]);
+  expect(replayWithdrawn(bound, withdrawn.payload)).toEqual(withdrawn.next);
+  expect(shownWithout(bound, new Set(["tape"])).assetBindings).toHaveLength(1);
 });
