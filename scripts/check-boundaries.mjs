@@ -197,8 +197,7 @@ async function assertForbiddenFixtureIsRejected() {
   const result = await fixtureCruise();
   const violations = result.output.summary.violations;
   const expected = violations.some(
-    (violation) =>
-      violation.from === fixture && violation.rule.name === "no-production-to-testkit",
+    (violation) => violation.from === fixture && violation.rule.name === "no-production-to-testkit",
   );
   if (!expected) {
     throw new Error(`${fixture} was not rejected by the no-production-to-testkit rule`);
