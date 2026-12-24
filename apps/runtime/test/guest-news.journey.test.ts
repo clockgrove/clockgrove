@@ -25,7 +25,11 @@ async function serve(onTestFinished: (cleanup: () => Promise<void>) => void, vis
   const directory = await mkdtemp(join(tmpdir(), "guest-news-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const win = { kind: "moved", spaceId: "beacon.tower" };
-  await writeLighthouseGame(directory, { points: [], win, visitors: { maximum: visitors } }, "x");
+  await writeLighthouseGame(
+    directory,
+    { points: [], win, visitors: { maximum: visitors } },
+    "cyclic",
+  );
   const { definition } = (await privateGameDefinition(await localWorldSource(directory)))!;
   const db = new DatabaseSync(":memory:");
   const sql: GameSql = {
