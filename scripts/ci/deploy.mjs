@@ -23,6 +23,8 @@ import {
   awaitNeonOperations,
   deployScope,
   hostedTofuEnv,
+  mediaDeskAddresses,
+  mediaDeskVars,
   ownedInventory,
   priorDatabaseCredentials,
   requestLimitBinding,
@@ -48,6 +50,12 @@ import {
   subprocessEvidence,
   validateEvidence,
 } from "./evidence.mjs";
+import {
+  assertContainerAccess,
+  assertMediaDeskReady,
+  mediaDeskDeployment,
+  removeMediaDesk,
+} from "./media-desk-deploy.mjs";
 import { assertRoutingMetadata } from "./routing-metadata.mjs";
 import { assertUnlocked, backupState, describeLock, readLock } from "./state-store.mjs";
 import { assertQualifiedCandidate, deploymentRecord } from "./world-release.mjs";
@@ -279,47 +287,6 @@ export function modelGatewaySecrets(config, declarations, env) {
 }
 
 /**
- * The world's private Ed25519 JWK it signs media desk requests with, as the Worker secret
- * `MEDIA_DESK_SIGNING_JWK`. A world without `mediaDesk` publishes none. Refuses, never showing the
- * key, one the environment's secret declaration does not name, the deploy environment does not hold
- * or that is no Ed25519 private JWK.
- * @param {{ mediaDesk?: { url: string, publicKey: { kty: "OKP", crv: "Ed25519", x: string } } }} config
- * @param {{ environment: string, secrets: { name: string }[] }} declarations
- * @param {Record<string, string | undefined>} env
- * @returns {{ MEDIA_DESK_SIGNING_JWK?: string }}
- */
-export function mediaDeskSecrets(config, declarations, env) {
-  if (config.mediaDesk === undefined) return {};
-  const name = "MEDIA_DESK_SIGNING_JWK";
-  assert(
-    declarations.secrets.some((secret) => secret.name === name),
-    `mediaDesk needs ${name} declared in ${declarations.environment}.secrets.json`,
-  );
-  const value = env[name];
-  assert(value?.trim(), `mediaDesk needs ${name} in the deploy environment`);
-  let key;
-  try {
-    key = JSON.parse(value);
-  } catch {
-    key = undefined;
-  }
-  // Exactly what the runtime reads (apps/runtime/src/media-desk.ts), so a key it would refuse,
-  // turning the desk off, never deploys.
-  const part = /^[A-Za-z0-9_-]{43}$/u;
-  assert(
-    typeof key === "object" &&
-      key !== null &&
-      Object.keys(key).sort().join() === "crv,d,kty,x" &&
-      key.kty === "OKP" &&
-      key.crv === "Ed25519" &&
-      part.test(key.d) &&
-      part.test(key.x),
-    `${name} must be an Ed25519 private JWK`,
-  );
-  return { [name]: value };
-}
-
-/**
  * The optional OTLP telemetry secrets a deployment publishes: the backend's base URL and its
  * headers in `OTEL_EXPORTER_OTLP_HEADERS` form. An unset GitHub secret arrives empty, so empty is
  * absent. Without them the runtime exports no telemetry and the services qualification fails.
@@ -346,11 +313,12 @@ export function telemetrySecrets(endpoint, headers) {
  * and authentication settings taken from the environment configuration. `PERSONAL_DETAILS`,
  * `MODERATION_SHADOW_CONFIG` and `BRING_MEDIA` are always written, the judge and the bringing cap
  * as the empty string when the world names none, so a Wrangler file keeping earlier vars cannot keep
- * an old opt-out, a removed judge or an old cap. `MEDIA_DESK` is written only when the world names
- * a desk. Off, it is left out: Wrangler deletes every var before setting the file's own, so an
- * earlier desk goes. Only a file with `keep_vars: true`, which keeps earlier vars, gets it as the
- * empty string, which the runtime reads as off.
- * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown }, personalDetails?: "on" | "opt-out", moderationJudge?: Record<string, unknown>, bringing?: Record<string, unknown>, mediaDesk?: { url: string, publicKey: { kty: "OKP", crv: "Ed25519", x: string } } }} config
+ * an old opt-out, a removed judge or an old cap. `MEDIA_DESK` is the deploy's own, added only when
+ * it runs the world's desk (scripts/ci/media-desk-deploy.mjs). Here it is left out: Wrangler
+ * deletes every var before setting the file's own, so an earlier desk goes. Only a file with
+ * `keep_vars: true`, which keeps earlier vars, gets it as the empty string, which the runtime reads
+ * as off.
+ * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown }, personalDetails?: "on" | "opt-out", moderationJudge?: Record<string, unknown>, bringing?: Record<string, unknown> }} config
  * @param {Record<string, string> | undefined} vars the Wrangler file's `vars`
  * @param {boolean} [keepVars] the Wrangler file's `keep_vars`
  * @returns {Record<string, string>}
@@ -367,11 +335,7 @@ export function workerVariables(config, vars, keepVars = false) {
     PERSONAL_DETAILS: config.personalDetails ?? "on",
     MODERATION_SHADOW_CONFIG: config.moderationJudge ? JSON.stringify(config.moderationJudge) : "",
     BRING_MEDIA: config.bringing ? JSON.stringify(config.bringing) : "",
-    ...(config.mediaDesk
-      ? { MEDIA_DESK: JSON.stringify(config.mediaDesk) }
-      : keepVars
-        ? { MEDIA_DESK: "" }
-        : {}),
+    ...(keepVars ? { MEDIA_DESK: "" } : {}),
   };
 }
 
@@ -452,14 +416,20 @@ export async function publishPrivateGameDefinition(
   return published.digest;
 }
 
-export async function publishWorker(phase, executable, configFile, secrets) {
+export async function publishWorker(
+  phase,
+  executable,
+  configFile,
+  secrets,
+  name = "Wrangler Worker publication",
+) {
   const secretsFile = path.join(path.dirname(configFile), "worker-secrets.json");
   // Wrangler uploads these bindings with this exact Worker version. A separate secret update
   // edits the previously deployed version and leaves the new upload relying on inheritance.
   await writeFile(secretsFile, JSON.stringify(secrets), { flag: "wx", mode: 0o600 });
   try {
     await phase(
-      "Wrangler Worker publication",
+      name,
       executable,
       ["deploy", "--config", configFile, "--no-bundle", "--secrets-file", secretsFile],
       { explain: (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`) },
@@ -1103,7 +1073,10 @@ export async function runDeployment() {
     const pack = await assertProvisionableWorld(world.directory);
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
     const gateway = modelGatewaySecrets(config, declarations, env);
-    const mediaDesk = mediaDeskSecrets(config, declarations, env);
+    // Every missing desk setting or secret is named before anything is applied, and the token's
+    // reach to Cloudflare Containers is checked.
+    assertMediaDeskReady(config, declarations, env);
+    if (config.mediaDesk) await assertContainerAccess(config, env.CLOUDFLARE_API_TOKEN);
     const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
     const issuerKeys = trustedIssuerKeys(
       config.authentication.trustedIssuers,
@@ -1163,6 +1136,7 @@ export async function runDeployment() {
             `-var=preserve_bindings=${preserveBindings}`,
             `-var=preserve_public_activation=${preservePublic}`,
             ...retainedZoneRulesetArgs(inventory, stage),
+            ...mediaDeskVars(inventory),
           ],
           review: (proposed) => verifyPlan(proposed, config, stage, preservePublic),
           ...options,
@@ -1192,6 +1166,19 @@ export async function runDeployment() {
         ]),
       );
       connections = roleConnections(credentials, config);
+      const desk = config.mediaDesk
+        ? mediaDeskDeployment({
+            config,
+            world,
+            environment: target,
+            seeds: JSON.parse(
+              await phase("media desk key seeds", "tofu", ["output", "-json", "media_desk_seeds"]),
+            ),
+            env,
+            placement: wrangler.placement,
+            root,
+          })
+        : undefined;
       const rolePasswords = restrictedRolePasswords(credentials, config);
       await awaitNeonOperations(credentials.project_id, env.NEON_API_KEY, { since: started });
       const migrator = new URL(connections.MIGRATION_DATABASE_URL);
@@ -1230,6 +1217,7 @@ export async function runDeployment() {
       wrangler.vars = {
         ...workerVariables(config, wrangler.vars, wrangler.keep_vars === true),
         ...gateway.vars,
+        ...desk?.world.vars,
       };
       assert.equal(
         config.authentication.providerEnvironment,
@@ -1262,6 +1250,20 @@ export async function runDeployment() {
           },
         );
       }
+      // The desk first, so the world never names a desk that is not there; its route follows in
+      // the routing stage.
+      if (desk) {
+        const file = path.join(work, "wrangler-media-desk.json");
+        await writeFile(file, JSON.stringify(desk.wrangler));
+        await publishWorker(
+          phase,
+          wranglerBin,
+          file,
+          desk.secrets,
+          "Wrangler media desk publication",
+        );
+        output.log(`media desk: ${desk.url} (${desk.region.hint})`);
+      }
       await publishWorker(phase, wranglerBin, wranglerFile, {
         ...workerSecrets(
           env.RUNTIME_SIGNING_SECRET,
@@ -1272,9 +1274,22 @@ export async function runDeployment() {
           demoGatewayKey(config, env),
         ),
         ...gateway.secrets,
-        ...mediaDesk,
+        ...desk?.world.secrets,
         ...telemetry,
       });
+      // A desk turned off goes once the world no longer names it, before the routing plan drops
+      // its route and keys; its bucket stays.
+      if (
+        !config.mediaDesk &&
+        inventory.some(({ address }) => mediaDeskAddresses.includes(address))
+      )
+        for (const removed of await removeMediaDesk(
+          config,
+          world.slug,
+          target,
+          env.CLOUDFLARE_API_TOKEN,
+        ))
+          output.log(`media desk removed: ${removed}`);
       await apply("routing");
       result.status = "passed";
     });

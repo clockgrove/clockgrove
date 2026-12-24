@@ -1,0 +1,235 @@
+// A world in its own repository, laid out as `create-clockgrove` makes it (a pack, its
+// `CLOCKGROVE_COMMIT` pin and `deploy/` inputs), turns its media desk on in its environment, as
+// clockgrove/cave-crawl#81 does: drawn pictures and making, no uploads. Offline, as far as a deploy
+// goes without an account: the deploy's own check, its dry run of what it would create, and the desk
+// started with the command its image runs and the environment the deploy hands its container. The
+// world's signer, from what the deploy hands the world, gets a picture drawn.
+import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { readFile, writeFile } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
+import { createServer } from "node:net";
+import path from "node:path";
+import { afterAll, expect, it } from "vitest";
+import { mediaDeskConfig, mediaDeskSigner } from "../../apps/runtime/src/media-desk.ts";
+import { root } from "../../scripts/ci/evidence.mjs";
+import {
+  mediaDeskDeployment,
+  mediaDeskPlan,
+  mediaDeskPreflight,
+} from "../../scripts/ci/media-desk-deploy.mjs";
+import { readWorld, readWorldEnvironment } from "../../scripts/world/repository.mjs";
+import * as scratch from "../cloud/scratch-worlds.mjs";
+
+afterAll(scratch.removeScratchWorlds);
+
+const environment = "production";
+const name = scratch.names(scratch.harbour);
+const making = {
+  painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 50_000 },
+  sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 50_000 },
+  reader: { maxMicrousd: 5_000 },
+};
+const deskSecrets = [
+  "MEDIA_DESK_OWNER_TOKEN",
+  "MEDIA_DESK_STORE_ACCESS_KEY_ID",
+  "MEDIA_DESK_STORE_SECRET_ACCESS_KEY",
+  "MEDIA_DESK_AI_GATEWAY_API_KEY",
+];
+const env = Object.fromEntries(
+  deskSecrets.map((secret) => [secret, `stand-in-${secret.toLowerCase()}`]),
+);
+
+/** The scratch world's repository with the desk turned on in its environment. */
+async function worldWithDesk() {
+  const directory = await scratch.scratchWorld(scratch.head);
+  const file = (kind: string) =>
+    path.join(directory, `deploy/environments/${environment}${kind}.json`);
+  const config = JSON.parse(await readFile(file(""), "utf8"));
+  config.mediaDesk = { parts: ["pictures", "making"], budgetMicrousd: 2_000_000, making };
+  config.resources.buckets.mediaDesk = name("media");
+  await writeFile(file(""), JSON.stringify(config));
+  const secrets = JSON.parse(await readFile(file(".secrets"), "utf8"));
+  secrets.secrets.push(...deskSecrets.map((secret) => ({ name: secret, consumer: "media-desk" })));
+  await writeFile(file(".secrets"), JSON.stringify(secrets));
+  return directory;
+}
+
+const freePort = async () => {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as { port: number };
+  server.close();
+  return port;
+};
+
+/**
+ * R2's S3 endpoint, in memory: objects put, read, listed and deleted, and no versioning, as R2
+ * answers. The only stand-in here, since no account is reached offline.
+ */
+async function bucketStandIn() {
+  const objects = new Map<string, Buffer>();
+  const server = createHttpServer(async (request, response) => {
+    const url = new URL(request.url ?? "/", "http://r2");
+    const key = decodeURIComponent(url.pathname).split("/").slice(2).join("/");
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    const xml = (status: number, body: string) => {
+      response.writeHead(status, { "content-type": "application/xml" });
+      response.end(`<?xml version="1.0" encoding="UTF-8"?>${body}`);
+    };
+    const missing = () => xml(404, "<Error><Code>NoSuchKey</Code><Message>none</Message></Error>");
+    if (url.searchParams.has("versioning"))
+      return xml(501, "<Error><Code>NotImplemented</Code><Message>not on R2</Message></Error>");
+    if (key === "") {
+      const prefix = url.searchParams.get("prefix") ?? "";
+      const keys = [...objects.keys()].filter((name) => name.startsWith(prefix)).sort();
+      return xml(
+        200,
+        `<ListBucketResult><KeyCount>${keys.length}</KeyCount>${keys
+          .map(
+            (name) =>
+              `<Contents><Key>${name}</Key><Size>${objects.get(name)!.length}</Size></Contents>`,
+          )
+          .join("")}<IsTruncated>false</IsTruncated></ListBucketResult>`,
+      );
+    }
+    if (request.method === "PUT") {
+      if (request.headers["if-none-match"] === "*" && objects.has(key))
+        return xml(412, "<Error><Code>PreconditionFailed</Code><Message>held</Message></Error>");
+      objects.set(key, Buffer.concat(chunks));
+      response.writeHead(200, { etag: '"0"' });
+      return response.end();
+    }
+    if (request.method === "DELETE") {
+      objects.delete(key);
+      response.writeHead(204);
+      return response.end();
+    }
+    const body = objects.get(key);
+    if (body === undefined) return missing();
+    response.writeHead(200, { "content-length": body.length, etag: '"0"' });
+    response.end(request.method === "HEAD" ? undefined : body);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as { port: number };
+  return { endpoint: `http://127.0.0.1:${port}`, close: () => server.close() };
+}
+
+/** The desk's image command (apps/media-desk/Dockerfile), run from its working directory. */
+async function startDesk(deskEnv: Record<string, string>, port: number): Promise<ChildProcess> {
+  const dockerfile = await readFile(path.join(root, "apps/media-desk/Dockerfile"), "utf8");
+  const [command, ...args] = JSON.parse(/^CMD (.+)$/mu.exec(dockerfile)![1]!) as string[];
+  const workdir = [...dockerfile.matchAll(/^WORKDIR (.+)$/gmu)].at(-1)![1]!;
+  expect([command, workdir]).toEqual(["node", "/clockgrove/apps/media-desk"]);
+  return spawn(process.execPath, args, {
+    cwd: path.join(root, "apps/media-desk"),
+    // Only what a container's own process has besides the deploy's environment.
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      TMPDIR: process.env.TMPDIR,
+      ...deskEnv,
+      MEDIA_DESK_PORT: String(port),
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+}
+
+it("deploys the desk with the world's own deploy, offline as far as it goes, and draws a picture", async () => {
+  const world = await readWorld(await worldWithDesk());
+  const { config, secrets } = await readWorldEnvironment(world, environment);
+
+  // The deploy's own check: each secret the parts need, by name and part, before anything runs.
+  expect(mediaDeskPreflight(config, secrets, {})).toEqual([
+    "MEDIA_DESK_OWNER_TOKEN: missing from the deploy's environment (pictures, making)",
+    "MEDIA_DESK_STORE_ACCESS_KEY_ID: missing from the deploy's environment (making)",
+    "MEDIA_DESK_STORE_SECRET_ACCESS_KEY: missing from the deploy's environment (making)",
+    "MEDIA_DESK_AI_GATEWAY_API_KEY: missing from the deploy's environment (making)",
+  ]);
+  expect(mediaDeskPreflight(config, secrets, env)).toEqual([]);
+
+  // Its dry run: what the one deploy would create, and where.
+  expect(mediaDeskPlan(config, world, environment)).toEqual({
+    parts: ["pictures", "making"],
+    url: `https://${scratch.harbour.host}/media-desk`,
+    worker: name("media-desk"),
+    container: { name: name("media-desk"), region: "WNAM", instanceType: "standard-1" },
+    durableObjectLocationHint: "wnam",
+    bucket: { name: name("media"), locationHint: "wnam" },
+    keys: "the world's and the desk's Ed25519 keys, made by OpenTofu",
+    world: ["MEDIA_DESK", "MEDIA_DESK_SIGNING_JWK"],
+    secrets: deskSecrets,
+    tokenPermission: "Account › Containers: Edit",
+  });
+
+  // What it publishes, from seeds as OpenTofu makes them.
+  const seeds = {
+    world: randomBytes(32).toString("base64"),
+    desk: randomBytes(32).toString("base64"),
+  };
+  const deployment = mediaDeskDeployment({ config, world, environment, seeds, env, root });
+  const deskEnv = JSON.parse(deployment.secrets.MEDIA_DESK_CONTAINER_ENV);
+
+  // The desk, started as its image starts it, with that environment; its bucket's endpoint is the
+  // stand-in's.
+  const bucket = await bucketStandIn();
+  const r2 = `https://${config.safeIds.cloudflareAccountId}.r2.cloudflarestorage.com`;
+  expect(deskEnv.MEDIA_DESK_KEEP_URI).toContain(`endpoint=${r2}&`);
+  deskEnv.MEDIA_DESK_KEEP_URI = deskEnv.MEDIA_DESK_KEEP_URI.replace(r2, bucket.endpoint);
+  const port = await freePort();
+  const desk = await startDesk(deskEnv, port);
+  let stderr = "";
+  desk.stderr?.on("data", (chunk) => (stderr += chunk));
+  try {
+    const url = `http://127.0.0.1:${port}`;
+    for (let attempt = 0; ; attempt++) {
+      const answer = await fetch(`${url}/`).catch(() => undefined);
+      if (answer) break;
+      expect(desk.exitCode, stderr).toBeNull();
+      expect(attempt, stderr).toBeLessThan(300);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+
+    // The world, from what the deploy hands it, at the local desk's address.
+    const published = JSON.parse(deployment.world.vars.MEDIA_DESK);
+    const worldConfig = mediaDeskConfig(
+      JSON.stringify({ ...published, url }),
+      deployment.world.secrets.MEDIA_DESK_SIGNING_JWK,
+    );
+    if (worldConfig === undefined || worldConfig === "invalid") throw new Error("world refused");
+    const signer = mediaDeskSigner(worldConfig, `https://${scratch.harbour.host}`);
+    const scope = {
+      tenantId: "tenant",
+      worldId: "world",
+      timelineId: "timeline",
+      spaceId: "space",
+    };
+    const answers = JSON.parse(
+      await readFile(
+        path.join(root, "apps/media-desk/test/fixtures/pictures/answers.json"),
+        "utf8",
+      ),
+    );
+    const drawn = await fetch(`${url}/pictures`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${await signer.pass(scope, "player", ["picture"])}` },
+      body: JSON.stringify({ answer: answers.ada[1] }),
+    });
+    expect(drawn.status, stderr).toBe(200);
+    expect(await drawn.json()).toMatchObject({
+      type: "image/svg+xml",
+      svg: expect.stringMatching(/^<svg/u),
+    });
+
+    // Uploads are off on this desk, and say so.
+    const upload = await fetch(`${url}/upload/intake`, { method: "POST" });
+    expect(upload.status).toBe(503);
+    expect(await upload.json()).toEqual({ error: "media-part-off", part: "uploads" });
+  } finally {
+    bucket.close();
+    desk.kill();
+    if (desk.exitCode === null) await once(desk, "exit");
+  }
+}, 120_000);

@@ -80,6 +80,7 @@ at that commit into `clockgroveDeployDigest`.
   `scripts/ci/build.mjs`, `scripts/ci/build-metadata.mjs`, `apps/runtime/` Worker entries,
   TypeScript configuration, `infra/environments/`, `infra/opentofu/` modules and provider lock.
   The build bundles only `infra/wrangler/ci.json` and `infra/wrangler/mcp-fixture.json`.
+  A world's media desk uses its Worker and its image's `apps/media-desk/` sources.
   World deployments exclude `local.json`.
 - Database setup uses `scripts/database/migrate.mjs`, `scripts/database/` grants and `db/schema/*.sql`.
 - Verification uses `scripts/test-cloud.mjs`, `tests/cloud/`, `vitest.workspace.ts` and

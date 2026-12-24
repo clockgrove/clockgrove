@@ -62,18 +62,19 @@ const reserved = ["local", "ci"];
 // (scripts/world/repository.mjs, resourcePrefix).
 export const resourcePrefix: (world: string | undefined, environment: string) => string = worldResourcePrefix;
 // The longest name OpenTofu derives from the prefix itself (infra/opentofu/main.tf).
-const derivedSuffixes = ["rate-limit", "waf"];
+const derivedSuffixes = ["rate-limit", "waf", "media-desk"];
 const domain = safe.pipe(z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/));
 const queue = z.strictObject({ name, deadLetter: name });
 const bringCount = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional();
 const bringLimits = z.strictObject({ perVisitor: bringCount, worldTotal: bringCount });
-// The desk's public Ed25519 key; a private `d` is refused.
-const ed25519PublicKey = z.strictObject({
-  kty: z.literal("OKP"),
-  crv: z.literal("Ed25519"),
-  x: z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/, {
-    message: "a 32-byte key in base64url (43 characters)",
-  }),
+// The media desk's parts (apps/media-desk/src/main.ts, DESK_PARTS), turned on separately.
+export const mediaDeskParts = ["pictures", "uploads", "making"] as const;
+const microusd = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const microusdRate = z.number().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const makingRoute = z.strictObject({ model: safe, maxMicrousd: microusd });
+const tokenPrice = z.strictObject({
+  inputMicrousdPerToken: microusdRate,
+  outputMicrousdPerToken: microusdRate,
 });
 const manifestShape = z.strictObject({
     environment: environmentName,
@@ -88,7 +89,8 @@ const manifestShape = z.strictObject({
         artifacts: name,
         assets: name,
         backups: name,
-        // The media desk's bucket (apps/media-desk/docs/media-desk.md); only with `mediaDesk`.
+        // The media desk's bucket (docs/runbooks/media-desk-deploy.md): uploads and making keep
+        // files there. It stays when the desk is turned off; a deploy never deletes it.
         mediaDesk: name.optional(),
       }),
       hyperdrive: name,
@@ -221,11 +223,98 @@ const manifestShape = z.strictObject({
         maxCostMicrousd: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       })
       .optional(),
-    // The optional media desk the world talks to, published as MEDIA_DESK; absent deploys nothing for it.
+    // The optional media desk the world's deploy runs beside it (docs/runbooks/media-desk-deploy.md);
+    // absent deploys nothing for it. Its keys, address and container are the deploy's.
     mediaDesk: z
-      .strictObject({ url: safe.pipe(z.url({ protocol: /^https$/ })), publicKey: ed25519PublicKey })
+      .strictObject({
+        parts: z
+          .array(z.enum(mediaDeskParts))
+          .min(1)
+          .refine((list) => new Set(list).size === list.length, {
+            message: "each part is named once",
+          }),
+        // What uploads and making may spend, in µUSD; there is no default.
+        budgetMicrousd: microusd.optional(),
+        making: z
+          .strictObject({
+            painter: makingRoute,
+            sound: makingRoute,
+            reader: z.strictObject({ model: safe.optional(), maxMicrousd: microusd }),
+          })
+          .optional(),
+        uploads: z
+          .strictObject({
+            rekognitionRegion: safe.pipe(z.string().regex(/^[a-z]{2}(?:-[a-z]+)+-\d$/)),
+            describeModel: safe,
+            describePrice: tokenPrice,
+            transcribeModel: safe,
+            transcribeBilling: z.union([
+              z.strictObject({ kind: z.literal("duration"), microusdPerMinute: microusdRate }),
+              tokenPrice.extend({ kind: z.literal("tokens") }),
+            ]),
+            judgeModel: safe,
+            judgePriceUsdPerMtok: z.strictObject({ input: microusdRate, output: microusdRate }),
+          })
+          .optional(),
+      })
       .optional(),
   });
+type MediaDeskPart = (typeof mediaDeskParts)[number];
+/**
+ * The secrets the owner supplies to the deploy for the desk, each with the parts that use it and its
+ * name in the desk's own environment (apps/media-desk/docs/media-desk.md). The desk's and the world's
+ * signing keys are the deploy's own and never supplied.
+ */
+export const mediaDeskSecrets = {
+  MEDIA_DESK_OWNER_TOKEN: { parts: mediaDeskParts, desk: "MEDIA_DESK_OWNER_TOKEN" },
+  MEDIA_DESK_STORE_ACCESS_KEY_ID: { parts: ["uploads", "making"], desk: "MEDIA_DESK_STORE_ACCESS_KEY_ID" },
+  MEDIA_DESK_STORE_SECRET_ACCESS_KEY: {
+    parts: ["uploads", "making"],
+    desk: "MEDIA_DESK_STORE_SECRET_ACCESS_KEY",
+  },
+  MEDIA_DESK_AI_GATEWAY_API_KEY: { parts: ["uploads", "making"], desk: "AI_GATEWAY_API_KEY" },
+  MEDIA_DESK_AWS_ACCESS_KEY_ID: { parts: ["uploads"], desk: "AWS_ACCESS_KEY_ID" },
+  MEDIA_DESK_AWS_SECRET_ACCESS_KEY: { parts: ["uploads"], desk: "AWS_SECRET_ACCESS_KEY" },
+  MEDIA_DESK_ANTHROPIC_API_KEY: { parts: ["uploads"], desk: "ANTHROPIC_API_KEY" },
+  MEDIA_DESK_OPENAI_API_KEY: { parts: ["uploads"], desk: "OPENAI_API_KEY" },
+} as const satisfies Record<string, { parts: readonly MediaDeskPart[]; desk: string }>;
+/** The desk's secrets a world's parts need, by name. */
+export const mediaDeskSecretNames = (parts: readonly MediaDeskPart[]) =>
+  Object.entries(mediaDeskSecrets)
+    .filter(([, secret]) => secret.parts.some((part) => parts.includes(part)))
+    .map(([secretName]) => secretName);
+const partList = (parts: readonly MediaDeskPart[]) =>
+  parts.length === 1 ? `the ${parts[0]} part` : `the ${parts.join(" and ")} parts`;
+/**
+ * Each missing or wrong media desk setting, with the parts that need it or the part it belongs to.
+ * Settings only: the desk's secrets are checked against the deploy's environment
+ * (scripts/ci/media-desk-deploy.mjs, mediaDeskPreflight).
+ */
+export function mediaDeskIssues(manifest: z.infer<typeof manifestShape>) {
+  const desk = manifest.mediaDesk;
+  if (desk === undefined) return [];
+  const on = (part: MediaDeskPart) => desk.parts.includes(part);
+  const paid = (["uploads", "making"] as const).filter(on);
+  const issues: { path: string[]; message: string }[] = [];
+  const issue = (field: string, message: string) =>
+    issues.push({ path: ["mediaDesk", field], message });
+  if (paid.length > 0 && desk.budgetMicrousd === undefined)
+    issue("budgetMicrousd", `missing: a media budget in µUSD, for ${partList(paid)}; there is no default`);
+  if (paid.length === 0 && desk.budgetMicrousd !== undefined)
+    issue("budgetMicrousd", "set only with uploads or making on: drawn pictures spend nothing");
+  for (const part of ["making", "uploads"] as const) {
+    if (on(part) && desk[part] === undefined) issue(part, `missing: ${partList([part])} needs its settings`);
+    if (!on(part) && desk[part] !== undefined) issue(part, `set only with ${partList([part])} on`);
+  }
+  if (on("making") && desk.making && desk.making.reader.model === desk.making.painter.model)
+    issue("making", "the making part's reader must be a different model from its painter");
+  if (paid.length > 0 && manifest.resources.buckets.mediaDesk === undefined)
+    issues.push({
+      path: ["resources", "buckets", "mediaDesk"],
+      message: `missing: the desk's bucket, for the files of ${partList(paid)}`,
+    });
+  return issues;
+}
 const schemaFor = (world: string | undefined) =>
   manifestShape.superRefine((manifest, context) => {
     if (
@@ -257,12 +346,7 @@ const schemaFor = (world: string | undefined) =>
             ? `${manifest.environment} is a world's environment; validate it with its world`
             : `${manifest.environment} is Clockgrove's environment, not a world's`,
       });
-    if ((manifest.mediaDesk === undefined) !== (manifest.resources.buckets.mediaDesk === undefined))
-      context.addIssue({
-        code: "custom",
-        path: ["mediaDesk"],
-        message: "mediaDesk and resources.buckets.mediaDesk come together",
-      });
+    for (const issue of mediaDeskIssues(manifest)) context.addIssue({ code: "custom", ...issue });
     const { mcpSecrets, researchExecutor } = manifest.resources.database.roles;
     if (Boolean(mcpSecrets) !== Boolean(researchExecutor))
       context.addIssue({code: "custom", message: "Fixture staging requires the MCP provider and research executor together"});
@@ -354,7 +438,7 @@ export const secretSchema = z.strictObject({
           "SENTRY_OTLP_TOKEN",
           "ARTIFACT_KEYRING",
           ...Object.values(modelGatewayCredentials),
-          "MEDIA_DESK_SIGNING_JWK",
+          ...Object.keys(mediaDeskSecrets),
         ]),
         consumer: z.enum([
           "opentofu/cloudflare",
@@ -373,7 +457,7 @@ export const secretSchema = z.strictObject({
           "observability/sentry",
           "runtime/artifact-encryption",
           "runtime/model-gateway",
-          "runtime/media-desk",
+          "media-desk",
         ]),
       }),
     )

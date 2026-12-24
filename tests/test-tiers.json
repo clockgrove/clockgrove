@@ -142,8 +142,13 @@
   },
   "infra/media-desk.journey.test.ts": {
     "tier": 0,
-    "seconds": 0.5,
-    "claim": "A world without a media desk deploys nothing for it; one with it gets its bucket, a one-day hold expiry, MEDIA_DESK and a checked signing key, and a half-declared desk is refused"
+    "seconds": 0.6,
+    "claim": "A world's media desk asks only for its parts' settings and secrets, the deploy's check names each missing one and its part and never a value, the deploy makes the desk's keys and hands each side its own and the other's, places the desk and its bucket by the database's region, removes only the desk's service when it is turned off, and a world without a desk deploys nothing for it"
+  },
+  "infra/media-desk-world.journey.test.ts": {
+    "tier": 0,
+    "seconds": 6,
+    "claim": "A world in its own repository turns on drawn pictures and making; offline, the deploy's check and dry run pass, and the desk started with its image's command and the environment the deploy hands it draws a picture for the world's pass and answers that uploads are off"
   },
   "infra/cli-output.journey.test.mjs": {
     "tier": 0,
