@@ -16,6 +16,7 @@ import {
 import { checkBrowserTests } from "./check-browser-tests.mjs";
 import { checkDeterminism } from "./check-determinism.mjs";
 import { checkDocumentationLinks, documentationLinkProblems } from "./check-doc-links.mjs";
+import { checkDocumentTerms } from "./check-doc-terms.mjs";
 import {
   checkEnvironmentExamples,
   environmentExampleProblems,
@@ -1219,6 +1220,7 @@ await checkWorldBoundaries(repositoryRoot);
 await checkRepositorySecrets(repositoryRoot);
 assertDocumentationLinkFixturesAreRejected();
 checkDocumentationLinks(repositoryRoot);
+checkDocumentTerms(repositoryRoot, "docs/world-and-play.md");
 assertEnvironmentExampleFixturesAreRejected();
 checkEnvironmentExamples(repositoryRoot);
 assertProvenanceInventoryFixturesAreRejected();

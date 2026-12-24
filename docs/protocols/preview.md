@@ -34,7 +34,7 @@ A stop prevents first materialization, fresh physical commands, rule-pass writes
 rule work remains available after resumption. Historical commands keep their original receipts.
 When a running branch’s alarm finds a stop and pending work, it schedules a control recheck
 one minute later.
-While stopped, the clock retains its admitted horizon and queued work. On resume it applies its
+While stopped, the [clock](../world-and-play.md#time) retains its admitted horizon and queued work. On resume it applies its
 existing clock policy. Operator receipts and audits are separate from the live simulation journal.
 
 ## Model admission

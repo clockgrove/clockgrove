@@ -96,7 +96,7 @@ Errors have fixed categories. Tools trigger no models or billable actions.
 
 ## Guest play
 
-A **storyteller** is the AI between a player and a world.
+A **storyteller** is the AI between a [player](../world-and-play.md#player) and a world.
 
 [Hosted](private-games.md#hosted) and `pnpm dev:world` support both stateless versions.
 Bearerless `POST /mcp` skips challenges (otherwise 405 without credentials). Verify bearer/owner requests and origin. Charge one IP-budget unit/request.

@@ -54,7 +54,7 @@ Manually dispatch **Guarded release** (`release.yml`) for the fixture with `envi
 
 ### Private games
 
-To serve [private games](../protocols/private-games.md#deploy-files), a world's Wrangler files bind `PRIVATE_GAME_DO` (`PrivateGameDO`) and append its SQLite migration.
+To serve [private games](../protocols/private-games.md#deploy-files), a [world](../world-and-play.md#world)'s Wrangler files bind `PRIVATE_GAME_DO` (`PrivateGameDO`) and append its SQLite migration.
 
 ### Database upgrades
 

@@ -1,7 +1,8 @@
 # Storytellers that play for guests
 
 Read this when the person builds a program that plays their world for other people, such as a
-storyteller reached by text message. A storyteller is the AI between a player and a world. It
+storyteller reached by text message. A storyteller is the AI between a
+[player](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#player) and a world. It
 plays over the world's `/mcp`, with any MCP client such as `@modelcontextprotocol/client`.
 
 Run `clockgrove world dev --pack <directory>`. Its ready line gives the world's origin and

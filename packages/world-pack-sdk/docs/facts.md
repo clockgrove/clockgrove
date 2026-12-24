@@ -1,6 +1,6 @@
 # Plain facts
 
-Things, bodies and places carry plain facts. The vocabulary names no genre, creature or item.
+Things, [bodies](../../../docs/world-and-play.md#player) and places carry plain facts. The vocabulary names no genre, creature or item.
 
 | Subject | Facts | Values |
 | --- | --- | --- |

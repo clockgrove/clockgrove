@@ -103,7 +103,7 @@ and rejects a revision gap or an earlier time.
 `visitor.join`, `visitor.move`, the visitor look and the scene feed read `commonsVisitorMap` at
 the visitor's anchor. The look lists the made objects in its space as
 `made: [{ id, name, description }]` and the open proposals as
-`proposals: [{ id, settingId, optionId, yes, no }]`. Guests use the MCP tool `shared_commons`
+`proposals: [{ id, settingId, optionId, yes, no }]`. [Guests](../../../docs/world-and-play.md#player) use the MCP tool `shared_commons`
 ([MCP](../../../docs/protocols/mcp.md)).
 
 ## Visitor plots

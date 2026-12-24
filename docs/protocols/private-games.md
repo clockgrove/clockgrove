@@ -3,6 +3,8 @@
 The local world serves [private games](../../packages/simulator/docs/private-game.md) from its
 visitor pack at `/v1/private-games`. Each game begins at genesis. No action changes the shared world.
 A deployed world serves the same player routes when it is set up for them; see [Hosted](#hosted).
+[World, player, time, act, game and invitation](../world-and-play.md) are defined once for every world. In these
+routes `turn` is a count of accepted actions, not a length of time.
 
 Run `pnpm dev:world --pack <directory>` with a pack that declares a visitor policy.
 The service starts from the seeded pack. The first visitor policy's optional `game`
@@ -165,8 +167,8 @@ receive the same responses as unknown games.
 ### Carry on in another app
 
 A guest can go on as the same visitor in another app, or play from two at once, with a pass: five
-plain words that work once, for ten minutes. An invitation lets its holder join as a new visitor.
-A pass lets its holder carry on as the one who asked, so show it to that player alone.
+plain words that work once, for ten minutes. Unlike an
+[invitation](../world-and-play.md#invitation), a pass carries on as the one who asked, so show it to that player alone.
 
 - `POST /v1/private-games/passes` with the guest's token and `{"gameId"?}` answers
   `{pass, expiresAt}` (ISO time). With `gameId` the pass carries them into that game; without it,

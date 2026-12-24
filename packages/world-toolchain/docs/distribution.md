@@ -68,7 +68,7 @@ Owners can [preview the recorded decision](../../../docs/protocols/model-costs.m
 using its call ID. Each sample costs 12 synthetic microdollars against the separate preview
 budget. The decision stays scripted even when Talk uses a gateway key.
 
-For offline private games, add `--referee-script rulings.json` to `clockgrove world dev`.
+For offline private [games](../../../docs/world-and-play.md#game), add `--referee-script rulings.json` to `clockgrove world dev`.
 The file maps exact attempt text to recorded rulings. For example, use the public IDs
 from your game for a mark chosen from the player's words alone.
 

@@ -1,5 +1,8 @@
 # Private games
 
+This engine is being retired, and nothing is added to it. [World, player, time, act, game and
+invitation](../../../docs/world-and-play.md) are defined once for every world, and new work is built on those.
+
 A host can run several single-player games from the same [genesis](genesis.md). Each start gives
 one guest a private copy. Taking a hammer in one game leaves it in place for the other visitor.
 Only the host needs the full world state. Send each player the answers from their own session.
@@ -60,7 +63,8 @@ makes it available again. Earning it again cites the new move.
 
 ## Turns and history
 
-An accepted action takes one turn. Reading, asking why, waiting and refused actions take none.
+In this engine `turn` is a count of accepted actions, not a length of time. An accepted action adds
+one. Reading, asking why, waiting and refused actions add none.
 The winning answer carries `outcome: "won"`. Further actions are refused until undo or start over.
 The simulator allows up to 256 active turns per game, matching the [scenario](scenarios.md) step
 limit. Undo or start over frees capacity.

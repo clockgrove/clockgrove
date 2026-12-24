@@ -14,7 +14,7 @@ A **scene** projects one timeline’s space via snapshot and ordered patches. On
 - **ID:** non-empty string, no outer whitespace. Opaque: compare, never parse.
 - **Revision:** unbounded canonical unsigned decimal string (`"0"`, `"25"`). Examples exceed
   2^53. Use uint64 or bigint, never double.
-- **Simulation time:** milliseconds since timeline start at world speed, revision format.
+- **Simulation [time](../world-and-play.md#time):** milliseconds since timeline start at world speed, revision format.
 - **Signed decimal:** string, canonical decimal, optional `-`. Coordinates, origins, gravity,
   transforms.
 - **Timestamp:** RFC 3339 UTC ending in `Z`, optionally 1–9 fractional digits

@@ -1,6 +1,6 @@
 # Breakage
 
-In an ordinary private game, a thing whose pack declares both a `mass` and a `material`
+In an ordinary private [game](../../../docs/world-and-play.md#game), a thing whose pack declares both a `mass` and a `material`
 [plain fact](../../world-pack-sdk/docs/facts.md) wears, cracks and breaks. Its pieces stay in the
 world. Packs without both facts play exactly as before. A game's characters are bodies, never things:
 they have no pieces, and a `hit` on one is refused `no-harm`. Caves and expeditions take none of

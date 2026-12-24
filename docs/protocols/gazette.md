@@ -6,7 +6,7 @@ the live world feed is. Photographs are out of scope (#1799).
 
 ## Tool
 
-Guests call `gazette {day}` on the world's `/mcp` in [private](mcp.md#guest-play) and
+[Guests](../world-and-play.md#player) call `gazette {day}` on the world's `/mcp` in [private](mcp.md#guest-play) and
 [shared](mcp.md#guest-shared-play) play. It needs no token. `day` is an integer from 1. The answer
 is JSON text with the same `structuredContent`:
 

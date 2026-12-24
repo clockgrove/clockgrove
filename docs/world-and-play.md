@@ -1,0 +1,126 @@
+# World, player, time, act, game, invitation
+
+Every world is built from six ideas. A town, a farm of one's own, a cave for two and a card game
+at a tavern table are described in these words and built on the same code. The words are defined
+here and nowhere else.
+
+## World
+
+A world is a pack and its record. The pack says what the place is when it begins, and the record
+says everything that has happened there since. One kernel runs every world. A world says who may
+enter: anyone, those invited, or one person.
+
+The town lets anyone in, the cave lets in the two who were invited, and the farm lets in its owner.
+
+## Player
+
+A player is a person, an assistant acting for a person, or an AI player. Each has a body in the
+world: it is somewhere, it can carry things, and others there can notice it. A guest is a player
+who came without an account.
+
+## Time
+
+Each world has one clock, and everything in the world goes by it. The world sets the clock in one
+of two ways: time runs on its own, or time moves with play.
+
+A farm's turn is a visit, not a move. The world keeps time while you're gone.
+
+Crops grow, shops close and rain falls whether or not anyone is there. Time waits for a player only
+in a world whose clock is set to move with play: there it moves when someone acts, and stands still
+between acts.
+
+## Act
+
+An act is something a player does in the world, such as walking to the gate or watering a bed. Every
+act has a length in world time. Reading has none: looking around, checking the score and asking why
+cost nothing. Talk among players has none either.
+
+## Game
+
+A game is something players play inside a world. It says who is in it, how they take turns if they
+do, who it waits for, and how it ends. It has no clock of its own. The card game is a game in the
+town: it can wait for the player whose go it is while the town around it carries on. A world needs no
+game in it.
+
+## Invitation
+
+An invitation is how a person gets into a world or a game that isn't open to them already. The
+same idea serves both: a neighbour asked to the farm, or a fourth player asked to the cards.
+
+## Several players
+
+Time follows play: when several players share a world whose clock moves with play, anyone's act moves
+it, for all of them. Nobody waits for anyone else before acting. To skip ahead, over a night or a
+quiet week, needs every player's word. Waiting for each other is never how the world works; it is a
+turn rule that a game declares, and it binds only the players in that game.
+
+## Words with no special meaning
+
+"Turn" is plain English: a visit to the farm, or a player's go in a card game. It is never a unit of
+time. Copy, seat, beat and table are not defined terms either. Use them as anyone would, and don't
+give them a meaning of their own: `pnpm check` refuses a document under `docs/` or a package's
+`docs/` that does.
+
+## What is not built yet
+
+This page says what the words mean, for new work to be built to. The contracts below say what runs
+today. A clock that moves with play, the skip and a game's own turn rule are not built yet in the
+living world.
+
+The private-game engine in `packages/simulator` is being retired. Add nothing to it.
+
+## Documents that use these words
+
+Each document here explains how time, turns, private games or guests work in one part of Clockgrove.
+It links to this page and repeats none of its definitions. One that only mentions them in passing, a
+decision record or a wave plan is not listed. Keep the list sorted; `pnpm check` refuses a listed
+document that doesn't link here.
+
+- [apps/media-desk/docs/media-desk.md](../apps/media-desk/docs/media-desk.md): pictures, sound and radio plays of a player's turns
+- [apps/runtime/README.md](../apps/runtime/README.md): clock controls
+- [docs/protocols/conversation-fibers.md](protocols/conversation-fibers.md): how a Talk turn recovers
+- [docs/protocols/conversations.md](protocols/conversations.md): Talk sessions, messages and turns
+- [docs/protocols/diff.md](protocols/diff.md): the clocks of two compared previews
+- [docs/protocols/gazette.md](protocols/gazette.md): a day's paper, and how guests read it
+- [docs/protocols/living-yard-observation.md](protocols/living-yard-observation.md): reading the clock, the day and its feed
+- [docs/protocols/mcp.md](protocols/mcp.md): guests' tools
+- [docs/protocols/personal-details.md](protocols/personal-details.md): the check on players' words, private games included
+- [docs/protocols/preview.md](protocols/preview.md): a stopped preview's clock
+- [docs/protocols/private-games.md](protocols/private-games.md): private games over HTTP
+- [docs/protocols/runtime-world-commands.md](protocols/runtime-world-commands.md): clock commands and overdue work
+- [docs/protocols/scene-protocol.md](protocols/scene-protocol.md): world time on the wire
+- [docs/protocols/sensitive-text.md](protocols/sensitive-text.md): the screen on players' words, private games included
+- [docs/protocols/timelines.md](protocols/timelines.md): the clock of a fork
+- [docs/protocols/usage.md](protocols/usage.md): what a paused world refuses
+- [docs/protocols/visitor-anchors.md](protocols/visitor-anchors.md): how visitors and guests enter and move
+- [docs/runbooks/database.md](runbooks/database.md): the stored clock policy
+- [docs/runbooks/development.md](runbooks/development.md): a local world's clock and recorded rulings
+- [docs/runbooks/infrastructure.md](runbooks/infrastructure.md): deploying private games
+- [docs/runbooks/journal-replay.md](runbooks/journal-replay.md): clock changes in the journal
+- [docs/runbooks/runtime.md](runbooks/runtime.md): running a world's clock
+- [examples/world-packs/bellwater/README.md](../examples/world-packs/bellwater/README.md): a cave for one or two
+- [examples/world-packs/shared-lighthouse/README.md](../examples/world-packs/shared-lighthouse/README.md): a world open to guests
+- [packages/client/README.md](../packages/client/README.md): the client's clock and private-game calls
+- [packages/create-clockgrove/plugin/skills/make-a-world/references/storytellers.md](../packages/create-clockgrove/plugin/skills/make-a-world/references/storytellers.md): programs that play for guests
+- [packages/kernel/docs/commons.md](../packages/kernel/docs/commons.md): guests' plots, rooms and votes
+- [packages/kernel/docs/environment.md](../packages/kernel/docs/environment.md): day, night and weather
+- [packages/kernel/docs/scheduler.md](../packages/kernel/docs/scheduler.md): catching up on time that has passed
+- [packages/kernel/docs/spatial-movement.md](../packages/kernel/docs/spatial-movement.md): the time a move takes
+- [packages/kernel/docs/together.md](../packages/kernel/docs/together.md): acts that take two
+- [packages/kernel/docs/visitor-senses.md](../packages/kernel/docs/visitor-senses.md): what a visitor senses, private games included
+- [packages/simulator/docs/breakage.md](../packages/simulator/docs/breakage.md): breaking and mending in private games
+- [packages/simulator/docs/cli.md](../packages/simulator/docs/cli.md): checking that a private game can be won
+- [packages/simulator/docs/genesis.md](../packages/simulator/docs/genesis.md): a world's first moment
+- [packages/simulator/docs/in-page-host.md](../packages/simulator/docs/in-page-host.md): advancing a world inside a page
+- [packages/simulator/docs/private-game.md](../packages/simulator/docs/private-game.md): private games
+- [packages/simulator/docs/rounds.md](../packages/simulator/docs/rounds.md): orders settled together
+- [packages/simulator/docs/scenarios.md](../packages/simulator/docs/scenarios.md): advancing time in a scenario
+- [packages/simulator/docs/structures.md](../packages/simulator/docs/structures.md): buildings in private games
+- [packages/simulator/docs/world-brief.md](../packages/simulator/docs/world-brief.md): authoring encounters played by turns
+- [packages/world-pack-sdk/docs/facts.md](../packages/world-pack-sdk/docs/facts.md): plain facts, and their use in private games
+- [packages/world-pack-sdk/docs/source-and-compatibility.md](../packages/world-pack-sdk/docs/source-and-compatibility.md): a pack's clock policy
+- [packages/world-pack-sdk/docs/visitors.md](../packages/world-pack-sdk/docs/visitors.md): a pack's guests and private game
+- [packages/world-toolchain/docs/distribution.md](../packages/world-toolchain/docs/distribution.md): playing private games locally and in evaluations
+- [templates/play-view/README.md](../templates/play-view/README.md): a web page for guests
+- [worlds/tallowmere/README.md](../worlds/tallowmere/README.md): a town open to guests
+- [worlds/wickerfold/README.md](../worlds/wickerfold/README.md): a village that grows while its players are away

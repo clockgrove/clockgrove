@@ -1,6 +1,6 @@
 # Recoverable turn fibers
 
-Each conversation message becomes a turn. A turn is a fiber run by its actor's runtime owner,
+Each conversation message becomes a [turn](../world-and-play.md#words-with-no-special-meaning). A turn is a fiber run by its actor's runtime owner,
 `ActorAgentDO`, and checkpoints every phase in PostgreSQL. It streams its reply, can be cancelled, and
 resumes or retries after the owner is evicted or crashes at any phase boundary. A duplicate wakeup
 never duplicates a message, run commit or turn. Routes are in
