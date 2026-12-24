@@ -6,7 +6,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { repositoryRoot } from "../../scripts/database/lib.mjs";
-import { branch, main, merge, verify } from "./fixtures/upgrade-branches.mjs";
+import { branch, main, merge, useRepository, verify } from "./fixtures/upgrade-branches.mjs";
+
+useRepository();
 
 it("refuses an upgrade that drops an earlier one's change, in either order they can run", async () => {
   const file = "25_media_desk_tickets.sql";

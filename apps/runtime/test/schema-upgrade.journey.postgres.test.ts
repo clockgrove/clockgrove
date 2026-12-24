@@ -192,7 +192,7 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
     else await releases.installSchemaAt(tools, environment, releases.upgradeStarts()[0]);
     const query = async (sql: string) => (await database.psqlQuery(tools, environment, sql)).trim();
     const stamp = () => query("SELECT obj_description('clockgrove'::regnamespace, 'pg_namespace')");
-    expect(await stamp()).not.toBe(current);
+    if (splits) expect(await stamp()).not.toBe(current);
     if (earlier) await database.psql(tools, environment, earlier.rows);
     const { ids, before } = earlier?.played ?? (await provision(fixture));
     const migrator = randomBytes(32).toString("hex");

@@ -431,14 +431,13 @@ export const namedUpgrade = /^\d{12}(?:-[a-z0-9]+)+\.sql$/u;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 /**
- * The comment that says what a database's schema is: a digest of the baseline's files and of the
- * named upgrades they already contain, each `[name, bytes]` in name order. Without named upgrades
- * it is the digest releases.json lists for a numbered release.
+ * The comment that says what a database's schema is: a digest of the baseline's files, each
+ * `[name, bytes]` in name order, as releases.json lists it for a numbered release. It leaves out the
+ * upgrades: one that changes only data leaves a database's schema, and so its stamp, as it was.
  */
-export function schemaStamp(schemaFiles, upgrades) {
+export function schemaStamp(schemaFiles) {
   const hash = createHash("sha256");
   for (const [name, bytes] of schemaFiles) hash.update(`${name}\0`).update(bytes);
-  for (const [name, bytes] of upgrades) hash.update(`db/migrations/${name}\0`).update(bytes);
   return stampOf(hash.digest("hex"));
 }
 const stampOf = (digest) => `clockgrove baseline sha256:${digest}`;
@@ -496,16 +495,11 @@ export async function resolveSchemaRelease(found, recorded) {
   return { numbered, named: upgrades };
 }
 
-// Read and verify every pending upgrade before executing any of it. Use the same bytes for psql
-// so the history records exactly the SQL that was checked.
-async function pendingUpgrades(tools, environment, found, stamp) {
-  const recorded = await recordedUpgrades(async (sql) =>
-    JSON.parse(await psqlQuery(tools, environment, sql)),
-  );
-  const { refusal, numbered, named } = await resolveSchemaRelease(found, recorded);
-  if (refusal !== undefined) throw new Error(refusal);
-  if (numbered.length + named.length === 0)
-    throw new Error("db/schema changed without an upgrade in db/migrations");
+/**
+ * The SQL that runs `numbered` (`[version, bytes]`) then `named` upgrades (`[name, bytes]`) and
+ * records them under `stamp`: the same bytes that were checked, so the history says what ran.
+ */
+export function upgradeSql({ numbered, named }, stamp) {
   // Records come last: upgrade 4 creates the numbered table and the first named upgrade the other.
   const records = numbered.map(
     ([version, sql]) =>
@@ -525,14 +519,13 @@ export async function schemaBaseline() {
     Promise.all(names.map(async (name) => [name, await readFile(path.join(directory, name))]));
   const names = (await readdir(migrationsDirectory)).filter((name) => namedUpgrade.test(name));
   const upgrades = await read(migrationsDirectory, names.sort());
-  // Kept as the schema's comment: a database already holding exactly this baseline and these
-  // upgrades is left as it is, so a redeploy of an unchanged schema succeeds.
-  const stamp = schemaStamp(await read(schemaDirectory, files), upgrades);
+  // Kept as the schema's comment, which tells a database holding this baseline from any other.
+  const stamp = schemaStamp(await read(schemaDirectory, files));
   return { schemaDirectory, files, upgrades, stamp };
 }
 
-// Fresh installs (including local-world bundles) need only the baseline. A durable deploy
-// applies the upgrades it lacks, while staging and disposable worlds recreate a different schema.
+// Fresh installs (including local-world bundles) need only the baseline. A deploy applies the
+// upgrades a database lacks, except that staging and disposable worlds recreate a different schema.
 /** @param {{recreateOtherSchema?: boolean}} options */
 export async function applyMigrations(tools, environment, options = {}) {
   const { schemaDirectory, files, upgrades, stamp } = await schemaBaseline();
@@ -560,8 +553,8 @@ export async function applyMigrations(tools, environment, options = {}) {
     throw new Error(
       `database locale ${locale} is not ${databaseLocale}; recreate: CREATE DATABASE <name> ${databaseCreateOptions}`,
     );
-  if (schema && found === stamp) {
-    if (!unclaimed) return "unchanged";
+  const matches = schema && found === stamp;
+  if (matches && unclaimed) {
     await psql(
       tools,
       environment,
@@ -569,12 +562,26 @@ export async function applyMigrations(tools, environment, options = {}) {
     );
     return "claimed";
   }
-  const recreate = schema && options.recreateOtherSchema === true;
+  const recreate = schema && !matches && options.recreateOtherSchema === true;
   const upgrade = schema && !recreate;
   // A new installation's baseline already contains every upgrade, so it only records them.
-  const input = upgrade
-    ? await pendingUpgrades(tools, environment, found, stamp)
-    : recordUpgrades(upgrades, stamp);
+  let input = recordUpgrades(upgrades, stamp);
+  if (upgrade) {
+    const recorded = await recordedUpgrades(async (sql) =>
+      JSON.parse(await psqlQuery(tools, environment, sql)),
+    );
+    const { refusal, numbered, named } = await resolveSchemaRelease(found, recorded);
+    if (refusal !== undefined) {
+      // Recreatable data under the same db/schema stays, whichever upgrades its records name.
+      if (matches && options.recreateOtherSchema === true) return "unchanged";
+      throw new Error(refusal);
+    }
+    if (numbered.length + named.length === 0) {
+      if (matches) return "unchanged";
+      throw new Error("db/schema changed without an upgrade in db/migrations");
+    }
+    input = upgradeSql({ numbered, named }, stamp);
+  }
   if (!upgrade) await psql(tools, environment, "CREATE EXTENSION IF NOT EXISTS vector;");
   await verifyPgvectorVersion(tools, environment);
   await run(

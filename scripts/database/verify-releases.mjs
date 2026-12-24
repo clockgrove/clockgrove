@@ -6,13 +6,14 @@ import { baseCommit } from "../check-test-budget.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import {
   applyMigrations,
+  databaseCreateOptions,
   namedUpgrade,
   psql,
   psqlQuery,
   recordUpgrades,
   repositoryRoot,
   schemaStamp,
-  withDisposableDatabase,
+  upgradeSql,
 } from "./lib.mjs";
 
 const migrations = "db/migrations";
@@ -36,9 +37,8 @@ export function isShallowCheckout() {
  * What `find` returns for the commits of `main` that changed the database, newest first, starting
  * with the accepted base itself. Only its first-parent history represents deployed states.
  *
- * A pull request's checks share checks out only its merge commit's parents (quality.yml), so an
- * older commit is missing there: deepen the base's history from origin, without credentials as
- * hosted-qualification.mjs fetches, until `find` returns something.
+ * A shallow checkout lacks the older ones: deepen the base's history from origin, without
+ * credentials as hosted-qualification.mjs fetches, until `find` returns something.
  */
 function fromMain(find) {
   const base = baseCommit(repositoryRoot);
@@ -88,36 +88,30 @@ function releaseCommit(version) {
   );
 }
 
+const upgradesAt = (commit) => namesAt(`${commit}:${migrations}`).filter(isUpgrade);
+const currentUpgrades = () =>
+  readdirSync(path.join(repositoryRoot, migrations)).filter(isUpgrade).sort(byOrder);
+
 /**
- * The commits of `main` a database must upgrade from for every deployed one to end up the same.
- *
- * Merge order can differ from name order: a database deployed before both of two upgrades runs
- * them by name, one deployed between them by merge. So: `main` as it stands, and for each upgrade
- * there named after this change's first, the last commit that lacked it. Any older database has
- * the same upgrades left to run after those it shares with one of these. When the checkout adds
- * no upgrade to `main`, its newest one is replayed.
+ * Every state of `main` that lacks an upgrade of this checkout, newest first, back to release 0:
+ * one commit for each set of upgrades a deployed database can hold. Two upgrades can clash only on
+ * a database that lacks both, runs them by name though they merged the other way round, or holds
+ * rows that a later state's fixture lacks, so no state stands in for another.
  */
 export function upgradeStarts() {
-  const current = readdirSync(path.join(repositoryRoot, migrations))
-    .filter(isUpgrade)
-    .sort(byOrder);
+  const current = currentUpgrades();
   return fromMain((commits, complete) => {
-    const starts = [];
-    let later;
-    for (const commit of commits) {
-      const held = new Set(namesAt(`${commit}:${migrations}`));
-      if (later === undefined) {
-        const first = current.findIndex((name) => !held.has(name));
-        if (first < 0) continue;
-        later = current.slice(first).filter((name) => held.has(name));
-        starts.push(commit);
-      } else if (later.some((name) => !held.has(name))) {
-        later = later.filter((name) => held.has(name));
-        starts.push(commit);
-      }
-      if (later.length === 0) return starts;
+    // Release 0 is the first commit with the registry; an older database is refused.
+    const before = commits.findIndex((commit) => !git("ls-tree", commit, "--", registry).length);
+    if (before < 0 && !complete) return undefined;
+    const states = new Map();
+    for (const commit of before < 0 ? commits : commits.slice(0, before)) {
+      const held = upgradesAt(commit);
+      const state = held.join();
+      if (!states.has(state) && current.some((name) => !held.includes(name)))
+        states.set(state, commit);
     }
-    return complete && starts.length > 0 ? starts : undefined;
+    return [...states.values()];
   });
 }
 
@@ -129,7 +123,7 @@ export async function installSchemaAt(tools, environment, commit) {
   const files = read(schema, namesAt(schema));
   const names = namesAt(upgradeTree).filter((name) => namedUpgrade.test(name));
   const upgrades = read(upgradeTree, names);
-  const stamp = schemaStamp(files, upgrades);
+  const stamp = schemaStamp(files);
   if (upgrades.length === 0) {
     const { length } = JSON.parse(git("show", `${commit}:${registry}`).toString());
     assert.equal(
@@ -172,30 +166,164 @@ async function definition(tools, environment) {
   return roles + dump.stdout;
 }
 
+/** Loads the rows `commit` of `main` kept as its representative world. */
+const loadFixture = ({ tools, environment }, commit) =>
+  psql(tools, environment, git("show", `${commit}:db/fixtures/current-schema.sql`).toString(), [
+    "--single-transaction",
+  ]);
+
+/** Runs `names` as the deploy of `commit` of `main`, which holds them, did. */
+async function deployAt({ tools, environment }, commit, names) {
+  const pending = names.map((name) => [name, git("show", `${commit}:${migrations}/${name}`)]);
+  const schema = `${commit}:db/schema`;
+  const stamp = schemaStamp(
+    namesAt(schema).map((name) => [name, git("show", `${schema}/${name}`)]),
+  );
+  const sql = upgradeSql(
+    {
+      numbered: pending
+        .filter(([name]) => !namedUpgrade.test(name))
+        .map(([name, bytes]) => [Number.parseInt(name, 10), bytes]),
+      named: pending.filter(([name]) => namedUpgrade.test(name)),
+    },
+    stamp,
+  );
+  await psql(
+    tools,
+    environment,
+    `SET ROLE clockgrove_migrator;\n${sql}\nCOMMENT ON SCHEMA clockgrove IS '${stamp}';`,
+    ["--single-transaction"],
+  );
+}
+
+/** Every row but the upgrade records, sorted; a time since `started` reads as `<now>`. */
+async function rows({ tools, environment }, started) {
+  const dump = await ownedSubprocess(
+    tools.pg_dump,
+    ["--data-only", "--exclude-schema=clockgrove_release", "--restrict-key=clockgrove"],
+    { env: { ...environment, PGTZ: "UTC" } },
+  );
+  assert.equal(dump.status, 0, dump.stderr);
+  let table = "";
+  return dump.stdout
+    .replace(/(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d+)?)\+00/gu, (time, day, clock) =>
+      Date.parse(`${day}T${clock}Z`) >= started ? "<now>" : time,
+    )
+    .split("\n")
+    .map((line) => {
+      if (line.startsWith("COPY ")) table = line.split(" ")[1];
+      return `${table}: ${line}`;
+    })
+    .sort();
+}
+
 const advice =
-  "An upgrade does not match db/schema, or undoes or needs another one. Write this change's upgrade against main as it stands and name it with the current UTC minute, so it runs last (docs/runbooks/database.md).";
+  "An upgrade does not match db/schema, or undoes, needs or cannot run beside another one. Write this change's upgrade against main as it stands and name it with the current UTC minute, so it runs last (docs/runbooks/database.md).";
+
+function assertSame(expected, actual, what, [left, right]) {
+  const line = expected.findIndex((text, i) => actual[i] !== text);
+  if (line < 0 && expected.length === actual.length) return;
+  const at = line < 0 ? expected.length : line;
+  assert.fail(`${what}\n  ${left} ${expected[at]}\n  ${right} ${actual[at]}`);
+}
+
+let replays = 0;
+
+/**
+ * Upgrades databases deployed from `commit`, with the rows it held, as this checkout's deploy does.
+ * They are databases of `server`, beside the fresh installation `fresh` describes.
+ */
+async function verifyFrom(server, commit, fresh) {
+  const from = `upgrading a database deployed from ${commit.slice(0, 8)}`;
+  const base = baseCommit(repositoryRoot);
+  const [held, merged] = [commit, base].map((at) => new Set(upgradesAt(at)));
+  const pending = currentUpgrades().filter((name) => !held.has(name));
+  const added = pending.findIndex((name) => !merged.has(name));
+  // A new upgrade named before one on main: a database deployed in between runs them as they merged.
+  const reordered = added >= 0 && pending.slice(added).some((name) => merged.has(name));
+  const started = Date.now();
+  const create = async (options) => {
+    const database = `clockgrove_replay_${++replays}`;
+    const { tools, environment } = server;
+    await psql(tools, environment, `CREATE DATABASE ${database} ${options}`);
+    return { tools, environment: { ...environment, PGDATABASE: database } };
+  };
+  const deploy = async (replay, between) => {
+    const { tools, environment } = replay;
+    try {
+      if (between) await deployAt(replay, base, between);
+      await applyMigrations(tools, environment);
+    } catch (error) {
+      throw new Error(`${from} failed: ${error.message}`, { cause: error });
+    }
+    const schema = await definition(tools, environment);
+    return {
+      schema: schema.replaceAll(environment.PGDATABASE, server.environment.PGDATABASE),
+      rows: reordered ? await rows(replay, started) : [],
+    };
+  };
+  const once = await create(databaseCreateOptions);
+  await installSchemaAt(once.tools, once.environment, commit);
+  await loadFixture(once, commit);
+  // A copy, so that both hold the same generated ids.
+  const twice = reordered
+    ? await create(`TEMPLATE ${once.environment.PGDATABASE} OWNER clockgrove_migrator`)
+    : undefined;
+  const byName = await deploy(once);
+  const byMerge =
+    twice &&
+    (await deploy(
+      twice,
+      pending.filter((name) => merged.has(name)),
+    ));
+  // Upgrade 3 added a column last that db/schema declares earlier, and is frozen: a database from
+  // before it differs from a fresh one in the order of columns, and in nothing else.
+  const lines = (schema) =>
+    held.has("3.sql")
+      ? schema.split("\n")
+      : schema
+          .split("\n")
+          .map((line) => line.replace(/,$/u, ""))
+          .sort();
+  assertSame(
+    lines(fresh),
+    lines(byName.schema),
+    `${from}: upgraded schema differs from fresh installation`,
+    ["fresh:   ", "upgraded:"],
+  );
+  if (byMerge)
+    assertSame(
+      byMerge.rows,
+      byName.rows,
+      `${from}: its rows depend on whether it was also deployed from ${base.slice(0, 8)}`,
+      ["deployed from both:", "deployed once:     "],
+    );
+  console.log(`${from.replace("upgrading", "upgraded")}: equals a fresh installation`);
+}
+
+// Decision: four databases at once, one per CPU of a CI runner.
+const replaysAtOnce = 4;
 
 export async function verifyReleases(tools, environment) {
   const fresh = await definition(tools, environment);
-  for (const commit of upgradeStarts()) {
-    const from = `upgrading a database deployed from ${commit.slice(0, 8)}`;
-    await withDisposableDatabase(async (previous) => {
-      await installSchemaAt(previous.tools, previous.environment, commit);
-      try {
-        await applyMigrations(previous.tools, previous.environment);
-      } catch (error) {
-        throw new Error(`${from} failed. ${advice}`, { cause: error });
-      }
-      const upgraded = await definition(previous.tools, previous.environment);
-      if (fresh === upgraded) return;
-      const expected = fresh.split("\n");
-      const actual = upgraded.split("\n");
-      const line = expected.findIndex((text, i) => actual[i] !== text);
-      const at = line < 0 ? expected.length : line;
-      assert.fail(
-        `${from}: upgraded schema differs from fresh installation. ${advice}\n  fresh:    ${expected[at]}\n  upgraded: ${actual[at]}`,
-      );
-    });
-    console.log(`${from.replace("upgrading", "upgraded")}: equals a fresh installation`);
-  }
+  const starts = upgradeStarts();
+  // Main's upgrades were replayed when they merged: a change to neither the database nor its scripts
+  // replays the newest alone.
+  const paths = ["db", "scripts/database"];
+  const changed =
+    git("diff", "--name-only", baseCommit(repositoryRoot), "--", ...paths).length +
+    git("ls-files", "--others", "--exclude-standard", "--", ...paths).length;
+  if (changed === 0) starts.length = Math.min(starts.length, 1);
+  const queue = starts.entries();
+  const failures = [];
+  await Promise.all(
+    Array.from({ length: replaysAtOnce }, async () => {
+      for (const [index, commit] of queue)
+        await verifyFrom({ tools, environment }, commit, fresh).catch((error) => {
+          failures[index] = error.message;
+        });
+    }),
+  );
+  const found = failures.filter(Boolean);
+  assert(found.length === 0, `${found.join("\n")}\n${advice}`);
 }

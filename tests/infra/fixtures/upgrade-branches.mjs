@@ -20,33 +20,45 @@ const git = (cwd, ...args) =>
     [
       ...["user.name=upgrade", "user.email=test@example.invalid", "commit.gpgsign=false"],
       "core.hooksPath=/dev/null",
+      // Media stay the bytes this checkout holds, pointers or files.
+      ...["process=", "clean=cat", "smudge=cat", "required=false"].map((s) => `filter.lfs.${s}`),
     ]
       .flatMap((setting) => ["-c", setting])
       .concat(args),
     { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
   ).trim();
-const environment = Object.fromEntries(
+/** This process's environment without what names its own repository, base or shared database. */
+export const environment = Object.fromEntries(
   Object.entries(process.env).filter(
-    ([key]) => !key.startsWith("GIT_") && !/^(CONTRACT_BASE_COMMIT|PENDULUM_BASE_SHA)$/u.test(key),
+    ([key]) =>
+      !key.startsWith("GIT_") &&
+      !/^(CONTRACT_BASE_COMMIT|PENDULUM_BASE_SHA|CLOCKGROVE_TEST_DATABASE_SERVER)$/u.test(key),
   ),
 );
 
-beforeAll(async () => {
-  directory = await mkdtemp(path.join(tmpdir(), "named-upgrades-"));
-  const root = path.join(directory, "main");
-  for (const entry of ["db", "scripts", "package.json"])
-    await cp(path.join(repositoryRoot, entry), path.join(root, entry), { recursive: true });
-  git(root, "init", "--quiet", "--initial-branch=main");
-  git(root, "add", "db", "scripts", "package.json");
-  git(root, "commit", "--quiet", "-m", "main");
-  main = git(root, "rev-parse", "HEAD");
-});
-afterAll(() => rm(directory, { recursive: true, force: true }));
+/** Gives the calling test file its repository, of these paths of this checkout. */
+export function useRepository(entries = ["db", "scripts", "package.json"]) {
+  beforeAll(async () => {
+    directory = await mkdtemp(path.join(tmpdir(), "named-upgrades-"));
+    const root = path.join(directory, "main");
+    for (const entry of entries)
+      await cp(path.join(repositoryRoot, entry), path.join(root, entry), {
+        recursive: true,
+        verbatimSymlinks: true,
+      });
+    git(root, "init", "--quiet", "--initial-branch=main");
+    git(root, "add", "--all");
+    git(root, "commit", "--quiet", "-m", "main");
+    main = git(root, "rev-parse", "HEAD");
+  });
+  afterAll(() => rm(directory, { recursive: true, force: true }));
+}
 
-export async function checkout(commit) {
+export async function checkout(commit, linked = true) {
   const root = path.join(directory, `checkout-${++checkouts}`);
   git(path.join(directory, "main"), "worktree", "add", "--quiet", "--detach", root, commit);
-  await symlink(path.join(repositoryRoot, "node_modules"), path.join(root, "node_modules"));
+  if (linked)
+    await symlink(path.join(repositoryRoot, "node_modules"), path.join(root, "node_modules"));
   return root;
 }
 
