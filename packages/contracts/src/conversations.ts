@@ -2,10 +2,10 @@ import { type AnswerGrounding, decodeAnswerGrounding } from "./answer-grounding.
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import {
   type ChannelIngressMetadata,
-  CONVERSATION_CHANNELS,
   type ConversationChannel,
   decodeChannelId,
   decodeChannelIngressMetadata,
+  decodeConversationChannel,
 } from "./channels.js";
 import { decodeOpaqueId, type ObjectId, type PrincipalId, type WorldPersonaId } from "./ids.js";
 import {
@@ -374,7 +374,7 @@ export function decodeCreateConversationRequest(value: unknown): CreateConversat
     actorId: decodeOpaqueId(v.actorId, "ObjectId", `${path}.actorId`),
     ...(v.channel === undefined
       ? {}
-      : { channel: literal(v.channel, CONVERSATION_CHANNELS, `${path}.channel`) }),
+      : { channel: decodeConversationChannel(v.channel, `${path}.channel`) }),
     ...(v.threadId === undefined
       ? {}
       : { threadId: decodeChannelId(v.threadId, `${path}.threadId`) }),
@@ -499,7 +499,7 @@ export function decodeConversationSession(
     scope: decodeBrowserScope(v.scope),
     actorId: decodeOpaqueId(v.actorId, "ObjectId", `${path}.actorId`),
     participants,
-    channel: literal(v.channel, CONVERSATION_CHANNELS, `${path}.channel`),
+    channel: decodeConversationChannel(v.channel, `${path}.channel`),
     ...(v.threadId === undefined
       ? {}
       : { threadId: decodeChannelId(v.threadId, `${path}.threadId`) }),

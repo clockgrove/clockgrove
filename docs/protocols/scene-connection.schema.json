@@ -3648,12 +3648,7 @@
           "$ref": "#/$defs/__schema57"
         },
         "channel": {
-          "type": "string",
-          "enum": [
-            "browser",
-            "cli",
-            "fake"
-          ]
+          "$ref": "#/$defs/__schema57"
         },
         "threadId": {
           "$ref": "#/$defs/__schema57"

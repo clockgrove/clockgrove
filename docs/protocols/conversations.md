@@ -36,7 +36,7 @@ requested timeline. Archived branches refuse conversation requests.
 ## Sessions, messages and turns
 
 - A **session** has a participant set (`participants`: a principal and world persona each), one
-  addressed actor, one world timeline, a `browser`, `cli` or `fake` channel and the `conversation`
+  addressed actor, one world timeline, an opaque channel handle and the `conversation`
   privacy class. A Talk session has one participant, and no route adds another. It records the
   partition and space where it opened and can be read from any space of its timeline. State is
   `active`, `archived`, `locked` or `deleted` (terminal). Death locks the actor's sessions.
@@ -74,7 +74,7 @@ the count reply and fixture directives.
 
 ## Channel threads
 
-Create takes optional `channel` (`browser`, `cli` or `fake`) and `threadId`. An explicit thread is
+Create takes optional `channel` (an opaque handle) and `threadId`. An explicit thread is
 scoped to the participant, tenant, world and timeline, and binds to one session. A retry addresses
 that session's actor; it cannot switch actors or revive a deleted session. Without a thread ID,
 create opens a new session. Session responses include optional `threadId`. Talk takes optional
