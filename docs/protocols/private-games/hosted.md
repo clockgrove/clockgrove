@@ -5,7 +5,7 @@ answers as the local world. It handles these routes before the runtime's authent
 Play needs no PostgreSQL. The Worker binds the world's
 [personal-details](../personal-details.md#private-games) door for its private games from its own
 environment, as for the shared world: the judge, gateway key, `PERSONAL_DETAILS` and signing secret.
-A guest is no world member, so the judge's call is usage-admitted and settled in the world's
+A [guest](../../world-and-play.md#player) is no world member, so the judge's call is usage-admitted and settled in the world's
 PostgreSQL as the world's system principal (`system:world:<worldId>`), with no persona.
 
 A hosted game's [characters](characters.md) answer `talk` through the world's model gateway
@@ -43,7 +43,8 @@ There is one per world and published definition, named by the sha256 of the defi
 bytes. Games persist across Worker restarts and redeploys of the same pack. A deploy whose
 pack changes the definition starts a fresh store, which refuses earlier guest tokens.
 The local limits apply: 1,024 games, and 14 days of guest or 365 days of other inactivity.
-Each store also keeps a Durable Object alarm at its next game's expiry, which deletes
+Each store also keeps a Durable Object alarm at its next game's expiry, or its next
+[desk work](media.md) if sooner, which deletes
 expired games, their journals and calls on time. A store no request reaches any more, such
 as a superseded definition's, still retires its games so.
 
@@ -94,4 +95,4 @@ Each world's rate limit counts requests per source IP. A program that relays man
 players from one IP, such as a storyteller's, shares one budget. Raise the world's
 `budgets.requestsPerMinute` for it.
 
-[word-budget]: # (977)
+[word-budget]: # (984)

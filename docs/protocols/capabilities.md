@@ -48,7 +48,7 @@ runtime grants.
 `delivery.request` has no default grant; only the [proactive producer](#proactive-delivery-producer)
 builds its one-call grant.
 
-- Each internal grant allows one call per turn. A research turn may take up to three read calls and
+- Each internal grant allows one call per [turn](../world-and-play.md#words-with-no-special-meaning). A research turn may take up to three read calls and
   four model steps.
 - `world.command` comes only from the installed pack's `clockgrove.actor-command-policy`
   ([collections](../../packages/world-pack-sdk/docs/collections.md)). The actor's owner reads it

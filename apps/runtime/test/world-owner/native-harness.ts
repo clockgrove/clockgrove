@@ -800,7 +800,7 @@ export async function withNativeWorldOwner(
       | undefined,
     pilotTransport = undefined as ((request: Request) => Promise<Response>) | undefined,
     /** Turns the media desk on: `MEDIA_DESK` and the world's signing key. */
-    mediaDesk = undefined as { desk: object; signingKey: object } | undefined,
+    mediaDesk = undefined as { desk: object; signingKey: object; cap?: object } | undefined,
     /** Disable provider transport for every route through the real gateway. */
     modelRoutes = true,
     /** Route fixture turns through the real prepared gateway with the scripted breaker adapter. */
@@ -1013,6 +1013,7 @@ export async function withNativeWorldOwner(
         ...(mediaDesk && {
           MEDIA_DESK: JSON.stringify(mediaDesk.desk),
           MEDIA_DESK_SIGNING_JWK: JSON.stringify(mediaDesk.signingKey),
+          ...(mediaDesk.cap && { BRING_MEDIA: JSON.stringify(mediaDesk.cap) }),
         }),
         NATIVE_MODEL_ROUTES_DISABLED: !modelRoutes,
         NATIVE_SCRIPTED_BREAKER: scriptedBreaker,

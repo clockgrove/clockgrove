@@ -5,7 +5,7 @@ of garden plots, Lantern Lane and Millbrook Row, and a green with a well, two ra
 weathervane. Twenty-four growers (`wick.<name>`) each own one plot (`wick.plot-<name>`), whose
 crop is an ecology plant (`wick.crop-<name>`) that starts as a seed. Each grower carries a water
 can (`wick.can-<name>`, 10 water) and an empty basket (`wick.basket-<name>`); the seed commands
-put both in the grower's inventory. The village larder (`wick.larder`) stands on the green. Crops grow while their owners are away, ripen into a finite
+put both in the grower's inventory. The village larder (`wick.larder`) stands on the green. Crops grow [while their owners are away](../../docs/world-and-play.md#time), ripen into a finite
 yield, and spoil if nobody harvests them. Neighbours help under a plot grant, trade over the fence,
 and sell produce to the Lowwater Exchange, a finite market beyond the map that pays in water.
 
@@ -48,7 +48,11 @@ speak in an `interpreted` voice, and the actor-command policy `wick.actor-comman
 own Talk propose `trade.accept`, its plot commands (`plot.grant`, `plot.water`, `plot.harvest`,
 `plot.clear` and `plot.plant`) and `water.draw`, one call a turn and nothing else. Watering and
 harvesting through Talk move one unit. Its day of work runs the same commands. So a grower answers an offer and tends its plot only through
-its own capability. The guest MCP tools include no Talk; a world member Talks.
+its own capability. A guest asks aloud with `shared_talk`; a world member Talks in private.
+
+The perception policy `wick.perception` lets every grower see and hear 40 metres, the whole village.
+Growers remember what they are told, and a grower who hears another say it knows it too. The visitor
+policy's `unavailable` line is what a grower says when it cannot answer a guest.
 
 ## Scenarios
 
@@ -58,7 +62,8 @@ its own capability. The guest MCP tools include no Talk; a world member Talks.
   1 food and is declined. Bettany sells 1 at the Lowwater Exchange. Then the weathervane reads a
   cloudburst (rain 10000), which the rule records an intent to ease.
 - `wickerfold-month`: the growers live thirty days unasked. On the eleventh the quickcress growers each
-  sell 2 at the Exchange. Its replay must match.
+  sell 2 at the Exchange. Its replay must match. Its recording is summarised, since every grower
+  perceives every act.
 - `long-runs/long-run-30-days`: thirty days of rain-only growth, in daily live steps and as one
   aggregate, which must match.
 

@@ -72,7 +72,7 @@ conversation of that actor, or `null` for the whole actor) and `muted`.
 Each start checks committed `actor_mutes` transactionally through `clockgrove.actor_muted`:
 
 - **Turns.** Muting blocks Talk, wakes and accepted-turn claims (`409 conversation_muted`),
-  without opening runs or calling models. Accepted turns resume after unmuting. In-flight model
+  without opening runs or calling models. Accepted [turns](../world-and-play.md#words-with-no-special-meaning) resume after unmuting. In-flight model
   calls finish, but delivery and effects stop.
 - **Deliveries.** A new or held delivery is recorded `rejected` with reason `actor_muted`. A wake
   session is muted with the conversation it wakes.

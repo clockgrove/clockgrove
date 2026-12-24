@@ -3,7 +3,7 @@
 `clockgrove pack make` makes a world from a pack that declares a
 [world generator](../../world-pack-sdk/docs/world-generators.md) and a seed. No model is called while
 a world is made. The words and facts come from the pack's parts, and the build is given no fact
-proposal port. A player is offered only a world that has passed every check below.
+proposal port. A [player](../../../docs/world-and-play.md#player) is offered only a world that has passed every check below.
 
 ```text
 node packages/simulator/cli/clockgrove.mjs pack make --pack <dir> --seed <n> --out <dir>

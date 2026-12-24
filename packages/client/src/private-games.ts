@@ -69,6 +69,7 @@ const actions = [
   "show",
   "pass",
   "play",
+  "bring",
   "shove",
   "hush",
 ] as const;
@@ -206,8 +207,14 @@ function normalizedAction(value: unknown, path: string) {
     case "show":
     case "pass":
       return fields({ kind: choice(kind), pieceId: text, personId: text })(value, path);
+    // A held piece, or a photograph or recording someone brought, by its id in look.
     case "play":
-      return fields({ kind: choice(kind), pieceId: text })(value, path);
+      return "objectId" in record(value, path)
+        ? fields({ kind: choice(kind), objectId: string })(value, path)
+        : fields({ kind: choice(kind), pieceId: text })(value, path);
+    // A photo or recording of the visitor's own that passed the media desk, by its item id.
+    case "bring":
+      return fields({ kind: choice(kind), item: text })(value, path);
   }
 }
 
@@ -508,6 +515,10 @@ export type PrivateGamePerson = ReturnType<typeof decodePrivateGamePerson>;
 export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson, text: string });
 export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
+const medium = choice("photograph", "recording");
+/** A brought photo or recording: the desk's random id, and its words while the world keeps them. */
+const broughtMedia = { mediaId: string, words: string };
+
 export function decodePrivateGamePerception(value: unknown, path = "perception") {
   const kinds = [
     "speech",
@@ -519,6 +530,7 @@ export function decodePrivateGamePerception(value: unknown, path = "perception")
     "light",
     "fire",
     "recalled",
+    "media",
   ] as const;
   const kind = literal(record(value, path).kind, kinds, path);
   switch (kind) {
@@ -551,6 +563,12 @@ export function decodePrivateGamePerception(value: unknown, path = "perception")
         value,
         path,
       );
+    // Someone here showed a photograph or played a recording a visitor brought.
+    case "media":
+      return fields(
+        { kind: choice(kind), person: decodePrivateGamePerson, text: string, medium },
+        broughtMedia,
+      )(value, path);
   }
 }
 export type PrivateGamePerception = ReturnType<typeof decodePrivateGamePerception>;
@@ -663,6 +681,8 @@ export const decodePrivateGameAnswer = fields(
     }),
     /** Only after an act a test of skill covers: its result, whose word it is, and what it did. */
     skill: fields({ ...skill, happens: boolean, words: string }),
+    /** Only after an act that showed or played a brought photo or recording. */
+    media: fields({ objectId: string, medium, mediaId: string }, { words: string }),
     /** In a shared game: asks waiting on this visitor or theirs, and help in force. */
     together: list(
       fields(
@@ -1045,6 +1065,7 @@ function entry(value: unknown, path: string) {
       "left",
       "recalled",
       "warned",
+      "withdrawn",
     ],
     path,
   );
@@ -1066,6 +1087,12 @@ function entry(value: unknown, path: string) {
       )(value, path);
     case "recalled":
       return fields({ kind: choice(kind), cause: nonNegativeInteger, text: string })(value, path);
+    // A brought photo or recording was deleted, by whoever brought it or the world's owner.
+    case "withdrawn":
+      return fields(
+        { kind: choice(kind), objectId: string, by: choice("bringer", "owner") },
+        visit,
+      )(value, path);
     // A visitor left, or the leading visitor `by` removed them.
     case "left":
       return fields({ kind: choice(kind), guestId: string }, { ...visit, ...by })(value, path);

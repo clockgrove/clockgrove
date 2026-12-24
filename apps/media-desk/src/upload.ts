@@ -10,29 +10,35 @@ import type { RefusalCategory } from "./refusals.js";
  */
 export const PAGE_ANSWER_MS = 86_400_000;
 
-/** What the desk answered one page upload, kept under its ticket's `jti` for the world to read. */
-export type PageAnswer = {
-  readonly ticket: string;
-  readonly world: string;
-  readonly sender: string;
-} & (
+/**
+ * What the desk answered one page upload, kept for the world to read under the id its ticket gives
+ * an item, which no other world's, sender's or ticket's upload shares.
+ */
+export type PageAnswer = { readonly item: string } & (
   | { readonly status: "passed"; readonly receipt: string }
   | { readonly status: "refused"; readonly category: RefusalCategory; readonly reason: string }
 );
 
-/** The answer the world reads: nothing yet is `waiting`. */
-export type PageAnswerView =
+/**
+ * The answer the world reads: nothing, or nothing any more, is `waiting`. `item` is the id of what
+ * the ticket's upload left or will leave, whichever way it was sent and however long ago, so the
+ * world can always have it erased.
+ */
+export type PageAnswerView = { readonly item: string } & (
   | { readonly status: "waiting" }
   | { readonly status: "passed"; readonly receipt: string }
-  | { readonly status: "refused"; readonly category: RefusalCategory; readonly reason: string };
+  | { readonly status: "refused"; readonly category: RefusalCategory; readonly reason: string }
+);
 
 /**
- * Answers of page uploads, by ticket. `record` keeps one until `untilMs`; `read` gives it back any
- * number of times before then. Shared by every desk on the store and kept across restarts.
+ * Answers of page uploads, by item id. `record` keeps one until `untilMs`; `read` gives it back any
+ * number of times before then; `erase` resolves only once nothing of it is left, since a pass's
+ * receipt holds the item's words. Shared by every desk on the store and kept across restarts.
  */
 export interface PageAnswers {
   record(answer: PageAnswer, untilMs: number): Promise<void>;
-  read(ticket: string, atMs: number): Promise<PageAnswer | undefined>;
+  read(item: string, atMs: number): Promise<PageAnswer | undefined>;
+  erase(item: string): Promise<void>;
 }
 
 /** One process's memory: enough for a single desk and for tests. */
@@ -40,20 +46,16 @@ export function memoryPageAnswers(): PageAnswers {
   const answers = new Map<string, { answer: PageAnswer; until: number }>();
   return {
     async record(answer, untilMs) {
-      answers.set(answer.ticket, { answer, until: untilMs });
+      answers.set(answer.item, { answer, until: untilMs });
     },
-    async read(ticket, atMs) {
+    async read(item, atMs) {
       for (const [id, kept] of answers) if (kept.until <= atMs) answers.delete(id);
-      return answers.get(ticket)?.answer;
+      return answers.get(item)?.answer;
+    },
+    async erase(item) {
+      answers.delete(item);
     },
   };
-}
-
-export function viewAnswer(answer: PageAnswer | undefined): PageAnswerView {
-  if (answer === undefined) return { status: "waiting" };
-  return answer.status === "passed"
-    ? { status: "passed", receipt: answer.receipt }
-    : { status: "refused", category: answer.category, reason: answer.reason };
 }
 
 /** The page's own files; nothing else is served under `/upload`. */

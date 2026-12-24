@@ -45,6 +45,8 @@ const look = lenient(
     inventory: list(string),
     /** Only a shared guest's look names who is here. */
     people: list(decodePrivateGamePerson),
+    /** Only a shared guest's look names the characters it can talk with. */
+    residents: list(lenient({ id: string, name: string })),
     enterable: list(string),
     sounds: list(string),
     /** Each of `sounds` by its description, with the exit a distant one comes through. */

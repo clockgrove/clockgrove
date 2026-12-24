@@ -82,8 +82,10 @@ import {
   currentTrace,
   currentVisitorTransition,
   deletableMedia,
+  deleteExpiredObjects,
   type EffectIntentMetadata,
   erasedObjectsDeleted,
+  expireIdleWorlds,
   forgetBroughtMedia,
   freshTraceId,
   ingestionArtifactStore,
@@ -184,6 +186,7 @@ import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { guestIssuerPort } from "./guest-shared.js";
+import { readPlainLine } from "./guest-talk.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   isPrivateGamesRoute,
@@ -569,6 +572,21 @@ export async function sweepDeletedMedia(env: RuntimeEnvironment) {
     const stored = await sweepForgottenMedia(client);
     await deleteErasedObjects(env, client, stored);
     return { objects: stored.length };
+  });
+}
+
+/**
+ * Deletes kept worlds nobody has played for as long as their operator's rule allows (issue 2164),
+ * then what expired worlds alone stored in the bucket. Decision: 20 worlds a pass, as the media sweep
+ * takes, so one pass holds its locks for under a second, and 100 objects, as that sweep takes; the
+ * next pass takes the next ones.
+ */
+export async function expireKeptWorlds(env: RuntimeEnvironment) {
+  if (!env.HYPERDRIVE?.connectionString) return undefined;
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, async (client) => {
+    const worlds = await expireIdleWorlds(client, 20);
+    const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
+    return { worlds, objects: await deleteExpiredObjects(client, bucket, 100) };
   });
 }
 
@@ -4016,6 +4034,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.prepareBuilt(scope, principalId, commandId, build, options),
           ),
         submit: (input, context) => submitOwnedWorldCommand(env, input, context),
+        plainLine: (scope, context, actorId) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            readPlainLine(client, worldAuthorization(context), scope, actorId),
+          ),
         authoredSensitiveValues: (scope, context) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.authoredSensitiveValues(worldAuthorization(context), scope),
@@ -4292,6 +4314,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     embeddings,
     moderationRetention,
     deletedMedia,
+    expiredWorlds,
   ] = await Promise.allSettled([
     processWorldReactionDispatches(env),
     reconcileOpenWorldProvisioning(env),
@@ -4302,6 +4325,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     reconcileCognitiveEmbeddings(env),
     retireModerationRecords(env),
     sweepDeletedMedia(env),
+    expireKeptWorlds(env),
   ]);
   if (reactions.status === "rejected") throw reactions.reason;
   if (provisioning.status === "rejected") throw provisioning.reason;
@@ -4312,6 +4336,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (embeddings.status === "rejected") throw embeddings.reason;
   if (moderationRetention.status === "rejected") throw moderationRetention.reason;
   if (deletedMedia.status === "rejected") throw deletedMedia.reason;
+  if (expiredWorlds.status === "rejected") throw expiredWorlds.reason;
   return {
     reactions: reactions.value,
     provisioning: provisioning.value,
@@ -4322,6 +4347,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     embeddings: embeddings.value,
     moderationRetention: moderationRetention.value,
     deletedMedia: deletedMedia.value,
+    expiredWorlds: expiredWorlds.value,
   };
 }
 

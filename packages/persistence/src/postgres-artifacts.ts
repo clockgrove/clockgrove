@@ -231,14 +231,17 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     const storageKey = inline
       ? null
       : `${ref.retentionClass}/${lowercaseHex(new TextEncoder().encode(ref.tenantId))}/sha256/${ref.contentHash.slice(7)}`;
-    if (storageKey !== null) {
-      if (this.bucket === undefined)
-        throw new ArtifactBlobStorageUnavailableError(input.artifactId);
-      await this.bucket.put(storageKey, stored.bytes, {
-        sha256: ref.contentHash.slice(7),
-        httpMetadata: { contentType: ref.mediaType },
-      });
-    }
+    const { bucket } = this;
+    if (storageKey !== null && bucket === undefined)
+      throw new ArtifactBlobStorageUnavailableError(input.artifactId);
+    const upload = async () => {
+      if (storageKey !== null)
+        await bucket?.put(storageKey, stored.bytes, {
+          sha256: ref.contentHash.slice(7),
+          httpMetadata: { contentType: ref.mediaType },
+        });
+    };
+    await upload();
     const find = async (): Promise<ArtifactRef | "hidden" | "tombstoned"> => {
       const found = await this.client.query(
         `SELECT ${REF_COLUMNS}, ${TOMBSTONED} FROM clockgrove.artifact_references AS artifact
@@ -287,6 +290,10 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     // A retry with identical content returns the stored ref; anything else, including a row of the
     // same ID that the ceiling hides, is a conflict.
     if (existing === "inserted") {
+      // An expired world's copy of the same unsealed bytes may have been deleted between the upload
+      // and the row (`deleteExpiredObjects`). Nothing deletes them now that the row names them.
+      if (storageKey !== null && ref.encryption === "none")
+        if ((await bucket?.get(storageKey)) === null) await upload();
       recordMetric(this.metrics, {
         name: "artifact_bytes",
         tenantId: input.tenantId,

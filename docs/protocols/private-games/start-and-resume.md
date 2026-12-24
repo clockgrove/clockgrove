@@ -1,7 +1,7 @@
 # Start and resume
 
 Send `POST /v1/private-games` with no body. The response contains `answer`, `identity`
-(with `issuer` and `subject`) and a guest bearer `token`. It also has `opening` when the
+(with `issuer` and `subject`) and a [guest](../../world-and-play.md#player) bearer `token`. It also has `opening` when the
 visitor policy gives one; show it before the first place. A cave or expedition adds its stated
 `goal` in words (a copy has neither). Save both `answer.gameId` and the
 token. The world's dedicated guest issuer signs it for 365 days so a local campaign can span

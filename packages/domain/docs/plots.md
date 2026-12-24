@@ -174,7 +174,7 @@ The kernel's `decideVisitorPlot(policy, state, {personaId, spaceId}, action)` re
   absent when the plot yields none. A `fallow` plot has nothing to harvest.
 - Watering, harvesting and filling first check again that the can or basket is in place, as at genesis.
 - Clearing needs a spent crop and planting a `fallow` plot with seed in its store, exactly as
-  `plot.clear` and `plot.plant` do. Growth settles to `state.simulationTime` first (`growth`, as for
+  `plot.clear` and `plot.plant` do. Growth [settles](../../../docs/world-and-play.md#time) to `state.simulationTime` first (`growth`, as for
   watering).
 - Filling moves `min(source quantity, capacity − can quantity)` from a declared source to the plot's
   can, a declared vessel, as `water.draw` does. A visitor has a place but no position in it, so

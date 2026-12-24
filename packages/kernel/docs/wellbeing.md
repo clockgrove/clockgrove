@@ -47,7 +47,7 @@ handler through `createCatchUpRegistry`. It drains `world.decision` items throug
 - A hunger or thirst crossing, a change to uncomfortable, or entry into critical health brings the
   actor's queued decision forward to that time, by one upsert. The engine then drains again and
   runs the decision at the crossing time.
-- The next decision is due one `decisionIntervalMs` after the time it ran.
+- The next decision is due one `decisionIntervalMs` after the [time](../../../docs/world-and-play.md#time) it ran.
 - `world.advance` never moves a decision later. A movement or portal command moves the mover's
   decision, and any decision already due at its start, to its final time
   ([spatial movement](spatial-movement.md#world-time-a-move-passes)).

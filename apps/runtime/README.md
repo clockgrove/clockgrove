@@ -41,7 +41,7 @@ fencing and recovery.
 
 ## Clock controls
 
-The same endpoint accepts `PauseWorld`, `ResumeWorld` and `SetClockPolicy` and returns the committed
+[World time](../../docs/world-and-play.md#time) is controlled here. The same endpoint accepts `PauseWorld`, `ResumeWorld` and `SetClockPolicy` and returns the committed
 `clockPolicy`. Ready worlds start paused at genesis speed with an activation cap of 86,400,000
 simulation milliseconds. `ResumeWorld` anchors trusted server wall time; it differs from continuation
 resume, which runs one bounded command chunk. Pauses exclude elapsed wall time; speed changes and capped

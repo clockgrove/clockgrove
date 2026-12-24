@@ -9,13 +9,10 @@ import {
 import { parseBringing } from "./bringing-policy.js";
 import { type CommonsPolicy, parseCommonsPolicy } from "./commons-policy.js";
 import { fail } from "./errors.js";
-import {
-  characterEntityMovable,
-  movableCharacterMessage,
-  type PrivateGameRules,
-  parseGame,
-  uses,
-} from "./game.js";
+import { uses } from "./game/acts.js";
+import type { PrivateGameRules } from "./game/subject.js";
+import { characterEntityMovable, movableCharacterMessage } from "./game/subjects/characters.js";
+import { parseGame } from "./game.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
 import { validatePhrase } from "./perception-description.js";
 import { deepFreeze } from "./validation/collections.js";
@@ -54,6 +51,8 @@ interface VisitorEntity extends Description {
   readonly irreversible?: boolean;
   readonly irreversibleUses?: readonly ObjectUse[];
   readonly media?: FoundMedia;
+  /** A resident's plain answer to a guest who talks to it when it has no other. */
+  readonly unavailable?: string;
 }
 
 interface FoundMedia {
@@ -272,6 +271,16 @@ function description(record: Rec, path: string, ids: Set<string>): Description {
     ...(article !== undefined && { article }),
     description: text(record.description, `${path}.description`, "INVALID_POLICY"),
   };
+}
+
+// Said aloud as one line of visitor speech, which the runtime takes up to 512 characters of.
+const SPOKEN_LINE_LIMIT = 500;
+
+function spokenLine(value: unknown, path: string): string {
+  const line = text(value, path, "INVALID_POLICY");
+  if (line.trim() === "" || line.length > SPOKEN_LINE_LIMIT || line.includes("\u0000"))
+    fail("INVALID_POLICY", path, `expected 1 to ${SPOKEN_LINE_LIMIT} characters`);
+  return line;
 }
 
 function carrying(value: unknown, path: string): true {
@@ -576,6 +585,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         "proper",
         "article",
         "media",
+        "unavailable",
       ],
       at,
       "INVALID_POLICY",
@@ -612,6 +622,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         ? { visitorUses: actionList(entity.visitorUses, `${at}.visitorUses`, targetUses ?? []) }
         : {}),
       ...(Object.hasOwn(entity, "media") ? { media: foundMedia(entity.media, `${at}.media`) } : {}),
+      ...(Object.hasOwn(entity, "unavailable")
+        ? { unavailable: spokenLine(entity.unavailable, `${at}.unavailable`) }
+        : {}),
     };
   });
   entities.forEach((entity, i) => {

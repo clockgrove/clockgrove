@@ -33,7 +33,7 @@ registry.register({
 ```
 
 The validation context carries tenant, world, timeline, object, simulation time, spatial frames, the
-expected archetype pin and every transitive expected trait pin. Simulation time is a nonnegative
+expected archetype pin and every transitive expected trait pin. [Simulation time](../../../docs/world-and-play.md#time) is a nonnegative
 signed 64-bit bigint of milliseconds; timeline revision is a nonnegative bigint. `AccessPolicy` is
 `PrivacyCeiling`.
 

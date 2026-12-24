@@ -27,7 +27,7 @@ in the installed policy. While lit, members of a `group` show as one entity with
 group's name and its first member's description, and cannot be targeted individually. Private names, IDs and handles of undiscovered
 members remain unknown. A thing listed in the senses' `shown` reads as an ordinary thing
 in the light, its name and handle included, for every visitor, even a member of a `group`; in the dark it stays hidden from
-those who have not found it. A shared private game lists there each hidden thing a visitor
+those who have not found it. A shared private [game](../../../docs/world-and-play.md#game) lists there each hidden thing a visitor
 carried out of its seed room while it lies outside it. Public operands can reach contents through open, accessible
 containers. Lighting and discovery still require exposed objects.
 

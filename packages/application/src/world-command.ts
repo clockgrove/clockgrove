@@ -98,6 +98,7 @@ import {
   CLOCK_POLICY_CHANGED,
   JOURNAL_EVENT_REGISTRY,
   RULE_CONTROL_CHANGED,
+  VISITOR_ANSWER,
   VISITOR_BRING,
   VISITOR_BROUGHT,
   VISITOR_COMMONS,
@@ -789,6 +790,7 @@ async function runWorldCommand(
   const roomSpeech =
     visit !== undefined &&
     (command.type === "visitor.say" ||
+      command.type === VISITOR_ANSWER ||
       command.type === "visitor.emote" ||
       command.type === "visitor.whisper");
   const speechPolicy = roomSpeech ? await ports.perception?.policyFor(worldScope) : undefined;
@@ -1569,7 +1571,7 @@ function runKernel(
     const holdings = locked.holdings;
     if (result.speech) {
       const recipient = result.speech.recipientPersonaId;
-      const character = result.speech.recipientActorId;
+      const character = result.speech.recipientActorId ?? result.speech.speakerActorId;
       if (
         (recipient !== undefined &&
           (recipient === authorityDecision.inputs.personaId ||

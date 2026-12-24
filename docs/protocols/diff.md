@@ -90,7 +90,7 @@ declared roles of a registered pair. Previously created independent siblings ret
 An authorized author posts the same parent scope, changeset and two sibling IDs to
 `POST /v1/runtime/previews/fast-forward` with `version: 1`, a stable `runId` and
 a decimal simulation-time target `through`. Each sibling needs its own current
-world-command grant. Both physical branch clocks must be stopped. Each receives an
+world-command grant. Both physical branch [clocks](../world-and-play.md#time) must be stopped. Each receives an
 ordinary journaled advance from its declared starting revision, with identical
 input and event bounds and a target capped at the interval start plus `maxSpanMs` (default seven
 simulated days). Per branch, `maxInputs` defaults to 16 and allows up to 1,024;

@@ -234,6 +234,17 @@ export interface ConversationStore {
     request: OfferChooseRequest,
   ): Promise<OfferChoice>;
   /**
+   * The moderation refusal a turn of this message would meet now, for a caller that answers for the
+   * actor without one: a sanction, whose warning this delivers, or a mute.
+   */
+  turnModeration(
+    participant: ConversationParticipant,
+    scope: BrowserScope,
+    actorId: ObjectId,
+    sessionId: string | null,
+    messageId: string,
+  ): Promise<ConversationRefusalCode | undefined>;
+  /**
    * Accepts a Caretaker message as a turn (Wave 5 §7): its stored receipt when it already
    * committed, or its fiber, new or the one an earlier delivery of the same message accepted.
    */

@@ -77,7 +77,7 @@ directory plus 403 `authorization_refused` and 409 `world_not_ready`.
 `mode` (`{mode, reason}`) for [non-active spaces](usage.md#world-modes). `decodeWorldStatus` rejects
 unknown or missing fields. `encodeWorldStatus` writes it.
 
-PostgreSQL supplies `WorldClock`: partition `simulationTime` (decimal ms), timeline `runState`
+PostgreSQL supplies [the clock](../world-and-play.md#time) as `WorldClock`: partition `simulationTime` (decimal ms), timeline `runState`
 (`running` or `paused`), and `speed` (simulation ms per wall ms). With the pack's `dayLengthMs`,
 `day` is floor(simulationTime / dayLengthMs) + 1 and `timeOfDayMs` is the remainder. The decoder
 enforces those formulas. All three day fields are null without a pack day length.

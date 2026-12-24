@@ -21,6 +21,7 @@ hostile data too, returns `{ ok: false, error: { code, path, message } }`.
 - [Source and compatibility](docs/source-and-compatibility.md): source shape, resource encoding, compatibility and the manifest schema version.
 - [Ecology envelopes](docs/ecology-envelopes.md): pack bounds for the eight ecology measures.
 - [Visitor policy](docs/visitors.md)
+- [Game subjects](docs/game-subjects.md)
 - [Plain facts](docs/facts.md): facts vocabulary, `manifest.facts`, build proposals.
 - [World generators](docs/world-generators.md): parts, joins and requirements a pack makes worlds from.
 - [Collections](docs/collections.md): spaces, rules, capabilities and seed commands.

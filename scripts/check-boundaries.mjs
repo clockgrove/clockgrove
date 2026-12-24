@@ -17,6 +17,7 @@ import { checkBrowserTests } from "./check-browser-tests.mjs";
 import { checkDeterminism } from "./check-determinism.mjs";
 import { checkDocumentationLinks, documentationLinkProblems } from "./check-doc-links.mjs";
 import { checkDocumentationPages, documentationPageProblems } from "./check-doc-pages.mjs";
+import { checkDocumentTerms } from "./check-doc-terms.mjs";
 import {
   checkEnvironmentExamples,
   environmentExampleProblems,
@@ -24,6 +25,7 @@ import {
   runbookDescriptions,
 } from "./check-env-examples.mjs";
 import { checkFaultMatrix } from "./check-fault-matrix.mjs";
+import { checkGameSubjects } from "./check-game-subjects.mjs";
 import { checkMembershipInForce } from "./check-membership-in-force.mjs";
 import { checkModelAccounting } from "./check-model-accounting.mjs";
 import { checkRetention } from "./check-retention.mjs";
@@ -1254,9 +1256,11 @@ await checkBrowserTests(repositoryRoot);
 await checkTestTimeouts(repositoryRoot);
 await checkTestFileLimit(repositoryRoot);
 await checkWorldBoundaries(repositoryRoot);
+await checkGameSubjects(repositoryRoot);
 await checkRepositorySecrets(repositoryRoot);
 assertDocumentationLinkFixturesAreRejected();
 checkDocumentationLinks(repositoryRoot);
+checkDocumentTerms(repositoryRoot, "docs/world-and-play.md");
 assertDocumentationPageFixturesAreRejected();
 checkDocumentationPages(repositoryRoot);
 assertEnvironmentExampleFixturesAreRejected();

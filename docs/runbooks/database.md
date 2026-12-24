@@ -228,7 +228,7 @@ The adapter is `PostgreSqlArtifactStore` (port `ArtifactStore`). It reauthorizes
 - **Reads:** another tenant, a ceiling without the class, an altered scope and a missing ID all give `ArtifactNotFoundError`. Bytes return only after length and SHA-256 match.
 - **Inline:** public JSON and `text/*` up to 128 KiB.
 - **Sealed:** private classes use their (tenant, world, class) data key, created on first use and wrapped by the `keyring` option (`WebCryptoKeyring.fromJson(ARTIFACT_KEYRING)`). No keyring or an unknown KEK fails with `ArtifactKeyUnavailableError`; a failed unwrap or tag is `ArtifactIntegrityError('decrypt')`.
-- **Spill:** larger or binary artifacts go to the `bucket` option (`R2BucketLike`), written before any SQL. A get takes the key from the authorized row. A missing, truncated or altered object is `ArtifactIntegrityError` (`missing`, `size`, `hash`); no bucket gives `ArtifactBlobStorageUnavailableError`. `MemoryR2Bucket` is the local fake.
+- **Spill:** larger or binary artifacts go to the `bucket` option (`R2BucketLike`), written before any SQL, public ones [checked after](../protocols/kept-worlds.md#expiry). A get uses the row's key. A missing, truncated or altered object is `ArtifactIntegrityError` (`missing`, `size`, `hash`); no bucket gives `ArtifactBlobStorageUnavailableError`. `MemoryR2Bucket` is the local fake.
 - **Tombstones:** `clockgrove.artifact_tombstones` holds one immutable row per ended ingestion source, written through `tombstone_ingestion_artifact`. A read or put at a tombstoned ID is `ArtifactTombstonedError`. Only the ingestion store (`ingestionArtifactStore`) gets an `eraser` (`R2ObjectEraser`), which deletes only tombstoned objects ([context ingestion](../protocols/context-ingestion.md#ends)).
 
 The runtime's `composeArtifactStore` (`apps/runtime/src/cloudflare-entry.ts`) uses the `ARTIFACTS_BUCKET` binding through `workersR2Bucket` and no keyring, so it stores `public_scene` only. Private conversations and ingestion use their own `ARTIFACT_KEYRING` stores. Every Wrangler file binds `ARTIFACTS_BUCKET` to that environment's `resources.buckets.artifacts`; `pnpm check` (`infra/check-configuration.mjs`) refuses another bucket.
@@ -298,7 +298,7 @@ Trigger `event_dispatches_preview_effect_policy` (BEFORE INSERT on `clockgrove.e
 
 Schema `clockgrove_birth` (`db/schema/05_birth.sql`) holds world birth; the runtime has `USAGE`. Every table carries `tenant_id` with forced RLS policy `tenant_isolation`, and composite foreign keys keep references inside one scope.
 
-`provisioning_cases` is the only birth table the runtime may update. The other nine (packs, installations, birth state, schedules, random streams, cognitive seed refs) reject UPDATE, DELETE and TRUNCATE for every role (`reject_mutation`, `CG006`).
+`provisioning_cases` is the only birth table the runtime may update. The others reject UPDATE, DELETE and TRUNCATE for every role (`reject_mutation`, `CG006`), except [kept worlds](../protocols/kept-worlds.md), whose expiry deletes a world's rows.
 
 Case transitions (`guard_case_transition`, `CG006`): `requested -> seeding | failed`, `seeding -> verified | failed`, `verified -> ready | failed`. A case becomes `ready` only when its world is. Reusing a case identity with a different request raises `ProvisioningCaseConflictError`. A new case for an installed `packId`/`version` with another `contentHash` raises `PackVersionConflictError`.
 
@@ -308,7 +308,7 @@ The `scoped_authority_read` policy on `world_memberships` applies `clockgrove.me
 
 ## Committed timeline clock policy
 
-`partition_states.clock_policy` is a nullable canonical node. When missing, the latest `ClockPolicyChanged` event rebuilds it, else paused genesis defaults. Every command reads that event under the partition lock through the partial index `events_clock_policy_idx`, which grows with clock changes only.
+`partition_states.clock_policy` is a nullable canonical node. When missing, the latest `ClockPolicyChanged` event rebuilds it, else paused genesis defaults. Every command reads that event under the partition lock through the partial index `events_clock_policy_idx`, which grows with [clock](../world-and-play.md#time) changes only.
 
 Every world has one `tenant_principals` row `system:world:<world_id>` with `system_world_id` set, inserted by a definer trigger with the world. Member and Management principal IDs cannot start with `system:`. The system principal has no identity link or membership. The runtime-only `resolve_ready_clock_principal` resolves it for a ready world and active scope and creates nothing. Payload bounds are in the [command protocol](../protocols/runtime-world-commands.md#timeline-clock-controls).
 

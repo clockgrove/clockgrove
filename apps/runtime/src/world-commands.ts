@@ -52,6 +52,7 @@ import {
   relationshipPolicyOf,
   restoreWorldCommandValue,
   runtimeLogRecord,
+  VISITOR_ANSWER,
   visitorCommandGrant,
   type WorldBehaviorPack,
   type WorldCommandResult,
@@ -175,6 +176,8 @@ type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   >["soundChanges"][number] & { readonly sound?: string; readonly exit?: string })[];
   /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
   readonly people?: readonly ReturnType<typeof publicVisitor>[];
+  /** For a guest looker who can see: the characters here it can talk with (`GUEST_TALK_ROUTE`). */
+  readonly residents?: readonly { readonly id: string; readonly name: string }[];
   /** For a guest looker: the exits a move through would be accepted now, in exit order. */
   readonly enterable?: readonly string[];
   /** In a world with commons: the objects visitors made in this space, by id. */
@@ -277,6 +280,8 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     throw new ContractDecodeError("command.type", "reserved for the local confrontation host");
   if (command.type === "object.give")
     throw new ContractDecodeError("command.type", "reserved for gifts");
+  if (command.type === VISITOR_ANSWER)
+    throw new ContractDecodeError("command.type", "reserved for a resident's own answer");
   if (isAuthoringCommandType(command.type))
     throw new ContractDecodeError("command.type", "reserved for branch changeset applications");
   if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);
@@ -811,6 +816,21 @@ export class PostgreSqlCommandOwner {
             state.coveredHeadSequence,
             view.spaceId,
           );
+    // The listed characters that converse in their own voice, as `addressed` admits them to a talk.
+    const residents = guest
+      ? view.entities
+          .filter(({ id }) => {
+            const actor = state.document.state.entities.find(
+              (entity) => String(entity.objectId) === id,
+            );
+            return (
+              (actor?.conversationMode === "interpreted" ||
+                actor?.conversationMode === "cognitive") &&
+              (!actor.lifecycle || actor.lifecycle.status === "active")
+            );
+          })
+          .map(({ id, name }) => ({ id, name }))
+      : [];
     // Darkness hides destinations, but a lit or remembered passage may still be usable.
     const enterable = guest
       ? (policy.spaces.find(({ id }) => id === view.spaceId)?.exits ?? [])
@@ -846,6 +866,7 @@ export class PostgreSqlCommandOwner {
     return {
       ...view,
       ...(people.length > 0 && { people: people.map(publicVisitor) }),
+      ...(residents.length > 0 && { residents }),
       ...(enterable && { enterable }),
       ...(made.length > 0 && { made }),
       ...(proposals.length > 0 && { proposals }),

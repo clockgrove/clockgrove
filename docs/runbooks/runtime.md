@@ -411,7 +411,7 @@ Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact
 
 - **Earned time.** Ready worlds start paused, at their `GenesisClockPolicy` speed and an 86400000 ms
   activation cap. Resume anchors simulation time to server wall time; running wall time earns
-  simulation time at the committed speed. Pause keeps pending work and backlog. A speed change neither
+  [simulation time](../world-and-play.md#time) at the committed speed. Pause keeps pending work and backlog. A speed change neither
   jumps nor rewinds. The cap bounds newly admitted horizon per activation.
 - **Client commands.** On a running clock the owner first runs overdue due work, one deadline per
   transaction, then runs the command at earned time. More than 8 steps (`OVERDUE_DEADLINE_LIMIT`), or a
@@ -537,7 +537,7 @@ Every Wrangler file declares two Cron Triggers (`runtimeBindingManifest.crons`,
 
 | Cron | Runs |
 | --- | --- |
-| `*/5 * * * *` | the world-reactions sweep, the provisioning, catch-up and ingestion reconcilers, the research sweep, usage-webhook delivery, [media-deletion](../protocols/media-desk.md#deleting-it) and the moderation retention sweep, each settling independently |
+| `*/5 * * * *` | the world-reactions sweep, provisioning, catch-up and ingestion reconcilers, research sweep, usage-webhook delivery, [media-deletion](../protocols/media-desk.md#deleting-it), [kept-world expiry](../protocols/kept-worlds.md#expiry) and moderation retention sweep, each settling independently |
 | `2,7,12,17,22,27,32,37,42,47,52,57 * * * *` | `sweepPartitionSnapshots` only, so a replay cut off at the CPU limit takes no recovery with it |
 
 - **What is due.** `clockgrove.snapshot_due_partitions` lists partitions of ready worlds with no open

@@ -83,7 +83,7 @@ The seventh argument to `SceneProjectionClient` receives `SceneWhoIsHereResult` 
 `ScenePresence` synchronously. Neither advances the perception cursor. Call `whoIsHere()`
 again after reconnect. It reports whether it sent the request.
 
-A visitor starts active on arrival. Five minutes without a successful visitor action
+A visitor starts active on arrival. Five minutes without a successful [visitor](../world-and-play.md#player) action
 makes them away, allowing brief pauses to read and type. The next action brings them
 back. Reading the roster and acknowledging frames leave the idle clock alone.
 Presence changes are ephemeral. They carry no cursor, require no acknowledgement and
