@@ -130,6 +130,8 @@ export function didTo(
       return `called back ${thing}`;
     case "gave":
       return `gave away ${thing}`;
+    case "received":
+      return `took ${thing}`;
     default:
       return "changed something here";
   }

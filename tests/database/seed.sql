@@ -819,6 +819,16 @@ INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id
  ('tenant-a','world-a','00000000-0000-4000-8000-0000000000a2','cursor-peer','sound','words','a peer''s sound'),
  ('tenant-b','world-b','00000000-0000-4000-8000-00000000000b','principal-b','sound','kept','another tenant''s sound');
 
+INSERT INTO clockgrove.media_desk_consents (tenant_id,world_id,principal_id,notice) VALUES
+ ('tenant-a','world-a','principal-a',repeat('a',64)),
+ ('tenant-b','world-b','principal-b',repeat('b',64));
+
+INSERT INTO clockgrove.media_desk_tickets
+ (tenant_id,world_id,ticket_id,principal_id,kind,state,outcome,item_id,issued_at,expires_at) VALUES
+ ('tenant-a','world-a','00000000-0000-4000-8000-0000000000c1','principal-a','photo','checking',NULL,NULL,now(),now() + interval '600 seconds'),
+ ('tenant-a','world-a','00000000-0000-4000-8000-0000000000c2','cursor-peer','photo','checking',NULL,NULL,now(),now() + interval '600 seconds'),
+ ('tenant-b','world-b','00000000-0000-4000-8000-0000000000c3','principal-b','sound','unchecked','unreachable',NULL,now(),now());
+
 INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('tenant-a','cursor-peer');
 INSERT INTO clockgrove.world_memberships
  (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)

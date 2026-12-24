@@ -43,7 +43,7 @@ export class OwnerActivation implements RuntimeMetrics {
   /** Their summed transaction time and the events they wrote. */
   journalMs = 0;
   events = 0;
-  /** Explicit transactions (by their opening `BEGIN`) and statements sent. */
+  /** Transactions (each `BEGIN`, and each statement sent outside one) and statements sent. */
   transactions = 0;
   statements = 0;
 
@@ -62,12 +62,20 @@ export class OwnerActivation implements RuntimeMetrics {
     recordMetric(this.sink, point);
   }
 
-  /** `client`, counting what it sends. */
+  /**
+   * `client`, counting what it sends. A statement sent outside `BEGIN` ... `COMMIT` is a transaction
+   * of its own, as PostgreSQL counts it (a place's batch call, issue 1968).
+   */
   counted(client: PostgreSqlClient): PostgreSqlClient {
+    let open = false;
     return {
       query: (text, values) => {
         this.statements += 1;
-        if (/^\s*BEGIN\b/iu.test(text)) this.transactions += 1;
+        if (/^\s*(BEGIN|START\s+TRANSACTION)\b/iu.test(text)) {
+          open = true;
+          this.transactions += 1;
+        } else if (/^\s*(COMMIT|END|ABORT|ROLLBACK)\s*(;\s*)?$/iu.test(text)) open = false;
+        else if (!open) this.transactions += 1;
         return client.query(text, values);
       },
     };

@@ -7,7 +7,14 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import sharp from "sharp";
 import { createDesk, type DeskDeps } from "../src/desk.js";
 import { memoryLedger } from "../src/ledger.js";
-import type { ImageFindings, Keeper, MediaKeep, MediaKind, WorldMode } from "../src/ports.js";
+import type {
+  ImageFindings,
+  Keeper,
+  MediaFilters,
+  MediaKeep,
+  MediaKind,
+  WorldMode,
+} from "../src/ports.js";
 import { createDeskServer } from "../src/server.js";
 import { createTicketBook } from "../src/tickets.js";
 
@@ -126,13 +133,13 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
   };
 
   type Key = Parameters<SignJWT["sign"]>[0];
-  const sign = (claims: Record<string, unknown>, typ: string, key: Key) => {
+  const sign = (claims: Record<string, unknown>, typ: string, key: Key, sender = "player-7") => {
     const iat = Math.floor(Date.now() / 1000);
     return new SignJWT(claims)
       .setProtectedHeader({ alg: "EdDSA", typ })
       .setIssuer("wickerfold")
       .setAudience("clockgrove-media-desk")
-      .setSubject("player-7")
+      .setSubject(sender)
       .setIssuedAt(iat)
       .setExpirationTime(iat + 300)
       .setJti(crypto.randomUUID())
@@ -143,6 +150,8 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
     mode: WorldMode;
     /** `null`: a ticket that says nothing of what may be kept. */
     keep?: MediaKeep | null;
+    /** The author's filters; all off by default. */
+    filters?: MediaFilters;
     forged?: boolean;
   }) =>
     sign(
@@ -150,12 +159,18 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
         kind: ticket.kind,
         mode: ticket.mode,
         ...(ticket.keep === null ? {} : { keep: ticket.keep ?? "file" }),
+        filters: ticket.filters ?? { violence: false, hate: false, words: null },
       },
       "media-ticket+jwt",
       ticket.forged ? forger.privateKey : world.privateKey,
     );
   const worldRequest = (purpose: "link" | "erase", item: string) =>
     sign({ item }, `media-${purpose}+jwt`, world.privateKey);
+  /** The world asks what the desk answered `sender`'s page upload with the ticket `jti`. */
+  const answerRequest = (ticket: string, sender?: string, forged = false) =>
+    sign({ ticket }, "media-answer+jwt", forged ? forger.privateKey : world.privateKey, sender);
+  /** The world's pass for the kinds a Settings read allowed, as the world signs it. */
+  const worldPass = (media: string) => sign({ media }, "media-pass+jwt", world.privateKey);
   return {
     deps,
     calls,
@@ -164,7 +179,10 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
     tickets,
     worldTicket,
     worldRequest,
+    answerRequest,
+    worldPass,
     worldKey,
+    worldSigningKey: await exportJWK(world.privateKey),
     deskKey: deskPrivateKey,
   };
 }

@@ -796,11 +796,22 @@ BEGIN
     RAISE EXCEPTION 'journal route not found' USING ERRCODE = 'CG005';
   END IF;
   -- Heads and state first, then world and timeline, in the order a lone command takes them.
-  PERFORM 1 FROM clockgrove.worlds AS world
-    JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
-   WHERE world.tenant_id = v_tenant AND world.world_id = v_world AND timeline.timeline_id = v_timeline
-     AND world.lifecycle_status = 'ready' AND timeline.state = 'active' AND timeline.kind = 'live'
-   FOR SHARE OF world, timeline;
+  -- A rule control or ecology intervention orders its event with physical commands in every
+  -- partition of the world, so a batch holding one takes the world row as its lone command would.
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_acts) AS acts(act)
+              WHERE act->>'commandType' IN ('DisableRule', 'EnableRule', 'EcologyIntervention')) THEN
+    PERFORM 1 FROM clockgrove.worlds AS world
+      JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
+     WHERE world.tenant_id = v_tenant AND world.world_id = v_world AND timeline.timeline_id = v_timeline
+       AND world.lifecycle_status = 'ready' AND timeline.state = 'active' AND timeline.kind = 'live'
+     FOR NO KEY UPDATE OF world FOR SHARE OF timeline;
+  ELSE
+    PERFORM 1 FROM clockgrove.worlds AS world
+      JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
+     WHERE world.tenant_id = v_tenant AND world.world_id = v_world AND timeline.timeline_id = v_timeline
+       AND world.lifecycle_status = 'ready' AND timeline.state = 'active' AND timeline.kind = 'live'
+     FOR SHARE OF world, timeline;
+  END IF;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'journal route not found' USING ERRCODE = 'CG005';
   END IF;
@@ -814,7 +825,8 @@ BEGIN
      -- What can change without a new revision or head: an eventless chunk's continuation, the policy.
      OR v_state.continuation_hash IS DISTINCT FROM p_place->>'continuationHash'
      OR v_state.continuation_command_id IS DISTINCT FROM p_place->>'continuationCommandId'
-     OR v_state.clock_policy::text IS DISTINCT FROM p_place->>'clockPolicy'
+     -- By value: the owner names a policy it wrote itself as its own canonical JSON.
+     OR v_state.clock_policy IS DISTINCT FROM (p_place->>'clockPolicy')::jsonb
      OR (p_place ? 'routingEpoch' AND v_epoch::text IS DISTINCT FROM p_place->>'routingEpoch') THEN
     RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
       DETAIL = jsonb_build_object('generation', v_state.clock_owner_generation::text,
@@ -873,6 +885,11 @@ BEGIN
               set_config('app.world_step', '', true), set_config('app.world_step_timeline', '', true);
     END IF;
     v_results := v_results || jsonb_build_array(clockgrove.append_command(v_act->'append'));
+    -- A clock control's policy, in the transaction that appends its change, as a lone command writes it.
+    IF v_act ? 'clockPolicy' THEN
+      UPDATE clockgrove.partition_states SET clock_policy = v_act->'clockPolicy'
+       WHERE tenant_id = v_tenant AND timeline_id = v_timeline AND partition_id = v_partition;
+    END IF;
     -- The graph its committed events project, as the world's system principal (issue 543).
     IF v_act ? 'graph' THEN
       PERFORM set_config('app.principal_id', 'system:world:' || v_world, true),

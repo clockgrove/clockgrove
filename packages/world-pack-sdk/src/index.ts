@@ -21,6 +21,13 @@ export {
   evaluateEcologyEnvelopes,
   parseEcologyEnvelopePolicy,
 } from "./ecology-envelopes.js";
+export {
+  ELEMENT_CLASSES,
+  type ElementClass,
+  type ElementClassRecord,
+  type MaterialSortPort,
+  unsortedMaterials,
+} from "./elements.js";
 export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export {
@@ -28,13 +35,18 @@ export {
   checkFacts,
   FACT_FOOTINGS,
   FACT_GRIPS,
+  FACT_HEATS,
   FACT_LIGHTS,
   FACT_MOVES,
+  FACT_POURABLES,
   FACT_REACHES,
   FACT_SENSES,
   FACT_SIZES,
+  FACT_SKIES,
   FACT_STATUSES,
   FACT_STRENGTHS,
+  FACT_WATERS,
+  FACT_WETNESS,
   type FactProposalPort,
   type FactSubject,
   factKind,
@@ -43,10 +55,12 @@ export {
   type MaterialKind,
   materialKind,
   PLACE_FACTS,
+  PLACE_STATE_FACTS,
   type PlainFactName,
   type PlainFactRecord,
   type PlainFactValue,
   THING_FACTS,
+  THING_STATE_FACTS,
   VISITOR_BODY,
 } from "./facts.js";
 export type { Fastening, FasteningKind, FasteningPlace } from "./fastenings.js";
@@ -59,6 +73,10 @@ export type {
   KnowHowRule,
   PrivateGameCharacter,
   PrivateGameRules,
+  SkillAct,
+  SkillOutcome,
+  SkillResult,
+  SkillTest,
   TirednessRule,
 } from "./game.js";
 export {
@@ -67,6 +85,7 @@ export {
   PRIVATE_GAME_VISITORS_CEILING,
   playedCharacter,
   playedCharacterMessage,
+  SKILL_RESULTS,
 } from "./game.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";
@@ -122,6 +141,14 @@ export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";
 export type { MobilityPolicyBinding, VisitorMobility } from "./mobility-policy.js";
 export { describePerception, type PerceptionDescriptionInput } from "./perception-description.js";
+export {
+  parseRounds,
+  ROUND_ORDER_KINDS,
+  ROUND_ORDERS_CEILING,
+  ROUND_WAIT_CEILING_MINUTES,
+  type RoundOrderKind,
+  type RoundRules,
+} from "./rounds.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {

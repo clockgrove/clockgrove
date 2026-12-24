@@ -396,3 +396,13 @@ DROP FUNCTION pg_temp.promotion_fixture_node(jsonb);
 INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,state,words)
 SELECT tenant_id,world_id,'00000000-0000-4000-8000-000000000001',principal_id,'photo','kept','a checked photo caption'
   FROM clockgrove.world_memberships ORDER BY tenant_id,world_id,principal_id LIMIT 1;
+
+INSERT INTO clockgrove.media_desk_consents (tenant_id,world_id,principal_id,notice)
+SELECT tenant_id,world_id,principal_id,repeat('c',64)
+  FROM clockgrove.world_memberships ORDER BY tenant_id,world_id,principal_id LIMIT 1;
+
+INSERT INTO clockgrove.media_desk_tickets
+  (tenant_id,world_id,ticket_id,principal_id,kind,state,item_id,issued_at,expires_at)
+SELECT tenant_id,world_id,'00000000-0000-4000-8000-000000000002',principal_id,'photo','passed',
+       '00000000-0000-4000-8000-000000000001',now(),now() + interval '600 seconds'
+  FROM clockgrove.world_memberships ORDER BY tenant_id,world_id,principal_id LIMIT 1;

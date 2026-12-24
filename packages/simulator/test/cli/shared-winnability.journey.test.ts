@@ -26,44 +26,15 @@ it("proves the two-visitor cave stays winnable whoever acts, joins or leaves", a
   expect(result).toEqual({
     walkthrough: [{ kind: "light", target: "cave.lantern" }],
     visitors: 2,
-    positions: 3876,
+    positions: 924,
     routes: unguarded("quiet"),
   });
 });
 
-it("names where a departing finder leaves the other visitor trapped, and the route there", async () => {
-  const { exitCode, refusal, result } = await check("trap");
-  expect(exitCode).toBe(1);
-  expect(refusal?.code).toBe("TRAPPED");
-  expect(refusal?.path).toBe("game.visitors");
-  expect(refusal?.message).toBe(
-    "The visitors who remain cannot win: guest-2 in hut holding nothing; stone in ledge. " +
-      "Route: guest-2 joins, guest-1 moves mouth, guest-1 moves seep, guest-1 moves stairs, " +
-      "guest-1 moves ledge, guest-1 moves gallery, guest-1 touches, guest-1 takes stone, " +
-      "guest-1 moves ledge, guest-1 leaves.",
-  );
-  const lasting =
-    "The stone can never again be in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2.";
-  expect(result).toEqual({
-    how: {
-      lost: [{ goal: "win", kind: "win" }],
-      lasting: [lasting],
-      words: `After it, the win can no longer be reached. ${lasting}`,
-    },
-    position: {
-      visitors: [{ visitor: "guest-2", spaceId: "cave.hut", holding: [] }],
-      things: [{ id: "cave.stone", spaceId: "cave.ledge" }],
-      turns: 8,
-    },
-    route: [
-      { visitor: "guest-2", join: true },
-      ...down.map((action) => ({ visitor: "guest-1", action })),
-      { visitor: "guest-1", action: { kind: "touch" } },
-      { visitor: "guest-1", action: { kind: "pickup", objectId: "visitor-object-0" } },
-      { visitor: "guest-1", action: move("ledge") },
-      { visitor: "guest-1", leave: true },
-    ],
-  });
+it("lets the visitor who stays win with the stone a departing finder carried off, seen or called back", async () => {
+  const { exitCode, result } = await check("trap");
+  expect(exitCode).toBe(0);
+  expect(result).toMatchObject({ visitors: 2, positions: 2249 });
 });
 
 it("passes the same trap for one visitor, who can always drop the stone they found", async () => {
@@ -81,15 +52,11 @@ it("passes the same trap for one visitor, who can always drop the stone they fou
 });
 
 it("finds the stone by whatever its found condition allows, the referee too", async () => {
-  for (const [found, deed] of [
-    ["listen", "listens"],
-    ["referee", "asks the referee and finds"],
-  ]) {
-    const { exitCode, refusal } = await check("trap", 2, { found: [found!] });
-    expect(exitCode).toBe(1);
-    expect(refusal?.message).toContain(
-      `guest-1 moves gallery, guest-1 ${deed}, guest-1 takes stone`,
-    );
+  // Only a visitor who finds the stone can win with it, so passing explores each way to find it.
+  for (const found of ["listen", "referee"]) {
+    const { exitCode, result } = await check("trap", 2, { found: [found] });
+    expect(exitCode).toBe(0);
+    expect(result).toMatchObject({ visitors: 2 });
   }
 });
 
@@ -101,18 +68,43 @@ it("finds the visitor trapped by a gift they can neither carry away nor put down
     "The lantern can never again lie in hut, nor be held by guest-1.",
     "guest-2 can never reach mouth.",
   ];
-  expect((result as { how: unknown }).how).toEqual({
-    lost: [{ goal: "win", kind: "win" }],
-    lasting,
-    words: `After it, the win can no longer be reached. ${lasting.join(" ")}`,
-  });
   expect(exitCode).toBe(1);
   expect(refusal?.code).toBe("TRAPPED");
   expect(refusal?.message).toBe(
     "The visitors who remain cannot win: guest-2 in hut holding lantern; lantern held by guest-2. " +
       "Route: guest-2 joins, guest-1 takes lantern, guest-1 gives lantern to visitor-person-2, " +
-      "guest-1 leaves.",
+      "guest-2 says yes to visitor-person-1, guest-1 leaves.",
   );
+  expect(result).toEqual({
+    how: {
+      lost: [{ goal: "win", kind: "win" }],
+      lasting,
+      words: `After it, the win can no longer be reached. ${lasting.join(" ")}`,
+    },
+    position: {
+      visitors: [{ visitor: "guest-2", spaceId: "cave.hut", holding: ["cave.lantern"] }],
+      things: [{ id: "cave.lantern", spaceId: "cave.hut", heldBy: "guest-2" }],
+      turns: 3,
+    },
+    route: [
+      { visitor: "guest-2", join: true },
+      { visitor: "guest-1", action: { kind: "pickup", objectId: "cave.lantern" } },
+      {
+        visitor: "guest-1",
+        action: { kind: "give", objectId: "cave.lantern", characterId: "visitor-person-2" },
+      },
+      {
+        visitor: "guest-2",
+        action: {
+          kind: "accept",
+          personId: "visitor-person-1",
+          help: "give",
+          objectId: "cave.lantern",
+        },
+      },
+      { visitor: "guest-1", leave: true },
+    ],
+  });
 });
 
 it("keeps apart two rooms of one name in what the gift trap loses", async () => {
@@ -131,7 +123,7 @@ it("finds the gift trap when a group named as the lantern's id makes visitors na
   expect(refusal?.message).toBe(
     "The visitors who remain cannot win: guest-2 in hut holding lantern; lantern held by guest-2; " +
       "stone in hut. Route: guest-2 joins, guest-1 takes lantern, guest-1 gives lantern to " +
-      "visitor-person-2, guest-1 leaves.",
+      "visitor-person-2, guest-2 says yes to visitor-person-1, guest-1 leaves.",
   );
 });
 

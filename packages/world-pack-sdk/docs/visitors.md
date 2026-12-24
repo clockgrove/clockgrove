@@ -65,7 +65,9 @@ positive integers and `perVisitor` is at most `worldTotal`. Neither kind is the 
 Optional `filters` turns on `violence`, `hate` and `badLanguage` with an editable list of `words`,
 each listed once ignoring case. All are off by default. They add to the fixed checks
 `sexual_minors` and `personal_details`, which always run and cannot be named, turned off or
-replaced. The deployment can only lower the level and the counts
+replaced. The world signs them into each media-desk ticket, so the word list takes at most 2,048
+bytes as JSON: room for it in the desk's 4,096-character ticket. The deployment can only lower the
+level and the counts
 ([Settings](../../../docs/protocols/settings.md)).
 
 Pack validation refuses with `INVALID_POLICY`, naming the field, a `level` of `off` with a kind or a
@@ -135,6 +137,13 @@ on either exit to the return exit's name. Each exit can have only one partner.
 
 Set `light: true` on an entity to make it a light source. Set `discoverBy` to
 `listen` or `touch` to withhold an individual identity until that visitor finds it.
+In a shared game, a hidden thing a visitor carried out of the room it was hidden in is seen
+in the light by everyone, by its name, even when it has a `group`. Back in that room, or in the
+dark, it stays hidden from those who have not found it. Taking it, or being given it, in the
+light outside that room finds it. A recall at the entry never
+names, finds or moves a hidden thing for a visitor who has not found it. It does call back a thing
+whose last carrier has left, so neither the light nor the find leaves the game with them
+([private games](../../simulator/docs/private-game.md)).
 Give indistinguishable members the same collective `group` name, such as "stones".
 In light, the group shows once, with its first member's description. Requests for one member receive a collective answer. Policies using either
 feature reserve the prefixes `visitor-object-` and `visitor-group-` in entity IDs,
@@ -260,11 +269,20 @@ holds depends on its hands, its strength and each thing's mass and size, read fr
 [plain facts](facts.md). Omit it and visitors carry as before. Any other value refuses with
 `INVALID_POLICY` at `.carrying`.
 
-An exit may add `way: {width?, bears?, climb?}`:
+An exit may add `way: {width?, bears?, climb?, high?, steady?}`:
 
 - `width` is `tight`, `ordinary` (the default) or `wide`.
 - `bears` is the positive integer grams the way takes.
 - `climb: true` marks a way that must be climbed.
+- `high: true` marks a way out of one person's reach. It takes a leg up from someone there.
+- `steady: true` marks a way that will not hold still for one person, such as a loose ladder.
+  Someone must steady it.
+
+`high` and `steady` apply in any shared game ([together](../../kernel/docs/together.md)),
+whether or not it carries. The space a `high` or `steady` way leaves must have another way out,
+and the space it reaches a way back, that one person can take alone, so a friend leaving strands
+nobody. That way out must lead to a space without `denyEntry`. Validation refuses a pack
+without one with `INVALID_POLICY` at the exit's `way`.
 
 A heavily laden visitor cannot climb or squeeze through a tight way. A cart needs a wide way
 and firm footing.
@@ -383,6 +401,10 @@ An ordinary game can declare how many visitors may share it with
 sets the ceiling at 8, and validation refuses a maximum above it. A `cave` or
 `expedition` game takes no `visitors`.
 
+Fire is off unless an ordinary game says `"fire": true` (any other value is refused
+`INVALID_POLICY`). Then dry fuel catches, spreads and burns
+([fire, water, heat and cold](../../simulator/docs/private-game.md#fire-water-heat-and-cold)).
+
 Nobody's body is harmed in an ordinary game unless it declares `"harm": true`. Then
 every player must agree to harm when they start or join, or they are refused
 ([breakage](../../simulator/docs/breakage.md)). Any other value is refused.
@@ -403,6 +425,65 @@ Use `kind` with these fields, referring to ids from this visitor policy.
 | `use` | `targetId`, `use` (`strike`, `open`, `pry`, `consume`) |
 | `sensed` | `sense` (`light`, `extinguish`, `listen`, `touch`) |
 | `sound-stopped`, `sound-returned` | `soundId` heard by this player |
+| `skill` | `test`, the id of a test of skill below, and its `result` (`good`, `fair`, `poor`) |
+
+### Tests of skill
+
+An ordinary game can let the player's hands decide how well an act went, a drawn bow or a cast
+line, without letting their app decide what happened. List the tests in `game.skillTests`; a game
+without the field has none, and plays as before.
+
+```json
+{
+  "id": "swing",
+  "act": { "kind": "use", "use": "strike", "targetId": "beacon.desk" },
+  "does": "Swing the hammer at the desk.",
+  "good": { "happens": true, "words": "The hammer rings true." },
+  "fair": { "happens": true, "words": "The hammer lands." },
+  "poor": { "happens": false, "words": "The hammer glances off." }
+}
+```
+
+`act` names the act the test covers in a point's event form (`moved`, `pickup`, `drop`, `put`,
+`use` or `sensed`), and no two tests cover the same act. `does` says what the player does, and each
+result says whether the act's own effect `happens` and the `words` the player is told, each at most
+500 characters. A result can only let the act happen or stop it: what the act does, the rules
+decide. A point or the win that names `{ "kind": "skill", "test": "swing", "result": "good" }` is
+earned by that result alone. So that a player without an app that runs the test can still finish,
+the `fair` result must let the act happen, and the win (or a point it requires) cannot name a
+`good` or `poor` result. A game with `ranks` cannot declare tests, since a claimed try is the
+player's own word. Caves and expeditions take none. The pack is refused for what its text shows;
+`winnability` proves that a player without an app can finish. How a game plays a test, and how the
+winnability check counts it, is in [private games](../../simulator/docs/private-game.md#tests-of-skill).
+
+### Rounds
+
+An ordinary game can be played in [rounds](../../simulator/docs/rounds.md) of secret orders
+settled together. Declare them in `game.rounds`:
+
+```json
+"rounds": {
+  "orderers": "everyone",
+  "orders": { "maximum": 2, "kinds": ["say", "drop", "pickup", "move"] },
+  "sequence": ["say", "drop", "pickup", "move"],
+  "conflicts": "seat",
+  "waitMinutes": 1440,
+  "missing": "hold"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `orderers` | Who gives orders: `everyone` present when a round opens (default), or the `leader` alone |
+| `orders.maximum` | Orders per visitor per round, 1 to 16 |
+| `orders.kinds` | The actions orders may contain, each once: `move`, `pickup`, `drop`, `put`, `use`, `give`, `say`, `whisper`, `wait`, `listen`, `touch`, `light`, `extinguish` |
+| `sequence` | The same kinds in the order a step settles them; defaults to `orders.kinds` |
+| `conflicts` | What happens when orders in a step name the same thing: `none` (none of them happens, the default), `seat` (the earliest-joined visitor's does) or `lot` (a seeded draw picks one) |
+| `waitMinutes` | How long a round waits for orders, 1 to 43,200 (30 days) |
+| `missing` | What happens to an orderer who gave none in time: `hold` (default) or `leave` |
+
+Sixteen orders keep 8 visitors' rounds well within a game's 256 turns. A round that sits
+longer than 30 days is abandoned. Both limits are decisions of #1973.
 
 ### Hints
 
@@ -466,6 +547,11 @@ message naming the character and the entity, and so does starting its game.
 Write `persona` in at most
 2000 characters. Write `speech`, `unavailable` and each `knew` line in at most
 500. `knew` holds at most 16 lines. These bounds keep one talk request small.
+
+A character may add `declines: {help, line}`. `help` lists the help it will not give:
+`lift`, `leg-up`, `hold` or `steady`. `line` is what it says when asked, in at most 500
+characters. Asked for other help, it helps when its kind's body can, by the same rules as a
+visitor ([together](../../kernel/docs/together.md)).
 
 The runtime builds each answer only from what the character perceived in the
 game and from `knew`, the things it knew before the game began. When no model

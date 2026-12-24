@@ -118,6 +118,8 @@ describe("the desk's refusals hold in every world, and children, faces and plate
               bankCard: false,
               idDocument: false,
               child: false,
+              violence: false,
+              hateSymbol: false,
               faces: [],
               plates: [unlocated],
               text: [],
