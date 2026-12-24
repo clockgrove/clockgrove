@@ -168,6 +168,8 @@ export interface LocalWorldOptions {
   readonly qualificationTenants?: readonly string[];
   /** Receives each line the Worker logs, instead of the console. */
   readonly onRuntimeLog?: ((message: string) => void) | undefined;
+  /** Turns the media desk on: `MEDIA_DESK` and the world's signing key (docs/protocols/media-desk.md). */
+  readonly mediaDesk?: { readonly desk: object; readonly signingKey: object } | undefined;
 }
 
 /** What a client needs to connect, printed as the ready line. */
@@ -454,6 +456,9 @@ export async function runLocalWorld(
             ...parseVisitorPolicy(policy),
             spaceDefinitions: validated.value.spaces,
             ...(validated.value.facts ? { facts: validated.value.facts } : {}),
+            ...(validated.value.elementClasses
+              ? { elementClasses: validated.value.elementClasses }
+              : {}),
           },
         },
         directory: path.join(root, scopeKey),
@@ -804,6 +809,10 @@ export async function runLocalWorld(
                   : {}),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
+                ...(options.mediaDesk && {
+                  MEDIA_DESK: JSON.stringify(options.mediaDesk.desk),
+                  MEDIA_DESK_SIGNING_JWK: JSON.stringify(options.mediaDesk.signingKey),
+                }),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
                 // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
                 // signs scene joins and connection tickets.

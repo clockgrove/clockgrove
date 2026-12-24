@@ -9,13 +9,13 @@
     "resourceManifestHash": "eb9edf66f7d4f08bab43b0e45314dfda541258915eca67d8b6993991ad79ebe2",
     "version": "1.0.0"
   },
-  "bundleHash": "167c61bce75f2595ba592f7a4a1672d67e080a39214945d3ca61efb7c22c366e",
+  "bundleHash": "943b2e787a9bc75f9e423095cf5aebfe47c05d70edb8483762aed4b34ec58840",
   "fields": {
     "artifact": "6ab4db9fe0cea4098f5522a2cf0ca3a5ff4faa5cdf6faa1d8552861904886edc",
     "assertions": "efa0fa9d3b3a8b7f5721ce3e3d4aeccd0ec619a6857e51af364845548bd1d0a5",
-    "bundleHash": "f0c620e4b09e8df2fb3e53ddd071b82b5313c9524ce3c29198368daf00d724e1",
+    "bundleHash": "30e176647409f6c7aa5478a943ab725fc61581ccdbfe447266cd2007b911660d",
     "equivalences": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
-    "genesis": "4b212edcf67c477d68a4a934728c437633246c9911883c5ec4ed660b13c84994",
+    "genesis": "e2f628b176391960ba76ca8b024ee060561a076c9b5778aeb0363e5558cb2a29",
     "kernel": "b64c29fda0c6e3e543328189384ac9ac52a5e2d0eda203e6df9eaaf1071e6f13",
     "kind": "368de4b2874c2e3b99acf87d23ae7731e8f02a473b15fa050450467a95a50d56",
     "pack": "51cb80fc555bb9697f4f19caf3dfbc9bff99318b8785ee4be02d333846643377",
@@ -37,7 +37,7 @@
         "hashes": "15b337ea270cff2140824d281609ba92091581b8fcc9c3ca63c8f41ef992792f82f0118fea833b60c3133453857683988a81df7069e54f2d7edfc961aefd6bea9456b88520dd1f07a8eb2711",
         "size": 1
       },
-      "finalStateHash": "f77d2b391da8aaf17cd06cfa56ac0ab7eaa654578b62e3053d9fa752d6f39311",
+      "finalStateHash": "3e97b3f703ed70d7e60b2d32ea10b4144036f30905c4b4a82e8de2f785ee79b4",
       "name": "main",
       "parity": {
         "events": "19:2369449cfbbbb878905621d0a558fc8bcce2317c776e114407285a86ef79a843",
@@ -64,20 +64,20 @@
         "eventCounts": "c13ada2ca861e3c34ddbbcce593894ea75e318c1f9417295a1af1e44791553ca",
         "events": "7b96136b3afe10e4b3123cc319e7c626053092fe436ef333694e498aaeb2a6ef",
         "finalState": "bc00007be6056dcd464a2cfe443541b7534babf19eeed16fb11929e283ab33eb",
-        "finalStateHash": "50aa961450f0f92ff9fd9bce0221271ae5e8a9b769e2f9c2690b2eb0f4a26ef0",
+        "finalStateHash": "a29f40d5cbfa5c0e8b22ebacbb38b573fa373fcefdb461e4be7db998687a4a69",
         "perception": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
         "randomState": "b2a6cadb26b984c25668d325f9810c790503411aa5ed862c21f7d5b83030d7d1",
-        "replay": "dd7878171707535f97228762bf22134a463f6fb74dcdb15e237cd65fcb8dfd45",
+        "replay": "848f092ed6da98fa5dacc5697d023dae8b2381e43f0364e2682074e27452251c",
         "rules": "ba5a124a52bfc5879d9ea2d59e6bd3d612b7dfbadb3e506acaf1ae6e63519261",
         "schedule": "5c2545b6516e2d8e992c0ae4788869d8e078723db25cbde16e7bf405f66e29a1",
         "scheduleMutations": "b8fe9877a8f5c55c4b49d00e007b160a42960ecca0a85bcae64e14aa09500415",
         "scheduledInputs": "edc62d90aad94e2d764b7bdb0b1d5f5a571a0b29dfdbe09ea10010f3d3659a61",
         "scriptedInputsUsed": "a7031585a2ec488fe8bfa4d5afee280f907592c8314a4fbfab7a76c24ef02335",
-        "startStateHash": "5c54159af31d6c7627d100eb84165c1871621c80ae1287227e9fa17567f307a2"
+        "startStateHash": "aaaba877c8de5ff3a533d8aad1d44a9f53b9f3956ca18499569da435a4e4a986"
       }
     }
   ],
-  "sha256": "61568344a43b6e9e788fd07709ba10b46df5deb036aced5d8794b209c5894a6b",
+  "sha256": "1466b46f138516a430a2b05fb58476732951b1c857e5ab7e06b6d6439d20b9ae",
   "size": 79075,
   "version": 1
 }

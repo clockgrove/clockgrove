@@ -205,7 +205,7 @@ vocabulary: `failureClass` (always; `internal` when unknown), `sqlState` (a Post
 error's SQLSTATE) and `errorName` (only a platform error class, like `TypeError`).
 Never a message, stack, SQL or identifier; others get the code alone.
 
-The `owner_mailbox_*` answers carry `Retry-After`. On any 5xx, retry with the same accepted
+Every 503 answer carries `Retry-After`. On any 5xx, retry with the same accepted
 bytes and authenticated metadata: a committed command returns its stored outcome, even if the epoch
 has since changed, with no new decision or effect. A caller without world authority who names an
 unknown space gets the same denial as for a known one.

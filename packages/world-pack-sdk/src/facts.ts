@@ -11,23 +11,67 @@ export const THING_FACTS = [
   "bears",
   "moves",
 ] as const;
-export const BODY_FACTS = ["hands", "reach", "strength", "senses"] as const;
+export const BODY_FACTS = ["hands", "reach", "strength", "senses", "mends"] as const;
 export const PLACE_FACTS = ["light", "weather", "ground", "grip", "passages", "footing"] as const;
+/** What a thing starts as and holds; the author declares these, a build never proposes them. */
+export const THING_STATE_FACTS = ["wetness", "heat", "holds", "amount", "capacity"] as const;
+/** What rains, shines or stands in a place; declared by the author, never proposed. */
+export const PLACE_STATE_FACTS = ["sky", "water"] as const;
 export type PlainFactName =
   | (typeof THING_FACTS)[number]
+  | (typeof THING_STATE_FACTS)[number]
   | (typeof BODY_FACTS)[number]
-  | (typeof PLACE_FACTS)[number];
+  | (typeof PLACE_FACTS)[number]
+  | (typeof PLACE_STATE_FACTS)[number];
 export const FACT_SIZES = ["palm", "hand", "armful", "two-person", "fixed"] as const;
 export const FACT_REACHES = ["short", "ordinary", "long"] as const;
 export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
+export const FACT_WETNESS = ["dry", "damp", "soaked"] as const;
+export const FACT_HEATS = ["frozen", "cold", "warm", "hot", "burning", "charred"] as const;
+export const FACT_POURABLES = ["water", "oil", "grain"] as const;
+export const FACT_SKIES = ["covered", "clear", "sun", "rain"] as const;
+export const FACT_WATERS = ["none", "shallow", "deep"] as const;
 /** How well the ground holds a thing set on it against a push. */
 export const FACT_GRIPS = ["slick", "loose", "firm"] as const;
 /** How a thing goes with its bearer: held, or pushed on wheels like a cart. */
 export const FACT_MOVES = ["carried", "rolled"] as const;
 export const FACT_FOOTINGS = ["firm", "soft", "rough"] as const;
 export const FACT_STATUSES = ["proposed", "confirmed", "sealed"] as const;
+/** Kinds of material, softest first; `mends` lists the kinds a body knows how to mend. */
+export const MATERIAL_KINDS = [
+  "loose",
+  "cloth",
+  "wood",
+  "bone",
+  "clay",
+  "glass",
+  "stone",
+  "metal",
+] as const;
+export type MaterialKind = (typeof MATERIAL_KINDS)[number] | "other";
+
+const MATERIAL_WORDS: Readonly<Record<(typeof MATERIAL_KINDS)[number], readonly string[]>> = {
+  loose: ["sand", "grain", "flour", "soil", "earth", "dust", "salt", "gravel", "meal", "powder"],
+  cloth: ["cloth", "linen", "wool", "cotton", "silk", "leather", "rope", "hemp", "canvas", "paper"],
+  wood: ["wood", "oak", "pine", "elm", "beech", "birch", "timber", "plank", "wicker", "willow"],
+  bone: ["bone", "horn", "antler", "ivory", "shell"],
+  clay: ["clay", "pottery", "ceramic", "earthenware", "porcelain", "terracotta", "stoneware"],
+  glass: ["glass", "crystal"],
+  stone: ["stone", "rock", "granite", "marble", "slate", "flint", "brick"],
+  metal: ["metal", "iron", "steel", "bronze", "copper", "brass", "tin", "lead", "silver", "gold"],
+};
+
+/** The hardest kind a `material` phrase names by its words, or `other` when it names none. */
+export function materialKind(material: string): MaterialKind {
+  const words = material.toLowerCase().split(/[^a-z]+/u);
+  for (let index = MATERIAL_KINDS.length - 1; index >= 0; index -= 1) {
+    const kind = MATERIAL_KINDS[index]!;
+    if (MATERIAL_WORDS[kind].some((word) => words.includes(word))) return kind;
+  }
+  return "other";
+}
 export type PlainFactValue = number | string | readonly string[];
 
 export interface PlainFactRecord {
@@ -63,10 +107,14 @@ const has = <T extends string>(list: readonly T[], value: unknown): value is T =
   typeof value === "string" && (list as readonly string[]).includes(value);
 
 const isFactName = (value: unknown): value is PlainFactName =>
-  has(THING_FACTS, value) || has(BODY_FACTS, value) || has(PLACE_FACTS, value);
+  has(THING_FACTS, value) ||
+  has(THING_STATE_FACTS, value) ||
+  has(BODY_FACTS, value) ||
+  has(PLACE_FACTS, value) ||
+  has(PLACE_STATE_FACTS, value);
 
 export function factKind(fact: PlainFactName): "thing" | "body" | "place" {
-  if (has(THING_FACTS, fact)) return "thing";
+  if (has(THING_FACTS, fact) || has(THING_STATE_FACTS, fact)) return "thing";
   return has(BODY_FACTS, fact) ? "body" : "place";
 }
 
@@ -98,6 +146,24 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_STRENGTHS, value) ? value : undefined;
     case "light":
       return has(FACT_LIGHTS, value) ? value : undefined;
+    case "wetness":
+      return has(FACT_WETNESS, value) ? value : undefined;
+    case "heat":
+      return has(FACT_HEATS, value) ? value : undefined;
+    case "holds":
+      return has(FACT_POURABLES, value) ? value : undefined;
+    case "sky":
+      return has(FACT_SKIES, value) ? value : undefined;
+    case "water":
+      return has(FACT_WATERS, value) ? value : undefined;
+    case "amount":
+      return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+        ? value
+        : undefined;
+    case "capacity":
+      return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+        ? value
+        : undefined;
     case "grip":
       return has(FACT_GRIPS, value) ? value : undefined;
     case "moves":
@@ -109,6 +175,12 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
         return undefined;
       if (new Set(value).size !== value.length) return undefined;
       return FACT_SENSES.filter((sense) => value.includes(sense));
+    }
+    case "mends": {
+      if (!Array.isArray(value) || !value.every((kind) => has(MATERIAL_KINDS, kind)))
+        return undefined;
+      if (new Set(value).size !== value.length) return undefined;
+      return MATERIAL_KINDS.filter((kind) => value.includes(kind));
     }
     default:
       return phrase(value);
@@ -151,6 +223,20 @@ export function parseFacts(manifest: Record<string, unknown>): PlainFactRecord[]
     const order = index === 0 ? 1 : byIdentity(entry, entries[index - 1]!);
     if (order === 0) fail("DUPLICATE_IDENTITY", `manifest.facts[${index}]`, "duplicate fact");
     if (order < 0) fail("MALFORMED_SOURCE", `manifest.facts[${index}]`, "not sorted");
+  });
+  // A holder's contents fit its capacity: what it holds needs a capacity, an amount a substance.
+  const factOf = (subject: string, fact: PlainFactName) =>
+    entries.find((entry) => entry.subject === subject && entry.fact === fact)?.value;
+  entries.forEach((entry, index) => {
+    const loc = `manifest.facts[${index}].value`;
+    if (entry.fact === "holds" && factOf(entry.subject, "capacity") === undefined)
+      fail("MALFORMED_SOURCE", loc, "a thing that holds something needs a capacity");
+    if (entry.fact !== "amount" || entry.value === undefined) return;
+    if (factOf(entry.subject, "holds") === undefined)
+      fail("MALFORMED_SOURCE", loc, "an amount needs what the thing holds");
+    const capacity = factOf(entry.subject, "capacity");
+    if (typeof capacity === "number" && (entry.value as number) > capacity)
+      fail("MALFORMED_SOURCE", loc, "expected an amount within the capacity");
   });
   return entries;
 }

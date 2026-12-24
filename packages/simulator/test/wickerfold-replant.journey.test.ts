@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: Wickerfold growers clear, replant from seed their harvests yield and refill cans at
+//  the well and barrels, under the owner's grants, reported while away, and the month replays
 import { join } from "node:path";
 import {
   describePlotRefusal,

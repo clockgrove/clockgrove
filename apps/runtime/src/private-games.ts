@@ -6,18 +6,20 @@ import {
   type RunInspectRequest,
   type RunWalk,
 } from "@clockgrove/contracts";
-import { type LiveDecisionRecord, sha256Hex } from "@clockgrove/kernel";
+import { HELP_KINDS, type HelpKind, type LiveDecisionRecord, sha256Hex } from "@clockgrove/kernel";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
   type CaveChooser,
   type CharacterAnswer,
   type CharacterTalkRequest,
   createPrivateGameWorld,
+  type DealStart,
   type GameAction,
   type GameAnswer,
   type GameEvent,
   type HintScreen,
   type HintVerdict,
+  journaledAction,
   ownJournal,
   type PrivateGameDefinition,
   type RefereeMenu,
@@ -109,7 +111,7 @@ const rules = new Map(
     "already-opened": "Closed target required",
     "unknown-character": "Known character",
     "not-present": "Character present",
-    declined: "Character accepts the gift",
+    declined: "Character accepts the gift or the ask",
     "board-changed": "Unchanged game during a character's choice",
     confirm: "Confirmation of a fatal action",
     "no-effect": "Supported referee effect",
@@ -125,6 +127,42 @@ const rules = new Map(
     apart: "Fastened things together",
     "unknown-exit": "Exit from the current room",
     "not-at-entry": "Calling things back at the world's entry",
+    "no-skill-test": "Declared test of skill",
+    "unknown-skill-result": "Good, fair or poor try",
+    "skill-not-yours": "A try takes nothing from another visitor",
+    "no-matter": "A thing with a mass and a material",
+    "not-damaged": "Damage to mend",
+    "wrong-material": "Mending material of the thing's kind",
+    "no-tool": "Mending tool",
+    "no-know-how": "Know-how to mend",
+    "not-empty": "Empty mending material",
+    "too-much": "Carrying limit",
+    "does-not-fit": "Container bearing limit",
+    "cannot-bar": "Rigid barring thing",
+    "nothing-to-bar": "Container or thing that opens",
+    barred: "Barred container",
+    claimed: "Unclaimed thing",
+    "not-yours": "Claimer's allowance",
+    "not-owner": "Claimer or game starter",
+    "not-broken": "Broken thing to restore",
+    "no-harm": "Bodies unharmed",
+    "too-laden": "A heavy load on a climb or a tight way",
+    "too-wide": "A way's width",
+    "no-footing": "Firm ground for a cart",
+    "too-heavy-for-way": "What a way bears",
+    "out-of-reach": "A high way takes a leg up",
+    unsteady: "A loose way takes someone steadying it",
+    "cannot-help": "A helper's body can give the help",
+    busy: "One lift at a time",
+    "no-need": "Help a way needs",
+    "not-asked": "An open ask to answer",
+    "not-together": "Help to let go of",
+    stays: "A character keeps to its place",
+    "not-carried": "Carry what you pour or hold",
+    "not-a-holder": "A holder to pour from",
+    empty: "A holder with something in it",
+    mixed: "One substance in a holder",
+    "burned-away": "A thing not burned to ash",
   }),
 );
 
@@ -174,12 +212,58 @@ export function examination(value: unknown): Examination | undefined {
   };
 }
 
+/** The acts a test of skill can cover: a player's own plain act. */
+const triable = new Set([
+  "move",
+  "pickup",
+  "drop",
+  "put",
+  "use",
+  "listen",
+  "touch",
+  "light",
+  "extinguish",
+]);
+/** Each damage act's fields besides `kind`. */
+const damageActs = {
+  hit: ["toolId", "targetId"],
+  mend: ["targetId", "materialId", "toolId"],
+  bar: ["objectId", "targetId"],
+  claim: ["objectId"],
+  allow: ["objectId", "personId"],
+  restore: ["objectId"],
+} as const;
+
+/** What a player agrees to on coming in: a list holding only `"harm"`, or undefined if invalid. */
+export function agreement(value: unknown): readonly "harm"[] | undefined {
+  if (!Array.isArray(value) || value.length > 1 || value.some((term) => term !== "harm")) return;
+  return value as "harm"[];
+}
+
 /** One structured private-game action, or undefined. */
+/** Whether `value[field]` is a nonempty string. */
+function named<F extends string>(value: object, field: F): value is Record<F, string> {
+  return (
+    field in value &&
+    typeof (value as Record<F, unknown>)[field] === "string" &&
+    (value as Record<F, string>)[field] !== ""
+  );
+}
+
 export function action(value: unknown): GameAction | undefined {
   if (!value || typeof value !== "object" || !("kind" in value)) return;
   const fields = Object.keys(value).length;
   const { kind } = value;
   switch (kind) {
+    case "try": {
+      // The player's app claims how a test of skill went; the game decides what that may cause.
+      if (fields !== 3 || !("result" in value) || !("action" in value)) return;
+      const { result } = value;
+      if (result !== "good" && result !== "fair" && result !== "poor") return;
+      const tried = action(value.action);
+      if (!tried || !triable.has(tried.kind) || tried.kind === "try") return;
+      return { kind, result, action: tried };
+    }
     case "move":
       if (fields === 2 && "exit" in value && typeof value.exit === "string" && value.exit)
         return { kind, exit: value.exit };
@@ -228,6 +312,16 @@ export function action(value: unknown): GameAction | undefined {
             use,
           };
       }
+      return;
+    case "pour":
+      if (fields === 2 && "objectId" in value)
+        return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId") };
+      if (fields === 3 && "objectId" in value && "into" in value)
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          into: decodeOpaqueId(value.into, "ObjectId"),
+        };
       return;
     case "talk":
       if (
@@ -280,7 +374,50 @@ export function action(value: unknown): GameAction | undefined {
         };
       return;
     case "wait":
+    case "let-go":
       return fields === 1 ? { kind } : undefined;
+    case "lift":
+    case "hold":
+      // Held to another thing, a lit light say, rather than by a person.
+      if (kind === "hold" && fields === 3 && "objectId" in value && "targetId" in value)
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          targetId: decodeOpaqueId(value.targetId, "ObjectId"),
+        };
+      if (fields === 3 && "objectId" in value && named(value, "personId"))
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          personId: value.personId,
+        };
+      return;
+    case "leg-up":
+    case "steady":
+      if (fields === 3 && named(value, "exit") && named(value, "personId"))
+        return { kind, exit: value.exit, personId: value.personId };
+      return;
+    case "decline":
+      if (fields === 2 && named(value, "personId")) return { kind, personId: value.personId };
+      return;
+    case "accept": {
+      // A yes names the ask it agrees to: its help, and the thing or the way it is about.
+      if (!named(value, "personId") || !named(value, "help")) return;
+      // `give`: a yes to a gift another visitor offered.
+      const help = value.help as HelpKind | "give";
+      if (help !== "give" && !HELP_KINDS.includes(help)) return;
+      const about = help === "lift" || help === "hold" || help === "give" ? "objectId" : "exit";
+      if (fields === 3) return { kind, personId: value.personId, help };
+      if (fields !== 4 || !named(value, about)) return;
+      return about === "objectId"
+        ? {
+            kind,
+            personId: value.personId,
+            help,
+            objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          }
+        : { kind, personId: value.personId, help, exit: value.exit };
+    }
     // An exit here by its name, or a thing by its handle; a word is one short spoken line.
     case "unfasten":
     case "fasten": {
@@ -313,6 +450,54 @@ export function action(value: unknown): GameAction | undefined {
       )
         return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId"), exit: value.exit };
       return;
+    // Know-how by its pack id, to or from a person here by id; the game decides who knows what.
+    case "teach":
+    case "learn": {
+      const person = kind === "teach" ? "to" : "from";
+      const record = value as Record<string, unknown>;
+      const knowHow = record.knowHow;
+      const other = record[person];
+      if (
+        fields !== 3 ||
+        typeof knowHow !== "string" ||
+        !knowHow ||
+        typeof other !== "string" ||
+        !other
+      )
+        return;
+      return kind === "teach" ? { kind, knowHow, to: other } : { kind, knowHow, from: other };
+    }
+    case "read":
+      if (fields === 2 && "objectId" in value)
+        return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId") };
+      return;
+    case "rest":
+      return fields === 1 ? { kind } : undefined;
+    // A held piece by its id; the game refuses one the player does not hold.
+    case "show":
+    case "pass":
+      if (fields === 3 && named(value, "pieceId") && named(value, "personId"))
+        return { kind, pieceId: value.pieceId, personId: value.personId };
+      return;
+    case "play":
+      if (fields === 2 && named(value, "pieceId")) return { kind, pieceId: value.pieceId };
+      return;
+    // Damage and its record: each field a non-empty string; a target or person may be a visitor.
+    case "hit":
+    case "mend":
+    case "bar":
+    case "claim":
+    case "allow":
+    case "restore": {
+      const shape = damageActs[kind];
+      const record = value as Record<string, unknown>;
+      if (
+        fields !== shape.length + 1 ||
+        shape.some((key) => typeof record[key] !== "string" || !record[key])
+      )
+        return;
+      return { kind, ...Object.fromEntries(shape.map((key) => [key, record[key]])) } as GameAction;
+    }
     case "referee": {
       // A player never supplies the ruling; the runtime asks the referee for it.
       if (
@@ -378,7 +563,7 @@ function replayPrefix(
         break;
       case "action": {
         // A cave's recorded character choices, made again on menus regenerated for the guest.
-        const answer = game.act(entry.action, entry.decisions, !turns);
+        const answer = game.act(journaledAction(entry), entry.decisions, !turns);
         turns?.set(index + 1, answer);
         const { refusal } = answer;
         if (refusal && !expectedRefusal(entry.event, refusal.code))
@@ -602,7 +787,8 @@ export function openPrivateGames(options: {
     if (!journal) return undefined;
     const probe = { issue: anyone };
     const world = createPrivateGameWorld(options.definition, probe);
-    const joined = world.join(probe, world.resume(probe, journal));
+    // Seats alone: whether the probe agreed to harm says nothing about the game.
+    const joined = world.join(probe, world.resume(probe, journal), { agree: ["harm"] });
     return joined.ok ? undefined : joined.refusal;
   }
   /**
@@ -621,7 +807,10 @@ export function openPrivateGames(options: {
       switch (entry.kind) {
         case "joined": {
           guestId = entry.guestId;
-          const named = entry.name === undefined ? undefined : { name: entry.name };
+          const named = {
+            ...(entry.name !== undefined && { name: entry.name }),
+            ...(entry.agreed && { agree: entry.agreed }),
+          };
           if (!world.join(replayer, game, named).ok) throw new Error("Inconsistent game journal");
           break;
         }
@@ -630,7 +819,7 @@ export function openPrivateGames(options: {
             throw new Error("Inconsistent hint request");
           break;
         case "action": {
-          const answer = as(entry.by).act(entry.action, entry.decisions);
+          const answer = as(entry.by).act(journaledAction(entry), entry.decisions);
           if ((entry.by ?? starter) === viewer) answers.push(answer);
           break;
         }
@@ -1024,6 +1213,7 @@ export function openPrivateGames(options: {
         "calls",
         "costs",
         "perceptions",
+        "history",
       ].includes(operation);
     const copy = request.method === "POST" && operation === "copy";
     // A visitor leaves a shared game, or the leading visitor removes another.
@@ -1242,7 +1432,9 @@ export function openPrivateGames(options: {
     let name: string | undefined;
     // The visitor the leading visitor removes, by the handle look's people show.
     let personId: string | undefined;
-    // Exactly the object's `keys`, `required` among them, each a string.
+    // What a visitor agrees to as they start, join or copy a game.
+    let agree: readonly "harm"[] | undefined;
+    // Exactly the object's `keys`, `required` among them, each a string; `agree` where a key.
     function strings(required: readonly string[], keys: readonly string[]) {
       let value: unknown;
       try {
@@ -1251,13 +1443,18 @@ export function openPrivateGames(options: {
         return;
       }
       if (!value || typeof value !== "object" || Array.isArray(value)) return;
-      const entries = Object.entries(value);
+      const { agree: agreed, ...rest } = value as Record<string, unknown>;
+      if (agreed !== undefined) {
+        agree = keys.includes("agree") ? agreement(agreed) : undefined;
+        if (!agree) return;
+      }
+      const entries = Object.entries(rest);
       if (
         entries.some(([key, field]) => !keys.includes(key) || typeof field !== "string") ||
         required.some((key) => !(key in value))
       )
         return;
-      return value as Record<string, string>;
+      return rest as Record<string, string>;
     }
     function validate() {
       if (!note) return "invalid-call";
@@ -1269,6 +1466,12 @@ export function openPrivateGames(options: {
           value = JSON.parse(text);
         } catch {
           return "invalid-body";
+        }
+        if (value && typeof value === "object" && "agree" in value) {
+          const { agree: agreed, ...rest } = value;
+          agree = agreement(agreed);
+          if (!agree) return "invalid-body";
+          value = rest;
         }
         if (
           !value ||
@@ -1295,10 +1498,10 @@ export function openPrivateGames(options: {
         const value = strings(
           operation === "start" ? [] : ["invitation"],
           operation === "start"
-            ? ["name"]
+            ? ["name", "agree"]
             : operation === "withdraw"
               ? ["invitation"]
-              : ["invitation", "name"],
+              : ["invitation", "name", "agree"],
         );
         if (!value) return "invalid-body";
         name = value.name;
@@ -1408,7 +1611,8 @@ export function openPrivateGames(options: {
     if (join) {
       if (!note || error) return invalid();
       const world = createPrivateGameWorld(options.definition, issuer);
-      const unfit = name === undefined ? undefined : world.nameRefusal(name);
+      const unfit =
+        (name === undefined ? undefined : world.nameRefusal(name)) ?? world.agreementRefusal(agree);
       if (unfit) return refused(unfit, 400);
       const { opening } = options.definition.policy;
       const goal = statedGoal(options.definition.policy.game);
@@ -1421,7 +1625,10 @@ export function openPrivateGames(options: {
             call: callRecord(joinNote, "invitation-refused"),
           };
         const game = world.resume(issuer, saved.journal);
-        const joined = world.join(issuer, game, name === undefined ? undefined : { name });
+        const joined = world.join(issuer, game, {
+          ...(name !== undefined && { name }),
+          ...(agree && { agree }),
+        });
         if (!joined.ok) {
           const { refusal } = joined;
           const named = refusal.code === "name-invalid" || refusal.code === "name-taken";
@@ -1655,7 +1862,9 @@ export function openPrivateGames(options: {
     let stored = false;
     let idle = false;
     const play = () => {
-      const world = createPrivateGameWorld(options.definition, issuer);
+      // A new game is dealt from where the world's dealing stands, never where a game was dealt.
+      const dealt = !id || copy ? (store.dealt() as DealStart | undefined) : undefined;
+      const world = createPrivateGameWorld(options.definition, issuer, dealt && { dealt });
       const { opening } = options.definition.policy;
       const goal = statedGoal(options.definition.policy.game);
       if (!id || copy) {
@@ -1664,12 +1873,23 @@ export function openPrivateGames(options: {
           // Only an ordinary game names its visitors; the simulator says why a cave can't.
           const solo =
             (rulesOfPlay?.cave || rulesOfPlay?.expedition) &&
-            seatRefusal(world.start(issuer).snapshot().journal);
+            seatRefusal(world.start(issuer, { agree: ["harm"] }).snapshot().journal);
           if (solo) return refused(solo, 409);
           const unfit = world.nameRefusal(name);
           if (unfit) return refused(unfit, 400);
         }
-        const game = world.start(issuer, name === undefined ? undefined : { name });
+        const unagreed = world.agreementRefusal(agree);
+        if (unagreed) return refused(unagreed, 400);
+        // A copy holds what its source was dealt, so the source's acts replay on it.
+        const first = source?.[0];
+        const deal = first?.kind === "started" ? first.deal : undefined;
+        const game = world.start(issuer, {
+          ...(name !== undefined && { name }),
+          ...(agree && { agree }),
+          ...(deal && { deal }),
+        });
+        const next = world.dealt();
+        if (next) store.keepDealt(next);
         if (source) {
           // Validate facts under the recorded identity before regenerating them for the guest.
           try {
@@ -1848,6 +2068,16 @@ export function openPrivateGames(options: {
           }
           case "actions":
             return result({ actions: game.availableActions() });
+          // What the caller may know of a thing's changes, or of every change, and why.
+          case "history": {
+            const thing = searchParams.get("thing");
+            if (
+              searchParams.size > Number(thing !== null) ||
+              (thing !== null && (!thing || thing.length > 512))
+            )
+              return result({ error: "invalid-query" }, 400, "invalid-query");
+            return result(game.thingHistory?.(thing ?? undefined) ?? { changes: [] });
+          }
           case "look":
             return result({
               answer: inspect ? game.read() : playerAnswer(game.read()),

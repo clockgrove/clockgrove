@@ -50,6 +50,10 @@ export interface VisitorMap {
         readonly width?: "tight" | "ordinary" | "wide";
         readonly bears?: number;
         readonly climb?: true;
+        /** Out of one person's reach: it takes a leg up (together.md). */
+        readonly high?: true;
+        /** It will not hold still for one person: someone must steady it (together.md). */
+        readonly steady?: true;
       };
     }[];
     readonly dark?: boolean;

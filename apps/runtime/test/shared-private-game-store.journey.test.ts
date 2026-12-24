@@ -3,9 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { RefereeRuling } from "@clockgrove/simulator";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
+import {
+  decodePrivateGameAnswer,
+  decodePrivateGameJournal,
+} from "../../../packages/client/src/index.js";
+import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { createTestIssuer, type TestIssuer } from "../local/test-issuer.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
+import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { durableObjectGameSql, openGameStore } from "../src/private-game-store.js";
 import { openPrivateGames } from "../src/private-games.js";
 
@@ -52,6 +60,8 @@ async function world(
   maximum: number,
   onTestFinished: (cleanup: () => Promise<void>) => void,
   rules: object = {},
+  sqlite = storage(),
+  owner?: TestIssuer,
 ) {
   const directory = await mkdtemp(join(tmpdir(), "shared-private-game-store-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
@@ -59,7 +69,6 @@ async function world(
   await writeLighthouseGame(directory, { ...game, visitors: { maximum } }, "cyclic");
   const { definition } = (await privateGameDefinition(await localWorldSource(directory)))!;
   let shift = 0;
-  const sqlite = storage();
   const store = openGameStore(durableObjectGameSql(sqlite), () => Date.now() + shift);
   const { tenantId, worldId, timelineId } = definition.state;
   const games = openPrivateGames({
@@ -70,7 +79,7 @@ async function world(
     telemetry: {} as never,
     store,
     guest: { issuer: `${origin}/private-games`, audience: origin },
-    issuers: [],
+    issuers: owner ? [owner.setting] : [],
     keys: {},
     environment: "local",
   });
@@ -82,7 +91,12 @@ async function world(
       rule = resolve;
     });
   };
-  const { fetch } = games.bind(async () => undefined, undefined, undefined, referee);
+  const { fetch } = games.bind(
+    async () => (owner ? ("owner" as never) : undefined),
+    owner && (async () => ({ principalId: "owner", conversation: true, privateCognition: true })),
+    undefined,
+    referee,
+  );
   const call = async (route: string, token?: string, body?: object) => {
     const response = await fetch(
       new Request(`${origin}/v1/private-games${route}`, {
@@ -117,7 +131,7 @@ async function world(
   /** The game's state as its row holds it. */
   const row = (gameId: string) =>
     String(sqlite.db.prepare("SELECT state FROM games WHERE id = ?").get(gameId)?.state);
-  return { call, pending, store, later, observe, row };
+  return { call, fetch, pending, store, later, observe, row, sqlite };
 }
 
 it("keeps each visitor's action IDs, answers and calls their own, and asks the referee's question again once another visitor changed it", async ({
@@ -405,4 +419,115 @@ it("keeps a talk's question and answer once in the game's row, however many hear
       ]),
     );
   }
+});
+
+async function holdingRules() {
+  const stream = (await buildVisitorWorldSource()).manifest.randomStreams[0].name;
+  const pieces = ["Moth", "Lamp", "Tide", "Gull", "Rope"].map((name) => ({
+    id: `piece-${name.toLowerCase()}`,
+    name: `${name} card`,
+  }));
+  return { holdings: { stream, pieces, deal: 2, outside: "count" } };
+}
+
+it("lets a guest show, pass and play a piece over the act route and MCP, telling the other only that", async ({
+  onTestFinished,
+}) => {
+  const { call, fetch } = await world(2, onTestFinished, await holdingRules());
+  const ada = (await call("", undefined, { name: "Ada" })).body;
+  const id = `/${ada.answer.gameId}`;
+  const { invitation } = (await call(`${id}/invitations`, ada.token, {})).body;
+  const bo = (await call("/join", undefined, { invitation, name: "Bo" })).body;
+  const answerOf = (body: { answer: unknown }) => decodePrivateGameAnswer(body.answer);
+  const [first, second] = answerOf(ada).holding!.pieces;
+  const own = answerOf(bo).holding!;
+  expect(own).toMatchObject({ others: [{ id: "visitor-person-1", name: "Ada", count: 2 }] });
+
+  // A guest's app plays through the MCP act tool, which reaches the same route.
+  const client = new Client({ name: "guest", version: "1.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
+      fetch: async (url, init) =>
+        (await handleGuestMcpRequest(new Request(url, init), {
+          ownOrigin: origin,
+          games: fetch,
+          runtime: async () => Response.json({ error: "not_found" }, { status: 404 }),
+        })) as Response,
+    }),
+  );
+  onTestFinished(() => client.close());
+  const act = async (action: object) => {
+    const args = { gameId: ada.answer.gameId, token: ada.token, action };
+    const { content } = await client.callTool({ name: "act", arguments: args });
+    return JSON.parse((content as { text: string }[])[0]!.text);
+  };
+  const others = async () =>
+    JSON.stringify(
+      await Promise.all(
+        ["look", "journal", "perceptions?after=0", "score", "why", "recap"].map((route) =>
+          call(`${id}/${route}`, bo.token),
+        ),
+      ),
+    );
+  const personId = "visitor-person-2";
+  expect((await act({ kind: "play", pieceId: own.pieces[0]!.id })).refusal).toEqual({
+    code: "not-held",
+    reason: "You hold no such piece.",
+  });
+  expect((await act({ kind: "show", pieceId: first!.id, personId })).refusal).toBeUndefined();
+  const shown = await others();
+  expect(shown).toContain(`Ada showed you the ${first!.name}.`);
+  expect(shown).not.toContain(second!.name);
+  expect(shown).not.toContain(second!.id);
+
+  const passed = await call(`${id}/act`, ada.token, { kind: "pass", pieceId: first!.id, personId });
+  expect(answerOf({ answer: passed.body }).holding!.pieces).toEqual([second]);
+  expect((await act({ kind: "play", pieceId: second!.id })).holding.pieces).toEqual([]);
+  expect(await others()).toContain(`Ada played the ${second!.name}.`);
+  const looked = answerOf((await call(`${id}/look`, bo.token)).body);
+  expect(looked.holding!.pieces).toEqual([...own.pieces, first]);
+  const { journal } = decodePrivateGameJournal((await call(`${id}/journal`, ada.token)).body);
+  expect(journal.flatMap((entry) => (entry.kind === "action" ? [entry.action.kind] : []))).toEqual([
+    "show",
+    "pass",
+    "play",
+  ]);
+});
+
+it("deals each new game with holdings past the last, even from a store opened again", async ({
+  onTestFinished,
+}) => {
+  const rules = await holdingRules();
+  const first = await world(1, onTestFinished, rules);
+  const dealOf = (store: typeof first.store, answer: { gameId: string }) =>
+    store.inspectJournal(answer.gameId)?.[0];
+  const ada = (await first.call("", undefined, {})).body;
+  expect(ada.answer.holding.pieces).toHaveLength(2);
+  expect(dealOf(first.store, ada.answer)).toMatchObject({ deal: { draw: 0 } });
+  const kept = first.store.dealt() as { draw: number };
+  expect(kept.draw).toBeGreaterThan(0);
+
+  // The host opens its store again: the next game starts where the dealing stood, not at the first.
+  const again = await world(1, onTestFinished, rules, first.sqlite);
+  const bo = (await again.call("", undefined, {})).body;
+  expect(dealOf(again.store, bo.answer)).toMatchObject({ deal: kept });
+  expect((again.store.dealt() as { draw: number }).draw).toBeGreaterThan(kept.draw);
+});
+
+it("copies a game with holdings on the hands its source was dealt", async ({ onTestFinished }) => {
+  const owner = await createTestIssuer();
+  const { call, store } = await world(1, onTestFinished, await holdingRules(), undefined, owner);
+  await call("", undefined, {});
+  const ada = (await call("", undefined, {})).body;
+  const [first, second] = ada.answer.holding.pieces;
+  const id = `/${ada.answer.gameId}`;
+  expect((await call(`${id}/act`, ada.token, { kind: "play", pieceId: first.id })).status).toBe(
+    200,
+  );
+  const dealt = store.dealt();
+  const copy = await call(`${id}/copy`, await owner.mint("owner"), { position: 2 });
+  expect(copy).toMatchObject({ status: 200, body: { answer: { turn: 1 } } });
+  expect(copy.body.answer.holding.pieces).toEqual([second]);
+  // The copy spent no new deal, so the next game is dealt where it would have been.
+  expect(store.dealt()).toEqual(dealt);
 });

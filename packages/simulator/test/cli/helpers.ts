@@ -4,12 +4,34 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { expect } from "vitest";
 import { COMMANDS } from "../../cli/commands/index.js";
 import { runCli } from "../../cli/main.js";
 import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
 import { REPO_ROOT } from "../conformance/pack-source.js";
 
 export { REPO_ROOT };
+
+/** `pack winnability`'s route report for a world with nothing fastened or guarded. */
+/** The route report of a world with nothing in the way: each point named, then the win. */
+export const unguarded = (...points: string[]) => ({
+  goals: [...points.map((goal) => ({ goal, kind: "point" })), { goal: "win", kind: "win" }].map(
+    (goal) => ({
+      ...goal,
+      routes: [
+        {
+          written: true,
+          ways: [],
+          turns: expect.any(Number),
+          words: "Nothing fastened or guarded stands in the way.",
+        },
+      ],
+    }),
+  ),
+  complete: true,
+  checked: expect.any(Number),
+  words: "These are all the routes to each goal.",
+});
 export const CLI_PATH = join(REPO_ROOT, "packages/simulator/cli/clockgrove.mjs");
 
 export interface Envelope {

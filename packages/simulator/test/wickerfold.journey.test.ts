@@ -140,7 +140,8 @@ it("grows a watered crop to ripe and spoiled while dry crops wait, every unit wi
     until("day-3", 259_100_000n),
     until("day-8", 691_300_000n),
   ];
-  const run = await execute(steps);
+  // The crop spoils on day 6, the last thing the full record shows; the summary covers all eight.
+  const run = await execute([...steps.slice(0, 3), until("day-6", 460_000_000n)]);
   const stages = events(run)
     .filter((event) => event.type === "growth.stage-changed")
     .map(({ simulationTime, payload }) => `${simulationTime} ${JSON.stringify(payload)}`);

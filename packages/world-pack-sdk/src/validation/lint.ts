@@ -1,4 +1,5 @@
 import { worldEventVersion } from "@clockgrove/domain";
+import { unsortedMaterials } from "../elements.js";
 import type { WorldPackIssue } from "../errors.js";
 import type { ValidatedWorldPack } from "../manifest/types.js";
 
@@ -7,11 +8,20 @@ import type { ValidatedWorldPack } from "../manifest/types.js";
  * `UNKNOWN_EVENT_VERSION`: an event trigger names a world event type at a version other than its one
  * current version, so the rule never fires. Triggers on types outside the world vocabulary are not
  * judged here.
+ * `MATERIAL_UNSORTED`: no element class sorts a material the facts name, so fire, water, heat and cold
+ * leave the things made of it alone.
  */
 export function lintWorldPack(
-  pack: Pick<ValidatedWorldPack, "rules" | "ruleEntries">,
+  pack: Pick<ValidatedWorldPack, "rules" | "ruleEntries" | "facts" | "elementClasses">,
 ): WorldPackIssue[] {
-  return pack.rules.flatMap((rule, index) => {
+  const unsorted = unsortedMaterials(pack.facts ?? [], pack.elementClasses ?? []).map(
+    (material) => ({
+      code: "MATERIAL_UNSORTED",
+      path: "manifest.elementClasses",
+      message: `no element class sorts ${JSON.stringify(material)}; fire, water, heat and cold leave it alone`,
+    }),
+  );
+  const rules = pack.rules.flatMap((rule, index) => {
     const { trigger } = rule;
     if (trigger.kind !== "event") return [];
     const current = worldEventVersion(trigger.eventType);
@@ -24,4 +34,5 @@ export function lintWorldPack(
       },
     ];
   });
+  return [...rules, ...unsorted];
 }
