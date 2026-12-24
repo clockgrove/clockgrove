@@ -24,7 +24,7 @@ import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 // A cave game: a look by lantern light with two coins and 7 of 10 left in the lantern, the same
-// moment again, the next cave, then two dark places; and a market on a shared board.
+// moment again, the next cave, then two dark places; and a market with another visitor there.
 const fixture = JSON.parse(await readFile(here("fixtures/painting/answers.json"), "utf8"));
 const cave = (fixture.cave as unknown[]).map((answer) => decodePrivateGameAnswer(answer));
 const [market] = (fixture.shared as unknown[]).map((answer) => decodePrivateGameAnswer(answer));

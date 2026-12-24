@@ -39,8 +39,8 @@ An old drover sits in the drowned kiln. In a private game, `talk` to him there
 the dark, and what you said to him. With no model he pokes the ashes and says
 nothing. Talking to him never moves a thing or earns a point.
 
-Choose [one mode](../../../packages/simulator/docs/private-game.md#host-a-cave-session)
-for the installation. Call `cave.start()` per visitor for private copies.
-For a race, keep one `cave.shared(gameId)` board. Check sign-in and membership
-before calling `board.visitor(subjectId)` with the authenticated identity.
-Serialize turns and save each accepted record before acknowledging it.
+[Host the cave](../../../packages/simulator/docs/private-game.md#host-a-cave-session)
+with `cave.start()` per game. Serialize turns and save each accepted record before
+acknowledging it. Bellwater declares `"visitors": { "maximum": 2 }`: two visitors can
+play one game together, with the invitations of any
+[private game](../../../docs/protocols/private-games.md#play-together).

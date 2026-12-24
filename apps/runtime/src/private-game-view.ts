@@ -32,8 +32,6 @@ type PlayerAnswer = {
     keyof GameAnswer,
     | "look"
     | "speech"
-    | "credit"
-    | "burningLanterns"
     | "lightLeft"
     | "ruling"
     | "facts"
@@ -49,7 +47,6 @@ type PlayerAnswer = {
 } & {
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
   speech?: NonNullable<GameAnswer["speech"]>;
-  credit?: number;
   facts?: NonNullable<GameAnswer["facts"]>;
   knowHow?: ReturnType<typeof knowHowRecord>[];
   tiredness?: NonNullable<GameAnswer["tiredness"]>;
@@ -60,7 +57,6 @@ type PlayerAnswer = {
   together?: NonNullable<GameAnswer["together"]>;
   /** The player's own pieces, and what the pack lets them tell of the others'. */
   holding?: NonNullable<GameAnswer["holding"]>;
-  burningLanterns?: readonly string[];
   narrator?: Narrator;
   ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
   look:
@@ -141,8 +137,6 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     changes: answer.changes,
     found: answer.found,
     explanations: answer.explanations,
-    ...(answer.credit === undefined ? {} : { credit: answer.credit }),
-    ...(answer.burningLanterns === undefined ? {} : { burningLanterns: answer.burningLanterns }),
     ...(answer.lightLeft === undefined ? {} : { lightLeft: answer.lightLeft }),
     refusal: answer.refusal && playerRefusal(answer.refusal),
     people: answer.people,
