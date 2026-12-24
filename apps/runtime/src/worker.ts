@@ -2528,7 +2528,7 @@ export class RuntimeWorker {
         const bringing = await this.bindings.bringing?.(input, context);
         const cap = this.bindings.bringingCap;
         const bringingCap = cap === "invalid" ? { level: "off" as const } : cap;
-        const { presents, ...scope } = input as SettingsReadRequest;
+        const { presents, forms, ...scope } = input as SettingsReadRequest;
         result = {
           ...scope,
           privacyCeiling: context.privacyCeiling,
@@ -2542,6 +2542,7 @@ export class RuntimeWorker {
                   : { status: "allowed" },
           },
           ...(await this.mediaRead(scope, presents ?? "text", context)),
+          ...(forms?.length ? { forms } : {}),
           ...(bringing ? { bringing: capBringing(bringing, bringingCap) } : {}),
         };
       } else {
