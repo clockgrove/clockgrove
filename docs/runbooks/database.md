@@ -4,17 +4,17 @@ PostgreSQL journal events are canonical; actors, queues, caches, indexes, snapsh
 
 ## Schema upgrades
 
-Change [`db/schema`](../../db/schema) and add one data-preserving file that upgrades existing databases:
+Change [`db/schema`](../../db/schema) and add one data-preserving upgrade file:
 
 ```bash
 touch "db/migrations/$(date -u +%Y%m%d%H%M)-what-it-does.sql"
 ```
 
-Edit no list and take no number: `releases.json` is closed. Include policies, ownership and grants; deploy handles transactions, tracking and stamping. Upgrades run in name order. If `db:verify` refuses yours, rewrite it against current `main` and rename it with the current minute.
+Take no number: `releases.json` is closed. Include policies, ownership and grants; deploy handles transactions, tracking and stamping. They run in name order. If `db:verify` refuses yours, rewrite it against current `main` and rename it with the current minute.
 
 `pnpm check` (against `origin/main` or `CONTRACT_BASE_COMMIT`) refuses a schema change without a new upgrade, an edited or removed upgrade, transaction control, an empty file and a name over a day ahead.
 
-`pnpm run db:verify` (full Git history) upgrades from `main`, and from each earlier state that would run a later-named upgrade after yours. Each must equal a fresh installation's schema dump and roles, so clashing upgrades fail. Verify data preservation separately.
+`pnpm run db:verify` (full Git history) upgrades from `main`, and from each earlier state that would run a later-named upgrade after yours. Each must equal a fresh installation's schema dump and roles, so clashing upgrades fail. Check data preservation separately.
 
 [Deploy](infrastructure.md#database-upgrades) applies, in one transaction, files missing from `clockgrove_release.named_upgrades`; new databases record all. Databases with a numbered release's `clockgrove baseline sha256:<digest>` comment first get missing numbers.
 
