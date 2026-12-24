@@ -11,9 +11,10 @@ function list(names: readonly string[], none: string): string {
   return names.length === 0 ? none : names.join(", ");
 }
 
-/** A thing's name with its state, as the alt text and the plain map both say it. */
+/** A thing's name with what holds it and its state, as the alt text and the plain map say it. */
 export function seen(entry: SeenThing): string {
   const notes = [
+    ...(entry.holder === undefined ? [] : [`held by ${entry.holder.name}`]),
     ...(entry.lit === undefined ? [] : [entry.lit ? "lit" : "not lit"]),
     ...(entry.new ? ["new"] : []),
   ];
@@ -62,6 +63,9 @@ export function changesIn(since: NonNullable<View["since"]>, light: Light): stri
     ...things("you put down", since.dropped),
     ...things("now in view:", since.appeared),
     ...things("no longer in view:", since.gone),
+    ...since.held.map(
+      ({ name, by, now }) => `${name} is ${now ? "now" : "no longer"} held by ${by}`,
+    ),
     ...things("left:", since.left),
     ...things("now with you:", since.joined),
   ];

@@ -1,6 +1,7 @@
 import type { SettingsView } from "@clockgrove/contracts/client";
 import { AnswerHistory, deskRequest } from "./answer-history.js";
-import type { PrivateGameAnswer } from "./private-games.js";
+import type { PrivateGameAnswer, PrivateGameWhyChain } from "./private-games.js";
+import { WHY_PANELS, whyPanels } from "./why-chain.js";
 
 /** A picture of what the visitor perceives, drawn by the world's media desk. */
 export interface MediaDeskPicture {
@@ -17,6 +18,16 @@ export interface MediaDeskPainting {
   /** The painting's bytes in base64; the file carries the AI mark. */
   readonly image: string;
   /** Starts "Made by AI." and names every fact the painting shows. */
+  readonly alt: string;
+  readonly madeBy: "ai";
+}
+
+/** A Why strip the desk checked against its chain: one AI-made picture, labelled so. */
+export interface MediaDeskWhyStrip {
+  readonly type: string;
+  /** The strip's bytes in base64; the file carries the AI mark. */
+  readonly image: string;
+  /** Starts "Made by AI." and lists the captions in order. */
   readonly alt: string;
   readonly madeBy: "ai";
 }
@@ -164,6 +175,31 @@ export class MediaDeskPictures {
     return strip.every((panel) => panel !== null) ? (strip as Shown[]) : null;
   }
 
+  /**
+   * "Show me why": the chain's captions in order, at once, and the desk's comic strip of them. The
+   * strip is `null`, never rejects, and the captions stand alone, when nothing happened to the
+   * thing, media is off, comic strips are not allowed by the latest Settings read (in these no
+   * request is made), or the desk can't give a strip that passed its check.
+   */
+  showWhy(chain: PrivateGameWhyChain): {
+    readonly captions: readonly string[];
+    readonly strip: Promise<MediaDeskWhyStrip | null>;
+  } {
+    const captions = whyPanels(chain).map(({ caption }) => caption);
+    return {
+      captions,
+      strip: captions.length < WHY_PANELS.least ? Promise.resolve(null) : this.#whyStrip(chain),
+    };
+  }
+
+  async #whyStrip(chain: PrivateGameWhyChain): Promise<MediaDeskWhyStrip | null> {
+    const { gameId, guestId, thing, steps } = chain;
+    const signal = AbortSignal.timeout(this.#paintWaitMs);
+    const body = { chain: { gameId, guestId, thing, steps } };
+    const strip = shown(await this.#post("/why-strips", body, signal, "comic_strip"));
+    return strip === null || !("madeBy" in strip) ? null : strip;
+  }
+
   async #paint(
     answer: PrivateGameAnswer,
     before: PrivateGameAnswer | undefined,
@@ -184,8 +220,13 @@ export class MediaDeskPictures {
     return shown(await this.#post(path, body, signal));
   }
 
-  async #post(path: string, body: object, signal: AbortSignal): Promise<unknown> {
-    const pass = this.#settings?.media.picture.allowed ? this.#settings.mediaPass : undefined;
+  async #post(
+    path: string,
+    body: object,
+    signal: AbortSignal,
+    kind: "picture" | "comic_strip" = "picture",
+  ): Promise<unknown> {
+    const pass = this.#settings?.media[kind].allowed ? this.#settings.mediaPass : undefined;
     if (this.#desk === undefined || this.#url === undefined || pass === undefined) return null;
     try {
       const response = await this.#fetch(new URL(path, this.#desk), {

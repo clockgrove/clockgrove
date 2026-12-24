@@ -103,8 +103,10 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
   Existing directories remain unchanged (exit 2). No media generation or paid calls.
 - [`pack from-text --brief <draft.json> --out <dir>`](../../world-toolchain/docs/distribution.md) checks winnability before saving text worlds.
 - [`pack winnability --pack <dir> [--max-positions <n>]`](private-game.md#check-winnability), covering shared play when a pack declares several visitors, [expeditions](private-game.md#expedition-winnability)
-  and [shared caves](private-game.md#cave-turns). Use [`pack winnability-worst-case --pack <dir> [--max-positions <n>]`](private-game.md#cave-turns)
+  and [caves played together](private-game.md#cave-turns). Use [`pack winnability-worst-case --pack <dir> [--max-positions <n>]`](private-game.md#cave-turns)
   to check solo play against every legal cave decision.
+- [`pack make --pack <dir> (--seed <n> | --record <file>) --out <dir>`](made-worlds.md) makes a
+  checked world from a generator pack and a seed, with no model, or replays a made world's record.
 - `pack validate --pack <dir>`: runs `validateWorldPack` and `lintWorldPack`. `result` is
   `{ packId, version, findings }`; lint `findings` are advisory and never change the exit code. An SDK
   refusal (for example `HASH_MISMATCH` with its manifest path) exits 1. A directory without a readable
@@ -134,7 +136,7 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
 | `golden-match` | each scenario | The embedded reference is exactly the reference of the scenario bundle; a mismatch names the differing parts (`GOLDEN_MISMATCH`, `GOLDEN_MISSING`). |
 
 Checks run in that order, the last two per scenario in name order. If the embedded source cannot be
-rebuilt, every later check is `skipped`. A scenario that is not SDK resource JSON, or that `runScenario`
+rebuilt, every later check is `skipped`. A scenario that isn't SDK resource JSON, or that `runScenario`
 refuses, fails `scenario-assertions` and skips `golden-match`.
 
 ## Simulation state file

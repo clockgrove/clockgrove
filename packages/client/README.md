@@ -173,7 +173,7 @@ Trusted visitors: `start(token)`. Leaders `invite`/`withdrawInvitation`/`remove`
 
 [Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent`/`whyRefusal` take one-based positions. Newer codes set `unknownCode: true`; HTTP errors throw `ApiRefusal`.
 
-Answers add `people`, `speech`, `explanations` (`whyDecisions`), AI-disclosed `ruling` (`decodeRefereeRuling`). Actions: `talk`, `say`, `give`, `wait`, `deposit`, `referee`; `visitorRequest` builds `use`/`referee`. `perceptions` long-polls; shared caves: `mode`, `credit`, `burningLanterns`, `recall`.
+Answers add `people`, `speech`, `explanations` (`whyDecisions`), AI-disclosed `ruling` (`decodeRefereeRuling`). Actions: `talk`, `say`, `give`, `wait`, `deposit`, `referee`; `visitorRequest` builds `use`/`referee`. `perceptions` long-polls; a game someone joined: `recall`.
 
 [Client calls](../../docs/protocols/private-games.md#client-calls) cover `recordCall`, `completeCall`, owner-only `calls`. Responses expose `callSequence`.
 

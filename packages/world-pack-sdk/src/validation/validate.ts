@@ -71,6 +71,7 @@ import {
 } from "../materials.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
 import { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "../visitor-policy.js";
+import { parseWorldGenerator, WORLD_GENERATOR_TYPE } from "../world-generator.js";
 import {
   catalogOf,
   checkPlaceHierarchy,
@@ -894,6 +895,7 @@ export async function validateWorldPackSource(
   let externalObservationPolicySeen = false;
   let graphExtractionPolicySeen = false;
   let visitorPolicySeen = false;
+  let generatorSeen = false;
   let visitorPolicy: VisitorPolicy | undefined;
   let deathPolicySeen = false;
   let ecologyEnvelopePolicySeen = false;
@@ -1032,6 +1034,13 @@ export async function validateWorldPackSource(
       visitorPolicySeen = true;
       const visitor = parseVisitorPolicy(decoded, policy.loc);
       visitorPolicy = visitor;
+      const holdings = visitor.game?.holdings;
+      if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
+        fail(
+          "INVALID_POLICY",
+          `${policy.loc}.game.holdings.stream`,
+          "holdings stream is not declared in manifest.randomStreams",
+        );
       if (visitor.mobility) {
         checkVisitorReferences(
           visitor.mobility.archetypes,
@@ -1063,6 +1072,21 @@ export async function validateWorldPackSource(
             "INVALID_POLICY",
             `${policy.loc}.game.characters[${i}].id`,
             movableCharacterMessage(entity, why),
+          );
+      });
+      return;
+    }
+    if (isRecord(decoded) && decoded.type === WORLD_GENERATOR_TYPE) {
+      if (generatorSeen) fail("DUPLICATE_POLICY", policy.loc, "at most one world generator");
+      generatorSeen = true;
+      const generator = parseWorldGenerator(decoded, policy.loc);
+      const kinds = new Set(archetypes.map(({ entry }) => entry.id));
+      generator.items.forEach((part, i) => {
+        if (!kinds.has(part.archetype))
+          fail(
+            "INVALID_POLICY",
+            `${policy.loc}.items[${i}].archetype`,
+            "expected a manifest archetype",
           );
       });
       return;
@@ -1119,7 +1143,7 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${CRISIS_REFERRAL_POLICY_TYPE}, ${AI_DISCLOSURE_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE}, ${VISITOR_POLICY_TYPE} and clockgrove.death-policy policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${CRISIS_REFERRAL_POLICY_TYPE}, ${AI_DISCLOSURE_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE}, ${VISITOR_POLICY_TYPE}, ${WORLD_GENERATOR_TYPE} and clockgrove.death-policy policies are supported`,
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));

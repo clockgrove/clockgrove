@@ -1,4 +1,9 @@
 {
+  "test/bellwater-together.journey.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Two guests win Bellwater together through /mcp: one starts and invites, the other joins, and each banks a treasure."
+  },
   "test/branch-promotion-delivery.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 11.6,
@@ -939,7 +944,7 @@
   "test/shared-private-game-store.journey.test.ts": {
     "tier": 0,
     "seconds": 2,
-    "claim": "In a shared private game each visitor's action IDs, stored answers and calls stay their own, invitations fill open seats without withdrawing one early, a member's repeat join keeps the game alive, the game's turns are everyone's together, and a referee ruling another visitor made impossible is refused naming the change, while a game nobody joined refuses it after any turn as before."
+    "claim": "In a shared private game each visitor's action IDs, stored answers and calls stay their own, invitations fill open seats without withdrawing one early, a member's repeat join keeps the game alive, the game's turns are everyone's together, and a referee ruling another visitor made impossible is refused naming the change, while a game nobody joined refuses it after any turn as before. Guests show, pass and play hidden pieces over the act route and MCP, each new game is dealt past the last, and a copy keeps its source's hands."
   },
   "test/shared-private-game-leave.journey.test.ts": {
     "tier": 0,
@@ -999,7 +1004,7 @@
   "test/cave-games.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 15,
-    "claim": "Private cave games isolate inventories and replay live choices under the spend cap, the packed client decodes daylight, lantern and dark, one shared treasure race replays with signed-in player identities, and all of it is played on /v1/private-games."
+    "claim": "Private cave games isolate inventories and replay live choices under the spend cap asking characters by the visitor's name, and the packed client decodes daylight, lantern and dark, all of it played on /v1/private-games."
   },
   "test/world-mcp-game-events.journey.postgres.test.ts": {
     "tier": 0,

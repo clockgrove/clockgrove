@@ -16,6 +16,8 @@ export interface SeenThing {
   readonly lit?: boolean;
   /** In none of the visitor's earlier answers; never set when those are not all known. */
   readonly new?: true;
+  /** Only for a thing in or on another: what holds it, as the look names it. */
+  readonly holder?: { readonly id: string; readonly name: string };
 }
 
 export interface SeenPerson {
@@ -62,6 +64,13 @@ export interface View {
     readonly appeared: readonly { readonly id: string; readonly name: string }[];
     /** Things seen or carried then and neither now. */
     readonly gone: readonly { readonly id: string; readonly name: string }[];
+    /** Things in view then and now that another thing in view now holds (`now`) or let go of. */
+    readonly held: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly by: string;
+      readonly now: boolean;
+    }[];
     /** People present then and not now. */
     readonly left: readonly { readonly id: string; readonly name: string }[];
     /** People present now and not then; none after a move. */
@@ -87,15 +96,17 @@ function mayBeAmong(ids: Iterable<string>): (entry: { id: string }) => boolean {
     all.has(id) || (id.startsWith(FORMS[0]) && !!group) || (id.startsWith(FORMS[1]) && !!own);
 }
 
-function thing(
-  entry: { id: string; name: string; lit?: boolean },
-  isNew: (entry: { id: string }) => boolean,
-): SeenThing {
+type Entry = { id: string; name: string; lit?: boolean; container?: { id: string; name: string } };
+
+function thing(entry: Entry, isNew: (entry: { id: string }) => boolean): SeenThing {
   return {
     id: entry.id,
     name: entry.name,
     ...(entry.lit === undefined ? {} : { lit: entry.lit }),
     ...(isNew(entry) ? { new: true as const } : {}),
+    ...(entry.container === undefined
+      ? {}
+      : { holder: { id: entry.container.id, name: entry.container.name } }),
   };
 }
 
@@ -103,8 +114,8 @@ interface Now {
   place: string;
   light: Light;
   moves: number | undefined;
-  things: { id: string; name: string; lit?: boolean }[];
-  carried: { id: string; name: string; lit?: boolean }[];
+  things: Entry[];
+  carried: Entry[];
   people: PrivateGameAnswer["people"];
 }
 
@@ -135,6 +146,34 @@ function without<T extends Named>(entries: readonly T[], others: readonly Named[
     const at = left.indexOf(id);
     if (at >= 0) left.splice(at, 1);
     return at < 0;
+  });
+}
+
+/** Each handle once: a group's things share one, listed once for each holder. */
+const once = (entries: readonly Named[]) =>
+  [...new Map(entries.map(({ id, name }) => [id, name]))].map(([id, name]) => ({ id, name }));
+
+/**
+ * Things in view both then and now whose holder changed. An answer names no holder the visitor has
+ * not found, so one counts only when both answers show it; a handle several things share tells
+ * nothing of any one of them.
+ */
+function heldSince(last: Now, current: Now) {
+  const only = (entries: readonly Entry[], id: string) => {
+    const [entry, another] = entries.filter((other) => other.id === id);
+    return another === undefined ? entry : undefined;
+  };
+  const shows = ({ things, carried }: Now, id: string) =>
+    [...things, ...carried].some((entry) => entry.id === id);
+  return current.things.flatMap(({ id, name, container: to }) => {
+    const then = only(last.things, id);
+    if (then === undefined || only(current.things, id) === undefined) return [];
+    const from = then.container;
+    if (from?.id === to?.id) return [];
+    if (to !== undefined) return shows(last, to.id) ? [{ id, name, by: to.name, now: true }] : [];
+    return from !== undefined && shows(current, from.id)
+      ? [{ id, name, by: from.name, now: false }]
+      : [];
   });
 }
 
@@ -203,10 +242,9 @@ export function buildView(
       : last.place !== current.place;
   // Only a move or the light changes which handle a thing goes by; the line then says that change,
   // and what may be the same thing under its other handle is not said to have come or gone.
+  const renamed = moved || (last.light === "dark") !== (current.light === "dark");
   const same = (entries: readonly Named[]) =>
-    moved || (last.light === "dark") !== (current.light === "dark")
-      ? mayBeAmong(entries.map(({ id }) => id))
-      : among(entries);
+    renamed ? mayBeAmong(entries.map(({ id }) => id)) : among(entries);
   // What the hands hold more or fewer of than before.
   const more = without(current.carried, last.carried);
   const fewer = without(last.carried, current.carried);
@@ -215,12 +253,10 @@ export function buildView(
   const wentDown = among(fewer);
   const shownBefore = same([...last.things, ...last.carried]);
   const shownNow = same([...current.things, ...current.carried]);
-  const gone = new Map(
-    [
-      ...last.things.filter(not(shownNow)),
-      ...fewer.filter(not(same([...current.things, ...more]))),
-    ].map(({ id, name }) => [id, name]),
-  );
+  const gone = [
+    ...last.things.filter(not(shownNow)),
+    ...fewer.filter(not(same([...current.things, ...more]))),
+  ];
   return {
     ...view,
     since: {
@@ -229,10 +265,11 @@ export function buildView(
       ...(last.light === current.light ? {} : { light: last.light }),
       relit,
       taken: came.filter(reachable).map(named),
-      dropped: current.things.filter(wentDown).map(named),
+      dropped: once(current.things.filter(wentDown)),
       gained: came.filter(not(reachable)).map(named),
-      appeared: moved ? [] : current.things.filter(not(shownBefore)).map(named),
-      gone: [...gone].map(([id, name]) => ({ id, name })),
+      appeared: moved ? [] : once(current.things.filter(not(shownBefore))),
+      gone: once(gone),
+      held: renamed ? [] : heldSince(last, current),
       left: last.people.filter(({ id }) => !present.has(id)).map(named),
       joined: moved ? [] : current.people.filter(not(among(last.people))).map(named),
     },

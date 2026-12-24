@@ -2,7 +2,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type Desk, MAX_BYTES } from "./desk.js";
-import type { Paintings, Pictures, Sounds } from "./picture/index.js";
+import type { Paintings, Pictures, Sounds, WhyStrips } from "./picture/index.js";
 import { REFUSAL_STATUS, type Refusal } from "./refusals.js";
 import { loadUploadPage, PAGE_HEADERS } from "./upload.js";
 
@@ -129,7 +129,7 @@ export const MIN_OWNER_TOKEN_LENGTH = 16;
 function partOf(method: string | undefined, path: string): DeskPart | undefined {
   // Sounds are mixed, free, from the look file, as pictures are drawn from it.
   if (method === "POST" && (path === "/pictures" || path === "/sounds")) return "pictures";
-  if (method === "POST" && (path === "/paintings" || path === "/strips")) return "making";
+  if (method === "POST" && ["/paintings", "/strips", "/why-strips"].includes(path)) return "making";
   if (path === "/upload" || path.startsWith("/upload/")) return "uploads";
   if (path === "/intake" || path === "/links" || path === "/erase") return "uploads";
   if (path === "/appeals" || ID.test(path)) return "uploads";
@@ -143,6 +143,7 @@ export function createDeskServer(
     readonly ownerToken: string;
     readonly pictures?: Pictures;
     readonly paintings?: Paintings;
+    readonly whyStrips?: WhyStrips;
     readonly sounds?: Sounds;
     /** The parts that are on; all of them unless named. */
     readonly parts?: ReadonlySet<DeskPart>;
@@ -221,7 +222,7 @@ export function createDeskServer(
   async function holder(
     request: IncomingMessage,
     response: ServerResponse,
-    kind: "picture" | "ambient_sound" = "picture",
+    kind: "picture" | "ambient_sound" | "comic_strip" = "picture",
   ) {
     const may = await desk.mayMake(bearer(request), kind);
     if (typeof may !== "string") return may;
@@ -268,6 +269,24 @@ export function createDeskServer(
         );
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
     if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
+    if (made === "superseded") return send(response, 409, { error: "superseded" });
+    send(response, 200, made);
+  }
+
+  // The chain behind a thing as one strip, or in words when no strip passed its check; dropped once
+  // the caller goes or asks again.
+  async function whyStrip(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const strips = options.whyStrips;
+    if (strips === undefined) return send(response, 404, { error: "not-found" });
+    const passHolder = await holder(request, response, "comic_strip");
+    if (passHolder === undefined) return;
+    const body = await readJson(request, PICTURE_JSON_LIMIT);
+    if (body === undefined) response.setHeader("connection", "close");
+    const gone = new AbortController();
+    response.on("close", () => gone.abort());
+    const made =
+      body === undefined ? "invalid" : await strips.strip(passHolder, body.chain, gone.signal);
+    if (made === "invalid") return send(response, 400, { error: "invalid-chain" });
     if (made === "superseded") return send(response, 409, { error: "superseded" });
     send(response, 200, made);
   }
@@ -336,6 +355,7 @@ export function createDeskServer(
     if (method === "POST" && path === "/pictures") return picture(request, response);
     if (method === "POST" && path === "/paintings") return painting(request, response, false);
     if (method === "POST" && path === "/strips") return painting(request, response, true);
+    if (method === "POST" && path === "/why-strips") return whyStrip(request, response);
     if (method === "POST" && path === "/sounds") return sound(request, response);
     if (method === "POST" && path === "/budget") {
       const budget = await desk.budget(bearer(request));

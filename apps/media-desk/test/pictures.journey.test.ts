@@ -103,6 +103,7 @@ describe("pictures of what a visitor perceives", () => {
         gained: [],
         appeared: [],
         gone: [{ id: "beacon.hammer", name: "Hammer" }],
+        held: [],
         left: [],
         joined: [],
       },
@@ -131,6 +132,7 @@ describe("pictures of what a visitor perceives", () => {
       gained: [],
       appeared: [],
       gone: hallThings.map((name) => ({ id: expect.any(String), name })),
+      held: [],
       left: [{ id: "visitor-person-2", name: "Bo" }],
       joined: [],
     });

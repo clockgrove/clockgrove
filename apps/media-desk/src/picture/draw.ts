@@ -12,11 +12,11 @@ const xmlText = (value: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&apos;");
 
-function base64(bytes: Uint8Array): string {
+export function base64(bytes: Uint8Array): string {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
 
-function svg(width: number, height: number, body: readonly string[]): string {
+export function svg(width: number, height: number, body: readonly string[]): string {
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
     `<rect width="${width}" height="${height}" fill="#ffffff"/>`,
@@ -26,7 +26,7 @@ function svg(width: number, height: number, body: readonly string[]): string {
   ].join("\n");
 }
 
-function label(x: number, y: number, words: string, anchor = "middle", size = 14): string {
+export function label(x: number, y: number, words: string, anchor = "middle", size = 14): string {
   return `<text x="${x}" y="${y}" font-family="sans-serif" font-size="${size}" text-anchor="${anchor}" fill="#000000">${xmlText(words)}</text>`;
 }
 
@@ -91,14 +91,57 @@ function styled(view: View, look: Look): string | undefined {
     entries: readonly T[],
     slots: readonly Point[],
     key: (entry: T) => string,
+    unseen = 0,
   ) => {
     entries.slice(0, slots.length).forEach((entry, index) => {
       token(key(entry), slots[index] as Point, entry.new);
     });
-    const more = entries.length - slots.length;
+    const more = Math.max(0, entries.length - slots.length) + unseen;
     const last = slots.at(-1);
     if (more > 0 && last !== undefined)
       body.push(label(last[0] + look.token[0], last[1] + 5, `+${more}`, "start"));
+  };
+  // A holder may lie here or be carried, so it is looked for in both rows, loose things first: a
+  // group's handle can name a loose thing and a held one.
+  const entries = [...view.things, ...view.carried];
+  const holders = new Map<string, SeenThing>();
+  for (const entry of [...entries.filter((e) => !e.holder), ...entries.filter((e) => e.holder)])
+    if (!holders.has(entry.id)) holders.set(entry.id, entry);
+  /** The thing at the bottom of an entry's holders. */
+  const bottom = (entry: SeenThing): SeenThing => {
+    const passed = new Set([entry]);
+    for (let at = entry; ; ) {
+      const holder = at.holder && holders.get(at.holder.id);
+      // Holders under one group's handle can lead back to themselves.
+      if (holder === undefined || passed.has(holder)) return at;
+      passed.add(holder);
+      at = holder;
+    }
+  };
+  const roots = new Map(entries.map((entry) => [entry, bottom(entry)]));
+  /**
+   * A row of things: a held thing sits on the token of the thing at the bottom of its holders,
+   * stacked by half a token; one whose bottom holder has no slot counts among those that do not fit.
+   */
+  const things = (listed: readonly SeenThing[], slots: readonly Point[]) => {
+    const own = listed.filter((entry) => roots.get(entry) === entry);
+    const at = new Map(own.slice(0, slots.length).map((entry, index) => [entry, slots[index]!]));
+    const held = entries.filter((entry) => {
+      const root = roots.get(entry)!;
+      return root !== entry && own.includes(root);
+    });
+    const unseen = held.filter((entry) => !at.has(roots.get(entry)!)).length;
+    // The holders first, so a held thing is drawn over its holder.
+    row(own, slots, thingKey, unseen);
+    const stacked = new Map<SeenThing, number>();
+    for (const entry of held) {
+      const root = roots.get(entry)!;
+      const base = at.get(root);
+      if (base === undefined) continue;
+      const height = (stacked.get(root) ?? 0) + 1;
+      stacked.set(root, height);
+      token(thingKey(entry), [base[0], base[1] - (look.token[1] >> 1) * height], entry.new);
+    }
   };
   row(
     view.people,
@@ -106,8 +149,8 @@ function styled(view: View, look: Look): string | undefined {
     (person: SeenPerson) => `person.${person.kind}`,
   );
   token("you", relative(look.slots.you), false);
-  row(view.things, look.slots.things.map(relative), thingKey);
-  row(view.carried, look.slots.carried, thingKey);
+  things(view.things, look.slots.things.map(relative));
+  things(view.carried, look.slots.carried);
   return svg(width, height, body);
 }
 
@@ -217,14 +260,19 @@ export function plainMap(view: View): string {
     placed.push([wayLines(way), next.value[1]]);
   }
   const hidden = view.ways.length - placed.length;
-  const here = view.things.map(seen);
-  const shown = here.length > HERE_LINES ? here.slice(0, HERE_LINES - 1) : here;
+  // When not all fit, the held things come first, and those past the box get a line each below.
+  const full = view.things.length > HERE_LINES;
+  const held = view.things.filter((entry) => entry.holder);
+  const here = full ? [...held, ...view.things.filter((entry) => !entry.holder)] : view.things;
+  const shown = full ? here.slice(0, HERE_LINES - 1) : here;
+  const below = full ? held.slice(shown.length) : [];
+  const more = here.length - shown.length - below.length;
   const inner = PLACE_WIDTH - 12;
   const place: Line[] = [
     ...lined(view.place, inner, 16),
     ...lined(LIGHT[view.light], inner, 12),
-    ...shown.flatMap((words) => lined(words, inner, 12)),
-    ...(shown.length < here.length ? lined(`+${here.length - shown.length} more`, inner, 12) : []),
+    ...shown.flatMap((entry) => lined(seen(entry), inner, 12)),
+    ...(more > 0 ? lined(`+${more} more`, inner, 12) : []),
   ];
   const rows = [0, 1, 2].map((row) =>
     Math.max(
@@ -255,6 +303,7 @@ export function plainMap(view: View): string {
   );
   body.push(...block(place, 320, placeTop));
   const lines = [
+    ...below.map((entry) => `Here: ${seen(entry)}`),
     ...(hidden > 0 ? [`+${hidden} more ways out`] : []),
     `You carry: ${view.carried.length === 0 ? "nothing" : view.carried.map(seen).join(", ")}`,
     `With you: ${view.people.length === 0 ? "no one" : view.people.map(person).join(", ")}`,

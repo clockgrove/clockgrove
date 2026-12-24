@@ -396,10 +396,10 @@ when the player hears it stop and one for listening. Both awards are needed to w
 }
 ```
 
-An ordinary game can declare how many visitors may share it with
+An ordinary game or a `cave` can declare how many visitors may share it with
 `"visitors": { "maximum": 3 }`. Without it, a game has one visitor. The engine
-sets the ceiling at 8, and validation refuses a maximum above it. A `cave` or
-`expedition` game takes no `visitors`.
+sets the ceiling at 8, and validation refuses a maximum above it. An `expedition`
+game takes no `visitors`.
 
 Fire is off unless an ordinary game says `"fire": true` (any other value is refused
 `INVALID_POLICY`). Then dry fuel catches, spreads and burns
@@ -641,9 +641,52 @@ rest is warm. See [private games](../../simulator/docs/private-game.md#know-how-
 for how it rises and passes. A `cave` or `expedition` game takes neither
 `knowHow` nor `tiredness`.
 
+### Holdings
+
+An ordinary game can deal each visitor `holdings`: pieces only they and the rules know, such as a
+hand of cards, a secret role or a sealed bid.
+
+```json
+{
+  "stream": "cards",
+  "pieces": [
+    { "id": "key", "name": "Tower key", "description": "A brass key card." },
+    { "id": "moth", "name": "Moth" },
+    { "id": "gull", "name": "Gull" }
+  ],
+  "deal": 1,
+  "outside": "count",
+  "needs": [
+    {
+      "when": { "kind": "moved", "spaceId": "beacon.tower" },
+      "piece": "key",
+      "refusal": "The tower door wants a key."
+    }
+  ]
+}
+```
+
+- `stream` names one of the manifest's `randomStreams`; validation refuses any other. Each game
+  shuffles the pieces from it.
+- `pieces` lists 1 to 64 pieces, each with a distinct `id`, a `name` of at most 64 characters
+  and an optional `description`. Two alike cards are two ids with one name.
+- `deal` is how many pieces each visitor gets on starting or joining, at most the number of pieces.
+- `outside` says what the other visitors can tell from outside: `"count"`, how many pieces each
+  visitor beside them holds, or `"nothing"`.
+- Optional `needs` refuses an act to a visitor who does not hold `piece`, with the `refusal`
+  words. `when` is an event as a point's, but never a sound's.
+
+A cave or an expedition takes no `holdings`. [Private games](../../simulator/docs/private-game.md#holdings)
+describes play.
+
+**Holdings are hidden from other visitors, not from the world's owner.** The host keeps every
+game's whole journal and state, which name every visitor's pieces, and anyone with the pack's
+recorded random streams can work out a deal. Use holdings for play, never for stakes: no money,
+prizes or anything that must stay secret from the owner.
+
 ## Cave policy
 
-For a cave, supply `cave` inside `game`, and optionally `characters`. The SDK validates the following
+For a cave, supply `cave` inside `game`, and optionally `characters` and `visitors`. The SDK validates the following
 authoring contract. Starting positions come from the pack's seeded actors.
 The visitor entry is home.
 
@@ -651,11 +694,6 @@ The visitor entry is home.
   unique `id`, each with a positive integer `weight` and optional `sound`
   of `hum` or `ring`. Total weight must be a safe integer. Use the entity's
   `group` for a shared noun such as stone.
-- Set `renewal` to `"per-visitor"` for a shared installation where each visitor
-  starts with fresh treasures, gear, puzzles and character decisions. The first
-  accepted turn journals the renewal once for that subject. Returning visitors
-  keep their progress. Omit the field for a single contested set of items and
-  puzzles. The rule has no effect on private play.
 - `lightId` names an item with `light: true`. `treasures` lists one or more
   distinct item IDs to return home. The light, fork and exchange trinkets
   are separate from the treasures and from each other.
