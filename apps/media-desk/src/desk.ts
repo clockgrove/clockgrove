@@ -23,6 +23,7 @@ import type {
   Keeper,
   KnownImageMatcher,
   Ledger,
+  LineCheck,
   MadeMedia,
   MakeAnswer,
   MakeKind,
@@ -34,6 +35,8 @@ import type {
   PaintingCount,
   ReadRequest,
   ShadowDecider,
+  SpeechLine,
+  SpokenLine,
   Transcriber,
 } from "./ports.js";
 import { type Refusal, type RefusalCategory, refusal } from "./refusals.js";
@@ -183,6 +186,19 @@ export interface Desk {
     request: ReadRequest<T>,
     options: { readonly signal: AbortSignal },
   ): Promise<Making<T | null>>;
+  /**
+   * Speaks a radio play's lines through the maker in one call, after reserving the speech route's
+   * most per line from the owner's budget; as `make` for cancelling. `off` without speech set.
+   */
+  speak(
+    lines: readonly SpeechLine[],
+    options: { readonly signal: AbortSignal },
+  ): Promise<Making<SpokenLine[]>>;
+  /** Checks one spoken line against its words, as `make` reserves. */
+  checkLine(
+    line: SpokenLine,
+    options: { readonly signal: AbortSignal },
+  ): Promise<Making<LineCheck>>;
   /** The answer to a page upload, for the world and sender of its ticket only. */
   pageAnswer(answerRequestToken: string): Promise<PageAnswerView | undefined>;
   /** Whether the owner's budget is spent, for a world that asks with its signed budget request. */
@@ -194,10 +210,12 @@ export interface Desk {
    */
   mayMake(
     passToken: string,
-    kind: "picture" | "ambient_sound",
+    kind: "picture" | "ambient_sound" | "voice",
   ): Promise<PassHolder | "not-allowed" | "budget-spent">;
-  /** The painter and reader when making is on. */
-  makers(): { readonly painter: string; readonly reader: string } | undefined;
+  /** The painter and reader when making is on, and whether it speaks. */
+  makers():
+    | { readonly painter: string; readonly reader: string; readonly speaks: boolean }
+    | undefined;
   /** Counts one painting's check for the owner, per world and painter model. */
   countPainting(world: string, model: string, passed: boolean): void;
 }
@@ -1044,30 +1062,34 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
    * for it.
    */
   function making<T>(
-    call: MakeKind | "read",
+    call: MakeKind | "read" | "speech" | "check",
     media: readonly Uint8Array[],
     signal: AbortSignal,
     work: (maker: Maker) => Promise<MakeAnswer<T>>,
     drop: (value: T) => void,
+    calls = 1,
   ): Promise<Making<T>> {
-    const answered = makeOnce(call, media, signal, work, drop);
+    const answered = makeOnce(call, media, signal, work, drop, calls);
     checking.add(answered);
     void answered.finally(() => checking.delete(answered)).catch(noop);
     return answered;
   }
 
   async function makeOnce<T>(
-    call: MakeKind | "read",
+    call: MakeKind | "read" | "speech" | "check",
     media: readonly Uint8Array[],
     signal: AbortSignal,
     work: (maker: Maker) => Promise<MakeAnswer<T>>,
     drop: (value: T) => void,
+    calls: number,
   ): Promise<Making<T>> {
     if (maker === undefined || closing) return { ok: false, error: "off", costMicrousd: 0 };
+    if ((call === "speech" || call === "check") && !maker.speaks)
+      return { ok: false, error: "off", costMicrousd: 0 };
     if (signal.aborted) return { ok: false, error: "cancelled", costMicrousd: 0 };
     if (media.some((bytes) => playerMedia.has(digest(bytes))))
       return { ok: false, error: "player-media", costMicrousd: 0 };
-    const ceiling: CostCeiling = { maxCostMicrousd: () => maker.maxCostMicrousd(call) };
+    const ceiling: CostCeiling = { maxCostMicrousd: () => maker.maxCostMicrousd(call) * calls };
     try {
       const answer = await paid(
         { signal, match: "none" },
@@ -1218,6 +1240,23 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       return { ...second, costMicrousd };
     },
 
+    speak(lines, { signal }) {
+      return making(
+        "speech",
+        [],
+        signal,
+        (chosen) => chosen.speak(lines, { signal }),
+        (spoken) => {
+          for (const line of spoken) line.bytes.fill(0);
+        },
+        lines.length,
+      );
+    },
+
+    checkLine(line, { signal }) {
+      return making("check", [], signal, (chosen) => chosen.checkLine(line, { signal }), noop);
+    },
+
     async link(worldRequestToken) {
       const request = await verified(() => tickets.verifyWorldRequest(worldRequestToken, "link"));
       return request === undefined ? undefined : keeper.link(request.item);
@@ -1254,7 +1293,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     },
 
     makers() {
-      return maker === undefined ? undefined : { painter: maker.painter, reader: maker.reader };
+      return maker === undefined
+        ? undefined
+        : { painter: maker.painter, reader: maker.reader, speaks: maker.speaks };
     },
 
     countPainting(world, model, passed) {

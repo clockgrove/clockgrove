@@ -157,7 +157,11 @@ export async function createSounds(
         view,
         type: mixed.mediaType,
         bytes: mixed.bytes,
-        transcript: mixed.transcript.map(({ start, end, name }) => ({ start, end, words: name })),
+        transcript: mixed.transcript.map((line) => ({
+          start: line.start,
+          end: line.end,
+          words: "name" in line ? line.name : line.words,
+        })),
       };
     },
   };

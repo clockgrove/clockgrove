@@ -1,0 +1,297 @@
+// Issue 1800: a turn heard as a radio play, and the place's sound alone. Speech, the line check and
+// made sounds answer from recorded answers through Assetgrove's own replaceable seams, offline.
+import { createHash } from "node:crypto";
+import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { PreparedCall } from "@clockgrove/assetgrove-make";
+import { MEDIA_REFUSAL_SENTENCES, MediaDeskRadio } from "@clockgrove/client";
+import { openBlobStore } from "@clockgrove/grovestore";
+import { afterEach, expect, it } from "vitest";
+import { WaveFile } from "wavefile";
+import { assetgroveMaker, assetgroveMixer } from "../src/adapters/assetgrove.js";
+import { createDesk } from "../src/desk.js";
+import { groveShelf } from "../src/keep.js";
+import { LookError, readLook } from "../src/picture/look.js";
+import type { Mixer, MixPart } from "../src/ports.js";
+import { createRadio } from "../src/radio/play.js";
+import { readSet, readySet, soundSource } from "../src/radio/set.js";
+import { VOICE_STYLES } from "../src/radio/voices.js";
+import { createDeskServer } from "../src/server.js";
+import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
+
+const ink = fileURLToPath(new URL("fixtures/pictures/ink/picture", import.meta.url));
+const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+function tone(seconds: number, hertz: number): Uint8Array {
+  const samples = Float32Array.from(
+    { length: Math.round(seconds * 24_000) },
+    (_, i) => Math.sin((2 * Math.PI * hertz * i) / 24_000) * (0.5 + 0.4 * Math.sin(i / 900)),
+  );
+  const file = new WaveFile();
+  file.fromScratch(1, 24_000, "32f", samples);
+  return file.toBuffer();
+}
+const RADIO = {
+  narrator: "fable",
+  voices: { Mara: "onyx" },
+  inhabitant: "echo",
+  visitor: "nova",
+  places: { "Cave mouth": { ambience: "wind", floor: "stone" }, "Dry hall": { floor: "wood" } },
+  things: { cup: "glass", bone: "bone" },
+  sounds: { hum: "hum" },
+};
+async function lookWith(radio: unknown) {
+  const dir = await mkdtemp(join(tmpdir(), "radio-"));
+  await cp(ink, dir, { recursive: true });
+  const look = JSON.parse(await readFile(join(dir, "look.json"), "utf8"));
+  await writeFile(join(dir, "look.json"), JSON.stringify({ ...look, radio }));
+  return readLook(dir);
+}
+const thing = (id: string) => ({ id, name: id === "cup" ? "Cup" : "Bone", description: "Old." });
+const HUM = { sound: "hum", text: "A low hum comes from the west.", exit: "west" };
+function answer(turn: number, place: string, extra: Record<string, unknown> = {}) {
+  return {
+    gameId: "cave",
+    guestId: "g1",
+    turn,
+    score: 0,
+    outcome: "playing",
+    look: { ok: true, name: place, description: `${place}: wet stone.`, exits: [], entities: [] },
+    light: "lantern",
+    inventory: [],
+    people: [],
+    ...extra,
+  };
+}
+const MARA = { speaker: { id: "mara", name: "Mara", kind: "inhabitant" }, text: "Mind the drop." };
+
+/** A desk speaking through the library on recorded answers; `heard` says how each line comes back. */
+async function radioDesk(
+  options: { budget?: number; heard?: Record<string, string>; set?: string; kept?: string } = {},
+) {
+  const calls: PreparedCall[] = [];
+  const maker = assetgroveMaker({
+    painter: { model: "openai/gpt-image-2", maxCostMicrousd: 60_000 },
+    sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxCostMicrousd: 20_000 },
+    reader: { maxCostMicrousd: 5_000 },
+    speech: { maxCostMicrousd: 5_000 },
+    check: { maxCostMicrousd: 2_000 },
+    provider: async (call) => {
+      calls.push(call);
+      const seconds = call.kind === "speech" ? 0.6 + call.prompt.length / 40 : 1.5;
+      const media = { mediaType: "audio/wav", bytes: tone(seconds, 300 + calls.length * 50) };
+      return { requestId: `r${calls.length}`, costUsd: 0.001, media };
+    },
+    checkSpeech: async ({ script }) => ({
+      status: (options.heard?.[script] ?? "pass") as "pass",
+      costUsd: 0.0005,
+      estimated: false,
+    }),
+  });
+  const set = await recordedDeps("clear", {
+    maker,
+    sweepEveryMs: 0,
+    ...(options.budget === undefined ? {} : { budgetMicrousd: options.budget }),
+  });
+  const desk = await createDesk(set.deps);
+  const kept = options.kept ?? (await mkdtemp(join(tmpdir(), "radio-kept-")));
+  const store = await openBlobStore(`file://${kept}`);
+  const real = assetgroveMixer();
+  const mixes: { parts: readonly MixPart[]; files: string[] }[] = [];
+  const mixer: Mixer = {
+    ...real,
+    mix(parts, files, o) {
+      mixes.push({ parts, files: parts.map(({ file }) => sha(files.get(file) as Uint8Array)) });
+      return real.mix(parts, files, o);
+    },
+  };
+  const look = await lookWith(RADIO);
+  const sounds = options.set === undefined ? readySet() : await readSet(options.set);
+  const radio = createRadio({
+    desk,
+    look: { ...look!, radio: look!.radio! },
+    mixer,
+    sounds: soundSource(sounds, desk, groveShelf(store, "sounds")),
+    shelf: groveShelf(store, "radio"),
+  });
+  const server = createDeskServer(desk, { ownerToken: OWNER_TOKEN, radio });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  closing.push(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await desk.close();
+  });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = async (
+    path: string,
+    body: unknown,
+    media = path === "/radio" ? "voice" : "ambient_sound",
+  ) => {
+    const response = await fetch(`${url}${path}`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${await set.worldPass(media)}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, body: (await response.json()) as Record<string, any> };
+  };
+  const allowed = { allowed: true } as const;
+  const client = new MediaDeskRadio({ deskUrl: url });
+  const media = {
+    picture: allowed,
+    ambient_sound: allowed,
+    voice: allowed,
+    comic_strip: allowed,
+    gazette: allowed,
+    video: allowed,
+  };
+  client.useSettings({ media, mediaPass: await set.worldPass("voice ambient_sound") });
+  return { calls, mixes, post, client, kept };
+}
+const closing: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of closing.splice(0)) await close();
+});
+const speechVoices = (calls: PreparedCall[]) =>
+  calls.filter((c) => c.kind === "speech").map((c) => c.voice?.id);
+
+it("plays a turn as a radio play: the look file's voices, every line checked, sounds from their direction, labelled AI-made", async () => {
+  const { calls, mixes, client } = await radioDesk();
+  const now = answer(1, "Cave mouth", { speech: [MARA], heard: [HUM], sounds: [HUM.text] });
+  const off = client.turn(now as never);
+  expect([off.answer, await off.play]).toEqual([now, null]);
+  expect(calls).toEqual([]);
+  client.sound(true);
+  const play = (await client.turn(now as never).play) as Record<string, any>;
+  expect(play).toMatchObject({ madeBy: "ai", label: "Made by AI.", type: "audio/mpeg" });
+  expect(speechVoices(calls)).toEqual(["fable", "onyx"]);
+  expect(calls.every((c) => c.kind !== "speech" || Object.hasOwn(VOICE_STYLES, c.voice!.id))).toBe(
+    true,
+  );
+  expect(play.transcript.map(({ start, end, ...rest }: Record<string, unknown>) => rest)).toEqual([
+    { name: "Made by AI." },
+    { name: "Cave mouth: wind." },
+    { name: "A low hum comes from the west." },
+    { speaker: "Narrator", words: "Cave mouth: wet stone." },
+    { speaker: "Mara", words: "Mind the drop." },
+  ]);
+  const hum = mixes[0]!.parts.find((part) => "name" in part && part.name === HUM.text);
+  expect(hum).toMatchObject({ role: "bed", pan: -1, distanceM: 2 });
+  // A voice is a style the desk names; anyone's own voice can't be asked for.
+  await expect(lookWith({ ...RADIO, narrator: "Morgan Freeman" })).rejects.toThrow(LookError);
+  await expect(lookWith({ ...RADIO, voices: { Mara: { sample: "mara.wav" } } })).rejects.toThrow(
+    LookError,
+  );
+});
+
+it("sends no clip whose line fails its check, and the words stand alone", async () => {
+  const { post, client } = await radioDesk({ heard: { "Mind the drop.": "mismatch" } });
+  const now = answer(1, "Cave mouth", { speech: [MARA] });
+  expect((await post("/radio", { answer: now })).body).toEqual({
+    sent: false,
+    why: "check",
+    words: ["Cave mouth: wet stone.", "Mind the drop."],
+  });
+  client.sound(true);
+  const turn = client.turn(now as never);
+  expect([turn.answer, await turn.play]).toEqual([now, null]);
+});
+
+it("keeps a clip for its moment, and asking again or replaying returns the kept one", async () => {
+  const { post, kept } = await radioDesk();
+  const now = answer(2, "Cave mouth", { speech: [MARA] });
+  const first = await post("/radio", { answer: now });
+  expect(first.body.sent).toBe(true);
+  // Another desk on the owner's same bucket replays it, and calls no model.
+  const later = await radioDesk({ kept });
+  expect((await later.post("/radio", { answer: now })).body).toEqual(first.body);
+  expect(later.calls).toEqual([]);
+});
+
+it("stops at the owner's budget, tells the player, and play goes on in words", async () => {
+  // Two lines reserve 10,000 µUSD of speech: past a budget of 6,000, no call goes out.
+  const { calls, client, post } = await radioDesk({ budget: 6_000 });
+  client.sound(true);
+  const now = answer(1, "Cave mouth", { speech: [MARA] });
+  const turn = client.turn(now as never);
+  expect([turn.answer, await turn.play]).toEqual([
+    now,
+    { told: MEDIA_REFUSAL_SENTENCES.budget_spent },
+  ]);
+  expect(calls).toEqual([]);
+  expect((await post("/radio", { answer: now })).body).toMatchObject({
+    sent: false,
+    why: "budget",
+  });
+});
+
+it("the place's sound follows its state, and is silent where nothing is heard", async () => {
+  const { post } = await radioDesk();
+  const names = async (now: unknown, before?: unknown) =>
+    (await post("/ambience", { answer: now, before })).body.transcript?.map(
+      (l: { name: string }) => l.name,
+    );
+  const mouth = answer(1, "Cave mouth", { heard: [HUM], sounds: [HUM.text] });
+  // The hum is not in the set: it is made, so this clip is labelled AI-made.
+  expect(await names(mouth)).toEqual(["Made by AI.", "Cave mouth: wind.", HUM.text]);
+  // The lantern is lit and the hum is gone: the place changed, and so does its sound.
+  expect(await names(answer(2, "Cave mouth", { heard: [], sounds: [] }), mouth)).toEqual([
+    "Cave mouth: wind.",
+  ]);
+  // A place with no sound of its own, where nothing is heard: silence.
+  expect((await post("/ambience", { answer: answer(3, "Dry hall") })).body).toEqual({
+    silent: true,
+  });
+});
+
+it("a dropped thing sounds of its material and floor; only a sound the set lacks is made, then kept", async () => {
+  const { mixes, post, calls } = await radioDesk();
+  const before = answer(1, "Cave mouth", { inventory: [thing("cup"), thing("bone")] });
+  const now = answer(2, "Cave mouth", {
+    look: { ...before.look, entities: [thing("cup"), thing("bone")] },
+  });
+  expect((await post("/radio", { answer: now, before })).body.sent).toBe(true);
+  const files = mixes[0]!.files;
+  expect(files).toContain(sha(readySet().get("drop.glass.stone")!.bytes));
+  const made = () => calls.filter((c) => c.kind === "sound-effect").map((c) => c.prompt);
+  expect(made()).toEqual(["something made of bone dropped on a stone floor"]);
+  await post("/radio", { answer: { ...now, turn: 4 }, before: { ...before, turn: 3 } });
+  expect(made()).toHaveLength(1);
+  // The owner's own set replaces the ready-made one.
+  const dir = await mkdtemp(join(tmpdir(), "set-"));
+  await writeFile(join(dir, "steps.wav"), tone(1, 500));
+  await writeFile(join(dir, "set.json"), JSON.stringify({ "footsteps.stone": "steps.wav" }));
+  const own = await radioDesk({ set: dir });
+  const moved = answer(5, "Cave mouth", {});
+  await own.post("/radio", { answer: moved, before: answer(4, "Dry hall") });
+  expect(own.mixes[0]!.files).toContain(sha(tone(1, 500)));
+});
+
+it("a shared game's hum stops where the lantern is lit, at the line that tells it", async () => {
+  const { post, mixes } = await radioDesk();
+  const stop = {
+    kind: "sound-stopped",
+    text: "The hum breaks off.",
+    cause: 1,
+    act: "light",
+    position: 3,
+    sound: "hum",
+  };
+  const before = answer(1, "Cave mouth", { mode: "shared", heard: [HUM], sounds: [HUM.text] });
+  const now = answer(2, "Cave mouth", { mode: "shared", heard: [], sounds: [], changes: [stop] });
+  const { body } = await post("/radio", { answer: now, before });
+  expect(body.words).toEqual(["The hum breaks off."]);
+  const line = body.transcript.find((l: { words?: string }) => l.words === stop.text);
+  const hum = body.transcript.filter((l: { name?: string }) => l.name === HUM.text);
+  expect(hum.length).toBeGreaterThan(0);
+  expect(Math.max(...hum.map((l: { end: number }) => l.end))).toBeCloseTo(line.start, 1);
+  expect(
+    mixes[0]!.parts
+      .filter((p) => "name" in p && p.name === HUM.text)
+      .every((p) => p.start < line.start),
+  ).toBe(true);
+});

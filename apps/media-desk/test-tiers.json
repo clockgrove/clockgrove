@@ -83,5 +83,10 @@
     "tier": 0,
     "seconds": 2,
     "claim": "Drawn pictures, uploads and making are turned on separately and each asks only for its own settings, naming the missing ones with their part; uploads need every check and a budget, as making does, with no default; a pictures-only desk started by its own command draws, answers media-part-off for uploads and loads no provider."
+  },
+  "test/radio.journey.test.ts": {
+    "tier": 0,
+    "seconds": 13,
+    "claim": "With sound on, a turn's own words come back as a radio play in the look file's style voices, every line checked against its script and none sent that fails, over the place's sound and heard sounds from their direction, stopped at the line that tells it; it is labelled AI-made, kept for its moment, stops at the owner's budget with the player told, and its sounds come from the replaceable ready-made set, a missing one made once and kept."
   }
 }

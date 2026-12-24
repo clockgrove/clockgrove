@@ -1,6 +1,7 @@
 // A world's look file: `picture/look.json` in the world's own directory, read only by the desk.
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, normalize, sep } from "node:path";
+import { isVoiceStyle, VOICE_STYLES } from "../radio/voices.js";
 
 export type LookKind = "board" | "map" | "card";
 export type Point = readonly [number, number];
@@ -28,6 +29,27 @@ export interface LookSound {
   readonly bytes: Uint8Array;
 }
 
+/** A place as the radio play hears it: its own sound, and what its floor is made of. */
+export interface RadioPlace {
+  readonly ambience?: string;
+  readonly floor?: string;
+}
+
+/** How a world sounds as a radio play. Voices are styles (`VOICE_STYLES`); sounds are set keys. */
+export interface LookRadio {
+  readonly narrator: string;
+  /** A character's voice by the name the answer gives them. */
+  readonly voices: ReadonlyMap<string, string>;
+  /** The voice of anyone else, by kind. */
+  readonly inhabitant: string;
+  readonly visitor: string;
+  readonly places: ReadonlyMap<string, RadioPlace>;
+  /** What each thing is made of, by its id. */
+  readonly things: ReadonlyMap<string, string>;
+  /** The sound key of each standing sound, by its id; without one it is made from its words. */
+  readonly sounds: ReadonlyMap<string, string>;
+}
+
 export interface Look {
   readonly kind: LookKind;
   readonly style: string;
@@ -49,6 +71,8 @@ export interface Look {
   readonly pieces: ReadonlyMap<string, Piece>;
   /** Which sound stands for which fact; empty when the world sends no sound. */
   readonly sounds: ReadonlyMap<string, LookSound>;
+  /** How the world sounds as a radio play; absent when the look file gives no `radio`. */
+  readonly radio?: LookRadio;
 }
 
 /** The pieces every look file must give: the place by its light, a neighbour, and every token. */
@@ -175,6 +199,7 @@ export async function parseLook(
     "slots",
     "pieces",
     "sounds",
+    "radio",
   ]);
   const kind = root.kind;
   if (kind !== "board" && kind !== "map" && kind !== "card")
@@ -235,6 +260,8 @@ export async function parseLook(
   }
   if (places.size === 0) fail("places", "must name at least one place");
 
+  const radio = root.radio === undefined ? undefined : parseRadio(root.radio);
+
   const slotSource = object(root.slots, "slots");
   exact(slotSource, "slots", ["you", "things", "people", "carried"]);
   return {
@@ -254,5 +281,65 @@ export async function parseLook(
     },
     pieces,
     sounds,
+    ...(radio === undefined ? {} : { radio }),
+  };
+}
+
+const KEY = /^[a-z0-9][a-z0-9.:_-]{0,63}$/;
+
+function voice(value: unknown, path: string): string {
+  if (!isVoiceStyle(value))
+    fail(path, `must be one of the voice styles: ${Object.keys(VOICE_STYLES).join(", ")}`);
+  return value as string;
+}
+
+function key(value: unknown, path: string): string {
+  if (typeof value !== "string" || !KEY.test(value))
+    fail(path, "must be a lowercase key of 1 to 64 letters, digits and . : _ -");
+  return value as string;
+}
+
+function entries<T>(
+  value: unknown,
+  path: string,
+  read: (entry: unknown, at: string) => T,
+): ReadonlyMap<string, T> {
+  const source = value === undefined ? {} : object(value, path);
+  return new Map(
+    Object.entries(source).map(([name, entry]) => {
+      text(name, `${path} key`, 256);
+      return [name, read(entry, `${path}.${name}`)];
+    }),
+  );
+}
+
+function parseRadio(value: unknown): LookRadio {
+  const radio = object(value, "radio");
+  exact(radio, "radio", [
+    "narrator",
+    "voices",
+    "inhabitant",
+    "visitor",
+    "places",
+    "things",
+    "sounds",
+  ]);
+  return {
+    narrator: voice(radio.narrator, "radio.narrator"),
+    voices: entries(radio.voices, "radio.voices", voice),
+    inhabitant: voice(radio.inhabitant, "radio.inhabitant"),
+    visitor: voice(radio.visitor, "radio.visitor"),
+    places: entries(radio.places, "radio.places", (entry, at) => {
+      const place = object(entry, at);
+      exact(place, at, ["ambience", "floor"]);
+      return {
+        ...(place.ambience === undefined
+          ? {}
+          : { ambience: key(place.ambience, `${at}.ambience`) }),
+        ...(place.floor === undefined ? {} : { floor: key(place.floor, `${at}.floor`) }),
+      };
+    }),
+    things: entries(radio.things, "radio.things", key),
+    sounds: entries(radio.sounds, "radio.sounds", key),
   };
 }

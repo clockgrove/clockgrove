@@ -257,6 +257,9 @@ importers:
       '@clockgrove/application':
         specifier: workspace:*
         version: link:../../packages/application
+      '@clockgrove/assetgrove':
+        specifier: 1.3.0
+        version: 1.3.0(@aws-sdk/client-s3@3.1195.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1195.0)(@aws-sdk/s3-request-presigner@3.1195.0)(react@19.3.1)(supports-color@10.2.2)
       '@clockgrove/assetgrove-make':
         specifier: 1.3.0
         version: 1.3.0
@@ -287,6 +290,9 @@ importers:
       sharp:
         specifier: 0.35.5
         version: 0.35.5(@types/node@26.6.12)
+      wavefile:
+        specifier: 11.0.0
+        version: 11.0.0
     devDependencies:
       '@clockgrove/contracts':
         specifier: workspace:*
@@ -628,6 +634,12 @@ packages:
     peerDependencies:
       zod: 4.6.7
 
+  '@ai-sdk/anthropic@4.0.126':
+    resolution: {integrity: sha512-XxEpScftg7EmzA2SHBbE5HTn6jzUXvhAhM7WPQ7zST2eXofpLfffAu3TW98I82ytZDaD2fsteMZN0aBXQRwfnQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: 4.6.7
+
   '@ai-sdk/gateway@4.0.158':
     resolution: {integrity: sha512-kYAY2Ogh6T5+f0Zj87nfo37F3sV4k3fimsQVShM0no2h5FMLb/7Uflvz9I9gvcYBDEHVhHB8Yr7oOyUNRVWc3g==}
     engines: {node: '>=22'}
@@ -660,6 +672,12 @@ packages:
 
   '@ai-sdk/openai@4.0.126':
     resolution: {integrity: sha512-meqsWzIAUJopCIqJUVU6RuSUnXya8TLT6xrpAaFt0NjltLSWL9CEWsyooxcFxw/eJ7Maxnc56e6miz6Q4/+QXg==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: 4.6.7
+
+  '@ai-sdk/openai@4.0.142':
+    resolution: {integrity: sha512-TBYIIWWE/vuso81gznVD5Stad5fXyewZhWsA1P92LV/Oy2/7EU6sWD+SQB/4s4tAhVlBH41sbgWMR+OLGoKO2Q==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: 4.6.7
@@ -1051,8 +1069,97 @@ packages:
     engines: {node: '>=24'}
     hasBin: true
 
+  '@clockgrove/assetgrove@1.3.0':
+    resolution: {integrity: sha512-ItVGkRk/30FIjROJeDqyBRZuS49crVZute+PdrJ5znXeiv7bIwDRBF1QY3RkOi1fpIADeChJEWydZBX/ixRHrQ==}
+    engines: {node: '>=26'}
+    hasBin: true
+    peerDependencies:
+      '@aws-sdk/client-s3': ^3.1194.0
+      '@aws-sdk/lib-storage': ^3.1194.0
+      '@aws-sdk/s3-request-presigner': ^3.1194.0
+      '@clockgrove/groveconvert': ^1.5.0
+      '@elevenlabs/elevenlabs-js': 2.82.0
+      h264-mp4-encoder: 1.0.12
+      sherpa-onnx-node: ^2.0.4
+    peerDependenciesMeta:
+      '@aws-sdk/client-s3':
+        optional: true
+      '@aws-sdk/lib-storage':
+        optional: true
+      '@aws-sdk/s3-request-presigner':
+        optional: true
+      '@clockgrove/groveconvert':
+        optional: true
+      '@elevenlabs/elevenlabs-js':
+        optional: true
+      h264-mp4-encoder:
+        optional: true
+      sherpa-onnx-node:
+        optional: true
+
   '@clockgrove/grovestore@1.2.0':
     resolution: {integrity: sha512-NqPO4ZG48s1+/0Lq1sQ6K29SQZVZMmn2G8cZ67K4kO1RTJ3E1wgwEDxWljNHZaaUmuL6JSIExVwISGCiIWAsKw==}
+    engines: {node: '>=24'}
+    hasBin: true
+    peerDependencies:
+      '@anthropic-ai/claude-agent-sdk': ^0.3.353
+      '@aws-sdk/client-s3': ^3.1194.0
+      '@aws-sdk/credential-provider-ini': ^3.974.2
+      '@aws-sdk/credential-provider-node': ^3.973.2
+      '@aws-sdk/lib-storage': ^3.1194.0
+      '@aws-sdk/s3-request-presigner': ^3.1194.0
+      '@azure/identity': ^4.14.1
+      '@azure/storage-blob': ^12.34.0
+      '@google-cloud/storage': ^9.1.0
+      '@modelcontextprotocol/sdk': ^1.32.3
+      '@openai/agents': ^0.24.0
+      '@vercel/blob': ^3.0.1
+      ai: ^7.1.16
+      google-auth-library: ^11.4.1
+      react: ^19.3.1
+      svelte: ^5.63.0
+      vue: ^3.5.48
+      zod: ^4.6.7
+    peerDependenciesMeta:
+      '@anthropic-ai/claude-agent-sdk':
+        optional: true
+      '@aws-sdk/client-s3':
+        optional: true
+      '@aws-sdk/credential-provider-ini':
+        optional: true
+      '@aws-sdk/credential-provider-node':
+        optional: true
+      '@aws-sdk/lib-storage':
+        optional: true
+      '@aws-sdk/s3-request-presigner':
+        optional: true
+      '@azure/identity':
+        optional: true
+      '@azure/storage-blob':
+        optional: true
+      '@google-cloud/storage':
+        optional: true
+      '@modelcontextprotocol/sdk':
+        optional: true
+      '@openai/agents':
+        optional: true
+      '@vercel/blob':
+        optional: true
+      ai:
+        optional: true
+      google-auth-library:
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+      zod:
+        optional: true
+
+  '@clockgrove/grovestore@1.3.0':
+    resolution: {integrity: sha512-/6Hq8MZ9KcgawqjbS64bDxe6cTBlj5E/flk64DqnRPWR+xCokp5fCvgPuXrOnDbAl634cwbQAsU48918jAE+QA==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
@@ -1174,6 +1281,9 @@ packages:
   '@contentauth/c2pa-wasm@0.15.2':
     resolution: {integrity: sha512-AhZrMlXzrBQgqhVn9URlCDFk+ZzO2Wg1v8K9KAhYb7cFxDv/beXZZXaMaNDsHWwYLShNtOG+Hf4ltABZ98ElVw==}
 
+  '@contentauth/c2pa-wasm@0.15.3':
+    resolution: {integrity: sha512-ofUQHLXjarGf7xd14+9PqiMAO8Loj1x50rjcnlwF4zRObedwd3894heH1LpiLvJkO5+g9KmaiZYlIewiZLa+Ew==}
+
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
     engines: {node: '>=12'}
@@ -1181,6 +1291,10 @@ packages:
   '@cto.af/wtf8@1.0.1':
     resolution: {integrity: sha512-kl6pH/D6SOCqArCVBcx7E45urbzBAPNr4xkMMaRAjrFSeI3y/s2+x78x5H0/UNr6F4GCgdxooTutPCNRymVzMg==}
     engines: {node: '>=22'}
+
+  '@decimalturn/toml-patch@3.3.6':
+    resolution: {integrity: sha512-x73HVxlKdeiM7bXkMbnfx/DrT8+T2Yao8YDLBTv+k/YlhBJFad+FbbX5olzjwveqUTyA2doJiUZXy7yI3V+QPg==}
+    engines: {node: '>=16'}
 
   '@elevenlabs/elevenlabs-js@2.80.0':
     resolution: {integrity: sha512-0ZeOpmQ2yanafeJxO/sZ7P/okylNyO5U1zTuAh1olfwUuA4IDuJ9yNYbL/efd3yg1UjcQXNAmlEGl4UESjQ/Xw==}
@@ -1661,6 +1775,12 @@ packages:
     peerDependencies:
       '@octokit/core': '>=6'
 
+  '@octokit/plugin-paginate-rest@16.0.0':
+    resolution: {integrity: sha512-7RtUeGZypAK4EA4LrjTCnsLALNOoUcYh5vOnCNXpdIQVTQCPh4OFu7324iPqAls3KGgVnZktKUnNKZCOKyHrlA==}
+    engines: {node: '>= 20'}
+    peerDependencies:
+      '@octokit/core': '>=6'
+
   '@octokit/plugin-request-log@6.0.0':
     resolution: {integrity: sha512-UkOzeEN3W91/eBq9sPZNQ7sUBvYCqYbrrD8gTbBuGtHEuycE4/awMXcYvx6sVYo7LypPhmQwwpUe4Yyu4QZN5Q==}
     engines: {node: '>= 20'}
@@ -1923,6 +2043,9 @@ packages:
 
   '@tokenizer/token@0.3.0':
     resolution: {integrity: sha512-OvjF+z51L3ov0OyAU0duzsYuvO01PH7x4t6DJx+guahgTnBHkhJdG7soQeTSFLWN3efnHyibZ4Z8l2EuWwJN3A==}
+
+  '@tokenizer/token@1.0.0':
+    resolution: {integrity: sha512-Tjk9lFJpKHumVDx+AnOG4JZcdIiD2gbuJxDxaaS+5RJc3uM7vlxrH8UxTMehO1wg6JARkcohRqaECQ3vyw39gw==}
 
   '@turbo/darwin-64@2.11.14':
     resolution: {integrity: sha512-ti7YYdhZf2RemBVwDAl1fp3GfpnmSX/mT6tfMzAroFhg6r/b4fB+bTUGLCH8sHDe4Bg2uy91mM4ASsrc84NDRg==}
@@ -2445,6 +2568,9 @@ packages:
   cloudflare@5.2.0:
     resolution: {integrity: sha512-dVzqDpPFYR9ApEC9e+JJshFJZXcw4HzM8W+3DHzO5oy9+8rLC53G7x6fEf9A7/gSuSCxuvndzui5qJKftfIM9A==}
 
+  cmu-pronouncing-dictionary@3.0.0:
+    resolution: {integrity: sha512-6y5X4OxsYFnHERo6WSVPnLrk53G07MOQ8aUb2z555JgwynpbZsHR0a//WdN6DUcmE1j2auTF2TtL4PpoKze8QQ==}
+
   codec-parser@2.5.0:
     resolution: {integrity: sha512-Ru9t80fV8B0ZiixQl8xhMTLru+dzuis/KQld32/x5T/+3LwZb0/YvQdSKytX9JqCnRdiupvAvyYJINKrXieziQ==}
 
@@ -2533,6 +2659,10 @@ packages:
 
   devtools-protocol@0.0.1752859:
     resolution: {integrity: sha512-3W50vDp/n5eDCw6ibWNwGgzslPVoUp5/y4JZgf2e1X4nrEJCaa3tig9LcL50ZkMdVwtMWKKGGKt7cp8FO3DR8g==}
+
+  diff@8.0.4:
+    resolution: {integrity: sha512-DPi0FmjiSU5EvQV0++GFDOJ9ASQUVFh5kD+OzOnYdi7n3Wpm9hWWGfB/O2blfHcMVTL5WkQXSnRiK9makhrcnw==}
+    engines: {node: '>=0.3.1'}
 
   digest-fetch@1.3.0:
     resolution: {integrity: sha512-CGJuv6iKNM7QyZlM2T3sPAdZWd/p9zQiRNS9G+9COUCwzWFTs0Xp8NF5iePx7wtvhDykReiRRrSeNb4oMmB8lA==}
@@ -2887,6 +3017,10 @@ packages:
   ibantools@4.3.9:
     resolution: {integrity: sha512-PxQuxv1vq1CgOtfBZIMThZBZEi/hFMmPiAzq4QPx2rmbrUVF/p4dFqvk9e9Z+hVXZxUmdW1cgJh21lpt1UYZzg==}
 
+  icc@4.0.0:
+    resolution: {integrity: sha512-gtkfKMx/NzH2xWBz2LQ9PJgEnuQZSemzb+UVug5ZeJIpXv/rYKNcqPx+wMvvNnKufG6JeFR8QId6TwneSKsuFQ==}
+    engines: {node: '>=20'}
+
   ieee754@1.2.1:
     resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
 
@@ -3200,6 +3334,10 @@ packages:
 
   music-metadata@13.3.0:
     resolution: {integrity: sha512-irsFT46IbONtmL462plukGDogWOpX9Aj0ztxgfBIeggCQZqHUL9CaoLBjNLzAK5p5sPISAXRHxeeV95s2LkT6A==}
+    engines: {node: '>=20'}
+
+  music-metadata@13.5.1:
+    resolution: {integrity: sha512-9AEP7SguIiL7wMJe747HHBffeOajAZrD431/3LZQrWSNkbb3pel7Z2tfbBaRuiswtZh8LHqZjjXLOZgoVlFeCA==}
     engines: {node: '>=20'}
 
   mz@2.7.0:
@@ -3620,6 +3758,10 @@ packages:
   strnum@2.5.1:
     resolution: {integrity: sha512-UM4nTLWzQiDBseVxUGxN0wJzIk0UU89Qi7pKXz9qISo+lhviJikTuikBsK/oFRlpvYHvSdz0TVoLyQ+sEpYwxA==}
 
+  strtok3@10.10.1:
+    resolution: {integrity: sha512-uuXU2KlNtsS0DzVX2XrWkinJexA8aKUORvf4h1sbejC8YB572RgXo5iwo3hK/io/dEp77eR2101wHZF3Tm2z9A==}
+    engines: {node: '>=18'}
+
   strtok3@10.8.0:
     resolution: {integrity: sha512-e6bW3fD6V01DPmcbLfNtn0cjsiHvTKS/hivgbzqYMfHb/nLes4QQ0H5QBxlkPQayF4xv08AvlSgptGwN86Eemw==}
     engines: {node: '>=18'}
@@ -3662,6 +3804,11 @@ packages:
   tinyglobby@0.2.17:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
+
+  to-words@7.7.5:
+    resolution: {integrity: sha512-M9+KEyE6C2nXT1agktpH7wSzNVm1YpevmIJh7ZaKd6bSJ5x/uQ6sYMi1sv/cnv1yrIbKdu4SkGun5z1DN2HFnA==}
+    engines: {node: '>=20.0.0'}
+    hasBin: true
 
   token-types@6.2.0:
     resolution: {integrity: sha512-s9euYHM//T3loJtbNUYdbAzsMlvKBeRS+XCLFy+UGosMQH19Hwjap5k19i4PPAEJJBsVIpMpVTxl4fIqCuNfUg==}
@@ -3995,6 +4142,12 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
       zod: 4.6.7
 
+  '@ai-sdk/anthropic@4.0.126(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.97(zod@4.6.7)
+      zod: 4.6.7
+
   '@ai-sdk/gateway@4.0.158(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.39
@@ -4032,6 +4185,12 @@ snapshots:
     dependencies:
       '@ai-sdk/provider': 4.0.39
       '@ai-sdk/provider-utils': 5.0.86(zod@4.6.7)
+      zod: 4.6.7
+
+  '@ai-sdk/openai@4.0.142(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.97(zod@4.6.7)
       zod: 4.6.7
 
   '@ai-sdk/provider-utils@5.0.86(zod@4.6.7)':
@@ -4604,7 +4763,96 @@ snapshots:
       - supports-color
       - utf-8-validate
 
+  '@clockgrove/assetgrove@1.3.0(@aws-sdk/client-s3@3.1195.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1195.0)(@aws-sdk/s3-request-presigner@3.1195.0)(react@19.3.1)(supports-color@10.2.2)':
+    dependencies:
+      '@ai-sdk/anthropic': 4.0.126(zod@4.6.7)
+      '@ai-sdk/openai': 4.0.142(zod@4.6.7)
+      '@ai-sdk/openai-compatible': 3.0.110(zod@4.6.7)
+      '@alexanderolsen/libsamplerate-js': 2.1.2
+      '@audio/decode-opus': 1.3.3
+      '@audio/decode-vorbis': 1.3.4
+      '@audio/encode-mp3': 2.0.2
+      '@audio/encode-ogg': 1.3.2
+      '@audio/encode-opus': 1.3.3
+      '@audio/loudness-lufs': 1.2.0
+      '@audio/loudness-truepeak': 1.1.7
+      '@audio/weighting-k': 1.3.1
+      '@clockgrove/grovestore': 1.3.0(@aws-sdk/client-s3@3.1195.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1195.0)(@aws-sdk/s3-request-presigner@3.1195.0)(ai@7.1.16(zod@4.6.7))(react@19.3.1)(zod@4.6.7)
+      '@contentauth/c2pa-wasm': 0.15.3
+      '@decimalturn/toml-patch': 3.3.6
+      '@gltf-transform/core': 4.5.1
+      '@gltf-transform/extensions': 4.5.1
+      '@jsquash/webp': 1.5.0
+      '@modelcontextprotocol/server': 2.6.0
+      '@octokit/core': 7.0.8
+      '@octokit/plugin-paginate-rest': 16.0.0(@octokit/core@7.0.8)
+      '@xprite/pixelate': 0.2.3
+      ai: 7.1.16(zod@4.6.7)
+      ajv: 8.20.0
+      ajv-formats: 3.0.1
+      ase-parser: 0.0.19
+      asn1js: 4.1.0
+      cbor2: 2.4.2
+      cmu-pronouncing-dictionary: 3.0.0
+      colorjs.io: 0.7.1
+      diff: 8.0.4
+      eventsource-parser: 4.1.3
+      exif-reader: 2.0.3
+      fast-xml-parser: 5.12.1
+      fflate: 0.8.4
+      gltf-validator: 2.0.0-dev.3.10
+      icc: 4.0.0
+      jpeg-js: 0.4.4
+      jsonc-parser: 3.3.1
+      ktx-parse: 2.0.0
+      ktx2-encoder: 0.6.0
+      libheif-js: 1.23.7
+      maxrects-packer: 3.0.0
+      meshoptimizer: 1.3.0
+      mp4box: 2.6.0
+      mpg123-decoder: 1.0.3
+      music-metadata: 13.5.1(supports-color@10.2.2)
+      pkijs: 4.0.1(asn1js@4.1.0)
+      pngjs: 7.0.0
+      semver: 7.8.6
+      spdx-expression-parse: 5.0.0
+      to-words: 7.7.5
+      undici: 8.14.1
+      wavefile: 11.0.0
+      yaml: 2.9.1
+      zod: 4.6.7
+    optionalDependencies:
+      '@aws-sdk/client-s3': 3.1195.0
+      '@aws-sdk/lib-storage': 3.1195.0
+      '@aws-sdk/s3-request-presigner': 3.1195.0
+    transitivePeerDependencies:
+      - '@anthropic-ai/claude-agent-sdk'
+      - '@aws-sdk/credential-provider-ini'
+      - '@aws-sdk/credential-provider-node'
+      - '@azure/identity'
+      - '@azure/storage-blob'
+      - '@google-cloud/storage'
+      - '@modelcontextprotocol/sdk'
+      - '@openai/agents'
+      - '@vercel/blob'
+      - google-auth-library
+      - react
+      - supports-color
+      - svelte
+      - vue
+
   '@clockgrove/grovestore@1.2.0(@aws-sdk/client-s3@3.1195.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1195.0)(@aws-sdk/s3-request-presigner@3.1195.0)(ai@7.1.16(zod@4.6.7))(react@19.3.1)(zod@4.6.7)':
+    optionalDependencies:
+      '@aws-sdk/client-s3': 3.1195.0
+      '@aws-sdk/credential-provider-ini': 3.974.2
+      '@aws-sdk/credential-provider-node': 3.973.2
+      '@aws-sdk/lib-storage': 3.1195.0
+      '@aws-sdk/s3-request-presigner': 3.1195.0
+      ai: 7.1.16(zod@4.6.7)
+      react: 19.3.1
+      zod: 4.6.7
+
+  '@clockgrove/grovestore@1.3.0(@aws-sdk/client-s3@3.1195.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1195.0)(@aws-sdk/s3-request-presigner@3.1195.0)(ai@7.1.16(zod@4.6.7))(react@19.3.1)(zod@4.6.7)':
     optionalDependencies:
       '@aws-sdk/client-s3': 3.1195.0
       '@aws-sdk/credential-provider-ini': 3.974.2
@@ -4654,11 +4902,15 @@ snapshots:
 
   '@contentauth/c2pa-wasm@0.15.2': {}
 
+  '@contentauth/c2pa-wasm@0.15.3': {}
+
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.9
 
   '@cto.af/wtf8@1.0.1': {}
+
+  '@decimalturn/toml-patch@3.3.6': {}
 
   '@elevenlabs/elevenlabs-js@2.80.0':
     dependencies:
@@ -5012,6 +5264,11 @@ snapshots:
       '@octokit/core': 7.0.8
       '@octokit/types': 16.0.0
 
+  '@octokit/plugin-paginate-rest@16.0.0(@octokit/core@7.0.8)':
+    dependencies:
+      '@octokit/core': 7.0.8
+      '@octokit/types': 18.0.0
+
   '@octokit/plugin-request-log@6.0.0(@octokit/core@7.0.8)':
     dependencies:
       '@octokit/core': 7.0.8
@@ -5209,6 +5466,8 @@ snapshots:
   '@standard-schema/spec@1.1.0': {}
 
   '@tokenizer/token@0.3.0': {}
+
+  '@tokenizer/token@1.0.0': {}
 
   '@turbo/darwin-64@2.11.14':
     optional: true
@@ -5635,6 +5894,8 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
+  cmu-pronouncing-dictionary@3.0.0: {}
+
   codec-parser@2.5.0: {}
 
   color-convert@2.0.1:
@@ -5720,6 +5981,8 @@ snapshots:
   devtools-protocol@0.0.1182435: {}
 
   devtools-protocol@0.0.1752859: {}
+
+  diff@8.0.4: {}
 
   digest-fetch@1.3.0:
     dependencies:
@@ -5986,6 +6249,8 @@ snapshots:
       ms: 2.1.3
 
   ibantools@4.3.9: {}
+
+  icc@4.0.0: {}
 
   ieee754@1.2.1: {}
 
@@ -6258,6 +6523,18 @@ snapshots:
       debug: 4.4.3(supports-color@10.2.2)
       media-typer: 2.0.0
       strtok3: 10.8.0
+      token-types: 6.2.0
+      win-guid: 0.2.1
+    transitivePeerDependencies:
+      - supports-color
+
+  music-metadata@13.5.1(supports-color@10.2.2):
+    dependencies:
+      '@borewit/text-codec': 0.2.3
+      '@tokenizer/token': 0.3.0
+      debug: 4.4.3(supports-color@10.2.2)
+      media-typer: 2.0.0
+      strtok3: 10.10.1
       token-types: 6.2.0
       win-guid: 0.2.1
     transitivePeerDependencies:
@@ -6672,6 +6949,10 @@ snapshots:
     dependencies:
       anynum: 1.0.1
 
+  strtok3@10.10.1:
+    dependencies:
+      '@tokenizer/token': 1.0.0
+
   strtok3@10.8.0:
     dependencies:
       '@tokenizer/token': 0.3.0
@@ -6707,6 +6988,8 @@ snapshots:
     dependencies:
       fdir: 6.5.0(picomatch@4.0.7)
       picomatch: 4.0.7
+
+  to-words@7.7.5: {}
 
   token-types@6.2.0:
     dependencies:

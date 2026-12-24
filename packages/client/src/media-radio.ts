@@ -1,0 +1,173 @@
+import { MEDIA_REFUSAL_SENTENCES } from "@clockgrove/contracts/client";
+import type { MediaSettings } from "./media-pictures.js";
+import type { PrivateGameAnswer } from "./private-games.js";
+
+/** One entry of a clip's transcript: a sound by its name, or a line by its speaker and words. */
+export type MediaDeskRadioLine = { readonly start: number; readonly end: number } & (
+  | { readonly name: string }
+  | { readonly speaker: string; readonly words: string }
+);
+
+/** A turn as a radio play, made by AI: its audio, and when each line and sound plays. */
+export interface MediaDeskRadioPlay {
+  readonly madeBy: "ai";
+  /** `Made by AI.`, for the player to see with the clip. */
+  readonly label: string;
+  readonly type: string;
+  /** The clip's bytes, base64. */
+  readonly audio: string;
+  readonly transcript: readonly MediaDeskRadioLine[];
+}
+
+/** What the player is told instead of a clip: the owner's media budget is spent. */
+export interface MediaDeskRadioTold {
+  readonly told: string;
+}
+
+/** The place's sound alone, mixed by the world's media desk. */
+export interface MediaDeskAmbience {
+  readonly madeBy?: "ai";
+  readonly type: string;
+  readonly audio: string;
+  readonly transcript: readonly MediaDeskRadioLine[];
+}
+
+export interface MediaDeskRadioOptions {
+  /** The desk's address. Absent or empty, media is off and no request is ever made. */
+  readonly deskUrl?: string | null | undefined;
+  readonly fetch?: typeof globalThis.fetch;
+  /** How long to wait for a play before giving up on it; 70 s by default. */
+  readonly waitMs?: number;
+}
+
+/** Decision: the desk gives a play 60 s (`RADIO_DEADLINE_MS`), and its answer ten more to arrive. */
+export const MEDIA_DESK_RADIO_WAIT_MS = 70_000;
+
+function lines(value: unknown): MediaDeskRadioLine[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const read = value.flatMap((line: unknown): MediaDeskRadioLine[] => {
+    if (typeof line !== "object" || line === null) return [];
+    const { start, end, name, speaker, words } = line as Record<string, unknown>;
+    if (typeof start !== "number" || typeof end !== "number") return [];
+    if (typeof speaker === "string" && typeof words === "string")
+      return [{ start, end, speaker, words }];
+    return typeof name === "string" ? [{ start, end, name }] : [];
+  });
+  return read.length === value.length ? read : undefined;
+}
+
+/**
+ * Hears each turn as a radio play from the world's media desk, once the player turns sound on. The
+ * answer in words is handed back at once and stands alone; the play comes as its own promise. It
+ * resolves `null`, never rejects, when sound is off, media is off or the latest Settings read does
+ * not allow `voice` (no request is made), when a line failed its check, or when the desk is down,
+ * refuses or is slower than `waitMs`. When the owner's media budget is spent it resolves with what
+ * the player is told, and play goes on in words.
+ */
+export class MediaDeskRadio {
+  readonly #desk: string | undefined;
+  readonly #fetch: typeof globalThis.fetch;
+  readonly #waitMs: number;
+  #settings: MediaSettings | undefined;
+  #on = false;
+
+  constructor(options: MediaDeskRadioOptions = {}) {
+    this.#desk =
+      options.deskUrl === undefined || options.deskUrl === null || options.deskUrl.trim() === ""
+        ? undefined
+        : options.deskUrl;
+    this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.#waitMs = options.waitMs ?? MEDIA_DESK_RADIO_WAIT_MS;
+  }
+
+  /** Whether the player has turned sound on. It is off until they do. */
+  get soundOn(): boolean {
+    return this.#on;
+  }
+
+  /** The player turns sound on or off. */
+  sound(on: boolean): void {
+    this.#on = on;
+  }
+
+  /** Keeps the latest Settings read; until one allows `voice`, no play is asked for. */
+  useSettings(settings: MediaSettings): void {
+    this.#settings = settings;
+  }
+
+  /** The answer to one turn, unchanged and at once, and its radio play while sound is on. */
+  turn(
+    answer: PrivateGameAnswer,
+    before?: PrivateGameAnswer,
+  ): {
+    readonly answer: PrivateGameAnswer;
+    readonly play: Promise<MediaDeskRadioPlay | MediaDeskRadioTold | null>;
+  } {
+    return { answer, play: this.#on ? this.play(answer, before) : Promise.resolve(null) };
+  }
+
+  async play(
+    answer: PrivateGameAnswer,
+    before?: PrivateGameAnswer,
+  ): Promise<MediaDeskRadioPlay | MediaDeskRadioTold | null> {
+    const told = { told: MEDIA_REFUSAL_SENTENCES.budget_spent };
+    const voice = this.#settings?.media.voice;
+    if (voice?.allowed === false && voice.reason === "budget_spent") return told;
+    const body = await this.#ask("/radio", "voice", answer, before);
+    if (body === "budget") return told;
+    if (body === undefined) return null;
+    if (body.sent === false) return body.why === "budget" ? told : null;
+    const transcript = lines(body.transcript);
+    const { madeBy, label, type, audio } = body;
+    if (
+      madeBy !== "ai" ||
+      typeof label !== "string" ||
+      typeof type !== "string" ||
+      typeof audio !== "string" ||
+      transcript === undefined
+    )
+      return null;
+    return { madeBy, label, type, audio, transcript };
+  }
+
+  /** The sound of the visitor's place alone, or `null` where they hear nothing or it can't come. */
+  async place(
+    answer: PrivateGameAnswer,
+    before?: PrivateGameAnswer,
+  ): Promise<MediaDeskAmbience | null> {
+    if (!this.#on) return null;
+    const body = await this.#ask("/ambience", "ambient_sound", answer, before);
+    if (body === undefined || body === "budget" || body.silent !== false) return null;
+    const transcript = lines(body.transcript);
+    const { madeBy, type, audio } = body;
+    if (typeof type !== "string" || typeof audio !== "string" || transcript === undefined)
+      return null;
+    return { ...(madeBy === "ai" ? { madeBy } : {}), type, audio, transcript };
+  }
+
+  async #ask(
+    path: string,
+    kind: "voice" | "ambient_sound",
+    answer: PrivateGameAnswer,
+    before: PrivateGameAnswer | undefined,
+  ): Promise<Record<string, unknown> | "budget" | undefined> {
+    const pass = this.#settings?.media[kind].allowed ? this.#settings.mediaPass : undefined;
+    if (this.#desk === undefined || pass === undefined) return undefined;
+    try {
+      const response = await this.#fetch(new URL(path, this.#desk), {
+        method: "POST",
+        headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" },
+        body: JSON.stringify(before === undefined ? { answer } : { answer, before }),
+        signal: AbortSignal.timeout(this.#waitMs),
+      });
+      if (response.status === 402) return "budget";
+      if (!response.ok) return undefined;
+      const body: unknown = await response.json();
+      return typeof body === "object" && body !== null
+        ? (body as Record<string, unknown>)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+}

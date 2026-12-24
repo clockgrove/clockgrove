@@ -316,7 +316,7 @@ Every store call carries its own time limit (`STORE_CALL_MS`, 20 s). The holding
 
 The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-separated: `pictures` (drawn pictures), `uploads` (players' photos and recordings) and `making` (made pictures and sound). Each part asks only for what it uses, and the desk reads no setting of a part that is off.
 
-- **Off answers plainly.** A route of a part that is off answers `503 { "error": "media-part-off", "part" }` and reads nothing the sender sent. `POST /pictures` and `POST /sounds` belong to `pictures`, because a sound is mixed from the look file and costs nothing, as a drawn picture is. `POST /paintings` and `POST /strips` belong to `making`. The intake, upload page, appeal, link, erase and owner-appeal routes belong to `uploads`. `GET /owner/counts` and `POST /budget` belong to the whole desk. With `making` off, `Desk.make` and `Desk.read` answer `off`.
+- **Off answers plainly.** A route of a part that is off answers `503 { "error": "media-part-off", "part" }` and reads nothing the sender sent. `POST /pictures` and `POST /sounds` belong to `pictures`, because a sound is mixed from the look file and costs nothing, as a drawn picture is. `POST /paintings`, `POST /strips`, `POST /radio` and `POST /ambience` belong to `making`. The intake, upload page, appeal, link, erase and owner-appeal routes belong to `uploads`. `GET /owner/counts` and `POST /budget` belong to the whole desk. With `making` off, `Desk.make` and `Desk.read` answer `off`.
 - **Off loads nothing.** Each part's providers are loaded by a dynamic `import()` only when it is on: the upload checks (`src/checks.ts`: Rekognition, Anthropic, OpenAI and the gateway judge) and Assetgrove's library (`src/adapters/assetgrove.ts`). A desk with drawn pictures alone loads none of them.
 - **Uploads take every check.** Every upload check's settings are required, so no check can be turned off by leaving out its key: the desk does not start without all of them.
 - **A budget, never a default.** Uploads and making call paid services, so each needs `MEDIA_DESK_BUDGET_MICROUSD`. Drawn pictures cost nothing and take no budget; a desk with them alone has no budget to spend.
@@ -339,16 +339,18 @@ The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-sepa
 | `ANTHROPIC_API_KEY`, `MEDIA_DESK_DESCRIBE_MODEL`, `MEDIA_DESK_DESCRIBE_PRICE` | `uploads` | The describer, with `{ "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `OPENAI_API_KEY`, `MEDIA_DESK_TRANSCRIBE_MODEL`, `MEDIA_DESK_TRANSCRIBE_BILLING` | `uploads` | The transcriber, with its declared billing: `{ "kind": "duration", "microusdPerMinute" }` or `{ "kind": "tokens", "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `MEDIA_DESK_JUDGE_MODEL`, `MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK` | `uploads` | The personal-details judge's route through Vercel AI Gateway, with `{ "input", "output" }`. |
-| `MEDIA_DESK_MAKING` | `making` | `{ "painter": { "model", "maxMicrousd" }, "sound": { "model", "maxMicrousd" }, "reader": { "model"?, "maxMicrousd" } }`, on `AI_GATEWAY_API_KEY`. The reader defaults to `google/gemini-3-flash`; the desk refuses to start when it is the painter. See [Making](#making). |
+| `MEDIA_DESK_MAKING` | `making` | `{ "painter": { "model", "maxMicrousd" }, "sound": { "model", "maxMicrousd" }, "reader": { "model"?, "maxMicrousd" }, "speech"?: { "maxMicrousd" }, "check"?: { "maxMicrousd" } }`, on `AI_GATEWAY_API_KEY`. The reader defaults to `google/gemini-3-flash`; the desk refuses to start when it is the painter. `speech` and `check` come together or not at all, each the most per line; without them no radio play is spoken. See [Making](#making). |
+| `ASSETGROVE_CONFIG`, `VERCEL_AI_GATEWAY_API_KEY` | `making`, with `speech` | Assetgrove's own settings file naming its Vercel AI Gateway provider, and that provider's key, which the line check (`checkSpeech`) reads. The desk passes neither. |
+| `MEDIA_DESK_SOUND_SET`, optional | `making` | The owner's own sound set, a directory with `set.json`, replacing the ready-made one. See [Radio play](#radio-play). |
 
 The known-image matcher is `none` until an outside partner's adapter is approved, so a deployed desk refuses every photo with `photos-off`.
 
 ## Making
 
-The desk is the one way in for making pictures and sound. Painting, the radio play and comic strips call `Desk.make` and `Desk.read` and build no making route of their own. The `Maker` port (`src/ports.ts`) makes an `image`, `sound-effect`, `ambience` or `music`, and has a second model read a picture into a form through the caller's `decode`. Speech comes with #1800. The production adapter calls `make` and `readPicture` of Assetgrove's published library, `@clockgrove/assetgrove-make` 1.3.0. The library supplies the model routes, reference labelling, the per-call spending cap and the AI marks; the desk adds none of its own.
+The desk is the one way in for making pictures and sound. Painting, the radio play and comic strips call `Desk.make` and `Desk.read` and build no making route of their own. The `Maker` port (`src/ports.ts`) makes an `image`, `sound-effect`, `ambience` or `music`, has a second model read a picture into a form through the caller's `decode`, speaks a radio play's lines (`speak`) and checks a spoken line against its words (`checkLine`). The production adapter calls `make`, `readPicture` and `speakConversation` of Assetgrove's published library, `@clockgrove/assetgrove-make` 1.3.0, and `checkSpeech` of `@clockgrove/assetgrove/speech-check` 1.3.0 on its gateway route. The library supplies the model routes, reference labelling, the per-call spending cap and the AI marks; the desk adds none of its own.
 
 - **Off unless set.** Only `apps/media-desk` depends on the library. Only `startDesk` with the `making` part on loads it, by a dynamic `import()`. Otherwise every call answers `off`, as it does once the desk is closing. The engine, the world and the game clients never load it.
-- **One budget.** Each call reserves its route's `maxMicrousd` through the same reservation as the desk's checks, before it goes out, and is refused `budget` when spent plus reserved plus that maximum would pass the owner's budget. So calls running at once, uploads included, can't spend past it. The library caps the call at the same figure. It settles at the reported cost. A call whose cost is unknown (a timeout, a cancellation, a provider failure with no receipt) keeps its whole reservation. `close()` waits for every making call.
+- **One budget.** Each call reserves its route's `maxMicrousd` (speech: per line, for every line of the call) through the same reservation as the desk's checks, before it goes out, and is refused `budget` when spent plus reserved plus that maximum would pass the owner's budget. So calls running at once, uploads included, can't spend past it. The library caps the call at the same figure. It settles at the reported cost. A call whose cost is unknown (a timeout, a cancellation, a provider failure with no receipt) keeps its whole reservation. `close()` waits for every making call.
 - **Cancel.** The caller's `signal` bounds each call; the desk adds no deadline of its own, because painting can take longer than an upload's check. Once the signal aborts the answer is `cancelled`. A result that lands after that is zeroed and dropped, never returned or kept.
 - **No player media.** The desk keeps the SHA-256 of every file a player sent, its clean copy and its kept copy, for the life of the process. A reference or picture with one of them is refused `player-media` before any call. Callers take references from world art and from what the desk made.
 - **Nothing logged.** The desk and the adapter log nothing a call carries. The library's provenance holds the prompt, so it never leaves the adapter: an answer is bytes, media type and cost. The library's AI mark records only the source type.
@@ -466,3 +468,56 @@ The same record and sounds always give the same bytes. A mix is bounded by 10 s 
 ### On a return, and when asked
 
 The client SDK's `MediaDeskSounds` keeps the latest Settings read and sends its pass. `message(answer, before?, { asked? })` hands back the answer at once. It asks for a clip only on a return or when `asked` is set, and on any other message no request is made. A return is the first message it sees, or the first after `returnAfterMs` without one (30 minutes by default, `MEDIA_DESK_RETURN_AFTER_MS`; decision: a coffee break is not a return, a meal is). The clip promise resolves `null`, and never rejects, when no clip is due, media is off, ambient sound is not allowed, the world sends no sound, the desk refuses or is down, or after `waitMs` (15 s by default; decision: a clip is about the visit, not the move just made). Where a page stays open, a downstream client may play the world's sound the whole time. In a chat, the clip comes only on a return and when asked.
+
+## Radio play
+
+With sound on, each turn a player plays can come back as a radio play as well as words (#1800): a narrator, each character in their own voice, and the sounds the player hears under them, each from its direction. The desk only chooses what goes in (`src/radio/`); Assetgrove's library speaks, checks and mixes. It is on with `making`, `speech` and `check` set, and a look file that gives `radio`.
+
+### The look file's `radio`
+
+| Field | Meaning |
+| --- | --- |
+| `narrator` | The narrator's voice. |
+| `voices`, optional | A character's voice by the name the answer gives them. |
+| `inhabitant`, `visitor` | The voice of any other character, and of another visitor. |
+| `places`, optional | By the place's name: `ambience`, the key of its own sound, and `floor`, what its floor is made of. |
+| `things`, optional | What each thing is made of, by its id. |
+| `sounds`, optional | The sound key of each standing sound, by its id. |
+
+A voice is a style, one of `alloy`, `echo`, `fable`, `onyx`, `nova` and `shimmer` (`VOICE_STYLES`): the stock voices Assetgrove binds to `openai/tts-1` on the Vercel gateway. Anything else, a sample or a name included, refuses the file. The library takes no sample and the desk names no other voice, so no voice is anyone's own. Keys and materials are lowercase words of letters, digits and `. : _ -`.
+
+### The script
+
+`scriptOf` (`src/radio/script.ts`) takes the answer's own words, in this order: a refusal's reason alone; else the place's description when the visitor arrives or looks first, the observation, each speech line in its speaker's voice, each sound change (`changes`, by position) and the test of skill's words. The narrator says all but speech. At most 32 lines (Assetgrove's `maxLines`). The answer returns them as `words`, so the clip says nothing the words don't.
+
+### The sounds
+
+`wantsOf` (`src/radio/play.ts`) takes, from the record and the answer alone:
+
+- the place's own sound (`places.<name>.ambience`), under everything;
+- each standing sound the answer's `heard` names, panned by the exit it comes through (east right, west left, the diagonals half way, others in the middle) and at twice the distance (6 dB quieter) from another place. One that stops this turn plays until the line telling it, and one that starts plays from that line;
+- footsteps on the floor when the visitor arrives, a door when a fastening in view changed, and, for each thing carried before and in view now, `drop.<material>.<floor>`.
+
+A place with no sound of its own where nothing is heard is silent. These are decisions: a 0.3 s pause before the first line (1 s when something happens first), and a second after the last.
+
+### The ready-made set
+
+Common sounds come from a set made by code when the desk starts (`readySet`, `src/radio/set.ts`), the same bytes every time: `wind`, `water`, `door`, `footsteps`, `footsteps.stone`, `footsteps.wood`, and `drop.<material>.<floor>` for `wood`, `metal`, `glass`, `stone` and `cloth` on `stone` and `wood`. The owner replaces it with `MEDIA_DESK_SOUND_SET`, a directory whose `set.json` maps each key to a file inside it (any format the library reads, up to 4 MiB). A sound the set lacks is made once through `Desk.make` (`sound-effect` or `ambience`, from its words) and kept in the owner's kept store as `sounds/<digest>` of its key and kind, so it is never made again.
+
+### The check
+
+Every spoken line is heard back by `checkSpeech` against its words. A line heard as other words, or not clearly, stops the play: nothing is sent and the answer is `{ sent: false, why: "check", words }`. The words stand alone.
+
+### The answer
+
+`POST /radio` takes `{ answer, before? }` with a media pass naming `voice`, checked with the budget before the body is read. A play that was sent: `{ sent: true, madeBy: "ai", label: "Made by AI.", source, type, audio, transcript, words }`, `source` the mix's IPTC digital source type, `transcript` each sound by `name` and each line by `speaker` and `words`, with when it plays, after the label. Otherwise `{ sent: false, why, words }`, `why` being `off`, `budget`, `failed`, `check`, `timeout` or `quiet` (nothing to say or hear). A play gets 60 s (`RADIO_DEADLINE_MS`; decision: speech, its checks and the mix take well under a minute).
+
+A sent play is kept in the owner's kept store as `radio/<moment>`, the moment being the SHA-256 of the pass's world and holder, the game, guest and turn, the script, the sounds and the look file's `radio`. Asking again, or replaying, returns it with no call.
+
+`POST /ambience` takes the same body with a pass naming `ambient_sound` and answers the place's sound alone for ten seconds: `{ silent: false, madeBy?, type, audio, transcript }`, `madeBy: "ai"` and the label first when a sound in it was made, or `{ silent: true }`.
+
+It works the same for every kind of private game and a shared one (`mode: "shared"`), because it reads only the answers the game gave this visitor.
+
+### Sound on, and the budget
+
+The client SDK's `MediaDeskRadio` is off until the player turns sound on (`sound(true)`). `turn(answer, before?)` hands back the answer at once and the play as its own promise; `place(answer, before?)` asks for the place's sound. The play resolves `null`, never rejecting, when sound is off, `voice` is not allowed, a line failed its check, or the desk is down or slower than `waitMs` (70 s; decision: the desk's 60 s and ten more). When the owner's budget is spent (the Settings read, `402`, or `why: "budget"`) it resolves `{ told }`, the Settings read's sentence for a spent budget, and play goes on in words.

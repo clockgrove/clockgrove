@@ -75,3 +75,7 @@ With making on, a look or a return after a change brings a painting instead: the
 ## Sounds
 
 The same look file may also say which sound stands for which fact: the light, a thing, someone with you or anything new. A client whose Settings read allowed `ambient_sound` sends the desk the player's own answers with the read's `mediaPass`, on a return and when the player asks, never on every message. It gets back a ten-second clip mixed from those answers alone, with a transcript naming each fact ([sounds](../../apps/media-desk/docs/media-desk.md#sounds)). A world whose look file gives no sound sends none.
+
+## Radio play
+
+With sound on, a client whose Settings read allowed `voice` sends the desk each turn's answer with the read's `mediaPass` and gets back a radio play of it: the look file's narrator and character voices, styles chosen for the world, saying only the answer's own words, each line checked against its script, over the place's sound and the sounds the player hears from their directions. It is labelled AI-made, kept in the owner's store for its moment, and spends from the owner's budget; when that is spent the player is told and play goes on in words ([radio play](../../apps/media-desk/docs/media-desk.md#radio-play)). A private game's answer names each sound heard and the exit it comes through (`heard`), and which sound each change is about.
