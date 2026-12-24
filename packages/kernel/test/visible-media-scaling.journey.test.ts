@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 5
+// test-claim: Listing visible media grows no faster than the number of items, at 1,000, 10,000 and
+//   100,000 in one room and over 1,000 rooms
+
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";

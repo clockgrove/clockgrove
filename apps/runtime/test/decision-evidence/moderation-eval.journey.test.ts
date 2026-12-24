@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 4.2
+// test-claim: Reports per-code miss and false-trigger rates, cohort block rates, actor-reply cost
+//   per 1,000 replies and crisis-referral false-trigger, miss and per-cohort trigger rates with
+//   latency and cost per turn within bounds from the evaluation command
+
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";

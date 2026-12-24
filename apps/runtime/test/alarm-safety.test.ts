@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Limits each activation to four attempts and admits horizon once under its captured
+//   policy
+
 import {
   decodeClockCommand,
   InMemoryRuntimeMetrics,

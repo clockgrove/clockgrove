@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 2.2
+// test-claim: Every ended model step becomes one usage event a developer can query by player and
+//   window
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { decodeConversationSession, type UsagePage } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {

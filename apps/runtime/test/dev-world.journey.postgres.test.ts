@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 35.3
+// test-claim: Runs pnpm dev:world for the plain-text client and an MCP installation, and leaves
+//   nothing behind
+// test-reason: Nightly (question 2): it proves a developer command (dev:world) end to end, our own
+//   tooling, not the product.
+
 import { spawn } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

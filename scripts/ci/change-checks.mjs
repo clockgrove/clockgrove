@@ -152,9 +152,9 @@ const RUNTIME = "apps/runtime";
 const INFRA_TESTS = "tests/infra/";
 
 /**
- * The test files above tier 0 that a change edits (deleted files excepted), from their tier lists.
+ * The test files above tier 0 that a change edits (deleted files excepted), by their tier entries.
  * `tier1`: the tier 1 files a share runs by name before the merge, by the directory of their tier
- * list: apps/runtime's through test:runtime, a package's through its own `test` script, as
+ * entries: apps/runtime's through test:runtime, a package's through its own `test` script, as
  * tier1.yml runs them. `unrun`: what no pull request check runs, as `[file, tier]`: every tier 2
  * file (nightly Qualification) and a tier 1 file no package script runs. tests/infra's tier 1
  * file is neither: a change to it runs infra-validate, which runs it.
@@ -167,7 +167,8 @@ export function editedTierFiles(changed, directory = root) {
     const tier = tierEntry(absolute)?.tier;
     if (tier === 2) edited.unrun.push([file, tier]);
     if (tier !== 1 || file.startsWith(INFRA_TESTS)) continue;
-    const list = path.relative(directory, tierListDirectory(absolute)).replaceAll("\\", "/");
+    const holder = tierListDirectory(absolute, directory);
+    const list = path.relative(directory, holder).replaceAll("\\", "/");
     const manifest = path.join(directory, list, "package.json");
     if (existsSync(manifest) && JSON.parse(readFileSync(manifest, "utf8")).scripts?.test)
       (edited.tier1[list] ??= []).push(file);

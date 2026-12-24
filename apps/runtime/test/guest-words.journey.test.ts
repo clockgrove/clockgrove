@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 6.4
+// test-claim: A guest plays a renamed cave and a points game over /mcp: start_game and recap give
+//   the pack's goal or a plain sentence on what earns points, refusals and explanations use the
+//   pack's names with no engine words, ids or hidden moves, and every thing look names can be
+//   examined
+
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";

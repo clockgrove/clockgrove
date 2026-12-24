@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: Canonical actor death rejects delayed deliveries once, preserves private provenance
+//   and stops pending work without a send
+
 import type { ConversationParticipant } from "@clockgrove/application";
 import {
   type DeliveryReceipt,

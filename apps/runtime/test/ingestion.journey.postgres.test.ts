@@ -1,3 +1,11 @@
+// test-tier: 1
+// test-seconds: 9.1
+// test-claim: Carries a source to available through attributed transitions and scoped,
+//   duplicate-safe lexical indexing, proves source and captured-observation provenance and replay,
+//   and removes failed and ended chunks
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {

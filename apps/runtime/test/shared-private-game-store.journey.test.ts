@@ -1,3 +1,12 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: In a shared private game each visitor's action IDs, stored answers and calls stay
+//   their own, invitations fill open seats without withdrawing one early, a member's repeat join
+//   keeps the game alive, the game's turns are everyone's together, and a referee ruling another
+//   visitor made impossible is refused naming the change, while a game nobody joined refuses it
+//   after any turn as before. Guests show, pass and play hidden pieces over the act route and MCP,
+//   each new game is dealt past the last, and a copy keeps its source's hands.
+
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

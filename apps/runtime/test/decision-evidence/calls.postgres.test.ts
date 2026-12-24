@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 6
+// test-claim: Audits access to encrypted wake and moderation decisions at three ceilings and
+//   retires them with the session
+
 import { createHash } from "node:crypto";
 import { MODERATION_CATEGORY_CODES, type ShadowDecider } from "@clockgrove/application";
 import { decodeConversationSession } from "@clockgrove/contracts";

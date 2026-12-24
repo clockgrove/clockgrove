@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 3
+// test-claim: The Wave 6 staging command measures exact retrieval on runtime PostgreSQL without
+//   certifying a local run as hosted.
+
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 20.1
+// test-claim: Attributed receipts and recorded denials through RuntimeWorker over real PostgreSQL
+// test-reason: Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and
+//   restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full
+//   stack.
+
 import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";

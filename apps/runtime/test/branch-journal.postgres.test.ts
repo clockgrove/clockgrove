@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.4
+// test-claim: Branch partitions compete for one event budget, roll back over-cap commands and leave
+//   live writes independent
+
 import { readFile } from "node:fs/promises";
 import { type JournalExecuteRequest, replayJournal } from "@clockgrove/application";
 import {

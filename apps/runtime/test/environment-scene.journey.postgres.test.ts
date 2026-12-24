@@ -1,3 +1,9 @@
+// test-tier: 1
+// test-seconds: 4
+// test-claim: Delivers the pack's short day, light bands and independent weather cycle through
+//   scene snapshots, patches and HTTP.
+// test-reason: Exercises the native owner, PostgreSQL and a live scene socket.
+
 import {
   CONNECTION_TICKET_ROUTE,
   decodeConnectionTicket,

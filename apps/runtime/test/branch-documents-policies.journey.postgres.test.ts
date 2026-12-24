@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 25.5
+// test-claim: Each timeline reads its pinned documents, governed summary citations and policy
+//   adoptions in sessions and inspectors; current source and branch audience grants govern shared
+//   reads
+
 import {
   type ConsolidationPorts,
   openConsolidation,

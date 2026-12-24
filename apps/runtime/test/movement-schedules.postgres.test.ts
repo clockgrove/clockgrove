@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 1.2
+// test-claim: Commits ordinary commands after a movement moved the world time past queued decisions
+
 import { executeWorldCommand } from "@clockgrove/application";
 import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { expect, it } from "vitest";

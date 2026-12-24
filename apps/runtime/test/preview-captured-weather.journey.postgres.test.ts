@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 25
+// test-claim: A preview actor reads an exact frozen report from the fork pack through the ordinary
+//   conversation and can replay its citation
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import {
   type PostgreSqlClient,

@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 7.4
+// test-claim: A preview author can rerun the original utility score for a retained command draft
+//   and write only the child comparison receipt.
+// test-reason: Provisions a real world, commits a scheduled decision, and checks the older and
+//   newer preview cuts and live author revocation.
+
 import { decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { readCounterfactualOverMcp } from "./counterfactual-fixture.js";

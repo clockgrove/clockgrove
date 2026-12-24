@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 9
+// test-claim: Shows a moderation case's bounded exchange only under a reviewer's grant in the
+//   case's world, audits every read append-only, widens only with a second reviewer and stores eval
+//   labels only under the owner's opt-in
+
 import { createHash } from "node:crypto";
 import {
   MODERATION_CATEGORY_CODES,

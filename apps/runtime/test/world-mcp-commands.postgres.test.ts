@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 3.9
+// test-claim: MCP commands carry trusted provenance, retry exactly and need current inspector
+//   authority
+
 import {
   decodeCanonicalNode,
   encodeCanonicalNode,

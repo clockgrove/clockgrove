@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: An authorized branch replays created, updated and removed spaces and a seeded rain
+//   value with the author attribution
+
 import {
   authoringCommandType,
   decodeAttributionEnvelope,

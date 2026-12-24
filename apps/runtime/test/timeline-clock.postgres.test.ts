@@ -1,3 +1,9 @@
+// test-tier: 1
+// test-seconds: 10.6
+// test-claim: Clock controls commit, fence stale work and reconstruct the policy from the Journal
+// test-reason: Measured 15.9 s locally, over or within reach of tier 0's 15 s on CI's slower
+//   runners, so it runs after each merge to main.
+
 import {
   decodeCanonicalNode,
   encodeCanonicalNode,

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.3
+// test-claim: Re-decides at the instant the food its actor walks toward is eaten, not a decision
+//   interval later
+
 import {
   decodeWorldScenario,
   type LearnedCognition,

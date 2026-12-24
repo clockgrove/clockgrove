@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 2
+// test-claim: Explains why Keeper sought shelter from authorized deterministic evidence and
+//   receipts every interaction intent
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { executeWorldCommand } from "@clockgrove/application";
 import {
   decodeEntitySelection,

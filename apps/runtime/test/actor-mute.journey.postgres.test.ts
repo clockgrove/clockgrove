@@ -1,3 +1,9 @@
+// test-tier: 1
+// test-seconds: 3.7
+// test-claim: Mutes an actor or one conversation at once: no turn, delivery or model call starts
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import type { ConversationParticipant } from "@clockgrove/application";
 import { decodeBrowserScope, decodeConversationSession } from "@clockgrove/contracts";
 import { PostgreSqlGovernedDelivery } from "@clockgrove/persistence";

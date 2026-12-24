@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Bounds referee marks by visitor permissions and local physics and rejects
+//   model-supplied world edits
+
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {

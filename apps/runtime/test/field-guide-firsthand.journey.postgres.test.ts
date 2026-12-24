@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 20
+// test-claim: Shared testimony guides a kit to firsthand contradiction and a separately attributed
+//   edition
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { writeFile } from "node:fs/promises";
 import { decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect, it } from "vitest";

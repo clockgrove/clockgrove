@@ -1,3 +1,12 @@
+// test-tier: 0
+// test-seconds: 11
+// test-claim: Finishes an accepted continuation after cap reduction without admitting its target
+//   again, answers acts on a running clock in a world with a water holder, steps an act again with
+//   the boundary it met when their write fails, answers a retry from its receipt before any
+//   boundary is written or the retry is refused for time, writes a due step with the act that
+//   follows it, does not charge an act for held steps dropped before they were written, and writes
+//   held steps before it refuses an act for time
+
 import {
   continuationCommand,
   executeWorldCommand,

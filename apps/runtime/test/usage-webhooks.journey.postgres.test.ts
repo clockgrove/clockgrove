@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 3
+// test-claim: Usage goes out as signed webhooks, a refused delivery retries with the same events,
+//   and none repeats once delivered
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { createHmac } from "node:crypto";
 import {
   decodeConversationSession,

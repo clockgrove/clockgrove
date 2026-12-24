@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1.9
+// test-claim: Binds durable approvals exactly, preserves human attribution, expires after lock
+//   waits and consumes once
+
 import { expect, it } from "vitest";
 import { PostgreSqlEffectApprovals } from "../../../packages/persistence/src/postgres-effect-approvals.js";
 import { withClientTransaction } from "../../../packages/persistence/src/postgres-transaction.js";

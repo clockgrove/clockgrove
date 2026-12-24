@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: A whisper's recipient hears its words only when the installed perception policy lets
+//   it hear in full, live and on replay
+
 import type { PrincipalId, SpaceId, StreamId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
 import { emptyVisitorSenses } from "@clockgrove/kernel";

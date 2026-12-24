@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: An elder earns and revises private rain guides from her own observed shelter episodes
+//   and beliefs
+
 import {
   beliefPolicyOf,
   perceptionPolicyOf,

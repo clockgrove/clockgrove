@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Routing finds the cheapest anchor route with ascending-id tie breaks, and the spatial
+//   index agrees
+
 import { parseAnchorGraph, parseSpatialRegion } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { createQuadtreeSpatialIndex, quadtreeCellRef, routeAnchors } from "../src/index.js";

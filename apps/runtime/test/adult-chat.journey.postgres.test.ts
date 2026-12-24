@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: In the fixture world, free-text chat needs a trusted issuer's adult-assurance claim
+//   only while the safety rule is on, watching needs none, and conversations carry the world's AI
+//   disclosure at the start and every 3 hours
+
 // Issue 269: in the fixture world, free-text chat needs a trusted issuer's adult-assurance claim
 // when the world's safety rule is on, watching does not, and conversations carry the world's AI
 // disclosure at the start of a session and every 3 hours after. Real dev:world: PostgreSQL,

@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 14
+// test-claim: Every native wake records its original bounded inputs through a fixed journal cut
+//   while the full turn and report stay unchanged.
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import type { WakeTriageInputSnapshot } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { configurePolicyWake, runTriageFixture, triageAnswer } from "../policy-wake-fixture.js";

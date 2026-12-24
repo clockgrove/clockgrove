@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Only movable objects settle inside their frame and replay to the same pose
+
 import { decodeAttributionEnvelope, type SpaceId } from "@clockgrove/contracts";
 import { createWorldState, parseSpatialRegion, reduceWorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";

@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 4
+// test-claim: The standalone crowd command checks a four-visitor rotation and contested pickups
+//   against PostgreSQL.
+// test-reason: Exercises the nightly visitor qualification command with one small rotation.
+
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";

@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 14.3
+// test-claim: Keeps waking a heartbeat and an hourly intention across days, and never repeats a
+//   causal root
+// test-reason: Measured 14.3 s locally, over or within reach of tier 0's 15 s on CI's slower
+//   runners, so it runs after each merge to main.
+
 import type { ActivationAddress, ActivationConfiguration } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { PostgreSqlActivations } from "@clockgrove/persistence";

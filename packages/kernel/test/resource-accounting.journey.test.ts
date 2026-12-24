@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Accounts each holder and resource kind against the native command journal
+
 import { createWorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { checkWorldInvariants, executeWorldKernel } from "../src/world.js";

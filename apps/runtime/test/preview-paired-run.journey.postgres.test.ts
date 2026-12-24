@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 16
+// test-claim: Matched forks resume a partial paired advance and reproduce their historical stock
+//   and survival measures after later mutations
+
 import type { WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { advanceCommand, withClient } from "./world-fixture.js";

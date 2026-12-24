@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: An ecology read past a verified cut reads and counts only the new events, matches a
+//   whole-cut read also after a snapshot, refuses a cut it did not return or that belongs to
+//   another scope, reader, pack or later window, and refuses a changed or missing event at the cut.
+
 import {
   createPartitionSnapshot,
   JournalReadIntegrityError,

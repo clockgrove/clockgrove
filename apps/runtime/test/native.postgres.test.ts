@@ -1,3 +1,11 @@
+// test-tier: 2
+// test-seconds: 37.3
+// test-claim: Native execution settles before the fixture closes, so no recovery work outlives its
+//   database
+// test-reason: Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and
+//   restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full
+//   stack.
+
 import { once } from "node:events";
 import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";

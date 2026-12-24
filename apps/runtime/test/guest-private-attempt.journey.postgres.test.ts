@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2.7
+// test-claim: A guest's private attempt is ruled by the world's referee to a mark or no effect,
+//   refused for unknown ids, no effect, budget or an unavailable referee
+
 import { expect, it } from "vitest";
 import { gold, guestWorlds, mark, narrator, pair, scratch } from "./guest-shared-world.js";
 

@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 1.6
+// test-claim: No token or ticket is stored, journaled or logged
+
 // Issue 669: no token or connection ticket is stored, journaled or logged. Every kind of request
 // that carries one runs through the composed runtime (commands, the ticket exchange, the scene
 // stream upgrade a ticket opens, identity linking, the world MCP server, a service issuer's token),

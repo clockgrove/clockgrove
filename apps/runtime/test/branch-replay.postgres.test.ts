@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 3.9
+// test-claim: Replays and installs independently hashed branch addresses while preserving physical
+//   state and schedule origins
+
 import {
   decodeCanonicalNode,
   decodeForkRequest,

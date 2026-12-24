@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: The live gateway route answers the hosted actor's request with a parsed command
+//   proposal and accepts every runtime structured-output schema
+
 import { CAPABILITY_REGISTRY } from "@clockgrove/application";
 import type { ConversationSession } from "@clockgrove/contracts";
 import type { ModelCallRecord, ModelGateway } from "@clockgrove/model-gateway";

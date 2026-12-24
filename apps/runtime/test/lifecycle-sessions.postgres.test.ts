@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: Canonical death dispatch atomically locks actor sessions once
+
 import {
   computePayloadHash,
   encodePartitionState,
