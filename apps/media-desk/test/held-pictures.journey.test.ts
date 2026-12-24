@@ -85,13 +85,16 @@ const thing = (name: string, container?: string): Thing => ({
   ...(container && { container: { id: `beacon.${container.toLowerCase()}`, name: container } }),
 });
 
-it("draws what a carried holder holds on that holder, in the carried row", async () => {
-  const pictures = createPictures(await readLook(inkDir));
-  const made = pictures.picture(
-    answerWith([thing("Desk"), thing("Hammer", "Chest")], [thing("Glass"), thing("Chest")]),
-  );
+/** The things' tokens in the look file's picture of that answer. */
+async function drawnThings(...answer: Parameters<typeof answerWith>) {
+  const made = createPictures(await readLook(inkDir)).picture(answerWith(...answer));
   if (typeof made === "string") throw new Error(made);
-  const drawn = (await tokens(made.svg)).filter(([key]) => key === "thing");
+  return (await tokens(made.svg)).filter(([key]) => key === "thing");
+}
+
+it("draws what a carried holder holds on that holder, in the carried row", async () => {
+  const here = [thing("Desk"), thing("Hammer", "Chest")];
+  const drawn = await drawnThings(here, [thing("Glass"), thing("Chest")]);
   // The Desk, the Glass and the Chest in their rows, then the Hammer half a token over the Chest.
   expect(drawn).toHaveLength(4);
   const [, x, y] = drawn[2]!;
@@ -100,11 +103,8 @@ it("draws what a carried holder holds on that holder, in the carried row", async
 });
 
 it("draws a group's things that hold each other", async () => {
-  const made = createPictures(await readLook(inkDir)).picture(
-    answerWith([thing("Boxes"), thing("Boxes", "Boxes"), thing("Crates", "Crates")]),
-  );
-  if (typeof made === "string") throw new Error(made);
-  expect((await tokens(made.svg)).filter(([key]) => key === "thing")).toHaveLength(3);
+  const things = [thing("Boxes"), thing("Boxes", "Boxes"), thing("Crates", "Crates")];
+  expect(await drawnThings(things)).toHaveLength(3);
 });
 
 it("gives every held thing its line on the plain map, past the box's room too", () => {
@@ -130,13 +130,7 @@ it("asks for and checks a held thing's holder in a painting, so a move into one 
   const read = (hammer: object) =>
     readRequest({ bytes: new Uint8Array(), mediaType: "image/png" }).decode({
       light: "daylight",
-      pieces: [
-        { kind: "place", words: "Lighthouse hall" },
-        { kind: "way", words: "north" },
-        { kind: "way", words: "east" },
-        { kind: "thing", words: "Chest" },
-        { kind: "thing", words: "Hammer", ...hammer },
-      ],
+      pieces: loose.pieces.map((p) => (p.words === "Hammer" ? { ...p, ...hammer } : p)),
     });
   expect(compare(held, read({ holder: "Chest" }))).toBe("match");
   expect(compare(held, read({}))).toBe("mismatch");
