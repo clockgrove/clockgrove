@@ -4,7 +4,8 @@
 // one more unit per pack), a Wave 1 long run (scripts/ci/qualify-wave1-long-runs.mjs) and a scenario of a
 // frozen pack under packages/simulator/test/fixtures/ (a directory with manifest.json and goldens/). A
 // unit whose pack bytes, scenario, reference and simulation code all match a proof in the ledger
-// (scripts/lib/golden-proofs.mjs) is skipped; every other one is replayed, side by side in forked
+// (scripts/lib/golden-proofs.mjs) is skipped, and all are when the checkout changes no input from the
+// origin/main it holds, whose checks replayed them; every other one is replayed, side by side in forked
 // workers (scripts/lib/golden-replay-worker.mjs), with the checks the simulator's tests make. Each
 // goldens/<scenario>.actual.json a golden-match failure names is moved over its reference, and each
 // long-run reference whose bytes differ is rewritten; the failed units are replayed again. Any other
@@ -13,7 +14,7 @@
 // it was. Each pack under the worlds root must have some rule emit an intent in some scenario; that
 // rule-intent check is made over every scenario, from the replays and the proofs of the rest. A proof
 // is recorded with the inputs as they were when the unit was replayed, and only while they still are.
-// Options: --jobs=<n> lowers how many simulations run at once; --scenario=<name> replays each scenario
+// Options: --all replays whatever is unproven, though nothing differs from main; --jobs=<n> lowers how many simulations run at once; --scenario=<name> replays each scenario
 // or long run of that name and --scenario=<pack>/<name> (the pack as the command's lines print it,
 // <pack>/long-runs/<name> for a long run) just that one, whatever is recorded; --proofs=<dir> names the
 // ledger, by default .scenario-outputs/goldens-proofs/. The full outputs stay under the
@@ -33,6 +34,7 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import "../packages/simulator/cli/typescript-hooks.mjs";
 import {
+  changedReplayInputs,
   codeDigest,
   decide,
   directoryDigest,
@@ -67,7 +69,7 @@ function option(name) {
 }
 const unknown = process.argv
   .slice(2)
-  .filter((arg) => !/^--(?:worlds|jobs|scenario|proofs)=./.test(arg));
+  .filter((arg) => arg !== "--all" && !/^--(?:worlds|jobs|scenario|proofs)=./.test(arg));
 // The worlds root is always the checkout's worlds/, whatever the environment holds; only an explicit
 // `--worlds=<dir>` argument (the command's journey tests, on a temporary copy) names another one.
 const worldsArgument = option("worlds").at(-1);
@@ -571,6 +573,21 @@ async function main() {
   const planning = performance.now();
   code = await codeDigest(REPO_ROOT);
   log(`simulation code ${code.digest.slice(0, 12)} over ${code.files.length} source files`);
+  // A run that names its own worlds, ledger or scenario asked for those, whatever main holds.
+  if (process.argv.slice(2).every((arg) => arg.startsWith("--jobs="))) {
+    const changed = changedReplayInputs(REPO_ROOT, code.files);
+    if (changed?.length === 0) {
+      log(
+        "nothing to replay: no input of a golden differs from origin/main (--all replays anyway).",
+      );
+      return;
+    }
+    log(
+      changed === null
+        ? "cannot compare with origin/main, so every unproven golden replays"
+        : `${changed.length} input(s) differ from origin/main, first ${changed[0]}`,
+    );
+  }
   const all = units();
   if (SELECTED.size > 0) {
     const missing = [...SELECTED].filter(

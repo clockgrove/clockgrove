@@ -3,6 +3,7 @@
 // its scenario, its committed reference and the simulation code. After a replay proves the reference,
 // the command records those digests; a later run skips a unit whose digests are recorded. The ledger is
 // keyed by content, so a directory shared by several checkouts never skips a unit wrongly.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   mkdirSync,
@@ -168,6 +169,39 @@ export async function codeDigest(repoRoot) {
     manifest(fromMiniflare, "workerd"),
   );
   return { digest: namedDigest(entries), files };
+}
+
+/** What a replay reads beside the bundled code: packs, dependency versions and the replay itself. */
+const REPLAY_INPUTS =
+  /^(?:worlds\/|packages\/simulator\/test\/(?:fixtures|conformance)\/|scripts\/(?:regenerate-goldens|lib\/golden-[^/]+|ci\/qualify-wave1-long-run[^/]*)\.mjs$|pnpm-(?:lock|workspace)\.yaml$|\.node-version$|(?:.+\/)?(?:package|tsconfig[^/]*)\.json$)/;
+
+/**
+ * The replay inputs this checkout changes from the main branch it holds, committed or not: a golden
+ * none of them touch was already checked on main. While a merge of main is being finished, main is
+ * the side being merged. Null when git cannot say, and then nothing may be left out.
+ */
+export function changedReplayInputs(repoRoot, codeFiles, main = "origin/main") {
+  const git = (...args) => {
+    const run = spawnSync("git", args, {
+      cwd: repoRoot,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    return run.status === 0 ? run.stdout : null;
+  };
+  let base = git("merge-base", "HEAD", main)?.trim();
+  if (!base) return null;
+  const merging = git("rev-parse", "--verify", "--quiet", "MERGE_HEAD")?.trim();
+  const merged = merging && git("merge-base", merging, main)?.trim();
+  if (merged && git("merge-base", "--is-ancestor", base, merged) !== null) base = merged;
+  const changed = git("diff", "--name-only", "--no-renames", "-z", base);
+  const untracked = git("ls-files", "--others", "--exclude-standard", "--full-name", "-z");
+  if (changed === null || untracked === null) return null;
+  const code = new Set(codeFiles);
+  return [...new Set(`${changed}${untracked}`.split("\0"))]
+    .filter((path) => path !== "" && !path.endsWith(".md"))
+    .filter((path) => code.has(path) || REPLAY_INPUTS.test(path))
+    .sort();
 }
 
 /** The ledger file of one unit, named by its id's digest. */
