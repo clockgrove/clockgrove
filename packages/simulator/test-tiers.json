@@ -17,7 +17,12 @@
   "test/cave-play.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
-    "claim": "Private cave games isolate guests and shared games replay attributed recall and treasure credit"
+    "claim": "Private cave games isolate guests, explain their characters' choices and replay them"
+  },
+  "test/cave-together.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A cave's character chooses by the acting visitor's name and only what it perceived, every visitor in its place hears it, and what a leaver held can be called back and is never traded away"
   },
   "test/cave-rules.journey.test.ts": {
     "tier": 0,
@@ -47,12 +52,17 @@
   "test/cli/winnability-scale.journey.test.ts": {
     "tier": 0,
     "seconds": 4,
-    "claim": "Pack winnability finishes a nine-room looping world, merges positions that differ only in passages walked back or the order lights were lit, finds a one-way trap with its route and refuses a world, Bellwater's shared boards included, past its position limit"
+    "claim": "Pack winnability finishes a nine-room looping world, merges positions that differ only in passages walked back or the order lights were lit, finds a one-way trap with its route and refuses a world, Bellwater played together included, past its position limit"
   },
   "test/cli/winnability-routes.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
     "claim": "Pack winnability lists each goal's routes and marks forced ones unwritten, names each act that traps the player and how, shows the routes a seal closes and says when its route search stopped early"
+  },
+  "test/cli/made-towers.journey.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A generator pack makes 100 small towers from seeds without a model: each offered tower passes the authored checks and is won, the same seed makes the same bytes, skipped seeds are recorded and the record alone replays it"
   },
   "test/cli/winnability.journey.test.ts": {
     "tier": 0,

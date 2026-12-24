@@ -46,7 +46,6 @@
         }
       ],
       "people": [],
-      "mode": "private",
       "lightLeft": {
         "id": "lamp",
         "name": "Lantern",
@@ -100,7 +99,6 @@
         }
       ],
       "people": [],
-      "mode": "private",
       "lightLeft": {
         "id": "lamp",
         "name": "Lantern",
@@ -149,7 +147,6 @@
         }
       ],
       "people": [],
-      "mode": "private",
       "lightLeft": {
         "id": "lamp",
         "name": "Lantern",
@@ -180,8 +177,7 @@
           "lit": false
         }
       ],
-      "people": [],
-      "mode": "private"
+      "people": []
     },
     {
       "gameId": "cave-1",
@@ -206,8 +202,7 @@
           "lit": false
         }
       ],
-      "people": [],
-      "mode": "private"
+      "people": []
     }
   ],
   "shared": [
@@ -245,8 +240,7 @@
           "name": "Bo",
           "kind": "visitor"
         }
-      ],
-      "mode": "shared"
+      ]
     }
   ],
   "painting": {

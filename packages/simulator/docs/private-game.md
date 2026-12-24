@@ -1017,64 +1017,44 @@ and a shortest visitor `route` to it under some legal responses. This includes
 loops the tinker can sustain forever. Other game types give `INVALID_GAME`.
 The ordinary `pack winnability` checks fixed decisions and shared play.
 
-With per-visitor renewal, the checker first proves that every personal position
-has a winning continuation. It then plays the shortest walkthrough on a shared
-board. A second visitor wins while the first holds the last treasure
-(`shared.midGame`). The first finishes and a third wins too (`shared.afterWin`).
-Each must retain full personal credit. These checks replace the contested board
-counts. Failure gives `UNPROVEN_RECOVERY`.
-
-For contested items, shared search starts from the same seed. It keeps distinct inventories,
+A cave can be played by several visitors (`game.visitors`), so for contested items a search of
+play together starts from the same seed. It keeps distinct inventories,
 numbering their holders by first item. Every holder and one empty-handed
 visitor can act. The latter covers any number of visitors without holdings.
 The checker allows each to be anywhere, so it includes extra combinations
 but cannot miss a reachable one. Travel, listening and conversation have
-the same board effect as waiting. It runs the actual turns at home, at loose
+the same effect on the cave as waiting. It runs the actual turns at home, at loose
 items and where tools or the fork can be used, including each tinker step.
-The result reports shared board count (`shared.boards`), boards with multiple
-holders (`simultaneous`) and representative turns from those boards on which
-the tinker trades (`simultaneousExchanges`).
+The result reports the count of positions played together (`shared.boards`), those with
+several holders (`simultaneous`) and representative turns from them on which the tinker trades
+(`simultaneousExchanges`).
 
-From any such board a new visitor at home can recall each holding and wait
+From any such position a new visitor at home can recall each holding and wait
 for walk phase zero. The search includes these turns. It checks a solo winning
-continuation for every resulting board, preserving the locations of spent
+continuation for every resulting position, preserving the locations of spent
 trinkets so the tinker cannot trade them twice. It ignores credit identity
 and treats passages as closed. A refusal
-`UNPROVEN_RECOVERY` gives the conservative board where this strategy failed
+`UNPROVEN_RECOVERY` gives the conservative position where this strategy failed
 and does not claim it is a reachable trap.
 
 ### Host a cave session
 
-For a seeded `game.cave` policy, keep `const cave = world.cave(issuer)` on the
-trusted host. Choose the mode at installation. For private play, `cave.start()`
-issues an isolated game. Save its `{ gameId, guestId }` with the host's ownership
-record and pass that pair and its journal to `cave.resume(pair, history)`.
-
-For shared play, open one `cave.shared(gameId, history)` per board, omitting history
-at genesis. Check sign-in and membership on the host before calling
-`board.visitor(subjectId)` with the verified subject. Only expose the resulting
-visitor's `view()` and `act(command)` to that player. The private game has the same
-two methods. The view includes the common score, personal credit and remaining goals.
-
-With `game.cave.renewal` set to `"per-visitor"`, shared visitors each play
-from the seed with their own items, puzzle progress, character turns and victory.
-No one can recall another's gear. The shared view lists subject IDs in
-`burningLanterns` in first-turn order. Viewing the seed or making a refused
-move never starts a hunt. Each subject's first accepted command records a
-`renewal` event before its effects, naming the rule, subject and triggering turn.
-The command `why?` explains that event, even after victory. It is journalled
-and can start a hunt but never advances the tinker.
+For a seeded `game.cave` policy, `const cave = world.cave(issuer)` on the trusted host plays the
+cave by its text commands. `cave.start()` issues an isolated game. Save its `{ gameId, guestId }`
+with the host's ownership record and pass that pair and its journal to
+`cave.resume(pair, history)`. Only expose its `view()` and `act(command)` to that player. The
+view includes the score, credit and remaining goals.
 
 A refusal returns `{ ok: false, reason }` without advancing time. Success returns
 `{ ok: true, record }`. Serialize commands per game and persist the journal
-whenever `journalSize()` grows before acknowledging the command. The private game or shared board's `journal()` returns
+whenever `journalSize()` grows before acknowledging the command. The game's `journal()` returns
 a detached copy. Replay starts at genesis and checks the ordered records, including
 character events. The host must supply authoritative identities and history.
 Replay checks consistency and cannot authenticate the writer.
 
-The host can use `await game.actLive(command, choose)` or the shared visitor's
-equivalent. Keep `choose` on the host. This async function receives a detached
-decision point and returns one offered key, or `null` when unavailable. Bound
+The host can use `await game.actLive(command, choose)`. Keep `choose` on the host. This async
+function receives a detached decision point and the character's `CharacterContext`, and returns
+one offered key, or `null` when unavailable. Bound
 the model call with the provider deadline. Serialize play even while waiting.
 A stale answer returns a refusal if another turn committed first.
 
@@ -1083,7 +1063,7 @@ each trinket still carried, in declaration order, and offers `pass`. The first
 pair is the fixed choice for `act`, an invalid key or a failed call. With no
 pair there is no choice or model call. When present, a record's `decisions` lists the
 menus, model outcomes and effective choices in order. Resume checks them against
-the board without contacting the model.
+the game without contacting the model.
 
 When several loose objects match a noun, `visitor.meaning` offers just their
 take actions and `clarify`. The fixed clarification asks which one without
@@ -1104,22 +1084,21 @@ clue. Refusing to confide never prevents the return itself.
 
 ### Tinker memory and Why?
 
-Only a successful `drop` at home counts toward the tinker's memory. Visitors
-on a shared board contribute together, even when each visitor has a separate
-hunt under per-visitor renewal. On the third drop and each subsequent
+Only a successful `drop` at home counts toward the tinker's memory. Every visitor of a game
+counts toward it together. On the third drop and each subsequent
 turn he looks at home first, if he can get there and back by directed passages.
 The `inspect` event records his round trip from the current stop and the loose
 items he finds before his usual patrol step. The cache remains safe. Inspection
 changes no holdings or patrol phase, so the solver omits the saturated count
 from its position key.
 
-Call `why()` on a private game or shared visitor for the last turn's reasons,
+Call `why()` on a text game for the last turn's reasons,
 or `why(turn)` with a one-based journal turn. The returned lines explain the
 patrol, learned inspections and choices, including why a fallback was used.
 A missing turn gives an empty list. Reading reasons neither advances the game
 nor contacts a model.
 
-### Characters in a private cave
+### Characters in a cave game
 
 `world.start(issuer)`, `world.resume(issuer, history)` and `world.replay(history)`
 also serve a `game.cave` pack. The session has the same methods as an ordinary
@@ -1140,8 +1119,8 @@ for it to the answer's `sounds` (`listen` its guidance, `deposit` "You deposit t
 by its ids, never by matching a name. A character the pack lists in `game.characters` beside the
 cave stands in its seeded room and answers `talk` as in an ordinary game, with
 `characterTalk` and the same reply, journal and replay; the turn leaves the cave unchanged and
-asks for no cave choice. It remembers each of the player's active turns that began or ended in its
-room, seen where the room is daylit or the player's lantern burns there, else heard, and a talk to
+asks for no cave choice. It remembers each visitor's active turns that began or ended in its
+room, seen where the room is daylit or a lantern burns there, else heard, and a talk to
 the hermit or tinker there with their answer: the hermit's speech, or the tinker's response when
 cornered. A topic over 1000 characters is refused
 `invalid-action`. `characterTalk` refuses the hermit and the tinker with `policy-denied`, as
@@ -1173,10 +1152,21 @@ you." The collector's walk elsewhere stays hidden. `session.explanations(positio
 "operator")` returns the operator's lines instead, by id and with how each choice
 was made, as `why()` gives them.
 
-`world.sharedCave(issuer)(gameId, records)` opens the cave's shared board, a
-`world.cave` journal of `CaveRecord`s, in the same actions and answers. Each
-`visitor(subjectId)` has `read()`, `act(action)`, `actLive(action, choose)`,
-`perceptions(after)` and `explanations(turn, view?)`, the player's lines unless
-`view` is `"operator"`. A visitor perceives only their own
-turns, and `say` is refused. A choice interrupted by another turn is refused with
-`board-changed`.
+`choose(point, context)` is given the character's `CharacterContext`: `visitor`, the name of
+the visitor who acted (their own, else `Visitor N` as `people` shows them, never a guest id), and
+`perceived`, one line for each accepted act of a visitor in that character's place in the game's
+active turns, such as `Bo took the key.` or `Bo left.`, named where the place is lit and
+`Someone` in the dark. Options name the visitor the same way ("Trust Ada. The fork is missing.").
+
+A cave whose `game.visitors.maximum` is more than one is played together as
+[Play together](#play-together) describes: `world.join` seats a visitor at home, each act is
+journalled with `by`, each visitor reads their own `history()`, `why()` and `perceptions()`,
+`leave` and `remove` drop what the visitor held where they stood, and undo and start over are
+refused `shared-game` once someone joined. One cave state is shared: the things, the opened
+gates, the tinker's walk and the score. The lantern burns only for its holder. Every other
+visitor in the place perceives a visitor's arrival, departure, words and visible acts, and the
+hermit's speech and the tinker's acts. `recall` works at home only once someone joined
+(`policy-denied` before), and also returns a thing a visitor who left was holding, wherever
+it lies loose. The tinker never trades for such a thing until someone moves it, so a departure
+leads only to positions `pack winnability` already checks. A pack character's reply is heard by every visitor in its room; once someone
+joined, it remembers each visitor by name.

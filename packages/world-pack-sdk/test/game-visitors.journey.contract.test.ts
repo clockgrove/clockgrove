@@ -36,10 +36,13 @@ it("refuses a visitor maximum that is above the ceiling, not a positive integer 
   }
 });
 
-it("refuses visitors on a cave or an expedition game", () => {
-  for (const kind of ["cave", "expedition"]) {
-    expect(() => parse({ [kind]: {}, visitors: { maximum: 2 } })).toThrowError(
-      refusal("UNKNOWN_FIELD", "visitorPolicy.game.visitors", "unknown field"),
-    );
-  }
+it("refuses visitors on an expedition game and takes them on a cave", () => {
+  const visitors = { maximum: 2 };
+  expect(() => parse({ expedition: {}, visitors })).toThrowError(
+    refusal("UNKNOWN_FIELD", "visitorPolicy.game.visitors", "unknown field"),
+  );
+  // The empty cave itself is refused, not the visitors beside it.
+  expect(() => parse({ cave: {}, visitors })).toThrowError(
+    expect.objectContaining({ path: expect.stringMatching(/^visitorPolicy\.game\.cave/u) }),
+  );
 });
