@@ -1390,6 +1390,16 @@ export class SpaceDO extends ProductionSpaceDO {
       afterCommit: kill("after-commit"),
     };
   }
+  private lastAct: Parameters<ProductionSpaceDO["submitWorldCommand"]> | undefined;
+  override submitWorldCommand(...act: Parameters<ProductionSpaceDO["submitWorldCommand"]>) {
+    if (act[0].command.type === "world.weather.set") this.lastAct ??= act;
+    return super.submitWorldCommand(...act);
+  }
+  /** The first weather act a client sent this incarnation, as the Worker authorized it. */
+  async authorizedActTest() {
+    const [input, context] = this.lastAct!;
+    return { input, context };
+  }
   /** How often the place's memory was read, and the batches written since the last call. */
   async placeMemoryTest() {
     const journal = (this as unknown as { place?: { journal: { loads: number } } }).place?.journal;
@@ -1698,6 +1708,8 @@ export class SpaceDO extends ProductionSpaceDO {
       await Promise.allSettled([...this.alarmFlights]);
       // A delivery already in flight may have reconciled its next alarm while being drained.
       await this.state.storage.deleteAlarm();
+      // The owner's next act sets its recovery alarm again.
+      (this as unknown as { alarmAt: number | undefined }).alarmAt = undefined;
     }
     return this.alarmTestStatus();
   }
@@ -2110,6 +2122,7 @@ export default {
       pathname === "/scene/rule-fault" ||
       pathname === "/scene/place-kill" ||
       pathname === "/scene/place-memory" ||
+      pathname === "/scene/busy-place" ||
       pathname === "/scene/place-hold" ||
       pathname === "/scene/place-held" ||
       pathname === "/scene/rule-passes" ||
@@ -2141,6 +2154,38 @@ export default {
         return Response.json(
           await space.perceptionFaultTest(url.searchParams.get("on") === "true"),
         );
+      if (pathname === "/scene/busy-place") {
+        // Closed-loop callers on the place's owner itself: each sends the authorized act again under
+        // a new command ID as soon as its last is answered. The Worker's own work for a request
+        // (its token, admission and placement reads) is left out: a deployment runs that elsewhere.
+        const { clients, ms, prefix } = (await request.json()) as {
+          readonly clients: number;
+          readonly ms: number;
+          readonly prefix: string;
+        };
+        const { input, context } = await space.authorizedActTest();
+        const waits: number[] = [];
+        const refused: Record<string, number> = {};
+        const started = Date.now();
+        await Promise.all(
+          Array.from({ length: clients }, async (_, client) => {
+            for (let n = 0; Date.now() < started + ms; n++) {
+              const sent = Date.now();
+              const commandId = decodeOpaqueId(`${prefix}-${client}-${n}`, "CommandId");
+              const answer = await space.submitWorldCommand(
+                { ...input, command: { ...input.command, commandId } },
+                context,
+              );
+              if (answer.ok) waits.push(Date.now() - sent);
+              else {
+                const code = JSON.stringify(answer).slice(0, 80);
+                refused[code] = (refused[code] ?? 0) + 1;
+              }
+            }
+          }),
+        );
+        return Response.json({ waits, refused, elapsedMs: Date.now() - started });
+      }
       if (pathname === "/scene/place-memory") return Response.json(await space.placeMemoryTest());
       if (pathname === "/scene/place-hold") {
         const skip = url.searchParams.get("skip");

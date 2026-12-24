@@ -391,12 +391,13 @@ describe("authenticated native physical owner", () => {
           });
           expect(await commandCounts(sql, `native-stale-${field}`)).toBe("0|0|0");
         }
-        // The immutable-resource read follows hydration. Block it, commit a new durable epoch,
-        // then release it: the journal transaction must fence the already hydrated owner.
+        // The owner steps the act on the place it keeps in memory (issue 1968). Block its write,
+        // commit a new durable epoch, then release it: the write must fence the owner's memory.
         const raced = await owner.withSqlClient((client) =>
           withClientTransaction(client, {}, async () => {
             await client.query(
-              "LOCK TABLE clockgrove_birth.pack_artifact_resources IN ACCESS EXCLUSIVE MODE",
+              "SELECT 1 FROM clockgrove.timeline_partitions WHERE space_id=$1 FOR UPDATE",
+              [scope.spaceId],
             );
             const response = owner.submit(advance("native-race-fence", 180_000n), {
               routingEpoch: "2",
@@ -404,10 +405,10 @@ describe("authenticated native physical owner", () => {
             });
             await waitForOwnerSql(
               sql,
-              "SELECT count(*) FROM pg_stat_activity WHERE usename='clockgrove_runtime' AND wait_event_type='Lock' AND query LIKE '%resource.resource_kind%'",
+              "SELECT count(*) FROM pg_stat_activity WHERE usename='clockgrove_runtime' AND wait_event_type='Lock' AND query LIKE '%commit_place_batch%'",
               "1",
             );
-            await sql("UPDATE clockgrove.timeline_partitions SET routing_epoch=3");
+            await client.query("UPDATE clockgrove.timeline_partitions SET routing_epoch=3");
             return { response };
           }),
         );

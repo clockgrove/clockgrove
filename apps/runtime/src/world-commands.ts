@@ -1053,48 +1053,53 @@ export class PostgreSqlCommandOwner {
     const budget = newCatchUpBudget();
     let settledAt: bigint | undefined;
     const wallTime = () => settledAt ?? trustedWallTime();
-    for (;;) {
-      const remembered = place && (await this.earnedInPlace(place, scope, wallTime, budget));
-      const run =
-        remembered ??
-        (await apart(() =>
-          this.catchUpToEarned(scope, wallTime(), ownerGeneration, budget, correlationId),
-        ));
-      const attempted = performance.now();
-      try {
-        return await act(run);
-      } catch (error) {
-        if (run === undefined) throw error;
-        // The act's own attempt is no catch-up work: on the place's memory, the time it took was
-        // spent waiting for the database (a lone try that met a boundary and rolled back).
-        if (remembered !== undefined) budget.uncountedMs += performance.now() - attempted;
-        if (error instanceof WorldTimeWorkPendingError) {
-          if (run.earned === undefined) throw error;
-          // The boundaries ran as their own step; the command's transaction runs again after them.
-          // On a place's memory that step goes into its batches, and the memory stays.
-          const boundaryAt = trustedWallTime();
-          settledAt = boundaryAt;
-          const facts = place?.journal.clockFacts(scope);
-          if (place !== undefined && facts !== undefined)
-            await this.boundaryInPlace(place, scope, facts, boundaryAt, budget);
-          else
-            await apart(() =>
-              this.boundaryStep(scope, boundaryAt, ownerGeneration, budget, correlationId),
-            );
-          this.retried(scope, "catching_up");
-        }
-        // A pause or speed change between catch-up and the command: catch up again.
-        else if (
-          !(error instanceof JournalRevisionConflictError && error.kind === "clock-policy") ||
-          ++budget.used > OVERDUE_DEADLINE_LIMIT
-        )
-          throw error;
-        else {
-          // Time under the new policy is read afresh.
-          settledAt = undefined;
-          this.retried(scope);
+    try {
+      for (;;) {
+        const remembered = place && (await this.earnedInPlace(place, scope, wallTime, budget));
+        const run =
+          remembered ??
+          (await apart(() =>
+            this.catchUpToEarned(scope, wallTime(), ownerGeneration, budget, correlationId),
+          ));
+        const attempted = performance.now();
+        try {
+          return await act(run);
+        } catch (error) {
+          if (run === undefined) throw error;
+          // The act's own attempt is no catch-up work: on the place's memory, the time it took was
+          // spent waiting for the database (a lone try that met a boundary and rolled back).
+          if (remembered !== undefined) budget.uncountedMs += performance.now() - attempted;
+          if (error instanceof WorldTimeWorkPendingError) {
+            if (run.earned === undefined) throw error;
+            // The boundaries ran as their own step; the command's transaction runs again after them.
+            // On a place's memory that step goes into its batches, and the memory stays.
+            const boundaryAt = trustedWallTime();
+            settledAt = boundaryAt;
+            const facts = place?.journal.clockFacts(scope);
+            if (place !== undefined && facts !== undefined)
+              await this.boundaryInPlace(place, scope, facts, boundaryAt, budget);
+            else
+              await apart(() =>
+                this.boundaryStep(scope, boundaryAt, ownerGeneration, budget, correlationId),
+              );
+            this.retried(scope, "catching_up");
+          }
+          // A pause or speed change between catch-up and the command: catch up again.
+          else if (
+            !(error instanceof JournalRevisionConflictError && error.kind === "clock-policy") ||
+            ++budget.used > OVERDUE_DEADLINE_LIMIT
+          )
+            throw error;
+          else {
+            // Time under the new policy is read afresh.
+            settledAt = undefined;
+            this.retried(scope);
+          }
         }
       }
+    } finally {
+      // Due steps no act followed (it was refused, say) still go.
+      place?.journal.flush();
     }
   }
 
@@ -1783,6 +1788,8 @@ export class PostgreSqlCommandOwner {
               stepped.resolve();
             },
             ...(place.meter === undefined ? {} : { meter: place.meter }),
+            // The act that found this step due steps right after it, so one batch carries both.
+            followed: !answered,
           },
           facts.policy.version,
         ),
@@ -2235,15 +2242,18 @@ export class PostgreSqlCommandOwner {
   ): Promise<Awaited<ReturnType<typeof advanceDueWork>>> {
     // A place whose memory cannot say (a write failed, an act ran alone) runs the attempt through
     // PostgreSQL, once every queued act is written, and reads the place afresh after it.
-    if (place !== undefined && place.journal.clockFacts(scope) === undefined)
-      return place.journal.exclusive(() => this.advanceClock(scope, wallTime, activation));
+    const lone = (place: OwnedPlace) =>
+      place.journal.exclusive(() => this.advanceClock(scope, wallTime, activation));
+    if (place !== undefined && place.journal.clockFacts(scope) === undefined) return lone(place);
     let owner: ClockOwnerState | undefined;
     let facts: PlaceClockFacts | undefined;
     try {
       facts = place?.journal.clockFacts(scope);
-      if (place !== undefined && facts !== undefined)
-        facts = await this.activateInPlace(place, scope, wallTime, facts, activation);
-      else owner = await this.activate(scope, wallTime, activation);
+      if (place !== undefined && facts !== undefined) {
+        const activated = await this.activateInPlace(place, scope, wallTime, facts, activation);
+        if (activated === "lost") return lone(place);
+        facts = activated;
+      } else owner = await this.activate(scope, wallTime, activation);
     } catch (error) {
       // The activation's own owner-generation and policy checks answer no request. A conflict the
       // due-work journal finds is recorded by the journal.
@@ -2269,7 +2279,8 @@ export class PostgreSqlCommandOwner {
   /**
    * `activate` on the place's memory: the same checks and admission, with the clock facts the memory
    * holds. The admission moves only the admitted horizon, which no batch fences, so the memory
-   * stays. The facts when due work waits, else `undefined`.
+   * stays and client acts step on it meanwhile. The facts after it when due work waits, `"lost"`
+   * when the memory no longer says, else `undefined`.
    */
   private async activateInPlace(
     place: OwnedPlace,
@@ -2277,7 +2288,7 @@ export class PostgreSqlCommandOwner {
     wallTime: bigint,
     facts: PlaceClockFacts,
     activation?: Activation,
-  ): Promise<PlaceClockFacts | undefined> {
+  ): Promise<PlaceClockFacts | "lost" | undefined> {
     const { policy } = facts;
     if (activation !== undefined && activation.policyVersion !== policy.version)
       throw new JournalRevisionConflictError(
@@ -2292,17 +2303,29 @@ export class PostgreSqlCommandOwner {
       const authorization = await (place.journal.remember("clock-authorization", () =>
         this.clockAuthorization(scope),
       ) ?? this.clockAuthorization(scope));
-      horizon = (
-        await new PostgreSqlClockAdmissionReader(this.client).admit(authorization, scope, {
+      const admission = new PostgreSqlClockAdmissionReader(this.client).admit(
+        authorization,
+        scope,
+        {
           activationId: activation?.activationId ?? crypto.randomUUID(),
           policyVersion: policy.version,
           ...(activation?.ownerGeneration === undefined
             ? {}
             : { ownerGeneration: activation.ownerGeneration }),
           wallTime,
-        })
-      ).horizon;
+        },
+      );
+      horizon = (await (place.beside?.(admission) ?? admission)).horizon;
       place.journal.admitted(scope, horizon);
+      const since = place.journal.clockFacts(scope);
+      if (since === undefined) return "lost";
+      if (since.policy.version !== policy.version)
+        throw new JournalRevisionConflictError(
+          "clock-policy",
+          policy.version,
+          since.policy.version,
+        );
+      facts = since;
     }
     return !facts.continuation && (facts.nextDueAt === null || facts.nextDueAt > horizon)
       ? undefined

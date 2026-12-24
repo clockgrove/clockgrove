@@ -223,6 +223,11 @@ export interface PlaceActOptions {
    */
   readonly stepped?: (stepMs: number) => void;
   /**
+   * The caller steps another act right after this one, which its batch then carries too: stepping
+   * this one starts no write. The caller calls `flush` once it is done, in case no act followed.
+   */
+  readonly followed?: boolean;
+  /**
    * Wraps each connection this act opens (the load it starts, the batch it leads, its lone run), so
    * its owner counts what the journal sends on its behalf.
    */
@@ -629,7 +634,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         own.pending = { bytes, answer: promise, resolve, reject };
         this.#pending.set(request.command.commandId, own.pending);
       }
-      this.#pump();
+      if (act.followed !== true) this.#pump();
       act.stepped?.(performance.now() - stepStarted);
       try {
         return await queued;
@@ -745,6 +750,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     answer: NonNullable<LockedPartitionState["refereeDecision"]>["answer"],
   ): Promise<void> {
     return this.forAct(this.options).recordRefereeAnswer!(request, answer);
+  }
+
+  /** Starts writing what is queued, unless a write is under way: that one's end starts the next. */
+  flush(): void {
+    this.#pump();
   }
 
   /** Drops the memory; the next act reloads it. */
@@ -1089,18 +1099,59 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
   /** Starts the next write if none is in flight. No timer: whatever is queued now goes. */
   #pump(): void {
     if (this.#writing || this.#queue.length === 0) return;
-    this.#writing = this.#write().finally(() => {
+    const written = Promise.withResolvers<void>();
+    this.#writing = written.promise;
+    void this.#writeQueued(() => {
       this.#writing = undefined;
+      written.resolve();
       this.#pump();
     });
   }
 
-  async #write(): Promise<void> {
+  /**
+   * Writes batches, one after another on one connection, until nothing is queued: a busy place pays
+   * for connecting, and PostgreSQL for planning the stored function, once and not at every batch. A
+   * failed batch ends the connection, and the next opens its own. `done` runs once the last batch is
+   * settled, before the connection closes: the next write does not wait for that. A journal given
+   * one client holds it for each batch's one call only, so its lookups take their turn between them.
+   */
+  async #writeQueued(done: () => void): Promise<void> {
+    if (this.#client !== undefined) return void (await this.#write(this.#open).finally(done));
+    let began = false;
+    try {
+      await this.#open(async (client) => {
+        began = true;
+        try {
+          while ((await this.#write((work) => work(client))) && this.#queue.length > 0);
+        } finally {
+          done();
+        }
+      });
+    } catch (error) {
+      // Each batch's acts were settled by its own write; closing the connection answers nobody.
+      if (began) return;
+      // No connection: nothing was sent, and every queued act fails as a failed batch's do.
+      const [first] = this.#queue;
+      if (first) this.#failed(error, first.request, this.#queue.splice(0));
+      done();
+    }
+  }
+
+  /** Nothing of a batch committed: throw the memory away, and with it every act stepped on it. */
+  #failed(error: unknown, first: JournalExecuteRequest, acts: readonly QueuedAct[]): void {
+    this.forget();
+    if ((error as { code?: unknown } | null)?.code === UNDEFINED_FUNCTION) this.#unbatched = true;
+    const failure = placeFailure(error, first);
+    for (const act of [...acts, ...this.#queue.splice(0)]) act.reject(failure);
+  }
+
+  /** Writes every act now queued as one batch over `connect`; `false` when it did not commit. */
+  async #write(connect: PlaceConnection): Promise<boolean> {
     const memory = this.#memory;
     const batch = this.#queue.splice(0);
     const live = batch.filter((act) => memory && act.incarnation === memory.incarnation);
     for (const act of batch) if (!live.includes(act)) act.reject(new PlaceBatchStaleError());
-    if (live.length === 0 || memory === undefined) return;
+    if (live.length === 0 || memory === undefined) return true;
     const first = live[0]!.request;
     const started = Date.now();
     let results: JournalExecuteResult[];
@@ -1108,8 +1159,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       await this.options.testHooks?.beforeWrite?.(live.map((act) => act.request.command.commandId));
       // One statement, sent alone: its own transaction, holding every act of the batch.
       // Counted on the act that leads it: every act's entry settles only after its answer.
-      const { rows } = await this.#connect(live[0]!.act, (client) =>
-        client.query(
+      const { meter } = live[0]!.act;
+      const { rows } = await connect((client) =>
+        (meter?.(client) ?? client).query(
           `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::text) AS results`,
           [
             JSON.stringify({
@@ -1139,12 +1191,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         throw new TypeError("PostgreSQL returned a malformed place batch");
       results = values.map((result) => decodeResult({ result }));
     } catch (error) {
-      // Nothing of this batch committed: throw the memory away, and with it every act stepped on it.
-      this.forget();
-      if ((error as { code?: unknown } | null)?.code === UNDEFINED_FUNCTION) this.#unbatched = true;
-      const failure = placeFailure(error, first);
-      for (const act of [...live, ...this.#queue.splice(0)]) act.reject(failure);
-      return;
+      this.#failed(error, first, live);
+      return false;
     }
     // Acts queued meanwhile stepped on top of this batch: the next write starts just after it.
     memory.written = live.at(-1)!.after;
@@ -1197,6 +1245,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
           .catch(() => undefined);
       act.resolve(result);
     }
+    return true;
   }
 
   async #runAlone(
