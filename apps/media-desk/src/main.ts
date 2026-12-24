@@ -9,10 +9,17 @@ import {
   groveKeeper,
   groveLedger,
   grovePageAnswers,
+  groveShelf,
   groveUsedTokens,
   storesOverlap,
 } from "./keep.js";
-import { loadPictures } from "./picture/index.js";
+import {
+  createPaintings,
+  createSounds,
+  loadPictures,
+  type Pictures,
+  type Sounds,
+} from "./picture/index.js";
 import { DEFAULT_READER, type Maker } from "./ports.js";
 import { createDeskServer, DESK_PARTS, type DeskPart, MIN_OWNER_TOKEN_LENGTH } from "./server.js";
 import { createTicketBook } from "./tickets.js";
@@ -416,6 +423,13 @@ export async function openDeskStore(
   return store;
 }
 
+/** Loads Assetgrove's library for sounds only when the world's look file gives some. */
+async function loadSounds(pictures: Pictures): Promise<Sounds | undefined> {
+  if (pictures.look === undefined || pictures.look.sounds.size === 0) return undefined;
+  const { assetgroveMixer } = await import("./adapters/assetgrove.js");
+  return createSounds(pictures.look, assetgroveMixer());
+}
+
 /** Loads Assetgrove's library only for a desk with making turned on. */
 async function loadMaker(config: DeskConfig): Promise<Maker | undefined> {
   if (config.making === undefined) return undefined;
@@ -460,6 +474,7 @@ export async function startDesk(
     hold: await openBlobStore("memory:media-desk-hold"),
     kept: await openBlobStore("memory:media-desk-kept"),
   };
+  const sounds = pictures === undefined ? undefined : await loadSounds(pictures);
   const usedTokens = groveUsedTokens(kept);
   const pageAnswers = grovePageAnswers(kept);
   const tickets = createTicketBook({
@@ -480,10 +495,17 @@ export async function startDesk(
     budgetMicrousd: config.budgetMicrousd ?? Number.POSITIVE_INFINITY,
     ...(maker === undefined ? {} : { maker }),
   });
+  // Paintings only with making on; without it `/paintings` and `/strips` are not routes.
+  const paintings =
+    maker === undefined
+      ? undefined
+      : createPaintings({ desk, look: pictures?.look, shelf: groveShelf(kept) });
   const server = createDeskServer(desk, {
     ownerToken: config.ownerToken,
     parts: config.parts,
     ...(pictures === undefined ? {} : { pictures }),
+    ...(paintings === undefined ? {} : { paintings }),
+    ...(sounds === undefined ? {} : { sounds }),
   });
   const tidy = setInterval(() => {
     void usedTokens.sweep(Date.now()).catch(() => undefined);

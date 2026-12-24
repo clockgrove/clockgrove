@@ -9,6 +9,7 @@ import type {
   Ledger,
   LedgerState,
   MediaKind,
+  PaintingShelf,
 } from "./ports.js";
 import type { UsedTokens } from "./tickets.js";
 import type { PageAnswer, PageAnswers } from "./upload.js";
@@ -409,6 +410,15 @@ function parseLedger(bytes: Uint8Array): { state: LedgerState; retiring: string[
       (Array.isArray(state.playerMedia) &&
         state.playerMedia.every(
           (hash) => typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash),
+        ))) &&
+    (state.paintings === undefined ||
+      (Array.isArray(state.paintings) &&
+        state.paintings.every(
+          (count) =>
+            typeof count?.world === "string" &&
+            typeof count.model === "string" &&
+            isCount(count.passed) &&
+            isCount(count.failed),
         )));
   if (!ok) throw new Error("The stored ledger is not a desk ledger");
   const ids = Array.isArray(retiring) ? retiring : [];
@@ -586,6 +596,35 @@ export function grovePageAnswers(
       for await (const entry of files.find({ prefix: "answers/" }, limit()))
         if (entry.expiresAt !== undefined && entry.expiresAt.getTime() <= atMs)
           await sweepHash(files, entry.hash);
+    },
+  };
+}
+
+const MOMENT = /^[0-9a-f]{64}$/;
+
+/**
+ * Paintings that passed their check, in the owner's kept store as `paintings/<moment>`: asking
+ * again for a moment reads its painting back instead of painting it again.
+ */
+export function groveShelf(store: BlobStore): PaintingShelf {
+  const files = openFiles(store);
+  const name = (moment: string) => {
+    if (!MOMENT.test(moment)) throw new Error("A moment is a SHA-256 in hex");
+    return `paintings/${moment}`;
+  };
+  return {
+    async read(moment) {
+      const entry = await files.latest(name(moment), limit());
+      if (entry === undefined) return undefined;
+      const bytes = await readAll(await files.read(entry, limit()));
+      return { bytes, mediaType: entry.contentType ?? "application/octet-stream" };
+    },
+    async put(moment, painting) {
+      await files.put(painting.bytes, {
+        name: name(moment),
+        contentType: painting.mediaType,
+        ...limit(),
+      });
     },
   };
 }

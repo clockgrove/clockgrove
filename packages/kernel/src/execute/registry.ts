@@ -156,6 +156,11 @@ export interface NamedCheck<TSubject> {
   readonly version: number;
   /** Commands the check applies to; omitted means every command. */
   readonly commands?: readonly string[];
+  /**
+   * Whether the check reads the pack's behaviour policy. A registry that checks a whole state with
+   * no policy (the world kernel's) requires it of every check not tied to commands.
+   */
+  readonly readsPolicy?: boolean;
   readonly check: (subject: TSubject) => string | undefined;
 }
 

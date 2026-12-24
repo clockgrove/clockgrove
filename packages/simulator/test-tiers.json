@@ -369,5 +369,10 @@
     "tier": 0,
     "seconds": 4,
     "claim": "Two people lift a thing too heavy for one and carry it as one until either lets go, give a leg up, hold and steady, only on the other's yes to that very ask; a character helps by the same rules or refuses in its own words; a friend leaving sets the thing down; what two carry cannot be called back, a way bears all of it, and the win search takes help"
+  },
+  "test/whole-state-checks.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Every check that reads a world's state runs over the whole of it when a pack's seed world is built, which a world's birth runs too, and when a live world is opened on a restart, which refuses a world one check refuses"
   }
 }

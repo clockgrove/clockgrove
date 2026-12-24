@@ -218,6 +218,12 @@ describe("a desk started with drawn pictures alone", () => {
         expect(answer.status).toBe(503);
         expect(await answer.json()).toEqual({ error: "media-part-off", part: "uploads" });
       }
+      // Paintings and strips are making's; a desk without it answers so before it reads the pass.
+      for (const path of ["/paintings", "/strips"]) {
+        const answer = await fetch(`${running.url}${path}`, { method: "POST", body: "{}" });
+        expect(answer.status).toBe(503);
+        expect(await answer.json()).toEqual({ error: "media-part-off", part: "making" });
+      }
       const counts = await fetch(`${running.url}/owner/counts`, {
         headers: { authorization: `Bearer ${OWNER}` },
       });
@@ -246,6 +252,14 @@ describe("a desk started with drawn pictures alone", () => {
     });
     expect(answer.status).toBe(503);
     expect(await answer.json()).toEqual({ error: "media-part-off", part: "pictures" });
+    // Sounds are mixed from the look file as pictures are drawn from it, so they go with pictures.
+    const sound = await fetch(`http://127.0.0.1:${port}/sounds`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${await recorded.worldPass("ambient_sound")}` },
+      body: "{}",
+    });
+    expect(sound.status).toBe(503);
+    expect(await sound.json()).toEqual({ error: "media-part-off", part: "pictures" });
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
