@@ -459,7 +459,13 @@ function look(value: unknown, path: string) {
       entities: list(
         fields(
           { id: string, name: string, description: string },
-          { damageEventId: string, lit: boolean, ...reading },
+          {
+            damageEventId: string,
+            lit: boolean,
+            ...reading,
+            // A thing in an open container: what holds it, as look shows that holder.
+            container: fields({ id: string, name: string }, reading),
+          },
         ),
       ),
     },
@@ -840,6 +846,33 @@ export const decodePrivateGameThingHistory = fields(
   { ...assisted, shows: string },
 );
 export type PrivateGameThingHistory = ReturnType<typeof decodePrivateGameThingHistory>;
+
+/** One step behind a thing, as the reader perceived it; `missed` tells nothing of the step. */
+function whyStep(value: unknown, path: string) {
+  const kind = literal(record(value, path).kind, ["missed", "change", "now"], path);
+  switch (kind) {
+    case "missed":
+      return fields({ kind: choice(kind) })(value, path);
+    case "change":
+      return fields({
+        kind: choice(kind),
+        before: string,
+        act: string,
+        outcome: string,
+        thing: string,
+        things: list(string),
+        people: list(string),
+      })(value, path);
+    case "now":
+      return fields({ kind: choice(kind), text: string, thing: string })(value, path);
+  }
+}
+/** The recorded causes behind a thing, oldest first; draw it with `whyPanels`. */
+export const decodePrivateGameWhyChain = fields(
+  { gameId: string, guestId: string, thing: string, steps: list(whyStep) },
+  assisted,
+);
+export type PrivateGameWhyChain = ReturnType<typeof decodePrivateGameWhyChain>;
 
 export const decodePrivateGameInvitation = fields({ invitation: string, expiresAt: string });
 export type PrivateGameInvitation = ReturnType<typeof decodePrivateGameInvitation>;
@@ -1422,6 +1455,23 @@ export class PrivateGameClient {
       `${gamePath(gameId)}/why?event=${nonNegativeInteger(position, "position")}`,
       token,
       decodePrivateGameEventWhy,
+    );
+  }
+  /**
+   * The causes behind `thing`, an id the caller's answer shows or the pack id of a thing they saw
+   * change. A step they did not perceive is `missed`, whoever told them of it.
+   */
+  whyChain(
+    gameId: string,
+    token: string,
+    thing: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameWhyChain> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/why?${new URLSearchParams({ chain: text(thing, "thing") })}`,
+      token,
+      decodePrivateGameWhyChain,
     );
   }
   /** Why the characters acted as they did for the action at `cause`, a perception's cause. */

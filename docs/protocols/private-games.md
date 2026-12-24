@@ -397,6 +397,7 @@ and a new value needs an owner decision.
 | POST /hint | Send `{}` to request a pack hint. Returns `{hint: {level, text, cost}}` or `{refusal: {code, reason}}`. SDK: `PrivateGameClient.hint(gameId, token)` |
 | GET /why | `{refusal}` with the last refusal's code and reason, or null |
 | GET /why?event=N | `{event, cause?}` with the selected journal entry and its cause where recorded |
+| GET /why?chain=ID | `{gameId, guestId, thing, steps}`: the [chain of causes](../../packages/simulator/docs/breakage.md#the-record-and-the-chain) behind a thing the answer shows, or one the player saw change, each step in words only if they perceived it, else `{kind: "missed"}`; any other thing is 404 `unknown-thing`. SDK: `whyChain(gameId, token, thing)`, drawn with `whyPanels` or [as a strip](../../apps/media-desk/docs/media-desk.md#why-strips) |
 | GET /why?refusal=N | `{refusal}` for a past refusal, even after play continues |
 | GET /history?thing=ID | `{changes, shows?}`: `thingHistory` of the thing's pack id (every change without `thing`) as the player may know it, each change's `cause` a position in their own journal. SDK: `thingHistory(gameId, token, thing?)` |
 | POST /act | Answer after one action. For a pack's [test of skill](../../packages/simulator/docs/private-game.md#tests-of-skill), the player's app sends `{"kind": "try", "result", "action"}` with `result` `good`, `fair` or `poor` and a `move`, `pickup`, `drop`, `put`, `use`, `listen`, `touch`, `light` or `extinguish` action; the answer adds `skill: {test, result, source, happens, words}`, and the journal's action entry `skill: {test, result, source}` |
@@ -428,8 +429,16 @@ same entry it would have in `look.entities` in the same light. In the light, eac
 member of a group gives its own entry, reading as the group's entry. A light source's entry in
 `look.entities`, `inventory` and look's `things` carries `lit`, true while it burns for this
 player, a group's entry while any of its lights burns, and a light in an open container is
-listed with its `lit` though `look.entities` lists only loose things; in a cave or an
-expedition, only the game's own light can burn. Other entries have no `lit`. Lighting or putting out a light shows in the same answer,
+listed with its `lit`; in a cave or an
+expedition, only the game's own light can burn. Other entries have no `lit`.
+A thing put in or on an open container (one that shows what it holds) is in `look.entities`
+after the loose things, with `container: {id, name}` and the holder's `proper` or `article`,
+naming what holds it as look shows that holder, for every player who sees that place, on the
+answer that wins too. A shut container's contents, the dark and another place keep it out of
+the look as they keep out anything else. A group's handle can repeat: one entry for its loose
+members and one, with its `container`, for each holder of others. Taken back, it is in
+`inventory` and gone from `look.entities`. The client SDK's `decodePrivateGameAnswer` and `/mcp` carry `container` as
+they are. Lighting or putting out a light shows in the same answer,
 in daylight too. Action entries show the submitted action with a normalized
 kind. Hearing entries contain the change, text and cause. The host keeps raw sensory facts,
 resolved targets and world state private. Reads never advance play. A control or an accepted

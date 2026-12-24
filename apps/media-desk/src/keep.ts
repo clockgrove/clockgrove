@@ -604,13 +604,17 @@ const MOMENT = /^[0-9a-f]{64}$/;
 
 /**
  * Paintings that passed their check, in the owner's kept store as `paintings/<moment>`: asking
- * again for a moment reads its painting back instead of painting it again.
+ * again for a moment reads its painting back instead of painting it again. Why strips are kept the
+ * same way as `strips/<chain>`.
  */
-export function groveShelf(store: BlobStore): PaintingShelf {
+export function groveShelf(
+  store: BlobStore,
+  shelf: "paintings" | "strips" = "paintings",
+): PaintingShelf {
   const files = openFiles(store);
   const name = (moment: string) => {
     if (!MOMENT.test(moment)) throw new Error("A moment is a SHA-256 in hex");
-    return `paintings/${moment}`;
+    return `${shelf}/${moment}`;
   };
   return {
     async read(moment) {
