@@ -1,3 +1,5 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { recordedVisitorFact, replayCommons } from "@clockgrove/application";
 import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
@@ -11,6 +13,7 @@ import { createSimulatorPackPorts, runScenario } from "@clockgrove/simulator";
 import { buildWorldPack, decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
+import { writeQuietWickerfold } from "../../../packages/simulator/test/fixtures/quiet-wickerfold.js";
 import { describeScene } from "../src/actor-model.js";
 import { livingSceneOf } from "../src/observation.js";
 import { discoverableOpenPlots, visiblePlotSources } from "../src/visitor-plot.js";
@@ -19,9 +22,10 @@ import { discoverableOpenPlots, visiblePlotSources } from "../src/visitor-plot.j
 // fact replayed from the journal at the time it was decided.
 type Rec = Record<string, unknown>;
 const ports = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
-const files = await readPackDirectory(
-  path.resolve(import.meta.dirname, "../../../worlds/wickerfold"),
-);
+// Its growers have no working day, so a crop left alone is still there to read about.
+const directory = await mkdtemp(path.join(tmpdir(), "wickerfold-plot-reads-"));
+const files = await readPackDirectory(await writeQuietWickerfold(path.join(directory, "pack")));
+await rm(directory, { recursive: true });
 const source = sdkSource(files);
 const resource = (name: string) =>
   decodeResource(source.resources[`policies/${name}.json`]!, `policies/${name}.json`) as Rec;
