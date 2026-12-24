@@ -162,13 +162,15 @@ const sqlTime = (iso) => {
  * [name, tenantId, worldId, label], doubles [value, count], docs/runbooks/runtime.md "Metrics"):
  * time in the lane is `mailbox_service_ms` of `command` entries, database round trips are the
  * statements `activation_db_transactions` counts, and the owner's database round trip is the
- * median `lock_wait_ms` (one `begin_command` round trip). Points are sampled under load, so every
- * figure is weighted by `_sample_interval`.
+ * median `lock_wait_ms` (one `begin_command` round trip). `catchUps` counts the durable catch-ups
+ * that ran: Workflows alarms started (`alarm_batch_ms` labelled `catch-up`) and their steps
+ * (`catch_up_step_ms`), none when the window's points report none (issue 1968). Points are sampled
+ * under load, so every figure is weighted by `_sample_interval`.
  */
 export function runtimePoints({ request = fetch, token, account, dataset, worldId }) {
   if (!/^[A-Za-z0-9_-]+$/u.test(worldId) || !/^[A-Za-z0-9_-]+$/u.test(dataset))
     throw new Error("unsafe world id or dataset name");
-  const figures = ["laneMs", "dbRoundTripsPerAct", "ownerDbRoundTripMs"];
+  const figures = ["laneMs", "dbRoundTripsPerAct", "ownerDbRoundTripMs", "catchUps"];
   return {
     name: "runtime",
     read: async ({ from, to }) => {
@@ -181,7 +183,8 @@ export function runtimePoints({ request = fetch, token, account, dataset, worldI
   quantileExactWeighted(0.95)(double1, _sample_interval) AS p95
 FROM "${dataset}"
 WHERE blob3 = '${worldId}' AND timestamp >= ${sqlTime(from)} AND timestamp < ${sqlTime(to)}
-  AND blob1 IN ('mailbox_service_ms', 'activation_db_transactions', 'lock_wait_ms')
+  AND blob1 IN ('mailbox_service_ms', 'activation_db_transactions', 'lock_wait_ms',
+    'alarm_batch_ms', 'catch_up_step_ms')
 GROUP BY name, label
 FORMAT JSON`;
         const body = await json(
@@ -209,6 +212,20 @@ FORMAT JSON`;
         else missing("dbRoundTripsPerAct");
         if (lock && number(lock.points) > 0) out.figures.ownerDbRoundTripMs = number(lock.p50);
         else missing("ownerDbRoundTripMs");
+        // A window whose acts left points says how many catch-ups ran, none included.
+        const points = (name, label) =>
+          sum(
+            body.data?.filter(
+              (point) => point.name === name && (label === undefined || point.label === label),
+            ) ?? [],
+            (point) => point.points,
+          ) ?? 0;
+        if (lane && number(lane.points) > 0)
+          out.figures.catchUps = {
+            started: points("alarm_batch_ms", "catch-up"),
+            steps: points("catch_up_step_ms"),
+          };
+        else missing("catchUps");
         return out;
       });
       // The measurement reads these figures beside each curve point.
