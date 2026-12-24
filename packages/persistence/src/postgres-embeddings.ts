@@ -66,6 +66,7 @@ interface MemoryDetails {
   };
   kernel_event: unknown;
   media_text: string | null;
+  brought_kind: string | null;
   perception: PerceptionRecordedPayload | null;
   policy: {
     entities: readonly { id: string; name: string; group?: string; discoverBy?: string }[];
@@ -84,6 +85,7 @@ export class PostgreSqlCognitiveEmbeddings {
     const result = await this.client.query(
       `SELECT c.actor_id, c.payload, e.payload->'kernelEvent' AS kernel_event,
         CASE WHEN e.event_type='visitor.media' THEN e.payload->>'text' END AS media_text,
+        CASE WHEN e.event_type='visitor.media' AND e.payload ? 'mediaId' THEN e.payload->>'kind' END AS brought_kind,
         p.payload AS perception,
         (SELECT policy
            FROM clockgrove_birth.pack_installations installation
@@ -137,6 +139,10 @@ export class PostgreSqlCognitiveEmbeddings {
       // Found media's words are what the actor perceived, only at full detail.
       if (row.perception?.detailLevel === "full")
         sentence = `${nameOf(row.actor_id)} ${row.perception.modality === "sound" ? "heard" : "saw"}: ${row.media_text}`;
+    } else if (type === "visitor.media" && row.brought_kind !== null) {
+      // A brought thing's words can be erased, so no vector is ever computed from them.
+      if (row.perception?.detailLevel === "full")
+        sentence = `${nameOf(row.actor_id)} ${row.perception.modality === "sound" ? "heard" : "saw"} a ${row.brought_kind} a visitor brought.`;
     } else if (fields && (participants.length > 0 || row.perception?.perceived)) {
       if (
         participants.length > 0 &&
