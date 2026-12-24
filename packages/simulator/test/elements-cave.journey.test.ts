@@ -376,6 +376,27 @@ it("what burned on the winning turn of a cave played together is put back after 
   expect(world.replay(session.snapshot().journal)).toEqual(session.snapshot());
 });
 
+it("what burned as a cave played together ran out of turns is put back after the last one", async () => {
+  const { world, session, bob, matter } = await together(FUEL);
+  const act = accepted(session);
+  for (const action of [pickup(lantern), light]) act(action);
+  for (const action of [pickup(key), go("mouth")]) accepted(bob)(action);
+  while (session.standing().turns < 253) act({ kind: "wait" });
+  for (const action of [hold(rag), { kind: "wait" }, { kind: "wait" }] as const) act(action);
+  expect(session.standing()).toEqual({ turns: 256, finished: true });
+  expect(matter()).toEqual([{ kind: "burned", objectId: rag, ashGrams: 3, goneGrams: 297 }]);
+  expect(session.undo().refusal?.code).toBe("shared-game");
+  // Bob is still at the mouth and can no longer walk home, and puts the rag back from there.
+  accepted(bob)({ kind: "restore", objectId: rag });
+  expect(words(session.read(), rag)).toEqual([]);
+  expect(session.act({ kind: "restore", objectId: rag }).refusal?.code).toBe("not-broken");
+  expect(session.act({ kind: "wait" }).refusal).toEqual({
+    code: "turn-limit",
+    reason: "The game is over: it reached its turn limit.",
+  });
+  expect(world.replay(session.snapshot().journal)).toEqual(session.snapshot());
+});
+
 /** A burning-allowed cave that Bob joined as its second visitor. */
 async function together(facts: Fact[]) {
   const played = await playIn(await caveSource(facts, { fire: true, visitors: 2 }));

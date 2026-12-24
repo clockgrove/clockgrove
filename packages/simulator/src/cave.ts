@@ -573,12 +573,20 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     );
     return { spaceId, carried, near, ...(s.lit && carried.includes(lightId) && { lit: lightId }) };
   }
-  /** Why `actor` cannot pour, hold or put back so now, or undefined when they can. */
-  function elementRefusal(s: CaveState, actor: string, act: PlayedAct): Refusal | undefined {
+  /**
+   * Why `actor` cannot pour, hold or put back so now, or undefined when they can. `over` says the
+   * game takes no more moves: it is won, or its host's turns ran out.
+   */
+  function elementRefusal(
+    s: CaveState,
+    actor: string,
+    act: PlayedAct,
+    over = s.won,
+  ): Refusal | undefined {
     const reach = reachOf(s, actor);
     if (act.kind === "restore") {
-      // Once the cave is won nobody walks, so what burned can be put back from anywhere.
-      if (reach.spaceId !== home && !s.won)
+      // Once the game is over nobody walks, so what burned can be put back from anywhere.
+      if (reach.spaceId !== home && !over)
         return { code: "policy-denied", reason: "You can put things back only from home." };
       return s.elements?.things[act.objectId]?.ash
         ? undefined
@@ -589,7 +597,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       : inertRefusal(reach, act, reading.thing);
   }
   /** The turn a pour, a hold or a putting back takes: the cave's own `wait`, with that act in it. */
-  function elementMove(s: CaveState, actor: string, act: PlayedAct): Move {
+  function elementMove(s: CaveState, actor: string, act: PlayedAct, over?: boolean): Move {
     const thing = entities.has(act.objectId) ? reading.thing(act.objectId) : "";
     const other = act.kind === "hold" ? act.targetId : act.kind === "pour" ? act.into : undefined;
     const onto = other !== undefined && entities.has(other) ? reading.thing(other) : "";
@@ -603,7 +611,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
             : elementsOf && s.elements && elementsOf.holds(s.elements, other)
               ? `You pour ${thing} into ${onto}.`
               : `You pour ${thing} out over ${onto}.`;
-    const reason = elementRefusal(s, actor, act)?.reason;
+    const reason = elementRefusal(s, actor, act, over)?.reason;
     return { action: "wait", key: playedKey(act), element: act, message, reason };
   }
 
@@ -632,13 +640,15 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   }
   /**
    * One typed move by its key (`take:<id>`, `go:<exit>`, `use:<tool>:<target>`, ...): no text is
-   * parsed and no name is matched, so the move is exactly the one its ids name.
+   * parsed and no name is matched, so the move is exactly the one its ids name. `over` is as in
+   * `elementRefusal`.
    */
   function* typedSteps(
     state: CaveState,
     key: string,
     actor: string,
     visitor: string,
+    over?: boolean,
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
     const act = playedAct(key);
     if (state.won && act?.kind !== "restore")
@@ -646,7 +656,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     const { moves, place } = menu(state, actor);
     return yield* chosen(
       state,
-      act ? elementMove(state, actor, act) : moves.find((m) => m.key === key),
+      act ? elementMove(state, actor, act, over) : moves.find((m) => m.key === key),
       place,
       actor,
       visitor,

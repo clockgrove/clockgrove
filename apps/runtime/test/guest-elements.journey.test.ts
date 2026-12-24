@@ -2,7 +2,7 @@
 // test-seconds: 3
 // test-claim: A guest on /mcp pours a carried holder and holds a lit light to a thing with the act
 //   tool, in an ordinary game, a cave and an expedition, and the client decodes the fire's cues,
-//   its record and a refused pour over HTTP
+//   its record and a refused pour over HTTP; recap works in a game that began with a fire
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ import {
   lantern,
   rag,
 } from "../../../packages/simulator/test/fixtures/played-elements.js";
+import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { openPrivateGames } from "../local/private-games.js";
 import { privateGameDefinition } from "../local/world-pack.js";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
@@ -70,11 +71,12 @@ async function serve(source: Source, onTestFinished: (done: () => Promise<void>)
   );
   const { answer, token } = await client.start();
   const { gameId } = answer;
-  const act = async (action: object) => {
-    const result = await mcp.callTool({ name: "act", arguments: { gameId, token, action } });
+  const call = async (name: string, args: object) => {
+    const result = await mcp.callTool({ name, arguments: { gameId, token, ...args } });
     return JSON.parse((result.content as { text: string }[])[0]!.text);
   };
-  return { client, act, gameId, token: token! };
+  const act = (action: object) => call("act", { action });
+  return { client, call, act, gameId, token: token! };
 }
 
 const told = (seen: { facts: { subject: string; words: string }[] }, subject: string) =>
@@ -155,5 +157,44 @@ it("plays the same acts in a cave and an expedition", async ({ onTestFinished })
       code: "not-carried",
       reason: "You are not carrying the jug.",
     });
+  }
+});
+
+it("recaps a game that began with a fire burning, for one visitor and for two", async ({
+  onTestFinished,
+}) => {
+  const facts: Fact[] = [
+    ["stool", "material", "pine"],
+    ["stool", "heat", "burning"],
+  ];
+  const cave = await caveSource(facts, { fire: true, visitors: 2 });
+  const ordinary = await editVisitorPolicy(cave, ({ game: _cave, ...policy }) => ({
+    ...policy,
+    game: { fire: true, visitors: { maximum: 2 } },
+  }));
+  for (const source of [cave, ordinary]) {
+    const { client, call, act, gameId, token } = await serve(source, onTestFinished);
+    const { perceptions } = await client.perceptions(gameId, token, { after: 0 });
+    expect(perceptions.map(({ cause, perception }) => [cause, perception.kind])).toEqual([
+      [1, "fire"],
+      [1, "fire"],
+      [1, "fire"],
+    ]);
+    await act({ kind: "wait" });
+    // Each visitor's recap: what they did, by turn, and how many of the fire's cues reached them.
+    const recap = async (args: object) => {
+      const { answers } = await call("recap", args);
+      const kinds = answers.map((entry: { kind: string; turn?: number }) =>
+        entry.kind === "action" ? `turn ${entry.turn}` : entry.kind,
+      );
+      return kinds.filter((kind: string) => kind === "perception" || kind.startsWith("turn"));
+    };
+    const cues = ["perception", "perception", "perception"];
+    expect(await recap({})).toEqual([...cues, "turn 1"]);
+    const { invitation } = await client.invite(gameId, token);
+    const { token: bob } = await client.join(invitation);
+    // The starter also saw Bob arrive.
+    expect(await recap({})).toEqual([...cues, "turn 1", "perception"]);
+    expect(await recap({ token: bob })).toEqual(cues);
   }
 });

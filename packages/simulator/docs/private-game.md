@@ -420,8 +420,8 @@ the elements still, as it leaves the cave and the light.
 
 In a cave, `{ kind: "restore", objectId }` at home puts back a thing that burned to ash, by its id or
 name: whole, dry and as warm as before it caught, where its ash lies. It takes a turn. Once
-someone joined, any visitor of the game can, not only its starter, and even after the cave is won,
-then from any room (a cave played alone has undo instead). It is refused `policy-denied` away from
+someone joined, any visitor of the game can, not only its starter, and even after the cave is won or
+its turns run out, then from any room (a cave played alone has undo instead). It is refused `policy-denied` away from
 home and `not-broken` for a thing that has not burned. An expedition has undo and starting over only.
 Visitors who play a cave together share its fires and water, and each perceives a fire from their
 own place.

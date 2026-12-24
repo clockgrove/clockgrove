@@ -229,8 +229,9 @@ export function caveSessions(
     actor: string,
     act: PlayedAct,
     { action, event }: Pick<Plan, "action" | "event">,
+    over?: boolean,
   ): Plan | Refusal {
-    return cave.elementRefusal(s, actor, act) ?? { action, event, key: playedKey(act) };
+    return cave.elementRefusal(s, actor, act, over) ?? { action, event, key: playedKey(act) };
   }
 
   /** What `actor` sees shut each way out of a lit room, and what they can call back from home. */
@@ -262,15 +263,15 @@ export function caveSessions(
   }
 
   /** What the elements add to a referee's menu, or undefined when the pack sorts nothing. */
-  function refereeElements(s: CaveState, actor: string) {
+  function refereeElements(s: CaveState, actor: string, over: boolean) {
     if (!s.elements) return undefined;
     const burned = policy.entities.filter(
-      ({ id }) => !cave.elementRefusal(s, actor, { kind: "restore", objectId: id }),
+      ({ id }) => !cave.elementRefusal(s, actor, { kind: "restore", objectId: id }, over),
     );
     return { burned: burned.map(({ id, name }) => ({ id, name })) };
   }
 
-  function plan(input: GameAction, s: CaveState, actor: string): Plan | Refusal {
+  function plan(input: GameAction, s: CaveState, actor: string, over: boolean): Plan | Refusal {
     const where = place(s, actor);
     const room = rooms.get(where)!;
     switch (input.kind) {
@@ -480,6 +481,7 @@ export function caveSessions(
             action: { kind: "restore", objectId: input.objectId },
             event: { kind: "restored", objectId },
           },
+          over,
         );
       }
       case "put":
@@ -847,13 +849,21 @@ export function caveSessions(
       });
     }
 
+    const outOfTurns = () => turns.length > SCENARIO_LIMITS.steps;
+    /** Whether the cave takes no more moves: it is won, or its turns ran out. */
+    const over = () => current().state.won || outOfTurns();
     function blocked(s: CaveState, input: GameAction) {
       if (member.departed) return gone();
-      // A game someone joined has no undo, so what burned can be put back even once it is won.
-      if (s.won && !(together() && input.kind === "restore"))
-        return deny("won", "All treasures are home.");
-      if (turns.length > SCENARIO_LIMITS.steps)
-        return deny("turn-limit", "Undo or start over to continue.");
+      // A game someone joined has no undo, so what burned can be put back even once it is over.
+      if (together() && input.kind === "restore") return undefined;
+      if (s.won) return deny("won", "All treasures are home.");
+      if (outOfTurns())
+        return deny(
+          "turn-limit",
+          together()
+            ? "The game is over: it reached its turn limit."
+            : "Undo or start over to continue.",
+        );
       return undefined;
     }
 
@@ -863,7 +873,7 @@ export function caveSessions(
       if (stop) return stop;
       if (input.kind === "recall" && !together())
         return policyDenied("Calling things back needs another visitor in the game.");
-      return plan(input, s, actor);
+      return plan(input, s, actor, over());
     }
 
     function act(
@@ -879,7 +889,7 @@ export function caveSessions(
         return talkTo(planned, planned.character, input, before);
       }
       const { result, decisions } = run(
-        cave.typedSteps(before.state, planned.key, actor, member.person.name),
+        cave.typedSteps(before.state, planned.key, actor, member.person.name, over()),
         (point, i) => {
           if (!live) return resolveLiveDecision(point, undefined);
           const saved = live[i];
@@ -997,7 +1007,7 @@ export function caveSessions(
       const { state: s } = current();
       const planned = prepare(input, s);
       if ("code" in planned || planned.character) return [];
-      return choices(cave.typedSteps(s, planned.key, actor, member.person.name), (point) =>
+      return choices(cave.typedSteps(s, planned.key, actor, member.person.name, over()), (point) =>
         choose(point, {
           visitor: member.person.name,
           perceived: perceivedBy(table, point.actorId),
@@ -1152,7 +1162,7 @@ export function caveSessions(
       const planned = prepare(input, s);
       if ("code" in planned) return false;
       if (planned.character) return true;
-      return run(cave.typedSteps(s, planned.key, actor, member.person.name), (point) =>
+      return run(cave.typedSteps(s, planned.key, actor, member.person.name, over()), (point) =>
         resolveLiveDecision(point, undefined),
       ).result.ok;
     }
@@ -1164,7 +1174,7 @@ export function caveSessions(
       accepts,
       refereeView: () =>
         member.departed ? { refusal: gone() } : refereeView(current().state, actor),
-      refereeElements: () => refereeElements(current().state, actor),
+      refereeElements: () => refereeElements(current().state, actor, over()),
       decide,
       characterTalk,
       explanations: (position: number, view: ReasonView = "player") => {
