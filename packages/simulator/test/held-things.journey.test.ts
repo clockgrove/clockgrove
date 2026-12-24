@@ -2,8 +2,8 @@
 // test-seconds: 2
 // test-claim: A thing put in an open container shows in each player's look with what holds it,
 //  after a win too; a shut container, the dark or another place hides it, and taking it back
-//  leaves its holder alone in the look; bringing a photo takes the same steps whatever the pack
-//  describes elsewhere
+//  leaves its holder alone in the look; bringing a photo, and moving while another holds a light,
+//  take the same steps and read no description of a thing elsewhere, whatever the pack describes
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { countListingSteps } from "@clockgrove/kernel";
 import {
@@ -12,7 +12,7 @@ import {
   parseVisitorPolicy,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   createPrivateGameWorld,
   createSimulatorPackPorts,
@@ -43,6 +43,21 @@ const BRINGING = {
   filters: { violence: false, hate: false, badLanguage: null },
 } as const;
 let order: string[] = [];
+/** How many descriptions the game's own list of its pack has given out. */
+let described = 0;
+/** `structuredClone`, by which a game takes its own copy of its pack, whose list then counts. */
+function countingClone<T>(value: T): T {
+  const copy = clone(value) as T & Partial<Policy>;
+  if (!copy?.entities || !copy.spaces) return copy;
+  const entities = new Proxy(copy.entities, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/u.test(key)) described += 1;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  return { ...copy, entities };
+}
+const clone = structuredClone;
 type Policy = ReturnType<typeof parseVisitorPolicy>;
 
 /** `lit`: things made light sources; `tools`: the Hammer and the Axe read in the light as one group. */
@@ -98,6 +113,8 @@ async function lighthouse({
   order = policy.entities.map(({ id }) => id);
   let serial = 0;
   const issuer = { issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }) };
+  described = 0;
+  if (elsewhere) vi.stubGlobal("structuredClone", countingClone);
   const world = createPrivateGameWorld(
     {
       state: seeded.value.bundle.state,
@@ -118,10 +135,20 @@ async function lighthouse({
     },
     issuer,
   );
+  vi.unstubAllGlobals();
+  // Every description is read once as the world is made: the count is on the list the game keeps.
+  if (elsewhere) expect(described).toBeGreaterThan(elsewhere);
   const ada = world.start(issuer, { name: "Ada" });
   const joined = world.join(issuer, ada, { name: "Bo" });
   if (!joined.ok) throw new Error(joined.refusal.reason);
   return { ada, bo: joined.session };
+}
+
+/** The listing steps `run` takes, and the descriptions it reads from the game's list. */
+function measured<T>(run: () => T) {
+  const before = described;
+  const { result, steps } = countListingSteps(run);
+  return { result, steps: { ...steps, described: described - before } };
 }
 
 function done(session: { act(action: GameAction): GameAnswer }, action: GameAction) {
@@ -228,7 +255,7 @@ it("brings photos in the same steps, however many things the pack describes else
   for (const elsewhere of [128, 1_280, 12_800, 50_000]) {
     const { ada } = await lighthouse({ elsewhere });
     const bring = (item: string) =>
-      countListingSteps(() =>
+      measured(() =>
         done(ada, { kind: "bring", item, media: { kind: "photo", wordsSha256: "0".repeat(64) } }),
       );
     const brought = [bring("photo-1"), bring("photo-2")];
@@ -237,6 +264,20 @@ it("brings photos in the same steps, however many things the pack describes else
       ["Print", "Print"],
     ]);
     counted.push(brought.map(({ steps }) => steps));
+    for (const { steps } of brought) expect(steps.described).toBe(0);
+  }
+  for (const steps of counted) expect(steps).toEqual(counted[0]);
+});
+
+it("moves in the same steps while another holds a light, however many things the pack describes elsewhere", async () => {
+  const counted: unknown[] = [];
+  for (const elsewhere of [128, 1_280, 12_800, 50_000]) {
+    const { ada, bo } = await lighthouse({ elsewhere, lit: ["beacon.hammer"] });
+    done(bo, pickup);
+    const { result, steps } = measured(() => done(ada, { kind: "move", exit: "north" }));
+    expect(result.look).toMatchObject({ ok: true, spaceId: "beacon.gallery" });
+    expect(steps.described).toBe(0);
+    counted.push(steps);
   }
   for (const steps of counted) expect(steps).toEqual(counted[0]);
 });

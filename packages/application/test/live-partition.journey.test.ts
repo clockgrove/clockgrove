@@ -71,7 +71,10 @@ const perception = {
   },
 };
 const visitorPolicy = {
-  entities: [{ id: "den-mouth" }, { id: "nailed-down" }],
+  entities: [
+    { id: "den-mouth", name: "Den" },
+    { id: "nailed-down", name: "Board" },
+  ],
   mobility: {
     archetypes: [
       { id: "reference.shelter", mobility: "space" },
@@ -350,7 +353,7 @@ it("settles sounds, the graph and where a thing was from the place an act touche
   };
   const live = new LivePartition(document);
   const policy = {
-    entities: [{ id: "stone" }],
+    entities: [{ id: "stone", name: "Stone" }],
     spaces: [{ id: den.spaceId, exits: [] }],
     standingSounds: [
       {
@@ -400,9 +403,10 @@ it("steps a visitor's hands, and what may not be taken from them, by the things 
   let inspected = 0;
   const describing = (far: number) => ({
     entities: [
-      { id: "stone" },
-      { id: "bag" },
+      { id: "stone", name: "Stone" },
+      { id: "bag", name: "Bag" },
       ...Array.from({ length: far }, (_, index) => ({
+        name: "Far",
         get id() {
           inspected += 1;
           return `zz-${String(index).padStart(5, "0")}`;

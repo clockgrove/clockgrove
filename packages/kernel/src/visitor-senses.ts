@@ -232,6 +232,9 @@ export function visitorDark(
 type Item = VisitorMap["entities"][number];
 type Condition = NonNullable<VisitorMap["stateConditions"]>[number];
 
+/** What the handle of a thing whose own id is not public starts with. */
+const HANDLE = "visitor-object-";
+
 /**
  * What a pack's items say, found without walking them. One made over another finds that one's items
  * too, before its own, and leaves it as it is.
@@ -241,6 +244,8 @@ class ItemIndex {
   readonly #positions = new Map<Item, number>();
   readonly #firstOfGroup = new Map<string, number>();
   readonly #players = new Set<string>();
+  /** The names that read as a handle does: another thing's handle must be none of them. */
+  readonly #handleNames = new Set<string>();
   #size: number;
   #hides: boolean;
   #lights: boolean;
@@ -257,6 +262,7 @@ class ItemIndex {
     if (items) items.push(item);
     else op(this.#items.set(item.id, [item]));
     if (this.position(item) === undefined) op(this.#positions.set(item, position));
+    if (item.name.startsWith(HANDLE)) op(this.#handleNames.add(item.name));
     if (item.group && this.firstOfGroup(item.group) === undefined)
       op(this.#firstOfGroup.set(item.group, position));
     if (item.media?.playerId !== undefined) op(this.#players.add(item.media.playerId));
@@ -279,6 +285,12 @@ class ItemIndex {
   isPlayer(id: string): boolean {
     return this.base?.isPlayer(id) || op(this.#players.has(id));
   }
+  /** Whether some item has `handle`, which starts as handles do, as its id or its name. */
+  takes(handle: string): boolean {
+    return (
+      this.base?.takes(handle) || op(this.#items.has(handle)) || op(this.#handleNames.has(handle))
+    );
+  }
   /** Whether any item is hidden until discovered, or shown only as its group. */
   get hides(): boolean {
     return this.#hides;
@@ -289,23 +301,34 @@ class ItemIndex {
   }
 }
 type Space = VisitorMap["spaces"][number];
+/** The lists a map's items are in: the pack's own, then what visitors brought. */
+type Items = Pick<VisitorMap, "entities" | "brought">;
 
 // Each index is kept by the list it is built from, not by the map holding it: an act or a look makes
 // new maps around a pack's lists (its facts, the rooms visitors built), and finds the indexes again.
 const itemIndexes = new WeakMap<VisitorMap["entities"], ItemIndex>();
+/** By the list of what was brought, each made over the index of the pack's own list. */
+const broughtIndexes = new WeakMap<VisitorMap["entities"], ItemIndex>();
 const spaceIndexes = new WeakMap<VisitorMap["spaces"], ReadonlyMap<string, Space>>();
 const conditionIndexes = new WeakMap<
   readonly Condition[],
   ReadonlyMap<string, readonly Condition[]>
 >();
 
-function indexedItems({ entities }: Pick<VisitorMap, "entities">): ItemIndex {
-  const index = op(itemIndexes.get(entities));
-  if (index) return index;
-  const built = new ItemIndex();
-  for (const item of entities) built.add(item);
-  op(itemIndexes.set(entities, built));
-  return built;
+function indexedItems({ entities, brought }: Items): ItemIndex {
+  let index = op(itemIndexes.get(entities));
+  if (!index) {
+    index = new ItemIndex();
+    for (const item of entities) index.add(item);
+    op(itemIndexes.set(entities, index));
+  }
+  if (!brought?.length) return index;
+  const known = op(broughtIndexes.get(brought));
+  if (known?.base === index) return known;
+  const over = new ItemIndex(index);
+  for (const item of brought) over.add(item);
+  op(broughtIndexes.set(brought, over));
+  return over;
 }
 
 /**
@@ -316,21 +339,6 @@ export function addVisitorItem(entities: Item[], item: Item): void {
   const index = indexedItems({ entities });
   entities.push(item);
   index.add(item);
-}
-
-/**
- * A new list of `entities` and then `added`. Its index is made over the one `entities` has, so only
- * the added items are indexed, and the pack's own list and index stay as they are.
- */
-export function withVisitorItems(
-  entities: VisitorMap["entities"],
-  added: readonly Item[],
-): VisitorMap["entities"] {
-  const index = new ItemIndex(indexedItems({ entities }));
-  for (const item of added) index.add(item);
-  const all = [...entities, ...added];
-  op(itemIndexes.set(all, index));
-  return all;
 }
 
 function indexedSpaces({ spaces }: Pick<VisitorMap, "spaces">): ReadonlyMap<string, Space> {
@@ -375,21 +383,31 @@ function foundCondition(policy: VisitorMap, id: string): Condition | undefined {
 }
 
 /** The pack's first item describing the thing `id`, found through the pack's index. */
-export function visitorItemById(
-  policy: Pick<VisitorMap, "entities">,
-  id: string,
-): Item | undefined {
+export function visitorItemById(policy: Items, id: string): Item | undefined {
   return indexedItems(policy).itemsOf(id)[0];
 }
 
+/**
+ * The handle a world issues `item` when its public id does not resolve to it: its place in the pack's
+ * list, numbered on while that is another thing's id or name.
+ */
+export function issuedVisitorHandle(policy: Items, item: Item): string {
+  const index = indexedItems(policy);
+  const handle = `${HANDLE}${index.position(item) ?? -1}`;
+  let issued = handle;
+  for (let n = 1; index.takes(issued); n++) issued = `${handle}-${n}`;
+  return issued;
+}
+
 /** Whether the pack hides any thing until it is discovered, or shows any only as its group. */
-export function hidesVisitorItems(policy: Pick<VisitorMap, "entities">): boolean {
+export function hidesVisitorItems(policy: Items): boolean {
   return indexedItems(policy).hides;
 }
 
 /** Whether what visitors have sensed can matter: ordinary maps need no private history read. */
 export function usesVisitorSenses(
-  policy: Pick<VisitorMap, "entities" | "spaces"> & {
+  policy: Items & {
+    readonly spaces: VisitorMap["spaces"];
     readonly standingSounds?: readonly unknown[];
   },
 ): boolean {
@@ -479,7 +497,7 @@ function holdersOf(possessions: MobilityState["possessions"]): HolderLookup {
 /** The public handle a visitor names an item by. */
 export function visitorHandle(policy: VisitorMap, item: Item) {
   return item.discoverBy || item.group
-    ? `visitor-object-${indexedItems(policy).position(item) ?? -1}`
+    ? `${HANDLE}${indexedItems(policy).position(item) ?? -1}`
     : item.id;
 }
 
@@ -494,6 +512,7 @@ export function nameReading(x: { readonly proper?: true; readonly article?: stri
 }
 
 function groupView(policy: VisitorMap, name: string) {
+  // Always one of the pack's own: nothing brought is in a group.
   const first = indexedItems(policy).firstOfGroup(name) ?? -1;
   return {
     id: decodeOpaqueId(`visitor-group-${first}`, "ObjectId"),
@@ -658,7 +677,8 @@ export function visibleVisitorMedia(
   const known = discoveries(visitor);
   const listed: { objectId: ObjectId; spaceId: SpaceId; kind: Media["kind"]; noticed: boolean }[] =
     [];
-  for (const item of policy.entities) {
+  const items = policy.brought ? [...policy.entities, ...policy.brought] : policy.entities;
+  for (const item of items) {
     visit();
     const seen = item.media && op(view.get(item.id));
     if (!item.media || !seen) continue;

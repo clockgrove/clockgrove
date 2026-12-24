@@ -16,6 +16,7 @@ import {
   emptyVisitorSenses,
   hidesVisitorItems,
   indexVisitorMap,
+  lookAsVisitor,
   type MobilityState,
   resolveVisitorTarget,
   type VisitorMap,
@@ -326,28 +327,53 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
   ).toThrow();
 });
 
-it("indexes only what was brought, however many things the pack describes", () => {
+it("looks and indexes by what was brought alone, however many things the pack describes", () => {
   const brought = ["one", "two"].map((id) => ({
     objectId: id as ObjectId,
     mediaId: id,
     mediaKind: "photo" as const,
   }));
   const ids = ["two", "far-7", "one", "hidden-key", "nowhere"];
+  // Both stand in the far room, where nothing else is.
+  const world = createWorldState({
+    ...state,
+    entities: [
+      ...state.entities,
+      ...brought.map(({ objectId }) => ({ ...state.entities[0]!, objectId, spaceId: far })),
+    ],
+  });
   const counted = [128, 1_280, 12_800, 50_000].map((size) => {
+    let described = 0;
+    const entities = [
+      ...policy.entities,
+      ...Array.from({ length: size }, (_, index) => label(`far-${index}`)),
+    ];
     const pack: VisitorMap = {
       ...policy,
-      entities: [
-        ...policy.entities,
-        ...Array.from({ length: size }, (_, index) => label(`far-${index}`)),
-      ],
+      // Each description the pack's own list gives out is counted.
+      entities: new Proxy(entities, {
+        get(target, key, receiver) {
+          if (typeof key === "string" && /^\d+$/u.test(key)) described += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      }),
     };
     indexVisitorMap(pack);
+    described = 0;
     const { result, steps } = countListingSteps(() => {
+      // Each thing brought replaces the place's list, and a look follows it.
+      for (const list of [brought.slice(0, 1), brought]) {
+        const look = lookAsVisitor(withBrought(pack, list as never), far, world);
+        expect(look.ok && look.entities.map(({ id }) => id)).toEqual(
+          list.map(({ objectId }) => objectId),
+        );
+      }
       const map = withBrought(pack, brought as never);
       return { map, items: visitorItemsOf(map, ids), hides: hidesVisitorItems(map) };
     });
     expect(result.items.map(({ id }) => id)).toEqual(["hidden-key", "far-7", "one", "two"]);
     expect(result.hides).toBe(true);
+    expect(described).toBe(0);
     // A thing keeps its handle, and the pack's own map knows nothing of what was brought.
     expect(visitorHandle(result.map, result.items[0]!)).toBe("visitor-object-2");
     expect(visitorItemsOf(pack, ids).map(({ id }) => id)).toEqual(["hidden-key", "far-7"]);
