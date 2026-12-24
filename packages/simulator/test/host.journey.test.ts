@@ -47,10 +47,10 @@ it("runs each submitted command once with the simulator's events and pre-extract
   }
   const result = await host.finish();
   expect(result.finalStateHash).toBe(
-    "399cf2741c1b340ee94c1cdcc02fcaa05aa902ba2dc3611fbdfa4ebac0e00e7c",
+    "ab5c0d9c78cac05577e136f235d710538f2b2bd85c181dd78f77c211f639de98",
   );
   expect(await ports.sha256(canonicalBytes(result))).toBe(
-    "055fed3feb6456d17b9657f6348da4d3829d7aa92bd9743ee6e0abb4c2da77db",
+    "801babba3d849a9b0727962618244c08b9eedc70f4f441be61a2392464aa123f",
   );
   expect(result.replay.matches).toBe(true);
   await expect(host.step(rain("late", 0))).rejects.toThrow("terminal");
@@ -306,28 +306,12 @@ it("rejects overlapping operations as busy while completion is pending", async (
   const pack = await hall();
   const seeded = await seedGenesis(pack, ports);
   if (!seeded.ok) throw new Error("fixture must seed");
-  let release: (() => void) | undefined;
-  let block = false;
-  const host = await createInMemoryWorldHost(
-    { ...pack, genesis: seeded.value.bundle },
-    {
-      async sha256(bytes) {
-        if (block) {
-          block = false;
-          await new Promise<void>((resolve) => {
-            release = resolve;
-          });
-        }
-        return ports.sha256(bytes);
-      },
-    },
-  );
-  block = true;
+  const host = await createInMemoryWorldHost({ ...pack, genesis: seeded.value.bundle }, ports);
   const pending = host.finish();
-  await expect(host.snapshot()).rejects.toThrow("busy");
-  await expect(host.step(rain("overlap", 1))).rejects.toThrow("busy");
-  await expect(host.finish()).rejects.toThrow("busy");
-  release!();
+  // Completion awaits no port since the state hash is the kernel's fingerprint, so each overlapping
+  // call is made before it can settle.
+  const overlapping = [host.snapshot(), host.step(rain("overlap", 1)), host.finish()];
+  for (const call of overlapping) await expect(call).rejects.toThrow("busy");
   await pending;
   await expect(host.snapshot()).rejects.toThrow("terminal");
 });

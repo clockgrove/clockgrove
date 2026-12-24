@@ -20,11 +20,11 @@ const MEAL = "episode:c12103a1fd527798488800071ccce2405ef25ad2d31816064e680f657f
 const EMPTYING = "episode:e929b1a99890b1e16ebf4e76bc86e26960ebc71ab2577f048441e76b2fa7b49e";
 // rain-shelter-comfort's final state hashes in its golden before #485 (a481772), when no run
 // learned: one per run that golden recorded, `main` and `offline`.
-const PRE_485_FINAL_STATE = "064b5f1f8023b54a5aefa033bfe5e50fc3cde007544dc3f3ed8cfa8c5f8b8d49";
+const PRE_485_FINAL_STATE = "c2ad28179f2d88b67dfe38e4fec801f04680de17b859abd44e332a0e323fc42d";
 // The reference pack's seed projection before issue 525 added the rule tally object.
 const PRE_525_SEED_PROJECTION = "aeb375b68506e9f31591fca515228ca51f8ea4dd6e01f0b94d535bc6b6d91751";
 const PRE_485_OFFLINE_FINAL_STATE =
-  "288d5cb7fddc8ca164933b73ba3d8a3055ffc5ce836d2d3656b47af797077e83";
+  "05e13f19552f12abdba0102be4e06bad9b5a1b0ad956df67e750e59c156ac916";
 
 let pack: LoadedPack;
 let artifact: unknown;

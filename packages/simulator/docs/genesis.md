@@ -20,8 +20,8 @@ The bundle is the canonical document hashed into `bundleHash`. Every field is al
 - `schedules`: the schedule queue after seeding.
 - `counters`: `{ seedCommands, events, schedules }`.
 - `state`: the world state after the last seed command.
-- `initialStateHash` and `finalStateHash`: SHA-256 of the canonical bytes of the state before any seed
-  command, and of `state`.
+- `initialStateHash` and `finalStateHash`: the kernel's `worldStateFingerprint` of the state
+  before any seed command, and of `state`.
 - `seedProjection`: `{ expected, actual }`, equal in every successful bundle.
 - `randomState`: kernel `serializeNamedRandomState` of the pack random streams after seeding.
 - `bundleHash`: SHA-256 of the canonical bytes of the bundle without this field.
