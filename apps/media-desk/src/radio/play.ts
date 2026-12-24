@@ -366,6 +366,16 @@ export function createRadio(deps: RadioDeps): Radio {
               ? "timeout"
               : "failed",
         );
+      // The sounds come first: one a budget can't make stops the play before any speech is paid for,
+      // and one it makes is kept in the set.
+      let sounds: Awaited<ReturnType<typeof have>>;
+      try {
+        sounds = await have(wants, deadline);
+      } catch {
+        return failed("failed");
+      }
+      if (sounds === "budget") return unsent("budget");
+      const { had } = sounds;
       const spoken =
         script.length === 0
           ? { ok: true as const, value: [] }
@@ -385,19 +395,11 @@ export function createRadio(deps: RadioDeps): Radio {
       }
       const last = spoken.value.at(-1);
       try {
-        const sounds = await have(wants, deadline);
-        if (sounds === "budget") return unsent("budget");
         // What happens first (footsteps, a door, a drop) sounds before the first line tells of it.
-        const effects = sounds.had.filter(({ want }) => want.role === "effect");
+        const effects = had.filter(({ want }) => want.role === "effect");
         const lead = Math.max(0, ...effects.map(({ seconds }) => seconds)) + LEAD_S;
         const end = lead + (last === undefined ? 0 : last.offset + last.durationS) + TAIL_S;
-        const { parts, files } = await scene(
-          mixer,
-          sounds.had,
-          spoken.value,
-          { lead, end },
-          deadline,
-        );
+        const { parts, files } = await scene(mixer, had, spoken.value, { lead, end }, deadline);
         const mixed = await mixer.mix(parts, files, { signal: deadline });
         const played: Played = {
           sent: true,

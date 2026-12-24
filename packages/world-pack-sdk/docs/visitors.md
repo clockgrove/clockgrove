@@ -631,6 +631,28 @@ naming a `knowHow` id of this game and how the character came by it (`cause`:
 `taught`, `read` or `worked-out`), for example
 `"knows": [{ "knowHow": "simple-locks", "cause": "worked-out" }]`.
 
+### Structures
+
+An ordinary game can list a `structure`: up to 64 parts of a building that hold each
+other up. The simulator's [structures](../../simulator/docs/structures.md) settle them.
+
+```json
+[
+  { "id": "post", "part": "post", "bears": 400000 },
+  { "id": "beam", "part": "beam", "bears": 400000, "restsOn": ["post"] },
+  { "id": "door", "part": "door", "bears": 100000, "joinedTo": ["beam"] }
+]
+```
+
+- `id` is a listed entity, at most once. `part` is `post`, `beam`, `panel`, `floor` or `door`.
+- `restsOn` lists the parts that carry its weight, and `joinedTo` the parts it hangs
+  from; each names another part of the structure, at most once. No part may hold itself
+  up through others.
+- `bears` is the load in grams it bears on top of its own `mass` fact, a nonnegative
+  integer.
+
+Faults refuse the pack with `INVALID_POLICY` at the field.
+
 ### Know-how
 
 People grow by what they learn, never by levels. An ordinary game can list 1

@@ -854,6 +854,8 @@ export async function recordWorldPerceptions(
   readonly recorded: number;
   readonly trailing: boolean;
   readonly progressed: boolean;
+  /** The actors whose learned cognition the pass changed, when it changed any. */
+  readonly learned?: readonly string[];
   readonly beliefChecks?: readonly BeliefCheckSubject[];
   readonly salienceCandidates?: readonly SalienceScoringCandidate[];
 }> {
@@ -905,6 +907,7 @@ export async function recordWorldPerceptions(
         recorded: batch.drafts.length,
         trailing: false,
         progressed: true,
+        ...learnedOf(batch.drafts),
         ...(batch.beliefChecks === undefined ? {} : { beliefChecks: batch.beliefChecks }),
         ...salienceOf(batch, cognition),
       };
@@ -987,9 +990,20 @@ export async function recordWorldPerceptions(
     recorded: batch.drafts.length,
     trailing: target < (live?.to ?? head),
     progressed: true,
+    ...learnedOf(batch.drafts),
     ...(batch.beliefChecks === undefined ? {} : { beliefChecks: batch.beliefChecks }),
     ...salienceOf(batch, cognition),
   };
+}
+
+/** A perception alone changes nothing a decision reads; an episode or a belief does. */
+function learnedOf(drafts: readonly RecordedPerception[]) {
+  const learned = new Set(
+    drafts.flatMap(({ draft }) =>
+      draft.type === "EpisodeRecorded" || draft.type === "BeliefRevised" ? [draft.actorId] : [],
+    ),
+  );
+  return learned.size === 0 ? {} : { learned: [...learned] };
 }
 
 function salienceOf(

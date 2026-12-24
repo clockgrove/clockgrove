@@ -4601,6 +4601,7 @@ export async function recordPerceptionPass(
 ): Promise<{
   readonly continue: boolean;
   readonly recorded: boolean;
+  readonly learned?: readonly string[];
   readonly beliefChecks?: readonly BeliefCheckSubject[];
   readonly salienceCandidates?: readonly SalienceScoringCandidate[];
 }> {

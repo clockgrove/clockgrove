@@ -312,6 +312,14 @@ it("stops at the owner's budget, tells the player, and play goes on in words", a
     told: MEDIA_REFUSAL_SENTENCES.budget_spent,
   });
   expect(checked.calls.filter(({ kind }) => kind === "transcribe")).toHaveLength(1);
+  // Room for the speech, not for a sound the set lacks: told before a word is paid for.
+  const lacking = await radioDesk({ budget: 15_000 });
+  lacking.client.sound(true);
+  const humming = answer(1, "Cave mouth", { heard: [HUM], speech: [MARA] });
+  expect(await lacking.client.turn(humming as never).play).toEqual({
+    told: MEDIA_REFUSAL_SENTENCES.budget_spent,
+  });
+  expect(lacking.calls).toEqual([]);
   // The place's sound tells them too, whoever finds the budget spent: a sound the set lacks that
   // can't be made, the desk before it reads the request, or the Settings read.
   const told = { told: MEDIA_REFUSAL_SENTENCES.budget_spent };

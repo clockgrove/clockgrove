@@ -1597,6 +1597,12 @@ export class PostgreSqlCommandOwner {
       `route:${input.scope.spaceId}:${authorization.principalId}`,
       route,
     ) ?? route());
+    const visitors = async () =>
+      this.carryingVisitors(
+        authorization,
+        input.scope,
+        await this.reader.installedResources(authorization, input.scope, ["policies", "spaces"]),
+      );
     const previewHead = previewPrefix
       ? await this.reader.clockOwner(input.scope, ownerGeneration, undefined, context.correlationId)
       : undefined;
@@ -1717,14 +1723,10 @@ export class PostgreSqlCommandOwner {
           : {}),
         ...(isVisitorCommand(command.type)
           ? {
-              visitors: await this.carryingVisitors(
-                authorization,
-                input.scope,
-                await this.reader.installedResources(authorization, input.scope, [
-                  "policies",
-                  "spaces",
-                ]),
-              ),
+              visitors: await (place?.journal.remember(
+                `visitors:${input.scope.worldId}:${authorization.principalId}`,
+                visitors,
+              ) ?? visitors()),
             }
           : {}),
         ...(kernel ? { kernel } : {}),
