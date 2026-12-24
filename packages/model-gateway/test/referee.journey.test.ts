@@ -210,4 +210,27 @@ it("fits a private referee decision to its alias by shortening descriptions, nev
   });
   expect(full.state).not.toContain("description");
   expect(visitorRefereeDecision(crowd(300))).toBeUndefined();
+
+  // Twenty carried things offer 380 ways to put one into another beside the rest: what each kind
+  // of act does is then said once, ids go by short refs, and every act stays on the list.
+  const pack = crowd(20);
+  const ids = pack.scene.things.map(({ id }) => id);
+  const puts = ids.flatMap((objectId) =>
+    ids.flatMap((containerId) =>
+      containerId === objectId
+        ? []
+        : [{ kind: "act" as const, act: { kind: "put", objectId, containerId } }],
+    ),
+  );
+  const wait = { kind: "act" as const, act: { kind: "wait" } };
+  const laden = fitted({ ...pack, offers: [...pack.offers, ...puts, wait] });
+  expect(bytes(laden)).toBeLessThanOrEqual(limit);
+  expect(Object.keys(laden.question.options)).toHaveLength(20 * 5 + 380 + 2);
+  expect(laden.question.options.act_100).toBe("put #1 #2");
+  expect(JSON.parse(laden.state).scene.things[1]).toMatchObject({ ref: "#2", id: ids[1] });
+  expect(laden.question.instructions).toContain(
+    '"put objectId containerId": Put a carried thing into a container',
+  );
+  expect(laden.proposal("act_100")).toEqual(puts[0]);
+  expect(laden.proposal("act_480")).toEqual(wait);
 });

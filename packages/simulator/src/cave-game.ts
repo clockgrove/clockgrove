@@ -1071,7 +1071,8 @@ export function caveSessions(
       read: () => read(),
       act,
       accepts,
-      refereeView: () => refereeView(current().state, actor),
+      refereeView: () =>
+        member.departed ? { refusal: gone() } : refereeView(current().state, actor),
       decide,
       characterTalk,
       explanations: (position: number, view: ReasonView = "player") => {

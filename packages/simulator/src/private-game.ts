@@ -1050,12 +1050,16 @@ export interface PrivateGameSession {
   accepts?(action: GameAction): boolean;
   /**
    * In a cave, what a referee's menu tells beyond the look: what is seen to shut each way, by its
-   * name, and the things the visitor can call back from where they stand.
+   * name, and the things the visitor can call back from where they stand. For a visitor who left,
+   * the refusal their acts get.
    */
-  refereeView?(): {
-    readonly ways: ReadonlyMap<string, string>;
-    readonly recalls: readonly { readonly id: string; readonly name: string }[];
-  };
+  refereeView?():
+    | { readonly refusal: Refusal }
+    | {
+        readonly refusal?: undefined;
+        readonly ways: ReadonlyMap<string, string>;
+        readonly recalls: readonly { readonly id: string; readonly name: string }[];
+      };
   /**
    * Whether another visitor's turn since this visitor's last made `action` impossible, so that its
    * refusal names that change; only a shared ordinary game answers, and it changes nothing. Each
@@ -1258,6 +1262,13 @@ function chosenOffer(
   );
 }
 
+/** The chosen act as it is played: a talk carries the character's answer the runtime asked for it. */
+function withAnswer(act: GameAction, input: GameAction): GameAction {
+  return act.kind === "talk" && input.kind === "referee" && input.answer !== undefined
+    ? { ...act, answer: input.answer }
+    : act;
+}
+
 /** An act ruling's answer: the named act's, with the ruling that names it. */
 function playedAnswer(answer: GameAnswer, act: GameAction): GameAnswer {
   return {
@@ -1304,7 +1315,11 @@ function caveSession(
   const { decide } = cave;
   function referee(input: RefereeInput) {
     checkRefereeText(input.action);
-    const { turn, outcome, fastenings } = cave.read();
+    const seen = cave.refereeView?.();
+    // A visitor who left is offered nothing: the cave went on without them.
+    if (seen?.refusal) return { ok: false, refusal: seen.refusal } as const;
+    const { ways, recalls = [] } = seen ?? {};
+    const { turn, outcome, fastenings, people } = cave.read();
     if (finishedGame(turn, outcome))
       return {
         ok: false,
@@ -1314,7 +1329,6 @@ function caveSession(
             : { code: "turn-limit", reason: "Undo or start over to continue." },
       } as const;
     const scene = playedScene(cave, placeId);
-    const { ways, recalls = [] } = cave.refereeView?.() ?? {};
     const view: RefereeScene = {
       ...(scene.place && {
         place: { name: scene.place.name, description: scene.place.description },
@@ -1325,7 +1339,8 @@ function caveSession(
         description,
         carried,
       })),
-      people: scene.people ?? [],
+      // Everyone here can be examined, other visitors too; a cave's own acts reach only its people.
+      people: people.map(({ id, name }) => ({ id, name })),
       exits: scene.exits.map(({ name, description }) => ({
         name,
         description: ways?.get(name) ?? description,
@@ -1336,7 +1351,7 @@ function caveSession(
       ? caveCandidates(
           { name: scene.place.name, exits: scene.exits },
           scene.things,
-          view.people,
+          scene.people ?? [],
           fastenings,
         )
       : [];
@@ -1409,7 +1424,10 @@ function caveSession(
       const choice = chosen(action);
       if (choice && "kind" in choice) {
         if (choice.kind === "act")
-          return playedAnswer(session.act(choice.act, decisions, rebind), choice.act);
+          return playedAnswer(
+            session.act(withAnswer(choice.act, action), decisions, rebind),
+            choice.act,
+          );
         return examinedAnswer(cave.read(), choice, playedScene(cave, placeId).things);
       }
       if (action.kind === "try") return { ...cave.read(), refusal: noSkillTest };
@@ -4259,7 +4277,8 @@ export function createPrivateGameWorld(
       acts.push({ kind: "wait" });
       for (const person of answer.people) {
         if (person.kind === "inhabitant") {
-          acts.push({ kind: "talk", characterId: person.id });
+          for (const kind of ["talk", "hush", "shove"] as const)
+            acts.push({ kind, characterId: person.id });
           continue;
         }
         // Gifts go to another visitor; a character takes none in an ordinary game.
@@ -4355,8 +4374,20 @@ export function createPrivateGameWorld(
       const held = items.filter(({ carried }) => carried);
       const visitors = answer.people.filter(({ kind }) => kind !== "inhabitant");
       const inhabitants = answer.people.filter(({ kind }) => kind === "inhabitant");
-      for (const target of new Set((answer.fastenings ?? []).map(({ target }) => target))) {
+      // The dark shows no fastening, yet one on a remembered way or a thing found by touch still
+      // opens by name: there every one is offered, so the list tells nothing of which is fastened.
+      const unseen =
+        answer.light === "dark" && fastenings.length
+          ? [...exits, ...items.map(({ objectId }) => objectId)]
+          : [];
+      const fastened = new Set<string>([
+        ...(answer.fastenings ?? []).map(({ target }) => target),
+        ...unseen,
+      ]);
+      for (const target of fastened)
         acts.push({ kind: "unfasten", target }, { kind: "fasten", target });
+      // Something set against a way's far side is not seen from here, so every way can be forced.
+      for (const target of new Set([...fastened, ...exits])) {
         acts.push({ kind: "force", target });
         for (const { objectId, id } of held)
           if (entityOf(id)?.toolUses?.includes("pry"))
@@ -4400,17 +4431,28 @@ export function createPrivateGameWorld(
           if (target.id !== board.id && opensUp(before.state, target.id))
             acts.push({ kind: "bar", objectId: board.objectId, targetId: target.objectId });
       }
-      // A claim and the leave it gives matter only between visitors.
+      // A thing in reach can be claimed before anyone joins, and one already claimed says whose it is.
+      for (const { objectId, id } of items)
+        if (book.claims.get(id) !== guestId) acts.push({ kind: "claim", objectId });
+      // Leave to damage a claimed thing is given from anywhere, to any other visitor of the game,
+      // by whatever handle the named act would resolve there.
       const company = members.filter((member) => member.guestId !== guestId).map(personOf);
-      if (together())
-        for (const { objectId, id } of items) {
-          const claimer = book.claims.get(id);
-          if (!claimer) acts.push({ kind: "claim", objectId });
-          else if (claimer === guestId)
-            for (const person of company)
-              acts.push({ kind: "allow", objectId, personId: person.id });
+      const { visitor, issued } = sceneView(before);
+      for (const [claimed, claimer] of company.length ? book.claims : []) {
+        const item = entityOf(claimed);
+        if (claimer !== guestId || !item) continue;
+        const shown = items.find(({ id }) => id === claimed)?.objectId;
+        const view = visitorItem(policy, visitor, item, answer.light !== "dark");
+        const handle = shown ?? issued(claimed) ?? view?.id ?? item.id;
+        const objectId = decodeOpaqueId(handle, "ObjectId");
+        const named = resolve(objectId);
+        if (!named.ok || named.objectId !== claimed) continue;
+        if (!shown) others.push({ id: objectId, name: item.name });
+        for (const { id: personId, name } of company) {
+          acts.push({ kind: "allow", objectId, personId });
+          others.push({ id: personId, name });
         }
-      if (book.claims.size) others.push(...company.map(({ id, name }) => ({ id, name })));
+      }
       if (journal[0]?.kind === "started" && journal[0].guestId === guestId)
         for (const id of book.wrecks.keys()) {
           acts.push({ kind: "restore", objectId: id });
@@ -4487,12 +4529,7 @@ export function createPrivateGameWorld(
       if (!("kind" in choice)) return read(choice.refusal);
       if (choice.kind === "examine")
         return examinedAnswer(read(), choice, menu.request.scene.things);
-      // A talk the referee chose carries the character's answer the runtime asked for it.
-      const act =
-        choice.act.kind === "talk" && input.answer !== undefined
-          ? { ...choice.act, answer: input.answer }
-          : choice.act;
-      return playedAnswer(game.act(act), choice.act);
+      return playedAnswer(game.act(withAnswer(choice.act, input)), choice.act);
     }
     function referee(input: RefereeInput) {
       if (departed) return { ok: false, refusal: gone() } as const;

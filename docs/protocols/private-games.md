@@ -607,7 +607,8 @@ in ordinary games, caves and expeditions alike:
   `say`, `whisper`, a fastening's `word` and a talk's `topic`, whose words are the player's own to
   send. Each names its tool, target, thing, container, person or exit by the public ID that act
   takes. A way out is described by what the player sees of it, its lock included, and never by
-  what they have not found.
+  what they have not found. Every way can be forced, whether or not something unseen holds it, and
+  a claimer can `allow` damage to what they claimed from wherever they stand.
 - `{kind: "examine", sense, objectId?}`: looking closely (`look`), touching, smelling or listening
   to the place, each thing in view or carried, and each person.
 - In an ordinary game, discoveries and legal marks as before. The menu also includes objects the
@@ -631,8 +632,9 @@ act takes one, as the named act does, and a mark or discovery takes one even whe
 The answer carries `ruling: {changed, reason, act?, examined?, mark?, toolId?, targetId?,
 disclosure}`: an act's ruling names the `act` played; an examination's `examined` names its
 `sense` and `objectId` (none for the place), and its `reason` is what the sense told. A chosen
-`talk` asks the character as the named talk does. Long descriptions are shortened, then left out,
-in the model's decision until it fits, never the acts it lists. A place so full that ids and names
+`talk` asks the character as the named talk does, in caves and expeditions too. Long descriptions
+are shortened, then left out, in the model's decision until it fits, then what each kind of act
+does is said once and ids go by short references; no act it lists is left out. A place so full that ids and names
 alone are too many refuses `referee-unavailable` with no model call and no turn. An inferred
 mark records both public IDs. The `disclosure` is `{voiceMode: "interpreted", text: "AI decision"}`.
 The journal entry and `/why?event=N` show the named act, or for a mark or discovery the original

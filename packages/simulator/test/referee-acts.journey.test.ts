@@ -191,6 +191,33 @@ it("lets a visitor of a shared cave call back what another holds, in their own w
   const ruling: RefereeRuling = { kind: "act", act: recall };
   expect(bo.act({ kind: "referee", action: "call the key back", ruling }).refusal).toBeUndefined();
   expect(ada.read().inventory).toEqual([]);
+
+  // Beside each other and the hermit, each visitor can be examined; a cave's talk stays its people's.
+  const people = ada.read().people;
+  const boId = people.find(({ name }) => name === "Bo")!.id;
+  const beside = ada.referee({ action: "look Bo over" });
+  if (!beside.ok) throw new Error(JSON.stringify(beside.refusal));
+  expect(beside.request.scene.people).toEqual(people.map(({ id, name }) => ({ id, name })));
+  const look: RefereeRuling = { kind: "examine", sense: "look", objectId: boId };
+  expect(beside.request.offers).toContainEqual(look);
+  expect(JSON.stringify(beside.request.offers.filter(({ kind }) => kind === "act"))).not.toContain(
+    boId,
+  );
+  const looked = ada.act({ kind: "referee", action: "look Bo over", ruling: look });
+  expect(looked.ruling?.examined).toEqual({ sense: "look", objectId: boId });
+
+  // One who left is told so, and learns nothing of what the cave did since.
+  bo.leave();
+  expect(ada.act({ kind: "pickup", objectId: key }).refusal).toBeUndefined();
+  const left = bo.act({ kind: "move", exit: "mouth" }).refusal;
+  expect(left?.code).toBe("left");
+  expect(bo.referee({ action: "where is the key?" })).toEqual({ ok: false, refusal: left });
+  const after = bo.act({
+    kind: "referee",
+    action: "look around",
+    ruling: { kind: "examine", sense: "look" },
+  });
+  expect([after.refusal, after.ruling]).toEqual([left, undefined]);
 });
 
 async function sharedLighthouse(game: object = {}, facts: readonly object[] = []) {
@@ -365,10 +392,16 @@ it("offers a game's fastenings, blows, claims, help, know-how, holdings and rest
     ],
   );
   const ada = world.start(issuer, { name: "Ada" });
+  const [hammer, chair] = [id("beacon.hammer"), id("beacon.chair")];
+  // A thing can be claimed before anyone else is there.
+  const alone = ada.referee({ action: "this chair is mine" });
+  expect(alone.ok && alone.request.offers).toContainEqual({
+    kind: "act",
+    act: { kind: "claim", objectId: chair },
+  });
   const joined = world.join(issuer, ada, { name: "Bo" });
   if (!joined.ok) throw new Error(joined.refusal.reason);
   const bo = joined.session;
-  const [hammer, chair] = [id("beacon.hammer"), id("beacon.chair")];
   expect(ada.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
   const person = (game: typeof ada, name: string) =>
     game.read().people.find((each) => each.name === name)!.id;
@@ -433,9 +466,52 @@ it("offers a game's fastenings, blows, claims, help, know-how, holdings and rest
 
   // The pilot's know-how can be asked for by the name the menu gives it, then taught on.
   expect(ada.act({ kind: "move", exit: "north" }).refusal).toBeUndefined();
+  // From another room, Ada can still let Bo damage the chair she claimed.
+  const allow: GameAction = { kind: "allow", objectId: chair, personId: boId };
+  expect(actsOf(ada)).toContainEqual(allow);
+  expect(menuOf(ada).scene.others).toContainEqual({ id: chair, name: "Chair" });
+  expect(ruled(ada, allow).refusal).toBeUndefined();
+  expect(actsOf(ada)).toEqual(
+    expect.arrayContaining([
+      { kind: "hush", characterId: "beacon.pilot" },
+      { kind: "shove", characterId: "beacon.pilot" },
+    ]),
+  );
   const learn: GameAction = { kind: "learn", knowHow: "knots", from: "beacon.pilot" };
   expect(actsOf(ada)).toContainEqual(learn);
   expect(menuOf(ada).scene.others).toContainEqual({ id: "knots", name: "tying a sheet bend" });
   expect(ruled(ada, learn).refusal).toBeUndefined();
   expect(actsOf(ada)).toContainEqual({ kind: "teach", knowHow: "knots", to: "beacon.pilot" });
+});
+
+it("offers force on a way braced from its unseen side, and names nothing of what holds it", async () => {
+  const { world, issuer } = await sharedLighthouse({}, [
+    { subject: "beacon.chair", fact: "mass", status: "confirmed", value: 20_000 },
+    { subject: "beacon.chair", fact: "material", status: "confirmed", value: "wood" },
+  ]);
+  const ada = world.start(issuer, { name: "Ada" });
+  const joined = world.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  const objectId = id("beacon.chair");
+  const force: GameAction = { kind: "force", target: "south" };
+  const menu = () => {
+    const asked = bo.referee({ action: "put my shoulder to the south door" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    return asked.request;
+  };
+  expect(bo.act({ kind: "move", exit: "north" }).refusal).toBeUndefined();
+  const open = menu();
+  expect(open.offers).toContainEqual({ kind: "act", act: force });
+  expect(ada.act({ kind: "pickup", objectId }).refusal).toBeUndefined();
+  expect(ada.act({ kind: "brace", objectId, exit: "north" }).refusal).toBeUndefined();
+  // The same list, braced or not: it gives nothing away.
+  expect(menu()).toEqual(open);
+  const forced = bo.act({
+    kind: "referee",
+    action: "put my shoulder to the south door",
+    ruling: { kind: "act", act: force },
+  });
+  expect([forced.refusal, forced.ruling?.act]).toEqual([undefined, force]);
+  expect(bo.act({ kind: "move", exit: "south" }).refusal).toBeUndefined();
 });

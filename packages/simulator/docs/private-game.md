@@ -743,10 +743,12 @@ caves and expeditions alike:
   by the handle that act takes. An ordinary game also offers, where it has what they act on,
   `unfasten`, `fasten`, `force`, `brace`, `hit`, `mend`, `bar`, `claim`, `allow`, `restore`, `pour`,
   `hold`, `lift`, `leg-up`, `steady`, `accept`, `decline`, `let-go`, `teach`, `learn`, `read`,
-  `rest`, `show`, `pass` and `play`. Acts that carry the visitor's words (`say`, `whisper`, a
+  `rest`, `show`, `pass`, `play`, `hush` and `shove`. `force` is offered for every way out, as a
+  brace on its far side is not seen, and `allow` for every thing the visitor claimed, wherever
+  they stand. Acts that carry the visitor's words (`say`, `whisper`, a
   fastening's `word`, a talk's `topic`) and the app's `try` stay named actions;
 - `{ kind: "examine", sense, objectId? }` for `look`, `touch`, `smell` and `listen` at the place,
-  each thing and each person;
+  each thing and each person, other visitors in a cave included;
 - in an ordinary game, discoveries and legal marks using things the player sees or carries, plus
   discoveries still within reach, including objects found by touch in the dark. Either public
   handle constrains the marks, and then only marks are offered. Each mark then includes `toolId`,
@@ -755,7 +757,7 @@ caves and expeditions alike:
 
 Private games exclude strikes requiring confirmation and a use or hit that would break its target. Validate action text first, since blank,
 malformed, NUL-containing or over-512-unit UTF-16 text throws. A menu with handles and no mark
-refuses with `no-effect`. `won` and `turn-limit` refuse first, then a supplied pair resolves as for
+refuses with `no-effect`. A visitor who left gets `left` and no menu. `won` and `turn-limit` refuse first, then a supplied pair resolves as for
 `use`.
 
 The caller sends `{ kind: "referee", action, toolId?, targetId?, ruling }` with
