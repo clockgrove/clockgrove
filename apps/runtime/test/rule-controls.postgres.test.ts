@@ -9,6 +9,7 @@ import { PostgreSqlArtifactStore, PostgreSqlRuleFiringStore } from "@clockgrove/
 import { expect, it, vi } from "vitest";
 
 import { recordCommittedRuleFirings } from "../src/rule-firings.js";
+import { replaceStoredState } from "./stored-state.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -191,6 +192,7 @@ it.skipIf(parent)("retains the first event cutoff through an eventless continuat
         ],
       ),
     );
+    await owner.sql(replaceStoredState(partitionFor(siblingSpace), sibling));
     await owner.sql(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,
       membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
       SELECT tenant_id,world_id,timeline_id,'${siblingSpace}',principal_id,membership_id || '-cutoff',

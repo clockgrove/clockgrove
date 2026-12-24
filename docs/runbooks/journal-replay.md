@@ -16,15 +16,15 @@ World provisioning and runtime no-op share two functions through `clockgrove.exe
 | `clockgrove.append_command` | Requires drafts inside the decision and lock set. Allocates sequences, appends version-2 events, writes partition state, schedules, continuation and dispatch intent, and commits the receipt. |
 | `clockgrove.commit_place_batch` | One statement for `PostgreSqlPlaceJournal`'s batch: fences generation, head and policy (`CG040`), then runs each act as its caller (`CG041`: decided); rule controls lock the world. |
 
-No model, MCP, R2, Queue, telemetry or network call runs inside the transaction. External effects exist only as outbox intent. The adapter commits before calling the best-effort notifier.
+No model, MCP, R2, Queue, telemetry or network call runs inside a transaction. External effects exist only as outbox intent. The adapter commits before best-effort notification.
 
-Event payloads are immutable. Stream sequence orders one stream, partition sequence orders one partition, and journal position records ingestion order without claiming causality.
+Event payloads are immutable. Stream sequence orders one stream, partition sequence one partition; journal position records ingestion order, not causality.
 
 ## World commands
 
-`executeWorldCommand` (application) runs a kernel command through `PostgreSqlWorldCommandJournal` in one transaction: `begin_command` with `aggregate: true`, one synchronous `executeWorldKernel` call, `append_command`, COMMIT. No I/O runs while locks are held. Pack behavior is read beforehand and must match the installed pack (`WorldBehaviorMismatchError`).
+`executeWorldCommand` (application) runs a kernel command through `PostgreSqlWorldCommandJournal` in one transaction: `begin_command` with `aggregate: true`, one synchronous `executeWorldKernel` call, `append_command`, COMMIT. No I/O runs under locks. Pack behavior, read beforehand, must match the installed pack (`WorldBehaviorMismatchError`).
 
-- **Live state:** one hashed document per partition (`clockgrove.partition_states`) plus its pending `clockgrove.partition_schedules` rows. A reader verifies the document hash, the state hash (`worldStateHashMatches`), the revision, each row's item hash and the queue hash, else `PartitionStateIntegrityError`.
+- **Live state:** one hashed header document per partition (`clockgrove.partition_states`), one row per thing (`clockgrove.partition_state_rows`) and pending `clockgrove.partition_schedules` rows. Commands write changed rows. A reader verifies the document hash, the state hash (`worldStateHashMatches`), the revision, each row's item hash and the queue hash, else `PartitionStateIntegrityError`.
 - **Private cognition** is never in the document or its hash; see [private cognition records](database.md#private-cognition-records). The world command reads it as the world owner.
 - **Revision:** `expected.partitionRevision` is checked against the locked state's kernel revision. The journal `head_sequence` stays internal.
 - **Events:** each kernel event becomes one `public_scene` journal event of the same type, ID `<commandId>:event:<index>`, payload `{kernelEvent: <canonical node>}`.

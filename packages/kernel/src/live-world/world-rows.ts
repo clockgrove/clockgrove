@@ -240,10 +240,11 @@ export function worldStateFingerprint(state: WorldState): string {
 }
 
 /**
- * The `WorldState` a set of rows holds, validated as a new state. Whole-state: for restarts and
- * full checks only.
+ * The state value a set of rows holds, put together but not validated as a `WorldState`: for a
+ * store that verifies it by its hash. Refuses a row whose key is not the one its item gives.
+ * Whole-state.
  */
-export function worldStateFromRows(rows: Iterable<Row>): WorldState {
+export function worldValueFromRows(rows: Iterable<Row>): WorldState {
   let header: WorldHeader | undefined;
   let headers = 0;
   const tables = new Map<string, Map<string, unknown>>();
@@ -268,6 +269,10 @@ export function worldStateFromRows(rows: Iterable<Row>): WorldState {
   for (const collection of WORLD_ROW_COLLECTIONS) {
     if (!header.rowed.includes(collection.table)) continue;
     const held = tables.get(collection.table) ?? new Map<string, unknown>();
+    // The state drops the keys, so its hash cannot vouch for them.
+    for (const [key, item] of held)
+      if (!isRecord(item) || collection.key(item) !== key)
+        throw new RowStoreError(`a row of ${collection.table} is not keyed by its item`);
     const keys = header.ordered.includes(collection.table)
       ? rankedKeys(
           collection.table,
@@ -280,7 +285,15 @@ export function worldStateFromRows(rows: Iterable<Row>): WorldState {
     if (second === undefined) state[first] = items;
     else state[first] = { ...(state[first] as Record<string, unknown>), [second]: items };
   }
-  return createWorldState(state as unknown as WorldState);
+  return state as unknown as WorldState;
+}
+
+/**
+ * The `WorldState` a set of rows holds, validated as a new state. Whole-state: for restarts and
+ * full checks only.
+ */
+export function worldStateFromRows(rows: Iterable<Row>): WorldState {
+  return createWorldState(worldValueFromRows(rows));
 }
 
 /**

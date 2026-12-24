@@ -12,7 +12,7 @@ import {
 } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { canonicalBytes, canonicalNode, sha256Hex } from "@clockgrove/kernel";
+import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import {
   PostgreSqlActorDocuments,
   PostgreSqlArtifactStore,
@@ -85,15 +85,11 @@ it("death retains private provenance while policy controls historical participan
           WHERE tenant_id='${tenantId}' AND world_id='${worldId}' AND timeline_id='${timelineId}'
             AND event_type='lifecycle.died' AND payload->>'lifecycleActorId'='${actorId}'`),
         ).toContain("events_lifecycle_death");
-        const deadEntity = JSON.stringify(
-          canonicalNode({
-            state: { entities: [{ objectId: actorId, lifecycle: { status: "dead" } }] },
-          }),
-        );
         expect(
-          await sql(`SET enable_seqscan=off; EXPLAIN (COSTS OFF) SELECT 1 FROM clockgrove.partition_states
-          WHERE document @> '${deadEntity}'::jsonb`),
-        ).toContain("partition_states_entity_lookup");
+          await sql(`SET enable_seqscan=off; EXPLAIN (COSTS OFF) SELECT 1 FROM clockgrove.partition_state_rows
+          WHERE tenant_id='${tenantId}' AND timeline_id='${timelineId}' AND partition_id='${partitionId}'
+            AND collection='thing' AND row_key='${actorId}'`),
+        ).toMatch(/partition_state_rows_pkey[\s\S]*row_key = /u);
       }
       const system = {
         tenantId: decodeOpaqueId(tenantId, "TenantId"),
@@ -375,8 +371,7 @@ it("death retains private provenance while policy controls historical participan
             const { store } = fixtureConsolidation({
               query: (text, values) => {
                 const result = transitionClient.query(text, values);
-                if (text.includes("SELECT partition_id FROM clockgrove.partition_states"))
-                  fence.resolve();
+                if (text.includes("FROM clockgrove.lock_partition_states")) fence.resolve();
                 return result;
               },
             });

@@ -22,6 +22,8 @@ DECLARE
   v_state jsonb := p_request->'state';
   v_schedules jsonb := p_request->'schedules';
   v_continuation jsonb;
+  v_rows jsonb;
+  v_row jsonb;
   committed_events jsonb := '[]'::jsonb;
   committed_result jsonb;
   recorded_at text;
@@ -370,9 +372,12 @@ BEGIN
   -- with the continuation of an incomplete kernel result (or none).
   IF v_state IS NOT NULL THEN
     v_continuation := v_state->'continuation';
+    v_rows := v_state->'rows';
     IF jsonb_typeof(v_state->'document') IS DISTINCT FROM 'array'
        OR v_state->>'revision' IS NULL OR v_state->>'simulationTime' IS NULL
        OR v_state->>'documentHash' IS NULL OR v_state->>'stateHash' IS NULL
+       OR jsonb_typeof(v_rows->'put') IS DISTINCT FROM 'array'
+       OR jsonb_typeof(v_rows->'removed') IS DISTINCT FROM 'array'
        OR (jsonb_typeof(v_continuation) IS DISTINCT FROM 'null'
          AND jsonb_typeof(v_continuation) IS DISTINCT FROM 'object') THEN
       RAISE EXCEPTION 'malformed partition state' USING ERRCODE = '22023';
@@ -383,7 +388,7 @@ BEGIN
     UPDATE clockgrove.partition_states AS state
        SET revision = (v_state->>'revision')::bigint,
            simulation_time = (v_state->>'simulationTime')::bigint,
-           document_version = 2,
+           document_version = 3,
            document = v_state->'document',
            document_hash = v_state->>'documentHash',
            state_hash = v_state->>'stateHash',
@@ -406,6 +411,21 @@ BEGIN
       RAISE EXCEPTION 'partition revision conflict' USING ERRCODE = 'CG003',
         DETAIL = (v_open->>'basisRevision') || ':' || coalesce(actual_revision::text, '0');
     END IF;
+    -- Only the world rows the act changed: each leaves, and a changed or new one returns. One key
+    -- lookup each, since a join with the changes may scan every row the table holds.
+    FOR v_row IN SELECT entry FROM jsonb_array_elements((v_rows->'removed') || (v_rows->'put')) AS entry LOOP
+      DELETE FROM clockgrove.partition_state_rows AS held
+       WHERE held.tenant_id = v_tenant AND held.timeline_id = v_timeline
+         AND held.partition_id = v_partition
+         AND held.collection = v_row->>0 AND held.row_key = v_row->>1;
+      IF NOT FOUND AND jsonb_array_length(v_row) = 2 THEN
+        RAISE EXCEPTION 'partition state change removes a row it does not hold' USING ERRCODE = '22023';
+      END IF;
+    END LOOP;
+    INSERT INTO clockgrove.partition_state_rows
+      (tenant_id, timeline_id, partition_id, collection, row_key, value)
+    SELECT v_tenant, v_timeline, v_partition, entry->>0, entry->>1, entry->2
+      FROM jsonb_array_elements(v_rows->'put') AS entry;
   END IF;
   IF p_failure_stage = 'after-state' THEN RAISE EXCEPTION 'injected failure after state'; END IF;
 
@@ -686,6 +706,9 @@ BEGIN
       'simulationTime', stored_state.simulation_time::text,
       'documentVersion', stored_state.document_version,
       'document', stored_state.document,
+      -- A place owner's batch steps from its own memory, so its acts leave the rows unread.
+      'rows', CASE WHEN p_request @> '{"withoutRows": true}'::jsonb THEN NULL
+        ELSE clockgrove.read_partition_rows(v_tenant, v_timeline, v_primary_partition) END,
       'documentHash', stored_state.document_hash,
       'stateHash', stored_state.state_hash,
       'packContentHash', content_hash
@@ -850,7 +873,8 @@ BEGIN
       PERFORM set_config('application_name', v_act#>>'{authority,correlationId}', true);
     END IF;
     PERFORM set_config('app.trace_id', coalesce(v_act#>>'{authority,traceId}', ''), true);
-    v_begun := clockgrove.begin_command(decode(v_act->>'commandBytes', 'hex'), v_act->'begin');
+    v_begun := clockgrove.begin_command(decode(v_act->>'commandBytes', 'hex'),
+      (v_act->'begin') || '{"withoutRows": true}'::jsonb);
     IF v_begun->>'status' IS DISTINCT FROM 'begun' THEN
       RAISE EXCEPTION 'place act already decided' USING ERRCODE = 'CG041',
         DETAIL = v_act#>>'{begin,commandId}';

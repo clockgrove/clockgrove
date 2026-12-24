@@ -102,5 +102,9 @@
   {
     "baseline": "ce51edf039c84892907ed5b168ed50bdf29e9c9c5b7783ef1085db77e85c3027",
     "upgrade": "ffa352b640f05cc3f9705a2652b51f545fe525fbe05aa5b9a3f08accf84b9e7d"
+  },
+  {
+    "baseline": "86364d491a2091a13d258d213a47f6bffd242f5d472afdd25c723193e251bb56",
+    "upgrade": "1c9764ad98bbffeee54d8fafaab29c5449953120e500c460c5b8ca548ebb580f"
   }
 ]
