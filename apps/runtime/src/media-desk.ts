@@ -37,6 +37,9 @@ const REQUEST_LIFETIME_S = 300;
 export const MAX_WORDS = 65_536;
 // A receipt carries the words, base64url-encoded, beside a few short claims.
 const MAX_RECEIPT_LENGTH = 4 * MAX_WORDS * 2;
+const MAX_GONE_LENGTH = 4096;
+/** The most items the desk compares in one request. */
+const COMPARED_AT_ONCE = 50;
 // The desk's item ids are crypto.randomUUID values.
 const ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 // The desk answers an erase within its own deadline; the world gives up a little after.
@@ -132,9 +135,22 @@ export interface MediaWorld {
  * digest keeps it within the desk's 256-character claim limit whatever the ids' length.
  */
 export async function worldIssuer(origin: string, world: MediaWorld): Promise<string> {
+  return `${origin}#world-${await worldDigest(world)}`;
+}
+
+/** The digest of a world's tenant and world ids that `worldIssuer` names it by. */
+export async function worldDigest(world: MediaWorld): Promise<string> {
   const bytes = new TextEncoder().encode(`${world.tenantId}\0${world.worldId}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return `${origin}#world-${[...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The desk's word that it no longer keeps an item. */
+export interface MediaGoneMessage {
+  /** The world's `worldDigest`. */
+  readonly world: string;
+  readonly sender: string;
+  readonly item: string;
 }
 
 /** Signs what the world asks of the desk and checks what the desk hands back. */
@@ -161,6 +177,10 @@ export interface MediaDeskSigner {
   budget(world: MediaWorld, sender: string): Promise<string>;
   /** Asks the desk what it answered the sender's upload through the page on ticket `ticket`. */
   answer(world: MediaWorld, sender: string, ticket: string): Promise<string>;
+  /** Asks the desk which of the world's items it no longer keeps. */
+  compare(world: MediaWorld): Promise<string>;
+  /** The desk's signed message that an item is gone; undefined for anything else. */
+  gone(token: string): Promise<MediaGoneMessage | undefined>;
   /**
    * The desk's receipt for this world and sender. `anyAge` accepts one past its `exp`, for an
    * erase only: the receipt still proves whose item it is.
@@ -218,6 +238,36 @@ export function mediaDeskSigner(
     budget: (world, sender) => sign(world, "media-budget+jwt", {}, sender, REQUEST_LIFETIME_S),
     answer: (world, sender, ticket) =>
       sign(world, "media-answer+jwt", { ticket }, sender, REQUEST_LIFETIME_S),
+    compare: (world) => sign(world, "media-compare+jwt", {}, "world", REQUEST_LIFETIME_S),
+    async gone(token) {
+      if (token.length > MAX_GONE_LENGTH) return undefined;
+      let payload: Record<string, unknown>;
+      try {
+        ({ payload } = await jwtVerify(token, await deskKey, {
+          algorithms: [ALG],
+          typ: "media-gone+jwt",
+          issuer: DESK,
+          requiredClaims: ["iat", "exp"],
+          maxTokenAge: REQUEST_LIFETIME_S,
+          currentDate: new Date(now()),
+        }));
+      } catch {
+        return undefined;
+      }
+      const { aud, sub: sender, item } = payload;
+      const names = Object.keys(payload).sort().join();
+      const named = `${origin}#world-`;
+      if (
+        names !== "aud,exp,iat,iss,item,jti,sub" ||
+        typeof aud !== "string" ||
+        !aud.startsWith(named) ||
+        typeof sender !== "string" ||
+        typeof item !== "string" ||
+        !ITEM_ID.test(item)
+      )
+        return undefined;
+      return { world: aud.slice(named.length), sender, item };
+    },
     async receipt(world, token, sender, options = {}) {
       if (token.length > MAX_RECEIPT_LENGTH) throw new MediaReceiptRefusedError("too long");
       let payload: Record<string, unknown>;
@@ -1138,6 +1188,39 @@ export async function deskErase(
   } catch {
     return false;
   }
+}
+
+/**
+ * Which of the world's `items` the desk no longer keeps. Undefined unless it answers for every one:
+ * a desk that can't be reached, or can't read its store, says nothing about any item.
+ */
+export async function deskMissing(
+  port: DeskAccess,
+  world: MediaWorld,
+  items: readonly string[],
+): Promise<readonly string[] | undefined> {
+  const missing: string[] = [];
+  try {
+    for (let at = 0; at < items.length; at += COMPARED_AT_ONCE) {
+      const asked = items.slice(at, at + COMPARED_AT_ONCE);
+      const answer = await port.fetch(`${port.url}/items/missing`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${await port.signer.compare(world)}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ items: asked }),
+        signal: AbortSignal.timeout(ERASE_TIMEOUT_MS),
+      });
+      const said = answer.status === 200 ? ((await answer.json()) as { missing?: unknown }) : {};
+      if (!Array.isArray(said.missing) || !said.missing.every((item) => asked.includes(item)))
+        return undefined;
+      missing.push(...(said.missing as string[]));
+    }
+  } catch {
+    return undefined;
+  }
+  return missing;
 }
 
 /**

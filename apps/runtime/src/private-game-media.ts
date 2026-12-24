@@ -15,6 +15,7 @@ import {
   type DeskAccess,
   decodeMediaRequest,
   deskErase,
+  deskMissing,
   deskPageAnswer,
   MEDIA_ROUTES,
   type MediaAnswer,
@@ -100,7 +101,7 @@ export async function answerGameMedia(
     readonly withdraw: (
       journal: GameEvent[],
       thing: string,
-      by: "bringer" | "owner",
+      by: "bringer" | "owner" | "desk",
     ) => { turns: number; journal: GameEvent[]; rows: GameRows } | undefined;
   },
   route: NonNullable<ReturnType<typeof gameMediaRoute>>["route"],
@@ -183,21 +184,68 @@ export async function answerGameMedia(
 // ends in time; what is left is due at once and the next sweep takes it.
 const SWEEP = 20;
 
+// Decision: comparing is cheap for the desk, so a sweep takes more items of it.
+const COMPARED = 200;
+
+/** Forgets an item the desk no longer keeps and takes out what it became; false if that must wait. */
+export type ForgetGone = (job: MediaDeskJob) => boolean;
+
 /**
- * Does the desk work that is due: erases the files of expired games, and looks up uploads nobody
- * collected so that they are erased too. What the desk doesn't confirm is asked again later.
+ * Does the desk work that is due: erases the files of expired games, looks up uploads nobody
+ * collected so that they are erased too, and compares what the games keep with what the desk does,
+ * to delete what it no longer has. What the desk doesn't confirm is asked again later.
  */
-export async function sweepMediaDesk(store: GameStore, desk: DeskAccess): Promise<void> {
-  for (const job of store.media.due(SWEEP)) {
-    if (await settled(store, desk, job).catch(() => false)) store.media.done(job);
-    else store.media.retry(job);
+export async function sweepMediaDesk(
+  store: GameStore,
+  desk: DeskAccess,
+  forget?: ForgetGone,
+): Promise<void> {
+  await compareWithDesk(store, desk);
+  for (const job of store.media.due(SWEEP)) await finishDeskJob(store, desk, job, forget);
+}
+
+/** Does one thing at the desk, or leaves it for later; true once it is done. */
+export async function finishDeskJob(
+  store: GameStore,
+  desk: DeskAccess,
+  job: MediaDeskJob,
+  forget?: ForgetGone,
+): Promise<boolean> {
+  const done = await settled(store, desk, job, forget).catch(() => false);
+  if (done) store.media.done(job);
+  else store.media.retry(job);
+  return done;
+}
+
+async function compareWithDesk(store: GameStore, desk: DeskAccess): Promise<void> {
+  const due = store.media.toCompare(COMPARED);
+  for (const [, kept] of Map.groupBy(due, ({ world }) => JSON.stringify(world))) {
+    const items = kept.map(({ item }) => item);
+    const missing = await deskMissing(desk, kept[0]!.world, items);
+    // No answer says nothing about any item.
+    if (missing === undefined) return;
+    for (const one of kept) store.media.compared(one, missing.includes(one.item));
   }
 }
 
-async function settled(store: GameStore, desk: DeskAccess, job: MediaDeskJob): Promise<boolean> {
+async function settled(
+  store: GameStore,
+  desk: DeskAccess,
+  job: MediaDeskJob,
+  forget?: ForgetGone,
+): Promise<boolean> {
   const { gameId, viewer, world, subject } = job;
   const sender = deskSender(gameId, viewer);
   if (job.kind === "erase") return deskErase(desk, world, sender, subject);
+  // Whatever the desk still has goes first, a page upload's kept answer included.
+  if (job.kind === "gone") {
+    if (!(await deskErase(desk, world, sender, subject))) return false;
+    if (forget) return forget(job);
+    // Without the game's definition its words go now, and what it became when that can be read.
+    const held = store.media.holder(gameId, subject);
+    if (held) store.eraseMedia(gameId, held, world, () => undefined);
+    return false;
+  }
   const answer = await deskPageAnswer(desk, world, sender, subject);
   if (answer === undefined) return false;
   // `waiting` is no sign that nothing was sent: a file sent straight to the desk has no answer kept,

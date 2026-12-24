@@ -22,9 +22,11 @@ All tokens are JWTs signed with EdDSA (Ed25519) and checked with `jose` 6.3.1 (`
 | Link request | world | `media-link+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `item`, `iat`, `exp`, `jti` | at most 300 s |
 | Erase request | world | `media-erase+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `item`, `iat`, `exp`, `jti` | at most 300 s |
 | Answer request | world | `media-answer+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub` (sender), `ticket` (an upload ticket's `jti`), `iat`, `exp`, `jti` | at most 300 s |
+| Compare request | world | `media-compare+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `iat`, `exp`, `jti` | at most 300 s |
 | Media pass | world | `media-pass+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `media` (allowed kinds, space-separated), `iat`, `exp`, `jti` | at most 600 s |
 | Budget request | world | `media-budget+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `iat`, `exp`, `jti` | at most 300 s |
 | Receipt | desk | `media-receipt+jwt` | the world (`iss` of the ticket) | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `item`, `kind`, `keep`, `words`, `iat`, `exp` | 7 days |
+| Gone message | desk | `media-gone+jwt` | the world (`iss` of the ticket) | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `item`, `iat`, `exp`, `jti` | 300 s |
 | Appeal token | desk | `media-appeal+jwt` | `clockgrove-media-desk` | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `world`, `refusal`, `category`, `mode`, `iat`, `exp`, `jti` | 30 days |
 
 Rules for the tokens the world signs:
@@ -162,6 +164,7 @@ A sender posts the appeal token to `/appeals`. The desk records an `Appeal` with
 | `GET /appeals/<id>` | `Bearer <appeal token>` | none | `200 { id, status }`, or `404 { error: "not-found" }` |
 | `POST /links` | `Bearer <link request>` | none | `200 { url, expiresInS }`, or `401 { error: "invalid-request" }` |
 | `POST /erase` | `Bearer <erase request>` | none | `200 { erased: true }` once the item and any [answer kept for it](#the-upload-page) are gone, or `401 { error: "invalid-request" }` |
+| `POST /items/missing` | `Bearer <compare request>` | `{ "items": [id, …] }`, at most 50 | `200 { missing }`, the ids asked that are not kept items, `400 { error: "invalid-items" }` or `401 { error: "invalid-request" }`; an error if the store can't answer for every one |
 | `GET /upload`, `/upload/page.css`, `/upload/page.js`, `/upload/say.js` | none | none | the [upload page](#the-upload-page) and its own files |
 | `POST /upload/intake` | `Bearer <upload ticket>` | the raw file bytes | as `/intake`; the answer is also kept for the world |
 | `POST /upload/answer` | `Bearer <answer request>` | none | `200 { item, status: "waiting" }`, `200 { item, status: "passed", receipt }`, `200 { item, status: "refused", category, reason }`, or `401 { error: "invalid-request" }` |
@@ -172,6 +175,7 @@ A sender posts the appeal token to `/appeals`. The desk records an `Appeal` with
 | `POST /sounds` | `Bearer <media pass>` | `{ "answer", "before"?, "seen"? }`, at most 256 KiB | `200 { type: "audio/mpeg", audio, transcript, view }` (`audio` base64), `400 { error: "invalid-answer" }`, `422 { error: "nothing-to-show" }` or `429 { error: "busy" }`; `404 { error: "no-sounds" }` when the look file gives no sound; before the body is read, `403` or `402` as for `/pictures`, with a pass naming `ambient_sound`; see [Sounds](#sounds) |
 | `POST /budget` | `Bearer <budget request>` | none | `200 { spent }`, `spent` true once spent plus reserved has reached a set budget; or `401 { error: "invalid-request" }` |
 | `GET /owner/counts` | `Bearer <owner token>` | none | `200 { held, passed, matched, refused, spentMicrousd, budgetMicrousd, paintings }`, `paintings` being `[{ world, model, passed, failed }]` |
+| `DELETE /owner/items/<id>` | `Bearer <owner token>` | none | `200 { erased: true, told }` once the item is gone, [`told`](#telling-the-world) being whether its world took the message, or `404 { error: "not-found" }` |
 | `GET /owner/appeals` | `Bearer <owner token>` | none | `200 { appeals: Appeal[] }` |
 | `POST /owner/appeals/<id>` | `Bearer <owner token>` | `{ "decision": "upheld" \| "overturned" }` | `200 { id, status }`, `400 { error: "invalid-decision" }` or `404 { error: "not-found" }` |
 
@@ -301,6 +305,12 @@ An item is kept when its `items/<id>` entry and its kept key are present and its
 | `erase` | Removes the kept key and the hold token. The held file and its kept copy have the same bytes, so the same hash. It reads the held entries first and the kept entries second; a finish drops its held entry only after its kept one is published, so one of the two reads sees the hash. It records the union of their hashes in `erasing/<id>` before any entry goes; the record is written already expired, so only a sweep drops it and no removal journal is ever left for it. It then erases those entries with `files.erase(id, { keepWrittenWithinMs: 0 })` and finishes any removal GroveStore journaled and left (`removeName`). It sweeps each recorded hash in both stores (`files.sweep` bounded to that hash, `checkMarkers` on), which removes a marker whose entry is gone (GroveStore writes the marker before the name, so a failed name write leaves one) and then the blob. It reads both stores to confirm nothing is left, and only then drops the record with a sweep of the record's own hash. A blob delete that failed is found again from the record, after a restart too. |
 | `tidy` | GroveStore's own `files.sweep({ delete: true, checkMarkers: true })` over the holding store, for what is older than the deadline. At start and then hourly it also looks through the kept store: it finishes every recorded erase older than the deadline, erases each `items/<id>` older than the deadline that is not a kept item, and sweeps the kept store for blobs no entry uses (a write that landed without its name, a replaced ledger snapshot) and markers no held or kept item needs. That sweep also drops expired used-token claims and every erase record; a record dropped while its erase was still failing loses nothing, as its blobs are then unused and the sweep deletes them. |
 
+### Telling the world
+
+A kept item carries its world and sender, so `DELETE /owner/items/<id>` can say whose it was. The desk erases the item first. Then it posts a gone message to `/v1/runtime/media/gone` at the address the world's `iss` names, or at `MEDIA_DESK_WORLD_URL`: one attempt, at most 10 s, no redirect followed. `told` is false when the world didn't take it, or for an item kept before items carried their world. That world finds the item missing when it next compares its ids with the desk's ([the world's side](../../../docs/protocols/media-desk.md#when-the-desk-deletes-it)).
+
+### What the stores record
+
 The holding place is the durable record of each id before its write. A restarted desk's first sweep erases every id that has no finished item, and every late or partial write in either store.
 
 Every store call carries its own time limit (`STORE_CALL_MS`, 20 s). The holding and kept stores must be different places, neither inside the other: `main.ts` and `groveKeeper` compare their locations with repeated and trailing slashes and the query left out. `main.ts` also refuses a store whose versioning isn't reported off (a local `file` or `memory` store keeps no versions): a delete on a versioned bucket leaves the file readable as an older version.
@@ -330,6 +340,7 @@ The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-sepa
 | `MEDIA_DESK_WORLD_PUBLIC_JWK`, `MEDIA_DESK_PRIVATE_JWK` | all | The world's public Ed25519 key, and the desk's private one. |
 | `MEDIA_DESK_OWNER_TOKEN` | all | The owner's bearer token, at least 16 characters. |
 | `MEDIA_DESK_PORT`, optional | all | The port; 8080 when unset. |
+| `MEDIA_DESK_WORLD_URL`, optional | `uploads` | Where to [tell the world](#telling-the-world) of a deleted item, for a world whose tickets don't name its address: `pnpm dev:world` without `RUNTIME_ORIGIN`. https, or http on this machine. |
 | `MEDIA_DESK_LOOK_DIR`, optional | `pictures`, `making` | The world's `picture/` directory, holding its look file; a world's deploy sets it when the world has one. Unset, there is no radio play and every picture is the plain map; set, the desk refuses to start unless the look file there is whole. |
 | `MEDIA_DESK_KEEP_URI` | `uploads`, `making` | The kept store, as a GroveStore `s3://` URI (AWS S3, or Cloudflare R2 with `endpoint`). |
 | `MEDIA_DESK_STORE_ACCESS_KEY_ID`, `MEDIA_DESK_STORE_SECRET_ACCESS_KEY` | `uploads`, `making` | The key GroveStore signs the bucket's requests and links with, apart from Rekognition's. |

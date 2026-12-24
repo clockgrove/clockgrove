@@ -40,6 +40,7 @@ import type {
   Transcriber,
 } from "./ports.js";
 import { type Refusal, type RefusalCategory, refusal } from "./refusals.js";
+import type { TellWorld } from "./tell.js";
 import { type TicketBook, TicketError, type UploadTicket } from "./tickets.js";
 import {
   memoryPageAnswers,
@@ -94,6 +95,7 @@ const ACCEPTED_TYPES: Readonly<Record<MediaKind, readonly SniffedType[]>> = {
 };
 /** An owner reviews appeals by hand, so a longer list is never read. */
 const MAX_APPEALS = 1000;
+const COMPARED_AT_ONCE = 10;
 
 export interface DeskDeps {
   readonly tickets: TicketBook;
@@ -120,6 +122,8 @@ export interface DeskDeps {
   readonly sweepEveryMs?: number;
   /** Where the answers of uploads through the page are kept for the world; memory by default. */
   readonly pageAnswers?: PageAnswers;
+  /** Tells a world an item is gone; absent, no world is told and each finds out by comparing. */
+  readonly tellWorld?: TellWorld;
 }
 
 export interface Passed {
@@ -194,6 +198,20 @@ export interface Desk {
     worldRequestToken: string,
   ): Promise<{ readonly url: string; readonly expiresInS: number } | undefined>;
   erase(worldRequestToken: string): Promise<boolean>;
+  /**
+   * The owner deletes a kept item: every copy and its page answer, then the world is told once.
+   * `told` false: the message didn't arrive, and the world finds out when it next compares.
+   * Undefined: nothing is kept under the id.
+   */
+  removeItem(id: string): Promise<{ readonly told: boolean } | undefined>;
+  /**
+   * Which of `items` the desk no longer keeps, for a world comparing its own ids with the desk's;
+   * undefined without a valid request. It rejects when the store can't answer for every one.
+   */
+  missing(
+    worldRequestToken: string,
+    items: readonly string[],
+  ): Promise<readonly string[] | undefined>;
   /**
    * Makes a picture or a sound through the maker, after reserving its route's most from the
    * owner's budget. A reference that is a file a player sent is refused before any call. Once
@@ -653,7 +671,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     if (keep === "file") keptMedia.add(digest(bytes));
     const keeping =
       keep === "file"
-        ? Promise.resolve().then(() => keeper.keep(id, ticket.kind, bytes))
+        ? Promise.resolve().then(() =>
+            keeper.keep(id, ticket.kind, bytes, { world: ticket.world, sender: ticket.sender }),
+          )
         : undefined;
     try {
       if (keeping !== undefined) {
@@ -1296,6 +1316,32 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       // A page upload's kept answer has a receipt, which holds the words.
       await pageAnswers.erase(request.item);
       return true;
+    },
+
+    async removeItem(id) {
+      const origin = await keeper.origin(id);
+      if (origin === undefined) return undefined;
+      await keeper.erase(id);
+      await pageAnswers.erase(id);
+      if (origin === "unknown" || deps.tellWorld === undefined) return { told: false };
+      const token = await tickets.signGone({ ...origin, item: id });
+      return { told: await deps.tellWorld(origin.world, token).catch(() => false) };
+    },
+
+    async missing(worldRequestToken, items) {
+      const asked = await verified(async () => {
+        await tickets.verifyCompareRequest(worldRequestToken);
+        return true;
+      });
+      if (asked === undefined) return undefined;
+      const missing: string[] = [];
+      // A few at a time: each item is a handful of store reads.
+      for (let at = 0; at < items.length; at += COMPARED_AT_ONCE) {
+        const some = items.slice(at, at + COMPARED_AT_ONCE);
+        const kept = await Promise.all(some.map((id) => keeper.has(id)));
+        missing.push(...some.filter((_, index) => !kept[index]));
+      }
+      return missing;
     },
 
     async budget(worldRequestToken) {

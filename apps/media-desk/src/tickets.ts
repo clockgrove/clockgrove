@@ -3,7 +3,7 @@
 // world signs is accepted once only, except a media pass and a budget request, which make and
 // keep nothing. No token is ever echoed in an error.
 import { errors, importJWK, type JWK, type JWTPayload, jwtVerify, SignJWT } from "jose";
-import type { MediaFilters, MediaKeep, MediaKind, WorldMode } from "./ports.js";
+import type { ItemOrigin, MediaFilters, MediaKeep, MediaKind, WorldMode } from "./ports.js";
 import { REFUSAL_CATEGORIES, type RefusalCategory } from "./refusals.js";
 
 const DESK = "clockgrove-media-desk";
@@ -13,6 +13,8 @@ const REQUEST_TYPES = { link: "media-link+jwt", erase: "media-erase+jwt" } as co
 const ANSWER_TYPE = "media-answer+jwt";
 const PASS_TYPE = "media-pass+jwt";
 const BUDGET_TYPE = "media-budget+jwt";
+const COMPARE_TYPE = "media-compare+jwt";
+const GONE_TYPE = "media-gone+jwt";
 const RECEIPT_TYPE = "media-receipt+jwt";
 const APPEAL_TYPE = "media-appeal+jwt";
 const UPLOAD_LIFETIME_S = 600;
@@ -98,6 +100,10 @@ export interface TicketBook {
   verifyPass(token: string): Promise<MediaPass>;
   /** The world asking whether the budget is spent; it learns one boolean, so it may come again. */
   verifyBudgetRequest(token: string): Promise<void>;
+  /** The world asking which of its items the desk no longer keeps; accepted once only. */
+  verifyCompareRequest(token: string): Promise<void>;
+  /** Tells the world, for the item's sender, that the desk no longer keeps the item. */
+  signGone(gone: ItemOrigin & { readonly item: string }): Promise<string>;
   signReceipt(receipt: {
     readonly world: string;
     readonly sender: string;
@@ -304,6 +310,31 @@ export function createTicketBook(options: {
         "exp",
         "jti",
       ]);
+    },
+
+    async verifyCompareRequest(token) {
+      const { jti, exp, at } = await verifyWorldSigned(token, COMPARE_TYPE, REQUEST_LIFETIME_S, [
+        "iss",
+        "aud",
+        "sub",
+        "iat",
+        "exp",
+        "jti",
+      ]);
+      await useOnce(jti, exp, at);
+    },
+
+    async signGone({ world, sender, item }) {
+      const iat = Math.floor(now() / 1000);
+      return new SignJWT({ item })
+        .setProtectedHeader({ alg: ALG, typ: GONE_TYPE })
+        .setIssuer(DESK)
+        .setAudience(world)
+        .setSubject(sender)
+        .setIssuedAt(iat)
+        .setJti(crypto.randomUUID())
+        .setExpirationTime(iat + REQUEST_LIFETIME_S)
+        .sign(await deskPrivate);
     },
 
     async signReceipt(receipt) {

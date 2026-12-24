@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readdir } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,13 +12,14 @@ import {
   type StoreAdapter,
   type StoreBackend,
 } from "@clockgrove/grovestore";
-import { decodeJwt } from "jose";
+import { decodeJwt, importJWK, jwtVerify } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import { createDesk } from "../src/desk.js";
 import { groveKeeper, groveLedger, groveUsedTokens, LedgerFenced } from "../src/keep.js";
 import { emptyLedgerState } from "../src/ledger.js";
+import { tellWorld } from "../src/tell.js";
 import { createTicketBook } from "../src/tickets.js";
-import { fixture, recordedDeps } from "./recorded.js";
+import { fixture, OWNER_TOKEN, recordedDeps, startDesk } from "./recorded.js";
 
 const sound = await fixture("voice-memo.m4a");
 
@@ -187,6 +190,61 @@ describe("a passed item is kept in the owner's store and erased from it", () => 
     expect(await place.scanItems()).toEqual([]);
     expect(await place.keeper.link(passed.item)).toBeUndefined();
     await desk.close();
+  });
+
+  it("the owner deletes a kept item and tells its world, which can ask what the desk no longer keeps", async () => {
+    const heard: { path: string | undefined; token: string }[] = [];
+    let status = 200;
+    const world = createServer((request, response) => {
+      heard.push({ path: request.url, token: request.headers.authorization!.slice(7) });
+      response.writeHead(status).end();
+    });
+    await new Promise<void>((resolve) => world.listen(0, "127.0.0.1", resolve));
+    const { port } = world.address() as AddressInfo;
+    const { keeper, kept } = await stores();
+    const set = await startDesk("clear", {
+      keeper,
+      tellWorld: tellWorld(`http://127.0.0.1:${port}`),
+    });
+    const ask = async (path: string, token: string, method = "POST", body?: object) => {
+      const headers = { authorization: `Bearer ${token}` };
+      const answer = await fetch(`${set.url}${path}`, {
+        method,
+        headers,
+        ...(body && { body: JSON.stringify(body) }),
+      });
+      return [answer.status, await answer.json()];
+    };
+    const [first, second] = [
+      (await set.send("sound", "invited", sound)).body.item as string,
+      (await set.send("sound", "invited", sound)).body.item as string,
+    ];
+    const items = [first, second];
+    const missing = async (forged = false) =>
+      ask("/items/missing", await set.compareRequest(forged), "POST", { items });
+    expect(await missing()).toEqual([200, { missing: [] }]);
+
+    const remove = (item: string, token = OWNER_TOKEN) =>
+      ask(`/owner/items/${item}`, token, "DELETE");
+    expect((await remove(first, "someone-else"))[0]).toBe(401);
+    expect(await remove(first)).toEqual([200, { erased: true, told: true }]);
+    expect(heard).toHaveLength(1);
+    expect(heard[0]!.path).toBe("/v1/runtime/media/gone");
+    const key = await importJWK(set.tickets.deskPublicKey, "EdDSA");
+    const { payload } = await jwtVerify(heard[0]!.token, key, { typ: "media-gone+jwt" });
+    expect(payload).toMatchObject({ aud: "wickerfold", sub: "player-7", item: first });
+    expect(await missing()).toEqual([200, { missing: [first] }]);
+    status = 503;
+    expect(await remove(second)).toEqual([200, { erased: true, told: false }]);
+    expect((await remove(second))[0]).toBe(404);
+    expect(await scan(kept.dir)).toEqual([]);
+
+    // Only its world asks, and a store that can't answer says nothing about any item.
+    expect((await missing(true))[0]).toBe(401);
+    set.deps.keeper.has = async () => Promise.reject(new Error("store"));
+    expect((await missing())[0]).toBe(500);
+    await set.close();
+    await new Promise<void>((resolve) => world.close(() => resolve()));
   });
 
   it("under `words`, keeps nothing: a photo and a recording whose receipts nobody registers leave no file", async () => {

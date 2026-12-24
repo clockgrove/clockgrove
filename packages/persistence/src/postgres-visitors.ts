@@ -764,6 +764,24 @@ export async function lockedVisitorAnchor(
   };
 }
 
+/**
+ * For the world's own withdrawal of a thing whose desk item is gone, under the partition's lock: what
+ * was brought here, and whether it may be taken out.
+ */
+export async function lockedGoneThing(client: PostgreSqlClient, scope: Route, payload: unknown) {
+  const { rows } = await client.query("SELECT clockgrove.desk_withdraws($1,$2,$3) AS may", [
+    scope.tenantId,
+    scope.worldId,
+    namedThing(payload),
+  ]);
+  return {
+    brought: await readBrought(client, scope, undefined),
+    ...((rows[0] as { may: boolean }).may && {
+      withdrawal: { by: "desk" as const, held: false },
+    }),
+  };
+}
+
 function authorizeReader(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,

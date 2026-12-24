@@ -1087,10 +1087,11 @@ function entry(value: unknown, path: string) {
       )(value, path);
     case "recalled":
       return fields({ kind: choice(kind), cause: nonNegativeInteger, text: string })(value, path);
-    // A brought photo or recording was deleted, by whoever brought it or the world's owner.
+    // A brought photo or recording was deleted, by whoever brought it, the world's owner or the
+    // media desk that kept its file.
     case "withdrawn":
       return fields(
-        { kind: choice(kind), objectId: string, by: choice("bringer", "owner") },
+        { kind: choice(kind), objectId: string, by: choice("bringer", "owner", "desk") },
         visit,
       )(value, path);
     // A visitor left, or the leading visitor `by` removed them.
