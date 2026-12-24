@@ -14,7 +14,7 @@ directory. Disk usage and replay time grow with the number of actions, awards an
 
 The store also keeps each game's world as it stands in `game_rows`: one row per thing, one per
 held thing and one per thing the elements act on. An act writes only the rows it changed, in the
-transaction that saves the journal. The server keeps the last 8 games played in memory: a look at one
+transaction that saves the journal; a deletion removes the thing's rows the same way. The server keeps the last 8 games played in memory: a look at one
 whose journal has not changed is answered from there, and an act moves only what it changed. Any
 other game resumes from its journal, not from these rows. The rows are written whole when a game starts and never
 rebuilt afterwards.
@@ -28,4 +28,4 @@ Keep the world's private `games.sqlite` directory secure. It contains the guest 
 and private conversation records alongside the journals used to resume play after the server stops. To retire all games and their
 credentials together, stop the server and remove that world's private directory.
 
-[word-budget]: # (328)
+[word-budget]: # (337)

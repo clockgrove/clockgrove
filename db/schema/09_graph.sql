@@ -68,7 +68,18 @@ BEGIN
 END;
 $$;
 
+-- Adds a batch to a world's graph, after the world's birth graph if nobody has asked for that yet.
 CREATE FUNCTION clockgrove.project_world_graph(p_tenant_id text, p_world_id text, p_timeline_id text, p_batch jsonb) RETURNS integer
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  PERFORM clockgrove.ensure_world_graph(p_tenant_id, p_world_id);
+  RETURN clockgrove.write_world_graph(p_tenant_id, p_world_id, p_timeline_id, p_batch);
+END;
+$$;
+
+CREATE FUNCTION clockgrove.write_world_graph(p_tenant_id text, p_world_id text, p_timeline_id text, p_batch jsonb) RETURNS integer
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -445,6 +456,9 @@ REVOKE ALL ON FUNCTION clockgrove.guard_graph_edge() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.guard_graph_node() FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION clockgrove.write_world_graph(p_tenant_id text, p_world_id text, p_timeline_id text, p_batch jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.write_world_graph(p_tenant_id text, p_world_id text, p_timeline_id text, p_batch jsonb) TO clockgrove_runtime;
+
 REVOKE ALL ON FUNCTION clockgrove.project_world_graph(p_tenant_id text, p_world_id text, p_timeline_id text, p_batch jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.project_world_graph(p_tenant_id text, p_world_id text, p_timeline_id text, p_batch jsonb) TO clockgrove_runtime;
 
@@ -644,6 +658,7 @@ BEGIN
     OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
     RAISE EXCEPTION 'claim acceptance refused' USING ERRCODE='42501';
   END IF;
+  PERFORM clockgrove.ensure_world_graph(t, w);
   IF EXISTS (SELECT 1 FROM clockgrove.graph_proposal_decisions d
      WHERE d.tenant_id=t AND d.world_id=w AND d.timeline_id=tl AND d.source_id=src
        AND d.proposal_id=p AND d.decision='reject') THEN

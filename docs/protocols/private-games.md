@@ -25,6 +25,7 @@ Packs without a visitor policy serve only the existing shared routes.
 - [Expeditions](private-games/expeditions.md)
 - [Hosted](private-games/hosted.md)
 - [List retained games](private-games/list.md)
+- [Bring a photo or recording](private-games/media.md)
 - [Model costs](private-games/model-costs.md)
 - [Opening a model request](private-games/model-requests.md)
 - [Narrator](private-games/narrator.md)
@@ -39,4 +40,4 @@ Packs without a visitor policy serve only the existing shared routes.
 - [Storage and limits](private-games/storage-and-limits.md)
 - [Together](private-games/together.md)
 
-[word-budget]: # (205)
+[word-budget]: # (211)

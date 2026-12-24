@@ -8,17 +8,19 @@ Bearerless `POST /mcp` skips challenges (otherwise 405 without credentials). Ver
 Later tools take `{gameId,token}`. Reads preserve turn/journal. Hide app-only twins
 (`_meta.ui.visibility=["app"]`) from models.
 
-- `start_game {name?}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
+- `start_game {name?}` gives `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
   ([answer](../private-games/answers.md), policy-dependent opening/goal).
 - `resume_game {gameId}`: [programs](../private-games/programs.md) only.
-- `join_game {invitation,name?}` likewise. [Leaders](../private-games/play-together.md#leaving-and-removal) `invite`,
+- `join_game {invitation,name?}`. [Leaders](../private-games/play-together.md#leaving-and-removal) `invite`,
   `withdraw_invitation`, `remove_visitor`; anyone `leave_game`.
 - `make_pass {token,gameId?}`, then [elsewhere](../private-games/carry-on.md)
   `use_pass {pass,endOld?}`, like `join_game` or `shared_join`.
+- `game_media`/`game_media_page`/`game_media_bring`/`game_media_delete`:
+  [media](../private-games/media.md); then `act` `bring {item}`/`play {objectId}`.
 - `news {on?,kinds?,timeZone?,quietHours?,limit?,handle?}` sets the player's
   [news agreement](../private-games/news.md).
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](../private-games/perceptions.md) from `after`
-  (default 0). `waitMs`: 0–30000 (default 0). Timeout: `{perceptions:[]}`.
+  (default 0). `waitMs`: 0–30000. Timeout: `{perceptions:[]}`.
 - `view_perceptions`: app-only `wait_for_perceptions`.
 - `look` extends `GET .../{gameId}/look` with `{answer,place,exits,things,people,actions}`.
   Place/exits have `{id,name,description}` (move by exit id), other people `{id,name,kind}`
@@ -59,4 +61,4 @@ Never invent/paraphrase player speech or mock terse input. Only player input sup
 Answers use text and `structuredContent`. All rulings disclose AI
 (`ruling`, shared `outcome.ruling`).
 
-[word-budget]: # (411)
+[word-budget]: # (414)

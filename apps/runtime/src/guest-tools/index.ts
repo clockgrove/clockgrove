@@ -11,6 +11,7 @@ import "./act.js";
 import "./why.js";
 import "./recap.js";
 import "./hint.js";
+import "./game-media.js";
 import "./gazette.js";
 import "./shared-join.js";
 import "./shared-look.js";

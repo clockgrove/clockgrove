@@ -62,20 +62,21 @@ export async function insertPartitionCognition(
   client: PostgreSqlClient,
   key: PartitionCognitionKey,
   writer: Readonly<{ principalId: string; commandId: string; authorityDecisionId: string }>,
-  cognition: EncodedPartitionCognition,
+  cognition: EncodedPartitionCognition | undefined,
 ): Promise<void> {
   await client.query(
     `INSERT INTO clockgrove.partition_cognition
        (tenant_id, timeline_id, partition_id, privacy_class, document_version, document, cognition_hash,
         principal_id, command_id, authority_decision_id)
-     VALUES ($1, $2, $3, 'private_cognition', $4, $5::jsonb, $6, $7, $8, $9)`,
+     SELECT $1, $2, $3, 'private_cognition', $4::integer, $5::jsonb, $6, $7, $8, $9
+      WHERE $4::integer IS NOT NULL`,
     [
       key.tenantId,
       key.timelineId,
       key.partitionId,
-      cognition.documentVersion,
-      JSON.stringify(cognition.document),
-      cognition.cognitionHash,
+      cognition?.documentVersion ?? null,
+      cognition === undefined ? null : JSON.stringify(cognition.document),
+      cognition?.cognitionHash ?? null,
       writer.principalId,
       writer.commandId,
       writer.authorityDecisionId,

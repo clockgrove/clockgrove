@@ -119,7 +119,6 @@ export async function insertInitialSchedules(
   scope: PartitionKey & { readonly worldId: string; readonly spaceId: string },
   schedules: readonly (EncodedScheduleItem & { readonly scheduledByCommandId: string })[],
 ): Promise<void> {
-  if (schedules.length === 0) return;
   await client.query(
     `INSERT INTO clockgrove.partition_schedules (
        tenant_id, world_id, timeline_id, partition_id, space_id, schedule_id, idempotency_key,
@@ -149,7 +148,6 @@ export async function insertStateRows(
   key: PartitionKey,
   rows: readonly EncodedStateRow[],
 ): Promise<void> {
-  if (rows.length === 0) return;
   await client.query(
     `INSERT INTO clockgrove.partition_state_rows
        (tenant_id, timeline_id, partition_id, collection, row_key, value)

@@ -424,21 +424,29 @@ export function reconstructBirthState(
   return plainValue(state) as WorldState;
 }
 
+/** The hash of a seeded world: its state, schedules in queue order and random state. */
+export function seedProjectionHash(seeded: {
+  readonly state: WorldState;
+  readonly schedules: readonly unknown[];
+  readonly randomState: string;
+}): string {
+  const { state, schedules, randomState } = seeded;
+  return sha256Hex(
+    canonicalBytes({ kind: SEED_PROJECTION_KIND, version: 1, state, schedules, randomState }),
+  );
+}
+
 /** The seed projection hash of a stored birth: its state, schedules and random state. */
 export function reconstructSeedProjectionHash(
   birth: BirthState,
   seedResources: readonly BirthSeedResource[],
   decode: DecodeResource,
 ): string {
-  return sha256Hex(
-    canonicalBytes({
-      kind: SEED_PROJECTION_KIND,
-      version: 1,
-      state: reconstructBirthState(birth, seedResources, decode),
-      schedules: [...birth.schedules]
-        .sort((left, right) => left.ordinal - right.ordinal)
-        .map((row) => decodeCanonicalNode(row.node)),
-      randomState: randomWire(birth.randomStreams),
-    }),
-  );
+  return seedProjectionHash({
+    state: reconstructBirthState(birth, seedResources, decode),
+    schedules: [...birth.schedules]
+      .sort((left, right) => left.ordinal - right.ordinal)
+      .map((row) => decodeCanonicalNode(row.node)),
+    randomState: randomWire(birth.randomStreams),
+  });
 }

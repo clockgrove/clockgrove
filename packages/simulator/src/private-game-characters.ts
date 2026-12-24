@@ -18,6 +18,8 @@ export type CharacterAnswer = { readonly text: string } | { readonly refused: "b
 interface ReplyAct {
   readonly act?: WordAct;
   readonly fetched?: string;
+  /** The desk ids of the brought photos and recordings the model answered from, if any. */
+  readonly recalled?: readonly string[];
 }
 
 /** A character's words as the turn's journal entry keeps them. */
@@ -137,13 +139,22 @@ export function characterReply(
 /** A fresh copy of a journaled reply, or undefined when it is not one a game could have made. */
 export function journaledReply(value: unknown): CharacterReply | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { text, source, why, act, fetched } = value as Record<string, unknown>;
+  const { text, source, why, act, fetched, recalled } = value as Record<string, unknown>;
   if (typeof text !== "string" || !text || text.length > CHARACTER_TEXT_LIMIT) return undefined;
   if (act !== undefined && !WORD_ACTS.includes(act as WordAct)) return undefined;
   if (fetched !== undefined && (act !== "fetch" || typeof fetched !== "string")) return undefined;
+  if (
+    recalled !== undefined &&
+    (source !== "model" ||
+      !Array.isArray(recalled) ||
+      !recalled.length ||
+      recalled.some((id) => typeof id !== "string"))
+  )
+    return undefined;
   const acted = {
     ...(act !== undefined && { act: act as WordAct }),
     ...(fetched !== undefined && { fetched: fetched as string }),
+    ...(recalled !== undefined && { recalled: [...(recalled as string[])] }),
   };
   if (source === "model" && why === undefined) return { text, source, ...acted };
   if (source === "fallback" && (why === "off" || why === "budget" || why === "failed"))
@@ -280,7 +291,15 @@ export function witnessed(
       return perceived("show someone something hidden");
     case "pass":
       return perceived("pass someone something hidden");
+    case "bring":
+      return sight && event.kind === "brought"
+        ? perceived(`bring out ${called(event.objectId)}`)
+        : [];
     case "play":
+      if (event.kind === "played" && "objectId" in event)
+        return perceived(
+          `${event.medium === "recording" ? "play" : "show"} ${called(event.objectId)}`,
+        );
       return played === undefined ? [] : perceived(`play ${played}`);
     case "talk": {
       const mine = action.characterId === me.id;

@@ -470,12 +470,21 @@ export async function runLocalWorld(
         keys,
       };
       const { openPrivateGames } = await import("./private-games.js");
+      const { privateGameDesk } = await import("../src/private-game-media.js");
       games = openPrivateGames({
         ...settings,
         scope,
         spaces,
         telemetry,
         worldId: scope.worldId,
+        // The desk the shared world uses, asked as the local world whatever its port, so a later
+        // run can still erase what an earlier one left there.
+        ...(options.mediaDesk && {
+          mediaDesk: privateGameDesk({
+            MEDIA_DESK: JSON.stringify(options.mediaDesk.desk),
+            MEDIA_DESK_SIGNING_JWK: JSON.stringify(options.mediaDesk.signingKey),
+          }),
+        }),
         ...(options.onGuestAction && { onGuestAction: options.onGuestAction }),
       });
       break;
