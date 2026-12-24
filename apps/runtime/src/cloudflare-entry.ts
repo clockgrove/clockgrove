@@ -184,6 +184,7 @@ import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { guestIssuerPort } from "./guest-shared.js";
+import { readPlainLine } from "./guest-talk.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   isPrivateGamesRoute,
@@ -4016,6 +4017,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.prepareBuilt(scope, principalId, commandId, build, options),
           ),
         submit: (input, context) => submitOwnedWorldCommand(env, input, context),
+        plainLine: (scope, context, actorId) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            readPlainLine(client, worldAuthorization(context), scope, actorId),
+          ),
         authoredSensitiveValues: (scope, context) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.authoredSensitiveValues(worldAuthorization(context), scope),

@@ -241,7 +241,13 @@ import {
   type OwnerMailboxState,
   SPACE_MAILBOX_BOUNDS,
 } from "./mailbox.js";
-import { readActorCommandPolicy, scopedActorCapabilities } from "./mcp-actor-capabilities.js";
+import { isGuestPrincipal } from "./guest-shared.js";
+import { readPlainLine } from "./guest-talk.js";
+import {
+  guestActorCapabilities,
+  readActorCommandPolicy,
+  scopedActorCapabilities,
+} from "./mcp-actor-capabilities.js";
 import { shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import {
@@ -4034,6 +4040,19 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     if (context === undefined) return undefined;
     // The world's own declaration of what its actors may propose (issue 359).
     const actorCommands = await this.actorCommands(context, scope);
+    if (isGuestPrincipal(context.principalId))
+      return withActorCapabilityClient(this.environment, (client) =>
+        guestActorCapabilities(
+          client,
+          {
+            scope: scope as ActivationAddress["scope"],
+            participant: { ...worldAuthorization(context), personaId: participant.personaId },
+            actorId,
+          },
+          context.grants.map(String),
+          actorCommands,
+        ),
+      );
     return withActorCapabilityClient(this.environment, (client) =>
       scopedActorCapabilities(
         client,
@@ -4499,6 +4518,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const deps = this.actorModelDeps();
     if (deps !== undefined) return actorResponder(deps);
     return async (session, caretakerMessages, input, prompt) => {
+      // The fixture's words are no resident's: a world with models off gives a guest its plain line.
+      if (session.participants.some(({ principalId }) => isGuestPrincipal(principalId)))
+        return {
+          text: "Model unavailable. I could not finish this turn.",
+          outcomeCode: "model_unavailable",
+          usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
+        };
       const { stale, ...reply } = scriptedConversationReply(
         session,
         caretakerMessages,
@@ -4999,6 +5025,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         this.submitCommand(participant, fiber, proposal, call),
       executeSelf: (participant, fiber, proposal, definition, input) =>
         this.executeSelf(participant, fiber, proposal, definition, input),
+      plainLine: async (participant, fiber) =>
+        isGuestPrincipal(participant.principalId)
+          ? withActorCapabilityClient(this.environment, (client) =>
+              readPlainLine(client, participant, fiber.scope, fiber.actorId),
+            )
+          : undefined,
       capabilityRevision: () => this.recovery?.capabilityRevision ?? 0,
       admit: (participant, fiber, category, resource) =>
         this.admit(participant, fiber, category, resource),

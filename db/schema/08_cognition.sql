@@ -266,6 +266,7 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
          item.source_id, c.actor_id, c.payload ->> 'sourceEventType', p.payload,
          CASE WHEN e.event_type = 'VisitorSpeech' THEN jsonb_build_object(
            'kind', e.payload -> 'kind', 'speakerPersonaId', e.attribution ->> 'personaId',
+           'speakerActorId', e.payload -> 'speakerActorId',
            'text', CASE WHEN (e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? c.actor_id)
                           OR (e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = c.actor_id
                               AND NOT e.payload ? 'recipientUnheard')

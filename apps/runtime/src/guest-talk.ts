@@ -1,0 +1,118 @@
+// A shared guest talking with a resident (issue 2192): both lines are journaled speech, and between
+// them runs the resident's ordinary Talk turn, in a session the guest and the resident alone share.
+
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { validSpeechText } from "@clockgrove/application";
+import {
+  type BrowserScope,
+  ContractDecodeError,
+  decodeCreateConversationRequest,
+  decodeTalkRequest,
+  type ObjectId,
+  type TalkCommandOutcome,
+} from "@clockgrove/contracts";
+import {
+  constructTrustedExecutionContext,
+  type TrustedExecutionContext,
+} from "@clockgrove/contracts/trusted";
+import { sha256Hex } from "@clockgrove/kernel";
+import { type PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { visitorPolicyOf } from "./visitors.js";
+
+/** What a resident says when it has no other answer and its author wrote no `unavailable` line. */
+const DEFAULT_PLAIN_LINE = "I can't talk just now.";
+/** What a resident says when the world refused what it tried: its own words said it would. */
+export const DECLINED_LINE = "I can't do that.";
+/** The longest line of visitor speech (`validSpeechText`). */
+const LINE_LIMIT = 512;
+/**
+ * Decision: an answer is at most this many lines, 2,048 characters. The model is asked for one to
+ * three short sentences, so more is a runaway reply; a crisis referral still fits whole.
+ */
+const MAX_LINES = 4;
+
+export interface GuestTalkRequest {
+  readonly scope: BrowserScope;
+  readonly actorId: ObjectId;
+  readonly messageId: string;
+  readonly text: string;
+}
+
+export function decodeGuestTalkRequest(value: unknown): GuestTalkRequest {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new ContractDecodeError("guestTalk", "expected a record");
+  const { actorId, messageId, text, ...scope } = value as Record<string, unknown>;
+  const { actorId: resident } = decodeCreateConversationRequest({ ...scope, actorId });
+  const talk = decodeTalkRequest({ ...scope, sessionId: "guest-talk", messageId, text });
+  return { scope: talk.scope, actorId: resident, messageId: talk.messageId, text: talk.text };
+}
+
+/** Names both lines of one talk: a retry of the same message builds the same commands. */
+export function guestTalkId(principalId: string, talk: GuestTalkRequest) {
+  const { tenantId, worldId, timelineId } = talk.scope;
+  const key = [tenantId, worldId, timelineId, principalId, talk.actorId, talk.messageId];
+  return `guest-talk:${sha256Hex(new TextEncoder().encode(JSON.stringify(key)))}`;
+}
+
+/** The guest's one session with a resident, so the resident remembers what they said before. */
+export const guestThread = (actorId: string) => `aloud:${actorId}`;
+
+/**
+ * The guest's context for this one turn. Its stored membership holds no `conversation`, so no other
+ * conversation route opens to a guest.
+ */
+export function guestTurnContext(context: TrustedExecutionContext): TrustedExecutionContext {
+  return constructTrustedExecutionContext({
+    ...context,
+    privacyCeiling: {
+      ...context.privacyCeiling,
+      allowedCategories: [
+        ...new Set([...context.privacyCeiling.allowedCategories, "conversation"]),
+      ],
+    },
+  });
+}
+
+/** `text` as the lines a resident says aloud: whole words where they fit, none when it holds none. */
+export function spokenLines(text: string): string[] {
+  let rest = text.replaceAll("\u0000", "").toWellFormed().trim();
+  const lines: string[] = [];
+  while (rest !== "" && lines.length < MAX_LINES) {
+    let end = rest.length;
+    if (end > LINE_LIMIT) {
+      const space = rest.slice(0, LINE_LIMIT + 1).search(/\s\S*$/u);
+      end = space > 0 ? space : LINE_LIMIT;
+      // Never split a surrogate pair.
+      if (/[\uD800-\uDBFF]/u.test(rest[end - 1]!)) end -= 1;
+    }
+    lines.push(rest.slice(0, end).trim());
+    rest = rest.slice(end).trim();
+  }
+  return lines.filter(validSpeechText);
+}
+
+/** What became of the resident's own attempt; the world's words, without the engine's prefix. */
+export function residentAct(command: TalkCommandOutcome) {
+  if (command.status === "committed") return { status: "done" as const };
+  const reason = /^World command refused: (.*\s.*)$/su.exec(command.summary)?.[1];
+  return { status: "declined" as const, ...(reason !== undefined && { reason }) };
+}
+
+/** The line the pack's author wrote for a resident with no other answer. */
+export async function readPlainLine(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: { readonly tenantId: string; readonly worldId: string },
+  actorId: string,
+): Promise<string> {
+  const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
+    authorization,
+    scope as Parameters<PostgreSqlWorldOwnerReader["installedResources"]>[1],
+    "policies",
+  );
+  const policy = visitorPolicyOf(
+    installed.resources.map((resource) => decodeResource(resource.content, resource.path)),
+  );
+  return policy?.entities.find(({ id }) => id === actorId)?.unavailable ?? DEFAULT_PLAIN_LINE;
+}

@@ -21,6 +21,7 @@ import "./shared-bring.js";
 import "./shared-play-media.js";
 import "./shared-say.js";
 import "./shared-whisper.js";
+import "./shared-talk.js";
 import "./shared-wait.js";
 import "./shared-retry.js";
 import "./shared-open.js";
