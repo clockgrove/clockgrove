@@ -79,6 +79,7 @@ document that doesn't link here.
 - [apps/media-desk/docs/media-desk.md](../apps/media-desk/docs/media-desk.md): pictures, sound and radio plays of a player's turns
 - [apps/runtime/README.md](../apps/runtime/README.md): clock controls
 - [docs/policy/ai-content-disclosure.md](policy/ai-content-disclosure.md): how a private game labels an AI's ruling
+- [docs/protocols/answer-grounding.md](protocols/answer-grounding.md): the revision a Talk turn's answer rests on
 - [docs/protocols/capabilities.md](protocols/capabilities.md): what an actor may call in a turn
 - [docs/protocols/captured-observations.md](protocols/captured-observations.md): a report's wall time as world time
 - [docs/protocols/channels.md](protocols/channels.md): which Talk turns may send a reply
@@ -88,6 +89,7 @@ document that doesn't link here.
 - [docs/protocols/conversations.md](protocols/conversations.md): Talk sessions, messages and turns
 - [docs/protocols/decision-shadow.md](protocols/decision-shadow.md): judging whether a turn was needed
 - [docs/protocols/diff.md](protocols/diff.md): the clocks of two compared previews
+- [docs/protocols/game-target.md](protocols/game-target.md): a game with no running clock, and how it advances
 - [docs/protocols/gazette.md](protocols/gazette.md): a day's paper, and how guests read it
 - [docs/protocols/learning.md](protocols/learning.md): when a learned policy expires
 - [docs/protocols/living-yard-observation.md](protocols/living-yard-observation.md): reading the clock, the day and its feed
@@ -141,6 +143,7 @@ document that doesn't link here.
 - [docs/protocols/usage.md](protocols/usage.md): what a paused world refuses
 - [docs/protocols/visitor-anchors.md](protocols/visitor-anchors.md): how visitors and guests enter and move
 - [docs/protocols/world-graph.md](protocols/world-graph.md): what was true at a given time
+- [docs/protocols/world-presentation.md](protocols/world-presentation.md): rain and marks shown as they are at the scene's time
 - [docs/runbooks/database.md](runbooks/database.md): the stored clock policy
 - [docs/runbooks/development.md](runbooks/development.md): a local world's clock and recorded rulings
 - [docs/runbooks/infrastructure.md](runbooks/infrastructure.md): deploying private games
@@ -153,6 +156,7 @@ document that doesn't link here.
 - [packages/domain/docs/ecology.md](../packages/domain/docs/ecology.md): water settled up to now, and work done on a schedule
 - [packages/domain/docs/environment.md](../packages/domain/docs/environment.md): the length of a day and its phases
 - [packages/domain/docs/plots.md](../packages/domain/docs/plots.md): growth settled up to now
+- [packages/domain/docs/rules.md](../packages/domain/docs/rules.md): a trigger that fires on a schedule
 - [packages/domain/docs/spatial.md](../packages/domain/docs/spatial.md): staying in a place for a set time
 - [packages/domain/docs/surfaces.md](../packages/domain/docs/surfaces.md): marks that heal with time
 - [packages/kernel/docs/commons.md](../packages/kernel/docs/commons.md): guests' plots, rooms and votes
@@ -160,6 +164,7 @@ document that doesn't link here.
 - [packages/kernel/docs/environment.md](../packages/kernel/docs/environment.md): day, night and weather
 - [packages/kernel/docs/executor.md](../packages/kernel/docs/executor.md): acts that leave the clock where it was
 - [packages/kernel/docs/lifecycle.md](../packages/kernel/docs/lifecycle.md): births, ages and deaths that fall due
+- [packages/kernel/docs/live-world.md](../packages/kernel/docs/live-world.md): needs settled up to the world's clock
 - [packages/kernel/docs/relationships.md](../packages/kernel/docs/relationships.md): feelings that fade with time
 - [packages/kernel/docs/rules.md](../packages/kernel/docs/rules.md): the order of rules that fire at one time
 - [packages/kernel/docs/scheduler.md](../packages/kernel/docs/scheduler.md): catching up on time that has passed
@@ -186,7 +191,12 @@ document that doesn't link here.
 - [packages/world-pack-sdk/docs/facts.md](../packages/world-pack-sdk/docs/facts.md): plain facts, and their use in private games
 - [packages/world-pack-sdk/docs/source-and-compatibility.md](../packages/world-pack-sdk/docs/source-and-compatibility.md): a pack's clock policy
 - [packages/world-pack-sdk/docs/visitors.md](../packages/world-pack-sdk/docs/visitors.md): a pack's guests and private game
+- [packages/world-pack-sdk/docs/world-generators.md](../packages/world-pack-sdk/docs/world-generators.md): how many turns the shortest win may take
 - [packages/world-toolchain/docs/distribution.md](../packages/world-toolchain/docs/distribution.md): playing private games locally and in evaluations
 - [templates/play-view/README.md](../templates/play-view/README.md): a web page for guests
+- [worlds/fixture/README.md](../worlds/fixture/README.md): one weather proposal a turn, and whose Talk turns reach the model
+- [worlds/fixture/routines/README.md](../worlds/fixture/routines/README.md): thirty days run day by day or in one go
+- [worlds/mirror-room/README.md](../worlds/mirror-room/README.md): rules that fire at set times
+- [worlds/routine-household/README.md](../worlds/routine-household/README.md): a week run day by day or in one go
 - [worlds/tallowmere/README.md](../worlds/tallowmere/README.md): a town open to guests
 - [worlds/wickerfold/README.md](../worlds/wickerfold/README.md): a village that grows while its players are away
