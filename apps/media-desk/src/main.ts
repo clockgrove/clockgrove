@@ -16,6 +16,7 @@ import {
 import {
   createPaintings,
   createSounds,
+  createWhyStrips,
   loadPictures,
   type Pictures,
   type Sounds,
@@ -495,16 +496,21 @@ export async function startDesk(
     budgetMicrousd: config.budgetMicrousd ?? Number.POSITIVE_INFINITY,
     ...(maker === undefined ? {} : { maker }),
   });
-  // Paintings only with making on; without it `/paintings` and `/strips` are not routes.
+  // Paintings only with making on; without it `/paintings`, `/strips` and `/why-strips` are not routes.
   const paintings =
     maker === undefined
       ? undefined
       : createPaintings({ desk, look: pictures?.look, shelf: groveShelf(kept) });
+  const whyStrips =
+    maker === undefined
+      ? undefined
+      : createWhyStrips({ desk, look: pictures?.look, shelf: groveShelf(kept, "strips") });
   const server = createDeskServer(desk, {
     ownerToken: config.ownerToken,
     parts: config.parts,
     ...(pictures === undefined ? {} : { pictures }),
     ...(paintings === undefined ? {} : { paintings }),
+    ...(whyStrips === undefined ? {} : { whyStrips }),
     ...(sounds === undefined ? {} : { sounds }),
   });
   const tidy = setInterval(() => {

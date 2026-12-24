@@ -866,6 +866,20 @@ export class PostgreSqlMediaTickets implements MediaTickets {
   }
 }
 
+/** The desk's own Worker, bound to the world's by the deploy that runs both. */
+export interface MediaDeskService {
+  readonly fetch: typeof fetch;
+}
+
+/**
+ * How the world reaches its desk: through the bound Worker when the deploy runs the desk, since a
+ * Worker's fetch to a host in its own zone passes by that zone's Worker routes; else by its URL.
+ */
+export const mediaDeskFetch =
+  (service: MediaDeskService | undefined): typeof fetch =>
+  (input, init) =>
+    service ? service.fetch(input, init) : fetch(input, init);
+
 /** The world's media desk: its signer, its store of items and the desk's erase route. */
 export interface MediaDeskPort {
   readonly url: string;

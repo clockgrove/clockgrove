@@ -2,50 +2,36 @@
 // picture of its moment, is read back by a second model and is sent only when code finds the reading
 // exactly the record; otherwise the drawn picture is sent. Every call goes through the desk's making,
 // so it spends from the owner's one budget.
-import { createHash } from "node:crypto";
-import type { PrivateGameAnswer } from "@clockgrove/client";
+import { AnswerHistory, type PrivateGameAnswer } from "@clockgrove/client";
 import type { Desk, PassHolder } from "../desk.js";
-import type { MadeMedia, Making, PaintingShelf } from "../ports.js";
-import { altText } from "./alt.js";
+import type { MadeMedia, PaintingShelf } from "../ports.js";
+import { altText, changesIn } from "./alt.js";
+import { AI_LABEL, createCheck, digestOf, oneAtATime, sha256, type Unmade } from "./check.js";
 import { draw } from "./draw.js";
 import type { Look } from "./look.js";
 import {
   BOARD_FACTS,
   compare,
   type Facts,
+  type Form,
   factBoard,
   factsOf,
   paintRequest,
   readRequest,
 } from "./paint.js";
-import { buildView, decodeAnswer, type View } from "./view.js";
+import { buildView, decodeAnswer, decodeSeen, type View } from "./view.js";
 
-/** Decision: one image call and its readings take well under this; a look is a pause in play. */
-export const PAINT_DEADLINE_MS = 90_000;
 /** From the issue: a strip has at most six panels. */
 export const MAX_PANELS = 6;
 /** The one dark picture, the same bytes in every dark place: nothing of the place is shown. */
 export const DARK_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" fill="#000000"/></svg>';
 export const DARK_ALT = "It is dark.";
-/** The first words of every AI-made picture's alt text. */
-export const AI_LABEL = "Made by AI.";
-// Assetgrove's AI mark: the IPTC digital source type of a picture a model made.
-const AI_MARK = "trainedAlgorithmicMedia";
 
 /** Why the visitor asked: they looked around, or came back. A move asks only for the drawn picture. */
 export type Asked = "look" | "return";
 /** Why a drawn picture was sent instead of a painting. */
-export type Unpainted =
-  | "unchanged"
-  | "off"
-  | "budget"
-  | "unqualified"
-  | "failed"
-  | "unmarked"
-  | "mismatch"
-  | "cant-tell"
-  | "timeout";
+export type Unpainted = "unchanged" | Unmade;
 
 export type Shown =
   | {
@@ -84,7 +70,12 @@ export type StripResult =
 export interface Paintings {
   paint(
     holder: PassHolder,
-    body: { readonly answer: unknown; readonly before?: unknown; readonly asked: unknown },
+    body: {
+      readonly answer: unknown;
+      readonly before?: unknown;
+      readonly seen?: unknown;
+      readonly asked: unknown;
+    },
     signal: AbortSignal,
   ): Promise<PaintingResult>;
   strip(
@@ -101,40 +92,27 @@ export interface PaintingsDeps {
   readonly deadlineMs?: number;
 }
 
-const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
-const marked = (bytes: Uint8Array) => Buffer.from(bytes).includes(AI_MARK, 0, "latin1");
-
 /** Something of the visitor's changed since the answer before, or the game says it did. */
 function changed(view: View, answer: PrivateGameAnswer): boolean {
   if ((answer.changes?.length ?? 0) > 0) return true;
   const since = view.since;
   if (since === undefined) return true;
-  return (
-    since.from !== undefined ||
-    since.light !== undefined ||
-    since.relit.length > 0 ||
-    since.gone.length > 0 ||
-    since.left.length > 0 ||
-    [...view.things, ...view.carried, ...view.people].some((entry) => entry.new)
-  );
+  return changesIn(since, view.light).length > 0;
 }
 
 export function createPaintings(deps: PaintingsDeps): Paintings {
   const { desk, look, shelf } = deps;
-  const deadlineMs = deps.deadlineMs ?? PAINT_DEADLINE_MS;
   // A painting for another style is another painting: the style and every piece name the look.
-  const lookDigest = sha256(
-    JSON.stringify([
-      look?.style ?? null,
-      [...(look?.pieces.values() ?? [])].map((piece) => [piece.key, sha256(piece.bytes)]),
-    ]),
-  );
-  // The reader must read the desk's own board, drawn by code where the truth is known, before any
-  // painting. The board is fixed, so no caller's facts can make it misread.
-  let qualified = false;
-  let misread = false;
+  const lookDigest = digestOf(look);
+  const check = createCheck<Form>({
+    desk,
+    shelf,
+    ...(deps.deadlineMs === undefined ? {} : { deadlineMs: deps.deadlineMs }),
+    board: async () => readRequest(await factBoard()),
+    readsBoard: (form) => compare(BOARD_FACTS, form) === "match",
+  });
   // One painting, and one strip, under way per visitor: a newer request drops the older.
-  const working = new Map<string, AbortController>();
+  const alone = oneAtATime();
 
   const drawn = (view: View, why: Unpainted): Shown => ({
     painted: false,
@@ -165,8 +143,6 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     } catch {
       return drawn(view, "failed");
     }
-    const models = desk.makers();
-    if (models === undefined) return drawn(view, "off");
     const name = sha256(
       JSON.stringify([
         holder.world,
@@ -178,46 +154,17 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
         lookDigest,
       ]),
     );
-    const stored = await shelf.read(name).catch(() => undefined);
-    if (stored !== undefined) return painted(stored, view);
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]);
-    const count = (passed: boolean) => desk.countPainting(holder.world, models.painter, passed);
-    // Not counted: no call went out (off, budget), or the visitor moved on.
-    const failed = (answer: Making<unknown>): Shown => {
-      if (answer.ok) throw new Error("not a failure");
-      if (answer.error === "off" || answer.error === "budget") return drawn(view, answer.error);
-      if (signal.aborted) return drawn(view, "timeout");
-      count(false);
-      return drawn(view, deadline.aborted ? "timeout" : "failed");
-    };
-    if (!qualified) {
-      if (misread) return drawn(view, "unqualified");
-      const board = await desk.read(readRequest(await factBoard()), { signal: deadline });
-      if (!board.ok) return failed(board);
-      if (compare(BOARD_FACTS, board.value) !== "match") {
-        misread = true;
-        count(false);
-        return drawn(view, "unqualified");
-      }
-      qualified = true;
-    }
-    const made = await desk.make(await paintRequest(view, facts, look), { signal: deadline });
-    if (!made.ok) return failed(made);
-    if (!marked(made.value.bytes)) {
-      count(false);
-      return drawn(view, "unmarked");
-    }
-    const reading = await desk.read(readRequest(made.value), { signal: deadline });
-    if (!reading.ok) return failed(reading);
-    const verdict = compare(facts, reading.value);
-    if (verdict !== "match") {
-      count(false);
-      return drawn(view, verdict);
-    }
-    count(true);
-    // A painting that passed is sent even if the shelf is down; it is painted again next time.
-    await shelf.put(name, made.value).catch(() => undefined);
-    return painted(made.value, view);
+    const result = await check(
+      holder.world,
+      name,
+      {
+        request: () => paintRequest(view, facts, look),
+        reading: readRequest,
+        verdict: (form) => compare(facts, form),
+      },
+      signal,
+    );
+    return result.ok ? painted(result.media, view) : drawn(view, result.why);
   }
 
   function painted(media: MadeMedia, view: View): Shown {
@@ -231,22 +178,6 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     };
   }
 
-  async function alone<T>(
-    key: string,
-    signal: AbortSignal,
-    work: (signal: AbortSignal) => Promise<T>,
-  ): Promise<T | "superseded"> {
-    working.get(key)?.abort();
-    const mine = new AbortController();
-    working.set(key, mine);
-    try {
-      const result = await work(AbortSignal.any([signal, mine.signal]));
-      return mine.signal.aborted ? "superseded" : result;
-    } finally {
-      if (working.get(key) === mine) working.delete(key);
-    }
-  }
-
   return {
     async paint(holder, body, signal) {
       let answer: PrivateGameAnswer;
@@ -254,7 +185,11 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       try {
         if (body.asked !== "look" && body.asked !== "return") return "invalid";
         answer = decodeAnswer(body.answer);
-        view = buildView(answer, body.before === undefined ? undefined : decodeAnswer(body.before));
+        view = buildView(
+          answer,
+          body.before === undefined ? undefined : decodeAnswer(body.before),
+          decodeSeen(body.seen),
+        );
       } catch {
         return "invalid";
       }
@@ -277,6 +212,8 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
         )
           return "invalid";
         let last = body.before === undefined ? undefined : decodeAnswer(body.before);
+        // Each panel is judged against every answer before it, back to the visitor's first turn.
+        const history = new AnswerHistory();
         for (const panel of body.panels) {
           const answer = decodeAnswer(panel);
           // Only this visitor's own answers, in the order the game gave them: a true account.
@@ -287,7 +224,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
               last.turn >= answer.turn)
           )
             return "invalid";
-          const view = buildView(answer, last);
+          const view = buildView(answer, last, history.add(answer, last));
           if (view === undefined) return "nothing";
           moments.push({ answer, view });
           last = answer;

@@ -114,8 +114,9 @@ For `reference-images/source.png` at the world root, the entry is:
 Preserve existing anchors and other bible fields. This is a local-use record, not permission to
 send the image. Do not leave any retained original or duplicate without its own persistent
 `use: local` path entry. If also using `assetgrove bible anchor add --bible
-.assetgrove/art-direction/BIBLE.md --image <file>#use=local --role positive --json`, follow the
-installed command's license requirements and inspect its resulting path: the copied anchor must
+.assetgrove/art-direction/BIBLE.md --image <file>#use=local --role positive --json`, it writes only
+once the person runs the confirm command it returns. Follow the
+installed command's license requirements and inspect the resulting path: the copied anchor must
 also retain `use: local`, in addition to the original's entry. A copy's mark does not protect the
 original. Prefer retaining just the source with its direct entry to avoid unnecessary copies.
 

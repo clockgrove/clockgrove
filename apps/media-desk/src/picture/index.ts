@@ -2,20 +2,19 @@
 import { altText } from "./alt.js";
 import { draw } from "./draw.js";
 import { type Look, readLook } from "./look.js";
-import { buildView, decodeAnswer, type View } from "./view.js";
+import { buildView, decodeAnswer, decodeSeen, type View } from "./view.js";
 
 export { altText } from "./alt.js";
+export { AI_LABEL, PAINT_DEADLINE_MS } from "./check.js";
 export { draw, plainMap } from "./draw.js";
 export type { Look, LookSound } from "./look.js";
 export { LookError, parseLook, readLook } from "./look.js";
 export {
-  AI_LABEL,
   type Asked,
   createPaintings,
   DARK_ALT,
   DARK_SVG,
   MAX_PANELS,
-  PAINT_DEADLINE_MS,
   type Paintings,
   type Shown,
 } from "./painting.js";
@@ -29,6 +28,7 @@ export {
   type Sounds,
 } from "./sounds.js";
 export { buildView, decodeAnswer, type View } from "./view.js";
+export { createWhyStrips, type WhyStrip, type WhyStrips } from "./why-strip.js";
 
 export interface Picture {
   readonly view: View;
@@ -40,21 +40,23 @@ export interface Pictures {
   /** Undefined when the look file is absent and every picture is the plain map. */
   readonly look: Look | undefined;
   /**
-   * The picture for this visitor's answer, given their previous answer. `invalid` when either is
-   * not an answer a guest gets; `nothing` when the answer shows no place.
+   * The picture for this visitor's answer, given their previous answer and `seen`, the ids of the
+   * things and people all their earlier answers showed; without `seen` nothing is marked new. `invalid` when an answer is not one a guest
+   * gets or `seen` is not a list of strings; `nothing` when the answer shows no place.
    */
-  picture(answer: unknown, before?: unknown): Picture | "invalid" | "nothing";
+  picture(answer: unknown, before?: unknown, seen?: unknown): Picture | "invalid" | "nothing";
 }
 
 export function createPictures(look: Look | undefined): Pictures {
   return {
     look,
-    picture(answer, before) {
+    picture(answer, before, seen) {
       let view: View | undefined;
       try {
         view = buildView(
           decodeAnswer(answer),
           before === undefined ? undefined : decodeAnswer(before),
+          decodeSeen(seen),
         );
       } catch {
         return "invalid";

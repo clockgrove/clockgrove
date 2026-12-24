@@ -17,7 +17,9 @@ const ACTIONS: Record<string, readonly string[]> = {
   "plot-allow": ["plotId", "personaId", "uses"],
   "plot-water": ["plotId", "quantity"],
   "plot-harvest": ["plotId", "quantity"],
+  "plot-clear": ["plotId"],
   "plot-plant": ["plotId"],
+  "plot-fill": ["plotId", "sourceObjectId"],
   "trade-offer": ["to", "give", "giveQuantity", "want", "wantQuantity"],
   "trade-accept": ["tradeId"],
   "trade-decline": ["tradeId"],
@@ -31,7 +33,7 @@ type Args = Record<string, unknown> & { token?: string; kind?: string; ticket?: 
 function schemaOf(field: string): JsonSchemaType {
   if (field === "entry") return kind("open", "invited");
   if (field === "choice") return kind("yes", "no");
-  if (field === "uses") return { type: "array", items: kind("harvest", "water") };
+  if (field === "uses") return { type: "array", items: kind("clear", "harvest", "plant", "water") };
   if (field === "quantity" || field.endsWith("Quantity")) return { type: "integer", minimum: 1 };
   if (field === "give" || field === "want") return kind("food", "water");
   return text;
@@ -40,7 +42,7 @@ function schemaOf(field: string): JsonSchemaType {
 defineSharedTool<Args>({
   name: "shared_commons",
   commands: ["visitor.commons"],
-  description: `Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot (\`shared_plot\` lists their ids while you hold none): claim it, water it from its can, harvest into its basket, plant it again once its crop is spent, and allow a neighbour (\`personaId\`) to harvest or water it; or trade your plot's water and food: offer a grower or a neighbour holding a plot (\`to\`) some \`give\` for some \`want\`, and accept, decline or withdraw an offer (\`tradeId\`, listed by \`shared_plot\`).${after}`,
+  description: `Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot (\`shared_plot\` lists their ids while you hold none): claim it, water it from its can, harvest into its basket (which also yields seed), clear it once its crop is spent, plant it again from its seed, fill its can from a well or barrel (\`sourceObjectId\`, listed by \`shared_plot\`), and allow a neighbour (\`personaId\`) to clear, harvest, plant or water it; or trade your plot's water and food: offer a grower or a neighbour holding a plot (\`to\`) some \`give\` for some \`want\`, and accept, decline or withdraw an offer (\`tradeId\`, listed by \`shared_plot\`).${after}`,
   properties: {
     token: text,
     kind: kind(...Object.keys(ACTIONS)),

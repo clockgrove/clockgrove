@@ -11,9 +11,10 @@ function list(names: readonly string[], none: string): string {
   return names.length === 0 ? none : names.join(", ");
 }
 
-/** A thing's name with its state, as the alt text and the plain map both say it. */
+/** A thing's name with what holds it and its state, as the alt text and the plain map say it. */
 export function seen(entry: SeenThing): string {
   const notes = [
+    ...(entry.holder === undefined ? [] : [`held by ${entry.holder.name}`]),
     ...(entry.lit === undefined ? [] : [entry.lit ? "lit" : "not lit"]),
     ...(entry.new ? ["new"] : []),
   ];
@@ -42,22 +43,31 @@ export function altText(view: View): string {
 
 /** What changed since the last look, in words; the plain map prints the same line. */
 export function changes(view: View): string {
-  const since = view.since;
-  if (since === undefined) return "";
-  return list(
-    [
-      ...(since.from === undefined ? [] : [`you came from ${since.from}`]),
-      ...(since.light === undefined
-        ? []
-        : [`the light changed from ${LIGHT[since.light]} to ${LIGHT[view.light]}`]),
-      ...since.relit.map(({ name, lit }) => `${name} is now ${lit ? "lit" : "out"}`),
-      ...(since.gone.length === 0
-        ? []
-        : [`no longer in view: ${since.gone.map(({ name }) => name).join(", ")}`]),
-      ...(since.left.length === 0
-        ? []
-        : [`left: ${since.left.map(({ name }) => name).join(", ")}`]),
-    ],
-    "nothing changed",
-  );
+  return view.since === undefined ? "" : list(changesIn(view.since, view.light), "nothing changed");
+}
+
+/** Each change since the last look, in words; empty when nothing changed. */
+export function changesIn(since: NonNullable<View["since"]>, light: Light): string[] {
+  const things = (words: string, entries: readonly { readonly name: string }[]) =>
+    entries.length === 0 ? [] : [`${words} ${entries.map(({ name }) => name).join(", ")}`];
+  return [
+    ...(since.moved === undefined
+      ? []
+      : [since.from === undefined ? "you moved" : `you came from ${since.from}`]),
+    ...(since.light === undefined
+      ? []
+      : [`the light changed from ${LIGHT[since.light]} to ${LIGHT[light]}`]),
+    ...since.relit.map(({ name, lit }) => `${name} is now ${lit ? "lit" : "out"}`),
+    ...things("you took", since.taken),
+    ...things("you now have", since.gained),
+    ...things("you put down", since.dropped),
+    ...things("now in view:", since.appeared),
+    ...things("no longer in view:", since.gone),
+    ...since.held.map(
+      ({ name, by, now }) =>
+        `${now ? "now" : "no longer"} ${by === undefined ? "lying loose" : `held by ${by}`}: ${name}`,
+    ),
+    ...things("left:", since.left),
+    ...things("now with you:", since.joined),
+  ];
 }

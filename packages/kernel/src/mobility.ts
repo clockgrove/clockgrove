@@ -1,5 +1,6 @@
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
 import { validateWorldState, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import { isBroughtArchetype } from "./brought.js";
 import {
   bodyKind,
   bodyOf,
@@ -301,7 +302,8 @@ export function decideVisitorMobility(
   )
     return refuse("unavailable", "That object is unavailable here.");
   for (const entity of objects) {
-    const ceiling = profile(entity)?.mobility ?? "anchored";
+    const ceiling =
+      profile(entity)?.mobility ?? (isBroughtArchetype(entity.archetypeId) ? "world" : "anchored");
     if (ceiling === "anchored") return refuse("anchored", "That object is fixed in place.");
     if (action.kind === "crossSpace" && ceiling === "space")
       return refuse("space-only", "That object must stay in this room.");

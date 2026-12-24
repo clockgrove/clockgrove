@@ -40,6 +40,7 @@ import {
 } from "./belief-check-shadow.js";
 import { decodeCanonicalNode } from "./canonical-node.js";
 import {
+  VISITOR_BROUGHT,
   VISITOR_COMMONS,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
@@ -59,6 +60,7 @@ import {
   salienceScoringCandidates,
 } from "./salience-scoring.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
+import { replayBrought } from "./visitor-bring.js";
 import {
   decodeVisitorMedia,
   decodeVisitorSpeech,
@@ -620,6 +622,7 @@ type PhysicalSource =
   | PerceptionSourceEvent
   | { readonly mobility: unknown }
   | { readonly commons: unknown }
+  | { readonly brought: unknown }
   | {
       readonly referee: VisitorRefereePayload["effect"];
       readonly eventId: string;
@@ -680,6 +683,7 @@ export function physicalSources(
     if (event.commandId === undefined) continue;
     if (event.type === VISITOR_MOBILITY) sources.push({ mobility: event.payload });
     else if (event.type === VISITOR_COMMONS) sources.push({ commons: event.payload });
+    else if (event.type === VISITOR_BROUGHT) sources.push({ brought: event.payload });
     else if (event.type === VISITOR_REFEREE && event.privacyClass === "public_scene")
       sources.push({
         referee: (event.payload as VisitorRefereePayload).effect,
@@ -746,6 +750,9 @@ export function perceivePage(
     } else if ("commons" in source) {
       flush();
       state = replayCommons(state, source.commons);
+    } else if ("brought" in source) {
+      flush();
+      state = replayBrought(state, source.brought);
     } else if ("use" in source || "referee" in source) {
       flush();
       state =
@@ -847,6 +854,8 @@ export async function recordWorldPerceptions(
   readonly recorded: number;
   readonly trailing: boolean;
   readonly progressed: boolean;
+  /** The actors whose learned cognition the pass changed, when it changed any. */
+  readonly learned?: readonly string[];
   readonly beliefChecks?: readonly BeliefCheckSubject[];
   readonly salienceCandidates?: readonly SalienceScoringCandidate[];
 }> {
@@ -898,6 +907,7 @@ export async function recordWorldPerceptions(
         recorded: batch.drafts.length,
         trailing: false,
         progressed: true,
+        ...learnedOf(batch.drafts),
         ...(batch.beliefChecks === undefined ? {} : { beliefChecks: batch.beliefChecks }),
         ...salienceOf(batch, cognition),
       };
@@ -980,9 +990,20 @@ export async function recordWorldPerceptions(
     recorded: batch.drafts.length,
     trailing: target < (live?.to ?? head),
     progressed: true,
+    ...learnedOf(batch.drafts),
     ...(batch.beliefChecks === undefined ? {} : { beliefChecks: batch.beliefChecks }),
     ...salienceOf(batch, cognition),
   };
+}
+
+/** A perception alone changes nothing a decision reads; an episode or a belief does. */
+function learnedOf(drafts: readonly RecordedPerception[]) {
+  const learned = new Set(
+    drafts.flatMap(({ draft }) =>
+      draft.type === "EpisodeRecorded" || draft.type === "BeliefRevised" ? [draft.actorId] : [],
+    ),
+  );
+  return learned.size === 0 ? {} : { learned: [...learned] };
 }
 
 function salienceOf(

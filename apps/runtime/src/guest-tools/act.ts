@@ -42,11 +42,18 @@ const action = {
       ...object({ kind: kind("talk"), characterId: text, topic: text }),
       required: ["kind", "characterId"],
     },
+    object({ kind: kind("shove", "hush"), characterId: text }),
     // Match the private-games.ts say action limit.
     object({ kind: kind("say"), text: { ...text, maxLength: 1000 } }),
     object({ kind: kind("whisper"), personId: text, text: { ...text, maxLength: 1000 } }),
     object({ kind: kind("give"), objectId: text, characterId: text }),
     object({ kind: kind("lift", "hold"), objectId: text, personId: text }),
+    // Held to another thing rather than by a person: a lit light to wax, say.
+    object({ kind: kind("hold"), objectId: text, targetId: text }),
+    {
+      ...object({ kind: kind("pour"), objectId: text, into: text }),
+      required: ["kind", "objectId"],
+    },
     object({ kind: kind("leg-up", "steady"), exit: text, personId: text }),
     {
       ...object({
@@ -79,6 +86,9 @@ const action = {
     object({ kind: kind("learn"), knowHow: text, from: text }),
     object({ kind: kind("read"), objectId: text }),
     object({ kind: kind("rest") }),
+    // A piece by its id in the answer's holding.
+    object({ kind: kind("show", "pass"), pieceId: text, personId: text }),
+    object({ kind: kind("play"), pieceId: text }),
   ],
 };
 
@@ -106,14 +116,27 @@ function listedAction(action: Record<string, string>, actions: unknown) {
 const ids = (list: unknown) =>
   new Set(Array.isArray(list) ? list.map((entry) => message(entry)?.id) : []);
 
-// Talk, give, whisper, teach and learn go to the engine for unknown-character, not-present and
-// not-held; know-how is no thing look lists.
+// Talk, shove, hush, give, whisper, teach and learn go to the engine for unknown-character, not-present and
+// not-held, as does a played piece; know-how and pieces are no things look lists.
 function unlistedOperand(
   action: Record<string, string>,
   look: Record<string, unknown> | undefined,
 ) {
   // A recall names a thing another visitor holds, which look never lists: the simulator decides.
-  if (["talk", "give", "say", "whisper", "recall", "teach", "learn"].includes(action.kind ?? ""))
+  if (
+    [
+      "talk",
+      "shove",
+      "hush",
+      "give",
+      "say",
+      "whisper",
+      "recall",
+      "teach",
+      "learn",
+      "play",
+    ].includes(action.kind ?? "")
+  )
     return;
   // A yes names the ask's thing, which may be in the asker's hands: the simulator matches it.
   if (action.kind === "accept") return;
@@ -162,7 +185,7 @@ defineGuestTool({
           ...(name === "view_act" && { _meta: appOnly }),
           description:
             name === "act"
-              ? `Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or offer it to another visitor (by its id in people; they take it only with accept and help give), teach know-how you hold (by its id in knowHow) to a person here or learn it from a character here, read a thing that holds know-how, rest a turn where tiredness counts, call back with kind recall at the world's entry a thing another visitor holds (by its name), or wait a turn. Together with a person in people: lift (a thing too heavy for one) or hold (a carried thing) with objectId and personId, leg-up or steady with exit and personId; that person answers decline with your personId, or accept with your personId and the help and objectId or exit their together lists, and let-go ends it. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket.${KEYED}`
+              ? `Take one typed action using ids from look. Talk to a character with an optional topic, shove a character, hush a character (ask it not to tell others what it knows of you), say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or offer it to another visitor (by its id in people; they take it only with accept and help give), teach know-how you hold (by its id in knowHow) to a person here or learn it from a character here, read a thing that holds know-how, rest a turn where tiredness counts, show or pass a hidden piece you hold (pieceId from your answer's holding) to a visitor here by personId or play it for everyone here, call back with kind recall at the world's entry a thing another visitor holds (by its name), wait a turn, pour a carried holder (into another holder or onto a thing, or onto the ground without into), or hold a carried thing such as a lit light to another thing with objectId and targetId. Together with a person in people: lift (a thing too heavy for one) or hold (a carried thing) with objectId and personId, leg-up or steady with exit and personId; that person answers decline with your personId, or accept with your personId and the help and objectId or exit their together lists, and let-go ends it. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket.${KEYED}`
               : "Take one action exactly as listed by view_state.",
           inputSchema: fromJsonSchema(
             name === "act"

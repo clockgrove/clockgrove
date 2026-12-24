@@ -153,7 +153,7 @@ BEGIN
   INSERT INTO clockgrove.partition_states (
     tenant_id, world_id, timeline_id, partition_id, space_id, revision, covered_head_sequence,
     simulation_time, document_version, document, document_hash, state_hash
-  ) VALUES ('tenant-j-a', 'world-j-a', 'timeline-j-a', 'partition-j-a', 'space-j-a', 0, 0, 0, 2,
+  ) VALUES ('tenant-j-a', 'world-j-a', 'timeline-j-a', 'partition-j-a', 'space-j-a', 0, 0, 0, 3,
     '[]', repeat('a', 64), repeat('a', 64));
   INSERT INTO clockgrove.partition_schedules (
     tenant_id, world_id, timeline_id, partition_id, space_id, schedule_id, idempotency_key,

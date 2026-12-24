@@ -4,6 +4,7 @@ import {
   decodeRecordedExternalObservation,
 } from "@clockgrove/contracts";
 import { expect } from "vitest";
+import { decodeStored, storedState } from "../../../apps/runtime/test/stored-state.js";
 import type { NativeWorldOwner } from "../../../apps/runtime/test/world-owner/native-harness.js";
 import { readEvidence } from "../../../apps/runtime/test/world-owner/north-star-reads.js";
 import { decodeCanonicalNode } from "../../../packages/application/src/index.js";
@@ -146,8 +147,8 @@ export async function captureNorthStarRain(
   )) as { id: string; physical: unknown; principal: string };
   expect(event.principal).toBe("principal-runtime");
   expect(decodeCanonicalNode(event.physical)).toMatchObject({ payload: { rainIntensity: 9000 } });
-  const physical = decodeCanonicalNode(
-    JSON.parse(await owner.sql("SELECT document::text FROM clockgrove.partition_states")),
+  const physical = decodeStored(
+    JSON.parse(await owner.sql(`SELECT ${storedState()}::text FROM clockgrove.partition_states`)),
   );
   expect(physical).toMatchObject({ state: { weather: { rainIntensity: 9000 } } });
   return { captureKind: "captured" as const, ...captured, weatherEventId: event.id, workflowRetry };

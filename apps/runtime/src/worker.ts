@@ -47,6 +47,7 @@ import {
   safeMcpNetworkRefusal,
   speechReceipt,
   TokenRefusedError,
+  VISITOR_BRING,
   VISITOR_HEARING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
@@ -1768,8 +1769,11 @@ export class RuntimeWorker {
           // The attribution's causal IDs are the caller's own too, and the journal keeps them.
           const { causalRootActionId, immediateCauseId } = input.command.attribution;
           const causes = [causalRootActionId, ...(immediateCauseId ? [immediateCauseId] : [])];
+          // A bring names a desk item by its random id, which is no text of the caller's.
+          const said =
+            input.command.type === VISITOR_BRING ? [] : stringLeaves(input.command.payload);
           const texts = [
-            ...stringLeaves(input.command.payload),
+            ...said,
             ...stringLeaves(input.command.context),
             input.command.commandId,
             ...causes,
@@ -1779,7 +1783,7 @@ export class RuntimeWorker {
           // A referee attempt and a sense are answered to their sender alone; other text is heard.
           // Metadata is judged unless it is a generated ID, and is always heard: the command ID
           // names the events, and the cause of a sound, that others are delivered.
-          const payload = stringLeaves(input.command.payload);
+          const payload = said;
           const metadata = [
             ...stringLeaves(input.command.context).filter((leaf) => !CONTEXT_KEYS.has(leaf)),
             input.command.commandId,
@@ -2524,7 +2528,7 @@ export class RuntimeWorker {
         const bringing = await this.bindings.bringing?.(input, context);
         const cap = this.bindings.bringingCap;
         const bringingCap = cap === "invalid" ? { level: "off" as const } : cap;
-        const { presents, ...scope } = input as SettingsReadRequest;
+        const { presents, forms, ...scope } = input as SettingsReadRequest;
         result = {
           ...scope,
           privacyCeiling: context.privacyCeiling,
@@ -2538,6 +2542,7 @@ export class RuntimeWorker {
                   : { status: "allowed" },
           },
           ...(await this.mediaRead(scope, presents ?? "text", context)),
+          ...(forms?.length ? { forms } : {}),
           ...(bringing ? { bringing: capBringing(bringing, bringingCap) } : {}),
         };
       } else {

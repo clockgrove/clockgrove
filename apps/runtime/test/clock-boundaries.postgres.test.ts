@@ -4,14 +4,16 @@ import {
   InMemoryRuntimeMetrics,
   JournalRevisionConflictError,
 } from "@clockgrove/application";
-import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { PostgreSqlPlaceJournal, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
   applyMigrations,
   withDisposableDatabase,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
-import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { PostgreSqlCommandOwner, type WorldCommandInput } from "../src/world-commands.js";
+import { trustedTestContext } from "./trusted-context.js";
 import {
   advanceCommand,
   commandRequest,
@@ -164,6 +166,53 @@ it("finishes an immutable accepted continuation after cap reduction without admi
       expect((await owner.reader.hydrate(provisioned.authorization, scope)).document).toEqual(
         completed.document,
       );
+    });
+  });
+}, 60_000);
+
+it("answers an act on a running clock whose wall time moves on every read, in a world with a water holder", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    await applyMigrations(fixture.tools, fixture.environment);
+    const world = await testWorld("fixture/reference");
+    const { authorization, partition } = await provisionTestWorld(
+      fixture,
+      world,
+      "principal-moving-clock",
+    );
+    const scope = { ...partition.target, spaceId: partition.route.spaceId };
+    await withClient(fixture.environment, async (client) => {
+      const owner = new PostgreSqlCommandOwner(client);
+      const generation = await owner.claimClockOwner(
+        scope,
+        "moving-clock",
+        await owner.clockOwnerGeneration(scope),
+      );
+      const journal = new PostgreSqlPlaceJournal(client, { ownerGeneration: generation });
+      let wall = 1000n;
+      const submit = async (type: string, payload: object, inPlace: boolean) => {
+        const command = { ...advanceCommand(world, `${type}-${wall}`, 0n, null), type, payload };
+        const input = {
+          scope,
+          command,
+          epochs: { routingEpoch: 0n, authorityEpoch: 0n },
+          ...(type === "ResumeWorld" ? { clockCommand: { type, schemaVersion: 1 } } : {}),
+        } as WorldCommandInput;
+        const context = constructTrustedExecutionContext({
+          ...trustedTestContext(),
+          ...scope,
+          ...authorization,
+          worldMembershipId: "moving-clock",
+          grants: ["runtime:world-command", "runtime:world-clock"],
+        });
+        const now = () => (wall += 25n);
+        const place = inPlace ? { journal } : undefined;
+        return (await owner.submit(input, context, now, generation, place)).value;
+      };
+      await submit("ResumeWorld", { schemaVersion: 1 }, false);
+      for (const inPlace of [false, true])
+        expect(
+          await submit("world.weather.set", { schemaVersion: 2, rainIntensity: 5000 }, inPlace),
+        ).toMatchObject({ status: "committed" });
     });
   });
 }, 60_000);

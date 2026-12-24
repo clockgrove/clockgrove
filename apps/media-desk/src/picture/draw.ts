@@ -12,11 +12,11 @@ const xmlText = (value: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&apos;");
 
-function base64(bytes: Uint8Array): string {
+export function base64(bytes: Uint8Array): string {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
 
-function svg(width: number, height: number, body: readonly string[]): string {
+export function svg(width: number, height: number, body: readonly string[]): string {
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
     `<rect width="${width}" height="${height}" fill="#ffffff"/>`,
@@ -26,7 +26,7 @@ function svg(width: number, height: number, body: readonly string[]): string {
   ].join("\n");
 }
 
-function label(x: number, y: number, words: string, anchor = "middle", size = 14): string {
+export function label(x: number, y: number, words: string, anchor = "middle", size = 14): string {
   return `<text x="${x}" y="${y}" font-family="sans-serif" font-size="${size}" text-anchor="${anchor}" fill="#000000">${xmlText(words)}</text>`;
 }
 
@@ -91,14 +91,57 @@ function styled(view: View, look: Look): string | undefined {
     entries: readonly T[],
     slots: readonly Point[],
     key: (entry: T) => string,
+    unseen = 0,
   ) => {
     entries.slice(0, slots.length).forEach((entry, index) => {
       token(key(entry), slots[index] as Point, entry.new);
     });
-    const more = entries.length - slots.length;
+    const more = Math.max(0, entries.length - slots.length) + unseen;
     const last = slots.at(-1);
     if (more > 0 && last !== undefined)
       body.push(label(last[0] + look.token[0], last[1] + 5, `+${more}`, "start"));
+  };
+  // A holder may lie here or be carried, so it is looked for in both rows, loose things first: a
+  // group's handle can name a loose thing and a held one.
+  const entries = [...view.things, ...view.carried];
+  const holders = new Map<string, SeenThing>();
+  for (const entry of [...entries.filter((e) => !e.holder), ...entries.filter((e) => e.holder)])
+    if (!holders.has(entry.id)) holders.set(entry.id, entry);
+  /** The thing at the bottom of an entry's holders. */
+  const bottom = (entry: SeenThing): SeenThing => {
+    const passed = new Set([entry]);
+    for (let at = entry; ; ) {
+      const holder = at.holder && holders.get(at.holder.id);
+      // Holders under one group's handle can lead back to themselves.
+      if (holder === undefined || passed.has(holder)) return at;
+      passed.add(holder);
+      at = holder;
+    }
+  };
+  const roots = new Map(entries.map((entry) => [entry, bottom(entry)]));
+  /**
+   * A row of things: a held thing sits on the token of the thing at the bottom of its holders,
+   * stacked by half a token; one whose bottom holder has no slot counts among those that do not fit.
+   */
+  const things = (listed: readonly SeenThing[], slots: readonly Point[]) => {
+    const own = listed.filter((entry) => roots.get(entry) === entry);
+    const at = new Map(own.slice(0, slots.length).map((entry, index) => [entry, slots[index]!]));
+    const held = entries.filter((entry) => {
+      const root = roots.get(entry)!;
+      return root !== entry && own.includes(root);
+    });
+    const unseen = held.filter((entry) => !at.has(roots.get(entry)!)).length;
+    // The holders first, so a held thing is drawn over its holder.
+    row(own, slots, thingKey, unseen);
+    const stacked = new Map<SeenThing, number>();
+    for (const entry of held) {
+      const root = roots.get(entry)!;
+      const base = at.get(root);
+      if (base === undefined) continue;
+      const height = (stacked.get(root) ?? 0) + 1;
+      stacked.set(root, height);
+      token(thingKey(entry), [base[0], base[1] - (look.token[1] >> 1) * height], entry.new);
+    }
   };
   row(
     view.people,
@@ -106,33 +149,100 @@ function styled(view: View, look: Look): string | undefined {
     (person: SeenPerson) => `person.${person.kind}`,
   );
   token("you", relative(look.slots.you), false);
-  row(view.things, look.slots.things.map(relative), thingKey);
-  row(view.carried, look.slots.carried, thingKey);
+  things(view.things, look.slots.things.map(relative));
+  things(view.carried, look.slots.carried);
   return svg(width, height, body);
 }
 
-/** Where a way out sits on the plain map, by its compass name; other names take what is free. */
-const SPOTS: readonly (readonly [string, Point])[] = [
-  ["north", [320, 40]],
-  ["northeast", [560, 40]],
-  ["east", [560, 200]],
-  ["southeast", [560, 360]],
-  ["south", [320, 360]],
-  ["southwest", [80, 360]],
-  ["west", [80, 200]],
-  ["northwest", [80, 40]],
+const WIDTH = 640;
+const EDGE = 16;
+const GAP = 40;
+const WAY_WIDTH = 180;
+const PLACE_WIDTH = 200;
+const HERE_LINES = 5;
+
+/**
+ * Decision: a character is drawn at most one em wide when it is ASCII and two otherwise, so a line
+ * measured this way fits whatever sans-serif font draws it.
+ */
+function ems(text: string): number {
+  let width = 0;
+  for (const character of text) width += (character.codePointAt(0) ?? 0) < 0x80 ? 1 : 2;
+  return width;
+}
+
+/** The words in lines no wider than `width` at `size`, a word broken only when it alone is wider. */
+function wrap(words: string, width: number, size: number): string[] {
+  const room = Math.max(2, Math.floor(width / size));
+  const lines: string[] = [];
+  let line = "";
+  for (const word of words.split(" ")) {
+    let rest = word;
+    while (ems(rest) > room) {
+      let cut = "";
+      for (const character of rest) {
+        if (ems(cut + character) > room) break;
+        cut += character;
+      }
+      if (line !== "") lines.push(line);
+      line = "";
+      lines.push(cut);
+      rest = rest.slice(cut.length);
+    }
+    if (rest === "") continue;
+    const joined = line === "" ? rest : `${line} ${rest}`;
+    if (ems(joined) <= room) line = joined;
+    else {
+      lines.push(line);
+      line = rest;
+    }
+  }
+  if (line !== "" || lines.length === 0) lines.push(line);
+  return lines;
+}
+
+type Line = readonly [words: string, size: number];
+
+const lined = (words: string, width: number, size: number): Line[] =>
+  wrap(words, width, size).map((part) => [part, size]);
+const blockHeight = (lines: readonly Line[]) =>
+  lines.reduce((height, [, size]) => height + size + 4, 8);
+
+/** Lines of text from `top` down, each baseline below the last. */
+function block(lines: readonly Line[], x: number, top: number, anchor = "middle"): string[] {
+  let y = top + 6;
+  return lines.map(([words, size]) => {
+    y += size;
+    const text = label(x, y, words, anchor, size);
+    y += 4;
+    return text;
+  });
+}
+
+/** Where a way out sits on the plain map, by its compass name: a column's centre and a row. */
+const SPOTS: readonly (readonly [string, readonly [number, 0 | 1 | 2]])[] = [
+  ["north", [320, 0]],
+  ["northeast", [530, 0]],
+  ["east", [530, 1]],
+  ["southeast", [530, 2]],
+  ["south", [320, 2]],
+  ["southwest", [110, 2]],
+  ["west", [110, 1]],
+  ["northwest", [110, 0]],
 ];
 const ALSO: Record<string, string> = { up: "northeast", down: "southwest" };
-const HERE_LINES = 5;
 const wayWords = ({ exit, to }: View["ways"][number]) =>
   to === undefined ? exit : `${exit} to ${to}`;
 
-/** The plain labelled map: the place, its light, its ways out, what is here and carried. */
+/**
+ * The plain labelled map: the place, its light, its ways out, what is here and carried. Every text
+ * is wrapped to the room it has and the boxes and picture grow to hold it, so none reaches an edge.
+ */
 export function plainMap(view: View): string {
-  const body: string[] = [];
   const free = new Map(SPOTS);
-  const placed: [string, Point][] = [];
+  const placed: [Line[], readonly [number, 0 | 1 | 2]][] = [];
   const rest: View["ways"][number][] = [];
+  const wayLines = (way: View["ways"][number]) => lined(wayWords(way), WAY_WIDTH - 12, 12);
   for (const way of view.ways) {
     const spot = free.get(way.exit) ?? free.get(ALSO[way.exit] ?? "");
     const key = free.has(way.exit) ? way.exit : ALSO[way.exit];
@@ -141,47 +251,67 @@ export function plainMap(view: View): string {
       continue;
     }
     free.delete(key);
-    placed.push([wayWords(way), spot]);
+    placed.push([wayLines(way), spot]);
   }
   for (const way of rest) {
     const next = free.entries().next();
     if (next.done) break;
     free.delete(next.value[0]);
-    placed.push([wayWords(way), next.value[1]]);
+    placed.push([wayLines(way), next.value[1]]);
   }
   const hidden = view.ways.length - placed.length;
-  for (const [, [x, y]] of placed)
-    body.push(`<line x1="320" y1="200" x2="${x}" y2="${y}" stroke="#000000" stroke-width="2"/>`);
-  for (const [words, [x, y]] of placed) {
+  // When not all fit, the held things come first, and those past the box get a line each below.
+  const full = view.things.length > HERE_LINES;
+  const held = view.things.filter((entry) => entry.holder);
+  const here = full ? [...held, ...view.things.filter((entry) => !entry.holder)] : view.things;
+  const shown = full ? here.slice(0, HERE_LINES - 1) : here;
+  const below = full ? held.slice(shown.length) : [];
+  const more = here.length - shown.length - below.length;
+  const inner = PLACE_WIDTH - 12;
+  const place: Line[] = [
+    ...lined(view.place, inner, 16),
+    ...lined(LIGHT[view.light], inner, 12),
+    ...shown.flatMap((entry) => lined(seen(entry), inner, 12)),
+    ...(more > 0 ? lined(`+${more} more`, inner, 12) : []),
+  ];
+  const rows = [0, 1, 2].map((row) =>
+    Math.max(
+      44,
+      row === 1 ? blockHeight(place) : 0,
+      ...placed.filter(([, [, at]]) => at === row).map(([lines]) => blockHeight(lines)),
+    ),
+  ) as [number, number, number];
+  const tops = [EDGE, EDGE + rows[0] + GAP, EDGE + rows[0] + rows[1] + 2 * GAP] as const;
+  const middle = (row: 0 | 1 | 2) => tops[row] + (rows[row] >> 1);
+  const body: string[] = [];
+  for (const [, [x, row]] of placed)
     body.push(
-      `<rect x="${x - 75}" y="${y - 22}" width="150" height="44" fill="#ffffff" stroke="#000000"/>`,
+      `<line x1="320" y1="${middle(1)}" x2="${x}" y2="${middle(row)}" stroke="#000000" stroke-width="2"/>`,
     );
-    body.push(label(x, y + 5, words, "middle", 12));
+  for (const [lines, [x, row]] of placed) {
+    const height = blockHeight(lines);
+    const top = middle(row) - (height >> 1);
+    body.push(
+      `<rect x="${x - (WAY_WIDTH >> 1)}" y="${top}" width="${WAY_WIDTH}" height="${height}" fill="#ffffff" stroke="#000000"/>`,
+    );
+    body.push(...block(lines, x, top));
   }
+  const placeHeight = blockHeight(place);
+  const placeTop = middle(1) - (placeHeight >> 1);
   body.push(
-    `<rect x="210" y="130" width="220" height="140" fill="#ffffff" stroke="#000000" stroke-width="3"/>`,
+    `<rect x="${320 - (PLACE_WIDTH >> 1)}" y="${placeTop}" width="${PLACE_WIDTH}" height="${placeHeight}" fill="#ffffff" stroke="#000000" stroke-width="3"/>`,
   );
-  body.push(label(320, 152, view.place, "middle", 16));
-  body.push(label(320, 170, LIGHT[view.light], "middle", 12));
-  const here = view.things.map(seen);
-  const shown = here.length > HERE_LINES ? here.slice(0, HERE_LINES - 1) : here;
-  shown.forEach((words, index) => {
-    body.push(label(320, 190 + index * 16, words, "middle", 12));
-  });
-  if (shown.length < here.length)
-    body.push(
-      label(320, 190 + shown.length * 16, `+${here.length - shown.length} more`, "middle", 12),
-    );
+  body.push(...block(place, 320, placeTop));
   const lines = [
+    ...below.map((entry) => `Here: ${seen(entry)}`),
     ...(hidden > 0 ? [`+${hidden} more ways out`] : []),
     `You carry: ${view.carried.length === 0 ? "nothing" : view.carried.map(seen).join(", ")}`,
     `With you: ${view.people.length === 0 ? "no one" : view.people.map(person).join(", ")}`,
     ...(view.since === undefined ? [] : [`Since your last look: ${changes(view)}`]),
-  ];
-  lines.forEach((words, index) => {
-    body.push(label(16, 420 + index * 22, words, "start"));
-  });
-  return svg(640, 420 + lines.length * 22, body);
+  ].flatMap((words) => lined(words, WIDTH - 2 * EDGE, 14));
+  const bottom = tops[2] + rows[2] + 8;
+  body.push(...block(lines, EDGE, bottom, "start"));
+  return svg(WIDTH, bottom + blockHeight(lines) + EDGE, body);
 }
 
 /** The picture for a record: the world's look when it shows this place, else the plain map. */

@@ -1,4 +1,4 @@
-import type { VerifiedExternalIdentity } from "@clockgrove/application";
+import { TokenRefusedError, type VerifiedExternalIdentity } from "@clockgrove/application";
 import {
   decodeOpaqueId,
   decodeRunInspectRequest,
@@ -13,6 +13,7 @@ import {
   type CharacterAnswer,
   type CharacterTalkRequest,
   createPrivateGameWorld,
+  type DealStart,
   type GameAction,
   type GameAnswer,
   type GameEvent,
@@ -111,6 +112,7 @@ const rules = new Map(
     "unknown-character": "Known character",
     "not-present": "Character present",
     declined: "Character accepts the gift or the ask",
+    guarded: "A thing no character guards",
     "board-changed": "Unchanged game during a character's choice",
     confirm: "Confirmation of a fatal action",
     "no-effect": "Supported referee effect",
@@ -145,6 +147,7 @@ const rules = new Map(
     "not-owner": "Claimer or game starter",
     "not-broken": "Broken thing to restore",
     "no-harm": "Bodies unharmed",
+    "would-fall": "Warning before bringing parts down",
     "too-laden": "A heavy load on a climb or a tight way",
     "too-wide": "A way's width",
     "no-footing": "Firm ground for a cart",
@@ -157,6 +160,11 @@ const rules = new Map(
     "not-asked": "An open ask to answer",
     "not-together": "Help to let go of",
     stays: "A character keeps to its place",
+    "not-carried": "Carry what you pour or hold",
+    "not-a-holder": "A holder to pour from",
+    empty: "A holder with something in it",
+    mixed: "One substance in a holder",
+    "burned-away": "A thing not burned to ash",
   }),
 );
 
@@ -307,6 +315,16 @@ export function action(value: unknown): GameAction | undefined {
           };
       }
       return;
+    case "pour":
+      if (fields === 2 && "objectId" in value)
+        return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId") };
+      if (fields === 3 && "objectId" in value && "into" in value)
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          into: decodeOpaqueId(value.into, "ObjectId"),
+        };
+      return;
     case "talk":
       if (
         (fields === 2 || fields === 3) &&
@@ -318,6 +336,11 @@ export function action(value: unknown): GameAction | undefined {
         if ("topic" in value && typeof value.topic === "string" && value.topic)
           return { kind, characterId: value.characterId, topic: value.topic };
       }
+      return;
+    case "shove":
+    case "hush":
+      if (fields === 2 && named(value, "characterId"))
+        return { kind, characterId: value.characterId };
       return;
     case "say":
       // One spoken line, well under the request body limit.
@@ -362,6 +385,13 @@ export function action(value: unknown): GameAction | undefined {
       return fields === 1 ? { kind } : undefined;
     case "lift":
     case "hold":
+      // Held to another thing, a lit light say, rather than by a person.
+      if (kind === "hold" && fields === 3 && "objectId" in value && "targetId" in value)
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          targetId: decodeOpaqueId(value.targetId, "ObjectId"),
+        };
       if (fields === 3 && "objectId" in value && named(value, "personId"))
         return {
           kind,
@@ -450,6 +480,15 @@ export function action(value: unknown): GameAction | undefined {
       return;
     case "rest":
       return fields === 1 ? { kind } : undefined;
+    // A held piece by its id; the game refuses one the player does not hold.
+    case "show":
+    case "pass":
+      if (fields === 3 && named(value, "pieceId") && named(value, "personId"))
+        return { kind, pieceId: value.pieceId, personId: value.personId };
+      return;
+    case "play":
+      if (fields === 2 && named(value, "pieceId")) return { kind, pieceId: value.pieceId };
+      return;
     // Damage and its record: each field a non-empty string; a target or person may be a visitor.
     case "hit":
     case "mend":
@@ -538,6 +577,13 @@ function replayPrefix(
           throw new Error("Inconsistent game journal");
         break;
       }
+      case "warned": {
+        // The warning met again, so that the act repeated next goes ahead, as on resume.
+        const answer = game.act(entry.action, undefined, !turns);
+        turns?.set(index + 1, answer);
+        if (answer.refusal?.code !== "would-fall") throw new Error("Inconsistent game journal");
+        break;
+      }
       case "undo":
         game.undo();
         break;
@@ -580,6 +626,9 @@ function denied() {
 // Every failed join with an invitation answers alike, so a refusal says nothing about the game.
 const refusedInvitation = () =>
   json({ error: "invitation-refused", reason: "This invitation can't be used." }, 403);
+
+// Every pass that can't be used answers alike, whatever became of it, its game or its visitor.
+const refusedPass = () => json({ error: "pass-refused", reason: "This pass can't be used." }, 403);
 
 const refused = ({ code, reason }: { code: string; reason: string }, status: number) =>
   json({ error: code, reason }, status);
@@ -740,9 +789,8 @@ export function openPrivateGames(options: {
   const { store } = options;
   const { narrator } = options.definition.policy;
   const rulesOfPlay = options.definition.policy.game;
-  // Caves and expeditions are for one visitor whatever the pack says.
-  const maximum =
-    rulesOfPlay?.cave || rulesOfPlay?.expedition ? 1 : (rulesOfPlay?.visitors?.maximum ?? 1);
+  // An expedition is for one visitor whatever the pack says.
+  const maximum = rulesOfPlay?.expedition ? 1 : (rulesOfPlay?.visitors?.maximum ?? 1);
   const anyone = () => ({ gameId: crypto.randomUUID(), guestId: crypto.randomUUID() });
   /** Why nobody more could join the game `journal` records now: the simulator's own refusal. */
   /** Each invitation refusal's plain reason, as the simulator gives it, for when it gives none. */
@@ -786,8 +834,13 @@ export function openPrivateGames(options: {
           if ("refusal" in as(entry.by).hint(entry.screen))
             throw new Error("Inconsistent hint request");
           break;
-        case "action": {
-          const answer = as(entry.by).act(journaledAction(entry), entry.decisions);
+        case "action":
+        case "warned": {
+          // A warning is met again, so that the act repeated next goes ahead, as on resume.
+          const answer =
+            entry.kind === "action"
+              ? as(entry.by).act(journaledAction(entry), entry.decisions)
+              : as(entry.by).act(entry.action);
           if ((entry.by ?? starter) === viewer) answers.push(answer);
           break;
         }
@@ -806,7 +859,8 @@ export function openPrivateGames(options: {
     const mine = as(viewer);
     const turns = new Map<number, GameAnswer>();
     for (const [index, { entry }] of mine.history().entries())
-      if (entry.kind === "action") turns.set(index + 1, answers[turns.size]!);
+      if (entry.kind === "action" || entry.kind === "warned")
+        turns.set(index + 1, answers[turns.size]!);
     return { game: mine, turns };
   }
   const waiters = new Map<string, Set<() => void>>();
@@ -841,6 +895,8 @@ export function openPrivateGames(options: {
       .setIssuer(guest.issuer)
       .setAudience(guest.audience)
       .setSubject(subject)
+      // One visitor can hold several tokens (issue 2087): each is its own.
+      .setJti(crypto.randomUUID())
       .setIssuedAt()
       .setExpirationTime("365d")
       .sign(base64url.decode(store.key));
@@ -850,18 +906,124 @@ export function openPrivateGames(options: {
     return { tenantId, worldId, timelineId, spaceId: options.spaces[0] };
   };
 
+  const notShared = () =>
+    json(
+      {
+        error: "guests-not-shared",
+        reason: "This world does not let guests join its shared space.",
+      },
+      403,
+    );
+
+  /** The request's JSON object, or its refusal. `{}` when the body is empty. */
+  async function fieldsOf(request: Request): Promise<Record<string, unknown> | Response> {
+    try {
+      const text = await body(request);
+      if (text === undefined) return json({ error: "request-too-large" }, 413);
+      const value: unknown = JSON.parse(text || "{}");
+      if (value && typeof value === "object" && !Array.isArray(value))
+        return value as Record<string, unknown>;
+    } catch {}
+    return json({ error: "invalid-body" }, 400);
+  }
+
+  /**
+   * `POST /v1/private-games/passes`: a few words that carry the guest who asks into another app as
+   * the same visitor, in the game `gameId` names or else the shared space. Only this answer holds
+   * them.
+   */
+  async function issuePass(request: Request, verifier: TrustedIssuers): Promise<Response> {
+    if (request.method !== "POST") return json({ error: "method-not-allowed" }, 405);
+    const credential = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+    const verified = credential && (await verifier.verifyToken(credential).catch(() => undefined));
+    if (!verified || verified.callerKind === "service")
+      return json({ error: "invalid-token" }, 401);
+    if (verified.issuer !== guest.issuer)
+      return refused(
+        { code: "not-a-guest", reason: "Only a guest needs a pass. Sign in to the other app." },
+        403,
+      );
+    const fields = await fieldsOf(request);
+    if (fields instanceof Response) return fields;
+    const { gameId = null, ...rest } = fields;
+    if (Object.keys(rest).length || (gameId !== null && typeof gameId !== "string"))
+      return json({ error: "invalid-body" }, 400);
+    if (gameId === null && options.definition.policy.sharedGuests !== true) return notShared();
+    const { subject, expiresAt } = verified;
+    const issued = await store.issuePass(
+      { viewer: await viewerId(verified), subject, id: gameId },
+      { credential, expiresAt },
+    );
+    if (!issued)
+      return gameId === null
+        ? json({ error: "invalid-token" }, 401)
+        : refused(
+            { code: "unknown-game", reason: "You are not playing a game with that id." },
+            404,
+          );
+    return json({ ...issued, expiresAt: new Date(issued.expiresAt).toISOString() });
+  }
+
+  /**
+   * `POST /v1/private-games/carry-on`: a pass's words, in place of a credential, answer what joining
+   * answers there, for the visitor who asked for the pass, with a new token. `endOld` ends the
+   * token they asked with.
+   */
+  async function carryOn(request: Request, verifier: TrustedIssuers): Promise<Response> {
+    if (request.method !== "POST") return json({ error: "method-not-allowed" }, 405);
+    if (request.headers.has("authorization"))
+      return json({ error: "carry-on-takes-no-credential" }, 400);
+    const sensitive = await screenSensitiveText(
+      sentTexts(request, undefined, new URL(request.url).searchParams),
+      authoredValues,
+    );
+    if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
+    let note: ReturnType<typeof callNote>;
+    try {
+      note = callNote(request.headers.get("Clockgrove-Call"), "carry-on", MAX_BODY);
+    } catch {}
+    if (!note) return json({ error: "invalid-call" }, 400);
+    const call = note;
+    const fields = await fieldsOf(request);
+    if (fields instanceof Response) return fields;
+    const { pass, endOld = false, ...rest } = fields;
+    if (Object.keys(rest).length || typeof pass !== "string" || typeof endOld !== "boolean")
+      return json({ error: "invalid-body" }, 400);
+    const holder = await store.passHolder(pass);
+    if (!holder) return refusedPass();
+    const token = await mintGuest(holder.subject);
+    const { issuer, subject } = await verifier.verifyToken(token);
+    const answered = await store.usePass(pass, endOld, (saved) => {
+      const done = callRecord(call, "carried-on");
+      if (!saved)
+        return {
+          response: json({ token, scope: guestScope(), narrator: narrator ?? null }),
+          call: done,
+        };
+      const port = { issue: () => ({ gameId: crypto.randomUUID(), guestId: holder.viewer }) };
+      const game = createPrivateGameWorld(options.definition, port).resume(port, saved.journal);
+      const { opening } = options.definition.policy;
+      const goal = statedGoal(rulesOfPlay);
+      return {
+        response: json({
+          ...(opening && { opening }),
+          ...(goal && { goal }),
+          answer: playerAnswer((game.visitor(holder.viewer) ?? game).read(), narrator),
+          identity: { issuer, subject },
+          token,
+          ...(saved.assists && { assists: true }),
+        }),
+        call: done,
+      };
+    });
+    return answered ?? refusedPass();
+  }
+
   /** `/v1/private-games/guest`: a guest identity for the world's shared space, when it lets guests in. */
   async function sharedGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {
     if (request.method !== "POST" && request.method !== "GET")
       return json({ error: "method-not-allowed" }, 405);
-    if (options.definition.policy.sharedGuests !== true)
-      return json(
-        {
-          error: "guests-not-shared",
-          reason: "This world does not let guests join its shared space.",
-        },
-        403,
-      );
+    if (options.definition.policy.sharedGuests !== true) return notShared();
     const auth = request.headers.get("authorization");
     if (request.method === "POST") {
       if (auth !== null) return json({ error: "guest-route-takes-no-credential" }, 400);
@@ -981,7 +1143,7 @@ export function openPrivateGames(options: {
     request: Request,
     verifier: TrustedIssuers,
     inspectOwner: InspectOwner | undefined,
-    choose: ((actor: string) => CaveChooser) | undefined,
+    choose: CaveChooser | undefined,
     referee: RefereePort | undefined,
     hints: HintPort | undefined,
     talk: TalkPort | undefined,
@@ -1129,6 +1291,8 @@ export function openPrivateGames(options: {
     if (request.method === "GET" && path === "/internal/guest-scope")
       return json({ scope: guestScope() });
     if (path === "/v1/private-games/guest") return sharedGuest(request, verifier);
+    if (path === "/v1/private-games/passes") return issuePass(request, verifier);
+    if (path === "/v1/private-games/carry-on") return carryOn(request, verifier);
     // A feed wait's deadline is fixed once, when the request first arrives; every retry
     // after an empty wake measures the time left against it.
     const deadline = arrived ?? now() + (feedQuery(searchParams)?.waitMs ?? 0);
@@ -1791,6 +1955,36 @@ export function openPrivateGames(options: {
         }
       }
     }
+    // A talk the referee chose is asked of the character as the named talk is, so free words reach
+    // the same reply; the game plays it only while the menu and the character's request still hold.
+    if (
+      operation === "act" &&
+      id &&
+      !error &&
+      peeked &&
+      input?.kind === "referee" &&
+      input.ruling &&
+      "kind" in input.ruling &&
+      input.ruling.kind === "act" &&
+      input.ruling.act.kind === "talk" &&
+      talk
+    ) {
+      const journal = store.peek(id, owner);
+      const chosen: GameAction & { kind: "talk" } = input.ruling.act;
+      if (journal) {
+        const asked = own(
+          createPrivateGameWorld(options.definition, issuer).resume(issuer, journal),
+        ).characterTalk(chosen);
+        if (asked.ok) {
+          // A failed call is the pack's line too; play goes on.
+          const answer: CharacterAnswer = await talk(asked.request).catch(() => ({
+            refused: "failed" as const,
+          }));
+          talked = { input: chosen, request: JSON.stringify(asked.request) };
+          input = { ...input, answer };
+        }
+      }
+    }
     // Ask whether a hint reveals something unseen outside the store's transaction too. The game
     // ignores a verdict whose hint or discovery state no longer matches.
     let verdict: HintVerdict | undefined;
@@ -1830,15 +2024,17 @@ export function openPrivateGames(options: {
     let stored = false;
     let idle = false;
     const play = () => {
-      const world = createPrivateGameWorld(options.definition, issuer);
+      // A new game is dealt from where the world's dealing stands, never where a game was dealt.
+      const dealt = !id || copy ? (store.dealt() as DealStart | undefined) : undefined;
+      const world = createPrivateGameWorld(options.definition, issuer, dealt && { dealt });
       const { opening } = options.definition.policy;
       const goal = statedGoal(options.definition.policy.game);
       if (!id || copy) {
         if (!note || error) return invalid();
         if (name !== undefined) {
-          // Only an ordinary game names its visitors; the simulator says why a cave can't.
+          // An expedition names no visitor; the simulator says why.
           const solo =
-            (rulesOfPlay?.cave || rulesOfPlay?.expedition) &&
+            rulesOfPlay?.expedition &&
             seatRefusal(world.start(issuer, { agree: ["harm"] }).snapshot().journal);
           if (solo) return refused(solo, 409);
           const unfit = world.nameRefusal(name);
@@ -1846,10 +2042,16 @@ export function openPrivateGames(options: {
         }
         const unagreed = world.agreementRefusal(agree);
         if (unagreed) return refused(unagreed, 400);
+        // A copy holds what its source was dealt, so the source's acts replay on it.
+        const first = source?.[0];
+        const deal = first?.kind === "started" ? first.deal : undefined;
         const game = world.start(issuer, {
           ...(name !== undefined && { name }),
           ...(agree && { agree }),
+          ...(deal && { deal }),
         });
+        const next = world.dealt();
+        if (next) store.keepDealt(next);
         if (source) {
           // Validate facts under the recorded identity before regenerating them for the guest.
           try {
@@ -2087,6 +2289,16 @@ export function openPrivateGames(options: {
           case "why": {
             if (!searchParams.size)
               return result({ refusal: saved.refusal && explain(saved.refusal, inspect) });
+            // The causes behind a thing, in words only where this visitor perceived them.
+            const about = searchParams.get("chain");
+            if (about !== null) {
+              if (searchParams.size !== 1 || !about || about.length > 512)
+                return result({ error: "invalid-query" }, 400, "invalid-query");
+              const chain = game.whyChain?.(about);
+              if (!chain) return result({ error: "unknown-thing" }, 404, "unknown-thing");
+              const { gameId, guestId } = game.read();
+              return result({ gameId, guestId, ...chain });
+            }
             const index =
               searchParams.get("event") ??
               searchParams.get("refusal") ??
@@ -2205,10 +2417,12 @@ export function openPrivateGames(options: {
           hold(`${id}/${owner}/${actionId}`);
         }
         try {
-          const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, saved);
+          const resumed = createPrivateGameWorld(options.definition, issuer).resume(issuer, saved);
+          // The characters are asked as the visitor who acts.
+          const game = resumed.visitor(owner) ?? resumed;
           live = {
             length: saved.length,
-            decisions: (await game.decide?.(input, choose(owner))) ?? [],
+            decisions: (await game.decide?.(input, choose)) ?? [],
           };
         } catch (error) {
           settle?.();
@@ -2268,14 +2482,27 @@ export function openPrivateGames(options: {
     bind(
       resolveIdentity: IdentityLinkResolver,
       inspectOwner?: InspectOwner,
-      choose?: (actor: string) => CaveChooser,
+      choose?: CaveChooser,
       referee?: RefereePort,
       hints?: HintPort,
       talk?: TalkPort,
     ) {
       // Built outside the isolate's issuer cache, which holds the runtime's own issuers.
       const verifier = new TrustedIssuers(
-        composeIssuerPorts(JSON.stringify(issuers), JSON.stringify(keys), options.environment),
+        composeIssuerPorts(JSON.stringify(issuers), JSON.stringify(keys), options.environment).map(
+          (port) =>
+            port.issuer !== guest.issuer
+              ? port
+              : {
+                  ...port,
+                  // Every check of a guest token, the runtime's own included, comes through here.
+                  async verify(token: string) {
+                    const verified = await port.verify(token);
+                    if (await store.tokenEnded(token)) throw new TokenRefusedError("token-expired");
+                    return verified;
+                  },
+                },
+        ),
         resolveIdentity,
       );
       return {

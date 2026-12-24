@@ -1425,6 +1425,48 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         },
       });
     }
+    case "plot.cleared":
+    case "plot.planted":
+    case "plot.seeds-gathered": {
+      const payload = event.payload;
+      const cursor = state.plots?.find((entry) => entry.plotId === payload.plotId);
+      const ecology = requireEcology(state);
+      const plant = ecology.plants.find((entry) => entry.objectId === payload.plantId);
+      if (cursor === undefined || plant === undefined)
+        throw new DomainValidationError("event.plotId", `invalid ${event.type}`);
+      const { seeds = 0, fallow, ...rest } = cursor;
+      const withPlot = (next: PlotState, plants = ecology.plants) => {
+        const plots = state.plots!.map((entry) => (entry === cursor ? next : entry));
+        validatePlotState(plots);
+        return createWorldState({ ...advanced, plots, ecology: { ...ecology, plants } });
+      };
+      if (event.type === "plot.seeds-gathered") {
+        const quantity = (payload as { quantity: number }).quantity;
+        if (
+          !Number.isSafeInteger(quantity) ||
+          quantity <= 0 ||
+          !Number.isSafeInteger(seeds + quantity)
+        )
+          throw new DomainValidationError("event.quantity", "expected gathered seed");
+        return withPlot({ ...cursor, seeds: seeds + quantity });
+      }
+      if (event.type === "plot.cleared") {
+        if (fallow === true || (requireEntity(state, payload.plantId).resource?.quantity ?? 0) > 0)
+          throw new DomainValidationError("event.plotId", "only a planted, spent plot clears");
+        return withPlot({ ...cursor, fallow: true });
+      }
+      if (fallow !== true || seeds < 1 || plant.integratedAt !== event.simulationTime)
+        throw new DomainValidationError(
+          "event.plotId",
+          "only a settled, fallow plot with seed plants",
+        );
+      return withPlot(
+        seeds > 1 ? { ...rest, seeds: seeds - 1 } : rest,
+        ecology.plants.map((entry) =>
+          entry === plant ? { ...entry, stage: 0, growingMs: 0n } : entry,
+        ),
+      );
+    }
     case "resource.purchase-granted":
     case "resource.purchase-refunded": {
       const payload = event.payload;

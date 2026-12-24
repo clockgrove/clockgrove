@@ -19,6 +19,9 @@ export const VISITOR_USE = "visitor.use";
 export const VISITOR_PLAY = "visitor.play";
 export const VISITOR_MEDIA = "visitor.media";
 export const VISITOR_MOBILITY = "visitor.mobility";
+/** The command that brings a desk-passed photo or recording into the world, and its event. */
+export const VISITOR_BRING = "visitor.bring";
+export const VISITOR_BROUGHT = "visitor.brought";
 export const VISITOR_COMMONS = "visitor.commons";
 export const VISITOR_SPEECH = "VisitorSpeech";
 export const VISITOR_TRANSITION = "VisitorTransition";
@@ -59,6 +62,7 @@ export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry([
     VISITOR_HEARING,
     VISITOR_COMMONS,
     VISITOR_MOBILITY,
+    VISITOR_BROUGHT,
     VISITOR_REFEREE,
     VISITOR_USE,
     VISITOR_MEDIA,

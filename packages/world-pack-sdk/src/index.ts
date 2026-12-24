@@ -21,30 +21,47 @@ export {
   evaluateEcologyEnvelopes,
   parseEcologyEnvelopePolicy,
 } from "./ecology-envelopes.js";
+export {
+  ELEMENT_CLASSES,
+  type ElementClass,
+  type ElementClassRecord,
+  type MaterialSortPort,
+  unsortedMaterials,
+} from "./elements.js";
 export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export {
   BODY_FACTS,
+  checkFacts,
   FACT_FOOTINGS,
   FACT_GRIPS,
+  FACT_HEATS,
+  FACT_HEIGHTS,
   FACT_LIGHTS,
   FACT_MOVES,
+  FACT_POURABLES,
   FACT_REACHES,
   FACT_SENSES,
   FACT_SIZES,
+  FACT_SKIES,
   FACT_STATUSES,
   FACT_STRENGTHS,
+  FACT_WATERS,
+  FACT_WETNESS,
   type FactProposalPort,
+  type FactSubject,
   factKind,
   factValue,
   MATERIAL_KINDS,
   type MaterialKind,
   materialKind,
   PLACE_FACTS,
+  PLACE_STATE_FACTS,
   type PlainFactName,
   type PlainFactRecord,
   type PlainFactValue,
   THING_FACTS,
+  THING_STATE_FACTS,
   VISITOR_BODY,
 } from "./facts.js";
 export type { Fastening, FasteningKind, FasteningPlace } from "./fastenings.js";
@@ -53,9 +70,12 @@ export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
 export type {
   GameFact,
+  GameRain,
+  HoldingPiece,
   KnowHowCause,
   KnowHowRule,
   PrivateGameCharacter,
+  PrivateGameHoldings,
   PrivateGameRules,
   SkillAct,
   SkillOutcome,
@@ -133,6 +153,8 @@ export {
   type RoundOrderKind,
   type RoundRules,
 } from "./rounds.js";
+export type { PartKind, StructurePart } from "./structures.js";
+export { PART_KINDS, parseStructure, STRUCTURE_PARTS } from "./structures.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {
@@ -141,3 +163,15 @@ export {
   VISITOR_POLICY_TYPE,
   type VisitorPolicy,
 } from "./visitor-policy.js";
+export {
+  GENERATOR_ATTEMPT_LIMIT,
+  GENERATOR_PLACE_LIMIT,
+  GENERATOR_THING_LIMIT,
+  type GeneratedFacts,
+  type GeneratorJoin,
+  parseWorldGenerator,
+  type RoomPart,
+  type ThingPart,
+  WORLD_GENERATOR_TYPE,
+  type WorldGenerator,
+} from "./world-generator.js";

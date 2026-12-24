@@ -328,10 +328,18 @@ describe("a write that lands after everyone gave up is found by looking", () => 
       now: () => Date.now() + shift,
     });
     const desk = await createDesk(set.deps);
-    const answer = await desk.intake(
-      await set.worldTicket({ kind: "sound", mode: "invited" }),
-      sound.slice(),
-    );
+    const ticket = await set.worldTicket({ kind: "sound", mode: "invited" });
+    // The deadline passes once the write is under way, however long the check before it takes.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let answering: ReturnType<typeof desk.intake>;
+    try {
+      answering = desk.intake(ticket, sound.slice());
+      await late.waiting;
+      vi.advanceTimersByTime(300);
+    } finally {
+      vi.useRealTimers();
+    }
+    const answer = await answering;
     expect(answer).toMatchObject({ category: "timeout" });
     // The desk's erasure confirmed nothing is held; only then does the write commit.
     await desk.settled();

@@ -4,7 +4,8 @@ import {
   createModelGateway,
   decisionAlias,
   InMemoryModelBudget,
-  OPUS_5_5_PRICE,
+  PPLX_DECIDER_MODEL,
+  PPLX_DECIDER_PRICE_CEILING,
 } from "@clockgrove/model-gateway";
 import type { CaveChooser } from "@clockgrove/simulator";
 import type { localSpend } from "./spend.js";
@@ -14,11 +15,11 @@ export function caveDecisions(
   spend: ReturnType<typeof localSpend>,
   capMicrousd: number,
   log?: (message: string) => void,
-): (visitor: string) => CaveChooser {
+): CaveChooser {
   const alias = decisionAlias({
     alias: "cave.choice",
-    model: "anthropic/claude-opus-5.5",
-    priceUsdPerMTok: OPUS_5_5_PRICE,
+    model: PPLX_DECIDER_MODEL,
+    priceUsdPerMTok: PPLX_DECIDER_PRICE_CEILING,
   });
   const gateway = createModelGateway({
     aliases: [],
@@ -37,19 +38,21 @@ export function caveDecisions(
       },
     },
   });
-  return (visitor) => async (point) => {
+  // The character is told the acting visitor's name and only what it perceived itself.
+  return async (point, { visitor, perceived }) => {
     const result = await gateway.decide({
       alias: alias.alias,
       callId: randomUUID(),
       attribution: { tenantId: scope.tenantId, worldId: scope.worldId, actorId: point.actorId },
-      state: point.pointId,
+      state: [
+        point.pointId,
+        `The visitor who acted: ${visitor}.`,
+        ...(perceived.length ? ["What you perceived:", ...perceived] : []),
+      ].join("\n"),
       question: {
         type: "choice",
         options: Object.fromEntries(
-          point.options.map(({ key, description }) => [
-            key,
-            description.replaceAll(visitor, "the visitor"),
-          ]),
+          point.options.map(({ key, description }) => [key, description]),
         ),
       },
     });
