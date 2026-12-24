@@ -69,7 +69,6 @@ import {
   visitorInventory,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
-import { isWorldOwner } from "./authentication.js";
 import {
   allowDecision,
   callerDecisionInputs,
@@ -139,6 +138,7 @@ import {
   type BringingItem,
   type BroughtThing,
   bringThing,
+  type Withdrawal,
   withBrought,
   withdrawThing,
 } from "./visitor-bring.js";
@@ -221,8 +221,8 @@ export interface LockedPartitionState {
   readonly brought?: readonly BroughtThing[];
   /** A bring's desk item, when the caller holds it: its kind and words' fingerprint only. */
   readonly bringing?: BringingItem;
-  /** Whether the thing a withdrawal names still has its desk item, so its deletion hasn't begun. */
-  readonly withdrawalHeld?: boolean;
+  /** As whom the caller may delete the thing a withdrawal names; absent, they may not. */
+  readonly withdrawal?: Withdrawal;
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */
   readonly physicalBranch?: true;
   /** The journal verified the registered authoring operation in this transaction. */
@@ -1603,9 +1603,7 @@ function runKernel(
         state,
         locked.brought ?? [],
         result.withdraw.thing,
-        locked.withdrawalHeld !== false,
-        personaId,
-        isWorldOwner(authorityDecision.inputs),
+        locked.withdrawal,
       );
       if (!withdrawn.ok) return visitorRefusal(withdrawn);
       return appendControl(

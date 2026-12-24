@@ -134,7 +134,8 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
           withClientTransaction(client, { authorization }, () =>
             forgetBroughtMedia(
               client,
-              { scope: { tenantId, worldId, timelineId, spaceId }, owner: false },
+              authorization,
+              { tenantId, worldId, timelineId, spaceId },
               item,
             ),
           ),
@@ -162,7 +163,11 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
     const late = `late:prompt:run-${randomUUID()}`;
     const hash = "a".repeat(64);
     const key = `durable/${Buffer.from(tenantId).toString("hex")}/sha256/${hash}`;
-    await sql(`INSERT INTO clockgrove.artifact_data_keys (tenant_id,world_id,privacy_class,key_version,kek_id,wrapped_key)
+    await sql(`ALTER TABLE clockgrove.conversation_sessions DISABLE TRIGGER USER;
+      INSERT INTO clockgrove.conversation_sessions (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+        VALUES ('${tenantId}','late','${worldId}','${timelineId}','${route.partitionId}','${route.spaceId}','beacon.master','cognitive');
+      ALTER TABLE clockgrove.conversation_sessions ENABLE TRIGGER USER;
+      INSERT INTO clockgrove.artifact_data_keys (tenant_id,world_id,privacy_class,key_version,kek_id,wrapped_key)
         VALUES ('${tenantId}','${worldId}','conversation',1,'kek',decode(repeat('00',61),'hex'));
       INSERT INTO clockgrove.artifact_references (tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,
           content_hash,media_type,storage_key,byte_length,privacy_class,retention_class,encryption,data_key_version,created_at)

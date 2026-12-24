@@ -347,7 +347,7 @@ const BUILTINS = new Set(
   pg_try_advisory_xact_lock pg_visible_in_snapshot plainto_tsquery regexp_replace regexp_split_to_array
   repeat replace right round row_number set_config sha256 starts_with statement_timestamp string_agg
   string_to_array substr sum timezone to_char to_jsonb to_tsvector transaction_timestamp trunc ts_rank
-  tsvector_to_array unnest`.split(/\s+/u),
+  unnest`.split(/\s+/u),
 );
 // Functions that run a query given as text or read whole tables by name: never allowed.
 const NEVER = new Set(

@@ -205,31 +205,34 @@ function without(state: WorldState, objectId: ObjectId): WorldState {
   };
 }
 
+/** What the journal's own check says of a caller taking a brought thing out. */
+export interface Withdrawal {
+  readonly by: WithdrawnPayload["by"];
+  /** The desk's item is still kept, so its deletion hasn't begun and the thing stays. */
+  readonly held: boolean;
+}
+
 /**
- * Takes a brought thing out of the world once its file and words are erased: its bringer may, and
- * the world's owner (`owner`). `held` says the desk's item is still kept, so its deletion hasn't
- * begun and the thing stays.
+ * Takes a brought thing out of the world once its file and words are erased, for whoever may delete
+ * it: `withdrawal` is absent for anyone else.
  */
 export function withdrawThing(
   state: WorldState,
   brought: readonly BroughtThing[],
   objectId: ObjectId,
-  held: boolean,
-  personaId: WorldPersonaId,
-  owner: boolean,
+  withdrawal: Withdrawal | undefined,
 ): Refusal | { readonly ok: true; readonly next: WorldState; readonly payload: WithdrawnPayload } {
   const thing = brought.find((item) => item.objectId === objectId);
   const entity = state.entities.find((item) => item.objectId === objectId);
   if (!thing || !entity)
     return { ok: false, code: "absent", reason: "Nothing a visitor brought has that id here." };
-  const bringer = thing.personaId === personaId;
-  if (!bringer && !owner)
+  if (withdrawal === undefined)
     return {
       ok: false,
       code: "policy-denied",
       reason: "Only whoever brought it, or the world's owner, can delete it.",
     };
-  if (held)
+  if (withdrawal.held)
     return {
       ok: false,
       code: "unavailable",
@@ -245,7 +248,7 @@ export function withdrawThing(
     payload: {
       objectId,
       mediaId: thing.mediaId,
-      by: bringer ? "bringer" : "owner",
+      by: withdrawal.by,
       spaceId: entity.spaceId,
       revision: next.revision.toString(),
       simulationTime: next.simulationTime.toString(),

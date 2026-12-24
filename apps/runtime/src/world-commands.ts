@@ -446,6 +446,7 @@ export function worldAuthorization(context: TrustedExecutionContext): RuntimeAut
     privacyCeiling: context.privacyCeiling,
     callerKind: context.callerKind,
     authentication: context.authentication,
+    ...(context.facts?.role === "owner" && { claimsOwner: true }),
   };
 }
 

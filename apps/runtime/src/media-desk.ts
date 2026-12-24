@@ -5,7 +5,7 @@
 // what happens to the file and takes their yes, and it records each ticket so the player alone can
 // follow it (issue 1929).
 
-import { isWorldOwner, type RuntimeAuthorizationContext } from "@clockgrove/application";
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type BringingView,
   ContractDecodeError,
@@ -21,7 +21,7 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   type DeletableMedia,
   MEDIA_ITEM_LOCK,
-  type MediaDeletion,
+  type MediaDeletionScope,
   type PostgreSqlClient,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -915,7 +915,7 @@ export interface MediaDeskPort {
 export interface BroughtMedia {
   find(
     authorization: RuntimeAuthorizationContext,
-    asked: MediaDeletion,
+    asked: MediaDeletionScope,
     key: string,
   ): Promise<DeletableMedia | undefined>;
   /**
@@ -925,7 +925,7 @@ export interface BroughtMedia {
    */
   forget(
     authorization: RuntimeAuthorizationContext,
-    asked: MediaDeletion,
+    asked: MediaDeletionScope,
     item: string,
     own: MediaReceipt | undefined,
   ): Promise<DeletableMedia | undefined>;
@@ -1390,12 +1390,11 @@ export async function answerMedia(
       },
     };
   }
+  const asked = scope as MediaDeletionScope;
   // An erase names a kept item, or brings the desk's receipt, of any age, for one the world never
   // kept: a sender who lost the race to register it can still have it erased.
   let target: MediaReceipt | undefined;
   let brought: DeletableMedia | undefined;
-  // The world's owner deletes what another player brought.
-  const asked = { scope: scope as MediaDeletion["scope"], owner: isWorldOwner(context) };
   if (input.receipt !== undefined) {
     target = await checkedReceipt(port, scope, input.receipt, sender, true);
     if (target === undefined) return refused(422, "media_receipt_refused");
@@ -1411,6 +1410,7 @@ export async function answerMedia(
     else if (brought === undefined || !(brought.held || brought.here || brought.elsewhere))
       return refused(404, "media_item_not_found");
   }
+  if (brought?.deletesAs === null) return refused(404, "media_item_not_found");
   // The world forgets the item only once the desk confirms, so it never forgets an item the desk
   // still keeps; the marker it leaves refuses the item's receipt from then on.
   // The desk knows the item as its sender's, whoever deletes it. One already erased, whose thing is

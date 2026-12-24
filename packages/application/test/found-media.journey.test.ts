@@ -274,14 +274,10 @@ it("takes a deleted thing out with the assets and relationships bound to it, liv
     ],
   } as never);
   const brought = [{ objectId: "tape", personaId: "ada", mediaId: "item", mediaKind: "sound" }];
-  const withdrawn = withdrawThing(
-    bound,
-    brought as never,
-    "tape" as never,
-    false,
-    "ada" as never,
-    false,
-  );
+  const withdrawn = withdrawThing(bound, brought as never, "tape" as never, {
+    by: "bringer",
+    held: false,
+  });
   if (!withdrawn.ok) throw new Error(withdrawn.reason);
   expect(withdrawn.next.assetBindings?.map(({ subjectId }) => subjectId)).toEqual(["witness"]);
   expect(withdrawn.next.structuralRelationships?.map(({ id }) => id)).toEqual(["beside"]);

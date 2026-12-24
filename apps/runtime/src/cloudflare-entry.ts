@@ -519,11 +519,11 @@ function mediaDeskPort(
             client,
             { authorization },
             async () => {
-              const forgotten = await forgetBroughtMedia(client, asked, item);
+              const forgotten = await forgetBroughtMedia(client, authorization, asked, item);
               if (own !== undefined)
                 await new PostgreSqlMediaItems(client).settleHere(
                   authorization,
-                  asked.scope as RuntimeScope,
+                  asked as RuntimeScope,
                   own,
                   "erased",
                 );

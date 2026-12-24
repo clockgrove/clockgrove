@@ -5,7 +5,8 @@
 //  event the deleting caller caused takes the thing out, and nobody else can. Characters no longer
 //  recall it or decide by it, the prompts that quoted it are erased, also a running turn's, one no
 //  turn claimed and one that quoted a reply, their replies stay, no table holds its words outside
-//  those replies, unrelated notes stay, a look back or a branch doesn't show it, one brought while
+//  those replies, every line those turns noted goes and no other line does, a turn committing what an
+//  earlier attempt left finishes, a look back or a branch doesn't show it, one brought while
 //  the desk is asked or only on a branch is deleted too, and the notice says what deleting can't undo.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -26,6 +27,7 @@ import { decodeJwt, type JWK } from "jose";
 import { expect, it, onTestFinished } from "vitest";
 import { fixture as deskFile, smallPhoto, startDesk } from "../../media-desk/test/recorded.js";
 import { mediaDeskSigner, PostgreSqlMediaItems } from "../src/media-desk.js";
+import { fixtureIssuer } from "./living-hall-fixture.js";
 import { advanceCommand } from "./world-fixture.js";
 import { forkAsFixtureMember } from "./world-owner/fork.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
@@ -216,21 +218,16 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       await submit("bring-photo", "visitor.bring", { item: photo });
       await submit("bring-sound", "visitor.bring", { item: sound });
       await submit("drop-photo", "visitor.mobility", { action: { kind: "drop", objectId: print } });
-      await submit("show", "visitor.play", { target: print });
-      await submit("play", "visitor.play", { target: cassette });
-      const passes = `/scene/perception-passes?${new URLSearchParams(owner.scope)}`;
-      expect((await owner.request(passes, null)).status).toBe(200);
-
       const promptOf = async (runId: string) =>
         ((await post("/v1/runtime/runs/inspect", { runId })).body as RunWalk).runs[0]?.prompt?.text;
       let asked = 0;
-      const ask = async (actorId: string) => {
+      const ask = async (actorId: string, named?: string) => {
         const created = await post("/v1/runtime/conversations/create", { actorId });
         const { sessionId } = created.body as { sessionId: string };
         asked += 1;
         const talk = await post("/v1/runtime/talk", {
           sessionId,
-          messageId: `ask-${asked}`,
+          messageId: named ?? `ask-${asked}`,
           text: "What do you remember of the beacon?",
         });
         expect(talk.status, JSON.stringify(talk.body)).toBe(200);
@@ -242,6 +239,13 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         const { reply } = talk.body as TalkReceipt;
         return { sessionId, runId: manifest.runId, reply: reply.text, prompt, said };
       };
+      // A turn before anyone saw the photo; its sender chose a message id that ends as a prompt's does.
+      const early = await ask("beacon.master", `note:prompt:run-${randomUUID()}`);
+      await submit("show", "visitor.play", { target: print });
+      await submit("play", "visitor.play", { target: cassette });
+      const passes = `/scene/perception-passes?${new URLSearchParams(owner.scope)}`;
+      expect((await owner.request(passes, null)).status).toBe(200);
+
       const keeper = await ask("beacon.master");
       const pilot = await ask("beacon.pilot");
       expect(await keeper.prompt()).toContain(SIGN);
@@ -285,13 +289,19 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         );
       };
       expect(await learned()).toContain(print);
-      // The keeper's turn wrote the words into notes it had, beside a plan of its own, and into new
-      // notes, since archived with their text.
+      // Lines are followed by the turn that wrote them, never by what they say. The keeper's turn read
+      // the words, so all it noted goes, also from its archived notes. The early turn never did, so its
+      // line about a photo stays, and so does one it wrote anew after the keeper's was taken out.
       const notes = `sessions/${keeper.sessionId}/summary.md`;
-      const write = async (changeSetId: string, proposer: object, operations: object[]) => {
+      const write = async (
+        changeSetId: string,
+        proposer: object,
+        operations: object[],
+        actorId = "beacon.master",
+      ) => {
         const change = {
           ...{ tenantId, worldId, timelineId, changeSetId, proposer, operations },
-          actorId: "beacon.master",
+          actorId,
           principalId: "principal-runtime",
           personaId: null,
         } as unknown as Parameters<PostgreSqlActorDocuments["apply"]>[0];
@@ -308,22 +318,40 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         expect(outcome).toMatchObject({ status: "committed" });
       };
       const context = "working-context.md";
-      const writing = { kind: "model", runId: keeper.runId, sessionId: keeper.sessionId };
-      await write("own", { kind: "operator" }, [
-        { op: "create", path: context, content: "Keep the lamp lit." },
+      const by = ({ runId, sessionId }: { runId: string; sessionId: string }) => ({
+        kind: "model",
+        runId,
+        sessionId,
+      });
+      const operator = { kind: "operator" };
+      const patch = (expectedVersion: number, ...lines: string[]) => [
+        { op: "patch", path: context, expectedVersion, content: lines.join("\n") },
+      ];
+      const lamp = "Keep the lamp lit.";
+      const [common, plan, rope] = ["It is what it is.", "Meet the pilot at dawn.", "Buy rope."];
+      const pier = "Ask who took the photo of the pier.";
+      await write("own", operator, [{ op: "create", path: context, content: lamp }]);
+      await write("noted", by(keeper), [
+        ...patch(1, common, plan, rope),
+        { op: "create", path: notes, content: `${SIGN}\n${common}\n${plan}` },
       ]);
-      await write("noted", writing, [
-        {
-          op: "patch",
-          path: context,
-          expectedVersion: 1,
-          content: `Remember: ${SIGN}\nMeet the pilot at dawn.`,
-        },
-        { op: "create", path: notes, content: SIGN },
-      ]);
-      await write("tidied", { kind: "operator" }, [
-        { op: "archive", path: notes, expectedVersion: 1 },
-      ]);
+      await write("trimmed", operator, patch(2, common, plan));
+      await write("again", by(early), patch(3, common, plan, rope, pier));
+      await write("tidied", operator, [{ op: "archive", path: notes, expectedVersion: 1 }]);
+      // The pilot's turn replaced a long note, and an operator then wrote more beside what it said: the
+      // two notes together are longer than one version may be.
+      const [long, longer] = ["n".repeat(2_500), "m".repeat(6_000)];
+      const pilots = (id: string, who: object, operations: object[]) =>
+        write(id, who, operations, "beacon.pilot");
+      await pilots("long", operator, [{ op: "create", path: context, content: long }]);
+      await pilots("retold", by(pilot), patch(1, TAPE));
+      await pilots("longer", operator, patch(2, TAPE, longer));
+      const pilotsNotes = async () =>
+        (
+          await sql(`SELECT string_agg(version.content, '|' ORDER BY version.version) FROM clockgrove.actor_documents AS document
+            JOIN clockgrove.actor_document_versions AS version USING (tenant_id,document_id)
+            WHERE document.actor_id='beacon.pilot' AND document.path='${context}'`)
+        ).trim();
       const documents = async () =>
         (
           await sql(`SELECT string_agg(document.path||'='||version.state||':'||version.content, E'\n' ORDER BY document.path DESC)
@@ -332,6 +360,33 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
             WHERE document.actor_id='beacon.master' AND document.path IN ('${context}','${notes}')`)
         ).trim();
       expect(await holding(sql, SIGN)).toBe("actor_document_versions media_desk_items");
+      // A turn whose first attempt recalled the photo and stored its answer and a command, then lost
+      // its owner; the next attempt is committing them.
+      const taken = await ask("beacon.pilot");
+      const second = `run-${randomUUID()}`;
+      const [answer, command] = ["reply", "command"].map(
+        (role) => `${taken.sessionId}:${role}:${randomUUID()}`,
+      ) as [string, string];
+      await sql(`ALTER TABLE clockgrove.agent_runs DISABLE TRIGGER USER;
+        ALTER TABLE clockgrove.conversation_turn_fibers DISABLE TRIGGER USER;
+        INSERT INTO clockgrove.artifact_references SELECT (jsonb_populate_record(kept, jsonb_build_object('artifact_id',made.id))).*
+          FROM clockgrove.conversation_turn_fibers AS fiber JOIN clockgrove.artifact_references AS kept
+            ON kept.artifact_id=fiber.reply_artifact_id CROSS JOIN unnest(ARRAY['${answer}','${command}']) AS made(id)
+          WHERE fiber.run_id='${taken.runId}';
+        UPDATE clockgrove.artifact_references SET privacy_class='private_cognition' WHERE artifact_id='${command}';
+        UPDATE clockgrove.agent_runs SET status='abandoned', turn=NULL WHERE run_id='${taken.runId}';
+        INSERT INTO clockgrove.agent_runs SELECT (jsonb_populate_record(run, jsonb_build_object('run_id','${second}',
+            'root_run_id','${second}','status','running','ended_at',NULL,'started_at',clock_timestamp()))).*
+          FROM clockgrove.agent_runs AS run WHERE run.run_id='${taken.runId}';
+        UPDATE clockgrove.conversation_turn_fibers SET phase='committing', run_id='${second}',
+          reply_artifact_id='${answer}', proposal_artifact_id='${command}' WHERE run_id='${taken.runId}';
+        ALTER TABLE clockgrove.conversation_turn_fibers ENABLE TRIGGER USER;
+        ALTER TABLE clockgrove.agent_runs ENABLE TRIGGER USER`);
+      const checkpoints = async () =>
+        (
+          await sql(`SELECT string_agg(CASE WHEN erased_at IS NULL THEN 'kept' ELSE 'erased' END, ' ')
+            FROM clockgrove.artifact_references WHERE artifact_id IN ('${answer}','${command}')`)
+        ).trim();
       // What a rebuild of the characters' memories writes, and the memories that name the thing.
       const memories = async (thing: string) =>
         (
@@ -448,11 +503,33 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
           SELECT 'outdated '||clockgrove.prompt_outdated('${tenantId}','${worldId}',0,'none')||clockgrove.prompt_outdated('${tenantId}','${worldId}',1,'none')`),
       ).toContain("outdated truefalse");
       expect(await learned()).not.toContain(print);
-      // Notes that were there before say what they said, and the turn's unrelated plan stays; its
-      // own notes are emptied in every version.
+      // What the marked turns' lines replaced is back, where it fits.
       expect(await documents()).toBe(
-        `${context}=active:Keep the lamp lit.\nMeet the pilot at dawn.\n${notes}=archived:`,
+        `${context}=active:${lamp}\n${rope}\n${pier}\n${notes}=archived:`,
       );
+      expect(await pilotsNotes()).toBe(`${long}|${long}|${longer}`);
+      // The message whose id only looks like a prompt's is still in its chat.
+      expect(await early.said()).toContain("What do you remember of the beacon?");
+      expect(await early.prompt()).toEqual(expect.any(String));
+      // The turn still committing keeps what its first attempt stored until it is done.
+      expect(await checkpoints()).toBe("kept kept");
+      // An attempt that takes them over from there writes from the same words, so it is marked too.
+      const third = `run-${randomUUID()}`;
+      expect(
+        await sql(`ALTER TABLE clockgrove.agent_runs DISABLE TRIGGER USER;
+          UPDATE clockgrove.agent_runs SET status='abandoned', ended_at=now() WHERE run_id='${second}';
+          INSERT INTO clockgrove.agent_runs SELECT (jsonb_populate_record(run, jsonb_build_object('run_id','${third}',
+              'root_run_id','${third}','status','running','ended_at',NULL,'started_at',clock_timestamp()))).*
+            FROM clockgrove.agent_runs AS run WHERE run.run_id='${second}';
+          ALTER TABLE clockgrove.agent_runs ENABLE TRIGGER USER;
+          UPDATE clockgrove.conversation_turn_fibers SET run_id='${third}', attempt=attempt+1, lease_epoch=lease_epoch+1 WHERE run_id='${second}';
+          SELECT 'marked '||count(*) FROM clockgrove.media_forgotten_runs WHERE run_id='${third}'`),
+      ).toContain("marked 1");
+      expect(await checkpoints()).toBe("kept kept");
+      await sql(
+        `UPDATE clockgrove.conversation_turn_fibers SET phase='finalizing' WHERE run_id='${third}'`,
+      );
+      expect(await checkpoints()).toBe("erased erased");
       expect(await memories(print)).toBe("about 0, differing 0, others true");
       expect((await drawn()).trim()).toBe("0");
       expect(await memories(cassette)).toMatch(/^about [1-9]/u);
@@ -487,14 +564,27 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
 
       // A right to repair the world is not its owner's: only the owner, who may merely observe here,
       // deletes what another player brought; the desk knows it as its sender's.
-      const outsider = (fields: string) =>
+      const member = (who: string, fields: string) =>
         sql(
-          `UPDATE clockgrove.world_memberships SET ${fields} WHERE principal_id='principal-outsider'`,
+          `UPDATE clockgrove.world_memberships SET ${fields} WHERE principal_id='principal-${who}'`,
         );
-      await outsider("grants=array_append(grants,'runtime:world-repair')");
+      await member("outsider", "grants=array_append(grants,'runtime:world-repair')");
       expect(await erase({ thing: cassette }, OTHER)).toEqual(missing);
-      await outsider("grants=ARRAY['runtime:world-observe'], roles=ARRAY['owner']");
-      expect(await erase({ thing: cassette }, OTHER)).toEqual({
+      // A character is never its deleter, as bringer or by the token's claim, and nothing is erased.
+      const claiming = await (await fixtureIssuer()).mint("outsider-subject", {
+        expiresIn: 3600,
+        claims: { role: "owner" },
+      });
+      await member("outsider", "roles=ARRAY['actor']");
+      await member("runtime", "roles=array_append(roles,'actor')");
+      expect(await erase({ thing: cassette }, claiming)).toEqual(missing);
+      expect(await erase({ item: sound })).toEqual(missing);
+      await member("runtime", "roles=array_remove(roles,'actor')");
+      expect(await words(sound)).toBe(`kept|${TAPE}`);
+      expect(desk.items.has(sound)).toBe(true);
+      // The owner by their verified token alone, whose membership is a player's.
+      await member("outsider", "grants=ARRAY['runtime:world-observe'], roles=ARRAY['player']");
+      expect(await erase({ thing: cassette }, claiming)).toEqual({
         status: 200,
         body: { erased: true, thing: "withdrawn" },
       });
@@ -507,6 +597,17 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         who: "principal-outsider",
       });
 
+      // The owner by their membership.
+      const owned = await passed("photo", await smallPhoto());
+      await submit("bring-owned", "visitor.bring", { item: owned });
+      await member("outsider", "roles=ARRAY['owner']");
+      expect(await erase({ item: owned }, OTHER)).toEqual({
+        status: 200,
+        body: { erased: true, thing: "withdrawn" },
+      });
+      expect(await words(owned)).toBe("erased|-");
+      expect((await withdrawals())[2]).toMatchObject({ item: owned, by: "owner" });
+
       // A file and words erased whose withdrawal was lost: deleting again only takes the thing out.
       const lost = await passed("photo", await smallPhoto());
       await submit("bring-lost", "visitor.bring", { item: lost });
@@ -517,8 +618,8 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         status: 200,
         body: { erased: true, thing: "withdrawn" },
       });
-      expect(erased).toHaveLength(2);
-      expect(await withdrawals()).toHaveLength(3);
+      expect(erased).toHaveLength(3);
+      expect(await withdrawals()).toHaveLength(4);
 
       // Brought while the desk is asked to erase it, it still leaves.
       const raced = await passed("photo", await smallPhoto());
@@ -530,7 +631,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         status: 200,
         body: { erased: true, thing: "withdrawn" },
       });
-      expect(await withdrawals()).toHaveLength(4);
+      expect(await withdrawals()).toHaveLength(5);
 
       // One brought only on a branch is deleted there; the live world never had it.
       const tried = await passed("photo", await smallPhoto());

@@ -1093,7 +1093,8 @@ export async function withNativeWorldOwner(
         MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
         WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
         RUNTIME_SIGNING_SECRET: fixtureSecret,
-        TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
+        // A token may claim a role, as a game's own issuer's can.
+        TRUSTED_ISSUERS: JSON.stringify([{ ...issuer.setting, claims: { role: "role" } }]),
         USAGE_WEBHOOK_SECRET: NATIVE_USAGE_WEBHOOK_SECRET,
         ARTIFACT_KEYRING: NATIVE_ARTIFACT_KEYRING,
         RUNTIME_ORIGIN: "https://runtime.example.test",

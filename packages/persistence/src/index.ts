@@ -92,7 +92,7 @@ export {
   erasedObjectsDeleted,
   forgetBroughtMedia,
   MEDIA_ITEM_LOCK,
-  type MediaDeletion,
+  type MediaDeletionScope,
   presentVisitors,
   replayVisitorAnchor,
   replayVisitorRoute,

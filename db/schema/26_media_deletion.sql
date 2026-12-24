@@ -10,7 +10,6 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     OR NOT EXISTS (SELECT 1 FROM clockgrove.erased_brought_things(t, w) AS gone WHERE gone.object_id = thing)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.brought_media_held(text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.brought_media_held(text,text,text) TO clockgrove_runtime;
 
 -- One row for each brought thing the characters forgot. How many a world has is its forgetting epoch:
 -- what was read under an earlier one may hold a forgotten thing's words. `swept_at`: the late sweep
@@ -55,6 +54,19 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.media_epoch(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.media_epoch(text,text) TO clockgrove_runtime;
 
+-- Whether an artifact is a prompt prepared for a turn, `<session>:prompt:<run>`, whose run never
+-- began. The session is matched whole: a message's artifact ends in an id its sender chose, which may
+-- look like a prompt's.
+CREATE FUNCTION clockgrove.unclaimed_prompt(t text, artifact text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT artifact ~ ':prompt:run-[0-9a-f-]{36}$'
+    AND EXISTS (SELECT 1 FROM clockgrove.conversation_sessions AS s
+      WHERE s.tenant_id = t AND s.session_id = left(artifact, -48))
+    AND NOT EXISTS (SELECT 1 FROM clockgrove.agent_runs AS r
+      WHERE r.tenant_id = t AND r.run_id = right(artifact, 40))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.unclaimed_prompt(text,text) FROM PUBLIC;
+
 -- Whether a prompt prepared under the epoch `seen` may hold something forgotten since; it is erased
 -- if so. The lock holds off a forgetting until the claim that asks has recorded the prompt's run.
 CREATE FUNCTION clockgrove.prompt_outdated(t text, w text, seen bigint, prompt text) RETURNS boolean
@@ -67,9 +79,7 @@ BEGIN
   IF clockgrove.media_epoch(t, w) = seen THEN RETURN false; END IF;
   UPDATE clockgrove.artifact_references AS kept SET inline_content = NULL, erased_at = statement_timestamp()
    WHERE kept.tenant_id = t AND kept.world_id = w AND kept.artifact_id = prompt AND kept.erased_at IS NULL
-     AND kept.artifact_id ~ ':prompt:run-[0-9a-f-]{36}$'
-     AND NOT EXISTS (SELECT 1 FROM clockgrove.agent_runs AS r
-       WHERE r.tenant_id = t AND r.run_id = right(kept.artifact_id, 40));
+     AND clockgrove.unclaimed_prompt(t, kept.artifact_id);
   RETURN true;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.prompt_outdated(text,text,bigint,text) FROM PUBLIC;
@@ -86,13 +96,38 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.media_forgotten_replies(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.media_forgotten_replies(text,text) TO clockgrove_runtime;
 
--- The brought thing `key` names, by its own id or its desk item's, for the two who may delete it:
--- whoever brought it, and the world's owner. A membership holds `owner`, or the caller's verified
--- token names it (`claimed`), never for a character or a system identity. `here`: it stands in this
--- place, not withdrawn; `elsewhere`: it still stands where it was brought, in another place or timeline. Nobody else learns that it exists.
+-- The one rule of who deletes a brought thing, and as whom: its `bringer`, or the world's `owner`, by
+-- the stored membership or the caller's verified token (`claimed`); else NULL. The withdrawal's own
+-- check admits them first, so a character, a system identity or a member who may not observe the
+-- place never erases what they couldn't then take out.
+CREATE FUNCTION clockgrove.deletes_brought_as(t text, w text, tl text, s text, bringer text, claimed boolean)
+RETURNS text LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH caller AS MATERIALIZED (
+    SELECT place.partition_id, m.membership_id, m.persona_id, m.roles
+      FROM clockgrove.timelines AS line
+      JOIN clockgrove.timeline_partitions AS place ON place.tenant_id = t AND place.world_id = w
+       AND place.timeline_id = tl AND place.space_id = s
+      JOIN clockgrove.world_memberships AS m ON m.tenant_id = t AND m.world_id = w AND m.space_id = s
+       AND m.timeline_id = coalesce(line.parent_timeline_id, tl)
+       AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
+     WHERE (line.tenant_id, line.world_id, line.timeline_id) = (t, w, tl)
+  )
+  SELECT CASE WHEN bringer = clockgrove.runtime_principal_id() THEN 'bringer'
+              WHEN claimed OR 'owner' = ANY (caller.roles) THEN 'owner' END
+    FROM caller
+   WHERE clockgrove.visitor_authorized(t, w, tl, caller.partition_id, s, caller.membership_id,
+     caller.persona_id, NULL, NULL, 'runtime:world-observe')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.deletes_brought_as(text,text,text,text,text,boolean) FROM PUBLIC;
+
+-- The brought thing `key` names, by its own id or its desk item's, for whoever may delete it, with
+-- whether they do as its bringer or as the owner. NULL there: they brought it, and may no longer
+-- delete it, so nothing of it is erased. `here`: it stands in this place, not withdrawn;
+-- `elsewhere`: it still stands where it was brought, in another place or timeline. Nobody else learns
+-- that it exists.
 CREATE FUNCTION clockgrove.deletable_brought_media(t text, w text, tl text, s text, key text, claimed boolean)
-RETURNS TABLE(item text, thing text, sender text, kind text, held boolean, here boolean, elsewhere boolean)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+RETURNS TABLE(item text, thing text, sender text, kind text, held boolean, here boolean, elsewhere boolean, deletes_as text)
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH line AS (
     SELECT l.timeline_id, l.parent_timeline_id FROM clockgrove.timelines AS l
      WHERE (l.tenant_id, l.world_id, l.timeline_id) = (t, w, tl)
@@ -111,38 +146,24 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
            AND (b.timeline_id = tl OR b.timeline_id = line.parent_timeline_id AND EXISTS (
              SELECT 1 FROM clockgrove.public_graph_fork_cut(t, w, tl) AS cut
               WHERE cut.partition_id = b.partition_id AND b.partition_sequence <= cut.head_sequence)),
-         bool_or((b.space_id, b.timeline_id) <> (s, tl) AND NOT b.timeline_id = ANY (b.withdrawn)) OVER ()
+         bool_or((b.space_id, b.timeline_id) <> (s, tl) AND NOT b.timeline_id = ANY (b.withdrawn)) OVER (),
+         may.deletes_as
     FROM brought AS b CROSS JOIN line
-   WHERE clockgrove.has_runtime_context(t)
-     AND (b.principal_id = clockgrove.runtime_principal_id() OR EXISTS (
-       SELECT 1 FROM clockgrove.world_memberships AS m
-        WHERE m.tenant_id = t AND m.world_id = w AND m.space_id = s
-          AND m.timeline_id IN (line.timeline_id, line.parent_timeline_id)
-          AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
-          AND ('owner' = ANY (m.roles) OR claimed) AND NOT 'actor' = ANY (m.roles)
-          AND m.principal_id NOT LIKE 'system:%'))
+   CROSS JOIN LATERAL (SELECT clockgrove.deletes_brought_as(t, w, tl, s, b.principal_id, claimed) AS deletes_as) AS may
+   WHERE clockgrove.has_runtime_context(t) AND (may.deletes_as IS NOT NULL OR b.principal_id = clockgrove.runtime_principal_id())
    ORDER BY 6 DESC, 7 DESC LIMIT 1
 $$;
 REVOKE ALL ON FUNCTION clockgrove.deletable_brought_media(text,text,text,text,text,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.deletable_brought_media(text,text,text,text,text,boolean) TO clockgrove_runtime;
 
--- Whether a line a character noted may tell what the words said: they share a word, by its stem and
--- leaving out common ones. When the words are gone, or are in a script written without spaces, any may.
-CREATE FUNCTION clockgrove.line_tells_words(words text, line text) RETURNS boolean
-LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $$
-  SELECT words IS NULL OR words ~ '[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]'
-    OR tsvector_to_array(to_tsvector('pg_catalog.english', words || ' photo photograph picture image recording'))
-      && tsvector_to_array(to_tsvector('pg_catalog.english', line))
-$$;
-REVOKE ALL ON FUNCTION clockgrove.line_tells_words(text,text) FROM PUBLIC;
-
 -- Erases what a run stored of the words it recalled: its prompts, model calls, decision evidence,
 -- tool checkpoints and proposals, and an answer never sent. What was said stays: a line a character
--- said can't be taken back. A turn still committing a world command keeps that command until it ends.
+-- said can't be taken back. A turn still committing keeps its answer and its command until it is done,
+-- whichever of its attempts stored them: a later attempt commits what an earlier one left.
 CREATE FUNCTION clockgrove.scrub_run_media(t text, run text) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH own AS (
-    SELECT r.session_id, r.prompt_artifact_id, r.started_at, r.status FROM clockgrove.agent_runs AS r
+    SELECT r.session_id, r.prompt_artifact_id, r.started_at FROM clockgrove.agent_runs AS r
      WHERE r.tenant_id = t AND r.run_id = run
   ), stored(artifact_id) AS (
     SELECT own.prompt_artifact_id FROM own
@@ -165,8 +186,8 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
   ), needed(artifact_id) AS (
     SELECT message.content_artifact_id FROM own JOIN clockgrove.conversation_messages AS message
         ON message.tenant_id = t AND message.session_id = own.session_id
-    UNION SELECT unnest(ARRAY[fiber.input_artifact_id] || CASE
-        WHEN own.status = 'running' AND fiber.phase = 'committing' THEN ARRAY[fiber.reply_artifact_id, fiber.proposal_artifact_id] END)
+    UNION SELECT unnest(ARRAY[fiber.input_artifact_id, fiber.inbound_artifact_id] || CASE
+        WHEN fiber.phase = 'committing' THEN ARRAY[fiber.reply_artifact_id, fiber.proposal_artifact_id] END)
       FROM own JOIN clockgrove.conversation_turn_fibers AS fiber
         ON fiber.tenant_id = t AND fiber.session_id = own.session_id
   )
@@ -177,68 +198,128 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.scrub_run_media(text,text) FROM PUBLIC;
 
--- Takes out of characters' documents the lines these runs added since then that may tell the words,
--- and the same lines wherever a later version carries them, whoever wrote it. What such a line
--- replaced comes back; every other line stays. A version left with nothing is archived.
-CREATE FUNCTION clockgrove.scrub_run_documents(t text, runs text[], words text, since timestamptz) RETURNS void
-LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+-- Where the lines of every document these runs wrote came from, version by version: `told` are the
+-- places of the lines one of them added, there or in an earlier version that every version since has
+-- carried on. What the line says never counts. `added`: this version is such a run's own and adds
+-- some. A line that was taken out and later written anew is its new writer's. The same line standing
+-- several times is counted, a told one first.
+CREATE FUNCTION clockgrove.document_lines_of(t text, runs text[])
+RETURNS TABLE(document text, edition integer, lines text[], told integer[], added boolean)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
-  document text;
   written record;
-  gone text[];
   before text[];
-  lines text[];
-  told text[];
-  cleaned text;
+  carried text[];
 BEGIN
-  FOR document IN
-    SELECT DISTINCT v.document_id FROM clockgrove.actor_document_versions AS v
+  FOR written IN
+    SELECT v.document_id, v.version, v.content, coalesce(change.run_id = ANY (runs), false) AS own
+      FROM clockgrove.actor_document_versions AS v
       JOIN clockgrove.document_change_sets AS change USING (tenant_id, change_set_id)
-     WHERE v.tenant_id = t AND change.run_id = ANY (runs) AND v.created_at >= since ORDER BY 1
+     WHERE v.tenant_id = t AND v.document_id IN (
+       SELECT theirs.document_id FROM clockgrove.document_change_sets AS made
+         JOIN clockgrove.actor_document_versions AS theirs USING (tenant_id, change_set_id)
+        WHERE made.tenant_id = t AND made.run_id = ANY (runs))
+     ORDER BY v.document_id, v.version
   LOOP
-    PERFORM 1 FROM clockgrove.actor_documents AS d WHERE d.tenant_id = t AND d.document_id = document FOR UPDATE;
-    gone := '{}';
-    before := '{}';
-    FOR written IN
-      SELECT v.version, v.content, coalesce(change.run_id = ANY (runs), false) AND v.created_at >= since AS own
-        FROM clockgrove.actor_document_versions AS v
-        JOIN clockgrove.document_change_sets AS change USING (tenant_id, change_set_id)
-       WHERE v.tenant_id = t AND v.document_id = document ORDER BY v.version
-    LOOP
-      lines := string_to_array(written.content, E'\n');
-      SELECT coalesce(array_agg(DISTINCT line), '{}') INTO told FROM unnest(lines) AS line
-       WHERE line = ANY (gone) OR written.own AND btrim(line) <> '' AND NOT line = ANY (before)
-         AND clockgrove.line_tells_words(words, line);
-      IF told <> '{}' THEN
-        gone := gone || told;
-        SELECT coalesce(string_agg(kept.line, E'\n' ORDER BY kept.place, kept.within), '') INTO cleaned FROM (
-          SELECT line, place, 0::bigint AS within FROM unnest(lines) WITH ORDINALITY AS own(line, place)
-           WHERE NOT line = ANY (told)
-          UNION ALL SELECT line, (SELECT min(place) FROM unnest(lines) WITH ORDINALITY AS own(line, place)
-              WHERE own.line = ANY (told)), within
-            FROM unnest(before) WITH ORDINALITY AS earlier(line, within)
-           WHERE btrim(line) <> '' AND NOT line = ANY (lines)
-        ) AS kept;
-        IF btrim(cleaned, E' \t\r\n') = '' THEN cleaned := ''; END IF;
-        UPDATE clockgrove.actor_document_versions AS v
-           SET content = cleaned, byte_length = octet_length(cleaned),
-               source_hash = encode(sha256(convert_to(cleaned, 'UTF8')), 'hex'),
-               state = CASE WHEN cleaned = '' THEN 'archived' ELSE v.state END
-         WHERE v.tenant_id = t AND v.document_id = document AND v.version = written.version;
-        IF cleaned = '' THEN
-          UPDATE clockgrove.actor_documents AS d SET state = 'archived'
-           WHERE d.tenant_id = t AND d.document_id = document AND d.current_version = written.version;
-        END IF;
-        lines := string_to_array(cleaned, E'\n');
-      END IF;
-      before := lines;
-    END LOOP;
+    IF document IS DISTINCT FROM written.document_id THEN
+      before := '{}';
+      carried := '{}';
+    END IF;
+    document := written.document_id;
+    edition := written.version;
+    lines := string_to_array(written.content, E'\n');
+    WITH here AS (
+      SELECT btrim(l.line, E' \t\r') AS said, l.place, row_number() OVER (PARTITION BY btrim(l.line, E' \t\r') ORDER BY l.place) AS nth
+        FROM unnest(lines) WITH ORDINALITY AS l(line, place)
+    ), stood AS (
+      SELECT btrim(b.line, E' \t\r') AS said, count(*) AS n FROM unnest(before) AS b(line) GROUP BY 1
+    ), theirs AS (
+      SELECT c.said, count(*) AS n FROM unnest(carried) AS c(said) GROUP BY 1
+    )
+    SELECT coalesce(array_agg(here.place::integer ORDER BY here.place), '{}'), coalesce(array_agg(here.said), '{}'),
+           coalesce(bool_or(here.nth > coalesce(stood.n, 0)), false)
+      INTO told, carried, added
+      FROM here LEFT JOIN stood ON stood.said = here.said LEFT JOIN theirs ON theirs.said = here.said
+     WHERE here.said <> '' AND (here.nth <= coalesce(theirs.n, 0) OR written.own AND here.nth > coalesce(stood.n, 0));
+    before := lines;
+    RETURN QUERY SELECT document, edition, lines, told, added;
   END LOOP;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.scrub_run_documents(text,text[],text,timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.document_lines_of(text,text[]) FROM PUBLIC;
 
--- The runs whose context held a forgotten episode or belief, and those that read what such a run
--- left behind: a document line it added, in whichever version carries it, or its reply in the chat.
+-- Takes every line these runs added out of characters' documents, whatever it says, and the same line
+-- wherever a later version carries it, whoever wrote that; every other line stays. What such a line
+-- replaced comes back where it stands, as much as the 8,192 bytes of a version hold: the version it
+-- was replaced in still has the rest. A version left with nothing is archived.
+CREATE FUNCTION clockgrove.scrub_run_documents(t text, runs text[]) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  written record;
+  document text;
+  before text[];
+  kept text[];
+  replaced text[];
+  back text[];
+  line text;
+  room integer;
+  cleaned text;
+BEGIN
+  PERFORM 1 FROM clockgrove.actor_documents AS d WHERE d.tenant_id = t AND d.document_id IN (
+      SELECT v.document_id FROM clockgrove.document_change_sets AS made
+        JOIN clockgrove.actor_document_versions AS v USING (tenant_id, change_set_id)
+       WHERE made.tenant_id = t AND made.run_id = ANY (runs))
+    ORDER BY d.document_id FOR UPDATE;
+  FOR written IN SELECT * FROM clockgrove.document_lines_of(t, runs) LOOP
+    IF document IS DISTINCT FROM written.document THEN
+      before := '{}';
+      replaced := '{}';
+    END IF;
+    document := written.document;
+    IF written.told = '{}' THEN
+      before := written.lines;
+      replaced := '{}';
+      CONTINUE;
+    END IF;
+    SELECT coalesce(array_agg(l.line ORDER BY l.place), '{}') INTO kept
+      FROM unnest(written.lines) WITH ORDINALITY AS l(line, place) WHERE NOT l.place = ANY (written.told);
+    -- A later version that only carries the lines carries on what they replaced; its own edits stand.
+    SELECT coalesce(array_agg(gone.line ORDER BY gone.place), '{}') INTO replaced FROM (
+      SELECT l.line, l.place, btrim(l.line, E' \t\r') AS said,
+             row_number() OVER (PARTITION BY btrim(l.line, E' \t\r') ORDER BY l.place) AS nth
+        FROM unnest(CASE WHEN written.added THEN before ELSE replaced END) WITH ORDINALITY AS l(line, place)
+    ) AS gone
+     WHERE gone.said <> '' AND gone.nth > (SELECT count(*) FROM unnest(kept) AS k(line) WHERE btrim(k.line, E' \t\r') = gone.said);
+    room := 8193 - (SELECT coalesce(sum(octet_length(k.line) + 1), 0) FROM unnest(kept) AS k(line));
+    back := '{}';
+    FOREACH line IN ARRAY replaced LOOP
+      IF octet_length(line) < room THEN
+        back := array_append(back, line);
+        room := room - octet_length(line) - 1;
+      END IF;
+    END LOOP;
+    SELECT coalesce(string_agg(all_of.line, E'\n' ORDER BY all_of.place, all_of.within), '') INTO cleaned FROM (
+      SELECT l.line, l.place, 0::bigint AS within FROM unnest(written.lines) WITH ORDINALITY AS l(line, place)
+       WHERE NOT l.place = ANY (written.told)
+      UNION ALL SELECT b.line, written.told[1], b.within FROM unnest(back) WITH ORDINALITY AS b(line, within)
+    ) AS all_of;
+    IF btrim(cleaned, E' \t\r\n') = '' THEN cleaned := ''; END IF;
+    UPDATE clockgrove.actor_document_versions AS v
+       SET content = cleaned, byte_length = octet_length(cleaned),
+           source_hash = encode(sha256(convert_to(cleaned, 'UTF8')), 'hex'),
+           state = CASE WHEN cleaned = '' THEN 'archived' ELSE v.state END
+     WHERE v.tenant_id = t AND v.document_id = document AND v.version = written.edition;
+    IF cleaned = '' THEN
+      UPDATE clockgrove.actor_documents AS d SET state = 'archived'
+       WHERE d.tenant_id = t AND d.document_id = document AND d.current_version = written.edition;
+    END IF;
+    before := kept || replaced;
+  END LOOP;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.scrub_run_documents(text,text[]) FROM PUBLIC;
+
+-- The runs whose context held a forgotten episode or belief, the other attempts of their turns, and
+-- those that read what such a run left behind: a document line it added, in whichever version carries
+-- it on, or its reply in the chat.
 CREATE FUNCTION clockgrove.runs_recalling(t text, w text, recalled text[]) RETURNS text[]
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
@@ -250,19 +331,9 @@ BEGIN
    WHERE m.tenant_id = t AND m.world_id = w AND entry ->> 'decision' = 'included'
      AND entry ->> 'source' IN ('episode', 'belief') AND entry ->> 'sourceId' = ANY (recalled);
   WHILE touched <> '{}' LOOP
-    WITH written AS (
-      SELECT v.document_id, v.version, ARRAY(
-          SELECT line FROM unnest(string_to_array(v.content, E'\n')) AS line
-           WHERE btrim(line) <> '' AND NOT EXISTS (SELECT 1 FROM clockgrove.actor_document_versions AS earlier
-             WHERE (earlier.tenant_id, earlier.document_id, earlier.version) = (t, v.document_id, v.version - 1)
-               AND line = ANY (string_to_array(earlier.content, E'\n')))) AS added
-        FROM clockgrove.document_change_sets AS change
-        JOIN clockgrove.actor_document_versions AS v USING (tenant_id, change_set_id)
-       WHERE change.tenant_id = t AND change.run_id = ANY (touched)
-    ), carried AS (
-      SELECT DISTINCT v.document_id, v.version::text AS version FROM written
-        JOIN clockgrove.actor_document_versions AS v ON v.tenant_id = t AND v.document_id = written.document_id
-         AND v.version >= written.version AND string_to_array(v.content, E'\n') && written.added
+    WITH carried AS (
+      SELECT l.document, l.edition::text AS version FROM clockgrove.document_lines_of(t, touched) AS l
+       WHERE l.told <> '{}'
     ), said AS (
       SELECT DISTINCT r.session_id, r.input_message_id || ':reply' AS message_id FROM clockgrove.agent_runs AS r
        WHERE r.tenant_id = t AND r.run_id = ANY (touched)
@@ -275,11 +346,14 @@ BEGIN
     )
     SELECT array_agg(DISTINCT found.run_id) INTO more FROM (
       SELECT read.run_id FROM read JOIN carried ON read.source = 'document'
-         AND (read.source_id, read.version) = (carried.document_id, carried.version)
+         AND (read.source_id, read.version) = (carried.document, carried.version)
       UNION ALL SELECT read.run_id FROM read JOIN said ON read.source = 'message'
          AND (read.session_id, read.source_id) = (said.session_id, said.message_id)
       UNION ALL SELECT child.run_id FROM clockgrove.agent_runs AS child
        WHERE child.tenant_id = t AND child.parent_run_id = ANY (touched) AND NOT child.run_id = ANY (touched)
+      UNION ALL SELECT again.run_id FROM clockgrove.agent_runs AS r JOIN clockgrove.agent_runs AS again
+          ON (again.tenant_id, again.session_id, again.input_message_id) = (r.tenant_id, r.session_id, r.input_message_id)
+       WHERE r.tenant_id = t AND r.run_id = ANY (touched) AND NOT again.run_id = ANY (touched)
     ) AS found;
     EXIT WHEN more IS NULL;
     touched := touched || more;
@@ -324,9 +398,7 @@ CREATE FUNCTION clockgrove.erase_unclaimed_prompts(t text, w text, until timesta
 LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
   UPDATE clockgrove.artifact_references AS kept SET inline_content = NULL, erased_at = statement_timestamp()
    WHERE kept.tenant_id = t AND kept.world_id = w AND kept.erased_at IS NULL AND kept.created_at <= until
-     AND kept.artifact_id ~ ':prompt:run-[0-9a-f-]{36}$'
-     AND NOT EXISTS (SELECT 1 FROM clockgrove.agent_runs AS r
-       WHERE r.tenant_id = t AND r.run_id = right(kept.artifact_id, 40))
+     AND clockgrove.unclaimed_prompt(t, kept.artifact_id)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.erase_unclaimed_prompts(text,text,timestamptz) FROM PUBLIC;
 
@@ -340,15 +412,12 @@ DECLARE
   about text[];
   recalled text[];
   runs text[];
-  said text;
   fresh boolean;
 BEGIN
   -- The retrieval cache's lock comes first, as in every write of a character's memory, then the one
   -- a turn's claim shares: its run is either recorded already, or sees the new epoch.
   PERFORM pg_advisory_xact_lock(hashtextextended(t || ':' || w, 740)),
           pg_advisory_xact_lock(hashtextextended('brought-media/' || t || '/' || w, 1930));
-  SELECT kept.words INTO said FROM clockgrove.media_desk_items AS kept
-   WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, item);
   UPDATE clockgrove.media_desk_items AS kept SET state = 'erased', words = NULL, recorded_at = statement_timestamp()
    WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, item) AND kept.state <> 'erased';
   INSERT INTO clockgrove.media_forgettings (tenant_id, world_id, object_id) VALUES (t, w, gone) ON CONFLICT DO NOTHING;
@@ -379,14 +448,10 @@ BEGIN
   PERFORM 1 FROM clockgrove.conversation_sessions AS open WHERE open.tenant_id = t AND open.session_id IN (
       SELECT r.session_id FROM clockgrove.agent_runs AS r WHERE r.tenant_id = t AND r.run_id = ANY (runs))
     ORDER BY open.session_id FOR UPDATE;
-  WITH marked AS (
-    INSERT INTO clockgrove.media_forgotten_runs AS f (tenant_id, world_id, run_id, object_id, marked_at)
-      SELECT t, w, run, gone, clock_timestamp() FROM unnest(runs) AS run
-      ON CONFLICT DO NOTHING RETURNING f.run_id
-  ) SELECT coalesce(array_agg(marked.run_id), '{}') INTO recalled FROM marked;
+  INSERT INTO clockgrove.media_forgotten_runs (tenant_id, world_id, run_id, object_id, marked_at)
+    SELECT t, w, run, gone, clock_timestamp() FROM unnest(runs) AS run ON CONFLICT DO NOTHING;
   PERFORM clockgrove.end_forgotten_runs(t, runs, false);
-  -- Only the first time: by then the words say which of a run's lines tell them.
-  PERFORM clockgrove.scrub_run_documents(t, recalled, said, '-infinity');
+  PERFORM clockgrove.scrub_run_documents(t, runs);
   IF fresh THEN PERFORM clockgrove.erase_unclaimed_prompts(t, w, 'infinity'); END IF;
   RETURN QUERY SELECT kept.storage_key FROM clockgrove.artifact_references AS kept
     WHERE kept.tenant_id = t AND kept.world_id = w AND kept.erased_at IS NOT NULL AND kept.storage_key IS NOT NULL;
@@ -399,6 +464,7 @@ RETURNS TABLE(storage_key text)
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT erased.storage_key FROM clockgrove.deletable_brought_media(t, w, tl, s, item, claimed) AS b
    CROSS JOIN LATERAL clockgrove.forget_media_thing(t, w, b.item, b.thing) AS erased
+   WHERE b.deletes_as IS NOT NULL
 $$;
 REVOKE ALL ON FUNCTION clockgrove.forget_brought_media(text,text,text,text,text,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.forget_brought_media(text,text,text,text,text,boolean) TO clockgrove_runtime;
@@ -406,14 +472,11 @@ GRANT EXECUTE ON FUNCTION clockgrove.forget_brought_media(text,text,text,text,te
 -- What a marked run writes after it was marked is erased as it ends or records a decision.
 CREATE FUNCTION clockgrove.scrub_forgotten_run() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-DECLARE
-  marked timestamptz;
 BEGIN
-  SELECT max(f.marked_at) INTO marked FROM clockgrove.media_forgotten_runs AS f
-   WHERE f.tenant_id = NEW.tenant_id AND f.run_id = NEW.run_id;
-  IF marked IS NOT NULL THEN
+  IF EXISTS (SELECT 1 FROM clockgrove.media_forgotten_runs AS f
+     WHERE f.tenant_id = NEW.tenant_id AND f.run_id = NEW.run_id) THEN
     PERFORM clockgrove.scrub_run_media(NEW.tenant_id, NEW.run_id),
-            clockgrove.scrub_run_documents(NEW.tenant_id, ARRAY[NEW.run_id], NULL, marked);
+            clockgrove.scrub_run_documents(NEW.tenant_id, ARRAY[NEW.run_id]);
   END IF;
   RETURN NULL;
 END $$;
@@ -425,6 +488,34 @@ CREATE TRIGGER decision_calls_scrub_media AFTER INSERT ON clockgrove.decision_ca
 CREATE TRIGGER decision_call_recoveries_scrub_media AFTER INSERT ON clockgrove.decision_call_recoveries
   FOR EACH ROW WHEN (NEW.run_id IS NOT NULL) EXECUTE FUNCTION clockgrove.scrub_forgotten_run();
 
+-- An attempt that takes over a marked one's answer or command writes from the same words, so it is
+-- marked too. Once the turn is done committing, what its marked attempts stored for that is erased.
+CREATE FUNCTION clockgrove.scrub_forgotten_turn() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  attempt text;
+BEGIN
+  IF NEW.run_id <> OLD.run_id AND NEW.reply_artifact_id IS NOT NULL THEN
+    INSERT INTO clockgrove.media_forgotten_runs (tenant_id, world_id, run_id, object_id, marked_at)
+      SELECT f.tenant_id, f.world_id, NEW.run_id, f.object_id, clock_timestamp() FROM clockgrove.media_forgotten_runs AS f
+       WHERE f.tenant_id = OLD.tenant_id AND f.run_id = OLD.run_id ON CONFLICT DO NOTHING;
+  END IF;
+  IF OLD.phase = 'committing' AND NEW.phase IN ('finalizing', 'completed', 'rejected', 'cancelled', 'failed', 'abandoned') THEN
+    FOR attempt IN SELECT r.run_id FROM clockgrove.agent_runs AS r
+      WHERE (r.tenant_id, r.session_id, r.input_message_id) = (NEW.tenant_id, NEW.session_id, NEW.message_id)
+        AND EXISTS (SELECT 1 FROM clockgrove.media_forgotten_runs AS f
+          WHERE f.tenant_id = r.tenant_id AND f.run_id = r.run_id)
+    LOOP
+      PERFORM clockgrove.scrub_run_media(NEW.tenant_id, attempt);
+    END LOOP;
+  END IF;
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.scrub_forgotten_turn() FROM PUBLIC;
+CREATE TRIGGER conversation_turn_fibers_scrub_media AFTER UPDATE OF phase, run_id ON clockgrove.conversation_turn_fibers
+  FOR EACH ROW WHEN (NEW.run_id <> OLD.run_id OR OLD.phase = 'committing' AND NEW.phase <> 'committing')
+  EXECUTE FUNCTION clockgrove.scrub_forgotten_turn();
+
 -- The scheduled sweep, which needs nobody to come back. An hour after a forgetting, when no call that
 -- was under way then can still be, it erases what was stored late and ends turns whose owner was
 -- lost. It answers with up to 100 storage keys of erased artifacts, from any world, still in the bucket.
@@ -432,7 +523,6 @@ CREATE FUNCTION clockgrove.sweep_forgotten_media() RETURNS TABLE(storage_key tex
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   due record;
-  marked record;
   runs text[];
 BEGIN
   FOR due IN SELECT f.tenant_id AS t, f.world_id AS w, f.object_id AS thing FROM clockgrove.media_forgettings AS f
@@ -446,11 +536,7 @@ BEGIN
         SELECT r.session_id FROM clockgrove.agent_runs AS r WHERE r.tenant_id = due.t AND r.run_id = ANY (runs))
       ORDER BY open.session_id FOR UPDATE;
     PERFORM clockgrove.end_forgotten_runs(due.t, runs, true);
-    FOR marked IN SELECT f.run_id, max(f.marked_at) AS at FROM clockgrove.media_forgotten_runs AS f
-      WHERE f.tenant_id = due.t AND f.run_id = ANY (runs) GROUP BY f.run_id
-    LOOP
-      PERFORM clockgrove.scrub_run_documents(due.t, ARRAY[marked.run_id], NULL, marked.at);
-    END LOOP;
+    PERFORM clockgrove.scrub_run_documents(due.t, runs);
     PERFORM clockgrove.erase_unclaimed_prompts(due.t, due.w, statement_timestamp() - interval '15 minutes');
     UPDATE clockgrove.media_forgettings AS f SET swept_at = statement_timestamp()
      WHERE (f.tenant_id, f.world_id, f.object_id) = (due.t, due.w, due.thing);

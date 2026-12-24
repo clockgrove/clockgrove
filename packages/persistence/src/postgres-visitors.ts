@@ -272,38 +272,42 @@ export interface DeletableMedia {
   readonly here: boolean;
   /** It still stands where it was brought, in another place or timeline. */
   readonly elsewhere: boolean;
+  /** As whom the caller deletes it; null when they brought it but may no longer delete it. */
+  readonly deletesAs: "bringer" | "owner" | null;
 }
 
-/** Who asks to delete, and where: `owner` when their verified roles name them the world's owner. */
-export interface MediaDeletion {
-  readonly scope: Pick<Route, "tenantId" | "worldId" | "timelineId" | "spaceId">;
-  readonly owner: boolean;
-}
+/** Where a caller asks to delete a brought thing. */
+export type MediaDeletionScope = Pick<Route, "tenantId" | "worldId" | "timelineId" | "spaceId">;
 
 /** The brought thing `key` names, by its own id or its desk item's; undefined for anyone else. */
 export function deletableMedia(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
-  asked: MediaDeletion,
+  scope: MediaDeletionScope,
   key: string,
 ): Promise<DeletableMedia | undefined> {
-  return withClientTransaction(client, { authorization }, () => readDeletable(client, asked, key));
+  return withClientTransaction(client, { authorization }, () =>
+    readDeletable(client, authorization, scope, key),
+  );
 }
 
-const askedValues = ({ scope, owner }: MediaDeletion, key: string) => [
-  scope.tenantId,
-  scope.worldId,
-  scope.timelineId,
-  scope.spaceId,
-  key,
-  owner,
-];
+const deletionValues = (
+  { claimsOwner }: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  key: string,
+) => [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, key, claimsOwner === true];
 
-async function readDeletable(client: PostgreSqlClient, asked: MediaDeletion, key: string) {
+/** The one rule of who may delete a brought thing, for the lookup and the withdrawal's commit. */
+async function readDeletable(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  key: string,
+) {
   const { rows } = await client.query(
-    `SELECT item, thing, sender, held, here, elsewhere
+    `SELECT item, thing, sender, held, here, elsewhere, deletes_as AS "deletesAs"
        FROM clockgrove.deletable_brought_media($1,$2,$3,$4,$5,$6)`,
-    askedValues(asked, key),
+    deletionValues(authorization, scope, key),
   );
   return rows[0] as DeletableMedia | undefined;
 }
@@ -316,19 +320,20 @@ async function readDeletable(client: PostgreSqlClient, asked: MediaDeletion, key
  */
 export async function forgetBroughtMedia(
   client: PostgreSqlClient,
-  asked: MediaDeletion,
+  authorization: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
   item: string,
 ): Promise<{ readonly brought?: DeletableMedia; readonly stored: readonly string[] }> {
   await client.query(`SELECT pg_advisory_xact_lock(${MEDIA_ITEM_LOCK})`, [
-    asked.scope.tenantId,
-    asked.scope.worldId,
+    scope.tenantId,
+    scope.worldId,
     item,
   ]);
-  const brought = await readDeletable(client, asked, item);
-  if (brought === undefined) return { stored: [] };
+  const brought = await readDeletable(client, authorization, scope, item);
+  if (!brought?.deletesAs) return { stored: [] };
   const { rows } = await client.query(
     "SELECT storage_key AS key FROM clockgrove.forget_brought_media($1,$2,$3,$4,$5,$6)",
-    askedValues(asked, item),
+    deletionValues(authorization, scope, item),
   );
   return { brought, stored: (rows as { key: string }[]).map(({ key }) => key) };
 }
@@ -683,7 +688,8 @@ export async function lockedVisitorAnchor(
   const { values, cut } = await authorize(
     client,
     scope,
-    roles,
+    // Who may take a thing out is `withdrawal` below: their token may name a role no membership holds.
+    thing === undefined ? roles : undefined,
     thing === undefined ? undefined : VISITOR_WITHDRAW,
   );
   const { rows } = await client.query(
@@ -695,18 +701,9 @@ export async function lockedVisitorAnchor(
   const brought = await readBrought(client, scope, cut);
   const item = namedDeskItem(payload);
   const bringing = item === undefined ? undefined : await readBringingItem(client, scope, item);
-  const withdrawalHeld =
-    thing === undefined
-      ? undefined
-      : (
-          (
-            await client.query("SELECT clockgrove.brought_media_held($1,$2,$3) AS held", [
-              scope.tenantId,
-              scope.worldId,
-              thing,
-            ])
-          ).rows[0] as { held: boolean }
-        ).held;
+  const deletable =
+    thing === undefined ? undefined : await readDeletable(client, authorization, scope, thing);
+  const withdrawal = deletable?.deletesAs && { held: deletable.held, by: deletable.deletesAs };
   let presentRecipient: VisitorHoldings["presentRecipient"];
   const recipient = namedPersona(payload);
   if (recipient) {
@@ -738,7 +735,7 @@ export async function lockedVisitorAnchor(
     visitorAnchor,
     ...(brought.length ? { brought } : {}),
     ...(bringing ? { bringing } : {}),
-    ...(withdrawalHeld === undefined ? {} : { withdrawalHeld }),
+    ...(withdrawal ? { withdrawal } : {}),
     ...(needsSenses
       ? { visitorSenses: (await readSenses(client, authorization, scope, values)).senses }
       : {}),
