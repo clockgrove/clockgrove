@@ -439,6 +439,20 @@ export async function publishWorker(
   }
 }
 
+/**
+ * Publishes the world's media desk Worker, which fronts its container, from the deploy's own
+ * Wrangler file for it, with the desk's secrets uploaded alongside that exact version.
+ * @param {Function} phase
+ * @param {string} executable
+ * @param {string} work the deploy's work directory
+ * @param {{ wrangler: object, secrets: Record<string, string> }} desk
+ */
+export async function publishMediaDesk(phase, executable, work, desk) {
+  const file = path.join(work, "wrangler-media-desk.json");
+  await writeFile(file, JSON.stringify(desk.wrangler));
+  await publishWorker(phase, executable, file, desk.secrets, "Wrangler media desk publication");
+}
+
 export function providerMessage(detail) {
   const text = String(detail ?? "");
   const json = [...text.matchAll(/"message"\s*:\s*"((?:[^"\\]|\\.)*)"/gu)].map((match) => match[1]);
@@ -1253,15 +1267,7 @@ export async function runDeployment() {
       // The desk first, so the world never names a desk that is not there; its route follows in
       // the routing stage.
       if (desk) {
-        const file = path.join(work, "wrangler-media-desk.json");
-        await writeFile(file, JSON.stringify(desk.wrangler));
-        await publishWorker(
-          phase,
-          wranglerBin,
-          file,
-          desk.secrets,
-          "Wrangler media desk publication",
-        );
+        await publishMediaDesk(phase, wranglerBin, work, desk);
         output.log(`media desk: ${desk.url} (${desk.region.hint})`);
       }
       await publishWorker(phase, wranglerBin, wranglerFile, {
