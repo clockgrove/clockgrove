@@ -4,22 +4,23 @@ import type { LookRadio } from "../picture/look.js";
 import type { HeardTurn } from "./turn.js";
 
 export const NARRATOR = "Narrator";
-/** From Assetgrove's `speakConversation`: at most 32 lines in one call. */
-export const MAX_LINES = 32;
 
 export interface ScriptLine {
   readonly speaker: string;
   readonly voice: string;
   readonly words: string;
-  /** A standing sound this line tells stopping or starting, by its description. */
-  readonly change?: { readonly sound: string; readonly kind: "sound-stopped" | "sound-returned" };
+  /** A standing sound this line tells stopping or starting, as `heard` names and places it. */
+  readonly change?: {
+    readonly sound: string;
+    readonly exit?: string;
+    readonly kind: "sound-stopped" | "sound-returned";
+  };
 }
 
 /** The lines of a turn, each in its speaker's voice; the narrator says all but speech. */
 export function scriptOf(turn: HeardTurn, radio: LookRadio): ScriptLine[] {
   return turn.lines
     .filter(({ text }) => text.trim() !== "")
-    .slice(0, MAX_LINES)
     .map(({ text, speaker, change }) => ({
       speaker: speaker?.name ?? NARRATOR,
       voice:
@@ -28,9 +29,7 @@ export function scriptOf(turn: HeardTurn, radio: LookRadio): ScriptLine[] {
           : (radio.voices.get(speaker.name) ??
             (speaker.kind === "visitor" ? radio.visitor : radio.inhabitant)),
       words: text,
-      ...(change?.sound === undefined
-        ? {}
-        : { change: { sound: change.sound, kind: change.kind } }),
+      ...(change?.sound === undefined ? {} : { change: { ...change, sound: change.sound } }),
     }));
 }
 

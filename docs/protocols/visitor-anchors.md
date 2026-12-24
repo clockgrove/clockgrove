@@ -418,8 +418,8 @@ An empty list means none are audible. Beside it `heard` gives each one's descrip
 (`sound`, never its ID), its `text` and, from another room, the `exit` it comes through.
 Hosted sensory look includes `soundChanges`
 in journal order through the same sequence as the room and inventory. Each
-`{ kind, text, cause, act, eventId, sound }` explains the change inline, `sound` being
-the description `heard` uses. The `cause`
+`{ kind, text, cause, act, eventId, sound, exit? }` explains the change inline, `sound`
+and `exit` being as `heard` gives them where it was heard. The `cause`
 identifies the command, `act` names the action and `eventId` cites the private
 hearing. Reading the list leaves it intact. This grants no inspector access.
 In darkness look returns `Darkness`, `It is too dark to see.` and empty exits

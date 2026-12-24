@@ -1,5 +1,6 @@
 // Issue 1800: a turn heard as a radio play, and the place's sound alone. Speech, the line check and
 // made sounds answer from recorded answers through Assetgrove's own replaceable provider, offline.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -23,11 +24,12 @@ import { createDesk } from "../src/desk.js";
 import { groveShelf } from "../src/keep.js";
 import { MIN_CHECK_MICROUSD } from "../src/main.js";
 import { LookError, readLook } from "../src/picture/look.js";
-import type { Mixer, MixPart } from "../src/ports.js";
+import type { Maker, Mixer, MixPart } from "../src/ports.js";
 import { createRadio } from "../src/radio/play.js";
 import { readSet, readySet, soundSource } from "../src/radio/set.js";
 import { VOICE_STYLES } from "../src/radio/voices.js";
 import { createDeskServer } from "../src/server.js";
+import { ALL, visitorWorld } from "./allowed-world.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
 const ink = fileURLToPath(new URL("fixtures/pictures/ink/picture", import.meta.url));
@@ -85,9 +87,9 @@ async function radioDesk(
   } = {},
 ) {
   const calls: PreparedCall[] = [];
-  // The recogniser is never given the script, so the lines are heard back in the order spoken.
-  const said: string[] = [];
-  const maker = assetgroveMaker({
+  // The recogniser is never given the script: the line being checked is known here alone.
+  const checking = new AsyncLocalStorage<string>();
+  const library = assetgroveMaker({
     painter: { model: "openai/gpt-image-2", maxCostMicrousd: 60_000 },
     sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxCostMicrousd: 20_000 },
     reader: { maxCostMicrousd: 5_000 },
@@ -96,16 +98,19 @@ async function radioDesk(
     provider: async (call) => {
       calls.push(call);
       if (call.kind === "transcribe") {
-        const line = said.shift() as string;
+        const line = checking.getStore() as string;
         const text = JSON.stringify(options.heard?.[line] ?? { clear: true, transcript: line });
         return { requestId: `r${calls.length}`, costUsd: 0.0002, text };
       }
-      if (call.kind === "speech") said.push(call.prompt);
       const seconds = call.kind === "speech" ? 0.6 + call.prompt.length / 40 : 1.5;
       const media = { mediaType: "audio/wav", bytes: tone(seconds, 300 + calls.length * 50) };
       return { requestId: `r${calls.length}`, costUsd: 0.001, media };
     },
   });
+  const maker: Maker = {
+    ...library,
+    checkLine: (line, o) => checking.run(line.words, () => library.checkLine(line, o)),
+  };
   const set = await recordedDeps("clear", {
     maker,
     sweepEveryMs: 0,
@@ -175,7 +180,7 @@ async function radioDesk(
     video: allowed,
   };
   client.useSettings({ media, mediaPass: await set.worldPass("voice ambient_sound") });
-  return { calls, mixes, post, client, kept, asked };
+  return { calls, mixes, post, client, kept, asked, url, recorded: set };
 }
 const closing: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -291,6 +296,20 @@ it("stops at the owner's budget, tells the player, and play goes on in words", a
     sent: false,
     why: "budget",
   });
+  // The place's sound tells them too, whoever finds the budget spent: a sound the set lacks that
+  // can't be made, the desk before it reads the request, or the Settings read.
+  const told = { told: MEDIA_REFUSAL_SENTENCES.budget_spent };
+  const hums = answer(1, "Cave mouth", { heard: [HUM], sounds: [HUM.text] });
+  expect(await client.place(hums as never)).toEqual(told);
+  const spent = await radioDesk({ budget: 0 });
+  spent.client.sound(true);
+  expect(await spent.client.place(hums as never)).toEqual(told);
+  expect(spent.asked).toHaveLength(1);
+  const world = await visitorWorld(spent);
+  spent.client.useSettings(await world.read(ALL, "sound"));
+  expect(await spent.client.place(hums as never)).toEqual(told);
+  expect(spent.asked).toHaveLength(1);
+  expect([...calls, ...spent.calls]).toEqual([]);
 });
 
 it("the place's sound follows its state, and is silent where nothing is heard", async () => {
@@ -333,6 +352,37 @@ it("a dropped thing sounds of its material and floor; only a sound the set lacks
   const moved = answer(5, "Cave mouth", {});
   await own.post("/radio", { answer: moved, before: answer(4, "Dry hall") });
   expect(own.mixes[0]!.files).toContain(sha(tone(1, 500)));
+});
+
+it("a thing of a group seen while another is still carried didn't fall", async () => {
+  const { mixes, post } = await radioDesk();
+  const cup = thing("cup");
+  // Two cups under one handle, as light shows a group: one in hand, one on the floor.
+  const before = answer(1, "Cave mouth", { inventory: [cup] });
+  const lit = answer(2, "Cave mouth", {
+    inventory: [cup],
+    look: { ...before.look, entities: [cup] },
+    observation: "You look around.",
+  });
+  await post("/radio", { answer: lit, before });
+  const world = (carried: string[], things: object[], text: string) => ({
+    place: { id: "mouth", name: "Cave mouth", description: "Wet stone." },
+    things,
+    carried,
+    heard: [],
+    lines: [{ text }],
+  });
+  const seen = [{ id: "cup", name: "Cup" }];
+  await post("/radio", { world: world(["cup"], seen, "a"), before: world(["cup"], [], "b") });
+  const falls = () =>
+    mixes.map(({ parts }) => parts.filter(({ role }) => role === "effect").length);
+  expect(falls()).toEqual([0, 0]);
+  // Of two carried, one put down is one fewer in hand and one on the floor.
+  await post("/radio", {
+    world: world(["cup"], seen, "a"),
+    before: world(["cup", "cup"], [], "b"),
+  });
+  expect(falls()).toEqual([0, 0, 1]);
 });
 
 it("asks for a play and the place's sound under the path a deployed desk answers at", async () => {
@@ -401,6 +451,7 @@ it("a visitor of the world's shared space hears their turns: its people, and a h
     act: "light",
     eventId: "ignite:event:1",
     sound: "A low hum",
+    exit: "west",
   };
   const dark = { name: "Darkness", description: "It is too dark to see." };
   const before = {
@@ -463,12 +514,23 @@ it("a visitor of the world's shared space hears their turns: its people, and a h
   const frame = { type: "perception", modality: "sound", detailLevel: "full" };
   const frames = [
     { ...frame, resolverVersion: "visitor-speech@1", description: "Someone speaks." },
-    { ...frame, resolverVersion: "visitor-hearing@1", description: "The hum breaks off. Why?" },
+    {
+      ...frame,
+      resolverVersion: "visitor-hearing@1",
+      description: "The hum breaks off. Why? light (ignite).",
+    },
+    { ...frame, resolverVersion: "visitor-speech@1", description: "Someone speaks." },
   ].map((entry, index) => ({
     ...entry,
-    ...(index === 0
-      ? { speech: { kind: "say", speakerPersonaId: ada.id, text: "Light it." } }
-      : {}),
+    ...(index === 1
+      ? {}
+      : {
+          speech: {
+            kind: "say",
+            speakerPersonaId: ada.id,
+            text: index === 0 ? "Light it." : "It stopped.",
+          },
+        }),
   })) as unknown as ScenePerception[];
   const member = client.worldTurn(
     { look: now.look, perceived: worldPerceptions(frames, () => "Ada") },
@@ -479,6 +541,7 @@ it("a visitor of the world's shared space hears their turns: its people, and a h
     "Wet stone.",
     "Light it.",
     "The hum breaks off.",
+    "It stopped.",
   ]);
 });
 
@@ -492,6 +555,7 @@ it("the hum of a game played with others stops where the lantern is lit, at the 
     act: "light",
     position: 3,
     sound: "A low hum",
+    exit: "west",
   };
   const before = answer(1, "Cave mouth", { people: [BO], heard: [HUM], sounds: [HUM.text] });
   const now = answer(2, "Cave mouth", { people: [BO], heard: [], sounds: [], changes: [stop] });
@@ -530,4 +594,124 @@ it("a sound that stops as the visitor moves plays until the line that tells it; 
   expect(heard[0].end).toBeCloseTo(line.start, 1);
   // No line tells of the hum: the visitor only walked away from it.
   expect(mixes[0]!.parts.some((p) => "name" in p && p.name === HUM.text)).toBe(false);
+});
+
+/** A turn in the shared space at the cave's mouth, as the client's record gives it. */
+const mouth = (heard: object[], lines: object[] = []) => ({
+  place: { id: "mouth", name: "Cave mouth", description: "Wet stone." },
+  things: [],
+  carried: [],
+  heard,
+  lines,
+});
+const told = (kind: "stopped" | "returned", text: string, exit?: string) => ({
+  text,
+  change: { kind: `sound-${kind}`, sound: "A low hum", ...(exit && { exit }) },
+});
+
+it("speaks every line of a long turn, each checked, one after another in one clip", async () => {
+  const { post, calls } = await radioDesk();
+  // More than the library speaks in one call.
+  const lines = Array.from({ length: 40 }, (_, i) => told("stopped", `Tone ${i} stops.`, "west"));
+  const before = mouth(lines.map(() => HUM));
+  const { body } = await post("/radio", { world: mouth([], lines), before });
+  expect(body.sent).toBe(true);
+  expect(body.words).toEqual(lines.map(({ text }) => text));
+  const spoken = body.transcript.filter((l: { words?: string }) => l.words !== undefined);
+  expect(spoken.map(({ words }: { words: string }) => words)).toEqual(body.words);
+  for (const [i, line] of spoken.slice(1).entries())
+    expect(line.start).toBeCloseTo(spoken[i].end, 1);
+  expect(calls.filter(({ kind }) => kind === "transcribe")).toHaveLength(40);
+  // One hum of many alike from the west: it is heard until the last of them stops.
+  const hums = body.transcript.filter((l: { name?: string }) => l.name === HUM.text);
+  expect(hums).toHaveLength(1);
+  expect(hums[0].end).toBeCloseTo(spoken[39].start, 1);
+});
+
+it("two sounds alike are each heard from their own side, and one stops without the other", async () => {
+  const { post, mixes } = await radioDesk();
+  const east = { sound: "A low hum", text: "A low hum comes from the east.", exit: "east" };
+  const sides = async (path: string, body: object) => {
+    await post(path, body);
+    const { parts } = mixes.at(-1)!;
+    // A sound is repeated in pieces, all from its one side.
+    const hums = parts.flatMap((p) =>
+      "name" in p && p.name.includes("hum") ? [[p.name, p.pan] as const] : [],
+    );
+    return [...new Map(hums)];
+  };
+  const both = [
+    [east.text, 1],
+    [HUM.text, -1],
+  ];
+  const before = mouth([east, HUM]);
+  expect(await sides("/ambience", { world: before })).toEqual(both);
+  expect(await sides("/ambience", { world: mouth([HUM]) })).toEqual([both[1]]);
+  const now = mouth([HUM], [told("stopped", "One hum stops.", "east")]);
+  expect((await sides("/radio", { world: now, before })).sort()).toEqual(both);
+  const { transcript } = (await post("/radio", { world: now, before })).body;
+  const span = (name: string) => transcript.find((l: { name?: string }) => l.name === name);
+  const line = transcript.find((l: { words?: string }) => l.words !== undefined);
+  expect(span(east.text).end).toBeCloseTo(line.start, 1);
+  expect(span(HUM.text).end).toBeGreaterThan(line.end);
+});
+
+it("a sound that stops and starts between two looks is heard just while it sounded", async () => {
+  const { post } = await radioDesk();
+  const spans = async (heard: object[], changes: object[], earlier: object[]) => {
+    const { body } = await post("/radio", { world: mouth(heard, changes), before: mouth(earlier) });
+    const spoken = body.transcript.filter((l: { words?: string }) => l.words !== undefined);
+    const lines = spoken.map(({ start }: { start: number }) => start);
+    const hums = body.transcript.filter((l: { name?: string }) => l.name?.includes("hum"));
+    const at = (time: number) => lines.findIndex((start: number) => Math.abs(start - time) < 0.06);
+    return hums.map(({ start, end }: { start: number; end: number }) => [at(start), at(end)]);
+  };
+  const [stop, start] = [
+    told("stopped", "It stops.", "west"),
+    told("returned", "It is back.", "west"),
+  ];
+  // Heard at both looks: until the first line, then from the second to the end (no line's: -1).
+  expect(await spans([HUM], [stop, start], [HUM])).toEqual([
+    [-1, 0],
+    [1, -1],
+  ]);
+  // Silent at both looks: from the first line to the second.
+  expect(await spans([], [start, stop], [])).toEqual([[0, 1]]);
+  // Moved on since it came back: it is followed from where it is heard now.
+  const south = { sound: "A low hum", text: "A low hum comes from the south.", exit: "south" };
+  expect(await spans([south], [stop, start], [HUM])).toEqual([
+    [-1, 0],
+    [1, -1],
+  ]);
+  // Back, and then out of the visitor's reach with no line telling when: not heard again.
+  expect(await spans([], [stop, start], [HUM])).toEqual([[-1, 0]]);
+});
+
+it("a guest of the shared space hears it where the world's owner grants guests its media", async () => {
+  const desk = await radioDesk();
+  const world = await visitorWorld(desk, true);
+  desk.client.sound(true);
+  const turn = {
+    look: decodeWorldLook({
+      ...{ ok: true, spaceId: "cave.mouth", name: "Cave mouth", description: "Wet stone." },
+      ...{ exits: [], entities: [] },
+    }),
+  };
+  // Allowed to visitors alone, and whatever the guest's own token claims: nothing is asked for.
+  await world.install(ALL);
+  desk.client.useSettings(await world.read(ALL, "sound"));
+  expect(await desk.client.worldTurn(turn).play).toBeNull();
+  expect(await desk.client.worldPlace(turn)).toBeNull();
+  expect(desk.asked).toEqual([]);
+  // A grant to guests never widens what the world allows.
+  await world.install(["voice", "ambient_sound"], ["voice", "ambient_sound", "picture"]);
+  const settings = await world.read([], "both");
+  expect(settings.media).toMatchObject({
+    voice: { allowed: true },
+    ambient_sound: { allowed: true },
+    picture: { allowed: false, reason: "world_disallows" },
+  });
+  desk.client.useSettings(settings);
+  expect(await desk.client.worldTurn(turn).play).toMatchObject({ madeBy: "ai" });
+  expect(await desk.client.worldPlace(turn)).toMatchObject({ type: "audio/mpeg" });
 });

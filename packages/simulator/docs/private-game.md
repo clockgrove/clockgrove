@@ -295,7 +295,8 @@ Keep canonical object ids in host rules and snapshots private.
 With standing sounds, `sounds` lists the descriptions audible now. `heard` gives
 each one's description (`sound`, never its id), its `text` and, when it comes from another
 room, the `exit` it is heard through. A turn that stops
-or restores a sound includes `changes`; each change names its sound by its description in `sound`. Call `whySounds()` for all active changes.
+or restores a sound includes `changes`; each change names its sound by its description in `sound`
+and, from another room, the `exit` it was heard through. Call `whySounds()` for all active changes.
 Each identifies the causing act by kind and journal position (`cause`) and the guest's
 hearing by its own `position`. A point with
 `when: { kind: "sound-stopped", soundId: "hum" }` cites that hearing in `why()`.

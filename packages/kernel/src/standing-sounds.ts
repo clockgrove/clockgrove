@@ -150,7 +150,7 @@ function heardAs(rooms: Rooms, sound: StandingSound, origin: string, spaceId: st
 }
 
 /**
- * Sound `id` as a listener at `spaceId` hears it described, by `audibleStandingSounds`' rule,
+ * Sound `id` as a listener at `spaceId` hears it, by `audibleStandingSounds`' rule,
  * whether or not it sounds now; undefined when the listener is out of its reach.
  */
 export function standingSoundHeard(
@@ -158,13 +158,13 @@ export function standingSoundHeard(
   id: string,
   spaceId: SpaceId,
   state?: WorldState,
-): string | undefined {
+): HeardSound | undefined {
   const sound = policy.standingSounds?.find((sound) => sound.id === id);
   const origin = sound && source(sound, state);
   if (!sound || !origin) return undefined;
   const rooms = openRooms(policy);
   if (!routes(rooms, origin, sound.radius).has(spaceId)) return undefined;
-  return heardAs(rooms, sound, origin, spaceId).text;
+  return heardAs(rooms, sound, origin, spaceId);
 }
 
 /** Compare the whole act so moving a flame between two silencing rooms makes no false return. */

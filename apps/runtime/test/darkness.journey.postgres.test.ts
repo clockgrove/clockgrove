@@ -160,7 +160,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
     // The look names each sound by its description, never its id, and so does each change.
     const heardHere = sounds.map((sound) => ({ sound, text: sound, exit: "north" }));
     const described = (list: readonly object[]) =>
-      list.map((change) => ({ ...change, sound: "A low hum." }));
+      list.map((change) => ({ ...change, sound: "A low hum.", exit: "north" }));
     const dark = {
       ok: true,
       spaceId: "beacon.hall",
@@ -237,7 +237,10 @@ it("replays personal discoveries and hearing evidence after shared light changes
       expect(worldTurnRecord(turn, { look: decodeWorldLook(dark) })).toMatchObject({
         place: { id: "beacon.hall", name: "Lighthouse hall" },
         heard: [],
-        lines: stop.map(({ kind, text }) => ({ text, change: { kind, sound: "A low hum." } })),
+        lines: stop.map(({ kind, text }) => ({
+          text,
+          change: { kind, sound: "A low hum.", exit: "north" },
+        })),
       });
       expect(worldTurnRecord(turn, turn).lines).toEqual([]);
       expect(view).toHaveProperty(

@@ -701,6 +701,8 @@ export interface SoundExplanation {
   readonly position: number;
   /** The standing sound's description, as `heard` names it; never its id. */
   readonly sound?: string;
+  /** The exit it was heard through, as `heard` gives it; absent when it is in the hearer's room. */
+  readonly exit?: string;
 }
 
 /** One position of a game's shared world, with each visitor's place in it. */
@@ -6188,11 +6190,6 @@ export function createPrivateGameWorld(
         id === undefined || !found(id) ? undefined : policy.entities.find((item) => item.id === id);
       return told(didTo(item, entry.event, entry.facts));
     }
-    /** A standing sound by its description, the words it is heard as; never its id. */
-    function described(soundId: string): { sound?: string } {
-      const description = policy.standingSounds?.find(({ id }) => id === soundId)?.description;
-      return description === undefined ? {} : { sound: description };
-    }
     /** The standing sound changes an act by this visitor, journaled at `cause`, makes each member hear. */
     function hearingsOf(
       cause: number,
@@ -6326,7 +6323,12 @@ export function createPrivateGameWorld(
           ]),
         );
         for (const hearing of soundChanges(cause, before, listening, state, senses)) {
-          const sound = standingSoundHeard(policy, hearing.soundId, hearing.spaceId, state)!;
+          const { text: sound } = standingSoundHeard(
+            policy,
+            hearing.soundId,
+            hearing.spaceId,
+            state,
+          )!;
           echoes.push({
             personaId: hearing.personaId,
             line:
@@ -6337,13 +6339,20 @@ export function createPrivateGameWorld(
         }
         for (const hearing of hearingsOf(cause, before, placed, state, senses)) {
           const position = journal.push({ kind: "hearing", cause, hearing });
+          const { sound, exit } = standingSoundHeard(
+            policy,
+            hearing.soundId,
+            hearing.spaceId,
+            state,
+          )!;
           const change = {
             kind: hearing.kind,
             text: hearing.text,
             cause,
             act: kind,
             position,
-            ...described(hearing.soundId),
+            sound,
+            ...(exit === undefined ? {} : { exit }),
           };
           const listener = members.find((member) => member.personaId === hearing.personaId)!;
           heard.push({ guestId: listener.guestId, change });

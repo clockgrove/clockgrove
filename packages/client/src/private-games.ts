@@ -697,7 +697,7 @@ export const decodePrivateGameAnswer = fields(
           act: choice(...actions),
           position: nonNegativeInteger,
         },
-        { sound: string },
+        { sound: string, exit: string },
       ),
     ),
   },

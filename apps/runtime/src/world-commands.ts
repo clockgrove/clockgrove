@@ -97,6 +97,7 @@ import {
   heardStandingSounds,
   lookAsVisitor,
   sha256Hex,
+  standingSoundHeard,
   visitorDark,
   worldContinuousAt,
 } from "@clockgrove/kernel";
@@ -163,10 +164,10 @@ type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   readonly sounds?: readonly string[];
   /** Each of `sounds` by its description, never its id, with the exit a distant one comes through. */
   readonly heard?: readonly HeardSound[];
-  /** Each change names its sound as `heard` does. */
+  /** Each change names its sound, and the exit it was heard through, as `heard` does. */
   readonly soundChanges?: readonly (Awaited<
     ReturnType<typeof currentVisitorSenses>
-  >["soundChanges"][number] & { readonly sound?: string })[];
+  >["soundChanges"][number] & { readonly sound?: string; readonly exit?: string })[];
   /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
   readonly people?: readonly ReturnType<typeof publicVisitor>[];
   /** For a guest looker: the exits a move through would be accepted now, in exit order. */
@@ -552,7 +553,7 @@ function heardIn(
   spaceId: SpaceId,
   state: WorldState,
   history: Awaited<ReturnType<typeof currentVisitorSenses>>,
-  changed: ReadonlyMap<string, string>,
+  changed: ReadonlyMap<string, { readonly soundId: string; readonly spaceId: SpaceId }>,
 ) {
   const heard = heardStandingSounds(
     policy,
@@ -565,8 +566,15 @@ function heardIn(
     sounds: heard.map(({ text }) => text),
     heard,
     soundChanges: history.soundChanges.map((change) => {
-      const sound = described.get(changed.get(change.eventId) ?? "");
-      return { ...change, ...(sound === undefined ? {} : { sound }) };
+      const { soundId, spaceId: at } = changed.get(change.eventId) ?? {};
+      if (soundId === undefined || at === undefined) return change;
+      const sound = described.get(soundId);
+      const exit = standingSoundHeard(policy, soundId, at, state)?.exit;
+      return {
+        ...change,
+        ...(sound === undefined ? {} : { sound }),
+        ...(exit === undefined ? {} : { exit }),
+      };
     }),
   };
 }
@@ -731,7 +739,7 @@ export class PostgreSqlCommandOwner {
       simulationTime,
       anchor ?? undefined,
     );
-    const changed = new Map<string, string>();
+    const changed = new Map<string, { soundId: string; spaceId: SpaceId }>();
     const history =
       anchor !== null && usesVisitorSenses(policy)
         ? await currentVisitorSenses(
@@ -740,7 +748,8 @@ export class PostgreSqlCommandOwner {
             visitor,
             state.coveredHeadSequence,
             undefined,
-            (_sequence, _time, { eventId }, _spaceId, soundId) => changed.set(eventId, soundId),
+            (_sequence, _time, { eventId }, spaceId, soundId) =>
+              changed.set(eventId, { soundId, spaceId }),
           )
         : undefined;
     const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };

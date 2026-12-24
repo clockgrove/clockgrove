@@ -8,7 +8,12 @@ import { buildView, decodeAnswer } from "../picture/view.js";
 export interface TurnLine {
   readonly text: string;
   readonly speaker?: { readonly name: string; readonly kind: "visitor" | "inhabitant" };
-  readonly change?: { readonly sound?: string; readonly kind: "sound-stopped" | "sound-returned" };
+  readonly change?: {
+    readonly sound?: string;
+    /** The exit it was heard through; absent when it is where the visitor is. */
+    readonly exit?: string;
+    readonly kind: "sound-stopped" | "sound-returned";
+  };
 }
 
 export interface HeardTurn {
@@ -24,7 +29,7 @@ export interface HeardTurn {
   readonly moved: boolean;
   /** Something that fastens a way or a thing in view opened or shut this turn. */
   readonly door: boolean;
-  /** Things carried on the turn before that lie on the floor in view now. */
+  /** Things put down this turn that lie on the floor in view now. */
   readonly dropped: readonly { readonly id: string; readonly name: string }[];
 }
 
@@ -53,6 +58,25 @@ export function readTurn(body: TurnBody): HeardTurn | "invalid" | "nothing" {
   }
 }
 
+/**
+ * The things put down: carried before, fewer carried now, and on the floor only now. A group's
+ * things share one handle, so carrying one and seeing another is no drop; nor can one put down
+ * beside another of its group be told from the one already lying there, so it makes no sound.
+ */
+function putDown(
+  floor: readonly { readonly id: string; readonly name: string }[],
+  floorBefore: readonly { readonly id: string }[],
+  carried: readonly string[],
+  carriedBefore: readonly string[],
+) {
+  const count = (ids: readonly string[], id: string) => ids.filter((held) => held === id).length;
+  return floor.filter(
+    ({ id }) =>
+      count(carriedBefore, id) > count(carried, id) &&
+      !floorBefore.some((thing) => thing.id === id),
+  );
+}
+
 /** The light of a place too dark to see, where the answer names every place `Darkness`. */
 const DARK = "dark";
 
@@ -77,15 +101,26 @@ function gameTurn(
     if (answer.observation !== undefined) lines.push({ text: answer.observation });
     for (const { speaker, text } of answer.speech ?? [])
       lines.push({ text, speaker: { name: speaker.name, kind: speaker.kind } });
-    for (const { text, kind, sound } of [...(answer.changes ?? [])].sort(
+    for (const { text, kind, sound, exit } of [...(answer.changes ?? [])].sort(
       (a, b) => a.position - b.position,
     ))
-      lines.push({ text, change: { kind, ...(sound === undefined ? {} : { sound }) } });
+      lines.push({
+        text,
+        change: {
+          kind,
+          ...(sound === undefined ? {} : { sound }),
+          ...(exit === undefined ? {} : { exit }),
+        },
+      });
     if (answer.skill !== undefined) lines.push({ text: answer.skill.words });
   }
   const stayed = view.since?.from === undefined;
   const was = new Map((before?.fastenings ?? []).map((entry) => [entry.target, entry.condition]));
-  const carried = new Set((before?.inventory ?? []).map(({ id }) => id));
+  // A thing put in or on another did not fall on the floor.
+  const loose = view.things.filter(({ holder }) => holder === undefined);
+  const looseBefore = before?.look.ok
+    ? before.look.entities.filter(({ container }) => container === undefined)
+    : [];
   return {
     moment: ["game", answer.gameId, answer.guestId, answer.turn],
     place: view.place,
@@ -99,9 +134,13 @@ function gameTurn(
       (answer.fastenings ?? []).some(
         ({ target, condition }) => was.has(target) && was.get(target) !== condition,
       ),
-    // A thing put in or on another did not fall on the floor.
     dropped: stayed
-      ? view.things.filter(({ id, holder }) => carried.has(id) && holder === undefined)
+      ? putDown(
+          loose,
+          looseBefore,
+          answer.inventory.map(({ id }) => id),
+          (before?.inventory ?? []).map(({ id }) => id),
+        )
       : [],
   };
 }
@@ -114,7 +153,6 @@ function worldTurn(
   const { place } = turn;
   if (place.name.trim() === "") return "nothing";
   const moved = before !== undefined && before.place.id !== place.id;
-  const carried = new Set(before?.carried);
   return {
     moment: ["world", turn, before],
     place: place.name,
@@ -128,6 +166,9 @@ function worldTurn(
     earlier: before?.heard ?? [],
     moved,
     door: false,
-    dropped: moved ? [] : turn.things.filter(({ id }) => carried.has(id)),
+    dropped:
+      before === undefined || moved
+        ? []
+        : putDown(turn.things, before.things, turn.carried, before.carried),
   };
 }

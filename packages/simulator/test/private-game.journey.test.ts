@@ -416,6 +416,7 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
     act: "light",
     position: 4,
     sound: "A low hum.",
+    exit: "north",
   };
   const lit = game.act(light);
   expect(lit).toMatchObject({
@@ -453,6 +454,7 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
     act: "extinguish",
     position: 7,
     sound: "A low hum.",
+    exit: "north",
   };
   expect(game.act(extinguish).changes).toEqual([returns]);
   expect(game.why()[1]).toEqual({

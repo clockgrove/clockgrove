@@ -26,6 +26,8 @@ export interface MediaDeskRadioTold {
   readonly told: string;
 }
 
+const BUDGET_SPENT: MediaDeskRadioTold = { told: MEDIA_REFUSAL_SENTENCES.budget_spent };
+
 /** The place's sound alone, mixed by the world's media desk. */
 export interface MediaDeskAmbience {
   readonly madeBy?: "ai";
@@ -38,12 +40,12 @@ export interface MediaDeskRadioOptions {
   /** The desk's address, with its path if it has one. Absent or empty, media is off and no request is ever made. */
   readonly deskUrl?: string | null | undefined;
   readonly fetch?: typeof globalThis.fetch;
-  /** How long to wait for a play before giving up on it; 70 s by default. */
+  /** How long to wait for a play before giving up on it; 190 s by default. */
   readonly waitMs?: number;
 }
 
-/** Decision: the desk gives a play 60 s (`RADIO_DEADLINE_MS`), and its answer ten more to arrive. */
-export const MEDIA_DESK_RADIO_WAIT_MS = 70_000;
+/** Decision: the desk gives a play 180 s (`RADIO_DEADLINE_MS`), and its answer ten more to arrive. */
+export const MEDIA_DESK_RADIO_WAIT_MS = 190_000;
 
 function lines(value: unknown): MediaDeskRadioLine[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -143,14 +145,9 @@ export class MediaDeskRadio {
   }
 
   async #play(asked: object): Promise<MediaDeskRadioPlay | MediaDeskRadioTold | null> {
-    if (this.#desk === undefined) return null;
-    const told = { told: MEDIA_REFUSAL_SENTENCES.budget_spent };
-    const voice = this.#settings?.media.voice;
-    if (voice?.allowed === false && voice.reason === "budget_spent") return told;
     const body = await this.#ask("/radio", "voice", asked);
-    if (body === "budget") return told;
-    if (body === undefined) return null;
-    if (body.sent === false) return body.why === "budget" ? told : null;
+    if (body === "budget") return BUDGET_SPENT;
+    if (body === undefined || body.sent === false) return null;
     const transcript = lines(body.transcript);
     const { madeBy, label, type, audio } = body;
     if (
@@ -164,23 +161,27 @@ export class MediaDeskRadio {
     return { madeBy, label, type, audio, transcript };
   }
 
-  /** The sound of the visitor's place alone, or `null` where they hear nothing or it can't come. */
+  /**
+   * The sound of the visitor's place alone; `null` where they hear nothing or it can't come; or,
+   * when the owner's media budget is spent, what the player is told.
+   */
   async place(
     answer: PrivateGameAnswer,
     before?: PrivateGameAnswer,
-  ): Promise<MediaDeskAmbience | null> {
+  ): Promise<MediaDeskAmbience | MediaDeskRadioTold | null> {
     return this.#place({ answer, before });
   }
 
   /** As `place`, for a visitor of the world's shared space. */
-  async worldPlace(turn: WorldTurn): Promise<MediaDeskAmbience | null> {
+  async worldPlace(turn: WorldTurn): Promise<MediaDeskAmbience | MediaDeskRadioTold | null> {
     return this.#place(worldBody(turn));
   }
 
-  async #place(asked: object): Promise<MediaDeskAmbience | null> {
+  async #place(asked: object): Promise<MediaDeskAmbience | MediaDeskRadioTold | null> {
     if (!this.#on) return null;
     const body = await this.#ask("/ambience", "ambient_sound", asked);
-    if (body === undefined || body === "budget" || body.silent !== false) return null;
+    if (body === "budget") return BUDGET_SPENT;
+    if (body === undefined || body.silent !== false) return null;
     const transcript = lines(body.transcript);
     const { madeBy, type, audio } = body;
     if (typeof type !== "string" || typeof audio !== "string" || transcript === undefined)
@@ -188,13 +189,17 @@ export class MediaDeskRadio {
     return { ...(madeBy === "ai" ? { madeBy } : {}), type, audio, transcript };
   }
 
+  /** The desk's answer; `budget` when the Settings read or the desk says the budget is spent. */
   async #ask(
     path: `/${string}`,
     kind: "voice" | "ambient_sound",
     asked: object,
   ): Promise<Record<string, unknown> | "budget" | undefined> {
-    const pass = this.#settings?.media[kind].allowed ? this.#settings.mediaPass : undefined;
-    if (this.#desk === undefined || pass === undefined) return undefined;
+    const allowed = this.#settings?.media[kind];
+    if (this.#desk === undefined || allowed === undefined) return undefined;
+    if (!allowed.allowed) return allowed.reason === "budget_spent" ? "budget" : undefined;
+    const pass = this.#settings?.mediaPass;
+    if (pass === undefined) return undefined;
     try {
       const response = await this.#fetch(mediaDeskRoute(this.#desk, path), {
         method: "POST",
@@ -205,9 +210,9 @@ export class MediaDeskRadio {
       if (response.status === 402) return "budget";
       if (!response.ok) return undefined;
       const body: unknown = await response.json();
-      return typeof body === "object" && body !== null
-        ? (body as Record<string, unknown>)
-        : undefined;
+      if (typeof body !== "object" || body === null) return undefined;
+      const answer = body as Record<string, unknown>;
+      return answer.why === "budget" ? "budget" : answer;
     } catch {
       return undefined;
     }

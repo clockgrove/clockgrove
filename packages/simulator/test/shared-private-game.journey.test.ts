@@ -175,7 +175,14 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
   expect(bo.whySounds()).toEqual([{ ...hum, cause: 9, position: 10 }]);
   // Ada heard the hum stop; what Bo did to stop it is not hers to know.
   expect(ada.whySounds()).toEqual([
-    { kind: "sound-stopped", text: "The hum stops.", cause: 7, position: 7, sound: "A low hum." },
+    {
+      kind: "sound-stopped",
+      text: "The hum stops.",
+      cause: 7,
+      position: 7,
+      sound: "A low hum.",
+      exit: "north",
+    },
   ]);
   expect(bo.why()).toEqual([
     { id: "charts", cause: 4, event: { kind: "moved", spaceId: "beacon.gallery" }, by: "guest-2" },
