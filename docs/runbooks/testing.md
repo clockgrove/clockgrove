@@ -102,7 +102,7 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 
 `scripts/check-test-budget.mjs` compares the change with its base. The base is `CONTRACT_BASE_COMMIT` in CI (a pull request's merge-commit first parent, a push's previous `main`), else `PENDULUM_BASE_SHA`, else the merge base with `origin/main`. It counts code lines in `.ts`, `.tsx`, `.mjs`, `.js` and `.sql` files, uncommitted and untracked included.
 
-- Net test lines (added minus deleted) must not exceed added production lines, beyond `testLineAllowance` for test-only fixes. Aim for about half. A change shrinking the tests always passes.
+- Net test lines (added minus deleted) must not exceed half the added production lines, beyond `testLineAllowance` for test-only fixes. A change shrinking the tests always passes.
 - A new unit-test file outside `unitTestAreas` is refused.
 
 Exceeding the budget requires a recorded exception, never increased `testLineAllowance`. Each `scripts/test-budget.json` `testLineExceptions` entry names:

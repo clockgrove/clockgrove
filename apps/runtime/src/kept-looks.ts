@@ -21,8 +21,8 @@ export interface LookedPack {
 
 /**
  * What a space's owner keeps for visitors' looks, so a look reads the things in view and not every
- * row of its partition (issue 1964): the place its acts keep in memory, else the place its last look
- * read whole, and the installed pack, which its content hash names for good.
+ * row of its partition (issue 1964): the newer of the place its acts keep in memory and the place its
+ * last look read whole, and the installed pack, which its content hash names for good.
  */
 export class KeptLooks implements GlancedPlace {
   #pack: LookedPack | undefined;
@@ -36,17 +36,20 @@ export class KeptLooks implements GlancedPlace {
     personaId: string,
     seeds: PlaceSeeds,
   ): PlaceGlance | undefined {
-    const glance = this.acts()?.glance(scope, personaId, seeds);
-    if (glance === undefined) return this.#looked?.glance(scope, personaId, seeds);
+    const stepped = this.acts()?.glance(scope, personaId, seeds);
+    const looked = this.#looked?.glance(scope, personaId, seeds);
+    if (stepped === undefined) return looked;
+    // Another writer moved the place on: the acts' memory is behind until an act reloads it.
+    if (looked !== undefined && isNewer(looked, stepped)) return looked;
     this.#looked = undefined;
-    return glance;
+    return stepped;
   }
 
   async committed(glance: PlaceGlance): Promise<boolean> {
     return (await this.acts()?.committed(glance)) === true;
   }
 
-  /** Keeps the place a look read whole, while no act's memory holds it. */
+  /** Keeps the place a look read whole, until the acts' memory has caught up with it. */
   looked(
     scope: RuntimeAuthorizationScope,
     read: HydratedWorldOwner,
@@ -72,3 +75,8 @@ export class KeptLooks implements GlancedPlace {
     return this.#pack;
   }
 }
+
+const isNewer = (one: PlaceGlance, other: PlaceGlance) =>
+  one.headSequence === other.headSequence
+    ? one.revision > other.revision
+    : one.headSequence > other.headSequence;

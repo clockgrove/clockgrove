@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 12
-// test-claim: A visitor's look answered from the place its owner keeps is the look of the whole partition read from PostgreSQL, in the dark and the light, after every kind of visitor act and for each visitor, and reads no partition row; it waits for an act that is not yet written, never shows one whose write failed, and reads the place whole again once another writer moved it
-import { LivePartition } from "@clockgrove/application";
+// test-claim: A visitor's look answered from the place its owner keeps is the look of the whole partition read from PostgreSQL, in the dark and the light, after every kind of visitor act and for each visitor, and reads no partition row; it waits for the write of the acts it shows and of no later one, never shows one whose write failed, and reads the place whole once when another writer moved it
+import { KeptState, LivePartition } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { type PostgreSqlClient, PostgreSqlPlaceJournal } from "@clockgrove/persistence";
@@ -146,6 +146,49 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       expect((await snuffing).outcome).toBe("committed");
       expect(await waiting).toMatchObject({ name: "Darkness" });
 
+      // Later acts written on the same connection do not keep a look waiting for them.
+      const [first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const committed = vi.spyOn(kept, "committed");
+      const walking = async (key: string, exit: string) => {
+        const inMemory = Promise.withResolvers<void>();
+        const through = journal.forAct({ stepped: () => inMemory.resolve() });
+        const answer = act(key, exit, undefined, identity, through);
+        await inMemory.promise;
+        return { answer };
+      };
+      hold = first.promise;
+      const earlier = await walking("back-south", "south");
+      const between = owner.look(scope, contextOf(alice), kept);
+      await vi.waitFor(() => expect(committed).toHaveBeenCalledTimes(1));
+      const later = await walking("north-again", "north");
+      hold = second.promise;
+      first.resolve();
+      expect(await between).toMatchObject({ name: "Darkness" });
+      hold = undefined;
+      second.resolve();
+      await Promise.all([earlier.answer, later.answer]);
+
+      // A step held for the act that follows it is waited for too, and the place is not read whole.
+      const group = { speculative: false };
+      const heldStep = Promise.withResolvers<void>();
+      const holding = act(
+        "held-light",
+        sense("light", "beacon.hammer"),
+        "visitor.sense",
+        alice,
+        journal.forAct({ group, followed: true, stepped: () => heldStep.resolve() }),
+      );
+      await heldStep.promise;
+      const wholeBefore = whole;
+      const held = owner.look(scope, contextOf(alice), kept);
+      await vi.waitFor(() => expect(committed).toHaveBeenCalledTimes(2));
+      journal.release(group);
+      expect(await held).not.toMatchObject({ name: "Darkness" });
+      expect(whole).toBe(wholeBefore);
+      expect((await holding).outcome).toBe("committed");
+      committed.mockRestore();
+      await act("snuff-again", sense("extinguish", "beacon.hammer"), "visitor.sense", alice);
+
       // An act whose write fails never happened, and the look that waited for it does not show it.
       const failing = Promise.withResolvers<void>();
       hold = failing.promise;
@@ -164,19 +207,26 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       expect(await lost).toMatchObject({ message: "the write is lost" });
       expect(await unshown).toMatchObject({ name: "Darkness" });
 
-      // Another writer moved the place on: the memory is behind, and the look reads the place whole.
-      // An owner whose memory is gone keeps what that look read for the looks after it.
+      // Another writer moved the place on: the acts' memory is behind, and one look reads the place
+      // whole. The looks after it read what that look kept.
       await submit("elsewhere", sense("light", "beacon.hammer"), null, alice, "visitor.sense");
-      acts = undefined;
       const before = whole;
       const context = contextOf(alice);
       const again = await owner.look(scope, context, kept);
       expect(whole - before).toBe(1);
       expect(again).not.toMatchObject({ name: "Darkness" });
       await looks();
-      acts = journal;
-      const read = await owner.look(scope, context, kept);
-      expect(read).toEqual(again);
+      // The next act reloads the acts' memory, and looks come from it again.
+      await act("snuff-last", sense("extinguish", "beacon.hammer"), "visitor.sense", alice);
+      expect((await looks())[1]).toMatchObject({ name: "Darkness" });
+      const lookedPlace = vi.spyOn(KeptState.prototype, "glance");
+      await looks();
+      expect(lookedPlace).not.toHaveBeenCalled();
+      lookedPlace.mockRestore();
+      // An owner whose acts' memory is gone keeps what a look read whole.
+      acts = undefined;
+      await owner.look(scope, context, kept);
+      await looks();
     });
   });
 });

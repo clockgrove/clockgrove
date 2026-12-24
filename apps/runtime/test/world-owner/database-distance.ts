@@ -15,6 +15,9 @@ export async function distantDatabase(
     const upstream = connect(port, "127.0.0.1");
     for (const socket of [client, upstream]) {
       sockets.add(socket);
+      // A query's messages arrive in several small writes: Nagle's algorithm would hold each about
+      // 40 ms for the last one's acknowledgement, a distance nobody asked for.
+      socket.setNoDelay(true);
       socket.on("close", () => sockets.delete(socket));
       socket.on("error", () => {
         client.destroy();
@@ -32,6 +35,8 @@ export async function distantDatabase(
         if (next !== undefined) timer = setTimeout(flush, next.at - performance.now());
       };
       const later = (send: () => void) => {
+        // No distance now, and nothing still under way: a timer would add its own millisecond.
+        if (delay.delayMs === 0 && queue.length === 0) return send();
         const at = Math.max(queue.at(-1)?.at ?? 0, performance.now() + delay.delayMs);
         queue.push({ at, send });
         timer ??= setTimeout(flush, at - performance.now());

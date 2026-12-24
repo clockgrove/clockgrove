@@ -112,7 +112,7 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
     inventory: [],
     refusal: {
       code: "unknown-target",
-      reason: "Try listening or feeling around here. Since you last looked, Bo took the Hammer.",
+      reason: "Since you last looked, Bo took the Hammer.",
     },
   });
 
@@ -377,7 +377,7 @@ it("keeps each visitor's sight and refusals true to the record, and names every 
     use: "strike",
   } as const;
   const live = ada.act(strike);
-  expect(live.refusal?.reason).toMatch(/ Since you last looked, Bo took the Hammer\.$/u);
+  expect(live.refusal?.reason).toMatch(/^Since you last looked, Bo took the Hammer\./u);
   // Resuming the record gives Ada the same answer.
   const resumed = world.resume(issuer, bo.snapshot().journal);
   expect(resumed.act(strike)).toEqual(live);
@@ -407,7 +407,7 @@ it("names the turn whose change still stands, or nobody when the action was neve
   bo.act(drop);
   cal.act(pickup);
   const taken = ada.act(strike);
-  expect(taken.refusal?.reason).toMatch(/ Since you last looked, Cal took the Hammer\.$/u);
+  expect(taken.refusal?.reason).toMatch(/^Since you last looked, Cal took the Hammer\./u);
 
   // Already impossible at Ada's last turn and never possible since: the plain refusal.
   ada.act({ kind: "listen" });
@@ -452,7 +452,7 @@ it("decides each earlier turn with the turns that stood then, so the last turn's
   const refusal = ada.act(strike).refusal;
   expect(refusal?.code).toBe("turn-limit");
   expect(refusal?.reason).toBe(
-    "The game is over: it reached its turn limit. Since you last looked, Bo took the Hammer.",
+    "Since you last looked, Bo took the Hammer. The game is over: it reached its turn limit.",
   );
 });
 

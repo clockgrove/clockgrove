@@ -10,8 +10,8 @@ import {
 } from "./world-owner/native-parity.js";
 
 // The learned cognition parity subset uses one bounded native process per subset. The full
-// scenarios and 30-day runs are in native-parity.long-run.test.ts (pnpm test:long-run). The native
-// rule-chain comparison is in native-rule-parity.postgres.test.ts and runs on each PR.
+// scenarios and 30-day runs are in native-parity.long-run.test.ts (pnpm test:long-run). So is the
+// native rule-chain comparison; rule-firings.postgres.test.ts runs a rule chain on each PR.
 const FILE = "apps/runtime/test/native-parity.postgres.test.ts";
 const SUBSETS: readonly {
   readonly name: string;

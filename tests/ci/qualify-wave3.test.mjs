@@ -12,6 +12,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { digest } from "../../scripts/ci/evidence.mjs";
 import foodPublic from "../../scripts/ci/food-public-command-reference.json" with { type: "json" };
 import { hostedRecord, writeHostedEvidence } from "../../scripts/ci/hosted-qualification.mjs";
+import { loadCurvesResult } from "../../scripts/ci/qualify-wave3-load-curves.mjs";
 import {
   buildWave3Manifest,
   LOAD_CURVES,
@@ -463,4 +464,33 @@ it("refuses a receipt whose log digest or candidate does not match", async () =>
   await expect(build()).rejects.toThrow("receipt log mismatch");
   await writeReceipt(name, command, "ok\n", "0".repeat(40));
   await expect(build()).rejects.toThrow("candidate mismatch");
+});
+
+it("counts a busy place's catch-ups by the Workflows that ran, not by the alarms that asked", () => {
+  const point = (name, label) => ({ name, label, value: 1, count: 1 });
+  const { loadCurves } = loadCurvesResult({
+    budgets: {
+      activation: { maxCommands: 32, startWithinMs: 250 },
+      dueWorkAdvance: { maxInputs: 32, maxEvents: 256 },
+      spaceMailbox: { maxDepth: 32, requestDeadlineMs: 5_000, retryAfterSeconds: 1 },
+    },
+    hotSpace: [],
+    catchUpStorm: [],
+    overdueInline: [],
+    busyPlace: [
+      {
+        elapsedMs: 1_000,
+        waits: [1],
+        // Two alarms registered one; one launch failed, and the other's Workflow ran two steps.
+        points: [
+          point("alarm_batch_ms", "catch-up"),
+          point("alarm_batch_ms", "catch-up"),
+          point("catch_up_starts", "workflow"),
+          point("catch_up_step_ms", "continue"),
+          point("catch_up_step_ms", "complete"),
+        ],
+      },
+    ],
+  });
+  expect(loadCurves.busyPlace[0].catchUps).toEqual({ started: 1, steps: 2 });
 });

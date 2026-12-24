@@ -1,5 +1,5 @@
-// Lean-test budget (docs/runbooks/testing.md): net test lines stay within added production
-// lines, and new unit-test files appear only in declared unit-test areas.
+// Lean-test budget (docs/runbooks/testing.md): net test lines stay within half the added
+// production lines, and new unit-test files appear only in declared unit-test areas.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -81,9 +81,9 @@ export async function checkTestBudget(root) {
     notes.push(`; ${count} excused in ${file} (${decision})`);
   }
   const failures = [];
-  if (test - excused > production + policy.testLineAllowance)
+  if (test - excused > Math.floor(production / 2) + policy.testLineAllowance)
     failures.push(
-      `net test lines (${test}, ${excused} excused) exceed added production lines (${production}) by more than ${policy.testLineAllowance}`,
+      `net test lines (${test}, ${excused} excused) exceed half the added production lines (${production}) by more than ${policy.testLineAllowance}`,
     );
   const unit = [...created].filter(
     (file) =>

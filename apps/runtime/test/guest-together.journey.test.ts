@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   editVisitorPolicy,
   writeLighthouseGame,
@@ -27,6 +27,17 @@ const PACK = path.resolve(
   "../../../packages/simulator/test/fixtures/expedition",
 );
 const ORIGIN = "https://together.example";
+
+let bundle: string;
+let script: string;
+
+// One Worker build serves every test; each test keeps its own game storage.
+beforeAll(async () => {
+  bundle = await mkdtemp(path.join(tmpdir(), "guest-together-worker-"));
+  script = await bundleLocalWorker(bundle, ENTRY);
+}, 60_000);
+
+afterAll(() => rm(bundle, { recursive: true, force: true }));
 
 /** The expedition's map as an ordinary two-visitor game: a hum in the hut, heard three places
  * down at the stairs, silenced by a light burning in the hut. */
@@ -62,10 +73,7 @@ async function together(
   const directory = await mkdtemp(path.join(tmpdir(), "guest-together-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const source = await pack(directory);
-  const [script, published] = await Promise.all([
-    bundleLocalWorker(directory, ENTRY),
-    privateGameDefinition(source as never),
-  ]);
+  const published = await privateGameDefinition(source as never);
   const definition = serializePrivateGameDefinition(published!.definition);
   const digest = createHash("sha256").update(definition).digest("hex");
 
@@ -361,7 +369,7 @@ it("a guest's act on a thing another guest took is refused naming who took it, o
     use: "strike",
   };
   const taken = await act(ada, strike);
-  expect(taken.refusal.reason).toMatch(/ Since you last looked, Bo took the Hammer\.$/u);
+  expect(taken.refusal.reason).toMatch(/^Since you last looked, Bo took the Hammer\./u);
   // Its name is not an id she was shown: unknown, naming nobody.
   const named = await act(ada, { ...strike, toolId: "Hammer" });
   expect(named).toMatchObject({ ok: false, error: "unknown-id" });

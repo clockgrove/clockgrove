@@ -643,9 +643,10 @@ To have visitors give orders in secret and settle them together, see [rounds](ro
 The host applies actions one at a time, each answered to its sender. Suppose another visitor's
 action has since made yours impossible. Your action is decided at the turn of your last action
 or arrival and after each turn since; the cause is the latest turn where it went from possible to
-impossible. The refusal then names the visitor whose turn that was and what they did to a thing
-yours needed (a use's tool too), or else "changed something here", for example
-"Try listening or feeling around here. Since you last looked, Bo took the Hammer." If Bo took
+impossible. The refusal then starts with the visitor whose turn that was and what they did to a
+thing yours needed (a use's tool too), or else "changed something here", for example
+"Since you last looked, Bo took the Hammer." The plain refusal follows, unless it is only the
+advice for a thing you can't find. If Bo took
 the Hammer and dropped it and Cal then took it, the refusal names Cal. An action already
 impossible at your last turn and never possible since gets the plain refusal, naming nobody.
 
@@ -727,7 +728,7 @@ steadied way, a lift of what is too much for one, a yes and letting go, with who
 
 ## Find a way back or list actions
 
-The host can offer these reads when the player enables [assists](../../../docs/protocols/private-games.md).
+The host can offer these reads when the player enables [assists](../../../docs/protocols/private-games/assists.md).
 Neither spends a turn or changes the journal.
 
 - `game.wayBack("Lighthouse hall")` returns the shortest list of `{ exit, place }` steps
@@ -1064,7 +1065,7 @@ resumed.view().commands; // includes "go seep"
 ```
 
 `world.start(issuer)`, `resume` and `replay` also play an expedition in the structured actions
-of any private game, as the [HTTP protocol](../../../docs/protocols/private-games.md#expeditions)
+of any private game, as the [HTTP protocol](../../../docs/protocols/private-games/expeditions.md)
 describes. Its journal records each action with the expedition command it played, so resume and
 replay rebuild the game and refuse a journal whose commands differ. A character the pack lists in
 `game.characters` beside the expedition stands in its seeded place, is listed in `people` there

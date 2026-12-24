@@ -1,0 +1,44 @@
+# World tools
+
+- `world_directory` lists members’ observable world/timeline/space scopes (`runtime:world-observe`).
+- `world_status`, `entity_inspect` inspect authorized tenant/world/timeline/space scopes.
+- `command_receipt` requires `runtime:world-inspect` and causal inspector privacy.
+- `model_call_search` audits [Talk/background searches](../runs.md#inspector-api).
+- `run_receipt`, `run_search` provide audited, rate-limited [run inspection](../runs.md#inspector-api) with participant-only payloads.
+- `world_journal` (audited, rate-limited), `runtime_state` (redacted, RLS) require `runtime:world-inspect` and `operator_evidence`.
+- `event_why` explains events/commands/schedules via public decision evidence.
+- `command_submit` accepts typed [world commands](../runtime-world-commands.md) with `runtime:world-command` or clock grants (clock controls).
+- `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message`, `reconcile-publication`. Audit and operator limits apply.
+- `changeset_prepare`, `changeset_apply` return `changesets_unavailable_until_wave_7` without mutation.
+
+Only successful single-world reads include owner-only same-origin `debugger` paths under
+`/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`.
+
+- `world_status` `?debugger`.
+- `world_journal`, `command_receipt`, `event_why` `?debugger=journal` plus `&event=<eventId>` for events.
+- `entity_inspect` `?debugger=actors&actor=<objectId>`.
+- `run_search`, `run_receipt`, `model_call_search` `?debugger=runs` plus `&run=<runId>`.
+
+Talk stays session-only. Adapters cannot query SQL or grant access. Exchanges reauthenticate.
+Dispatch rechecks identity/membership/grants/privacy for untrusted scopes.
+
+## Command attribution and receipts
+
+`command_submit` requires strict `/v1/runtime/commands` v1, returning a client-bound
+receipt (committed, kernel-refused or denied) or fixed boundary error (e.g. [`sensitive-text`](../sensitive-text.md)).
+Hosted `command_receipt` includes `receipt.traceId`.
+
+The command owner seals `channel: mcp:<clientIdentity>` (verifying `<issuer>#<client>`,
+token `azp` or fallback `client_id`, 1–128 printable characters) and required world persona
+(initiator/effective actor). Headers/initialization cannot override either. Why shows channel.
+
+## Input and principal limits
+
+Arguments allow 64 KiB UTF-8 JSON, requests 128 KiB before parsing (`WORLD_MCP_MAX_REQUEST_BYTES`).
+`clockgrove.reserve_world_mcp_request` (`db/schema/12_mcp.sql`) charges authenticated
+principals across credentials/worlds/connections before reading bodies, including refusals.
+Each UTC database minute allows 60 exchanges and 240 units (1/exchange plus 1/started
+4 KiB, 32 for invalid/oversized bodies). No refunds. Storage failures deny.
+Errors have fixed categories. Tools trigger no models or billable actions.
+
+[word-budget]: # (267)

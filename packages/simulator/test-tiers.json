@@ -46,8 +46,8 @@
   },
   "test/cli/humming-cave.journey.test.ts": {
     "tier": 0,
-    "seconds": 5.8,
-    "claim": "Pack winnability proves a humming cave winnable for two visitors, and trapped with either rule taken out: a leaver's lantern called back, or a found stone carried out seen in the light"
+    "seconds": 6,
+    "claim": "Pack winnability proves a humming cave winnable for two visitors, whoever leaves with the lantern or the stone"
   },
   "test/cli/shared-winnability.journey.test.ts": {
     "tier": 0,
@@ -367,8 +367,8 @@
   },
   "test/wickerfold.journey.test.ts": {
     "tier": 0,
-    "seconds": 7.6,
-    "claim": "Wickerfold crops grow and spoil in a closed world, plots gate neighbours, trades and paid sales settle and an away report narrates the day"
+    "seconds": 10,
+    "claim": "Wickerfold crops grow and spoil in a closed world, plots gate neighbours, trades and paid sales settle, and an away report narrates the day"
   },
   "test/wickerfold-open-plots.journey.test.ts": {
     "tier": 0,

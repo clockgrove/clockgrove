@@ -123,7 +123,7 @@ The run keeps only `pilot/summary.json` (digests, and the `stored` folder under 
 | Workflow | When | What |
 | --- | --- | --- |
 | Quality (`.github/workflows/quality.yml`, required check `quality`) | PRs, main pushes; dispatch [cuts a candidate](release.md#release-candidates) | Shares `checks`, `tests`, `tests-simulator`, `tests-toolchain`, `runtime`, `runtime-2`, `runtime-3`, `database` run `node scripts/ci/change-checks.mjs run <share> <base>`. A candidate swaps `runtime` for `build`, recording receipts (`node scripts/bootstrap.mjs <dir> --only <names>`) into an evidence manifest. `quality` requires every share. |
-| Qualification (`.github/workflows/qualification.yml`) | Daily 03:17 UTC and dispatch (`only`: one job, partial; `hosted`: one staging command); never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves, Wave 8 local qualification and advisory scan. Evidence retained 90 days. |
+| Qualification (`.github/workflows/qualification.yml`) | Daily 10:17 UTC and dispatch (`only`: one job, partial; `hosted`: one staging command); never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves, Wave 8 local qualification and advisory scan. Evidence retained 90 days. |
 | REUSE (`.github/workflows/reuse.yml`) | PRs, merge queue, main | `reuse lint`. |
 
 - Quality runs only package tests and `test:runtime` files a change can affect; `runtime.yml` runs all on main. After the queue, main runs only `checks`.
@@ -284,7 +284,7 @@ A world debugger is a client's view. The engine serves its evidence to the owner
 
 A pack's checks are `clockgrove pack build` and `pack test` ([CLI](../../packages/simulator/docs/cli.md#pack-commands)).
 
-A coding agent reads the same evidence through a deployed world's first-party MCP endpoint, `https://<your-origin>/mcp` ([world MCP](../protocols/mcp.md#first-party-server-readiness), [setup](runtime.md#first-party-world-mcp-connection)). It passes an owner token from one of the world's [trusted issuers](runtime.md#trusted-token-issuers), obtained from the game's own sign-in; the engine issues none. Each exchange reads under the owner's current grants. `pnpm dev:world` relays no MCP.
+A coding agent reads the same evidence through a deployed world's first-party MCP endpoint, `https://<your-origin>/mcp` ([world MCP](../protocols/mcp/world-tools.md), [setup](runtime.md#first-party-world-mcp-connection)). It passes an owner token from one of the world's [trusted issuers](runtime.md#trusted-token-issuers), obtained from the game's own sign-in; the engine issues none. Each exchange reads under the owner's current grants. `pnpm dev:world` relays no MCP.
 
 - **Claude Code:** `claude mcp add --transport http clockgrove https://<your-origin>/mcp --header "Authorization: Bearer <token>"`.
 - **Codex:** in `~/.codex/config.toml` add `[mcp_servers.clockgrove]` with `url = "https://<your-origin>/mcp"` and `bearer_token_env_var = "CLOCKGROVE_MCP_TOKEN"`; start Codex with that variable set.

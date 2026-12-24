@@ -242,8 +242,9 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
 - In the runtime, a visitor's look is answered by the owner of their space (`SpaceDO.lookAround`),
   without waiting for its turn among acts. It reads the place the owner's journal keeps for its acts
   (`KeptLooks`), and waits for any act it shows to be written first. When no act has loaded the place,
-  the look reads it whole from PostgreSQL and keeps it for the looks after it. A look also reads the
-  place whole when another writer has moved it on, or when its owner cannot be reached.
+  the look reads it whole from PostgreSQL and keeps it for the looks after it. When another writer has
+  moved the place on, one look reads it whole, and the looks after it read what that look kept until an
+  act reloads the journal's memory. A look also reads it whole when its owner cannot be reached.
 
 `test/act-steps.journey.test.ts` counts the steps of moving a thing and of putting one in another, an
 undo, one look for due work, replayed events (time passing among them) and one visitor's look at 128,

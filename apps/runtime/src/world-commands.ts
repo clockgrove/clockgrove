@@ -110,8 +110,12 @@ import {
   currentVisitorView,
   databaseFailureClass,
   type HydratedWorldOwner,
+  type PlaceActGroup,
+  type PlaceActOptions,
+  PlaceBatchStaleError,
   type PlaceClockFacts,
   type PlaceGlance,
+  PlaceTimeStaleError,
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   PostgreSqlCatchUpWorkflowStore,
@@ -504,10 +508,17 @@ export interface OwnedPlace {
    * memory (`OwnerMailboxLane.beside`), so an act that arrives during a write goes into the next one.
    */
   readonly beside?: <T>(wait: Promise<T>) => Promise<T>;
+  /** How a client act stands to the due steps before it and the memory its time was earned on. */
+  readonly turn?: Pick<PlaceActOptions, "group" | "basis" | "alone" | "receiptOnly">;
 }
 
 /** The time a client act runs at (none: the stored time) and the clock policy it was decided under. */
-type ClockRun = Readonly<{ earned?: bigint; policyVersion: bigint }>;
+type ClockRun = Readonly<{
+  earned?: bigint;
+  policyVersion: bigint;
+  /** The place's memory it was earned on, if it was. */
+  basis?: number;
+}>;
 
 /** The clock facts an alarm plan reads: the clock owner's row, or a place memory's. */
 type AlarmFacts = Pick<
@@ -1212,7 +1223,7 @@ export class PostgreSqlCommandOwner {
       ownerGeneration,
       context.correlationId,
       place,
-      (run) =>
+      (run, place) =>
         this.submitAt(
           input,
           context,
@@ -1224,6 +1235,18 @@ export class PostgreSqlCommandOwner {
           undefined,
           place,
         ),
+      (place) =>
+        this.submitAt(
+          input,
+          context,
+          trustedWallTime,
+          ownerGeneration,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { ...place, turn: { receiptOnly: true } },
+        ),
     );
   }
 
@@ -1231,6 +1254,12 @@ export class PostgreSqlCommandOwner {
    * Runs a client act at earned time: the due work before it first, then `act` under the time and
    * clock policy it earned, again after any boundary it meets or a clock change since. With `place`,
    * the due work steps on the place's memory and goes into its batches before the act.
+   *
+   * On the memory the act, its due steps and its time stand or fall together: when the memory they
+   * were stepped on is lost, all of it is earned again. The second time, or when a boundary cannot
+   * be stepped there, the act runs as without a place: alone, its receipt first, then the boundary.
+   * With `place`, a refusal for time comes only once the due steps it stands on are written and
+   * `answered` found no receipt.
    *
    * After its boundary step the act runs at that step's time, or where the place has moved on to
    * since. Time read again then would owe another step: a water holder integrates over any span.
@@ -1241,56 +1270,108 @@ export class PostgreSqlCommandOwner {
     ownerGeneration: bigint | undefined,
     correlationId: RuntimeAuthorizationContext["correlationId"] | undefined,
     place: OwnedPlace | undefined,
-    act: (run: ClockRun | undefined) => Promise<T>,
+    act: (run: ClockRun | undefined, place: OwnedPlace | undefined) => Promise<T>,
+    /** Looks for the act's first answer on committed rows; `PlaceTimeStaleError` when it has none. */
+    answered?: (place: OwnedPlace) => Promise<T>,
   ): Promise<T> {
+    /** Refuses the act for time, unless it was answered before. */
+    const refuse = async (place: OwnedPlace): Promise<T> => {
+      try {
+        if (answered) return await answered(place);
+      } catch (error) {
+        if (!(error instanceof PlaceTimeStaleError)) throw error;
+      }
+      throw new WorldCatchingUpError();
+    };
     const apart = <R>(work: () => Promise<R>) => (place ? place.journal.exclusive(work) : work());
     const budget = newCatchUpBudget(place?.journal.staleBatches);
+    const group: PlaceActGroup = { speculative: false, dropped: false };
+    let alone = false;
+    let lost = 0;
     let settledAt: bigint | undefined;
+    /** What the act was stepped on is gone: earn its time again, `apart` or the second time alone. */
+    const again = (apart: boolean) => {
+      alone = apart || ++lost > 1;
+      group.speculative = false;
+      settledAt = undefined;
+    };
     const wallTime = () => settledAt ?? trustedWallTime();
-    for (;;) {
-      const remembered = place && (await this.earnedInPlace(place, scope, wallTime, budget));
-      if (place !== undefined && remembered === undefined) this.movedOn(place, scope, budget);
-      const run =
-        remembered ??
-        (await apart(() =>
-          this.catchUpToEarned(scope, wallTime(), ownerGeneration, budget, correlationId),
-        ));
-      const attempted = performance.now();
-      try {
-        return await act(run);
-      } catch (error) {
-        if (run === undefined) throw error;
-        // The act's own attempt is no catch-up work: on the place's memory, the time it took was
-        // spent waiting for the database (a lone try that met a boundary and rolled back).
-        if (remembered !== undefined) budget.uncountedMs += performance.now() - attempted;
-        if (place !== undefined) this.movedOn(place, scope, budget);
-        if (error instanceof WorldTimeWorkPendingError) {
-          if (run.earned === undefined) throw error;
-          // The boundaries ran as their own step; the command's transaction runs again after them.
-          // On a place's memory that step goes into its batches, and the memory stays.
-          const boundaryAt = trustedWallTime();
-          settledAt = boundaryAt;
-          const facts = place?.journal.clockFacts(scope);
-          if (place !== undefined && facts !== undefined)
-            await this.boundaryInPlace(place, scope, facts, boundaryAt, budget);
-          else
-            await apart(() =>
-              this.boundaryStep(scope, boundaryAt, ownerGeneration, budget, correlationId),
-            );
-          this.retried(scope, "catching_up");
-        }
-        // A pause or speed change between catch-up and the command: catch up again.
-        else if (
-          !(error instanceof JournalRevisionConflictError && error.kind === "clock-policy") ||
-          ++budget.used > OVERDUE_DEADLINE_LIMIT
-        )
-          throw error;
-        else {
-          // Time under the new policy is read afresh.
-          settledAt = undefined;
-          this.retried(scope);
+    try {
+      for (;;) {
+        let run: ClockRun | undefined;
+        let attempted: number | undefined;
+        try {
+          if (place && !alone)
+            run = await this.earnedInPlace(place, scope, wallTime, budget, group);
+          run ??= await apart(() => {
+            // The writes before this are done, and steps still held were dropped.
+            if (place) this.movedOn(place, budget, group, alone);
+            return this.catchUpToEarned(scope, wallTime(), ownerGeneration, budget, correlationId);
+          });
+          attempted = performance.now();
+          const basis = run?.basis;
+          return await act(
+            run,
+            place && {
+              ...place,
+              turn: alone ? { alone } : { group, ...(basis === undefined ? {} : { basis }) },
+            },
+          );
+        } catch (error) {
+          // The act's own attempt is no catch-up work: on the place's memory, the time it took was
+          // spent waiting for the database (a lone try that met a boundary and rolled back).
+          if (run?.basis !== undefined && attempted !== undefined)
+            budget.uncountedMs += performance.now() - attempted;
+          if (error instanceof WorldCatchingUpError && place) {
+            if (!group.speculative) return await refuse(place);
+            // Its own boundary is unwritten: that is dropped, and the act runs alone.
+            again(true);
+            this.retried(scope);
+            continue;
+          }
+          if (place) this.movedOn(place, budget, group);
+          if (error instanceof PlaceTimeStaleError) {
+            again(error.apart);
+            this.retried(scope);
+            continue;
+          }
+          if (run === undefined) throw error;
+          if (error instanceof WorldTimeWorkPendingError) {
+            if (run.earned === undefined) throw error;
+            // The boundaries ran as their own step; the command's transaction runs again after them.
+            // On a place's memory that step goes into the act's batch, and the memory stays.
+            const boundaryAt = trustedWallTime();
+            settledAt = boundaryAt;
+            if (place === undefined || alone)
+              await apart(() =>
+                this.boundaryStep(scope, boundaryAt, ownerGeneration, budget, correlationId),
+              );
+            else if (!group.speculative && spent({ ...budget })) {
+              // Refused for time, once its due steps are written.
+              const stale = await this.heldWritten(place, budget, group);
+              const moved = this.movedOn(place, budget, group);
+              if (stale) again(stale.apart);
+              else if (moved) settledAt = undefined;
+              else return await refuse(place);
+            } else if (!(await this.boundaryInPlace(place, scope, boundaryAt, budget, group)))
+              again(true);
+            this.retried(scope, "catching_up");
+          }
+          // A pause or speed change between catch-up and the command: catch up again.
+          else if (
+            !(error instanceof JournalRevisionConflictError && error.kind === "clock-policy") ||
+            ++budget.used > OVERDUE_DEADLINE_LIMIT
+          )
+            throw error;
+          else {
+            // Time under the new policy is read afresh.
+            settledAt = undefined;
+            this.retried(scope);
+          }
         }
       }
+    } finally {
+      place?.journal.release(group);
     }
   }
 
@@ -1818,6 +1899,7 @@ export class PostgreSqlCommandOwner {
                 ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
                 ...(place.stepped === undefined ? {} : { stepped: place.stepped }),
                 ...(place.meter === undefined ? {} : { meter: place.meter }),
+                ...place.turn,
               },
               run?.policyVersion,
             )
@@ -1891,17 +1973,18 @@ export class PostgreSqlCommandOwner {
   ): ClockRun | undefined {
     const facts = journal.clockFacts(scope);
     if (facts === undefined) return undefined;
-    const policyVersion = facts.policy.version;
-    if (!facts.policy.running) return { policyVersion };
+    const fences = { policyVersion: facts.policy.version, basis: facts.incarnation };
+    if (!facts.policy.running) return fences;
     const earned = clockEarnedSimulationTime(facts.policy, wallTime);
     if (facts.continuation || dueBefore(facts, earned)) return undefined;
-    return earned > facts.simulationTime ? { earned, policyVersion } : { policyVersion };
+    return earned > facts.simulationTime ? { earned, ...fences } : fences;
   }
 
   /**
    * As `catchUpToEarned`, on the place's memory (issue 1968, decision of 2026-12-23): each due step
    * is stepped into the memory and queued for the next batch, and the act that found it due steps
-   * on top of it, without waiting for its write. If that write fails, the act's write fails with it.
+   * on top of it, without waiting for its write. If that write fails, the act's write fails with it,
+   * and `withEarnedClock` steps both again.
    * A refusal does wait: it is an answer, so the steps it stands on are written first, and if the
    * place had moved on without this memory the act decides again (`movedOn`).
    * `undefined` once the memory cannot say (a step ran alone and the memory was thrown away), so the
@@ -1912,8 +1995,8 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     wallTime: () => bigint,
     budget: CatchUpBudget,
+    group: PlaceActGroup,
   ): Promise<ClockRun | undefined> {
-    let stepped: Promise<unknown> | undefined;
     for (;;) {
       const facts = place.journal.clockFacts(scope);
       if (facts === undefined) {
@@ -1928,54 +2011,95 @@ export class PostgreSqlCommandOwner {
       const run = this.earnedInMemory(place.journal, scope, wallTime());
       if (run !== undefined) return run;
       if (spent(budget)) {
-        // Later acts step meanwhile and go into the next batch.
-        place.stepped?.();
-        try {
-          await stepped;
-        } catch (error) {
-          if (
-            !(
-              error instanceof JournalRevisionConflictError &&
-              (error.kind === "partition" || error.kind === "clock-policy")
-            )
-          )
-            throw error;
-        }
-        if (!this.movedOn(place, scope, budget)) throw new WorldCatchingUpError();
+        // A boundary nobody has checked the act's receipt for is never written for a refusal.
+        if (group.speculative) throw new WorldCatchingUpError();
+        const stale = await this.heldWritten(place, budget, group);
+        if (stale) throw stale;
+        if (!this.movedOn(place, budget, group)) throw new WorldCatchingUpError();
+        this.retried(scope);
         continue;
       }
-      const { answer } = await timedInMemory(budget, () =>
-        this.dueWorkInPlace(place, scope, facts, nextThrough(facts), false, false),
-      );
-      stepped = answer;
+      try {
+        const { answer } = await timedInMemory(budget, () =>
+          this.dueWorkInPlace(place, scope, facts, nextThrough(facts), group, false),
+        );
+        budget.stepped = answer;
+      } catch (error) {
+        // The clock changed before the step: read the memory again and decide on what is left.
+        if (!(error instanceof JournalRevisionConflictError && error.kind === "clock-policy"))
+          throw error;
+        this.retried(scope);
+      }
     }
   }
 
   /**
-   * Whether the place had moved on without the memory this act stepped on: a batch since the act
-   * began was refused as stale. Its steps were then not work the place owed, so its budget starts
-   * afresh, once.
+   * Lets the act's held due steps go and waits until they are written. They would otherwise wait for
+   * the act, and its refusal for them. The error says they were lost instead, so the act owes them
+   * again.
    */
-  private movedOn(place: OwnedPlace, scope: RuntimeScope, budget: CatchUpBudget): boolean {
+  private async heldWritten(
+    place: OwnedPlace,
+    budget: CatchUpBudget,
+    group: PlaceActGroup,
+  ): Promise<PlaceTimeStaleError | undefined> {
+    place.journal.release(group);
+    // Later acts step meanwhile and go into the next batch.
+    place.stepped?.();
+    try {
+      await budget.stepped;
+      return undefined;
+    } catch (error) {
+      const stale = error instanceof PlaceBatchStaleError;
+      if (
+        !stale &&
+        !(
+          error instanceof JournalRevisionConflictError &&
+          (error.kind === "partition" || error.kind === "clock-policy")
+        )
+      )
+        throw error;
+      group.dropped = true;
+      return new PlaceTimeStaleError(stale && error.alone);
+    } finally {
+      budget.stepped = undefined;
+    }
+  }
+
+  /**
+   * Whether steps this act counted were not work it paid for: a batch since the act began was refused
+   * as stale, so the place had moved on without the memory they were stepped on, or they were dropped
+   * before they were written. Its budget then starts afresh, once, and once more for steps dropped as
+   * the act goes on `alone`, which steps no more in memory.
+   */
+  private movedOn(
+    place: OwnedPlace,
+    budget: CatchUpBudget,
+    group: PlaceActGroup,
+    alone = false,
+  ): boolean {
     const { staleBatches } = place.journal;
-    if (budget.redecided || staleBatches === budget.staleBatches) return false;
+    const { redecided } = budget;
+    if (!(group.dropped && (alone || !redecided)))
+      if (redecided || staleBatches === budget.staleBatches) return false;
     Object.assign(budget, newCatchUpBudget(staleBatches), { redecided: true });
-    this.retried(scope);
+    group.dropped = false;
     return true;
   }
 
   /**
    * One due-work step on the place's memory: the due work the memory holds, under the world's system
    * principal and the policy the memory holds, into the next batch. It resolves once the step is in
-   * memory, or once answered when `answered` (or when it ran alone), and in either case hands back
-   * the answer, which follows its batch's commit.
+   * memory for the client act of `group`, or once answered without one (or when it ran alone), and in
+   * either case hands back the answer, which follows its batch's commit.
    */
   private async dueWorkInPlace(
     place: OwnedPlace,
     scope: RuntimeScope,
     facts: PlaceClockFacts,
     through: bigint,
-    answered: boolean,
+    /** The client act that found this step due steps after it, so one batch carries both. */
+    group: PlaceActGroup | undefined,
     /** A lazy advance to `through` when nothing is due before it: the boundary step. */
     settle: boolean,
   ): Promise<{
@@ -2012,6 +2136,7 @@ export class PostgreSqlCommandOwner {
               stepped.resolve();
             },
             ...(place.meter === undefined ? {} : { meter: place.meter }),
+            ...(group === undefined ? {} : { group, followed: true }),
           },
           facts.policy.version,
         ),
@@ -2026,33 +2151,43 @@ export class PostgreSqlCommandOwner {
     await Promise.race([stepped.promise, answer]);
     // A step in memory waits only for its commit, and client acts may step meanwhile; one that ran
     // alone has already answered.
-    if (answered) await (stepMs === undefined || !place.beside ? answer : place.beside(answer));
+    if (group === undefined)
+      await (stepMs === undefined || !place.beside ? answer : place.beside(answer));
     return { answer, stepMs };
   }
 
   /**
    * As `boundaryStep`, on the place's memory: the environment boundaries up to earned time as one
-   * lazy advance, into the place's batches. It waits for that advance's answer, as `boundaryStep`
-   * waits for its transaction, and refuses the act as `boundaryStep` does.
+   * lazy advance, into the batch of the act that met them, which finds the act's receipt if it was
+   * decided before. Nothing of it is written apart from the act. `false` when the memory did not
+   * reach earned time or the budget is spent: the act then runs alone, which looks for its receipt
+   * before `boundaryStep` writes or refuses anything.
    */
   private async boundaryInPlace(
     place: OwnedPlace,
     scope: RuntimeScope,
-    facts: PlaceClockFacts,
     wallTime: bigint,
     budget: CatchUpBudget,
-  ) {
-    if (spent(budget)) throw new WorldCatchingUpError();
-    if (!facts.policy.running) return;
+    group: PlaceActGroup,
+  ): Promise<boolean> {
+    const facts = place.journal.clockFacts(scope);
+    if (facts === undefined) return false;
+    if (!facts.policy.running) return true;
+    // `boundaryStep` counts the step itself when it has to take over.
+    if (spent({ ...budget })) return false;
+    budget.used++;
     const earned = clockEarnedSimulationTime(facts.policy, wallTime);
-    const result = await (
+    group.speculative = true;
+    try {
       await timedInMemory(budget, () =>
-        this.dueWorkInPlace(place, scope, facts, earned, true, true),
-      )
-    ).answer;
-    const last = result.commands.at(-1)?.value;
-    if (result.status === "refused" || (last?.status === "committed" && !last.complete))
-      throw new WorldCatchingUpError();
+        this.dueWorkInPlace(place, scope, facts, earned, group, true),
+      );
+    } catch (error) {
+      if (error instanceof PlaceTimeStaleError) return false;
+      throw error;
+    }
+    const since = place.journal.clockFacts(scope);
+    return since !== undefined && !since.continuation && since.simulationTime >= earned;
   }
 
   async catchUpToEarned(
@@ -2464,15 +2599,18 @@ export class PostgreSqlCommandOwner {
   ): Promise<Awaited<ReturnType<typeof advanceDueWork>>> {
     // A place whose memory cannot say (a write failed, an act ran alone) runs the attempt through
     // PostgreSQL, once every queued act is written, and reads the place afresh after it.
-    if (place !== undefined && place.journal.clockFacts(scope) === undefined)
-      return place.journal.exclusive(() => this.advanceClock(scope, wallTime, activation));
+    const lone = (place: OwnedPlace) =>
+      place.journal.exclusive(() => this.advanceClock(scope, wallTime, activation));
+    if (place !== undefined && place.journal.clockFacts(scope) === undefined) return lone(place);
     let owner: ClockOwnerState | undefined;
     let facts: PlaceClockFacts | undefined;
     try {
       facts = place?.journal.clockFacts(scope);
-      if (place !== undefined && facts !== undefined)
-        facts = await this.activateInPlace(place, scope, wallTime, facts, activation);
-      else owner = await this.activate(scope, wallTime, activation);
+      if (place !== undefined && facts !== undefined) {
+        const activated = await this.activateInPlace(place, scope, wallTime, facts, activation);
+        if (activated === "lost") return lone(place);
+        facts = activated;
+      } else owner = await this.activate(scope, wallTime, activation);
     } catch (error) {
       // The activation's own owner-generation and policy checks answer no request. A conflict the
       // due-work journal finds is recorded by the journal.
@@ -2487,7 +2625,7 @@ export class PostgreSqlCommandOwner {
       throw error;
     }
     if (place !== undefined && facts !== undefined)
-      return (await this.dueWorkInPlace(place, scope, facts, nextThrough(facts), true, false))
+      return (await this.dueWorkInPlace(place, scope, facts, nextThrough(facts), undefined, false))
         .answer;
     if (owner === undefined) return { status: "idle", commands: [] } as const;
     // A cap or late delivery must never create a new physical integration boundary.
@@ -2498,7 +2636,8 @@ export class PostgreSqlCommandOwner {
   /**
    * `activate` on the place's memory: the same checks and admission, with the clock facts the memory
    * holds. The admission moves only the admitted horizon, which no batch fences, so the memory
-   * stays. The facts when due work waits, else `undefined`.
+   * stays and client acts step on it meanwhile. The facts after it when due work waits, `"lost"`
+   * when the memory no longer says, else `undefined`.
    */
   private async activateInPlace(
     place: OwnedPlace,
@@ -2506,7 +2645,7 @@ export class PostgreSqlCommandOwner {
     wallTime: bigint,
     facts: PlaceClockFacts,
     activation?: Activation,
-  ): Promise<PlaceClockFacts | undefined> {
+  ): Promise<PlaceClockFacts | "lost" | undefined> {
     const { policy } = facts;
     if (activation !== undefined && activation.policyVersion !== policy.version)
       throw new JournalRevisionConflictError(
@@ -2521,17 +2660,29 @@ export class PostgreSqlCommandOwner {
       const authorization = await (place.journal.remember("clock-authorization", () =>
         this.clockAuthorization(scope),
       ) ?? this.clockAuthorization(scope));
-      horizon = (
-        await new PostgreSqlClockAdmissionReader(this.client).admit(authorization, scope, {
+      const admission = new PostgreSqlClockAdmissionReader(this.client).admit(
+        authorization,
+        scope,
+        {
           activationId: activation?.activationId ?? crypto.randomUUID(),
           policyVersion: policy.version,
           ...(activation?.ownerGeneration === undefined
             ? {}
             : { ownerGeneration: activation.ownerGeneration }),
           wallTime,
-        })
-      ).horizon;
+        },
+      );
+      horizon = (await (place.beside?.(admission) ?? admission)).horizon;
       place.journal.admitted(scope, horizon);
+      const since = place.journal.clockFacts(scope);
+      if (since === undefined) return "lost";
+      if (since.policy.version !== policy.version)
+        throw new JournalRevisionConflictError(
+          "clock-policy",
+          policy.version,
+          since.policy.version,
+        );
+      facts = since;
     }
     return !facts.continuation && (facts.nextDueAt === null || facts.nextDueAt > horizon)
       ? undefined
@@ -3020,6 +3171,8 @@ interface CatchUpBudget {
   /** The place's `staleBatches` as the act began, and whether it has begun afresh since (`movedOn`). */
   staleBatches: number;
   redecided: boolean;
+  /** The answer of the last due step the act stepped in memory, until a refusal has waited for it. */
+  stepped?: Promise<unknown> | undefined;
 }
 
 const newCatchUpBudget = (staleBatches = 0): CatchUpBudget => ({
