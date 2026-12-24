@@ -26,6 +26,7 @@ scenarios and check committed packs, headlessly through the `clockgrove` CLI.
 - [Incremental execution](docs/incremental-execution.md): internal sessions.
 - [Pack conformance](docs/conformance.md): pack layout under `worlds/`, shared suite, reference review
   and external worlds.
+- [Made worlds](docs/made-worlds.md): `pack make`, worlds made from a generator and a seed.
 - [World brief](docs/world-brief.md): the `world-brief/1` schema, defaults and authoring check.
 - [CLI](docs/cli.md): `clockgrove` output, exit codes and commands.
 - [Refusal codes](docs/refusal-codes.md).
