@@ -681,15 +681,17 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
       const call = (override: string, acts: string) =>
         truth(`SELECT clockgrove.commit_place_batch(jsonb_build_object(
             'tenantId', s.tenant_id, 'worldId', s.world_id, 'timelineId', s.timeline_id,
-            'partitionId', s.partition_id, 'generation', s.clock_owner_generation::text,
+            'partitionId', s.partition_id, 'spaceId', s.space_id,
+            'streamId', t.stream_id, 'generation', s.clock_owner_generation::text,
             'revision', s.revision::text, 'headSequence', h.head_sequence::text,
             'packContentHash', i.content_hash, 'continuationHash', s.continuation_hash,
             'continuationCommandId', s.continuation_command_id, 'clockPolicy', s.clock_policy::text
-          ) || '${override}'::jsonb, '${acts}'::jsonb)
+          ) || '${override}'::jsonb, '${acts}'::jsonb, '{"callers":[{}],"dispatches":[]}'::jsonb)
           FROM clockgrove.partition_states AS s
           JOIN clockgrove.timeline_partitions AS h USING (tenant_id, world_id, timeline_id, partition_id)
-          LEFT JOIN clockgrove_birth.pack_installations AS i USING (tenant_id, world_id)`);
-      const elsewhere = `[{"authority":{},"begin":{"target":{},"route":{"partitionId":"elsewhere"}}}]`;
+          JOIN clockgrove.streams AS t ON t.tenant_id = s.tenant_id AND t.partition_id = s.partition_id
+          LEFT JOIN clockgrove_birth.pack_installations AS i ON i.tenant_id = s.tenant_id AND i.world_id = s.world_id`);
+      const elsewhere = `[{"by":0,"target":{},"route":{"partitionId":"elsewhere"},"events":[],"stableResult":null,"projectionDelta":null}]`;
       await expect(call(`{"continuationHash":"${"0".repeat(64)}"}`, elsewhere)).rejects.toThrow(
         "place_stale",
       );

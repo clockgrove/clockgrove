@@ -35,11 +35,12 @@ import {
   LivePartition,
   NO_METRICS,
   recordMetric,
+  stateRowChanges,
   VISITOR_WITHDRAW,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId } from "@clockgrove/contracts";
-import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
+import { decodeResult, mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
 import { type GlancedPlace, glanceAt, type PlaceGlance } from "./postgres-place-glance.js";
 import {
@@ -48,7 +49,7 @@ import {
   type ReachedVisitor,
   writesVisitorEvidence,
 } from "./postgres-place-visitors.js";
-import { readContinuation, readPendingSchedules } from "./postgres-schedules.js";
+import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { joinsWorldCommandGroup, withClientTransaction } from "./postgres-transaction.js";
 import {
@@ -60,7 +61,6 @@ import {
 import {
   decodeLockedPartitionState,
   dueLearners,
-  encodeAppend,
   type HeldLearnedCognition,
   PostgreSqlWorldCommandJournal,
   proposalCitation,
@@ -1323,13 +1323,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const { meter } = live[0]!.act;
       const { rows } = await connect((client) =>
         (meter?.(client) ?? client).query(
-          `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::text) AS results`,
+          `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::text) AS results`,
           [
             JSON.stringify({
               tenantId: first.authorization.tenantId,
               worldId: first.command.target.worldId,
               timelineId: first.command.target.timelineId,
               partitionId: first.route!.partitionId,
+              spaceId: first.route!.spaceId,
+              streamId: first.route!.streamId,
               generation: this.options.ownerGeneration.toString(),
               revision: memory.written.revision.toString(),
               headSequence: memory.written.headSequence.toString(),
@@ -1342,7 +1344,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               routingEpoch: memory.routingEpoch.toString(),
               ...learnedFence(live),
             }),
-            encodeActs(live),
+            ...encodeBatch(live),
             this.options.testHooks?.failBeforeCommit?.() ? "before-commit" : null,
           ],
         ),
@@ -1556,104 +1558,194 @@ function learnedFence(acts: readonly QueuedAct[]) {
 }
 
 /**
- * The batch's acts. A visitor's right to visit is checked where an act first relies on it: the check
- * keeps their membership locked until the batch commits, so a later act need not ask again.
+ * The batch as `commit_place_batch` takes it: what is each act's own, and what the batch writes
+ * together, its callers named by index. The place's state is the last act's, and a world row or
+ * schedule occurrence several acts changed is sent as the last of them left it.
+ *
+ * A visitor's right to visit is checked where an act first relies on it: the check keeps their
+ * membership locked until the batch commits, so a later act need not ask again.
  */
-function encodeActs(acts: readonly QueuedAct[]): string {
+function encodeBatch(batch: readonly QueuedAct[]): readonly [acts: string, writes: string] {
   const checked = new Set<string>();
-  const encoded = acts.map((act) => {
-    const reached = (act.fences.reached ?? []).filter(({ visitor, authorized }) => {
+  const callers = new Map<string, number>();
+  const rows = new Map<string, RowWrite>();
+  const schedules = new Map<string, ScheduleWrite>();
+  const acts: string[] = [];
+  const dispatches: string[] = [];
+  const captures: string[] = [];
+  const records: string[] = [];
+  let last: Pick<WorldCommandAppend, "state" | "continuation"> | undefined;
+  for (const [index, act] of batch.entries()) {
+    const { request, append, fences } = act;
+    const { command, authorityDecision } = request;
+    const { commandId } = command;
+    const caller = callerJson(request);
+    const by = callers.get(caller) ?? callers.size;
+    callers.set(caller, by);
+    const reached = (fences.reached ?? []).filter(({ visitor, authorized }) => {
       const check = `${authorized}:${visitor}`;
       return !checked.has(check) && checked.add(check);
     });
-    return encodeAct(act, reached);
-  });
-  return `[${encoded.join(",")}]`;
+    acts.push(encodeAct(act, by, reached));
+    for (const dispatch of append.dispatches ?? [])
+      dispatches.push(encodeSchedules({ act: index + 1, ...dispatch }));
+    if (append.outcome !== "committed") continue;
+    const owner = {
+      by,
+      command_id: commandId,
+      decision_id: authorityDecision.authorityDecisionId,
+    };
+    // As `insertDecisionCognitionReads` writes them: each capture's document is its JSON text.
+    for (const [draft_index, { document, hash }] of (append.utilityInputs ?? []).entries())
+      captures.push(
+        JSON.stringify({ ...owner, draft_index, document: JSON.stringify(document), hash }),
+      );
+    for (const record of [
+      ...(append.cognitionReads ?? []),
+      ...(fences.proposal === undefined ? [] : [proposalCitation(request, append)]),
+    ])
+      records.push(
+        JSON.stringify({
+          ...owner,
+          draft_index: record.draftIndex,
+          object_id: record.objectId,
+          simulation_time: record.simulationTime.toString(),
+          document_version: record.documentVersion,
+          document: record.document,
+          reads_hash: record.readsHash,
+        }),
+      );
+    const { state } = append;
+    if (state === undefined) continue;
+    last = append;
+    const changed = append.rowChanges ?? stateRowChanges(act.held(), state.rows);
+    for (const { table, key } of changed.removed) {
+      const address = JSON.stringify([table, key]);
+      const held = rows.get(address);
+      // A row the batch itself put may never have been stored.
+      rows.set(address, held?.put || held?.dropped ? { dropped: true } : {});
+    }
+    for (const { table, key, value } of changed.put)
+      rows.set(JSON.stringify([table, key]), { put: [table, key, value] });
+    for (const { scheduleId, idempotencyKey } of append.schedules?.done ?? []) {
+      const occurrence = JSON.stringify([scheduleId, idempotencyKey]);
+      const held = schedules.get(occurrence);
+      schedules.set(
+        occurrence,
+        held?.put === undefined
+          ? { done: { scheduleId, idempotencyKey, by: commandId } }
+          : { ...held, put: { ...held.put, doneBy: commandId } },
+      );
+    }
+    for (const item of append.schedules?.put ?? []) {
+      const occurrence = JSON.stringify([item.scheduleId, item.idempotencyKey]);
+      schedules.set(occurrence, {
+        ...schedules.get(occurrence),
+        put: { ...item, by: commandId },
+      });
+    }
+  }
+  const state = last?.state;
+  const written = [...schedules.values()];
+  const addressed = (kept: (row: RowWrite) => unknown) =>
+    [...rows].filter(([, row]) => kept(row)).map(([address]) => address);
+  return [
+    `[${acts.join(",")}]`,
+    `{"callers":[${[...callers.keys()].join(",")}],"dispatches":[${dispatches.join(",")}],"captures":[${captures.join(",")}],"records":[${records.join(",")}]${
+      state === undefined
+        ? ""
+        : `,"state":{"revision":"${state.revision}","simulationTime":"${state.simulationTime}","document":${JSON.stringify(state.document)},"documentHash":${JSON.stringify(state.documentHash)},"stateHash":${JSON.stringify(state.stateHash)},"continuation":${encodeSchedules(last?.continuation ?? null)},"rows":{"put":${JSON.stringify([...rows.values()].flatMap(({ put }) => (put === undefined ? [] : [put])))},"removed":[${addressed((row) => !row.put && !row.dropped).join(",")}],"dropped":[${addressed((row) => row.dropped).join(",")}]},"schedules":${encodeSchedules(
+            {
+              done: written.flatMap(({ done }) => done ?? []),
+              put: written.flatMap(({ put }) => put ?? []),
+            },
+          )}}`
+    }}`,
+  ];
 }
 
-function encodeAct(act: QueuedAct, reached: readonly ReachedVisitor[]): string {
-  const { request, fences } = act;
-  const authorization = request.authorization;
+/** What a batch does to one world row: puts it, removes a stored one, or undoes its own put. */
+interface RowWrite {
+  readonly put?: readonly [table: string, key: string, value: unknown];
+  readonly dropped?: boolean;
+}
+
+/** What a batch does to one schedule occurrence: takes a stored one off the queue, then puts it. */
+interface ScheduleWrite {
+  readonly done?: Readonly<{ scheduleId: string; idempotencyKey: string; by: CommandId }>;
+  readonly put?: EncodedScheduleItem & Readonly<{ by: CommandId; doneBy?: CommandId }>;
+}
+
+/** Whose rows an act writes: what `installAuthorization` installs for a lone command. */
+function callerJson({ authorization }: JournalExecuteRequest): string {
   // The world owner's ceiling `asWorldOwner` installs: the caller's, with private cognition.
   const own = authorization.privacyCeiling;
   const categories = own.allowedCategories.includes("private_cognition")
     ? own.allowedCategories
     : [...own.allowedCategories, "private_cognition"];
-  const authority = JSON.stringify({
+  return JSON.stringify({
     principalId: authorization.principalId,
-    privacyCeiling: JSON.stringify(authorization.privacyCeiling),
+    privacyCeiling: JSON.stringify(own),
     ownerCeiling: JSON.stringify({ version: own.version, allowedCategories: categories }),
     callerKind: authorization.callerKind ?? "",
     authenticationMethod: authorization.authentication?.method ?? "",
-    ...(authorization.correlationId === undefined
-      ? {}
-      : { correlationId: authorization.correlationId }),
-    ...(act.traceId === undefined ? {} : { traceId: act.traceId }),
   });
-  const begin = encodeRequest(request, {
-    aggregate: true,
-    visitor: fences.caller !== undefined,
-  });
-  const { append } = act;
+}
+
+function encodeAct(act: QueuedAct, by: number, reached: readonly ReachedVisitor[]): string {
+  const { request, append, fences } = act;
+  const { command, authorityDecision } = request;
   const committed = append.outcome === "committed";
-  const records = committed
-    ? [
-        ...(append.cognitionReads ?? []),
-        ...(fences.proposal === undefined ? [] : [proposalCitation(request, append)]),
-      ]
-    : [];
-  const captures = committed ? (append.utilityInputs ?? []) : [];
-  // As `insertDecisionCognitionReads` writes them: each capture's document is its JSON text.
-  const cognition =
-    records.length || captures.length
-      ? `,"cognition":${JSON.stringify({
-          records: records.map((record) => ({
-            draft_index: record.draftIndex,
-            object_id: record.objectId,
-            simulation_time: record.simulationTime.toString(),
-            document_version: record.documentVersion,
-            document: record.document,
-            reads_hash: record.readsHash,
-          })),
-          captures: captures.map(({ document, hash }) => ({
-            document: JSON.stringify(document),
-            hash,
-          })),
-        })}`
-      : "";
-  const graph =
-    committed && append.graph !== undefined ? `,"graph":${JSON.stringify(append.graph)}` : "";
-  const clockPolicy =
-    committed && append.clockPolicy !== undefined
-      ? `,"clockPolicy":${JSON.stringify(encodeCanonicalNode(append.clockPolicy))}`
-      : "";
   const { caller, bringing, proposal, absent } = fences;
-  const checks = JSON.stringify({
-    ...(caller === undefined
-      ? {}
-      : {
-          visitor: {
-            membershipId: caller.worldMembershipId,
-            personaId: caller.personaId,
-            roles: caller.roles,
-          },
-        }),
-    ...(reached.length === 0
-      ? {}
-      : { reached: reached.map(({ eventId, authorized }) => ({ event_id: eventId, authorized })) }),
-    ...(bringing === undefined ? {} : { bringing }),
-    ...(proposal === undefined ? {} : { proposal }),
-    ...(absent === undefined ? {} : { absent }),
-    ...(writesVisitorEvidence(append.events) ? { evidence: true } : {}),
-  }).slice(1, -1);
-  return `{"authority":${authority},"commandType":${JSON.stringify(request.command.type)},"commandBytes":"${hex(request.commandBytes)}","basisRevision":"${act.basisRevision}","begin":${begin},"append":${encodeAppend(request, append, act.held)}${cognition}${graph}${clockPolicy}${checks && `,${checks}`}}`;
+  return encodeSchedules({
+    by,
+    commandId: command.commandId,
+    commandType: command.type,
+    commandBytes: hex(request.commandBytes),
+    target: command.target,
+    route: request.route,
+    expected: command.expected,
+    attribution: command.attribution,
+    correlationId: command.context.correlationId,
+    causationId: command.attribution.immediateCauseId,
+    traceId: act.traceId,
+    decision: authorityDecision,
+    outcome: append.outcome,
+    visitorDenial: append.visitorDenial,
+    mobility: append.mobility,
+    referee: append.referee,
+    basisRevision: act.basisRevision,
+    revision: committed ? append.state?.revision : undefined,
+    events: append.events,
+    stableResult: append.stableResult,
+    projectionDelta: append.projectionDelta,
+    visitor: caller && {
+      membershipId: caller.worldMembershipId,
+      personaId: caller.personaId,
+      roles: caller.roles,
+    },
+    reached:
+      reached.length === 0
+        ? undefined
+        : reached.map(({ eventId, authorized }) => ({ event_id: eventId, authorized })),
+    bringing,
+    proposal,
+    absent,
+    evidence: writesVisitorEvidence(append.events) ? true : undefined,
+    graph: committed ? append.graph : undefined,
+    clockPolicy:
+      committed && append.clockPolicy !== undefined
+        ? encodeCanonicalNode(append.clockPolicy)
+        : undefined,
+  });
 }
 
 function hex(bytes: Uint8Array): string {
   let out = "";
-  for (const byte of bytes) out += byte.toString(16).padStart(2, "0");
+  for (const byte of bytes) out += HEX[byte];
   return out;
 }
+const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
 
 /** The clock facts of a place state that an act can change. */
 function clockStateOf(
@@ -1884,9 +1976,11 @@ function placeFailure(error: unknown, request: JournalExecuteRequest): unknown {
     );
   }
   // A reused command ID, or rows of one act that PostgreSQL refuses (a data exception, class 22, or an
-  // integrity violation, class 23), is that act's own failure, never its neighbours'.
+  // integrity violation, class 23, a muted visitor's speech, CG151), is that act's own failure, never
+  // its neighbours'.
   if (
     code === "CG001" ||
+    code === "CG151" ||
     code === UNDEFINED_FUNCTION ||
     (typeof code === "string" && /^2[23]/u.test(code))
   )

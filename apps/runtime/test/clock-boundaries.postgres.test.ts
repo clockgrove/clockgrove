@@ -451,7 +451,8 @@ it("does not charge an act for held due steps dropped because a boundary did not
       // The same on a host where PostgreSQL steps spend the act's time after the first.
       const catchUp = vi.spyOn(owner, "catchUpToEarned");
       const alone = PostgreSqlCommandOwner.prototype.catchUpToEarned;
-      let elapsed = 0;
+      // From the process's own clock: one that starts lower runs backwards, and owes the act time.
+      let elapsed = performance.now();
       let clock: { mockRestore: () => void } | undefined;
       catchUp.mockImplementation((...args) => {
         if (faulty)
