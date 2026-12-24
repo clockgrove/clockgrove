@@ -1,4 +1,3 @@
-import { validSpeechText } from "@clockgrove/application";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
@@ -11,8 +10,22 @@ import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { refereeWord } from "../private-game-view.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
+import type { GuestCommand, GuestLook } from "./family.js";
+import { guestFamilies, inOrder, namedParts } from "./listed-families.js";
+import { placeActions } from "./place-actions.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import { type Fields, KEY_REUSED, KEYED, key, list, message, object } from "./schema.js";
+
+const lookFields = inOrder(namedParts((family) => family.look?.fields));
+const lookActions = inOrder(
+  guestFamilies.flatMap(({ id, look }) =>
+    (look?.actions ?? []).map((actions) => [id, actions] as const),
+  ),
+);
+const commands = namedParts<GuestCommand>((family) => family.commands);
+
+/** What a shared look answers. */
+type SharedLook = GuestLook & { readonly actions: readonly Fields[] };
 
 /** A personal-details answer: the command was held before anything was kept. */
 function personalDetailsHold(body: unknown) {
@@ -256,14 +269,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     };
   }
 
-  function placeActions(placeId: unknown) {
-    return [
-      { kind: "look", placeId },
-      { kind: "wait", placeId },
-    ];
-  }
-
-  async function lookAt(token: string, scope: Fields, placeId?: string) {
+  async function lookAt(token: string, scope: Fields, placeId?: string): Promise<SharedLook> {
     const seen = await observe("/v1/runtime/visitors/look", token, scope);
     if (placeId !== undefined && placeId !== seen.spaceId)
       throw new SharedRefusal({
@@ -272,43 +278,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         error: "unknown-id",
         reason: "That is not your current place.",
       });
-    const exits = list(seen.exits);
-    const people = list(seen.people).map(({ id, name, kind }) => ({ id, name, kind }));
-    const residents = list(seen.residents).map(({ id, name }) => ({ id, name }));
-    // Only the exits a move would be accepted through now: a visible way may still be closed.
-    const enterable = new Set(Array.isArray(seen.enterable) ? seen.enterable : []);
-    const visible = new Set(exits.map(({ name }) => name));
+    const shown = lookFields.flatMap(([name, { value }]) => {
+      const given = value(seen);
+      return given === undefined ? [] : [[name, given] as const];
+    });
     return {
-      place: { id: seen.spaceId, name: seen.name, description: seen.description },
-      exits: [
-        ...exits.map(({ name, destination, to }) => ({ id: name, name: destination, to })),
-        ...[...enterable].filter((id) => !visible.has(id)).map((id) => ({ id })),
-      ],
-      things: list(seen.entities).map(({ id, name, description }) => ({ id, name, description })),
-      ...(Array.isArray(seen.made) && {
-        made: list(seen.made).map(({ id, name, description }) => ({ id, name, description })),
-      }),
-      ...(Array.isArray(seen.proposals) && {
-        proposals: list(seen.proposals).map(({ id, settingId, optionId, yes, no }) => ({
-          id,
-          settingId,
-          optionId,
-          yes,
-          no,
-        })),
-      }),
-      people,
-      ...(residents.length > 0 && { residents }),
-      actions: [
-        ...[...enterable].map((exit) => ({ kind: "go", exit })),
-        { kind: "say" },
-        { kind: "attempt" },
-        { kind: "emote" },
-        ...people.map(({ id }) => ({ kind: "whisper", personId: id })),
-        ...residents.map(({ id }) => ({ kind: "talk", personId: id })),
-        { kind: "wait" },
-        ...placeActions(seen.spaceId),
-      ],
+      ...(Object.fromEntries(shown) as unknown as GuestLook),
+      actions: lookActions.flatMap(([, { actions }]) => actions(seen)),
     };
   }
 
@@ -429,6 +405,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   ) {
     const context = await observe("/v1/runtime/visitors/context", token, scope);
     const commandId = crypto.randomUUID();
+    const type = `visitor.${kind}`;
     const { tenantId, worldId, timelineId } = scope;
     const personaId = context.personaId;
     const bytes = JSON.stringify({
@@ -440,12 +417,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       command: encodeCanonicalNode({
         schemaVersion: 1,
         commandId,
-        type: `visitor.${kind}`,
+        type,
         target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
-        expected:
-          kind === "move" || kind === "referee"
-            ? { partitionRevision: BigInt(String(context.partitionRevision)) }
-            : {},
+        expected: commands.get(type)?.partitionRevision
+          ? { partitionRevision: BigInt(String(context.partitionRevision)) }
+          : {},
         issuedAt: nowDate().toISOString(),
         context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
         attribution: {
@@ -551,28 +527,16 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     payload?: Fields,
     listener?: string,
   ) {
-    if (outcome.status === "committed" && type === "visitor.whisper")
-      outcome = { ...outcome, text: `You whispered to ${listener}: ${payload?.text}` };
+    const words = outcome.status === "committed" ? commands.get(String(type)) : undefined;
+    const sent = { payload, listener };
+    if (words?.told) outcome = { ...outcome, text: words.told(sent) };
     try {
       const look = await lookAt(token, scope);
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
       const unread = await perceptions(token, scope);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
-      if (outcome.status === "committed") {
-        if (type === "visitor.say") outcome = { ...outcome, text: `You said: ${payload?.text}` };
-        if (type === "visitor.emote")
-          outcome = { ...outcome, text: `You emoted: ${payload?.text}` };
-        if (type === "visitor.move" || type === "visitor.join") {
-          // Named as the reply names it: the place it shows, else an exit's destination.
-          const exits: readonly { id: unknown; name?: unknown; to?: unknown }[] = look.exits;
-          const place =
-            outcome.placeId === look.place.id
-              ? look.place.name
-              : exits.find(({ to }) => to !== undefined && to === outcome.placeId)?.name;
-          outcome = { ...outcome, text: place ? `You arrive in ${place}.` : "You arrive." };
-        }
-      }
+      if (words?.seen) outcome = { ...outcome, text: words.seen(sent, outcome, look) };
       return { outcome, look, ...unread };
     } catch (error) {
       return {
@@ -593,17 +557,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     ticket?: string,
     claim?: Claim,
   ) {
-    // The runtime's own speech rule, answered as its refusal rather than an owner failure.
-    const outcome: Fields =
-      (kind === "say" || kind === "whisper" || kind === "emote") && !validSpeechText(payload.text)
-        ? {
-            status: "refused",
-            code: "invalid-speech",
-            reason: "Speech is 1 to 512 well-formed characters, not only spaces.",
-          }
-        : await command(token, scope, kind, payload, listener, ticket, claim);
+    const type = `visitor.${kind}`;
+    const outcome =
+      commands.get(type)?.refuse?.(payload) ??
+      (await command(token, scope, kind, payload, listener, ticket, claim));
     await claim?.held();
-    return observed(token, scope, outcome, `visitor.${kind}`, payload, listener);
+    return observed(token, scope, outcome, type, payload, listener);
   }
 
   /** A kept first answer: the tool's result, or the refusal it answered with. */

@@ -1,0 +1,8 @@
+// One line for each file in families/, sorted by the formatter; listed-families.ts reads them.
+export * from "./families/attempting.js";
+export * from "./families/commons.js";
+export * from "./families/moving.js";
+export * from "./families/plots.js";
+export * from "./families/sensing.js";
+export * from "./families/speech.js";
+export * from "./families/trades.js";
