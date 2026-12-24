@@ -790,6 +790,11 @@ no event count limit that could prevent undo, start over or restart. Refusal his
 expires with the game. Read audits accumulate until the operator removes the private
 directory. Disk usage and replay time grow with the number of actions, awards and controls.
 
+The store also keeps each game's world as it stands in `game_rows`: one row per thing and one per
+held thing. An act writes only the rows it changed, in the transaction that saves the journal. A game
+resumes from its journal, not from these rows. A game stored without rows, or whose rows differ from
+the world an act started from, has them all written with that act.
+
 Locally, each world has a directory under `$XDG_STATE_HOME/clockgrove/private-games`
 (default `~/.local/state/clockgrove/private-games`). The directory name hashes the
 resolved pack path, content hash and seed option. Restart with the same

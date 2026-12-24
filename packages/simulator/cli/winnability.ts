@@ -118,7 +118,7 @@ export function checkWinnability(
   // With tests of skill, every result an app could claim is a possible play.
   const { start, winning, reached, positions, complete } = explore(
     definition.policy,
-    () => world.start(issuer),
+    () => world.start(issuer, { search: true }),
     "complete",
     limit,
     tests,
@@ -155,7 +155,7 @@ export function checkWinnability(
   if (trap) return trap;
   if (tests) {
     // Without an app that runs the tests, every one takes its fair result: that play must win too.
-    const fair = explore(policy, () => world.start(issuer), "complete", limit);
+    const fair = explore(policy, () => world.start(issuer, { search: true }), "complete", limit);
     if (!fair.complete) return tooLarge(fair.positions);
     first = fair.winning[0];
     if (!first)
@@ -265,7 +265,13 @@ function ordinaryRoutes(
     },
   };
   const world = createPrivateGameWorld(lifted, issuer);
-  const search = explore(lifted.policy, () => world.start(issuer), "complete", limit, tries);
+  const search = explore(
+    lifted.policy,
+    () => world.start(issuer, { search: true }),
+    "complete",
+    limit,
+    tries,
+  );
   if (!search.complete)
     return report([found, { goals: [], complete: false, checked: search.positions }], []);
   const open = findRoutes(ordinaryGraph(lifted.policy, search.start), order, limit);

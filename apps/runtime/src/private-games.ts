@@ -1717,6 +1717,7 @@ export function openPrivateGames(options: {
             answer: (game.visitor(leading!.guestId) ?? game).read(),
             standing: game.standing(),
             journal,
+            rows: game.gameRows(),
             departed: departed!,
           },
         };
@@ -1774,6 +1775,7 @@ export function openPrivateGames(options: {
             answer: game.read(),
             standing: game.standing(),
             journal,
+            rows: game.gameRows(),
             name: name?.trim() ?? null,
           },
         };
@@ -2056,6 +2058,7 @@ export function openPrivateGames(options: {
             game.standing(),
             owner,
             journal,
+            game.gameRows(),
             identity.issuer === guest.issuer,
             callRecord(note, "started", 0, journal),
             json({
@@ -2179,6 +2182,7 @@ export function openPrivateGames(options: {
               journal: saved.journal,
               answer: game.read(),
               standing: game.standing(),
+              rows: game.gameRows(),
               assists: enabled,
             },
           };
@@ -2258,7 +2262,12 @@ export function openPrivateGames(options: {
             return {
               response: json(tagged(response)),
               call: callRecord(note, "ok", saved.journal.length, journal),
-              next: { journal, answer: game.read(), standing: game.standing() },
+              next: {
+                journal,
+                answer: game.read(),
+                standing: game.standing(),
+                rows: game.gameRows(),
+              },
             };
           }
           case "recap":
@@ -2353,7 +2362,7 @@ export function openPrivateGames(options: {
             journal,
             answer.refusal ? rules.get(answer.refusal.code) : directWin ? "win" : null,
           ),
-          next: { journal, answer, standing: game.standing() },
+          next: { journal, answer, standing: game.standing(), rows: game.gameRows() },
         };
       });
       if (read) {

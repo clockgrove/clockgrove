@@ -26,6 +26,7 @@ import {
   journaledReply,
   witnessed,
 } from "./private-game-characters.js";
+import { trackedRows, trackedSince } from "./private-game-world.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 
@@ -137,6 +138,14 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
     const games = expeditionGames(bound, issued(guest), { typed: true });
     let game = games.start();
     let last: readonly ExpeditionEvent[] = [];
+    const rows = () => {
+      const { lamp: lampAt, treasure: treasureAt, ...rest } = game.view().state;
+      return trackedRows(rest, [
+        [lamp.id, lampAt],
+        [treasure.id, treasureAt],
+      ]);
+    };
+    const began = rows();
     const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
     const places = new Map<number, string>();
     // The journal positions of the actions undo can still take back, and the active turn
@@ -421,6 +430,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
         journal.map((entry, index) => ({ entry: clonePlain(entry), place: places.get(index + 1) })),
       whySounds: () => [],
       snapshot: () => clonePlain({ ...read(), journal }),
+      gameRows: () => trackedSince(began, rows()),
     };
   }
 
@@ -436,7 +446,8 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
     }
     if (!bytesEqual(canonicalBytes(history), canonicalBytes(game.snapshot().journal)))
       throw new Error("Inconsistent game journal");
-    return game;
+    const began = [...game.gameRows().all()];
+    return { ...game, gameRows: () => trackedSince(began, [...game.gameRows().all()]) };
   }
 
   return { start: (guest: Guest) => session(guest), restore };

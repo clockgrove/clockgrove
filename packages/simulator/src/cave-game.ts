@@ -44,6 +44,7 @@ import {
   witnessed as remembered,
 } from "./private-game-characters.js";
 import { ordinalOf, ownJournal, personOf, rememberedNames } from "./private-game-visitors.js";
+import { type GameRow, trackedRows, trackedSince } from "./private-game-world.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 
@@ -581,6 +582,13 @@ export function caveSessions(
     return s.lit && typeof loc === "object" && "holder" in loc && place(s, loc.holder) === room;
   }
 
+  function rowsOf({ locations, ...rest }: CaveState): GameRow[] {
+    return trackedRows(
+      rest,
+      locations.map((at, slot) => [items[slot]!.id, at] as const),
+    );
+  }
+
   /** Seat the starter of a new game at home. */
   function open({ gameId, guestId, name }: Guest & { readonly name?: string }): Table {
     decodeOpaqueId(gameId, "GameId");
@@ -595,6 +603,7 @@ export function caveSessions(
       shared: false,
     };
     seat(table, guestId, name);
+    table.began = rowsOf(cave.initial());
     return table;
   }
 
@@ -1101,6 +1110,7 @@ export function caveSessions(
         })),
       whySounds: () => [],
       snapshot: () => clonePlain({ ...read(), journal }),
+      gameRows: () => trackedSince(table.began!, rowsOf(current().state)),
       visitors: () =>
         members.map((other) => ({
           guestId: other.guestId,
@@ -1192,6 +1202,7 @@ export function caveSessions(
     }
     if (!bytesEqual(canonicalBytes(history), canonicalBytes(table.journal)))
       throw new Error("Inconsistent game journal");
+    table.began = rowsOf(table.turns.at(-1)!.state);
     return table.members[0]!.session;
   }
 
@@ -1231,6 +1242,8 @@ interface Table {
   readonly reasons: Map<number, Reasons>;
   /** The room each journal entry's visitor stood in, by position. */
   readonly places: Map<number, string>;
+  /** The game's rows as its host's session began. */
+  began?: readonly GameRow[];
   /** Someone has joined, so the game stays shared after others leave. */
   shared: boolean;
 }
