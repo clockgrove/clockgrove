@@ -2,6 +2,7 @@ import type { ShadowDecider } from "@clockgrove/application";
 
 export type { ShadowDecider };
 
+import type { StockVoice } from "./radio/voices.js";
 import type { RefusalCategory } from "./refusals.js";
 
 export type MediaKind = "photo" | "sound";
@@ -125,11 +126,13 @@ export type MakeFailure = "invalid" | "cap" | "aborted" | "provider" | "output";
 export type MakeAnswer<T> =
   | { readonly ok: true; readonly value: T; readonly costMicrousd: MakeCost }
   | { readonly ok: false; readonly error: MakeFailure; readonly costMicrousd: MakeCost };
-/** One line of a radio play: who says it, its words, and the stock voice that speaks it. */
+/** One line of a radio play: who says it, its words, the stock voice that speaks it, and how. */
 export interface SpeechLine {
   readonly speaker: string;
   readonly words: string;
-  readonly voice: string;
+  readonly voice: StockVoice;
+  /** How the line is said, in plain words; only for a voice whose model takes a delivery. */
+  readonly delivery?: string;
 }
 /** A spoken line: WAV bytes, and when it starts in gapless playback of the lines in order. */
 export interface SpokenLine extends MadeMedia {

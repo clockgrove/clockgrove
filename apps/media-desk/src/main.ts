@@ -173,7 +173,7 @@ function readMaking(text: string): MakingConfig {
     ["painter", "sound", "reader", ...(speaks ? ["speech", "check"] : [])],
     "MEDIA_DESK_MAKING",
   );
-  // Speech is always the stock voices' model, so a route here states only its most per line.
+  // The look file's voices name the speech model, so a route here states only its most per line.
   const perLine = (value: unknown, part: string) => {
     const { maxMicrousd } = exactKeys(value, ["maxMicrousd"], `MEDIA_DESK_MAKING ${part}`);
     if (!Number.isSafeInteger(maxMicrousd) || (maxMicrousd as number) <= 0)

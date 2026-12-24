@@ -1,7 +1,14 @@
 // A world's look file: `picture/look.json` in the world's own directory, read only by the desk.
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, normalize, sep } from "node:path";
-import { isVoiceStyle, VOICE_STYLES } from "../radio/voices.js";
+import {
+  isVoiceStyle,
+  MAX_DELIVERY_CHARS,
+  SPEECH_MODEL,
+  STOCK_VOICES,
+  type StockVoice,
+  VOICE_STYLES,
+} from "../radio/voices.js";
 
 export type LookKind = "board" | "map" | "card";
 export type Point = readonly [number, number];
@@ -35,14 +42,21 @@ export interface RadioPlace {
   readonly floor?: string;
 }
 
-/** How a world sounds as a radio play. Voices are styles (`VOICE_STYLES`); sounds are set keys. */
+/** A stock voice and how it delivers its lines, in plain words. */
+export interface LookVoice extends StockVoice {
+  readonly delivery?: string;
+  /** What a line spoken in the dark adds to the delivery. */
+  readonly dark?: string;
+}
+
+/** How a world sounds as a radio play. Voices are stock voices; sounds are set keys. */
 export interface LookRadio {
-  readonly narrator: string;
+  readonly narrator: LookVoice;
   /** A character's voice by the name the answer gives them. */
-  readonly voices: ReadonlyMap<string, string>;
+  readonly voices: ReadonlyMap<string, LookVoice>;
   /** The voice of anyone else, by kind. */
-  readonly inhabitant: string;
-  readonly visitor: string;
+  readonly inhabitant: LookVoice;
+  readonly visitor: LookVoice;
   readonly places: ReadonlyMap<string, RadioPlace>;
   /** What each thing is made of, by its id. */
   readonly things: ReadonlyMap<string, string>;
@@ -287,10 +301,38 @@ export async function parseLook(
 
 const KEY = /^[a-z0-9][a-z0-9.:_-]{0,63}$/;
 
-function voice(value: unknown, path: string): string {
-  if (!isVoiceStyle(value))
-    fail(path, `must be one of the voice styles: ${Object.keys(VOICE_STYLES).join(", ")}`);
-  return value as string;
+/** A style's name, or a stock voice by its model with its delivery where the model takes one. */
+function voice(value: unknown, path: string): LookVoice {
+  if (isVoiceStyle(value)) return { model: SPEECH_MODEL, id: value };
+  if (typeof value !== "object")
+    fail(
+      path,
+      `must be one of the voice styles: ${Object.keys(VOICE_STYLES).join(", ")}; or a stock voice as { "model", "voice" }`,
+    );
+  const source = object(value, path);
+  exact(source, path, ["model", "voice", "delivery", "dark"]);
+  const model = text(source.model, `${path}.model`);
+  if (!Object.hasOwn(STOCK_VOICES, model))
+    fail(`${path}.model`, `must be one of: ${Object.keys(STOCK_VOICES).join(", ")}`);
+  const { voices, takesDelivery } = STOCK_VOICES[model] as (typeof STOCK_VOICES)[string];
+  const id = text(source.voice, `${path}.voice`);
+  if (!Object.hasOwn(voices, id))
+    fail(
+      `${path}.voice`,
+      `must be one of the stock voices of ${model}: ${Object.keys(voices).join(", ")}`,
+    );
+  const words = (field: "delivery" | "dark") => {
+    if (source[field] === undefined) return {};
+    if (!takesDelivery)
+      fail(
+        `${path}.${field}`,
+        `can't be given, because ${model} takes no delivery; ${Object.keys(STOCK_VOICES)
+          .filter((name) => STOCK_VOICES[name]?.takesDelivery)
+          .join(", ")} does`,
+      );
+    return { [field]: text(source[field], `${path}.${field}`, MAX_DELIVERY_CHARS).trim() };
+  };
+  return { model, id, ...words("delivery"), ...words("dark") };
 }
 
 function key(value: unknown, path: string): string {
