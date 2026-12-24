@@ -2,7 +2,7 @@
 // to another Clockgrove commit, or a pack the deploy cannot provision, is refused before any build.
 // The tests run at once, each its own CLI process, so the refusals overlap the fixture plan.
 
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
 import {
@@ -59,3 +59,53 @@ it.concurrent("refuses a world pinned to another Clockgrove commit before buildi
     `world:deploy: scratch.harbour pins Clockgrove ${pin} but the checkout is ${scratch.head}; check Clockgrove out at the pinned commit`,
   );
 }, 60_000);
+
+it.concurrent("plans a world's media desk with its normal deploy: its keys, its bucket beside the database and its route", async () => {
+  const directory = await scratch.scratchWorld(scratch.head);
+  const name = scratch.names(scratch.harbour);
+  const file = (kind) => path.join(directory, `deploy/environments/production${kind}.json`);
+  const config = JSON.parse(await readFile(file(""), "utf8"));
+  const route = (model) => ({ model, maxMicrousd: 50_000 });
+  config.mediaDesk = {
+    parts: ["pictures", "making"],
+    budgetMicrousd: 2_000_000,
+    making: {
+      painter: route("openai/gpt-image-2.6-sunburst"),
+      sound: route("elevenlabs/eleven-text-to-sound-v3"),
+      reader: { maxMicrousd: 5_000 },
+    },
+  };
+  config.resources.buckets.mediaDesk = name("media");
+  await writeFile(file(""), JSON.stringify(config));
+  const desk = [
+    "MEDIA_DESK_OWNER_TOKEN",
+    "MEDIA_DESK_STORE_ACCESS_KEY_ID",
+    "MEDIA_DESK_STORE_SECRET_ACCESS_KEY",
+    "MEDIA_DESK_AI_GATEWAY_API_KEY",
+  ];
+  const secrets = JSON.parse(await readFile(file(".secrets"), "utf8"));
+  secrets.secrets.push(...desk.map((secret) => ({ name: secret, consumer: "media-desk" })));
+  await writeFile(file(".secrets"), JSON.stringify(secrets));
+  // The plan checks the desk's secrets are present, as the deploy does; these never leave it.
+  for (const secret of desk) process.env[secret] ??= `stand-in-${secret.toLowerCase()}`;
+  const result = await scratch.planDeploy("--world", directory, "--environment", "production");
+  const report = scratch.expectPlanned(result, { environment: "production" });
+  expect(report.mediaDesk).toMatchObject({
+    url: `https://${scratch.harbour.host}/media-desk`,
+    bucket: { name: name("media"), locationHint: "wnam" },
+    container: { region: "WNAM" },
+  });
+  const pending = report.plan.pending.map(({ address }) => address);
+  for (const address of [
+    'random_bytes.media_desk["world"]',
+    'random_bytes.media_desk["desk"]',
+    'cloudflare_r2_bucket.artifacts["mediaDesk"]',
+  ])
+    expect(pending).toContain(address);
+  expect(report.zone.resources).toContainEqual({
+    address: "cloudflare_workers_route.media_desk[0]",
+    name: `${scratch.harbour.host}/media-desk/*`,
+  });
+  for (const secret of desk)
+    expect(result.stdout + result.stderr).not.toContain(process.env[secret]);
+}, 600_000);

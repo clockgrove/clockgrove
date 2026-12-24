@@ -58,6 +58,7 @@ import {
   WorldContinuationPendingError,
   type WorldPerceptionPolicy,
   WorldTimeWorkPendingError,
+  withBrought,
 } from "@clockgrove/application";
 import type { SimTimeMs } from "@clockgrove/contracts";
 import {
@@ -483,6 +484,11 @@ export interface OwnedPlace {
   readonly stepped?: () => void;
   /** Counts the round trips the journal makes for this act or alarm (`OwnerActivation.counted`). */
   readonly meter?: (client: PostgreSqlClient) => PostgreSqlClient;
+  /**
+   * An alarm's or catch-up's: awaits a database wait while the owner lets client acts step on the
+   * memory (`OwnerMailboxLane.beside`), so an act that arrives during a write goes into the next one.
+   */
+  readonly beside?: <T>(wait: Promise<T>) => Promise<T>;
 }
 
 /** The time a client act runs at (none: the stored time) and the clock policy it was decided under. */
@@ -676,7 +682,7 @@ export class PostgreSqlCommandOwner {
     const { authorization, state, installed, resources, visitor } = read;
     const { personaId } = visitor;
     const guest = isWorldGuest(context);
-    const { anchor, possessions } = await currentVisitorView(
+    const { anchor, possessions, brought } = await currentVisitorView(
       this.client,
       authorization,
       visitor,
@@ -684,8 +690,9 @@ export class PostgreSqlCommandOwner {
     );
     const { commons, simulationTime } = state.document.state;
     // Built rooms, their exits and closures, as this persona's moves read them.
+    // Brought things are seen like any other thing in the room or the visitor's hands.
     const policy = commonsVisitorMap(
-      installed.policy,
+      withBrought(installed.policy, brought),
       commons,
       personaId,
       simulationTime,
@@ -1040,10 +1047,14 @@ export class PostgreSqlCommandOwner {
         (await apart(() =>
           this.catchUpToEarned(scope, trustedWallTime(), ownerGeneration, budget, correlationId),
         ));
+      const attempted = performance.now();
       try {
         return await act(run);
       } catch (error) {
         if (run === undefined) throw error;
+        // The act's own attempt is no catch-up work: on the place's memory, the time it took was
+        // spent waiting for the database (a lone try that met a boundary and rolled back).
+        if (remembered !== undefined) budget.uncountedMs += performance.now() - attempted;
         if (error instanceof WorldTimeWorkPendingError) {
           if (run.earned === undefined) throw error;
           // The boundaries ran as their own step; the command's transaction runs again after them.
@@ -1686,11 +1697,19 @@ export class PostgreSqlCommandOwner {
   ): Promise<ClockRun | undefined> {
     for (;;) {
       const facts = place.journal.clockFacts(scope);
-      if (facts === undefined) return undefined;
+      if (facts === undefined) {
+        // An act alone or a load holds the memory a moment: waiting for it is waiting for the
+        // database, and the memory a rolled-back lone act leaves still serves.
+        const waited = performance.now();
+        const held = await place.journal.ready(scope);
+        budget.uncountedMs += performance.now() - waited;
+        if (held) continue;
+        return undefined;
+      }
       const run = this.earnedInMemory(place.journal, scope, wallTime());
       if (run !== undefined) return run;
       if (spent(budget)) throw new WorldCatchingUpError();
-      await timed(budget, () =>
+      await timedInMemory(budget, () =>
         this.dueWorkInPlace(place, scope, facts, nextThrough(facts), false, false),
       );
     }
@@ -1710,12 +1729,17 @@ export class PostgreSqlCommandOwner {
     answered: boolean,
     /** A lazy advance to `through` when nothing is due before it: the boundary step. */
     settle: boolean,
-  ): Promise<{ readonly answer: ReturnType<typeof advanceDueWork> }> {
+  ): Promise<{
+    readonly answer: ReturnType<typeof advanceDueWork>;
+    /** Its step's own milliseconds on the memory; undefined when it ran alone. */
+    readonly stepMs: number | undefined;
+  }> {
     const { journal } = place;
     const authorization = await (journal.remember("clock-authorization", () =>
       this.clockAuthorization(scope),
     ) ?? this.clockAuthorization(scope));
     const stepped = Promise.withResolvers<void>();
+    let stepMs: number | undefined;
     const answer = advanceDueWork(
       {
         authorization,
@@ -1734,7 +1758,10 @@ export class PostgreSqlCommandOwner {
           {
             fence: { routingEpoch: facts.routingEpoch, authorityEpoch: facts.routingEpoch },
             ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
-            stepped: () => stepped.resolve(),
+            stepped: (ms) => {
+              stepMs = ms;
+              stepped.resolve();
+            },
             ...(place.meter === undefined ? {} : { meter: place.meter }),
           },
           facts.policy.version,
@@ -1747,9 +1774,11 @@ export class PostgreSqlCommandOwner {
     // Whoever does not wait for the answer still must not leave its failure unhandled: the acts
     // stepped on top of this one fail with its write.
     answer.catch(() => undefined);
-    if (answered) await answer;
-    else await Promise.race([stepped.promise, answer]);
-    return { answer };
+    await Promise.race([stepped.promise, answer]);
+    // A step in memory waits only for its commit, and client acts may step meanwhile; one that ran
+    // alone has already answered.
+    if (answered) await (stepMs === undefined || !place.beside ? answer : place.beside(answer));
+    return { answer, stepMs };
   }
 
   /**
@@ -1768,7 +1797,9 @@ export class PostgreSqlCommandOwner {
     if (!facts.policy.running) return;
     const earned = clockEarnedSimulationTime(facts.policy, wallTime);
     const result = await (
-      await timed(budget, () => this.dueWorkInPlace(place, scope, facts, earned, true, true))
+      await timedInMemory(budget, () =>
+        this.dueWorkInPlace(place, scope, facts, earned, true, true),
+      )
     ).answer;
     const last = result.commands.at(-1)?.value;
     if (result.status === "refused" || (last?.status === "committed" && !last.complete))
@@ -2102,7 +2133,11 @@ export class PostgreSqlCommandOwner {
     );
   }
 
-  /** Due deadlines and accepted continuations, rather than elapsed physical deltas, define work. */
+  /**
+   * Due deadlines and accepted continuations, rather than elapsed physical deltas, define work. On a
+   * place's memory, work that only a step not yet written has done is still pending: a catch-up
+   * must not complete on a write that may fail.
+   */
   async catchUpPending(
     scope: RuntimeScope,
     wallTime: bigint,
@@ -2110,16 +2145,35 @@ export class PostgreSqlCommandOwner {
     /** The place's memory, which holds the due work stepped and not yet written as done. */
     place?: PostgreSqlPlaceJournal,
   ) {
+    const pending = (owner: Pick<ClockOwnerState, "policy" | "continuation" | "nextDueAt">) =>
+      owner.policy.running &&
+      (owner.continuation ||
+        (owner.nextDueAt !== null &&
+          owner.nextDueAt <= clockEarnedSimulationTime(owner.policy, wallTime)));
     // A place's memory holds a live timeline only, never a stopped preview.
+    const facts = place?.alarmFacts(scope);
+    if (facts !== undefined) return facts.some(pending);
+    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    return owner !== undefined && !owner.previewStopped && pending(owner);
+  }
+
+  /**
+   * Whether the place is behind enough for a durable catch-up Workflow (`CATCH_UP_BEHIND_MS`): work is
+   * due and the earliest due deadline fell due that long ago. It is decided from how far behind the
+   * place is, never from how long its database took to answer; an open continuation alone is work
+   * the next alarm carries on.
+   */
+  async catchUpBehind(
+    scope: RuntimeScope,
+    wallTime: bigint,
+    ownerGeneration: bigint,
+    place?: PostgreSqlPlaceJournal,
+  ) {
     const owner =
       place?.clockFacts(scope) ?? (await this.reader.clockOwner(scope, ownerGeneration));
     if (owner === undefined || ("previewStopped" in owner && owner.previewStopped)) return false;
-    if (!owner.policy.running) return false;
-    return (
-      owner.continuation ||
-      (owner.nextDueAt !== null &&
-        owner.nextDueAt <= clockEarnedSimulationTime(owner.policy, wallTime))
-    );
+    if (!owner.policy.running || owner.nextDueAt === null) return false;
+    return wallMsBehind(owner.policy, owner.nextDueAt, wallTime) >= CATCH_UP_BEHIND_MS;
   }
 
   /** Recoverable alarm mapping; deadlines and admitted horizon are canonical database facts. */
@@ -2242,9 +2296,7 @@ export class PostgreSqlCommandOwner {
     wallTime: bigint,
   ) {
     const { policy } = owner;
-    const earned = clockEarnedSimulationTime(policy, wallTime);
-    const behind =
-      owner.nextDueAt !== null && owner.nextDueAt < earned ? earned - owner.nextDueAt : 0n;
+    const behind = simulationBehind(policy, owner.nextDueAt, wallTime);
     recordMetric(this.metrics, {
       name: "projection_lag_ms",
       tenantId: scope.tenantId,
@@ -2655,6 +2707,16 @@ function nextThrough(owner: Pick<ClockOwnerState, "nextDueAt" | "simulationTime"
  */
 export const OVERDUE_DEADLINE_LIMIT = 8;
 
+/**
+ * Decision (issue 1968, decision of 2026-12-23 21:00): a place is behind enough for a durable
+ * catch-up Workflow when the earliest work it has due fell due a minute or more of wall time ago.
+ * An owner keeping up wakes on its planned alarm, or within the 1 s recovery alarm, so work it has
+ * only just fallen due trails by about a second however far away the database is; the shortest
+ * sleep the catch-up storm curve measures (2 minutes, docs/runbooks/runtime.md "Runtime budgets and
+ * load curves") is twice this, so every measured storm still catches up through its Workflow.
+ */
+export const CATCH_UP_BEHIND_MS = 60_000;
+
 /** What a local clock advance moves to: a span past the partition's time, or an absolute time. */
 export type ClockAdvanceTarget = { readonly spanMs: bigint } | { readonly throughMs: bigint };
 
@@ -2695,12 +2757,15 @@ interface CatchUpBudget {
   used: number;
   startedAt: number;
   slowestMs: number;
+  /** Time since `startedAt` that does not count: waiting for the database while work steps in memory. */
+  uncountedMs: number;
 }
 
 const newCatchUpBudget = (): CatchUpBudget => ({
   used: 0,
   startedAt: performance.now(),
   slowestMs: 0,
+  uncountedMs: 0,
 });
 
 /** Counts a step about to start and tells whether the step count or latency budget is spent. */
@@ -2708,7 +2773,8 @@ function spent(budget: CatchUpBudget): boolean {
   const over =
     budget.used >= OVERDUE_DEADLINE_LIMIT ||
     (budget.used > 0 &&
-      performance.now() - budget.startedAt + budget.slowestMs > CATCH_UP_BUDGET_MS);
+      performance.now() - budget.startedAt - budget.uncountedMs + budget.slowestMs >
+        CATCH_UP_BUDGET_MS);
   budget.used++;
   return over;
 }
@@ -2720,6 +2786,51 @@ async function timed<T>(budget: CatchUpBudget, step: () => Promise<T>): Promise<
   } finally {
     budget.slowestMs = Math.max(budget.slowestMs, performance.now() - start);
   }
+}
+
+/**
+ * As `timed`, for a step on a place's memory (issue 1968, decision of 2026-12-23 21:00): only the
+ * step's own time on the memory counts, never the time spent waiting for the database around it (a
+ * lookup, an earlier write, a commit). A step that ran alone through PostgreSQL counts whole.
+ */
+async function timedInMemory<T extends { readonly stepMs: number | undefined }>(
+  budget: CatchUpBudget,
+  step: () => Promise<T>,
+): Promise<T> {
+  const start = performance.now();
+  let stepMs: number | undefined;
+  try {
+    const result = await step();
+    stepMs = result.stepMs;
+    return result;
+  } finally {
+    const wallMs = performance.now() - start;
+    const counted = stepMs === undefined ? wallMs : Math.min(stepMs, wallMs);
+    budget.uncountedMs += wallMs - counted;
+    budget.slowestMs = Math.max(budget.slowestMs, counted);
+  }
+}
+
+/** Simulation milliseconds the earliest deadline `nextDueAt` trails earned time by; 0 when none. */
+function simulationBehind(
+  policy: ClockOwnerState["policy"],
+  nextDueAt: bigint | null,
+  wallTime: bigint,
+): bigint {
+  const earned = clockEarnedSimulationTime(policy, wallTime);
+  return nextDueAt !== null && nextDueAt < earned ? earned - nextDueAt : 0n;
+}
+
+/** As `simulationBehind`, in wall milliseconds at the policy's speed, as `projection_lag_ms` reports. */
+function wallMsBehind(
+  policy: ClockOwnerState["policy"],
+  nextDueAt: bigint | null,
+  wallTime: bigint,
+): number {
+  return Number(
+    simulationBehind(policy, nextDueAt, wallTime) /
+      BigInt(policy.simulationMillisecondsPerWallMillisecond),
+  );
 }
 
 /** Too much due work to run before a client command; retryable once the catch-up path drains it. */
