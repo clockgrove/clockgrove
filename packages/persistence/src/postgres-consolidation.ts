@@ -47,6 +47,7 @@ import {
 } from "./postgres-consolidation-wakes.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
+import { ensureWorldGraph } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -390,6 +391,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     slot: number,
   ): Promise<readonly string[]> {
     return this.transaction(scope.tenantId, scope.worldId, async () => {
+      await ensureWorldGraph(this.client, scope);
       const result = await this.client.query(
         `WITH evidenced AS MATERIALIZED (
            SELECT DISTINCT family.id FROM clockgrove.graph_edges edge
@@ -1320,6 +1322,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
       throw new TypeError("shared scope requires audience");
     const audience = scope.audience;
     return this.transaction(scope.tenantId, scope.worldId, async () => {
+      if (audience.kind === "family") await ensureWorldGraph(this.client, scope);
       const found = await this.client.query(
         `SELECT event_id,payload_hash,simulation_time::text,payload FROM clockgrove.events e
           WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND simulation_time <= $9::bigint

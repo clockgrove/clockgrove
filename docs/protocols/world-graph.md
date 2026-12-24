@@ -71,15 +71,15 @@ Only the world's system principal, `system:world:<world>`, writes graph rows, th
 - **The causing event's transaction.** A committed world command's kernel step projects its events
   (`WorldCommandAppend.graph`). The journal writes them after `append_command`, switching the
   transaction-local principal and ceiling for that statement and restoring the caller's
-  (`writeWorldGraphInTransaction`). Provisioning writes birth placement after
-  `WorldGenesisCreated` in the genesis transaction. A command that projects nothing runs no extra
-  statement; one that projects runs three.
+  (`writeWorldGraphInTransaction`). Provisioning writes birth placement in the genesis
+  transaction; [kept worlds](kept-worlds.md), when first asked. A command projecting nothing runs no extra
+  statement; one projecting runs three.
 - **The rebuild** (`rebuildWorldGraph`), as the same principal. It projects birth placement, then
   reads every partition's events through `JournalRangeReader` in pages of 2,000, partitions in ID
   order, writing each page before reading the next. It returns a `cursor` (each partition's next
   sequence) to resume from; `maxPages` bounds one run. A resumed run reads earlier events without
-  writing, for the entities they created. No runtime code, job or schedule calls it: a caller that
-  needs a rebuild wires its own.
+  writing, for the entities they created. No runtime code, job or schedule calls it: a caller
+  needing a rebuild wires its own.
 
 Row-level security enforces the writer: an insert must come from that principal as session
 principal and cite an event of the same tenant, world and timeline whose privacy class is the row's

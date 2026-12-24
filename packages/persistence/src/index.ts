@@ -42,6 +42,7 @@ export * from "./postgres-ingestion.js";
 export * from "./postgres-inspector-audit.js";
 export * from "./postgres-journal.js";
 export * from "./postgres-journal-range.js";
+export * from "./postgres-kept-worlds.js";
 export * from "./postgres-lifecycle-workflows.js";
 export * from "./postgres-mcp-bindings.js";
 export * from "./postgres-mcp-installations.js";
@@ -109,7 +110,12 @@ export * from "./postgres-world-graph.js";
 export * from "./postgres-world-mcp-admission.js";
 export * from "./postgres-world-modes.js";
 export * from "./postgres-world-owner.js";
-export * from "./postgres-world-provisioning.js";
+export {
+  PostgreSqlWorldProvisioningStore,
+  type PostgreSqlWorldProvisioningTestHooks,
+  ProvisioningFaultInjectedError,
+  type ProvisioningFaultPoint,
+} from "./postgres-world-provisioning.js";
 export * from "./r2-bucket.js";
 export * as postgresSchema from "./schema.js";
 export * from "./trace-context.js";

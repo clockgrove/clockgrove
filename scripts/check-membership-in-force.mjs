@@ -69,6 +69,10 @@ export const ALLOWED = new Map([
     "Branch retirement deletes the retired branch's own membership rows. It admits no one: only the world's registered system principal may call it.",
   ],
   [
+    "clockgrove.delete_kept_worlds(text,text[]):world_memberships",
+    "Expiry (issue 2164) deletes an expired kept world's own membership rows with the world. It admits no one: only clockgrove.expire_idle_worlds calls it.",
+  ],
+  [
     "clockgrove.branch_membership_revoked(text,text,text,text,text):local_member",
     "A refusal read: any revoked branch-local row withdraws the membership the branch inherits from the live timeline, whatever its commit time. The rule would hide exactly the rows that refuse.",
   ],

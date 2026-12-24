@@ -36,16 +36,31 @@ interface Step {
   readonly payload: unknown;
 }
 
-/**
- * One verified canonical journal command with exactly one lifecycle event on the first space's stream. Every
- * identifier derives from the genesis command id, so a retried step presents identical bytes and the
- * journal replays its stored receipt instead of appending again.
- */
+/** The ID of the lifecycle event a birth step appends. */
+export const lifecycleEventId = (stepId: string) =>
+  decodeOpaqueId(`${worldProvisioningCommandId(stepId)}:event`, "EventId");
+
+/** One lifecycle step as its own command with its one event. */
 function lifecycleRequest(
   authorization: RuntimeAuthorizationContext,
   birth: GenesisBirth,
   partition: BirthPartition,
   step: Step,
+): JournalExecuteRequest {
+  return stepsRequest(authorization, birth, partition, step, [step]);
+}
+
+/**
+ * One verified canonical journal command with one lifecycle event per step on the first space's stream. Every
+ * identifier derives from the genesis command id, so a retried step presents identical bytes and the
+ * journal replays its stored receipt instead of appending again.
+ */
+function stepsRequest(
+  authorization: RuntimeAuthorizationContext,
+  birth: GenesisBirth,
+  partition: BirthPartition,
+  step: Omit<Step, "eventType">,
+  steps: readonly Step[],
 ): JournalExecuteRequest {
   const { tenantId, worldId, timelineId } = birth.world;
   const binding = decodeActorTargetBinding({
@@ -100,40 +115,36 @@ function lifecycleRequest(
     commandBytes: canonicalBytes(rawCommand),
     route,
     authorityDecision,
-    events: [
-      {
-        schemaVersion: 2,
-        eventId: decodeOpaqueId(`${commandId}:event`, "EventId"),
-        type: step.eventType,
-        ...route,
-        simulationTime: simulationTimeMs(birth.clock.epoch),
-        correlationId: decodeOpaqueId(birth.genesisCommandId, "CorrelationId"),
-        attribution: decodeAttributionEnvelope({
-          ...attribution,
-          authorityDecisionId: authorityDecision.authorityDecisionId,
-        }),
-        policyVersions: {},
-        privacyClass: decodePrivacyCategory("public_scene"),
-        payloadHash: computePayloadHash(step.payload),
-        payload: step.payload,
-      },
-    ],
+    events: steps.map((each) => ({
+      schemaVersion: 2,
+      eventId: lifecycleEventId(each.commandId),
+      type: each.eventType,
+      ...route,
+      simulationTime: simulationTimeMs(birth.clock.epoch),
+      correlationId: decodeOpaqueId(birth.genesisCommandId, "CorrelationId"),
+      attribution: decodeAttributionEnvelope({
+        ...attribution,
+        authorityDecisionId: authorityDecision.authorityDecisionId,
+      }),
+      policyVersions: {},
+      privacyClass: decodePrivacyCategory("public_scene"),
+      payloadHash: computePayloadHash(each.payload),
+      payload: each.payload,
+    })),
     dispatches: [],
-    stableResult: { commandId, eventType: step.eventType },
+    stableResult: { commandId, eventType: steps.at(-1)?.eventType },
     projectionDelta: null,
   };
   verifyJournalRequest(request, JOURNAL_EVENT_REGISTRY);
   return request;
 }
 
-export function genesisCreatedRequest(
-  authorization: RuntimeAuthorizationContext,
+function genesisStep(
   birth: GenesisBirth,
   partitions: readonly BirthPartition[],
   caseId: string,
-  first: BirthPartition,
-): JournalExecuteRequest {
-  return lifecycleRequest(authorization, birth, first, {
+): Step {
+  return {
     commandId: birth.genesisCommandId,
     commandType: "CreateWorldGenesis",
     eventType: WORLD_GENESIS_CREATED,
@@ -152,16 +163,11 @@ export function genesisCreatedRequest(
       seedCommands: birth.seedCommands.length,
       expectedSeedProjectionHash: birth.expectedSeedProjectionHash,
     },
-  });
+  };
 }
 
 /** The recorded kernel events of one seed command, typed-node encoded inside a single lifecycle event. */
-export function seedCommandAppliedRequest(
-  authorization: RuntimeAuthorizationContext,
-  birth: GenesisBirth,
-  first: BirthPartition,
-  index: number,
-): JournalExecuteRequest {
+function seedCommandStep(birth: GenesisBirth, index: number): Step {
   const seed = birth.seedCommands[index];
   if (seed === undefined) throw new RangeError(`seed command ${index} does not exist`);
   const events = birth.events.filter(
@@ -171,7 +177,7 @@ export function seedCommandAppliedRequest(
       "commandId" in event &&
       event.commandId === seed.commandId,
   );
-  return lifecycleRequest(authorization, birth, first, {
+  return {
     commandId: seed.commandId,
     commandType: seed.type,
     eventType: WORLD_SEED_COMMAND_APPLIED,
@@ -183,16 +189,11 @@ export function seedCommandAppliedRequest(
       eventCount: events.length,
       events: encodeCanonicalNode(events),
     },
-  });
+  };
 }
 
-export function projectionVerifiedRequest(
-  authorization: RuntimeAuthorizationContext,
-  birth: GenesisBirth,
-  first: BirthPartition,
-  reconstructedHash: string,
-): JournalExecuteRequest {
-  return lifecycleRequest(authorization, birth, first, {
+function projectionStep(birth: GenesisBirth, reconstructedHash: string): Step {
+  return {
     commandId: `${birth.genesisCommandId}:projection-verified`,
     commandType: "VerifyWorldProjection",
     eventType: WORLD_PROJECTION_VERIFIED,
@@ -200,16 +201,11 @@ export function projectionVerifiedRequest(
       expectedSeedProjectionHash: birth.expectedSeedProjectionHash,
       reconstructedSeedProjectionHash: reconstructedHash,
     },
-  });
+  };
 }
 
-export function worldReadyRequest(
-  authorization: RuntimeAuthorizationContext,
-  birth: GenesisBirth,
-  first: BirthPartition,
-  installationId: string,
-): JournalExecuteRequest {
-  return lifecycleRequest(authorization, birth, first, {
+function readyStep(birth: GenesisBirth, installationId: string): Step {
+  return {
     commandId: `${birth.genesisCommandId}:world-ready`,
     commandType: "MarkWorldReady",
     eventType: WORLD_READY,
@@ -219,5 +215,52 @@ export function worldReadyRequest(
       installationId,
       seedProjectionHash: birth.expectedSeedProjectionHash,
     },
-  });
+  };
+}
+
+export const genesisCreatedRequest = (
+  authorization: RuntimeAuthorizationContext,
+  birth: GenesisBirth,
+  partitions: readonly BirthPartition[],
+  caseId: string,
+  first: BirthPartition,
+) => lifecycleRequest(authorization, birth, first, genesisStep(birth, partitions, caseId));
+
+export const seedCommandAppliedRequest = (
+  authorization: RuntimeAuthorizationContext,
+  birth: GenesisBirth,
+  first: BirthPartition,
+  index: number,
+) => lifecycleRequest(authorization, birth, first, seedCommandStep(birth, index));
+
+export const projectionVerifiedRequest = (
+  authorization: RuntimeAuthorizationContext,
+  birth: GenesisBirth,
+  first: BirthPartition,
+  reconstructedHash: string,
+) => lifecycleRequest(authorization, birth, first, projectionStep(birth, reconstructedHash));
+
+export const worldReadyRequest = (
+  authorization: RuntimeAuthorizationContext,
+  birth: GenesisBirth,
+  first: BirthPartition,
+  installationId: string,
+) => lifecycleRequest(authorization, birth, first, readyStep(birth, installationId));
+
+/** A whole birth as one command: the events its stages append one by one, in their order. */
+export function worldBornRequest(
+  authorization: RuntimeAuthorizationContext,
+  birth: GenesisBirth,
+  partitions: readonly BirthPartition[],
+  caseId: string,
+  first: BirthPartition,
+  installationId: string,
+): JournalExecuteRequest {
+  const genesis = genesisStep(birth, partitions, caseId);
+  return stepsRequest(authorization, birth, first, genesis, [
+    genesis,
+    ...birth.seedCommands.map((_seed, index) => seedCommandStep(birth, index)),
+    projectionStep(birth, birth.expectedSeedProjectionHash),
+    readyStep(birth, installationId),
+  ]);
 }
