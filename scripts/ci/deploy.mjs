@@ -12,7 +12,12 @@ import {
   fixtureDatabaseIsolationQuery,
   runtimeRoleIsolationQuery,
 } from "../database/isolation.mjs";
-import { resolveSchemaRelease, schemaBaseline, unclaimedBaseline } from "../database/lib.mjs";
+import {
+  recordedUpgrades,
+  resolveSchemaRelease,
+  schemaBaseline,
+  unclaimedBaseline,
+} from "../database/lib.mjs";
 import { recreatedNotice } from "../database/migrate.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
@@ -850,7 +855,10 @@ async function checkProvisioningCase({ connectionString, pack, target, config })
       if (!schema.unclaimed && schema.stamp !== (await schemaBaseline()).stamp) return;
     } else {
       // An unknown release may lack the provisioning table entirely.
-      const { refusal } = await resolveSchemaRelease(schema.stamp);
+      const recorded = await recordedUpgrades(
+        async (sql) => (await client.query(sql)).rows[0].value,
+      );
+      const { refusal } = await resolveSchemaRelease(schema.stamp, recorded);
       if (refusal) assert.fail(migrationFailure(`Error: ${refusal}`));
     }
 

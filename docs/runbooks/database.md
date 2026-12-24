@@ -4,20 +4,19 @@ PostgreSQL journal events are canonical; actors, queues, caches, indexes, snapsh
 
 ## Schema upgrades
 
-Pair each [baseline](../../db/schema) change with data-preserving, transaction-safe `db/migrations/N.sql` upgrading release N−1, including policies, ownership and grants. Deploy handles transactions, tracking and stamping.
-
-Append `{"baseline":"…","upgrade":"…"}` to [releases.json](../../db/migrations/releases.json) at index N using these SHA-256 digests (upgrade null at zero).
+Change [`db/schema`](../../db/schema) and add one data-preserving file that upgrades existing databases:
 
 ```bash
-(export LC_ALL=C; for f in db/schema/*.sql; do printf '%s\0' "${f##*/}"; cat "$f"; done) | sha256sum
-sha256sum "db/migrations/$N.sql"
+touch "db/migrations/$(date -u +%Y%m%d%H%M)-what-it-does.sql"
 ```
 
-`pnpm check` freezes releases against `origin/main` or `CONTRACT_BASE_COMMIT`, verifies digests, rejects missing or edited upgrades and parses (without executing) ≥1 PostgreSQL statement per upgrade.
+Edit no list and take no number: `releases.json` is closed. Include policies, ownership and grants; deploy handles transactions, tracking and stamping. Upgrades run in name order. If `db:verify` refuses yours, rewrite it against current `main` and rename it with the current minute.
 
-With full Git history, `pnpm run db:verify` compares upgraded and fresh schema dumps and role metadata, covering tables, columns, types, constraints, indexes, functions, triggers, policies, roles, memberships and grants. Replay starts at the preceding release. Verify data preservation separately.
+`pnpm check` (against `origin/main` or `CONTRACT_BASE_COMMIT`) refuses a schema change without a new upgrade, an edited or removed upgrade, transaction control, an empty file and a name over a day ahead.
 
-[Deploy](infrastructure.md#database-upgrades) reads `clockgrove`’s `clockgrove baseline sha256:<digest>` comment. Numbered SQL commits in order with the new comment and file numbers and SHA-256 digests in `clockgrove_release.schema_upgrades`. Fresh histories start empty. Matching stamps skip upgrades.
+`pnpm run db:verify` (full Git history) upgrades from `main`, and from each earlier state that would run a later-named upgrade after yours. Each must equal a fresh installation's schema dump and roles, so clashing upgrades fail. Verify data preservation separately.
+
+[Deploy](infrastructure.md#database-upgrades) applies, in one transaction, files missing from `clockgrove_release.named_upgrades`; new databases record all. Databases with a numbered release's `clockgrove baseline sha256:<digest>` comment first get missing numbers.
 
 ## Local prerequisites and isolation
 

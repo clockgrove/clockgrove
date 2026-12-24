@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
-import releases from "../../../db/migrations/releases.json" with { type: "json" };
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { deployDatabase, recordDeploymentPhase } from "../../../scripts/ci/deploy.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
@@ -12,7 +11,7 @@ import { restrictedRoleKeys } from "../../../scripts/database/deployment-roles.m
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { installReleasedSchema } from "../../../scripts/database/verify-releases.mjs";
+import { installSchemaAt, upgradeStarts } from "../../../scripts/database/verify-releases.mjs";
 import {
   bundleLocalWorker,
   type LocalDatabaseFixture,
@@ -58,12 +57,12 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
   const workerScript = await bundleLocalWorker(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const { tools, environment } = fixture;
-    const current = releases.length - 1;
+    const { stamp: current } = await database.schemaBaseline();
     const pack = path.resolve(import.meta.dirname, "../../../worlds/fixture");
-    await installReleasedSchema(tools, environment, current - 1);
+    await installSchemaAt(tools, environment, upgradeStarts()[0]);
     const query = async (sql: string) => (await database.psqlQuery(tools, environment, sql)).trim();
     const stamp = () => query("SELECT obj_description('clockgrove'::regnamespace, 'pg_namespace')");
-    expect(await stamp()).toBe(`clockgrove baseline sha256:${releases.at(-2)?.baseline}`);
+    expect(await stamp()).not.toBe(current);
     const serve = async <T>(
       mode: "provision" | "resume",
       play: (world: LocalWorldReady) => Promise<T>,
@@ -188,12 +187,7 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
       });
       expect(outcome).toBe("present");
     });
-    expect(await stamp()).toBe(`clockgrove baseline sha256:${releases.at(-1)?.baseline}`);
-    expect(
-      await query(
-        "SELECT version, digest FROM clockgrove_release.schema_upgrades ORDER BY version",
-      ),
-    ).toBe(`${current}|${releases.at(-1)?.upgrade}`);
+    expect(await stamp()).toBe(current);
     expect(await serve("resume", (world) => snapshot(world, ids))).toEqual(before);
   });
 });

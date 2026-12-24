@@ -82,7 +82,7 @@ at that commit into `clockgroveDeployDigest`.
   The build bundles only `infra/wrangler/ci.json` and `infra/wrangler/mcp-fixture.json`.
   A world's media desk uses its Worker and its image's `apps/media-desk/` sources.
   World deployments exclude `local.json`.
-- Database setup uses `scripts/database/migrate.mjs`, `scripts/database/` grants and `db/schema/*.sql`.
+- Database setup uses `scripts/database/migrate.mjs`, `scripts/database/` grants, `db/schema/` and `db/migrations/`.
 - Verification uses `scripts/test-cloud.mjs`, `tests/cloud/`, `vitest.workspace.ts` and
   `worlds/fixture/` manifest, resources and deploy settings. Even with `--project cloud`,
   Vitest loads project configurations under `packages/*` and their imports.
