@@ -15,6 +15,7 @@ import {
   replayVisitorSense,
   type SoundHearing,
   standingSoundChanges,
+  standingSoundHeard,
   type VisitorMap,
   type VisitorSenseFact,
   type VisitorSenses,
@@ -48,7 +49,12 @@ type Attribution = Pick<
 >;
 type Visitor = Required<Attribution>;
 type Listener = Visitor & { readonly spaceId: SpaceId };
-type Hearing = SoundHearing & Visitor & { readonly act: Act };
+type Hearing = SoundHearing &
+  Visitor & {
+    readonly act: Act;
+    /** The exit it was heard through then; absent when it was in the listener's room. */
+    readonly exit?: string;
+  };
 type Draft = Pick<
   JournalEventDraft<typeof VISITOR_SENSE | typeof VISITOR_HEARING, Sense | Hearing>,
   "schemaVersion" | "eventId" | "type" | "privacyClass" | "payload" | "payloadHash"
@@ -172,10 +178,12 @@ function settle(input: Settlement | PhysicalSettlement) {
       new Set(burningSpaces(after, senses)),
       { before: current.state, after },
     )) {
+      const { exit } = standingSoundHeard(policy, hearing.soundId, hearing.spaceId, after) ?? {};
       append(VISITOR_HEARING, {
         ...hearing,
         ...recipients.get(hearing.personaId)!,
         act: action.kind,
+        ...(exit === undefined ? {} : { exit }),
       });
     }
   }
@@ -234,9 +242,11 @@ function decodePrivateFact(row: RecordRow): Sense | Hearing {
     )
       return { kind: payload.kind, personaId, objectId, burning: payload.burning };
   }
+  // A hearing journaled before its exit was recorded has none.
+  const exit = "exit" in payload ? payload.exit : undefined;
   if (
     row.type === VISITOR_HEARING &&
-    count === 9 &&
+    (exit === undefined ? count === 9 : count === 10 && typeof exit === "string") &&
     "principalId" in payload &&
     "worldMembershipId" in payload &&
     (payload.kind === "sound-stopped" || payload.kind === "sound-returned") &&
@@ -260,6 +270,7 @@ function decodePrivateFact(row: RecordRow): Sense | Hearing {
       commandId: decodeOpaqueId(payload.commandId, "CommandId"),
       text: payload.text,
       act: payload.act,
+      ...(typeof exit === "string" ? { exit } : {}),
     };
   }
   return malformed();

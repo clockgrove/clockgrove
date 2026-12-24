@@ -47,6 +47,7 @@ type PlayerAnswer = {
     | "skill"
     | "together"
     | "holding"
+    | "heardSince"
   >]: GameAnswer[K];
 } & {
   moves?: number;
@@ -63,6 +64,8 @@ type PlayerAnswer = {
   together?: NonNullable<GameAnswer["together"]>;
   /** The player's own pieces, and what the pack lets them tell of the others'. */
   holding?: NonNullable<GameAnswer["holding"]>;
+  /** The sound changes they heard since their own last action, by others' doing. */
+  heardSince?: NonNullable<GameAnswer["heardSince"]>;
   narrator?: Narrator;
   ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
   look:
@@ -150,7 +153,9 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     outcome: answer.outcome,
     inventory: answer.inventory.map(named),
     sounds: answer.sounds,
+    heard: answer.heard,
     changes: answer.changes,
+    ...(answer.heardSince === undefined ? {} : { heardSince: answer.heardSince }),
     found: answer.found,
     explanations: answer.explanations,
     ...(answer.lightLeft === undefined ? {} : { lightLeft: answer.lightLeft }),

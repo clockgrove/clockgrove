@@ -16,6 +16,7 @@ import {
   type SettingsView,
 } from "@clockgrove/contracts";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { SignJWT } from "jose";
 import { expect, vi } from "vitest";
 import {
   type FixtureSource,
@@ -24,9 +25,10 @@ import {
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import { LOCAL_TEST_PRINCIPALS } from "../../runtime/local/test-auth.js";
 import { createTestIssuer } from "../../runtime/local/test-issuer.js";
+import { guestIssuerPort } from "../../runtime/src/guest-shared.js";
 import { type MediaDeskPort, mediaDeskSigner } from "../../runtime/src/media-desk.js";
 import { composeTrustedIssuers } from "../../runtime/src/trusted-issuers.js";
-import { allowedMediaOf } from "../../runtime/src/visitors.js";
+import { allowedMediaOf, guestMediaOf } from "../../runtime/src/visitors.js";
 import { RuntimeWorker } from "../../runtime/src/worker.js";
 import { authenticationFixture } from "../../runtime/test/auth-fixture.js";
 import { createDesk } from "../src/desk.js";
@@ -52,30 +54,35 @@ export const answers = JSON.parse(
 export const before: PrivateGameAnswer = decodePrivateGameAnswer(answers.ada[0]);
 export const answer: PrivateGameAnswer = decodePrivateGameAnswer(answers.ada[1]);
 
-/** The visitor fixture pack, its visitor policy allowing these media kinds. */
-async function pack(allowedMedia: readonly string[]): Promise<FixtureSource> {
+/** The visitor fixture pack, its visitor policy allowing these media kinds, and these to guests. */
+async function pack(
+  allowedMedia: readonly string[],
+  guestMedia?: readonly string[],
+): Promise<FixtureSource> {
   const source = await buildVisitorWorldSource();
   const policy = decodeResource(source.resources[POLICY]!, POLICY) as Record<string, unknown>;
-  const bytes = encodeResource({ ...policy, allowedMedia });
+  const bytes = encodeResource({
+    ...policy,
+    allowedMedia,
+    ...(guestMedia && { sharedGuests: true, guestMedia }),
+  });
   source.resources[POLICY] = bytes;
   source.manifest.policies.find((entry: { path: string }) => entry.path === POLICY).sha256 =
     await sha256Hex(bytes);
   return source;
 }
 
-/** A desk with the owner's budget, behind its HTTP server, and a world whose Settings read asks it. */
-export async function deskAndWorld(budgetMicrousd: number) {
-  const recorded = await recordedDeps("clear", { budgetMicrousd });
-  const desk = await createDesk(recorded.deps);
-  const real = createPictures(await readLook(here("fixtures/pictures/ink/picture")));
-  const draw = vi.fn(real.picture);
-  const server: Server = createDeskServer(desk, {
-    ownerToken: OWNER_TOKEN,
-    pictures: { look: real.look, picture: draw },
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+const GUEST = "urn:clockgrove:private-games";
 
+/**
+ * The world whose Settings read asks the desk at `url`: its visitor signed in by a trusted issuer
+ * whose token grants media, or, with `guest`, a guest of its shared space with the token its own
+ * private games issued.
+ */
+export async function visitorWorld(
+  { url, recorded }: { url: string; recorded: Awaited<ReturnType<typeof recordedDeps>> },
+  guest = false,
+) {
   const issuer = await createTestIssuer();
   const identity = decodeOpaqueId("identity-media", "ExternalIdentityId");
   const provider = composeTrustedIssuers(
@@ -83,19 +90,39 @@ export async function deskAndWorld(budgetMicrousd: number) {
       TRUSTED_ISSUERS: JSON.stringify([{ ...issuer.setting, claims: { media: "media" } }]),
       PROVIDER_ENVIRONMENT: "ci",
     },
-    async (iss, subject) => (iss === issuer.issuer && subject === "player" ? identity : undefined),
+    async (iss, subject) =>
+      (guest ? iss === GUEST : iss === issuer.issuer) && subject === "player"
+        ? identity
+        : undefined,
+    {
+      guest: guestIssuerPort(
+        GUEST,
+        async () =>
+          Response.json({
+            issuer: GUEST,
+            subject: "player",
+            audience: ["guests"],
+            issuedAt: 1,
+            expiresAt: 2,
+            scope: SCOPE,
+          }),
+        "https://local",
+      ),
+    },
   );
+  const principal = guest
+    ? decodeOpaqueId("guest:player", "PrincipalId")
+    : LOCAL_TEST_PRINCIPALS.observer.principalId;
   const fixture = authenticationFixture(
     {
       provider,
       mapping: {
         resolvePrincipal: async (id) =>
-          id.externalIdentityId === identity
-            ? LOCAL_TEST_PRINCIPALS.observer.principalId
-            : undefined,
+          id.externalIdentityId === identity ? principal : undefined,
       },
     },
     "observer",
+    principal,
   );
   fixture.setWorldGrants(
     ["runtime:no-op", "runtime:world-observe"].map((grant) => decodeOpaqueId(grant, "GrantRef")),
@@ -118,19 +145,25 @@ export async function deskAndWorld(budgetMicrousd: number) {
     fetch: deskFetch,
   };
   let installed = await pack(ALL);
+  const policies = () =>
+    Object.entries(installed.resources)
+      .filter(([path]) => path.startsWith("policies/"))
+      .map(([path, bytes]) => decodeResource(bytes, path));
   const worker = new RuntimeWorker(fixture.authenticator, {
     getSpace: unused,
     sceneConnection: vi.fn(async () => new Response(null, { status: 204 })),
-    allowedMedia: async () =>
-      allowedMediaOf(
-        Object.entries(installed.resources)
-          .filter(([path]) => path.startsWith("policies/"))
-          .map(([path, bytes]) => decodeResource(bytes, path)),
-      ),
+    allowedMedia: async () => allowedMediaOf(policies()),
+    guestMedia: async () => guestMediaOf(policies()),
     mediaDesk,
   });
   const token = (granted: readonly string[]) =>
-    issuer.mint("player", { claims: { media: granted } });
+    guest
+      ? new SignJWT({ media: granted })
+          .setProtectedHeader({ alg: "HS256" })
+          .setIssuer(GUEST)
+          .setSubject("player")
+          .sign(new TextEncoder().encode("a-guest-key-of-thirty-two-bytes!"))
+      : issuer.mint("player", { claims: { media: granted } });
   /** The visitor's Settings read with these fields beside the scope, as the world answers it. */
   const ask = async (granted: readonly string[], fields: object) =>
     worker.fetch(
@@ -149,6 +182,31 @@ export async function deskAndWorld(budgetMicrousd: number) {
     expect(response.status).toBe(200);
     return decodeSettingsView(await response.json());
   };
+  return {
+    ask,
+    read,
+    signer,
+    deskFetch,
+    install: async (kinds: readonly string[], guestKinds?: readonly string[]) => {
+      installed = await pack(kinds, guestKinds);
+    },
+  };
+}
+
+/** A desk with the owner's budget, behind its HTTP server, and a world whose Settings read asks it. */
+export async function deskAndWorld(budgetMicrousd: number) {
+  const recorded = await recordedDeps("clear", { budgetMicrousd });
+  const desk = await createDesk(recorded.deps);
+  const real = createPictures(await readLook(here("fixtures/pictures/ink/picture")));
+  const draw = vi.fn(real.picture);
+  const server: Server = createDeskServer(desk, {
+    ownerToken: OWNER_TOKEN,
+    pictures: { look: real.look, picture: draw },
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  const { ask, read, signer, deskFetch, install } = await visitorWorld({ url, recorded });
   const close = async () => {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -165,9 +223,7 @@ export async function deskAndWorld(budgetMicrousd: number) {
     read,
     signer,
     close,
-    install: async (kinds: readonly string[]) => {
-      installed = await pack(kinds);
-    },
+    install,
   };
 }
 

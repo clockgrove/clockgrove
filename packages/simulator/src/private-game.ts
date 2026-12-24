@@ -23,7 +23,9 @@ import {
   emptyVisitorSenses,
   fitDenial,
   freeHands,
+  type HeardSound,
   type HelpKind,
+  heardStandingSounds,
   helperDenial,
   type LadenEffects,
   type LiveDecisionRecord,
@@ -739,6 +741,10 @@ export interface SoundExplanation {
   /** The kind of action that caused it, given only when that action is the hearer's own. */
   readonly act?: GameAction["kind"];
   readonly position: number;
+  /** The standing sound's description, as `heard` names it; never its id. */
+  readonly sound?: string;
+  /** The exit it was heard through, as `heard` gives it; absent when it is in the hearer's room. */
+  readonly exit?: string;
 }
 
 /** One position of a game's shared world, with each visitor's place in it. */
@@ -970,6 +976,8 @@ export interface GameAnswer extends Guest {
   readonly speech?: readonly PrivateGameSpeech[];
   readonly refusal?: Refusal;
   readonly sounds?: readonly string[];
+  /** Each sound in `sounds`, by its description, with the exit it is heard through. */
+  readonly heard?: readonly HeardSound[];
   /**
    * In a game with limited light: the light, by the pack's id and name, and how much of its
    * capacity is left.
@@ -981,6 +989,12 @@ export interface GameAnswer extends Guest {
     readonly capacity: number;
   };
   readonly changes?: readonly SoundExplanation[];
+  /**
+   * The sound changes others' actions made this visitor hear since their own action before this
+   * answer's, in order, as `whySounds()` gives them. In a game played in rounds it goes back a
+   * round of orders and has their own too, because a settled round is read, not answered.
+   */
+  readonly heardSince?: readonly SoundExplanation[];
   readonly found?: readonly {
     readonly id: ObjectId;
     readonly name: string;
@@ -3540,6 +3554,32 @@ export function createPrivateGameWorld(
       }));
       return { pieces, others: counted.map(({ id, name, count }) => ({ id, name, count })) };
     }
+    /** These turns' sound changes as this visitor heard them, in their own positions. */
+    function heardIn(span: readonly Turn[]): SoundExplanation[] {
+      const mine = span.flatMap(({ heard }) =>
+        heard.filter((hearing) => hearing.guestId === guestId),
+      );
+      if (!mine.length) return [];
+      const { at } = ownJournal(journal, guestId);
+      return mine.map(({ change: { act, ...change } }) => {
+        // Another visitor's action is not the hearer's to know: only what they heard.
+        const cause = at(change.cause);
+        return {
+          ...change,
+          cause: cause ?? at(change.position)!,
+          ...(cause !== undefined && { act }),
+          position: at(change.position)!,
+        };
+      });
+    }
+    /** What `heardSince` gives; `acted` when the answer is to the visitor's latest action. */
+    function heardSince(acted: boolean) {
+      if (!hasSounds) return [];
+      const rounds = policy.game?.rounds;
+      const own = turns.flatMap((turn, index) => (turn.actor === guestId ? [index] : []));
+      const from = own.at(-(rounds?.orders.maximum ?? 1) - (acted ? 1 : 0)) ?? 0;
+      return heardIn(turns.slice(from).filter((turn) => rounds || turn.actor !== guestId));
+    }
     function read(
       refusal?: Refusal,
       found?: GameAnswer["found"],
@@ -3563,6 +3603,8 @@ export function createPrivateGameWorld(
       const policy = seenPolicy(current());
       const score = earned.reduce((sum, point) => sum + values.get(point.id)!, 0) - table.charges;
       const rank = titles.find((title) => title.score <= score)?.title;
+      // Only an action's own answer passes `changes`.
+      const since = heardSince(changes !== undefined);
       const answer = {
         gameId,
         guestId,
@@ -3593,17 +3635,17 @@ export function createPrivateGameWorld(
             .map(({ id }) => inhabitant(id)),
         ],
         ...(hasSounds
-          ? {
-              sounds: audibleStandingSounds(
-                policy,
-                spaceId,
-                new Set(burningSpaces(state, senses)),
-                state,
-              ),
-            }
+          ? (() => {
+              const burning = new Set(burningSpaces(state, senses));
+              return {
+                sounds: audibleStandingSounds(policy, spaceId, burning, state),
+                heard: heardStandingSounds(policy, spaceId, burning, state),
+              };
+            })()
           : {}),
         ...(found?.length ? { found } : {}),
         ...(changes?.length ? { changes } : {}),
+        ...(since.length ? { heardSince: since } : {}),
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
         ...(ruling && { ruling }),
         ...(speech?.length ? { speech } : {}),
@@ -7310,7 +7352,12 @@ export function createPrivateGameWorld(
           ]),
         );
         for (const hearing of soundChanges(cause, before, listening, state, senses)) {
-          const sound = standingSoundHeard(policy, hearing.soundId, hearing.spaceId, state)!;
+          const { text: sound } = standingSoundHeard(
+            policy,
+            hearing.soundId,
+            hearing.spaceId,
+            state,
+          )!;
           echoes.push({
             personaId: hearing.personaId,
             line:
@@ -7321,12 +7368,20 @@ export function createPrivateGameWorld(
         }
         for (const hearing of hearingsOf(cause, before, placed, state, senses)) {
           const position = journal.push({ kind: "hearing", cause, hearing });
+          const { sound, exit } = standingSoundHeard(
+            policy,
+            hearing.soundId,
+            hearing.spaceId,
+            state,
+          )!;
           const change = {
             kind: hearing.kind,
             text: hearing.text,
             cause,
             act: kind,
             position,
+            sound,
+            ...(exit === undefined ? {} : { exit }),
           };
           const listener = members.find((member) => member.personaId === hearing.personaId)!;
           heard.push({ guestId: listener.guestId, change });
@@ -8167,25 +8222,7 @@ export function createPrivateGameWorld(
               : [],
           ),
         ),
-      whySounds: () => {
-        const { at } = ownJournal(journal, guestId);
-        return clonePlain(
-          turns.flatMap((turn) =>
-            turn.heard
-              .filter((hearing) => hearing.guestId === guestId)
-              .map(({ change: { act, ...change } }) => {
-                // Another visitor's action is not the hearer's to know: only what they heard.
-                const cause = at(change.cause);
-                return {
-                  ...change,
-                  cause: cause ?? at(change.position)!,
-                  ...(cause !== undefined && { act }),
-                  position: at(change.position)!,
-                };
-              }),
-          ),
-        );
-      },
+      whySounds: () => clonePlain(heardIn(turns)),
       snapshot,
       visitors: () =>
         members.map((member) => ({

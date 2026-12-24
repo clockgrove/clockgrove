@@ -26,6 +26,11 @@ export function allowedMediaOf(policies: readonly unknown[]): readonly MediaKind
   return visitorPolicyOf(policies)?.allowedMedia ?? [];
 }
 
+/** The media kinds the world's visitor policy grants a shared-space guest; none unless it says so. */
+export function guestMediaOf(policies: readonly unknown[]): readonly MediaKind[] {
+  return visitorPolicyOf(policies)?.guestMedia ?? [];
+}
+
 /** What the world's visitor policy lets visitors bring; undefined when it declares nothing. */
 export function bringingOf(policies: readonly unknown[]): BringingPolicy | undefined {
   return visitorPolicyOf(policies)?.bringing;
