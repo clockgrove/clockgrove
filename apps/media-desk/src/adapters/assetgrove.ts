@@ -1,13 +1,57 @@
-// The Maker over Assetgrove's published library. The library supplies the model routes, reference
-// labelling, the per-call spending cap and the AI marks; the desk adds up what calls spend together.
+// The Maker and the Mixer over Assetgrove's published library. The library supplies the model
+// routes, reference labelling, the per-call spending cap, the mixing and the AI marks; the desk adds
+// up what calls spend together.
 import {
   type Context,
   type Cost,
   make,
+  mixScene,
   type Route,
   readPicture,
+  type SceneProfile,
 } from "@clockgrove/assetgrove-make";
-import { DEFAULT_READER, type MakeCost, type Maker } from "../ports.js";
+import { DEFAULT_READER, type MakeCost, type Maker, type Mixer } from "../ports.js";
+
+/**
+ * Decisions: 24 kHz carries ambience and short effects in a third of CD rate's bytes; −16 LUFS
+ * (±1, true peak −1 dBTP) is the common loudness for speech and ambience on phones.
+ */
+export const SOUND_PROFILE: SceneProfile = {
+  sampleRate: 24_000,
+  loudness: { target: -16, tolerance: 1, truePeakCeiling: -1, encoderHeadroom: 1 },
+};
+
+/** Mixes through the library's `mixScene` into MP3, which it encodes itself, needing no FFmpeg. */
+export function assetgroveMixer(): Mixer {
+  return {
+    async mix(parts, files, { signal }) {
+      const mixed = await mixScene({ parts: [...parts], formats: ["mp3"] }, files, SOUND_PROFILE, {
+        signal,
+      });
+      const [output] = mixed.outputs;
+      if (output === undefined) throw new Error("The mix gave no clip");
+      return {
+        bytes: output.bytes,
+        mediaType: output.mediaType,
+        transcript: mixed.transcript.map(({ id, start, end, name }) => ({
+          id,
+          start,
+          end,
+          name: name ?? "",
+        })),
+      };
+    },
+    async seconds(bytes, { signal }) {
+      const alone = await mixScene(
+        { parts: [{ id: "alone", file: "alone", role: "effect", start: 0, name: "alone" }] },
+        new Map([["alone", bytes]]),
+        SOUND_PROFILE,
+        { signal },
+      );
+      return alone.transcript[0]?.end ?? 0;
+    },
+  };
+}
 
 export interface AssetgroveRoute {
   readonly model: string;
