@@ -17,7 +17,6 @@ import {
   record,
   string,
 } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
 import {
   beliefPolicyOf,
   CONSOLIDATION_PAGE,
@@ -350,11 +349,16 @@ export async function startDueConsolidation(
   const simulationTime = Number(commit.simulationTime);
   if (!Number.isSafeInteger(simulationTime)) throw new RangeError("consolidation simulation time");
   const { scope } = commit;
-  const { state } = decodeCanonicalNode(commit.document) as { readonly state: WorldState };
+  const perceiving = new Set(perceivers);
   const present = new Set(
-    state.entities
-      .filter((entity) => entity.spaceId === scope.spaceId)
-      .map((entity) => entity.objectId as string),
+    commit.rows
+      .filter(
+        ({ table, key, value }) =>
+          table === "thing" &&
+          perceiving.has(key) &&
+          (decodeCanonicalNode(value) as { spaceId?: string }).spaceId === scope.spaceId,
+      )
+      .map(({ key }) => key),
   );
   const evidence = perceivers.filter((actor) => present.has(actor));
 

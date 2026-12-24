@@ -1,4 +1,5 @@
 import type { ArtifactId, PrivacyClass, StreamId } from "@clockgrove/contracts";
+import { physicalWorldState, type WorldState } from "@clockgrove/domain";
 import {
   CANONICAL_ENCODING_VERSION,
   canonicalBytes,
@@ -9,7 +10,7 @@ import {
 } from "@clockgrove/kernel";
 
 import type { ArtifactScope, ArtifactStore } from "./artifacts.js";
-import { CanonicalNodeError, decodeCanonicalNode } from "./canonical-node.js";
+import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import { type RuntimeMetrics, recordMetric } from "./metrics.js";
 import type {
   EncodedPartitionCognition,
@@ -19,10 +20,13 @@ import type {
 } from "./partition-state.js";
 import {
   decodePartitionState,
+  decodeStateDocument,
   joinPartitionCognition,
-  PARTITION_STATE_DOCUMENT_VERSION,
   PartitionStateIntegrityError,
   plainValue,
+  resumePartitionState,
+  scheduleQueueHash,
+  verifyDecodedState,
 } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { WorldPartitionScope } from "./world-command.js";
@@ -31,6 +35,8 @@ export const PARTITION_SNAPSHOT_VERSION = 1;
 /** Snapshot bytes are canonical JSON text. */
 export const PARTITION_SNAPSHOT_MEDIA_TYPE = "application/json";
 const SNAPSHOT_KIND = "clockgrove.partition-snapshot";
+/** A snapshot holds the whole state in one document, as PostgreSQL did before issue 1964. */
+export const SNAPSHOT_STATE_DOCUMENT_VERSION = 2;
 
 /**
  * What a snapshot depends on to be read as written. It is deploy-stable on purpose: no code hash, so a
@@ -51,12 +57,46 @@ export interface SnapshotCompatibility {
 export function snapshotCompatibility(packContentHash: string): SnapshotCompatibility {
   return {
     codec: PARTITION_SNAPSHOT_VERSION,
-    documentVersion: PARTITION_STATE_DOCUMENT_VERSION,
+    documentVersion: SNAPSHOT_STATE_DOCUMENT_VERSION,
     canonicalEncoding: CANONICAL_ENCODING_VERSION,
     randomContract: RANDOM_CONTRACT_VERSION,
     kernelRegistryHash: sha256Hex(canonicalBytes(worldRegistryIdentity())),
     packContentHash,
   };
+}
+
+/** A partition state as a snapshot holds it: the whole physical state in one hashed document. */
+export type SnapshotPartitionState = Omit<EncodedPartitionState, "rows">;
+
+/** `document`, the verified form of `stored`, as a snapshot holds it under the hash it has there. */
+export function encodeSnapshotState(
+  document: PartitionStateDocument,
+  stored: Pick<EncodedPartitionState, "stateHash" | "schedules">,
+): SnapshotPartitionState {
+  const value = {
+    kind: "clockgrove.partition-state",
+    version: SNAPSHOT_STATE_DOCUMENT_VERSION,
+    state: physicalWorldState(document.state),
+    randomState: document.randomState,
+    schedulesHash: scheduleQueueHash(document.schedules),
+  };
+  return {
+    revision: document.state.revision,
+    simulationTime: document.state.simulationTime,
+    documentVersion: SNAPSHOT_STATE_DOCUMENT_VERSION,
+    document: encodeCanonicalNode(value),
+    documentHash: sha256Hex(canonicalBytes(value)),
+    stateHash: stored.stateHash,
+    schedules: stored.schedules,
+  };
+}
+
+/** Decodes a snapshot's state and verifies every hash, as `decodePartitionState` does stored rows. */
+function decodeSnapshotState(stored: SnapshotPartitionState): PartitionStateDocument {
+  const { body, ...rest } = decodeStateDocument(stored, SNAPSHOT_STATE_DOCUMENT_VERSION, "state");
+  const state = body as unknown as WorldState;
+  verifyDecodedState(state, stored);
+  return resumePartitionState({ state, ...rest }, stored.schedules);
 }
 
 /** One partition's stored projection at a committed head, as a snapshot artifact holds it. */
@@ -68,7 +108,7 @@ export interface PartitionSnapshotContent {
   /** The sequence of the partition's route stream at that head. */
   readonly coveredStreamSequence: bigint;
   readonly compatibility: SnapshotCompatibility;
-  readonly stored: EncodedPartitionState;
+  readonly stored: SnapshotPartitionState;
 }
 
 export type SnapshotIntegrityReason = "malformed" | "row-mismatch" | PartitionStateIntegrityReason;
@@ -203,7 +243,7 @@ function parseContent(bytes: Uint8Array): PartitionSnapshotContent | undefined {
 
 /**
  * Decodes snapshot bytes and verifies them: format v1 in canonical form, then every hash of the stored
- * document (`decodePartitionState`). Compatibility is checked separately, against the current set.
+ * document (`decodeSnapshotState`). Compatibility is checked separately, against the current set.
  */
 export function decodePartitionSnapshot(
   snapshotId: string,
@@ -212,7 +252,7 @@ export function decodePartitionSnapshot(
   const content = parseContent(bytes);
   if (content === undefined) throw new SnapshotIntegrityError(snapshotId, "malformed");
   try {
-    return { content, document: decodePartitionState(content.stored) };
+    return { content, document: decodeSnapshotState(content.stored) };
   } catch (error) {
     if (error instanceof PartitionStateIntegrityError)
       throw new SnapshotIntegrityError(snapshotId, error.reason);
@@ -379,7 +419,7 @@ export async function createPartitionSnapshot(
   }
   if (decoded.state.scriptedCognition !== undefined)
     throw new SnapshotLegacyStateError(scope.partitionId);
-  const physical: EncodedPartitionState = covered.stored;
+  const physical = encodeSnapshotState(decoded, covered.stored);
   const bytes = encodePartitionSnapshot({ ...covered, stored: physical, compatibility });
   // Verify before storing: a torn or corrupt read is never snapshotted.
   decodePartitionSnapshot(snapshotId, bytes);

@@ -28,7 +28,7 @@ Start from the Documentation map and read only the contract for the package or s
 ## Documentation conventions
 
 - A new or extended subsystem contract goes in `packages/<package>/docs/<subsystem>.md`, not the package README.
-- A new subsystem document is linked from the package README's `Subsystem contracts` list and the Documentation map.
+- Link a new subsystem document from the package README's `Subsystem contracts` list and the Documentation map.
 - Package READMEs are short human overviews of at most about 150 lines. They change only for user-facing usage.
 - Cross-package protocol contracts live under `docs/protocols/`.
 
@@ -74,6 +74,7 @@ Start from the Documentation map and read only the contract for the package or s
 - Waves, checkpoints and qualification follow the [incremental-delivery ADR](docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md). Closed child issues are not Objective evidence: verify the capability against the wave contracts.
 - Compare immutable artifacts, deterministic replay and literal citations exactly. Compare other outcomes through declared semantic invariants; timestamps and host paths are not correctness requirements.
 - Keep implemented, integrated, locally accepted and fully qualified evidence distinct in GitHub. A checkpoint is not a release.
+- A change adds no entry to a file that unrelated changes also add to when the item can carry it itself. A list that must exist is sorted and checked against what it lists.
 
 <!-- BEGIN:turborepo-agent-rules -->
 

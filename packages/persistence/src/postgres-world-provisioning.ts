@@ -29,7 +29,7 @@ import {
 
 import { executeJournalStatement, mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, insertPartitionCognition } from "./postgres-partition-cognition.js";
-import { insertInitialSchedules } from "./postgres-schedules.js";
+import { insertInitialSchedules, insertStateRows } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
@@ -558,6 +558,12 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
           `world ${current.worldId} has no partition ${live.partition.partitionId}`,
         );
       }
+      const timelineId = input.journal.command.target.timelineId;
+      await insertStateRows(
+        this.client,
+        { tenantId, timelineId, partitionId: live.partition.partitionId },
+        live.state.rows,
+      );
       // The partition's private cognition becomes its own record, written as the world owner.
       const cognition = live.cognition;
       if (cognition !== undefined)

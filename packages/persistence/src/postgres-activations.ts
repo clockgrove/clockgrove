@@ -11,7 +11,7 @@ import type {
 import {
   CAPABILITY_REGISTRY,
   ConversationRefusedError,
-  decodeStoredPartitionDocument,
+  decodeStoredPartitionHeader,
   type EncodedPartitionState,
   encodeCanonicalNode,
   MAX_ACTOR_ACTIVATIONS,
@@ -438,7 +438,7 @@ export class PostgreSqlActivations {
       let promisePending = true;
       if (promiseId !== undefined) {
         const projected = await this.client.query(
-          `SELECT revision,simulation_time,document_version,document,document_hash,state_hash
+          `SELECT revision,simulation_time,document_version,document,document_hash
            FROM clockgrove.partition_states WHERE tenant_id=$1 AND world_id=$2
              AND timeline_id=$3 AND space_id=$4`,
           [a.scope.tenantId, a.scope.worldId, a.scope.timelineId, a.scope.spaceId],
@@ -446,13 +446,12 @@ export class PostgreSqlActivations {
         const stored = projected.rows[0] as Row | undefined;
         if (!stored) promisePending = false;
         else {
-          const { state: world } = decodeStoredPartitionDocument({
+          const world = decodeStoredPartitionHeader({
             revision: BigInt(String(stored.revision)),
             simulationTime: BigInt(String(stored.simulation_time)),
             documentVersion: Number(stored.document_version),
             document: stored.document as EncodedPartitionState["document"],
             documentHash: String(stored.document_hash),
-            stateHash: String(stored.state_hash),
           });
           promisePending = (world.promises ?? []).some(
             (p) =>
@@ -824,17 +823,11 @@ export class PostgreSqlActivations {
    * before states, as begin_command: a wake's session and artifact inserts key-share the heads. */
   private async fenceActor(a: ActivationAddress): Promise<void> {
     await this.client.query(
-      `SELECT partition_id FROM clockgrove.lock_partition_states($1,$2,$3,ARRAY(
+      `SELECT 1 FROM clockgrove.lock_partition_states($1,$2,$3,ARRAY(
          SELECT partition_id FROM clockgrove.partition_states
-          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
-            AND (space_id=$4 OR document @> $5::jsonb)))`,
-      [
-        a.scope.tenantId,
-        a.scope.worldId,
-        a.scope.timelineId,
-        a.scope.spaceId,
-        JSON.stringify(encodeCanonicalNode({ state: { entities: [{ objectId: a.actorId }] } })),
-      ],
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4
+         UNION SELECT clockgrove.partitions_holding($1,$2,$3,$5)))`,
+      [a.scope.tenantId, a.scope.worldId, a.scope.timelineId, a.scope.spaceId, a.actorId],
     );
   }
 

@@ -2,6 +2,7 @@ import type {
   DueSchedule,
   DueWorkReader,
   EncodedScheduleItem,
+  EncodedStateRow,
   EncodedWorldContinuation,
   PendingWorldWork,
   RuntimeAuthorizationContext,
@@ -138,6 +139,26 @@ export async function insertInitialSchedules(
       scope.partitionId,
       scope.spaceId,
       encodeSchedules(schedules),
+    ],
+  );
+}
+
+/** Writes a new partition's world, one row per thing and per-thing record, beside its state row. */
+export async function insertStateRows(
+  client: PostgreSqlClient,
+  key: PartitionKey,
+  rows: readonly EncodedStateRow[],
+): Promise<void> {
+  if (rows.length === 0) return;
+  await client.query(
+    `INSERT INTO clockgrove.partition_state_rows
+       (tenant_id, timeline_id, partition_id, collection, row_key, value)
+     SELECT $1, $2, $3, entry->>0, entry->>1, entry->2 FROM jsonb_array_elements($4::jsonb) AS entry`,
+    [
+      key.tenantId,
+      key.timelineId,
+      key.partitionId,
+      JSON.stringify(rows.map(({ table, key: rowKey, value }) => [table, rowKey, value])),
     ],
   );
 }

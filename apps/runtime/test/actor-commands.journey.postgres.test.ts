@@ -26,6 +26,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { decodeStored, storedState } from "./stored-state.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -353,9 +354,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
               (type) => ({ type, causationId: promiseCauses[type] }),
             ),
           );
-          const document = decodeCanonicalNode(
-            JSON.parse(await owner.sql("SELECT document::text FROM clockgrove.partition_states")),
-          ) as { state: { promises?: unknown[]; processes?: { nextAt: bigint | null }[] } };
+          const document = decodeStored(
+            JSON.parse(
+              await owner.sql(`SELECT ${storedState()}::text FROM clockgrove.partition_states`),
+            ),
+          );
           expect(document.state.promises).toEqual([]);
           const processDeadline = document.state.processes?.reduce<bigint | null>(
             (earliest, process) =>

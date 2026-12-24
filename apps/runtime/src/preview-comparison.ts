@@ -4,6 +4,7 @@ import {
   canonicalBytes,
   compareRecordedPreviewDecisionStep,
   decodeCanonicalDocument,
+  decodeStateRows,
   decodeStoredPartitionDocument,
   type EncodedPartitionState,
   FORK_AUTHOR_GRANT,
@@ -725,8 +726,11 @@ export class PostgreSqlPreviewComparison {
     const { scope } = input;
     const result = await this.client.query(
       `SELECT document_version AS "documentVersion",document_hash AS "documentHash",state_hash AS "stateHash",
-        CASE WHEN octet_length(document::text)<=$8 THEN document END AS document
-      FROM clockgrove.partition_states WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
+        CASE WHEN octet_length(document::text)+octet_length(world.rows::text)<=$8 THEN document END AS document,
+        CASE WHEN octet_length(document::text)+octet_length(world.rows::text)<=$8 THEN world.rows END AS rows
+      FROM clockgrove.partition_states
+      CROSS JOIN LATERAL (SELECT clockgrove.read_partition_rows(tenant_id,timeline_id,partition_id) AS rows) world
+      WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
         AND space_id=$5 AND revision=$6 AND simulation_time=$7 AND state_hash=$9`,
       [
         scope.tenantId,
@@ -741,7 +745,12 @@ export class PostgreSqlPreviewComparison {
       ],
     );
     const row = result.rows[0] as
-      | Pick<EncodedPartitionState, "documentVersion" | "documentHash" | "stateHash" | "document">
+      | (Pick<
+          EncodedPartitionState,
+          "documentVersion" | "documentHash" | "stateHash" | "document"
+        > & {
+          readonly rows: unknown;
+        })
       | undefined;
     if (!row) {
       if (sequence === null) return;
@@ -763,6 +772,7 @@ export class PostgreSqlPreviewComparison {
     if (!row.document) throw new BranchRefusedError("compare_too_large");
     const { state } = decodeStoredPartitionDocument({
       ...row,
+      rows: decodeStateRows(row.rows),
       revision: BigInt(receipt.revision),
       simulationTime: BigInt(receipt.simulationTime),
     });
