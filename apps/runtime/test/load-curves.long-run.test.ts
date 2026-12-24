@@ -292,10 +292,10 @@ describe("Wave 3 load curves through the native owner (qualify:wave3:load-curves
           // `worker` sends them over HTTP, each signed in once, through the Worker that shares its
           // thread with the owner here; `owner` sends the authorized act to the place's owner itself.
           const busyPlace: object[] = [];
-          const url = new URL("/v1/runtime/commands", await owner.origin());
           const overHttp = async (clients: number, prefix: string) => {
             const waits: number[] = [];
             const refused: Record<string, number> = {};
+            const url = new URL("/v1/runtime/commands", await owner.origin());
             const tokens = await Promise.all(Array.from({ length: clients }, () => owner.token()));
             const started = performance.now();
             await Promise.all(
