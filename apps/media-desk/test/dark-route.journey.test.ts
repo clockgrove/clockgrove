@@ -27,7 +27,7 @@ import { hummingCaveSource } from "../../../packages/simulator/test/fixtures/hum
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { playerAnswer } from "../../runtime/src/private-game-view.js";
 import { createDesk } from "../src/desk.js";
-import { createPictures } from "../src/picture/index.js";
+import { createPaintings, createPictures } from "../src/picture/index.js";
 import { createDeskServer } from "../src/server.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
@@ -109,6 +109,9 @@ const ROUTE = [
   ],
 ] as const;
 
+const told = (answer: ReturnType<Awaited<ReturnType<typeof cave>>["read"]>) =>
+  decodePrivateGameAnswer(JSON.parse(JSON.stringify(playerAnswer(answer))));
+
 it("tells each turn of a dark route truly: a light change is no move, a dark move names no place, and nothing seen before is new", async () => {
   const recorded = await recordedDeps("clear");
   const desk = await createDesk(recorded.deps);
@@ -125,8 +128,6 @@ it("tells each turn of a dark route truly: a light change is no move, a dark mov
     mediaPass: await recorded.worldPass("picture"),
   } as Parameters<MediaDeskPictures["useSettings"]>[0]);
   const game = await cave();
-  const told = (answer: ReturnType<typeof game.read>) =>
-    decodePrivateGameAnswer(JSON.parse(JSON.stringify(playerAnswer(answer))));
   let before = told(game.read());
   const first = await client.turn(before).picture;
   expect(first?.alt).toBe(
@@ -143,4 +144,92 @@ it("tells each turn of a dark route truly: a light change is no move, a dark mov
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   await desk.close();
+});
+
+it("marks nothing new that was found by touch, shown in an earlier panel or seen when the history is not known", async () => {
+  const game = await cave();
+  const answers = [told(game.read())];
+  const play = (action: Parameters<typeof game.act>[0]) => {
+    const answer = told(game.act(action));
+    expect(answer.refusal).toBeUndefined();
+    answers.push(answer);
+    return answer;
+  };
+  play(go("mouth"));
+  play(go("hut"));
+  const [hut, mouth, back] = answers;
+
+  // The desk is asked for the return to the hut with no word of what the first turn showed.
+  const pictures = createPictures(undefined);
+  const alone = pictures.picture(back, mouth);
+  if (typeof alone === "string") throw new Error(alone);
+  expect(alone.alt).toContain("Here: lantern (not lit), shelf.");
+
+  const recorded = await recordedDeps("clear");
+  const desk = await createDesk(recorded.deps);
+  const paintings = createPaintings({
+    desk,
+    look: undefined,
+    shelf: { read: async () => undefined, put: async () => undefined },
+  });
+  const strip = async (panels: unknown[]) => {
+    const made = await paintings.strip(
+      { world: "world-1", holder: "member-1" },
+      { panels },
+      new AbortController().signal,
+    );
+    if (typeof made === "string") throw new Error(made);
+    return made.panels.map(({ alt }) => alt);
+  };
+  expect((await strip([hut, mouth, back]))[2]).toContain("Here: lantern (not lit), shelf.");
+  // A strip that starts later can't know what came before it, so it calls nothing new.
+  expect((await strip([mouth, back]))[1]).toContain("Here: lantern (not lit), shelf.");
+  await desk.close();
+
+  // Down again with the lantern, out in the seep, where the stone is found by touch and taken.
+  play({ kind: "pickup", objectId: lantern });
+  play(go("mouth"));
+  play({ kind: "light", target: lantern });
+  play(go("seep"));
+  play({ kind: "extinguish", target: lantern });
+  const stone = play({ kind: "touch" }).found?.[0]?.id;
+  if (stone === undefined) throw new Error("The stone was not found");
+  play({ kind: "pickup", objectId: decodeOpaqueId(stone, "ObjectId") });
+  const requests: { answer: unknown; before?: unknown; seen?: string[] }[] = [];
+  const client = new MediaDeskPictures({
+    deskUrl: "http://desk.test",
+    fetch: async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return new Response("{}", { status: 503 });
+    },
+  });
+  client.useSettings({
+    media: { picture: { allowed: true } },
+    mediaPass: "pass",
+  } as Parameters<MediaDeskPictures["useSettings"]>[0]);
+  for (const [index, answer] of answers.entries())
+    await client.turn(answer, answers[index - 1]).picture;
+  const last = requests.at(-1);
+  expect(last?.seen).toContain(stone);
+  // The answer before is enough to know the stone, and the whole history knows it too.
+  for (const seen of [[], last?.seen]) {
+    const took = pictures.picture(last?.answer, last?.before, seen);
+    if (typeof took === "string") throw new Error(took);
+    expect(took.alt).toContain("You carry: lantern (not lit), stone.");
+    expect(took.alt).toMatch(/Since your last look: you took stone\.$/u);
+  }
+  // An app that missed the first turns doesn't claim to know them.
+  const late = new MediaDeskPictures({
+    deskUrl: "http://desk.test",
+    fetch: async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return new Response("{}", { status: 503 });
+    },
+  });
+  late.useSettings({
+    media: { picture: { allowed: true } },
+    mediaPass: "pass",
+  } as Parameters<MediaDeskPictures["useSettings"]>[0]);
+  await late.turn(back as (typeof answers)[0], mouth).picture;
+  expect(requests.at(-1)).toEqual({ answer: back, before: mouth });
 });

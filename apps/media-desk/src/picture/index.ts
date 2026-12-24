@@ -41,7 +41,7 @@ export interface Pictures {
   readonly look: Look | undefined;
   /**
    * The picture for this visitor's answer, given their previous answer and `seen`, the ids of the
-   * things and people their earlier answers showed. `invalid` when an answer is not one a guest
+   * things and people all their earlier answers showed; without `seen` nothing is marked new. `invalid` when an answer is not one a guest
    * gets or `seen` is not a list of strings; `nothing` when the answer shows no place.
    */
   picture(answer: unknown, before?: unknown, seen?: unknown): Picture | "invalid" | "nothing";

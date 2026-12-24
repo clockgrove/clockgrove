@@ -1,4 +1,5 @@
 import type { SettingsView } from "@clockgrove/contracts/client";
+import { AnswerHistory, deskRequest } from "./answer-history.js";
 import type { PrivateGameAnswer } from "./private-games.js";
 
 /** A picture of what the visitor perceives, drawn by the world's media desk. */
@@ -70,10 +71,7 @@ export class MediaDeskPictures {
   readonly #waitMs: number;
   readonly #paintWaitMs: number;
   #settings: MediaSettings | undefined;
-  /** The game and visitor `#seen` belongs to. */
-  #seenIn: string | undefined;
-  /** The ids of the things and people this visitor's answers showed so far in this game. */
-  #seen = new Set<string>();
+  readonly #history = new AnswerHistory();
   // The painting under way, dropped when the visitor takes another turn.
   #painting: AbortController | undefined;
 
@@ -101,8 +99,9 @@ export class MediaDeskPictures {
    * With `asked`, a look or a return, the desk is asked for a checked painting, and the drawn
    * picture comes instead when it can't give one. A later turn drops a painting not yet come: that
    * turn's picture is then `null`, so a turn gets one picture, never two.
-   * Each answer handed here is remembered for this game and visitor, so a thing or person they were
-   * shown on any earlier turn is never drawn as new.
+   * Hand it every answer, from the visitor's first: what each showed is remembered for this game
+   * and visitor, so nothing shown on an earlier turn is drawn as new. When turns are missing (the
+   * app was reloaded, say), nothing is.
    */
   turn(
     answer: PrivateGameAnswer,
@@ -120,14 +119,7 @@ export class MediaDeskPictures {
   ): { readonly answer: PrivateGameAnswer; readonly picture: Promise<Shown | null> } {
     this.#painting?.abort();
     this.#painting = undefined;
-    const game = JSON.stringify([answer.gameId, answer.guestId]);
-    if (game !== this.#seenIn) {
-      this.#seenIn = game;
-      this.#seen = new Set();
-    }
-    if (before !== undefined) for (const id of idsIn(before)) this.#seen.add(id);
-    const seen = [...this.#seen];
-    for (const id of idsIn(answer)) this.#seen.add(id);
+    const seen = this.#history.add(answer, before);
     return {
       answer,
       picture:
@@ -137,13 +129,16 @@ export class MediaDeskPictures {
     };
   }
 
-  /** The picture of `answer`, given the answer before and the ids earlier answers showed. */
+  /**
+   * The picture of `answer`, given the answer before and `seen`, the ids every earlier answer
+   * showed. Without `seen`, nothing is drawn as new.
+   */
   async picture(
     answer: PrivateGameAnswer,
     before?: PrivateGameAnswer,
-    seen: readonly string[] = [],
+    seen?: readonly string[],
   ): Promise<MediaDeskPicture | null> {
-    const body = pictureOf(answer, before, seen);
+    const body = deskRequest(answer, before, seen);
     const picture = await this.#ask("/pictures", body, AbortSignal.timeout(this.#waitMs));
     return picture === null || !("svg" in picture) ? null : picture;
   }
@@ -172,12 +167,12 @@ export class MediaDeskPictures {
   async #paint(
     answer: PrivateGameAnswer,
     before: PrivateGameAnswer | undefined,
-    seen: readonly string[],
+    seen: readonly string[] | undefined,
     asked: MediaDeskAsked,
   ): Promise<Shown | null> {
     const dropped = new AbortController();
     this.#painting = dropped;
-    const body = { ...pictureOf(answer, before, seen), asked };
+    const body = { ...deskRequest(answer, before, seen), asked };
     const signal = AbortSignal.any([dropped.signal, AbortSignal.timeout(this.#paintWaitMs)]);
     const painting = await this.#ask("/paintings", body, signal);
     if (this.#painting === dropped) this.#painting = undefined;
@@ -205,26 +200,4 @@ export class MediaDeskPictures {
       return null;
     }
   }
-}
-
-/** The ids of the things and people an answer shows. */
-function idsIn(answer: PrivateGameAnswer): string[] {
-  return [
-    ...(answer.look.ok ? answer.look.entities : []),
-    ...answer.inventory,
-    ...answer.people,
-  ].map(({ id }) => id);
-}
-
-/** What the desk is asked to show: the answer, the one before and the ids earlier answers showed. */
-function pictureOf(
-  answer: PrivateGameAnswer,
-  before: PrivateGameAnswer | undefined,
-  seen: readonly string[],
-): object {
-  return {
-    answer,
-    ...(before === undefined ? {} : { before }),
-    ...(seen.length === 0 ? {} : { seen }),
-  };
 }

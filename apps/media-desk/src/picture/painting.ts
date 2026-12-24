@@ -3,10 +3,10 @@
 // exactly the record; otherwise the drawn picture is sent. Every call goes through the desk's making,
 // so it spends from the owner's one budget.
 import { createHash } from "node:crypto";
-import type { PrivateGameAnswer } from "@clockgrove/client";
+import { AnswerHistory, type PrivateGameAnswer } from "@clockgrove/client";
 import type { Desk, PassHolder } from "../desk.js";
 import type { MadeMedia, Making, PaintingShelf } from "../ports.js";
-import { altText } from "./alt.js";
+import { altText, changesIn } from "./alt.js";
 import { draw } from "./draw.js";
 import type { Look } from "./look.js";
 import {
@@ -114,14 +114,7 @@ function changed(view: View, answer: PrivateGameAnswer): boolean {
   if ((answer.changes?.length ?? 0) > 0) return true;
   const since = view.since;
   if (since === undefined) return true;
-  return (
-    since.from !== undefined ||
-    since.light !== undefined ||
-    since.relit.length > 0 ||
-    since.gone.length > 0 ||
-    since.left.length > 0 ||
-    [...view.things, ...view.carried, ...view.people].some((entry) => entry.new)
-  );
+  return changesIn(since, view.light).length > 0;
 }
 
 export function createPaintings(deps: PaintingsDeps): Paintings {
@@ -286,6 +279,8 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
         )
           return "invalid";
         let last = body.before === undefined ? undefined : decodeAnswer(body.before);
+        // Each panel is judged against every answer before it, back to the visitor's first turn.
+        const history = new AnswerHistory();
         for (const panel of body.panels) {
           const answer = decodeAnswer(panel);
           // Only this visitor's own answers, in the order the game gave them: a true account.
@@ -296,7 +291,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
               last.turn >= answer.turn)
           )
             return "invalid";
-          const view = buildView(answer, last);
+          const view = buildView(answer, last, history.add(answer, last));
           if (view === undefined) return "nothing";
           moments.push({ answer, view });
           last = answer;

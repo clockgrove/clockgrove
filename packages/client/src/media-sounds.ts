@@ -1,3 +1,4 @@
+import { AnswerHistory, deskRequest } from "./answer-history.js";
 import type { MediaSettings } from "./media-pictures.js";
 import type { PrivateGameAnswer } from "./private-games.js";
 
@@ -48,6 +49,7 @@ export class MediaDeskSounds {
   readonly #now: () => number;
   #settings: MediaSettings | undefined;
   #last: number | undefined;
+  readonly #history = new AnswerHistory();
 
   constructor(options: MediaDeskSoundsOptions = {}) {
     this.#url =
@@ -67,21 +69,31 @@ export class MediaDeskSounds {
 
   /**
    * The answer to one message, unchanged and at once, and the clip when this message is a return
-   * or `asked` says the player asked to hear their world.
+   * or `asked` says the player asked to hear their world. Hand it every answer, from the visitor's
+   * first: nothing shown on an earlier turn sounds as new, and when turns are missing, nothing does.
    */
   message(
     answer: PrivateGameAnswer,
     before?: PrivateGameAnswer,
     options: { readonly asked?: boolean } = {},
   ): { readonly answer: PrivateGameAnswer; readonly clip: Promise<MediaDeskClip | null> } {
+    const seen = this.#history.add(answer, before);
     const at = this.#now();
     const returning = this.#last === undefined || at - this.#last >= this.#returnAfterMs;
     this.#last = at;
     const due = returning || options.asked === true;
-    return { answer, clip: due ? this.clip(answer, before) : Promise.resolve(null) };
+    return { answer, clip: due ? this.clip(answer, before, seen) : Promise.resolve(null) };
   }
 
-  async clip(answer: PrivateGameAnswer, before?: PrivateGameAnswer): Promise<MediaDeskClip | null> {
+  /**
+   * The clip of `answer`, given the answer before and `seen`, the ids every earlier answer showed.
+   * Without `seen`, nothing sounds as new.
+   */
+  async clip(
+    answer: PrivateGameAnswer,
+    before?: PrivateGameAnswer,
+    seen?: readonly string[],
+  ): Promise<MediaDeskClip | null> {
     const url = this.#url;
     const pass = this.#settings?.media.ambient_sound.allowed ? this.#settings.mediaPass : undefined;
     if (url === undefined || pass === undefined) return null;
@@ -89,7 +101,7 @@ export class MediaDeskSounds {
       const response = await this.#fetch(url, {
         method: "POST",
         headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" },
-        body: JSON.stringify(before === undefined ? { answer } : { answer, before }),
+        body: JSON.stringify(deskRequest(answer, before, seen)),
         signal: AbortSignal.timeout(this.#waitMs),
       });
       if (!response.ok) return null;

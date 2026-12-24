@@ -283,7 +283,7 @@ export function createDeskServer(
       response.setHeader("connection", "close");
       return send(response, 400, { error: "invalid-answer" });
     }
-    const made = await sounds.clip(body.answer, body.before);
+    const made = await sounds.clip(body.answer, body.before, body.seen);
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
     if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
     if (made === "busy") return send(response, 429, { error: "busy" });
