@@ -1512,12 +1512,14 @@ function runKernel(
         result.play.target,
       );
       if (!played.ok) return visitorRefusal(played);
-      const { objectId, kind, text, assetId } = played.media;
+      const { objectId, kind, text, assetId, mediaId } = played.media;
       const append = appendControl(
         request,
         locked,
         VISITOR_MEDIA,
-        { objectId, spaceId, kind, text, ...(assetId !== undefined && { assetId }) },
+        mediaId !== undefined
+          ? { objectId, spaceId, kind, mediaId }
+          : { objectId, spaceId, kind, text, ...(assetId !== undefined && { assetId }) },
         undefined,
         spaceId,
         state.simulationTime,

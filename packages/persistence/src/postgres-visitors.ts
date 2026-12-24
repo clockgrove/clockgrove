@@ -187,6 +187,25 @@ export async function readBringingItem(
   return row && { item, kind: row.kind, wordsSha256: row.wordsSha256 };
 }
 
+/**
+ * The words of the brought photo or recording a `visitor.media` event showed, read from their own
+ * erasable row for a caller who stood in the room where it was played; undefined once they were erased.
+ */
+export function broughtMediaWords(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  eventId: string,
+): Promise<string | undefined> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      "SELECT clockgrove.brought_media_words($1,$2,$3,$4) AS words",
+      [scope.tenantId, scope.worldId, scope.timelineId, eventId],
+    );
+    return (rows[0] as { words: string | null } | undefined)?.words ?? undefined;
+  });
+}
+
 /** Restrict the temporary evidence ceiling to a trusted query in the visitor transaction. */
 export async function withVisitorEvidence<T>(
   client: PostgreSqlClient,

@@ -169,11 +169,29 @@ function becomes(bringing: BringingPolicy | undefined, kind: BroughtKind): strin
   );
 }
 
+/** Whether seeing a brought thing takes light, as the bringing rules say. */
+export function broughtNeedsLight(
+  bringing: BringingPolicy | undefined,
+  kind: BroughtKind,
+): boolean {
+  return kind === "photo" && (bringing?.photograph?.needsLight ?? true);
+}
+
+// The room a perception's description has for words, as the pack's own found media are held to.
+const WORDS_LIMIT = 4000;
+
+/** A brought thing's words as a perceiver gets them: cut to what one perception can carry. */
+export function perceivedWords(words: string): string {
+  return words.length <= WORDS_LIMIT
+    ? words
+    : `${words.slice(0, WORDS_LIMIT - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+}
+
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
  * The visitor map with the partition's brought things added, so a visitor sees, carries, hides,
- * puts down and gives them as they do any other thing.
+ * puts down, gives and plays or views them as they do any other thing.
  */
 export function withBrought(policy: VisitorMap, brought: readonly BroughtThing[]): VisitorMap {
   if (brought.length === 0) return policy;
@@ -188,6 +206,14 @@ export function withBrought(policy: VisitorMap, brought: readonly BroughtThing[]
           // Its name drops the article: "a print" is named "Print".
           name: capital(thingIs.replace(/^(?:a|an|the) /iu, "")),
           description: `${capital(thingIs)} a visitor brought into the world.`,
+          // Played or viewed like found media, by the rules of its kind; the words stay behind.
+          media: {
+            kind: thing.mediaKind === "photo" ? ("photograph" as const) : ("recording" as const),
+            mediaId: thing.mediaId,
+            needsLight: broughtNeedsLight(policy.bringing, thing.mediaKind),
+            ...(thing.mediaKind === "sound" &&
+              policy.bringing?.recording?.needsPlayer && { needsPlayer: true as const }),
+          },
         };
       }),
     ],

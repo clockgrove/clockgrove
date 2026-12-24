@@ -68,6 +68,17 @@ function fail(path: string, message: string): never {
   throw new CompositionError("INVALID_STATE", path, message);
 }
 
+// Outputs of immutableCopy: deep-frozen canonical plain data that copies to an equal value.
+const canonicalCopies = new WeakSet<object>();
+const serializedCopies = new WeakMap<object, string>();
+
+/** Whether an array's own property names are exactly its indices, in order, and `length`. */
+function denseIndices(names: readonly string[], length: number): boolean {
+  if (names.length !== length + 1 || names[length] !== "length") return false;
+  for (let index = 0; index < length; index += 1) if (names[index] !== `${index}`) return false;
+  return true;
+}
+
 /** Copies only canonical plain data. No caller-owned object is frozen. */
 export function immutableCopy<T>(value: T, path = "value"): T {
   const ancestors = new Set<object>();
@@ -85,39 +96,50 @@ export function immutableCopy<T>(value: T, path = "value"): T {
       return input;
     }
     if (typeof input !== "object") fail(current, "unsupported canonical value");
+    if (canonicalCopies.has(input)) return input;
     if (ancestors.has(input)) fail(current, "cyclic value");
     const isArray = Array.isArray(input);
-    if (
-      !isArray &&
-      Object.getPrototypeOf(input) !== Object.prototype &&
-      Object.getPrototypeOf(input) !== null
-    )
-      fail(current, "expected plain data");
+    if (!isArray) {
+      const prototype = Object.getPrototypeOf(input);
+      if (prototype !== Object.prototype && prototype !== null)
+        fail(current, "expected plain data");
+    }
     if (Object.getOwnPropertySymbols(input).length) fail(current, "symbol keys are unsupported");
     ancestors.add(input);
-    const output: Record<string, unknown> | unknown[] = isArray ? [] : {};
-    const keys = Object.getOwnPropertyNames(input)
-      .filter((key) => !(isArray && key === "length"))
-      .sort(compareUtf16);
-    if (
-      isArray &&
-      (keys.length !== input.length ||
-        keys.some((key) => !/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= input.length))
-    )
-      fail(current, "expected dense array");
+    const names = Object.getOwnPropertyNames(input);
+    const keys = (isArray ? names.filter((key) => key !== "length") : names).sort(compareUtf16);
+    const length = isArray ? input.length : 0;
+    if (isArray && !denseIndices(names, length)) {
+      if (
+        keys.length !== length ||
+        keys.some((key) => !/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= length)
+      )
+        fail(current, "expected dense array");
+    }
+    const items: unknown[] = [];
     for (const key of keys) {
       const descriptor = Object.getOwnPropertyDescriptor(input, key)!;
       if (!("value" in descriptor) || !descriptor.enumerable)
         fail(`${current}.${key}`, "expected enumerable data property");
-      Object.defineProperty(output, key, {
-        value: copy(descriptor.value, `${current}.${key}`),
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+      const item: unknown = descriptor.value;
+      items.push(
+        item === null ||
+          typeof item === "string" ||
+          typeof item === "boolean" ||
+          typeof item === "bigint"
+          ? item
+          : copy(item, `${current}.${key}`),
+      );
     }
+    let output: Record<string, unknown> | unknown[];
+    if (isArray) {
+      output = new Array(keys.length);
+      for (const [index, key] of keys.entries()) output[Number(key)] = items[index];
+    } else output = Object.fromEntries(keys.map((key, index) => [key, items[index]]));
     ancestors.delete(input);
-    return Object.freeze(output);
+    Object.freeze(output);
+    canonicalCopies.add(output);
+    return output;
   }
   return copy(value, path) as T;
 }
@@ -136,7 +158,15 @@ function node(value: unknown): unknown {
   return [typeof value, typeof value === "bigint" ? value.toString() : value];
 }
 export function canonicalSerialize(value: unknown): string {
-  return JSON.stringify({ version: 1, value: node(immutableCopy(value)) });
+  const copy = immutableCopy(value);
+  if (copy === null || typeof copy !== "object")
+    return JSON.stringify({ version: 1, value: node(copy) });
+  let serialized = serializedCopies.get(copy);
+  if (serialized === undefined) {
+    serialized = JSON.stringify({ version: 1, value: node(copy) });
+    serializedCopies.set(copy, serialized);
+  }
+  return serialized;
 }
 function restore(value: unknown): unknown {
   if (!Array.isArray(value)) fail("canonical", "invalid canonical node");

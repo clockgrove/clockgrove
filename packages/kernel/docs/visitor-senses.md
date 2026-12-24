@@ -103,12 +103,15 @@ by a public operand. It checks, in order:
 3. Its world entity is neither broken nor consumed (`unplayable`).
 4. A declared `playerId` is also within reach, neither broken nor consumed
    (`no-player`, naming the player only as the visitor's
-   senses show it, otherwise "player").
+   senses show it, otherwise "player"). With `needsPlayer`, any thing another medium
+   names as its `playerId` will do.
 5. A photograph, a film or a medium with `needsLight` needs light: the room is not
-   dark for this visitor (`too-dark`). A recording without `needsLight` plays in the dark.
+   dark for this visitor (`too-dark`). A recording without `needsLight`, or a photograph
+   whose `needsLight` is false, plays in the dark.
 
 Success returns the canonical object ID, the kind, the transcript or description
-as `text`, and the `assetId` when declared. `mediaModality` gives `sound` for a
+as `text`, and the `assetId` when declared. For a brought thing it returns the desk
+item as `mediaId` instead, and no words. `mediaModality` gives `sound` for a
 recording and `sight` for a photograph or film. Characters perceive a recorded
 `visitor.media` event through `perceiveVisitorUse` with that `type` and
 `modality`; a perception at full detail forms an episode.
