@@ -187,48 +187,30 @@ export function fileBudgetSeconds(file, tier, budgets) {
 }
 
 /**
- * Time limits fail a run on GitHub's runners only, where nothing else competes for the machine
- * (owner decision, 2026-12-13). Elsewhere load sets the wall clock: the per-file budget reports
- * and each Vitest timeout is multiplied by this one factor, which leaves a guard against hangs.
+ * A time limit guards against a hang and never fails a slow test (owner decision, 2026-12-23): the
+ * processor and its load set the wall clock, on GitHub's runners too. Each timeout a Vitest config
+ * sets is multiplied by this factor, and a file over its budget is reported.
  */
-export const OFF_RUNNER_TIMEOUT_FACTOR = 4;
+export const TIMEOUT_FACTOR = 4;
 
-/**
- * On a runner, a run this share over its time limit is reported, not failed: GitHub's processors
- * differ in speed (owner decision, 2026-12-21). The seconds the lists record get no grace.
- */
-export const TIME_LIMIT_GRACE = 0.1;
-
-/** Whether a time limit fails the run. `CI` is no signal: local validation sets it too. */
-export function timeLimitsFail(environment = process.env) {
-  return environment.GITHUB_ACTIONS === "true";
-}
-
-/** Whether a file's measured seconds fail it: over its budget and the grace, on a GitHub runner. */
-export function overrunFails(seconds, budget, environment = process.env) {
-  return timeLimitsFail(environment) && seconds > budget * (1 + TIME_LIMIT_GRACE);
-}
-
-/** A timeout in milliseconds: with the grace on a GitHub runner, times the factor elsewhere. */
-export function timeLimit(milliseconds, environment = process.env) {
-  return Math.round(
-    milliseconds * (timeLimitsFail(environment) ? 1 + TIME_LIMIT_GRACE : OFF_RUNNER_TIMEOUT_FACTOR),
-  );
+/** A timeout in milliseconds, as a guard against hangs. */
+export function timeLimit(milliseconds) {
+  return milliseconds * TIMEOUT_FACTOR;
 }
 
 /**
  * The `vi.setConfig` options that replace the timeouts a Vitest config set (`testTimeout`,
- * `hookTimeout`, `expect.poll.timeout`) with this machine's.
+ * `hookTimeout`, `expect.poll.timeout`) with hang guards.
  */
-export function configTimeouts(config, environment = process.env) {
+export function configTimeouts(config) {
   const options = {};
   for (const name of ["testTimeout", "hookTimeout"])
-    if (typeof config[name] === "number") options[name] = timeLimit(config[name], environment);
+    if (typeof config[name] === "number") options[name] = timeLimit(config[name]);
   const poll = config.expect?.poll;
   if (typeof poll?.timeout === "number")
     options.expect = {
       ...config.expect,
-      poll: { ...poll, timeout: timeLimit(poll.timeout, environment) },
+      poll: { ...poll, timeout: timeLimit(poll.timeout) },
     };
   return options;
 }
