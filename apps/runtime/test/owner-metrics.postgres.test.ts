@@ -125,7 +125,8 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
           // Each advance completes one decision schedule and puts its next: one input dispatched.
           ...journal("autonomous", alarm!, 2, 1, 1),
           ["alarm_batch_ms", "catch-up", any, 1],
-          ...settled("alarm", 1, 1, alarm!, [12, 71]),
+          // Two of them ask, once for a town, whether this is a private world whose clock may rest.
+          ...settled("alarm", 1, 1, alarm!, [14, 78]),
           ["projection_lag_ms", "partition-state", 1_040_000, 1_040_000],
           ...journal("autonomous", step!, 2, 1, 1),
           ["catch_up_step_ms", "continue", any, 1],
