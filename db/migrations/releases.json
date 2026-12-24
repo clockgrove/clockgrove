@@ -92,7 +92,15 @@
     "upgrade": "3223d16f9e70e13dcd1c5d29fcbe9310979eece71fff3be704a2cc2ace11a0b4"
   },
   {
-    "baseline": "3446b202c155548ef33bcfcee1a74b9bf837ebe5ededda26743fcccd351ca912",
+    "baseline": "a3b510590990b7e6c06d28d993117eea831072c484bbc3267518034d18864902",
+    "upgrade": "f400fff6ae8f2271495c2c53ebce6380ee0059cb4b0588e2d0c2c61b771b68d2"
+  },
+  {
+    "baseline": "e2f0e3679e41451f357b1aae5aebd61ed30ea65f052fb2ba5b019431f08bb7b3",
+    "upgrade": "110abe20cff2b8a3d5293bbf0ab4911bf101a2d03e8c697c00899d8f6aaa6573"
+  },
+  {
+    "baseline": "2e60784d2cf4a1aa1888a5d4fe10b289c2539f9a40fa3a619f345c9d72c72bd9",
     "upgrade": "1c9764ad98bbffeee54d8fafaab29c5449953120e500c460c5b8ca548ebb580f"
   }
 ]

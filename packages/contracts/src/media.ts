@@ -15,6 +15,13 @@ export type MediaKind = (typeof MEDIA_KINDS)[number];
 export const CLIENT_PRESENTS = ["pictures", "sound", "both", "text"] as const;
 export type ClientPresents = (typeof CLIENT_PRESENTS)[number];
 
+/**
+ * The other forms an app says it does well: it presents `choices`, and it takes `descriptions`, one
+ * with every picture. They name what an app can show, never which app it is.
+ */
+export const CLIENT_FORMS = ["choices", "descriptions"] as const;
+export type ClientForm = (typeof CLIENT_FORMS)[number];
+
 /** What each kind needs the app to present. */
 export const MEDIA_NEEDS: Readonly<Record<MediaKind, "pictures" | "sound" | "both">> = freeze({
   picture: "pictures",
@@ -98,6 +105,13 @@ export function decodeMediaKinds(value: unknown, path: string): readonly MediaKi
   if (new Set(kinds).size !== kinds.length)
     throw new ContractDecodeError(path, "duplicate media kind");
   return kinds;
+}
+
+/** A list of distinct known forms. */
+export function decodeClientForms(value: unknown, path: string): readonly ClientForm[] {
+  const forms = array(value, path, (item, itemPath) => literal(item, CLIENT_FORMS, itemPath));
+  if (new Set(forms).size !== forms.length) throw new ContractDecodeError(path, "duplicate form");
+  return forms;
 }
 
 /** Every media kind's entitlement, as the Settings read reports it. */

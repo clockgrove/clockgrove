@@ -703,4 +703,4 @@ SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAway
 
 [`readAuthoringWorkflow` decoders](authoring-workflow.md#client-workflow-read); [`startAuthoringWorkflow`](authoring-workflow.md#public-hand-authored-preview) creates applied previews, requiring existing scoped `runtime:world-author`, like `tasks <applicationRunId>`.
 
-[Ecology](ecology-observation.md); [Settings](settings.md) (`presents`).
+[Ecology](ecology-observation.md); [Settings](settings.md) (`presents`/`forms`).

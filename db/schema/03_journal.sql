@@ -1743,6 +1743,9 @@ CREATE INDEX events_presence_idx ON clockgrove.events (tenant_id,timeline_id,par
 
 CREATE INDEX events_mobility_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(payload#>>'{action,objectId}'),partition_sequence DESC) WHERE event_type='visitor.mobility';
 
+-- Each visitor command reads the partition's brought things (issue 1930).
+CREATE INDEX events_brought_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,partition_sequence) WHERE event_type='visitor.brought';
+
 CREATE INDEX events_visitor_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE (event_type = 'VisitorTransition'::text);
 
 CREATE INDEX events_clock_policy_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, partition_sequence) WHERE (event_type = 'ClockPolicyChanged'::text);
@@ -2159,6 +2162,7 @@ BEGIN
     CASE WHEN e.event_id IS NULL THEN NULL ELSE
       jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
       || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
+        'visitor.brought',
         'visitor.commons',
         'visitor.mobility',
         'visitor.referee',
@@ -2204,7 +2208,10 @@ BEGIN
         'object.created',
         'object.retired',
         'object.settled',
+        'plot.cleared',
         'plot.granted',
+        'plot.planted',
+        'plot.seeds-gathered',
         'plot.watered',
         'policy.successor-referenced',
         'policy.successor-unreferenced',

@@ -149,6 +149,12 @@ function providers({ ownerDbMs = 2, neonStatus = 200 } = {}) {
             value: "100",
             p50: String(ownerDbMs),
           },
+          { name: "alarm_batch_ms", label: "drained", points: "4", value: "40", count: "4" },
+          // Two alarms asked for a catch-up; one launch failed, so one Workflow ran.
+          { name: "alarm_batch_ms", label: "catch-up", points: "2", value: "600", count: "2" },
+          { name: "catch_up_starts", label: "workflow", points: "1", value: "1", count: "0" },
+          { name: "catch_up_step_ms", label: "continue", points: "2", value: "900", count: "4" },
+          { name: "catch_up_step_ms", label: "complete", points: "1", value: "400", count: "2" },
         ],
       });
     if (url.includes("/projects?search="))
@@ -351,6 +357,7 @@ describe("the busy-place measurement of a deployed world (issue 1967)", () => {
       expect(point.waitMs.p50).toBeGreaterThan(0);
       expect(point.laneMs).toEqual({ mean: 40, p50: 38, p95: 52 });
       expect(point.dbRoundTripsPerAct).toBe(7);
+      expect(point.catchUps).toEqual({ started: 1, steps: 3 });
     }
     // One lane: a client waits behind every other client.
     expect(record.curve.at(-1).waitMs.p50).toBeGreaterThan(record.curve[0].waitMs.p50 * 50);

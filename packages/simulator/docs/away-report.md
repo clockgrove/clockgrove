@@ -22,13 +22,16 @@ The result is frozen: `{ lines, eventCount }`, one line per reported event. Each
 | `growth.stage-changed` | `X reached sprout.`, `X ripened, yielding 6 food.` or `X spoiled; 6 food was lost.` |
 | `plot.watered` | `A watered X with 2 water.` |
 | `plot.claimed` | `A claimed X.` |
+| `plot.cleared` | `A cleared X.` |
 | `plot.planted` | `A planted X again.` |
+| `plot.seeds-gathered` | `A gathered 3 seed from X.` |
 | `plot.granted` | `A allowed B to water and harvest X.`; empty `uses`: `A revoked B's use of X.` |
 | `resource.transferred` | `N food moved from X to Y.`, prefixed by the actor when the payload names `actorId` |
 | `resource.weather-integrated` | `X collected N water from rain.` |
 | any other | `<type> touched X.` |
 
-`plot.claimed` and `plot.planted` are no journal events: a caller may report a visitor's claim or
-planting under them, with `actorId` and `plotId`, as it may report other visitor plot facts under the types above.
+A grower's `plot.cleared`, `plot.planted` and `plot.seeds-gathered` are journal events. `plot.claimed`
+is none: a caller may report a visitor's claim or planting under `plot.claimed` and `plot.planted`,
+with `actorId` and `plotId`, as it may report other visitor plot facts under the types above.
 
 Missing payload fields degrade to neutral words rather than failing.

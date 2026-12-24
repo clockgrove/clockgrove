@@ -1,9 +1,12 @@
 import {
   AuthorizationRefusedError,
+  type BringingItem,
+  type BroughtThing,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   foldVisitorTransition,
   type InstalledVisitorPolicy,
+  MEDIA_ITEM_ID,
   type RuntimeAuthorizationContext,
   replayVisitorSenses,
   type VisitorHoldings,
@@ -103,10 +106,12 @@ async function readPossessions(
   through?: bigint,
 ) {
   const { rows } = await client.query(
-    `SELECT DISTINCT ON (payload#>>'{action,objectId}') payload,payload_hash AS "payloadHash"
- ${lineage} AND event_type='visitor.mobility' AND payload->>'kind'<>'crossSpace'
+    // A brought thing starts in its bringer's hands; its later moves are mobility events.
+    `SELECT DISTINCT ON (${heldObject}) payload,payload_hash AS "payloadHash"
+ ${lineage} AND (event_type='visitor.mobility' AND payload->>'kind'<>'crossSpace'
+   OR event_type='visitor.brought')
  AND ($8::bigint IS NULL OR partition_sequence<=$8)
- ORDER BY payload#>>'{action,objectId}',partition_sequence DESC`,
+ ORDER BY ${heldObject},partition_sequence DESC`,
     [
       scope.tenantId,
       scope.worldId,
@@ -121,6 +126,58 @@ async function readPossessions(
   return (rows as { payload: unknown; payloadHash: string }[])
     .map(visitorPossession)
     .filter((p) => p !== null);
+}
+
+const heldObject = "coalesce(payload#>>'{action,objectId}',payload->>'objectId')";
+
+/** The things brought into this partition's lineage: their ids and kinds, never their words. */
+async function readBrought(
+  client: PostgreSqlClient,
+  scope: Route,
+  cut: Cut | undefined,
+  through?: bigint,
+): Promise<BroughtThing[]> {
+  const { rows } = await client.query(
+    `SELECT payload->>'objectId' AS "objectId",payload->>'mediaId' AS "mediaId",
+       payload->>'mediaKind' AS "mediaKind"
+     ${lineage} AND event_type='visitor.brought' AND ($8::bigint IS NULL OR partition_sequence<=$8)
+     ORDER BY partition_sequence`,
+    [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.partitionId,
+      scope.spaceId,
+      cut?.parent ?? null,
+      cut?.sequence ?? null,
+      through?.toString() ?? null,
+    ],
+  );
+  return (rows as { objectId: string; mediaId: string; mediaKind: string }[]).map((row) => ({
+    objectId: decodeOpaqueId(row.objectId, "ObjectId"),
+    mediaId: row.mediaId,
+    mediaKind: row.mediaKind === "sound" ? "sound" : "photo",
+  }));
+}
+
+/**
+ * The caller's own desk item a bring names, kept or reduced to its words: its kind and the SHA-256
+ * of its words, computed in the database so the words never reach the command. The table's policy
+ * shows each sender only their own items.
+ */
+async function readBringingItem(
+  client: PostgreSqlClient,
+  scope: Route,
+  item: string,
+): Promise<BringingItem | undefined> {
+  const { rows } = await client.query(
+    `SELECT kind,encode(sha256(convert_to(words,'UTF8')),'hex') AS "wordsSha256"
+       FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3
+       AND state IN ('kept','words') AND principal_id=clockgrove.runtime_principal_id()`,
+    [scope.tenantId, scope.worldId, item],
+  );
+  const row = rows[0] as { kind: "photo" | "sound"; wordsSha256: string } | undefined;
+  return row && { item, kind: row.kind, wordsSha256: row.wordsSha256 };
 }
 
 /** Restrict the temporary evidence ceiling to a trusted query in the visitor transaction. */
@@ -286,6 +343,12 @@ export async function lockedVisitorAnchor(
   );
   const visitorAnchor = rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
   const possessions = await readPossessions(client, scope, cut);
+  const brought = await readBrought(client, scope, cut);
+  const item = (payload as { item?: unknown } | null)?.item;
+  const bringing =
+    typeof item === "string" && MEDIA_ITEM_ID.test(item)
+      ? await readBringingItem(client, scope, item)
+      : undefined;
   let presentRecipient: VisitorHoldings["presentRecipient"];
   type Targeted = { recipient?: { kind: string; personaId: string } };
   const input = payload as (Targeted & { action?: Targeted }) | null;
@@ -320,6 +383,8 @@ export async function lockedVisitorAnchor(
     policy?.entities.some((item) => item.light || item.discoverBy || item.group);
   return {
     visitorAnchor,
+    ...(brought.length ? { brought } : {}),
+    ...(bringing ? { bringing } : {}),
     ...(needsSenses
       ? { visitorSenses: (await readSenses(client, authorization, scope, values)).senses }
       : {}),
@@ -369,6 +434,7 @@ export function currentVisitorView(
     return {
       anchor: visit?.spaceId ?? null,
       possessions: visit ? await readPossessions(client, scope, cut, through) : [],
+      brought: visit ? await readBrought(client, scope, cut, through) : [],
     };
   });
 }

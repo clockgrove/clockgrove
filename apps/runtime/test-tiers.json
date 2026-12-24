@@ -917,8 +917,8 @@
   },
   "test/owner-metrics.postgres.test.ts": {
     "tier": 0,
-    "seconds": 6.1,
-    "claim": "Owner metrics record queued commands, late alarms continued by catch-up, catch-up steps and rehydration, and a running place's due work from its acts and alarm steps on its memory, read once"
+    "seconds": 12,
+    "claim": "Owner metrics record queued commands, late alarms continued by catch-up, catch-up steps and rehydration, and a running place's due work from its acts and alarm steps on its memory, read once, with an act that arrives during an alarm's or catch-up's write in the next batch"
   },
   "test/partition-snapshot.postgres.test.ts": {
     "tier": 0,
@@ -1368,7 +1368,7 @@
   "test/know-how-act.journey.test.ts": {
     "tier": 0,
     "seconds": 0.3,
-    "claim": "A visitor reads, works out, teaches, learns and rests through the client contract and the act route, and the hosted answer carries their know-how with its cause and their tiredness"
+    "claim": "A visitor reads, works out, teaches, learns and rests through the client contract and the act route, and the hosted answer carries their know-how with its cause and their tiredness; they shove and hush a character there as the look offers"
   },
   "test/guest-words.journey.test.ts": {
     "tier": 0,
@@ -2039,5 +2039,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "A guest tool gives a player a link to the media desk's one-time upload page that works once, only for them, and runs out; once the desk passes the file the player brings it into the world from their app, which can tell it is ready, and a refusal comes back with the desk's reason, while another player gets nothing."
+  },
+  "test/place-owner-distance.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 26,
+    "claim": "With its database about 33 ms away each way, a place's owner steps work just fallen due on the place's memory, starts no catch-up Workflow for it and refuses no act, and a place left asleep catches up through its Workflow on that memory"
   }
 }

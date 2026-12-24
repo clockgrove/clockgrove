@@ -229,8 +229,8 @@ its kind, enqueue order and time, deadline and start time, plus:
 Mailbox order is admission order only; PostgreSQL assigns canonical order at commit.
 
 - **Place batches.** A live place's client act, once stepped into memory (`PostgreSqlPlaceJournal`),
-  frees the lane but keeps its slot and deadline until its batch commits. Clock and rule controls,
-  and due work an act or alarm finds, batch. Other entries wait.
+  frees the lane but keeps its slot and deadline until its batch commits. Clock and rule controls
+  and due work batch. Clock steps free it during writes.
 
 - **Depth.** A client request beyond `maxDepth` client entries (active included) is refused 503
   `owner_mailbox_full`, as `admission` shows; `depth` counts all.
@@ -441,9 +441,9 @@ Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact
 
 ### Durable sleeping-world catch-up
 
-When due work remains after a bounded alarm activation, SpaceDO registers a catch-up operation and
-launches `WORLD_CATCH_UP_WORKFLOW` (`WorldCatchUpWorkflow`). The operation fixes its wall-time target
-and drains that backlog; new work goes through normal admission.
+When a bounded alarm activation leaves due work `CATCH_UP_BEHIND_MS` late, SpaceDO registers a
+catch-up operation and launches `WORLD_CATCH_UP_WORKFLOW` (`WorldCatchUpWorkflow`); work just due
+goes to the next alarm. The operation drains the backlog to its fixed wall-time target.
 
 - The envelope is `CatchUpWorkflowEnvelope` `{ version: 1, tenantId, worldId, timelineId, spaceId,
   applicationRunId }`. PostgreSQL binds the run to its scope, policy version and owner generation.
@@ -614,7 +614,8 @@ The result (`kind: "clockgrove.wave3-load-curves"`, `version: 1`) holds `loadCur
 | `OWNER_ACTIVATION_BUDGET.startWithinMs` | 250 | As above | varies, since 4 commands take about the bound: 2 to 4 worlds waking together, sometimes a lone world after hours asleep |
 | `DUE_WORK_ADVANCE_BUDGET.maxEvents` (`@clockgrove/application`) | 4096 | the kernel's per-call maximum (`packages/kernel/src/world.ts`) | not reached: at most 646 events per advance |
 | `DUE_WORK_ADVANCE_BUDGET.maxInputs` | 16 | Decision, from the keepers sweep | 64 keepers; 16 inputs took a median 350 to 363 ms, 64 took about 2 s |
-| `CATCH_UP_BUDGET_MS` (`world-commands.ts`) | 1,000 | Decision: twice the worst inline catch-up (7 steps, 462 ms) | proven with a scripted 600 ms step: refused after one |
+| `CATCH_UP_BUDGET_MS` (`world-commands.ts`) | 1,000 | Decision: twice the worst inline catch-up (7 steps, 462 ms) | proven with a scripted 600 ms step: refused after one; a step on memory counts no database wait |
+| `CATCH_UP_BEHIND_MS` (`world-commands.ts`) | 60,000 | Decision: half the shortest storm sleep | due work a minute late starts a catch-up Workflow |
 | `OVERDUE_DEADLINE_LIMIT` (`world-commands.ts`) | 8 | Decision: keeps added latency to a few hundred ms | an 8-minute sleep (280 to 419 ms); a slower host can hit `CATCH_UP_BUDGET_MS` first |
 | `SPACE_MAILBOX_BOUNDS.maxDepth` (`mailbox.ts`) | 32 | [Physical owner mailbox](#physical-owner-mailbox) | 48 clients |
 | `SPACE_MAILBOX_BOUNDS.requestDeadlineMs` | 30000 | As above | not reached (1.4 to 1.7 s oldest wait) |
@@ -650,41 +651,38 @@ turn. `scripts/ci/busy-place.mjs` measures:
 | Window | Load | Recorded |
 | --- | --- | --- |
 | Round trip | 10 unauthenticated commands, refused at the Worker | client round trip (p50, p95, max) |
-| Curve | 1, 2, 4, 8, 16, 32, 48, 64 and 96 closed-loop clients sending `world.weather.set`, 20 s or an even share of 5,000 acts each (`capped`); an act `unanswered` in 30 s ends it | acts a second, client wait (p50, p95, max), time in the lane (`mailbox_service_ms`), database round trips for each act (statements in `activation_db_transactions`) |
+| Curve | 1, 2, 4, 8, 16, 32, 48, 64 and 96 closed-loop clients sending `world.weather.set`, 20 s or an even share of 5,000 acts each (`capped`); an act `unanswered` in 30 s ends it | acts a second, client wait (p50, p95, max), time in the lane (`mailbox_service_ms`), database round trips for each act (statements in `activation_db_transactions`), catch-ups (`catchUps`: Workflow starts, steps) |
 | 1,000 acts | 8 closed-loop clients until 1,000 commit, 2,000 are sent or the hour asleep would no longer fit; fewer ends `incomplete` | every provider meter below |
 | An hour asleep | none | every provider meter below |
 
-**Placement.** The record holds the colo the world's owner observes itself in: its SpaceDO answers
-`/v1/runtime/qualification/busy-place/placement`, a staging-only route for the test owner. Beside it
-are the location hint requested, the database's region from config and from Neon, and the owner's median database round trip:
-`lock_wait_ms`, one `begin_command` round trip, at one client. Under `NEAR_DATABASE_MS` (10 ms) the
-owner is `near` the database; above it, `far`. A far owner is badly placed. A near one
-long in the lane is slow.
+**Placement.** The record holds the colo the owner observes itself in (its SpaceDO answers
+`/v1/runtime/qualification/busy-place/placement`, a staging-only route for the test owner), the
+location hint requested, the database's region from config and Neon, and the owner's median
+`lock_wait_ms` (one `begin_command` round trip) at one client: under `NEAR_DATABASE_MS` (10 ms)
+`near`, above it `far`, which is badly placed.
 
 **Provider meters.** Each comes through a small adapter in `scripts/ci/busy-place-meters.mjs`.
-A figure a provider refuses, or reports no row for, is left out with the reason and the permission
-it needs, never estimated; a reported zero is kept.
+A figure a provider refuses or omits is left out with the reason and permission it needs, never
+estimated; a reported zero is kept.
 
 | Adapter | Figures | Needs |
 | --- | --- | --- |
 | `cloudflareAnalytics` (GraphQL) | Worker and Durable Object requests, Durable Object awake time (`activeTime`), SQLite rows written | Account Analytics: Read and Workers Scripts: Read on `CLOUDFLARE_API_TOKEN` |
-| `runtimePoints` (Analytics Engine SQL) | time in the lane, database round trips, the owner's database round trip, weighted by `_sample_interval` | Account Analytics: Read |
+| `runtimePoints` (Analytics Engine SQL) | time in the lane, database round trips, the owner's database round trip, catch-ups, weighted by `_sample_interval` | Account Analytics: Read |
 | `neonConsumption` | the project's region, active time, compute (database) time, data written, in hourly buckets | Neon's consumption API on `NEON_API_KEY`: an organization key on a plan that offers it (Scale or above) |
 | `postgresStatistics` | transactions, rows written, statement time (`pg_stat_database.active_time`), from readings as each window opens and closes | the migration role |
 
-Cloudflare's and PostgreSQL's figures cover the whole Worker and database, including crons, the
-fixture world and the run's readings.
+Cloudflare's and PostgreSQL's figures cover the whole Worker and database, crons and readings included.
 
-**Limits.** The run sends at most 7,000 acts and ends, clean-up included, within 100 minutes. The
-meter reads keep 10 of them and the clean-up 5. A late meter read is left out. An hour asleep that
-no longer fits, or whose reading is late, is never shortened: it is recorded as not measured, with
-the reason, and the run ends `incomplete`. A run that reaches a limit ends `limit`.
+**Limits.** At most 7,000 acts and 100 minutes, clean-up included; meter reads keep 10 of them and
+the clean-up 5. A late meter read is left out. An hour asleep that no longer fits, or whose reading
+is late, is recorded as not measured, with the reason, and the run ends `incomplete`; one that
+reaches a limit ends `limit`.
 
 **Refusal and clean-up.** Before any act, the run reads the world's ready provisioning case back
-from PostgreSQL. It refuses, sending nothing and cleaning nothing, unless the pack id starts with
-`clockgrove.disposable.`. On success, failure or a limit, it archives the world and revokes every
-principal, identity link and membership it made, in one transaction. That covers a failed
-provisioning or a failed read of the mark too. The journal stays, since canonical history is immutable. The command exits 0
+and refuses, sending and cleaning nothing, unless the pack id starts with `clockgrove.disposable.`.
+On success, failure or a limit (a failed provisioning or read of the mark included), it archives the
+world and revokes every principal, identity link and membership it made, in one transaction. The journal stays, since canonical history is immutable. The command exits 0
 only when the run passed, cleaned up and committed acts at one client.
 `tests/ci/busy-place.test.mjs` proves the curve, the records, the limits, the clean-up and the
 refusal offline, with an in-memory world and recorded provider answers.
@@ -736,6 +734,7 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | `projection_lag_ms` | each clock advance (`world-commands.ts`) | `partition-state` | wall ms behind earned work / simulated ms |
 | `alarm_lateness_ms` | each `SpaceDO` alarm delivery with a stored scope | `planned`, `recovery` | ms late / 0 |
 | `alarm_batch_ms` | each alarm activation that ran due work | `drained`, `refused`, `continued`, `catch-up` | batch ms / commands |
+| `catch_up_starts` | Workflow start | `workflow` | 1 / 0 |
 | `catch_up_step_ms` | each catch-up step (`SpaceDO.catchUp`) | `continue`, `complete`, `superseded`, `failed` | enqueue-to-settle ms / commands |
 | `owner_initializations` | once per owner incarnation | `rehydrated`, `reconciled`, `unchanged` | 1 / 0 |
 | `mailbox_wait_ms` | each settled mailbox entry (`owner-activation.ts`) | `command`, `resume`, `inspect`, `alarm`, `reconcile-alarm`, `catch-up` | enqueue-to-start ms / 0 |

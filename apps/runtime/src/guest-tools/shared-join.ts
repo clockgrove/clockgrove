@@ -6,7 +6,7 @@ import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from ".
  * Joins as a new guest, or resumes `token`'s admission. A refusal once the guest is admitted
  * carries the token, so the same guest (and its one place in the world's guest cap) can try again.
  */
-async function join(shared: SharedPlay, resume?: string) {
+export async function join(shared: SharedPlay, resume?: string) {
   const { required, charge, command, lookAt, perceptions, placeActions } = shared;
   const identity =
     resume === undefined
