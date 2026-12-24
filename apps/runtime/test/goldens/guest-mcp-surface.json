@@ -2047,6 +2047,36 @@
           }
         },
         {
+          "name": "shared_bring",
+          "description": "Bring a photo or recording the media desk passed into this place: it becomes a thing in your hands, `thingId` in the outcome, that you can carry, hide, put down or give. `item` is the desk's item id from its receipt. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "item": {
+                "type": "string",
+                "pattern": "^[0-9a-f-]{36}$"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "token",
+              "item"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "readOnlyHint": false
+          }
+        },
+        {
           "name": "shared_say",
           "description": "Say something aloud to everyone here. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
@@ -4775,6 +4805,36 @@
             "required": [
               "token",
               "text"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "readOnlyHint": false
+          }
+        },
+        {
+          "name": "shared_bring",
+          "description": "Bring a photo or recording the media desk passed into this place: it becomes a thing in your hands, `thingId` in the outcome, that you can carry, hide, put down or give. `item` is the desk's item id from its receipt. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "item": {
+                "type": "string",
+                "pattern": "^[0-9a-f-]{36}$"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "token",
+              "item"
             ],
             "additionalProperties": false
           },
