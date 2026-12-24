@@ -1,16 +1,16 @@
-# ADR: Canonical Encoder in the SQL of Database Release 25
+# ADR: Canonical Encoder in the SQL That Splits Stored Worlds
 
 **Status:** Accepted  
 **Version:** 1.0  
 **Date:** December 23, 2026  
-**Applies to:** database release 25 (`db/migrations/25.sql`) only; worlds stored by implementation Wave 9 and earlier
+**Applies to:** the database release that creates `partition_state_rows` (in `db/migrations/`) only; worlds stored by implementation Wave 9 and earlier
 **Scope:** the one-time split of stored worlds into rows (issue 1964)
 
 ---
 
 ## Context
 
-`partition_states.document_hash` is the SHA-256 of the document's canonical bytes, `clockgrove-canonical-v1`, which `canonicalSerialize` (`packages/kernel/src/canonical.ts`) writes. Release 25 takes the per-thing rows out of each stored document, so it must record a new hash. The runtime refuses a document whose hash does not match, so the bytes must be the same to the last one.
+`partition_states.document_hash` is the SHA-256 of the document's canonical bytes, `clockgrove-canonical-v1`, which `canonicalSerialize` (`packages/kernel/src/canonical.ts`) writes. That release takes the per-thing rows out of each stored document, so it must record a new hash. The runtime refuses a document whose hash does not match, so the bytes must be the same to the last one.
 
 ## Decision
 
@@ -20,7 +20,7 @@ It is small because a stored document is already a canonical node: tagged arrays
 
 Two checks hold it to the application's encoder:
 
-- **On every stored document, before it is split,** the migration recomputes the recorded hash. A mismatch, from a changed document or an encoder that differs, stops the upgrade. It runs in one transaction, so the database stays at release 24 as it was.
+- **On every stored document, before it is split,** the migration recomputes the recorded hash. A mismatch, from a changed document or an encoder that differs, stops the upgrade. It runs in one transaction, so the database stays at the release before, as it was.
 - **In `apps/runtime/test/state-rows-upgrade.postgres.test.ts`,** migrated documents, rows and hashes equal those the application writes.
 
 ## What we looked at

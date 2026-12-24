@@ -1,7 +1,6 @@
 // test-tier: 0
 // test-seconds: 20
-// test-claim: release 25 splits a stored world into the rows the application writes, and refuses a document its hash does not match
-import { readFile } from "node:fs/promises";
+// test-claim: the rows release splits a stored world into the rows the application writes, and refuses a document its hash does not match
 import {
   decodePartitionState,
   decodeStateRows,
@@ -16,6 +15,7 @@ import { expect, it } from "vitest";
 import * as database from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { installReleasedSchema } from "../../../scripts/database/verify-releases.mjs";
+import { rowsRelease } from "./stored-state.js";
 import type { DatabaseFixture } from "./world-fixture.js";
 
 database.needsOwnDatabaseServer("installs a released schema");
@@ -50,13 +50,13 @@ const text = (value: unknown) =>
   `'${(typeof value === "string" ? value : JSON.stringify(value)).replaceAll("'", "''")}'`;
 
 it("splits each stored world as the application does, and stops at a changed document", async () => {
-  const upgrade = await readFile(new URL("../../../db/migrations/25.sql", import.meta.url), "utf8");
+  const { version, sql: upgrade } = rowsRelease();
   const documents = [
     document("ascending", [WIDE, PRIVATE_USE]),
     document("ordered", [PRIVATE_USE, WIDE]),
   ];
   await database.withDisposableDatabase(async ({ tools, environment }: DatabaseFixture) => {
-    await installReleasedSchema(tools, environment, 24);
+    await installReleasedSchema(tools, environment, version - 1);
     const query = (sql: string): Promise<string> =>
       database.psqlQuery(tools, environment, sql, { viaStdin: true });
     // The states stand alone, without the world, timeline and partition rows their keys refer to.

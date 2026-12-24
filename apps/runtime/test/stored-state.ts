@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import {
   decodeCanonicalNode,
   decodeStateRows,
@@ -6,6 +7,24 @@ import {
 } from "@clockgrove/application";
 import type { WorldState } from "@clockgrove/domain";
 import { WORLD_HEADER_KEY, WORLD_HEADER_TABLE, worldValueFromRows } from "@clockgrove/kernel";
+
+/**
+ * The database release that split stored worlds into rows (issue 1964) and its SQL, found by the table
+ * it creates, since a release is renumbered when another one merges first.
+ */
+export function rowsRelease(): { version: number; sql: string } {
+  const directory = new URL("../../../db/migrations/", import.meta.url);
+  const found = readdirSync(directory)
+    .filter((name) => name.endsWith(".sql"))
+    .map((name) => ({
+      version: Number.parseInt(name, 10),
+      sql: readFileSync(new URL(name, directory), "utf8"),
+    }))
+    .filter(({ sql }) => sql.includes("CREATE TABLE clockgrove.partition_state_rows ("));
+  const [release] = found;
+  if (!release || found.length > 1) throw new Error("expected one release to create the rows");
+  return release;
+}
 
 /** SQL for a partition's whole stored state, its document and rows, given `partition_states`' name. */
 export const storedState = (states = "partition_states") =>
