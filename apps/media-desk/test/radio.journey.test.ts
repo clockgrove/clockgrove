@@ -695,6 +695,20 @@ it("speaks every line of a long turn, each checked, one after another in one cli
   expect(hums[0].end).toBeCloseTo(spoken[39].start, 1);
 });
 
+it("speaks a description longer than a line's check takes in pieces, each checked, with every word", async () => {
+  const { post, calls } = await radioDesk();
+  // Over 33 seconds in one voice: the check takes 30. The last sentence alone is over a piece.
+  const description = `${"The passage bends and drips. ".repeat(35)}Past it${" and on".repeat(60)}.`;
+  const look = { ok: true, name: "Cave mouth", description, exits: [], entities: [] };
+  const { body } = await post("/radio", { answer: answer(1, "Cave mouth", { look }) });
+  expect(body.sent).toBe(true);
+  expect(body.words).toEqual([description]);
+  const spoken = body.transcript.filter((l: { words?: string }) => l.words !== undefined);
+  expect(spoken.map(({ words }: { words: string }) => words).join(" ")).toBe(description);
+  expect(spoken[0].words.endsWith("drips.")).toBe(true);
+  expect(calls.filter(({ kind }) => kind === "transcribe")).toHaveLength(spoken.length);
+});
+
 it("two sounds alike are each heard from their own side, and one stops without the other", async () => {
   const { post, mixes } = await radioDesk();
   const east = { sound: "A low hum", text: "A low hum comes from the east.", exit: "east" };

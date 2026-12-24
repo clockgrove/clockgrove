@@ -346,7 +346,7 @@ export function createRadio(deps: RadioDeps): Radio {
       const turn = readTurn(body);
       if (typeof turn === "string") return turn;
       const script = scriptOf(turn, radio);
-      const words = script.map((line) => line.words);
+      const words = turn.lines.map(({ text }) => text).filter((text) => text.trim() !== "");
       const unsent = (why: Unsent): Played => ({ sent: false, why, words });
       const wants = wantsOf(turn, radio, script);
       if (script.length === 0 && !wants.some(({ role }) => role === "effect"))

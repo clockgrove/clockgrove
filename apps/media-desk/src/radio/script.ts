@@ -17,20 +17,51 @@ export interface ScriptLine {
   };
 }
 
-/** The lines of a turn, each in its speaker's voice; the narrator says all but speech. */
+/**
+ * Decision: the line check takes at most 30 seconds of speech, and the stock voices say some fifteen
+ * characters a second, so 300 characters are about 20 seconds, with ten to spare for a slow voice.
+ */
+export const MAX_LINE_CHARS = 300;
+const PIECE = new RegExp(`[^]{1,${MAX_LINE_CHARS}}(?=\\s|$)|[^]{1,${MAX_LINE_CHARS}}`, "gu");
+const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
+
+/** Words in pieces the check can take: whole sentences together, a longer sentence between words. */
+function piecesOf(words: string): string[] {
+  const pieces: string[] = [];
+  let piece = "";
+  for (const { segment } of sentences.segment(words)) {
+    // A break falls before a space, or inside a word only when the word alone is over a piece.
+    const parts = segment.match(PIECE) ?? [];
+    for (const part of segment.length <= MAX_LINE_CHARS ? [segment] : parts) {
+      if (piece !== "" && (piece + part).trim().length > MAX_LINE_CHARS) {
+        pieces.push(piece.trim());
+        piece = "";
+      }
+      piece += part;
+    }
+  }
+  return [...pieces, piece.trim()].filter((text) => text !== "");
+}
+
+/**
+ * The lines of a turn, each in its speaker's voice; the narrator says all but speech. Long words are
+ * several lines, one after another, and the first of them tells the change.
+ */
 export function scriptOf(turn: HeardTurn, radio: LookRadio): ScriptLine[] {
-  return turn.lines
-    .filter(({ text }) => text.trim() !== "")
-    .map(({ text, speaker, change }) => ({
+  return turn.lines.flatMap(({ text, speaker, change }) =>
+    piecesOf(text).map((words, piece) => ({
       speaker: speaker?.name ?? NARRATOR,
       voice:
         speaker === undefined
           ? radio.narrator
           : (radio.voices.get(speaker.name) ??
             (speaker.kind === "visitor" ? radio.visitor : radio.inhabitant)),
-      words: text,
-      ...(change?.sound === undefined ? {} : { change: { ...change, sound: change.sound } }),
-    }));
+      words,
+      ...(change?.sound === undefined || piece > 0
+        ? {}
+        : { change: { ...change, sound: change.sound } }),
+    })),
+  );
 }
 
 /**
