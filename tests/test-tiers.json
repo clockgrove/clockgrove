@@ -87,7 +87,7 @@
   "ci/regressions.test.mjs": {
     "tier": 0,
     "seconds": 6.6,
-    "claim": "Contract checker ignores reformatting, rejects unregenerated drift and derives a new version"
+    "claim": "The drift check names each contract that changed since the base, and branches changing different contracts merge with plain git"
   },
   "ci/runtime-timings.test.mjs": {
     "tier": 0,
