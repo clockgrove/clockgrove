@@ -44,7 +44,21 @@ import {
 } from "./changesets/relationship.js";
 import type { AuthoredRuleChange } from "./changesets/rule.js";
 import type { InstalledSuccessorPolicy } from "./changesets/successor.js";
-import { type CommonsState, validateCommonsState } from "./commons.js";
+import {
+  claimOn,
+  endedClaims,
+  tendedClaims,
+  validateWorldClaims,
+  type WorldClaim,
+  withClaims,
+} from "./claims.js";
+import {
+  type CommonsStanding,
+  type CommonsState,
+  createEmptyCommons,
+  endCommonsClaim,
+  validateCommonsState,
+} from "./commons.js";
 import {
   type ContainmentState,
   containmentSchema,
@@ -103,7 +117,9 @@ import {
 } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import {
+  endPlotClaim,
   type PlotEventData,
+  type PlotStanding,
   type PlotState,
   type PlotsPolicy,
   validatePlotState,
@@ -328,6 +344,8 @@ export interface WorldState {
   readonly boundaryExchanges?: readonly BoundaryExchangeState[];
   /** Present exactly when the policy declares `plots`, in policy order. */
   readonly plots?: readonly PlotState[];
+  /** Claims on plots and commons spaces under a pack's lapse rule; absent when there are none. */
+  readonly claims?: readonly WorldClaim[];
   /** Open trade offers in id order; present exactly when the policy declares `trading`. */
   readonly trades?: readonly TradeOffer[];
   /** Visitor commons facts applied so far; absent until the first fact. */
@@ -782,6 +800,7 @@ export function validateWorldState(state: WorldState): void {
   if (Object.hasOwn(state, "boundaryExchanges"))
     validateOwnedPart(state.boundaryExchanges, validateBoundaryExchangeState);
   if (Object.hasOwn(state, "plots")) validateOwnedPart(state.plots, validatePlotState);
+  if (Object.hasOwn(state, "claims")) validateOwnedPart(state.claims, validateWorldClaims);
   if (Object.hasOwn(state, "trades")) validateOwnedPart(state.trades, validateTradeState);
   if (Object.hasOwn(state, "commons")) validateOwnedPart(state.commons, validateStateCommons);
   if (Object.hasOwn(state, "processes"))
@@ -1375,6 +1394,66 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       const plots = state.plots!.map((entry) => (entry === cursor ? { ...entry, grants } : entry));
       validatePlotState(plots);
       return createWorldState({ ...advanced, plots });
+    }
+    case "plot.claimed": {
+      const { plotId, actorId } = event.payload;
+      const cursor = state.plots?.find((entry) => entry.plotId === plotId);
+      requireEntity(state, actorId);
+      if (cursor === undefined || cursor.holderPersonaId || cursor.holderActorId)
+        throw new DomainValidationError("event.plotId", "invalid plot claim");
+      const plots = state.plots!.map((entry) =>
+        entry === cursor ? { ...entry, holderActorId: actorId } : entry,
+      );
+      validatePlotState(plots);
+      return createWorldState({ ...advanced, plots });
+    }
+    case "claim.tended": {
+      const { plotId, actorId, act, ...term } = event.payload;
+      if (state.plots?.some((entry) => entry.plotId === plotId) !== true)
+        throw new DomainValidationError("event.plotId", "invalid tended claim");
+      const tended = { tendedAt: event.simulationTime, tendedBy: actorId, act };
+      return createWorldState(
+        withClaims(
+          advanced,
+          tendedClaims(state.claims, { place: "plot", id: plotId, ...tended }, term),
+        ),
+      );
+    }
+    case "plot.released":
+    case "claim.lapsed": {
+      const payload = event.payload;
+      if (event.type === "claim.lapsed") {
+        const lapsed = event.payload;
+        const id = lapsed.place === "plot" ? lapsed.plotId : lapsed.spaceId;
+        const claim = claimOn(state, lapsed.place, id);
+        if (
+          claim === undefined ||
+          claim.deadline > event.simulationTime ||
+          claim.tendedAt !== lapsed.tendedAt ||
+          claim.tendedBy !== lapsed.tendedBy ||
+          claim.act !== lapsed.act
+        )
+          throw new DomainValidationError("event.payload", "only an untended claim lapses");
+        if (lapsed.place === "space")
+          return createWorldState({
+            ...withClaims(advanced, endedClaims(state.claims, "space", id)),
+            commons: endCommonsClaim(
+              state.commons ?? createEmptyCommons(),
+              id,
+              lapsed.standing as CommonsStanding,
+            ),
+          });
+      }
+      const { plotId, objectId, standing, lost } = payload as Extract<
+        typeof payload,
+        { plotId: string }
+      >;
+      const food = state.entities.find((entry) => entry.objectId === objectId)?.resource?.quantity;
+      if ((lost?.quantity ?? 0) !== (standing === "restarts" ? (food ?? 0) : 0))
+        throw new DomainValidationError("event.lost", "a restarted crop loses all its food");
+      const ended = endPlotClaim(advanced, plotId, objectId, standing as PlotStanding);
+      validatePlotState(ended.plots);
+      return createWorldState(ended);
     }
     case "plot.watered": {
       const payload = event.payload;

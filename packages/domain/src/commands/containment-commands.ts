@@ -179,6 +179,12 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
   "plot.plant": z
     .strictObject({ schemaVersion: version, plotId: objectId, actorId: objectId })
     .readonly(),
+  "plot.claim": z
+    .strictObject({ schemaVersion: version, plotId: objectId, actorId: objectId })
+    .readonly(),
+  "plot.release": z
+    .strictObject({ schemaVersion: version, plotId: objectId, actorId: objectId })
+    .readonly(),
   "water.draw": z
     .strictObject({
       schemaVersion: version,

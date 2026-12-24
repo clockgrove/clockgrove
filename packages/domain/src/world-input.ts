@@ -1,6 +1,7 @@
 import { ContractDecodeError, decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import { validateBoundaryExchangeState, validateBoundaryExchanges } from "./boundary-exchange.js";
 import { decodePreviewSeedStock } from "./changesets/physical.js";
+import { validateWorldClaims } from "./claims.js";
 import { CONTAINMENT_PAYLOAD_SCHEMAS } from "./commands/containment-commands.js";
 import {
   containmentSchema,
@@ -227,6 +228,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "processes",
       "boundaryExchanges",
       "plots",
+      "claims",
       "trades",
       "surfaces",
     ],
@@ -253,7 +255,26 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
           };
         });
   if (promises !== undefined) validateWorldPromises(promises);
+  const claims =
+    raw.claims === undefined
+      ? undefined
+      : list(raw.claims, "initialState.claims", (input, at) => {
+          const entry = object(
+            input,
+            ["place", "id", "tendedAt", "tendedBy", "act", "warnAt", "deadline", "standing"],
+            at,
+          );
+          const time = (key: string) => decimal(entry[key], `${at}.${key}`);
+          return {
+            ...entry,
+            tendedAt: time("tendedAt"),
+            warnAt: time("warnAt"),
+            deadline: time("deadline"),
+          };
+        });
+  if (claims !== undefined) validateWorldClaims(claims);
   const initialState: WorldState = {
+    ...(claims === undefined ? {} : { claims }),
     ...(promises === undefined ? {} : { promises }),
     ...(raw.confrontations === undefined ? {} : { confrontations: raw.confrontations }),
     ...(raw.confrontationMemories === undefined

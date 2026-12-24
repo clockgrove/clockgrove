@@ -38,6 +38,9 @@ const CREATES_RESOURCE: Readonly<Record<ContainmentCommandType, Refusal | null>>
   // Clearing and planting move no resource; a draw is an ordinary transfer.
   "plot.clear": null,
   "plot.plant": null,
+  // A claim moves nothing; giving one up may only remove the food on its crop.
+  "plot.claim": null,
+  "plot.release": null,
   "water.draw": null,
   // Offers move nothing; a settled trade is two ordinary transfers.
   "trade.offer": null,

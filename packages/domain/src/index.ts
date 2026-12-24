@@ -2,6 +2,7 @@ export * from "./actor-process.js";
 export * from "./archetypes/index.js";
 export * from "./boundary-exchange.js";
 export * from "./changesets/index.js";
+export * from "./claims.js";
 export * from "./commands/closed-world.js";
 export * from "./commands/confrontation-commands.js";
 export * from "./commands/containment-commands.js";

@@ -9,7 +9,8 @@ search, persistence, rendering or process execution.
 - [Environment](docs/environment.md): policy and state.
 - [Ecology](docs/ecology.md): policy and state.
 - [Plots](docs/plots.md): owned plots and grants.
-- [Trades](docs/trades.md): actors trading goods.
+- [Claims](docs/claims.md): giving up, lapse.
+- [Trades](docs/trades.md): trading goods.
 - [Wellbeing](docs/wellbeing.md): policy and state.
 - [Utility](docs/utility.md): policy and scripted cognition.
 - [Lifecycle](docs/lifecycle.md): policy and state.
@@ -17,8 +18,8 @@ search, persistence, rendering or process execution.
 - [World changesets](../../docs/protocols/changesets.md): the changeset validator (cross-package protocol).
 - [Components](docs/components.md): the physical world adapter.
 - [Component catalog](docs/component-catalog.md): the bounded catalog.
-- [Component composition](docs/component-composition.md): versioned components and pinned composition.
-- [Surfaces](docs/surfaces.md): surface zones, channels, bands, marks and carried matter.
-- [Commons](docs/commons.md): visitor commons state, facts and `applyCommonsFact`.
+- [Component composition](docs/component-composition.md): versions and pinning.
+- [Surfaces](docs/surfaces.md): zones, channels, bands, marks and carried matter.
+- [Commons](docs/commons.md): visitor commons state and facts.
 
 [word-budget]: # (120)

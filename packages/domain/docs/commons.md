@@ -31,6 +31,8 @@ lists) and throws `DomainValidationError` at `path...`; `validateWorldState` cal
 | Action | Effect |
 | --- | --- |
 | `claim {spaceId}` | adds the owner entry `{spaceId, [personaId]}` |
+| `keep {spaceId}` | changes nothing here; it tends the owner's claim |
+| `release {spaceId, standing}` | removes the owner; with the last one the claim ends, and `clears` removes a built room and moves its objects to `fromSpaceId`, while `stays` opens it to everyone |
 | `build {spaceId, fromSpaceId, exit, returnExit, name, description}` | adds the room (`entry: "open"`, nobody admitted) and its owner entry |
 | `describe {spaceId, name, description}` | replaces the room's name and description |
 | `share {spaceId, sharedWith}` | adds `sharedWith` to the space's owners |
@@ -41,7 +43,9 @@ lists) and throws `DomainValidationError` at `path...`; `validateWorldState` cal
 | `vote {proposalId, choice, outcome, settingId, optionId}` | `open` adds the voter to `yes` or `no`; `passed` removes the proposal and sets the setting; `failed` removes it |
 
 `applyCommonsFact(commons, fact)` is pure: it starts from the empty state when `commons` is
-undefined and returns a new deep-frozen state in canonical order.
+undefined and returns a new deep-frozen state in canonical order. A fact that opens or tends a claim
+may add `term`, and a `build` that also tends its `fromSpaceId` adds `tends: true`;
+`applyWorldCommonsFact(state, fact)` applies both to the world's [claims](claims.md).
 
 ## Refusal
 

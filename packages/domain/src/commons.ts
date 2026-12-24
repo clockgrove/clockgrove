@@ -1,5 +1,19 @@
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
+import {
+  type ClaimRule,
+  type ClaimTerm,
+  claimOn,
+  endedClaims,
+  tendedClaims,
+  withClaims,
+} from "./claims.js";
+import type { WorldState } from "./world.js";
+
+/** The acts a pack may count as tending a claimed space or a built room, by any of its owners. */
+export const COMMONS_TENDING = ["access", "build", "describe", "keep", "make", "share"] as const;
+export type CommonsTending = (typeof COMMONS_TENDING)[number];
+export type CommonsStanding = "stays" | "clears";
 
 export interface CommonsPolicy {
   readonly builderRoles: readonly string[];
@@ -35,6 +49,8 @@ export interface CommonsPolicy {
     readonly closedReason: string;
   }[];
   readonly quorum: number;
+  /** What becomes of a built room when its claim ends, and when an untended claim lapses. */
+  readonly claims?: ClaimRule<CommonsStanding, CommonsTending>;
 }
 
 export interface CommonsMaterialQuantity {
@@ -91,8 +107,19 @@ export interface CommonsState {
   readonly proposed: number;
 }
 
-export type CommonsFact =
+export type CommonsFact = CommonsAct &
+  /** Present when the act claims a space or counts as tending one under the pack's lapse rule. */
+  Readonly<{ term?: ClaimTerm }>;
+type CommonsAct =
   | Readonly<{ action: "claim"; personaId: string; spaceId: string }>
+  | Readonly<{ action: "keep"; personaId: string; spaceId: string }>
+  /** `standing` is what became of a built room when its last owner left: `stays` for any other. */
+  | Readonly<{
+      action: "release";
+      personaId: string;
+      spaceId: string;
+      standing: CommonsStanding;
+    }>
   | Readonly<{
       action: "build";
       personaId: string;
@@ -102,6 +129,8 @@ export type CommonsFact =
       returnExit: string;
       name: string;
       description: string;
+      /** Whether building also tends `fromSpaceId`. */
+      tends?: true;
     }>
   | Readonly<{
       action: "describe";
@@ -321,8 +350,80 @@ function object(commons: CommonsState, objectId: string): CommonsObject {
   );
 }
 
+/**
+ * What becomes of a space when its claim ends under `standing`: a built room `clears` only when no
+ * other room is entered through it and nothing physical (`occupied`) lies in it; else it `stays`.
+ */
+export function commonsStanding(
+  commons: CommonsState,
+  spaceId: string,
+  standing: CommonsStanding,
+  occupied: boolean,
+): CommonsStanding {
+  return standing === "clears" &&
+    !occupied &&
+    commons.rooms.some((entry) => entry.spaceId === spaceId) &&
+    !commons.rooms.some((entry) => entry.fromSpaceId === spaceId)
+    ? "clears"
+    : "stays";
+}
+
+/**
+ * The commons after a space's claim ends: nobody owns it. A room that clears leaves its lot unbuilt
+ * and the things made in it where it was entered from; one that stays is open to whoever comes.
+ */
+export function endCommonsClaim(
+  commons: CommonsState,
+  spaceId: string,
+  standing: CommonsStanding,
+): CommonsState {
+  const owners = commons.owners.filter((entry) => entry.spaceId !== spaceId);
+  if (owners.length === commons.owners.length) refuse("spaceId", "unowned space");
+  const built = commons.rooms.find((entry) => entry.spaceId === spaceId);
+  if (standing !== commonsStanding(commons, spaceId, standing, false))
+    refuse("standing", "this space cannot clear");
+  if (built === undefined) return { ...commons, owners };
+  if (standing === "stays")
+    return {
+      ...commons,
+      owners,
+      rooms: upsert(
+        commons.rooms,
+        { ...built, entry: "open", admitted: [] },
+        (entry) => entry.spaceId,
+      ),
+    };
+  return {
+    ...commons,
+    owners,
+    rooms: commons.rooms.filter((entry) => entry !== built),
+    objects: commons.objects.map((entry) =>
+      entry.spaceId === spaceId ? { ...entry, spaceId: built.fromSpaceId } : entry,
+    ),
+  };
+}
+
 function next(commons: CommonsState, fact: CommonsFact): CommonsState {
   switch (fact.action) {
+    case "keep":
+    case "release": {
+      const owner =
+        commons.owners.find((entry) => entry.spaceId === fact.spaceId) ??
+        refuse("spaceId", "unowned space");
+      if (!owner.personaIds.includes(fact.personaId)) refuse("personaId", "not an owner");
+      if (fact.action === "keep") return commons;
+      if (owner.personaIds.length === 1)
+        return endCommonsClaim(commons, fact.spaceId, fact.standing);
+      if (fact.standing !== "stays") refuse("standing", "others still own this space");
+      return {
+        ...commons,
+        owners: upsert(
+          commons.owners,
+          { ...owner, personaIds: owner.personaIds.filter((entry) => entry !== fact.personaId) },
+          (entry) => entry.spaceId,
+        ),
+      };
+    }
     case "claim":
       if (commons.owners.some((entry) => entry.spaceId === fact.spaceId))
         refuse("spaceId", "already owned");
@@ -497,4 +598,52 @@ export function applyCommonsFact(
   // A well-formed fact keeps the state valid; a malformed one (empty id, unsorted list) is refused here.
   validateCommonsState(result, "commons");
   return deepFreeze(structuredClone(result));
+}
+
+/** Whether anything physical lies in a space, so a room on it cannot clear. */
+export function spaceOccupied(state: WorldState, spaceId: string): boolean {
+  return state.entities.some((entity) => entity.spaceId === spaceId);
+}
+
+/**
+ * Apply one commons fact to a world at its simulation time: the commons, and the claim the fact
+ * opens, tends or ends. A new room is a claim of its own, and building tends the space built from.
+ */
+export function applyWorldCommonsFact<S extends WorldState>(state: S, fact: CommonsFact): S {
+  const commons = applyCommonsFact(state.commons, fact);
+  const next = { ...state, commons };
+  if (fact.action === "release")
+    return commons.owners.some((entry) => entry.spaceId === fact.spaceId)
+      ? next
+      : withClaims(next, endedClaims(state.claims, "space", fact.spaceId));
+  if (fact.term === undefined) return next;
+  if (!("spaceId" in fact)) return refuse("term", "this act tends no space");
+  let claims = state.claims;
+  const tend = (id: string, act: string) => {
+    claims = tendedClaims(
+      claims,
+      { place: "space", id, tendedAt: state.simulationTime, tendedBy: fact.personaId, act },
+      fact.term!,
+    );
+  };
+  if (fact.action === "build") {
+    tend(fact.spaceId, "claim");
+    // The space built from was the builder's; it is tended when the pack counts building.
+    if (fact.tends === true) tend(fact.fromSpaceId, "build");
+  } else tend(fact.spaceId, fact.action);
+  return withClaims(next, claims ?? []);
+}
+
+/** The claims under a lapse rule on spaces a persona owns, soonest to lapse first. */
+export function commonsClaimsOf(state: WorldState, personaId: string) {
+  return (state.commons?.owners ?? [])
+    .filter((owner) => owner.personaIds.includes(personaId))
+    .flatMap((owner) => claimOn(state, "space", owner.spaceId) ?? [])
+    .sort((left, right) =>
+      left.deadline === right.deadline
+        ? compare(left.id, right.id)
+        : left.deadline < right.deadline
+          ? -1
+          : 1,
+    );
 }
