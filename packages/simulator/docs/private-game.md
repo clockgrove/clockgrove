@@ -321,16 +321,18 @@ It returns undefined for a subject not in the answer and never tells a tried fac
 
 ## Fire, water, heat and cold
 
-In an ordinary game, every thing whose plain facts name a `material` (or declare `capacity`,
+In an ordinary game, every thing whose `material` fact has an
+[element class](../../world-pack-sdk/docs/facts.md#element-classes) (or that declares `capacity`,
 `wetness` or `heat`) has a wetness, `dry`, `damp` or `soaked`, and a heat, `frozen`, `cold`,
 `warm`, `hot`, `burning` or `charred`. Things start dry and cold unless the author declares
 otherwise. Each accepted action of any visitor is one turn of the elements; `wait` takes a turn
 while something would move on its own and is refused `policy-denied` otherwise.
 
-The first keyword of the material decides how it takes water and fire: paper, straw and the like
-soak and burn in 1 turn; cloth, linen, rope and the like soak and burn in 2; wood, oak, pine and
-the like take water a step at a time and burn in 3; wax sheds water and softens when hot; leather
-and bone take water slowly; metal, stone, clay and glass shed it. A material none names is left alone.
+The material's class decides how it takes water and fire. It is what the pack build recorded or the
+author set, never read from the material's words; a material without one is left alone. Characters
+are bodies, not things. A `sealed` `wetness` or `heat` never changes, a holder whose `holds` or
+`amount` is sealed refuses `pour` with `sealed`, and a thing whose `condition` or `mass` is sealed
+never catches fire.
 
 | Cause | Effect |
 | --- | --- |
@@ -348,11 +350,24 @@ visitor carries. A fire that catches spreads from the next turn. A fuel that has
 is ash: one hundredth of its `mass` stays (at least 1 g) and the rest is recorded as leaving, as
 smoke and heat. With fire off, a declared `burning` starts `hot`.
 
+Ash lies where the thing was, or in the hand that held it, and what the thing held lies loose. Ash
+is refused `burned-away` as a tool, container, light, brace or page. The burning is a change on
+[the thing's record](breakage.md#the-record-and-the-chain) (`how: "fire"`, `to: "ash"`), and the
+visitor who started the game can `restore` it: whole, dry, and as warm as it was before it caught.
+
+A holder that breaks, burns or is used up spills what it held where it was, on record, and comes
+back empty if restored. The pieces of a broken thing start as wet, as hot and as far burned as it was.
+
+In a [shared game](breakage.md#shared-games) a thing another visitor claimed takes no harm from what
+a visitor without the claimer's yes set going. Holding a flame to it, pouring onto it (unless it is
+burning) or pouring out of it is refused `not-yours`. A fire that visitor lit or carried there, and
+the sun, rain or water they carried the thing into, leave it as it is. Water still puts it out.
+
 A holder is a thing with a `capacity`; it holds `water`, `oil` or `grain`. `{ kind: "pour",
 objectId, into? }` pours a carried holder into another holder within reach, the excess spilling
 on the ground, onto another thing, or onto the ground without `into`. Liquids soak in where they
-spill; grain lies there. It is refused `not-carried`, `not-a-holder`, `empty` or `mixed` (the
-other holder holds another substance), taking no turn. `{ kind: "hold", objectId, targetId }`
+spill; grain lies there. It is refused `not-carried`, `not-a-holder`, `empty`, `sealed` or `mixed`
+(the other holder holds another substance), taking no turn. `{ kind: "hold", objectId, targetId }`
 holds a carried thing to another (with a `personId` it [asks a person](#together) to hold it); with neither a lit light nor a fire, or a target with no
 material, it is refused `no-effect`. Neither earns a point.
 

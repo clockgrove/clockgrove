@@ -1,4 +1,6 @@
 import type {
+  ElementClass,
+  ElementClassRecord,
   FACT_HEATS,
   FACT_POURABLES,
   FACT_WETNESS,
@@ -10,93 +12,19 @@ export type Wetness = (typeof FACT_WETNESS)[number];
 export type Heat = (typeof FACT_HEATS)[number];
 export type Pourable = (typeof FACT_POURABLES)[number];
 
-/** How a material takes water and fire. */
-type MaterialClass = "paper" | "cloth" | "wood" | "wax" | "leather" | "metal" | "stone";
-
-/** Keywords of the `material` fact, by class; the first keyword in the phrase decides. */
-const MATERIAL_WORDS: Readonly<Record<MaterialClass, readonly string[]>> = {
-  paper: ["paper", "parchment", "straw", "hay", "reed", "reeds", "card", "cardboard", "tinder"],
-  cloth: [
-    "cloth",
-    "linen",
-    "wool",
-    "woollen",
-    "cotton",
-    "canvas",
-    "rope",
-    "rag",
-    "rags",
-    "silk",
-    "felt",
-    "hemp",
-    "sailcloth",
-    "fabric",
-  ],
-  wood: [
-    "wood",
-    "wooden",
-    "timber",
-    "oak",
-    "pine",
-    "birch",
-    "plank",
-    "planks",
-    "bark",
-    "twig",
-    "twigs",
-    "stick",
-    "sticks",
-    "wicker",
-    "bamboo",
-    "driftwood",
-    "firewood",
-  ],
-  wax: ["wax", "beeswax", "tallow", "paraffin"],
-  leather: ["leather", "hide", "bone", "horn"],
-  metal: [
-    "metal",
-    "iron",
-    "steel",
-    "copper",
-    "brass",
-    "bronze",
-    "tin",
-    "gold",
-    "silver",
-    "lead",
-    "pewter",
-  ],
-  stone: [
-    "stone",
-    "rock",
-    "brick",
-    "clay",
-    "ceramic",
-    "pottery",
-    "glass",
-    "shell",
-    "slate",
-    "marble",
-    "flint",
-    "porcelain",
-    "earthenware",
-  ],
-};
-
 /** How each class takes water: soaks it up, takes it slowly, or sheds it. */
-const SOAKING: Readonly<Record<MaterialClass, "absorbent" | "porous" | "shedding">> = {
-  paper: "absorbent",
+const SOAKING: Readonly<Record<ElementClass, "absorbent" | "porous" | "shedding">> = {
+  tinder: "absorbent",
   cloth: "absorbent",
   wood: "porous",
   wax: "shedding",
   leather: "porous",
-  metal: "shedding",
-  stone: "shedding",
+  hard: "shedding",
 };
 
 /** Turns a fuel burns before it is ash (decision: the order paper, cloth and wood burn through). */
-const BURN_TURNS: Partial<Readonly<Record<MaterialClass, number>>> = {
-  paper: 1,
+const BURN_TURNS: Partial<Readonly<Record<ElementClass, number>>> = {
+  tinder: 1,
   cloth: 2,
   wood: 3,
 };
@@ -107,19 +35,15 @@ const ASH_PARTS = 100;
 const WET: readonly Wetness[] = ["dry", "damp", "soaked"];
 const LIQUIDS: readonly Pourable[] = ["water", "oil"];
 
-export function materialClass(material: string): MaterialClass | undefined {
-  const words = material.toLowerCase().split(/[^a-z]+/u);
-  for (const word of words)
-    for (const [kind, list] of Object.entries(MATERIAL_WORDS))
-      if (list.includes(word)) return kind as MaterialClass;
-  return undefined;
-}
-
 export interface ThingElements {
   readonly wetness: Wetness;
   readonly heat: Heat;
   /** Turns it has burned, while it burns. */
   readonly burnt?: number;
+  /** Who set it burning: a visitor's guest id; none for a fire the author set. */
+  readonly by?: string;
+  /** How hot it was before it caught, for putting it back. */
+  readonly was?: Heat;
   /** It burned away; what is left is ash. */
   readonly ash?: true;
   /** A holder's contents, when it holds any. */
@@ -173,11 +97,14 @@ export interface ElementRules {
   readonly fire: boolean;
   /** Tracked things in policy order. */
   readonly tracked: readonly string[];
-  readonly materials: ReadonlyMap<string, MaterialClass>;
+  readonly materials: ReadonlyMap<string, ElementClass>;
   readonly capacity: ReadonlyMap<string, number>;
-  readonly mass: ReadonlyMap<string, number>;
   /** Things whose wetness or heat the author declared: told even at the start. */
   readonly declared: ReadonlySet<string>;
+  /** Things whose `wetness` or `heat`, or what they hold, the author sealed: these never change. */
+  readonly sealed: Readonly<Record<"wetness" | "heat" | "contents", ReadonlySet<string>>>;
+  /** Things whose `condition` or `mass` the author sealed: they never catch fire. */
+  readonly unburnable: ReadonlySet<string>;
   readonly sky: ReadonlyMap<string, string>;
   readonly water: ReadonlyMap<string, string>;
   readonly start: Elements;
@@ -194,24 +121,40 @@ function value(facts: readonly PlainFactRecord[], subject: string, fact: string)
   return facts.find((record) => record.subject === subject && record.fact === fact)?.value;
 }
 
-/** The pack's element rules, or undefined when no thing has a material, a capacity or a state. */
-export function elementRules(policy: {
-  readonly entities: readonly { readonly id: string }[];
-  readonly facts?: readonly PlainFactRecord[];
-  readonly game?: { readonly fire?: true };
-}): ElementRules | undefined {
+/**
+ * The pack's element rules, or undefined when no thing has a sorted material, a capacity or a
+ * state. A material no class sorts is left alone; `bodies`, the game's characters, are no things.
+ */
+export function elementRules(
+  policy: {
+    readonly entities: readonly { readonly id: string }[];
+    readonly facts?: readonly PlainFactRecord[];
+    readonly elementClasses?: readonly ElementClassRecord[];
+    readonly game?: { readonly fire?: true };
+  },
+  bodies: ReadonlySet<string> = new Set(),
+): ElementRules | undefined {
   const facts = policy.facts ?? [];
   if (!facts.length) return;
   const fire = policy.game?.fire === true;
-  const materials = new Map<string, MaterialClass>();
+  const classes = new Map(
+    (policy.elementClasses ?? []).map((entry) => [entry.material, entry.class] as const),
+  );
+  const sealing = (...names: string[]) =>
+    new Set(
+      facts.flatMap(({ subject, fact, status }) =>
+        status === "sealed" && names.includes(fact) ? [subject] : [],
+      ),
+    );
+  const materials = new Map<string, ElementClass>();
   const capacity = new Map<string, number>();
-  const mass = new Map<string, number>();
   const declared = new Set<string>();
   const things: Record<string, ThingElements> = {};
   const tracked: string[] = [];
   for (const { id } of policy.entities) {
+    if (bodies.has(id)) continue;
     const material = value(facts, id, "material");
-    const kind = typeof material === "string" ? materialClass(material) : undefined;
+    const kind = typeof material === "string" ? classes.get(material) : undefined;
     const holds = value(facts, id, "capacity");
     const wetness = value(facts, id, "wetness") as Wetness | undefined;
     let heat = value(facts, id, "heat") as Heat | undefined;
@@ -219,8 +162,6 @@ export function elementRules(policy: {
     tracked.push(id);
     if (kind) materials.set(id, kind);
     if (typeof holds === "number") capacity.set(id, holds);
-    const grams = value(facts, id, "mass");
-    if (typeof grams === "number") mass.set(id, grams);
     if (wetness !== undefined || heat !== undefined) declared.add(id);
     if (heat === "burning" && !(fire && kind && BURN_TURNS[kind])) heat = "hot";
     const substance = value(facts, id, "holds") as Pourable | undefined;
@@ -246,8 +187,13 @@ export function elementRules(policy: {
     tracked,
     materials,
     capacity,
-    mass,
     declared,
+    sealed: {
+      wetness: sealing("wetness"),
+      heat: sealing("heat"),
+      contents: sealing("holds", "amount"),
+    },
+    unburnable: sealing("condition", "mass"),
     sky: places("sky"),
     water: places("water"),
     start: { things, spilled: [] },
@@ -270,12 +216,62 @@ export type ElementAct =
       readonly spaceId: string;
     };
 
-export type ElementRefusal = "no-effect" | "not-a-holder" | "empty" | "mixed" | "invalid-action";
+export type ElementRefusal =
+  | "no-effect"
+  | "not-a-holder"
+  | "empty"
+  | "mixed"
+  | "invalid-action"
+  | "sealed";
+
+/** The world a turn's act left, as the elements find it. */
+export interface ElementWorld {
+  /** Where each thing is now, and where it was before the act. */
+  readonly where: ReadonlyMap<string, Where>;
+  readonly was: ReadonlyMap<string, Where>;
+  /** The visitor whose turn it is. */
+  readonly actor: string;
+  /** Each broken thing still in its place: it holds nothing. */
+  readonly broken: ReadonlySet<string>;
+  /** Each piece this act made, with the thing it came from. */
+  readonly pieces: ReadonlyMap<string, string>;
+  /** The thing this act put back as it was before it broke or burned. */
+  readonly restored?: string;
+  /** A thing's grams now, when known. */
+  readonly mass: (id: string) => number | undefined;
+  /** The visitor who holds a thing or last carried it. */
+  readonly placedBy: (id: string) => string | undefined;
+  /** Whether another visitor claimed the thing and has not let `by` damage it. */
+  readonly spared: (id: string, by: string) => boolean;
+}
+
+/** One thing a turn burned to ash, and who set the fire. */
+export interface BurnedThing {
+  readonly objectId: string;
+  readonly by?: string;
+  readonly ashGrams?: number;
+}
 
 type Draft = Record<string, ThingElements>;
 
 function burning(thing: ThingElements | undefined) {
   return thing?.heat === "burning" && !thing.ash;
+}
+
+/** Set a thing's wetness or heat, unless the author sealed it. */
+function set(
+  rules: ElementRules,
+  draft: Draft,
+  id: string,
+  state: { readonly wetness: Wetness } | { readonly heat: Heat },
+) {
+  if (!rules.sealed["wetness" in state ? "wetness" : "heat"].has(id))
+    draft[id] = { ...draft[id]!, ...state };
+}
+
+/** A thing's state with its fire out and forgotten. */
+function unlit({ burnt: _, by: __, was: ___, ...rest }: ThingElements): ThingElements {
+  return rest;
 }
 
 function wetter(
@@ -295,7 +291,7 @@ function wetter(
       : how === "soak" || soaking === "absorbent"
         ? 2
         : Math.min(2, at + 1);
-  draft[id] = { ...thing, wetness: WET[to]! };
+  set(rules, draft, id, { wetness: WET[to]! });
   return how !== "splash";
 }
 
@@ -304,25 +300,39 @@ function drier(rules: ElementRules, draft: Draft, id: string) {
   const thing = draft[id];
   if (!kind || !thing || thing.wetness === "dry") return;
   const at = WET.indexOf(thing.wetness);
-  draft[id] = { ...thing, wetness: SOAKING[kind] === "shedding" ? "dry" : WET[at - 1]! };
+  set(rules, draft, id, { wetness: SOAKING[kind] === "shedding" ? "dry" : WET[at - 1]! });
 }
 
-function putOut(draft: Draft, id: string, by: "water" | "rain", changes: ElementChange[]) {
-  const { burnt: _, ...rest } = draft[id]!;
-  draft[id] = { ...rest, heat: "charred" };
+function putOut(
+  rules: ElementRules,
+  draft: Draft,
+  id: string,
+  by: "water" | "rain",
+  changes: ElementChange[],
+) {
+  // A fire the author sealed never goes out.
+  if (rules.sealed.heat.has(id)) return;
+  draft[id] = { ...unlit(draft[id]!), heat: "charred" };
   changes.push({ kind: "put-out", objectId: id, by });
 }
 
 /** Heat a thing as a flame held or pressed to it does; a dry fuel catches when fire is on. */
-function scorch(rules: ElementRules, draft: Draft, id: string, changes: ElementChange[]) {
+function scorch(
+  rules: ElementRules,
+  draft: Draft,
+  id: string,
+  by: string | undefined,
+  changes: ElementChange[],
+) {
   const kind = rules.materials.get(id);
   const thing = draft[id];
   if (!kind || !thing || thing.ash || thing.heat === "burning") return;
   const dry = thing.wetness === "dry";
   drier(rules, draft, id);
+  if (rules.sealed.heat.has(id)) return;
   const now = draft[id]!;
-  if (rules.fire && dry && BURN_TURNS[kind]) {
-    draft[id] = { ...now, heat: "burning", burnt: 0 };
+  if (rules.fire && dry && BURN_TURNS[kind] && !rules.unburnable.has(id)) {
+    draft[id] = { ...now, heat: "burning", burnt: 0, was: thing.heat, ...(by && { by }) };
     changes.push({ kind: "caught", objectId: id });
   } else if (now.heat !== "charred") draft[id] = { ...now, heat: "hot" };
 }
@@ -346,31 +356,76 @@ function touching(a: Where, b: Where, aId: string, bId: string) {
 }
 
 /**
- * One turn of the elements: the act first, then rain, standing water, sun and fire act on every
- * tracked thing where it now is. Refuses an act that cannot happen, changing nothing.
+ * One turn of the elements: what the act broke spills and passes its state to its pieces, then the
+ * act's own pour or hold, then rain, standing water, sun and fire act on every tracked thing where
+ * it now is. A thing another visitor claimed is left alone by what a visitor without their yes set
+ * going: a fire they lit or carried, or the weather and water they carried the thing into.
+ * Refuses an act that cannot happen, changing nothing.
  */
 export function stepElements(
   rules: ElementRules,
   before: Elements,
-  where: ReadonlyMap<string, Where>,
+  world: ElementWorld,
   act?: ElementAct,
 ):
-  | { readonly ok: true; readonly elements: Elements; readonly changes: readonly ElementChange[] }
+  | {
+      readonly ok: true;
+      readonly elements: Elements;
+      readonly changes: readonly ElementChange[];
+      readonly burned: readonly BurnedThing[];
+    }
   | { readonly ok: false; readonly code: ElementRefusal } {
+  const { where } = world;
   const draft: Draft = { ...before.things };
   const spilled = [...before.spilled];
   const changes: ElementChange[] = [];
+  const burned: BurnedThing[] = [];
   const heated = new Set<string>();
+  /** Empty a holder onto the ground at `spaceId`, on record. */
+  const empty = (id: string, spaceId: string) => {
+    const { holds, amount, ...rest } = draft[id]!;
+    draft[id] = rest;
+    if (!holds || !amount) return;
+    const soaked = LIQUIDS.includes(holds);
+    changes.push({
+      kind: "spilled",
+      from: id,
+      onto: "ground",
+      spaceId,
+      substance: holds,
+      amount,
+      soaked,
+    });
+    spill(spilled, spaceId, holds, amount);
+  };
+  // A holder that broke or was used up spills where it was.
+  for (const id of rules.tracked) {
+    const at = where.get(id);
+    const place = at ?? world.was.get(id);
+    if (draft[id]!.holds && place && (!at || world.broken.has(id))) empty(id, place.spaceId);
+  }
+  // Pieces start as wet, as hot and as far burned as the thing was.
+  for (const [piece, whole] of world.pieces) {
+    const { holds: _, amount: __, ...state } = draft[whole] ?? {};
+    if (draft[piece]) draft[piece] = { ...draft[piece], ...state };
+  }
+  if (world.restored !== undefined && draft[world.restored]) {
+    const thing = draft[world.restored]!;
+    const { ash, ...rest } = unlit(thing);
+    draft[world.restored] =
+      ash || thing.heat === "burning" ? { ...rest, heat: thing.was ?? "cold" } : thing;
+  }
   if (act?.kind === "hold") {
     if (act.objectId === act.targetId) return { ok: false, code: "invalid-action" };
     const hot = act.lit || burning(draft[act.objectId]);
     if (!hot || !rules.materials.has(act.targetId) || draft[act.targetId]?.ash)
       return { ok: false, code: "no-effect" };
-    scorch(rules, draft, act.targetId, changes);
+    scorch(rules, draft, act.targetId, world.actor, changes);
     heated.add(act.targetId);
   } else if (act?.kind === "pour") {
     const from = draft[act.objectId];
-    if (!rules.capacity.has(act.objectId) || !from) return { ok: false, code: "not-a-holder" };
+    if (!rules.capacity.has(act.objectId) || !from || from.ash)
+      return { ok: false, code: "not-a-holder" };
     if (!from.holds || !from.amount) return { ok: false, code: "empty" };
     if (act.into === act.objectId) return { ok: false, code: "invalid-action" };
     const substance = from.holds;
@@ -378,8 +433,16 @@ export function stepElements(
     const { holds: _, amount: __, ...emptied } = from;
     draft[act.objectId] = emptied;
     const into = act.into === undefined ? undefined : draft[act.into];
-    // A holder burned to ash holds nothing: what is poured on it spills.
-    const room = act.into === undefined || into?.ash ? undefined : rules.capacity.get(act.into);
+    // A holder broken or burned to ash holds nothing: what is poured on it spills.
+    const room =
+      act.into === undefined || into?.ash || world.broken.has(act.into)
+        ? undefined
+        : rules.capacity.get(act.into);
+    if (
+      rules.sealed.contents.has(act.objectId) ||
+      (room !== undefined && rules.sealed.contents.has(act.into!))
+    )
+      return { ok: false, code: "sealed" };
     if (act.into !== undefined && room !== undefined && into) {
       if (into.holds && into.holds !== substance) return { ok: false, code: "mixed" };
       const moved = Math.min(left, room - (into.amount ?? 0));
@@ -411,87 +474,89 @@ export function stepElements(
       spill(spilled, spaceId, substance, left);
       if (onto !== "ground" && substance === "water") {
         const was = burning(draft[onto]);
-        if (wetter(rules, draft, onto, "soak") && was) putOut(draft, onto, "water", changes);
+        if (wetter(rules, draft, onto, "soak") && was) putOut(rules, draft, onto, "water", changes);
       }
     }
   }
   // Fires that burned before this turn and still do: one the act lit spreads from next turn on.
+  const alight = (id: string) => burning(before.things[world.pieces.get(id) ?? id]);
   const fires = rules.fire
-    ? rules.tracked.filter(
-        (id) => burning(before.things[id]) && burning(draft[id]) && where.has(id),
-      )
+    ? rules.tracked.filter((id) => where.has(id) && alight(id) && burning(draft[id]))
     : [];
+  const spared = (id: string, ...parties: (string | undefined)[]) =>
+    parties.some((by) => by !== undefined && world.spared(id, by));
+  /** Who set a fire going: whoever lit it, or else carried it where it is. */
+  const setter = (fire: string) => draft[fire]!.by ?? world.placedBy(fire);
   for (const id of rules.tracked) {
     const at = where.get(id);
     const thing = draft[id];
     if (!at || !thing || thing.ash) continue;
+    const placer = world.placedBy(id);
+    const kept = spared(id, placer);
     const exposed = at.container === undefined;
     const sky = exposed ? rules.sky.get(at.spaceId) : undefined;
     const water = rules.water.get(at.spaceId);
     const was = burning(thing);
-    let soaked = false;
-    if (sky === "rain") soaked = wetter(rules, draft, id, "rain") || soaked;
-    if (water === "deep" || (water === "shallow" && at.holder === undefined && exposed))
-      soaked = wetter(rules, draft, id, "soak") || soaked;
-    else if (water === "shallow") wetter(rules, draft, id, "splash");
-    if (was && soaked) {
-      putOut(draft, id, sky === "rain" ? "rain" : "water", changes);
-      continue;
+    // Water always puts a fire out; otherwise it leaves a spared thing as it is.
+    if (!kept || was) {
+      let soaked = false;
+      if (sky === "rain") soaked = wetter(rules, draft, id, "rain") || soaked;
+      if (water === "deep" || (water === "shallow" && at.holder === undefined && exposed))
+        soaked = wetter(rules, draft, id, "soak") || soaked;
+      else if (water === "shallow") wetter(rules, draft, id, "splash");
+      if (was && soaked) {
+        putOut(rules, draft, id, sky === "rain" ? "rain" : "water", changes);
+        continue;
+      }
     }
-    if (sky === "sun") {
+    if (sky === "sun" && !kept) {
       drier(rules, draft, id);
-      warm(draft, id);
+      warm(rules, draft, id);
     }
-    const near = fires.filter((other) => other !== id && where.get(other)!.spaceId === at.spaceId);
-    if (near.some((other) => touching(at, where.get(other)!, id, other))) {
-      if (!was) scorch(rules, draft, id, changes);
+    const near = fires.filter(
+      (other) =>
+        other !== id &&
+        where.get(other)!.spaceId === at.spaceId &&
+        !spared(id, placer, draft[other]!.by, world.placedBy(other)),
+    );
+    const touched = near.find((other) => touching(at, where.get(other)!, id, other));
+    if (touched !== undefined) {
+      if (!was) scorch(rules, draft, id, setter(touched), changes);
       heated.add(id);
     } else if (near.length) {
       drier(rules, draft, id);
-      warm(draft, id);
+      warm(rules, draft, id);
     }
-    if (draft[id]!.heat === "hot" && !heated.has(id)) draft[id] = { ...draft[id]!, heat: "warm" };
+    if (draft[id]!.heat === "hot" && !heated.has(id)) set(rules, draft, id, { heat: "warm" });
   }
   for (const id of fires) {
     const thing = draft[id]!;
-    if (!burning(thing)) continue;
+    if (!burning(thing) || rules.sealed.heat.has(id) || rules.unburnable.has(id)) continue;
     const burnt = (thing.burnt ?? 0) + 1;
     const turns = BURN_TURNS[rules.materials.get(id)!] ?? 1;
     if (burnt < turns) {
       draft[id] = { ...thing, burnt };
       continue;
     }
-    const { burnt: _, holds, amount, ...rest } = thing;
+    const { burnt: _, by, ...rest } = thing;
     draft[id] = { ...rest, heat: "charred", ash: true };
-    const grams = rules.mass.get(id);
+    const grams = world.mass(id);
     const ash = grams === undefined ? undefined : Math.max(1, Math.floor(grams / ASH_PARTS));
+    burned.push({ objectId: id, ...(by && { by }), ...(ash !== undefined && { ashGrams: ash }) });
     changes.push({
       kind: "burned",
       objectId: id,
       ...(grams !== undefined && { ashGrams: ash!, goneGrams: grams - ash! }),
     });
-    if (holds && amount) {
-      const spaceId = where.get(id)!.spaceId;
-      changes.push({
-        kind: "spilled",
-        from: id,
-        onto: "ground",
-        spaceId,
-        substance: holds,
-        amount,
-        soaked: LIQUIDS.includes(holds),
-      });
-      spill(spilled, spaceId, holds, amount);
-    }
+    empty(id, where.get(id)!.spaceId);
   }
-  return { ok: true, elements: { things: draft, spilled }, changes };
+  return { ok: true, elements: { things: draft, spilled }, changes, burned };
 }
 
-function warm(draft: Draft, id: string) {
-  const thing = draft[id]!;
-  const next = { frozen: "cold", cold: "warm" } as const;
-  if (thing.heat === "frozen" || thing.heat === "cold")
-    draft[id] = { ...thing, heat: next[thing.heat] };
+function warm(rules: ElementRules, draft: Draft, id: string) {
+  const { heat } = draft[id]!;
+  if (heat === "frozen" || heat === "cold")
+    set(rules, draft, id, { heat: heat === "frozen" ? "cold" : "warm" });
 }
 
 type Sense = "sight" | "touch" | "smell" | "hearing";

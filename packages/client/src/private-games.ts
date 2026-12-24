@@ -358,6 +358,11 @@ const refusalCodes = [
   "not-asked",
   "not-together",
   "stays",
+  "not-carried",
+  "not-a-holder",
+  "empty",
+  "mixed",
+  "burned-away",
   ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;
@@ -808,11 +813,11 @@ const thingChange = fields(
     thing: string,
     cause: positiveInteger,
     act: string,
-    by: string,
-    how: choice("blow", "fall", "load", "wear", "mend", "restore"),
+    how: choice("blow", "fall", "load", "wear", "mend", "restore", "fire"),
     to: string,
   },
-  { from: string, pieces: list(string), spilled: list(string), used: string },
+  // `by` is missing only for a fire no visitor set.
+  { by: string, from: string, pieces: list(string), spilled: list(string), used: string },
 );
 /** What the reader may know of a thing's changes, and the condition it shows them now. */
 export const decodePrivateGameThingHistory = fields(

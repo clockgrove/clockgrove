@@ -456,6 +456,9 @@ export async function runLocalWorld(
             ...parseVisitorPolicy(policy),
             spaceDefinitions: validated.value.spaces,
             ...(validated.value.facts ? { facts: validated.value.facts } : {}),
+            ...(validated.value.elementClasses
+              ? { elementClasses: validated.value.elementClasses }
+              : {}),
           },
         },
         directory: path.join(root, scopeKey),

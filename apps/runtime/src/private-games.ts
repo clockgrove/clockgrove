@@ -157,6 +157,11 @@ const rules = new Map(
     "not-asked": "An open ask to answer",
     "not-together": "Help to let go of",
     stays: "A character keeps to its place",
+    "not-carried": "Carry what you pour or hold",
+    "not-a-holder": "A holder to pour from",
+    empty: "A holder with something in it",
+    mixed: "One substance in a holder",
+    "burned-away": "A thing not burned to ash",
   }),
 );
 

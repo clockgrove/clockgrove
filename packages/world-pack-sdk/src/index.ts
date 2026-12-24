@@ -21,6 +21,13 @@ export {
   evaluateEcologyEnvelopes,
   parseEcologyEnvelopePolicy,
 } from "./ecology-envelopes.js";
+export {
+  ELEMENT_CLASSES,
+  type ElementClass,
+  type ElementClassRecord,
+  type MaterialSortPort,
+  unsortedMaterials,
+} from "./elements.js";
 export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export {

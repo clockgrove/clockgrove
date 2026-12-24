@@ -39,6 +39,30 @@ and `factKind` names a fact's subject kind; the lists are exported as `THING_FAC
 author's: a build never proposes them. A [private game](../../simulator/docs/private-game.md#fire-water-heat-and-cold)
 moves them.
 
+## Element classes
+
+What fire, water, heat and cold do to a material is never read from its words. `ELEMENT_CLASSES` is the
+closed list a material is sorted into:
+
+| Class | Water | Fire and heat |
+| --- | --- | --- |
+| `tinder` | soaks through at once | burns in 1 turn |
+| `cloth` | soaks through at once | burns in 2 |
+| `wood` | a step at a time | burns in 3 |
+| `wax` | sheds it | softens when hot |
+| `leather` | a step at a time | only warms |
+| `hard` | sheds it | only warms |
+
+`manifest.elementClasses` is optional: entries `{ material, status, class? }`, sorted by material, one per
+`material` phrase. After the facts, `buildWorldPack` asks `ports.materialSort.sort`
+(`MaterialSortPort`) once per distinct material the record lacks, within its `budget`, and records the
+answer `proposed`. An answer that is no class, or a failed call, is recorded without `class` and never
+asked again. The author confirms, changes or seals an entry as with a fact; a build never touches one.
+Without a port nothing is recorded: `WorldPackBuild.unsortedMaterials`, `pack build`'s result and the
+lint finding `MATERIAL_UNSORTED` name every material no class sorts, and the element rules leave those
+things alone. The record is hashed into the content when nonempty, carried in `WorldPackBuild.source`
+and exposed by validation as `elementClasses`.
+
 ## The record
 
 `manifest.facts` is optional: entries `{ subject, fact, status, value?, secret? }`, sorted by subject
