@@ -84,6 +84,29 @@ class AddressMap<T> {
   }
 }
 
+/** A row that differs from where a hold began: its value then and now, `undefined` for no row. */
+export interface RowChange {
+  readonly table: string;
+  readonly key: string;
+  readonly before: unknown;
+  readonly after: unknown;
+}
+
+/** Where a store stood when it was held; see `RowStore.hold`. */
+export interface RowHold {
+  /** The rows whose content differs from where the hold began, sorted by table then key. */
+  readonly changes: () => readonly RowChange[];
+  /** Leaves every row as it is and closes the hold. */
+  readonly keep: () => void;
+  /**
+   * Puts every row back and closes the hold. It always finishes: the first error the observer threw
+   * is thrown once every row and the fingerprint are back, as a rollback's is.
+   */
+  readonly undo: () => void;
+}
+
+type HeldRows = AddressMap<{ readonly before: Row | undefined }>;
+
 function sortAddresses(addresses: Iterable<RowAddress>): readonly RowAddress[] {
   return Object.freeze(
     [...addresses]
@@ -99,6 +122,8 @@ function sortAddresses(addresses: Iterable<RowAddress>): readonly RowAddress[] {
  */
 export class RowStore {
   readonly #tables = new Map<string, Map<string, Row>>();
+  /** The open holds, outermost first; each has the earlier value of every row written since it. */
+  readonly #holds: HeldRows[] = [];
   #sum = 0n;
   #open: RowTransaction | undefined;
   #observer: RowObserver | undefined;
@@ -131,6 +156,73 @@ export class RowStore {
     return store;
   }
 
+  /**
+   * A store of its own holding the same rows, for another owner to change. The rows are values and
+   * their digests are kept, so nothing is hashed again. `observer` is told of every row.
+   */
+  fork(observer?: RowObserver): RowStore {
+    if (this.#open !== undefined) throw new RowStoreError("a transaction is already open");
+    const store = new RowStore();
+    store.#observer = observer;
+    store.#sum = this.#sum;
+    for (const [table, rows] of this.#tables) {
+      store.#tables.set(table, new Map(rows));
+      if (observer !== undefined)
+        for (const [key, row] of rows) observer(table, key, undefined, row.value);
+    }
+    return store;
+  }
+
+  /**
+   * Remembers where the store stands across the transactions that follow, so its owner can put back
+   * acts that were kept: `undo` restores every row written since, `keep` leaves them, and `changes`
+   * lists them. Holds nest and close innermost first; one kept inside another is still undone with
+   * the outer one. What a hold remembers is what was written since, never the rest of the store.
+   */
+  hold(): RowHold {
+    if (this.#open !== undefined) throw new RowStoreError("a transaction is already open");
+    const held: HeldRows = new AddressMap<{ readonly before: Row | undefined }>();
+    this.#holds.push(held);
+    const closing = (): void => {
+      if (this.#open !== undefined) throw new RowStoreError("a transaction is already open");
+      if (this.#holds.at(-1) !== held) throw new RowStoreError("a hold closes innermost first");
+    };
+    return Object.freeze({
+      changes: () => {
+        const changed: RowChange[] = [];
+        for (const [table, key] of sortAddresses(held.addresses())) {
+          const before = held.get(table, key)!.before;
+          const after = this.#tables.get(table)?.get(key);
+          if (before?.digest !== after?.digest)
+            changed.push(
+              Object.freeze({ table, key, before: before?.value, after: after?.value } as const),
+            );
+        }
+        return Object.freeze(changed);
+      },
+      keep: () => {
+        closing();
+        this.#holds.pop();
+        const outer = this.#holds.at(-1);
+        if (outer !== undefined)
+          for (const [table, key] of held.addresses())
+            if (outer.get(table, key) === undefined) outer.set(table, key, held.get(table, key)!);
+      },
+      undo: () => {
+        closing();
+        this.#holds.pop();
+        let failure: { readonly error: unknown } | undefined;
+        for (const [table, key] of held.addresses())
+          try {
+            this.#restore(table, key, held.get(table, key)!.before);
+          } catch (error) {
+            failure ??= { error };
+          }
+        if (failure !== undefined) throw failure.error;
+      },
+    });
+  }
+
   /** The running fingerprint of every row in the store. */
   get fingerprint(): string {
     return fingerprintHex(this.#sum);
@@ -147,6 +239,11 @@ export class RowStore {
     if (next === row.value) return this.fingerprint;
     const replaced = this.#row(table, key, next).digest;
     return fingerprintHex(this.#sum - row.digest + replaced + FINGERPRINT_MODULUS);
+  }
+
+  /** One row's value outside any act, for its owner; `undefined` when there is none. */
+  value(table: string, key: string): unknown {
+    return this.#tables.get(table)?.get(key)?.value;
   }
 
   /** Number of rows in every table. */
@@ -196,14 +293,11 @@ export class RowStore {
         const after = value === undefined ? undefined : this.#row(table, key, value);
         this.#place(table, key, before, after);
       },
-      restore: (table, key, before) => {
-        this.#restored += 1;
-        try {
-          this.#place(table, key, this.#tables.get(table)?.get(key), before);
-        } catch (error) {
-          this.#broken = true;
-          throw error;
-        }
+      restore: (table, key, before) => this.#restore(table, key, before),
+      kept: (table, key, before) => {
+        const held = this.#holds.at(-1);
+        if (held !== undefined && held.get(table, key) === undefined)
+          held.set(table, key, { before });
       },
       row: (table, key) => this.#tables.get(table)?.get(key),
       digest: (table, key) => this.#tables.get(table)?.get(key)?.digest,
@@ -213,6 +307,17 @@ export class RowStore {
     });
     this.#open = transaction;
     return transaction;
+  }
+
+  /** Puts one row back; an observer that throws leaves the store refusing any later transaction. */
+  #restore(table: string, key: string, before: Row | undefined): void {
+    this.#restored += 1;
+    try {
+      this.#place(table, key, this.#tables.get(table)?.get(key), before);
+    } catch (error) {
+      this.#broken = true;
+      throw error;
+    }
   }
 
   #table(table: string): Map<string, Row> {
@@ -245,6 +350,8 @@ interface StoreAccess {
   readonly read: (table: string, key: string) => unknown;
   readonly write: (table: string, key: string, value: unknown) => void;
   readonly restore: (table: string, key: string, before: Row | undefined) => void;
+  /** Tells the open hold of a row a kept transaction wrote, and what it was before. */
+  readonly kept: (table: string, key: string, before: Row | undefined) => void;
   readonly row: (table: string, key: string) => Row | undefined;
   readonly digest: (table: string, key: string) => bigint | undefined;
   readonly close: () => void;
@@ -295,6 +402,7 @@ export class RowTransaction {
   /** Keeps every write and reports the access. */
   commit(): RowAccessReport {
     const report = this.#report();
+    for (const undo of this.#undo) this.#store.kept(undo.table, undo.key, undo.before);
     this.#close();
     return report;
   }

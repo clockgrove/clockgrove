@@ -9,6 +9,7 @@ import { fingerprintOfRows } from "./fingerprint.js";
 import { type IndexSteps, PlaceIndexes, type PlaceIndexName } from "./indexes.js";
 import {
   type RowAccessReport,
+  type RowHold,
   type RowObserver,
   type RowSteps,
   RowStore,
@@ -436,6 +437,20 @@ function patch(
   return createWorldState(state as unknown as WorldState);
 }
 
+/** The most acts a version keeps apart before their changes become one set. */
+const MAX_VERSIONS = 256;
+
+/** One version of a live world, which stays what it was when the world moves on. */
+export interface WorldVersion {
+  /** The whole state once it is put together, else a stand-in holding only the header's fields. */
+  readonly current: () => WorldState;
+  /** The whole state, put together the first time it is read. */
+  readonly state: () => WorldState;
+}
+
+/** Where a live world stood when it was held; see `LiveWorld.hold`. */
+export type WorldHold = RowHold;
+
 /**
  * A state of a live world's lineage. One that an act on a place made holds only the rows it
  * changed over the version before it, and is put together into a whole `WorldState` the first time
@@ -447,6 +462,8 @@ class StateVersion {
   #parent: StateVersion | undefined;
   readonly #header: WorldHeader | undefined;
   readonly #changes: Changes;
+  /** How many versions back the last whole state is. */
+  #depth: number;
 
   private constructor(
     state: WorldState | undefined,
@@ -454,6 +471,7 @@ class StateVersion {
     header: WorldHeader | undefined,
     changes: Changes,
   ) {
+    this.#depth = parent === undefined || state !== undefined ? 0 : parent.#depth + 1;
     this.#state = state;
     this.#parent = parent;
     this.#header = header;
@@ -465,7 +483,30 @@ class StateVersion {
   }
 
   after(header: WorldHeader, changes: Changes): StateVersion {
-    return new StateVersion(undefined, this, header, changes);
+    const next = new StateVersion(undefined, this, header, changes);
+    if (next.#depth < MAX_VERSIONS) return next;
+    // An owner that never reads the whole state would keep every act's changes: they become one
+    // set over the last whole state, which holds each changed row once.
+    const { base, merged } = next.#chain();
+    return new StateVersion(undefined, base, header, merged);
+  }
+
+  /** The last version put together, and the rows changed since, each once. */
+  #chain(): { readonly base: StateVersion; readonly merged: Changes } {
+    const chain: StateVersion[] = [];
+    let at: StateVersion = this;
+    while (at.#state === undefined) {
+      chain.push(at);
+      at = at.#parent!;
+    }
+    const merged = new Map<string, Map<string, unknown>>();
+    for (const version of chain.reverse())
+      for (const [table, rows] of version.#changes) {
+        let into = merged.get(table);
+        if (into === undefined) merged.set(table, (into = new Map()));
+        for (const [key, value] of rows) into.set(key, value);
+      }
+    return { base: at, merged };
   }
 
   /** The whole state if it is put together, else a stand-in holding only the header's fields. */
@@ -482,21 +523,10 @@ class StateVersion {
 
   state(count: (items: number) => void): WorldState {
     if (this.#state !== undefined) return this.#state;
-    const chain: StateVersion[] = [];
-    let at: StateVersion = this;
-    while (at.#state === undefined) {
-      chain.push(at);
-      at = at.#parent!;
-    }
-    const merged = new Map<string, Map<string, unknown>>();
-    for (const version of chain.reverse())
-      for (const [table, rows] of version.#changes) {
-        let into = merged.get(table);
-        if (into === undefined) merged.set(table, (into = new Map()));
-        for (const [key, value] of rows) into.set(key, value);
-      }
-    this.#state = patch(at.#state, this.#header!, merged, count);
+    const { base, merged } = this.#chain();
+    this.#state = patch(base.#state!, this.#header!, merged, count);
     this.#parent = undefined;
+    this.#depth = 0;
     return this.#state;
   }
 }
@@ -667,6 +697,80 @@ export class LiveWorld implements LiveRows<WorldState> {
    */
   get current(): WorldState {
     return this.#version.current();
+  }
+
+  /** This version of the world, to read after the world has moved on. */
+  version(): WorldVersion {
+    const version = this.#version;
+    return Object.freeze({
+      current: () => version.current(),
+      state: () => version.state(this.#count),
+    });
+  }
+
+  /**
+   * Remembers where the world stands, so its owner can put back acts the kernel kept (a trial, or an
+   * act its journal then refused): `undo` restores the rows, their indexes and the version, and
+   * `changes` lists the rows that differ, which are the rows to store. Holds nest, innermost first.
+   */
+  hold(): WorldHold {
+    const version = this.#version;
+    const rows = this.#rows.hold();
+    return Object.freeze({
+      changes: rows.changes,
+      keep: rows.keep,
+      undo: () => {
+        try {
+          rows.undo();
+        } finally {
+          this.#version = version;
+        }
+      },
+    });
+  }
+
+  /**
+   * Moves the clock and nothing else, as a command that runs at a later time does once a lazy
+   * advance found no boundary on the way. Writes the header row alone.
+   */
+  moveClock(simulationTime: WorldState["simulationTime"]): void {
+    const transaction = this.#rows.begin();
+    try {
+      const held = decodeHeader(transaction.read(WORLD_HEADER_TABLE, WORLD_HEADER_KEY));
+      if (simulationTime < (held.state as unknown as WorldState).simulationTime)
+        throw new RowStoreError("a world's clock never moves back");
+      const header: WorldHeader = Object.freeze({
+        ...held,
+        state: Object.freeze({ ...held.state, simulationTime }),
+      });
+      transaction.write(WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header);
+      transaction.commit();
+      this.#version = this.#version.after(header, new Map());
+    } catch (error) {
+      transaction.rollback();
+      throw error;
+    }
+  }
+
+  /** The thing with this id as it stands, read alone; `undefined` when there is none. */
+  thing(objectId: string): WorldState["entities"][number] | undefined {
+    return this.#rows.value("thing", objectId) as WorldState["entities"][number] | undefined;
+  }
+
+  /** The header row of the physical state, as `worldRows(physicalWorldState(state))` lists it. */
+  get physicalHeader(): unknown {
+    return physicalHeader(this.#rows.value(WORLD_HEADER_TABLE, WORLD_HEADER_KEY));
+  }
+
+  /**
+   * A live world of its own holding the same state, for another owner to change: no row is hashed
+   * or validated again.
+   */
+  fork(): LiveWorld {
+    const indexes = new PlaceIndexes();
+    const fork = new LiveWorld(this.#version.current(), indexes, this.#rows.fork(indexes.observe));
+    fork.#version = this.#version;
+    return fork;
   }
 
   /** Whether `state` is this world's live state: `state` or `current`. */
