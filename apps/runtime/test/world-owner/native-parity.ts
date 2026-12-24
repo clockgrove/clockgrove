@@ -82,6 +82,55 @@ export interface NativeRunParity {
   readonly firings?: { readonly actual: string; readonly expected: string };
 }
 
+/**
+ * What only the acting character proposes, through its own conversation: the world command route
+ * refuses these (`decodeWorldCommandInput`; a grower's answer to an offer, packages/domain/docs/trades.md).
+ */
+export const ACTOR_PROPOSALS: ReadonlySet<string> = new Set([
+  "social.tell",
+  "social.demonstrate",
+  "trade.accept",
+  "trade.withdraw",
+]);
+
+/** Submit an actor's own proposal through its real conversation and command capability. */
+export async function actorProposal(
+  owner: NativeWorldOwner,
+  sessions: Map<string, string>,
+  command: CommandEnvelope<string, unknown>,
+): Promise<NativeResponse> {
+  const actor = command.attribution.effectiveActorId;
+  const post = (path: string, fields: object) =>
+    owner.request(path, { version: 1, ...owner.scope, ...fields });
+  let sessionId = sessions.get(actor);
+  if (sessionId === undefined) {
+    await owner.sql(`
+      UPDATE clockgrove.world_memberships
+         SET grants = ARRAY(SELECT DISTINCT unnest(grants ||
+               ARRAY['runtime:world-command', 'runtime:world-observe'])),
+             privacy_ceiling = jsonb_set(privacy_ceiling, '{allowedCategories}',
+               (SELECT jsonb_agg(DISTINCT category)
+                  FROM jsonb_array_elements(privacy_ceiling->'allowedCategories' ||
+                        '["conversation"]'::jsonb) AS categories(category)))
+       WHERE principal_id = 'principal-runtime'
+    `);
+    const created = await post("/v1/runtime/conversations/create", { actorId: actor });
+    sessionId = decodeConversationSession(created.body).sessionId;
+    sessions.set(actor, sessionId);
+  }
+  const { schemaVersion: _version, ...fields } = command.payload as Rec;
+  const result = await post("/v1/runtime/talk", {
+    sessionId,
+    messageId: command.commandId,
+    text: `fixture:use world.command ${JSON.stringify({ type: command.type, ...fields })}`,
+  });
+  if (result.status !== 200) return result;
+  const proposal = decodeTalkReceipt(result.body).command;
+  if (proposal === undefined || proposal.commandId === null)
+    throw new Error(`${command.type} never reached the native world validator`);
+  return { status: proposal.status === "committed" ? 200 : 409, body: proposal };
+}
+
 export class NativeDriver implements ScenarioKernelDriver {
   commands = 0;
   chunks = 0;
@@ -123,10 +172,9 @@ export class NativeDriver implements ScenarioKernelDriver {
       this.chunks += 1;
       return pure;
     }
-    const response =
-      command.type === "social.tell" || command.type === "social.demonstrate"
-        ? await this.actorCommand(command)
-        : await this.owner.submit(command);
+    const response = ACTOR_PROPOSALS.has(command.type)
+      ? await this.actorCommand(command)
+      : await this.owner.submit(command);
     await this.settle();
     const answer = JSON.stringify([response.status, response.body]);
     const first = this.answered.get(command.commandId);
@@ -146,38 +194,8 @@ export class NativeDriver implements ScenarioKernelDriver {
     return pure;
   }
 
-  /** Submit social actions through the named actor’s real conversation and command capability. */
-  async actorCommand(command: CommandEnvelope<string, unknown>): Promise<NativeResponse> {
-    const actor = command.attribution.effectiveActorId;
-    const post = (path: string, fields: object) =>
-      this.owner.request(path, { version: 1, ...this.owner.scope, ...fields });
-    let sessionId = this.actorSessions.get(actor);
-    if (sessionId === undefined) {
-      await this.owner.sql(`
-        UPDATE clockgrove.world_memberships
-           SET grants = ARRAY(SELECT DISTINCT unnest(grants ||
-                 ARRAY['runtime:world-command', 'runtime:world-observe'])),
-               privacy_ceiling = jsonb_set(privacy_ceiling, '{allowedCategories}',
-                 (SELECT jsonb_agg(DISTINCT category)
-                    FROM jsonb_array_elements(privacy_ceiling->'allowedCategories' ||
-                          '["conversation"]'::jsonb) AS categories(category)))
-         WHERE principal_id = 'principal-runtime'
-      `);
-      const created = await post("/v1/runtime/conversations/create", { actorId: actor });
-      sessionId = decodeConversationSession(created.body).sessionId;
-      this.actorSessions.set(actor, sessionId);
-    }
-    const { schemaVersion: _version, ...fields } = command.payload as Rec;
-    const result = await post("/v1/runtime/talk", {
-      sessionId,
-      messageId: command.commandId,
-      text: `fixture:use world.command ${JSON.stringify({ type: command.type, ...fields })}`,
-    });
-    if (result.status !== 200) return result;
-    const proposal = decodeTalkReceipt(result.body).command;
-    if (proposal === undefined || proposal.commandId === null)
-      throw new Error(`${command.type} never reached the native world validator`);
-    return { status: proposal.status === "committed" ? 200 : 409, body: proposal };
+  actorCommand(command: CommandEnvelope<string, unknown>): Promise<NativeResponse> {
+    return actorProposal(this.owner, this.actorSessions, command);
   }
 
   /** Awaits native reactions before sending the next command. */
