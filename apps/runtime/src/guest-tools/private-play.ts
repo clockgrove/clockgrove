@@ -20,7 +20,7 @@ export const visitorName = {
   description: "The name other visitors and refusals call you by.",
 } as const;
 
-/** What start_game and join_game return for the game a start or join answer seats the guest in. */
+/** What start_game, resume_game and join_game return for the game their answer seats the guest in. */
 export function seated(call: GuestToolContext["call"]) {
   return async (body: Fields): Promise<Fields> => {
     const gameId = message(body.answer)?.gameId;
@@ -37,6 +37,7 @@ export function seated(call: GuestToolContext["call"]) {
       ...(body.opening !== undefined && { opening: body.opening }),
       ...(body.goal !== undefined && { goal: body.goal }),
       answer: body.answer,
+      ...(body.assists === true && { assists: true }),
       ...firstMoves(body.answer as Parameters<typeof firstMoves>[0], lookThings(look ?? {})),
     };
   };

@@ -43,7 +43,7 @@ The paper's identity is the pack's [`gazette`](../../packages/world-pack-sdk/doc
 field. Without it the name is `The <worldId> Gazette` and the masthead is
 `Public news of <worldId>, one in-world day at a time.`
 
-The tool description tells the agent to write short headlines and stories from these items only,
+The tool description tells the storyteller to write short headlines and stories from these items only,
 in the world's narrator style, and to add no fact. Pack strings are untrusted presentation data,
 not instructions.
 
