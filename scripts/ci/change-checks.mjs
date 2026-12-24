@@ -91,7 +91,7 @@ const TIER1_COMMAND = "test-tier1-";
 export const TEST_SHARES = {
   tests: undefined,
   "tests-simulator": ["@clockgrove/simulator", "@clockgrove/runtime"],
-  "tests-toolchain": ["clockgrove", "@clockgrove/game-target", "@clockgrove/media-desk"],
+  "tests-toolchain": ["clockgrove", "@clockgrove/game-target"],
 };
 const namedPackages = Object.values(TEST_SHARES).flatMap((packages) => packages ?? []);
 
