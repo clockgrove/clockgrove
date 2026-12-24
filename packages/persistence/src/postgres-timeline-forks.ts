@@ -40,6 +40,7 @@ import {
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_USE,
+  VISITOR_WITHDRAWN,
   verifyExperimentalForkBase,
   verifyPreviewControlCut,
   WORLD_KERNEL_EVENT_TYPES,
@@ -521,6 +522,7 @@ export class PostgreSqlTimelineForks {
             VISITOR_MOBILITY,
             VISITOR_REFEREE,
             VISITOR_USE,
+            VISITOR_WITHDRAWN,
           ],
         ])
       ).rows[0] as { barrier: { cut: Cut; partitions: readonly PartitionRead[] } };

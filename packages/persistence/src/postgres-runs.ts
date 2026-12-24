@@ -1029,14 +1029,21 @@ export class PostgreSqlRunReader {
   ): Promise<ProtectedPayload | null> {
     if (typeof artifactId !== "string") return null;
     if (!readable(privacyClass)) return { artifactId, privacyClass, text: null };
-    const { bytes } = await this.artifacts.get(authorization, {
-      tenantId: scope.tenantId,
-      worldId: scope.worldId,
-      timelineId: scope.timelineId,
-      partitionId: decodeOpaqueId(run.partition_id, "PartitionId"),
-      spaceId: decodeOpaqueId(run.space_id, "SpaceId"),
-      artifactId: decodeOpaqueId(artifactId, "ArtifactId"),
-    });
+    const { bytes } = await this.artifacts
+      .get(authorization, {
+        tenantId: scope.tenantId,
+        worldId: scope.worldId,
+        timelineId: scope.timelineId,
+        partitionId: decodeOpaqueId(run.partition_id, "PartitionId"),
+        spaceId: decodeOpaqueId(run.space_id, "SpaceId"),
+        artifactId: decodeOpaqueId(artifactId, "ArtifactId"),
+      })
+      .catch((error: unknown) => {
+        // A prompt that quoted a deleted photo's or recording's words was erased with them.
+        if (error instanceof ArtifactTombstonedError) return { bytes: undefined };
+        throw error;
+      });
+    if (bytes === undefined) return { artifactId, privacyClass, text: null };
     return {
       artifactId,
       privacyClass,

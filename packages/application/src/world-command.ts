@@ -98,6 +98,8 @@ import {
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
+  VISITOR_WITHDRAW,
+  VISITOR_WITHDRAWN,
 } from "./event-registry.js";
 import type {
   JournalAuthorityDecision,
@@ -132,7 +134,14 @@ import {
   isClockCommand,
   transitionTimelineClockPolicy,
 } from "./timeline-clock.js";
-import { type BringingItem, type BroughtThing, bringThing, withBrought } from "./visitor-bring.js";
+import {
+  type BringingItem,
+  type BroughtThing,
+  bringThing,
+  type Withdrawal,
+  withBrought,
+  withdrawThing,
+} from "./visitor-bring.js";
 import {
   characterPresent,
   type InstalledVisitorPolicy,
@@ -212,6 +221,8 @@ export interface LockedPartitionState {
   readonly brought?: readonly BroughtThing[];
   /** A bring's desk item, when the caller holds it: its kind and words' fingerprint only. */
   readonly bringing?: BringingItem;
+  /** As whom the caller may delete the thing a withdrawal names; absent, they may not. */
+  readonly withdrawal?: Withdrawal;
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */
   readonly physicalBranch?: true;
   /** The journal verified the registered authoring operation in this transaction. */
@@ -1082,6 +1093,7 @@ function appendControl(
     | typeof VISITOR_USE
     | typeof VISITOR_MEDIA
     | typeof VISITOR_BROUGHT
+    | typeof VISITOR_WITHDRAWN
     | typeof VISITOR_SPEECH
     | typeof VISITOR_COMMONS,
   payload: object | null,
@@ -1430,7 +1442,8 @@ function runKernel(
         command.type === VISITOR_USE ||
         command.type === VISITOR_REFEREE ||
         command.type === VISITOR_PLAY ||
-        command.type === VISITOR_BRING
+        command.type === VISITOR_BRING ||
+        command.type === VISITOR_WITHDRAW
           ? { visitorDenial: result.code }
           : {}),
         events: [],
@@ -1590,6 +1603,29 @@ function runKernel(
       return receipt.status === "committed"
         ? { ...append, stableResult: { ...receipt, brought: brought.payload.objectId } }
         : append;
+    }
+    if (result.withdraw) {
+      const withdrawn = withdrawThing(
+        state,
+        locked.brought ?? [],
+        result.withdraw.thing,
+        locked.withdrawal,
+      );
+      if (!withdrawn.ok) return visitorRefusal(withdrawn);
+      return appendControl(
+        request,
+        locked,
+        VISITOR_WITHDRAWN,
+        withdrawn.payload,
+        undefined,
+        withdrawn.payload.spaceId,
+        state.simulationTime,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        withdrawn.next,
+      );
     }
     const worldMembershipId = authorityDecision.inputs.worldMembershipId!;
     const current = { state, possessions: holdings?.possessions ?? [] };

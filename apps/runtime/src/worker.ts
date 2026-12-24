@@ -56,6 +56,7 @@ import {
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
+  VISITOR_WITHDRAW,
   type VisitorRefereePayload,
   type VisitorUsePayload,
   WORLD_INGEST_GRANT,
@@ -1775,9 +1776,11 @@ export class RuntimeWorker {
           // The attribution's causal IDs are the caller's own too, and the journal keeps them.
           const { causalRootActionId, immediateCauseId } = input.command.attribution;
           const causes = [causalRootActionId, ...(immediateCauseId ? [immediateCauseId] : [])];
-          // A bring names a desk item by its random id, which is no text of the caller's.
+          // A bring or a withdrawal names its item by a random id, which is no text of the caller's.
           const said =
-            input.command.type === VISITOR_BRING ? [] : stringLeaves(input.command.payload);
+            input.command.type === VISITOR_BRING || input.command.type === VISITOR_WITHDRAW
+              ? []
+              : stringLeaves(input.command.payload);
           const texts = [
             ...said,
             ...stringLeaves(input.command.context),
@@ -2060,6 +2063,7 @@ export class RuntimeWorker {
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       if (!prepared.ready) return refusal(note, "world_not_ready", 409);
       let context: TrustedContext;
+      const grant = options.grant ?? worldCommandGrant(input);
       try {
         context = await this.authenticator.authorize(
           { ...identified, commandId: input.command.commandId },
@@ -2067,8 +2071,13 @@ export class RuntimeWorker {
             requestId: input.command.context.requestId,
             correlationId: input.command.context.correlationId,
           },
-          options.grant ?? worldCommandGrant(input),
-          physicalBranch && isBranchPhysicalCommand(input.command.type) ? "command" : undefined,
+          grant,
+          // A branch gives observing and commanding as separate rights.
+          physicalBranch && isBranchPhysicalCommand(input.command.type)
+            ? grant === OBSERVE_GRANT
+              ? "read"
+              : "command"
+            : undefined,
           prepared.standing,
         );
       } catch (error) {
@@ -2915,21 +2924,105 @@ export class RuntimeWorker {
         503,
       );
     }
+    const original = request.clone();
     try {
       const identified = await this.authenticator.identify(request.clone());
       const input = decodeMediaRequest(route, await request.json());
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...input.scope, ...metadata };
-      const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      // What was brought on a branch is deleted there, as it was brought: by its members' own right.
+      const context = await this.authenticator.authorize(
+        identified,
+        metadata,
+        OBSERVE_GRANT,
+        route === "erase" ? "read" : undefined,
+      );
       assertContextScope(context, input.scope);
       if (context.personaId === undefined) throw new AuthorizationRefusedError("media refused");
       note.authorization = "authorized";
       const answer = await answerMedia(desk, route, input, context, worldAuthorization(context));
       note.outcome = answer.status < 400 ? "read" : "refused";
+      if (answer.withdraw !== undefined) {
+        const gone = await this.withdrawMedia(original, input.scope, context, answer.withdraw);
+        return jsonResponse(gone ? answer.body : { ...answer.body, thing: "standing" });
+      }
       return jsonResponse(answer.body, answer.status);
     } catch (error) {
       return this.observationRefusal(note, error);
     }
+  }
+
+  /**
+   * Takes an erased thing out of the world as the deleting caller's own command, so its event names
+   * its cause. Each attempt is a command of its own, so one refused is not the answer for ever; a
+   * thing already out is `absent`, so it is taken out once.
+   * False when the world couldn't take it now: the file and the words are already gone.
+   */
+  private async withdrawMedia(
+    request: Request,
+    scope: RuntimeScope,
+    context: TrustedContext,
+    thing: string,
+  ): Promise<boolean> {
+    const { principalId, personaId, worldMembershipId } = context;
+    const { tenantId, worldId, timelineId } = scope;
+    const commandId = decodeOpaqueId(`media-withdraw:${crypto.randomUUID()}`, "CommandId");
+    const note: RequestNote = { ids: {}, outcome: "refused", authorization: "not_evaluated" };
+    let withdrawn = false;
+    await this.submitWorldCommand(
+      request,
+      note,
+      async (identified) => {
+        const prepareBuilt = this.bindings.worldCommands?.prepareBuilt;
+        if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();
+        const metadata = readMetadata(identified.correlationHeader);
+        const issuedAt = nowDate().toISOString();
+        const prepared = await prepareBuilt(
+          scope,
+          identified.principalId,
+          commandId,
+          (fields) => ({
+            scope,
+            epochs: fields.epochs,
+            command: {
+              schemaVersion: 1,
+              commandId,
+              type: VISITOR_WITHDRAW,
+              target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+              expected: {},
+              issuedAt: fields.issuedAt ?? issuedAt,
+              context: { version: 1, ...(fields.context ?? metadata) },
+              attribution: {
+                principalId,
+                worldMembershipId,
+                personaId,
+                effectiveActorId: personaId,
+                causalRootActionId: `action-${commandId}`,
+              },
+              payload: { schemaVersion: 1, thing },
+            } as unknown as WorldCommandInput["command"],
+          }),
+          {
+            correlationId: metadata.correlationId,
+            externalIdentityId: identified.identity.externalIdentityId,
+          },
+        );
+        if (prepared.input === undefined)
+          throw new AuthorizationRefusedError("tenant membership required");
+        return { input: prepared.input, prepared };
+      },
+      (result) => {
+        // Refused as absent, it had already left, or never stood in this branch.
+        const { value } = result;
+        withdrawn =
+          value.status === "committed" ||
+          (value.status === "refused" && value.refusal.code === "absent");
+        return jsonResponse({}, worldResultStatus(result));
+      },
+      // Deleting is taken in every world mode, as a clock control is.
+      { physicalCommand: true, modeExempt: true, recordDenial: false },
+    );
+    return withdrawn;
   }
 
   private async say(request: Request, note: RequestNote): Promise<Response> {

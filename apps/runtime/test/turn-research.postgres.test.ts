@@ -130,6 +130,28 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
           maxCostMicrousd: 900000,
         }),
       ).toBe("model_steps_exhausted");
+      // Each refused step stored its prompt, which no step names; a forgetting erases those too, also
+      // one stored after the session's next turn began, and no other turn's (issue 1930).
+      const next = `run-${crypto.randomUUID()}`;
+      const lateOne = `${session.sessionId}:research-prompt:${fiber.runId}:late`;
+      const theirs = `${session.sessionId}:research-prompt:${next}:late`;
+      const scrubbed = await sql(`BEGIN;
+        ALTER TABLE clockgrove.agent_runs DISABLE TRIGGER USER;
+        INSERT INTO clockgrove.agent_runs SELECT (jsonb_populate_record(run, jsonb_build_object('run_id','${next}',
+            'root_run_id','${next}','input_message_id','next','started_at',clock_timestamp()))).*
+          FROM clockgrove.agent_runs AS run WHERE run.run_id='${fiber.runId}';
+        INSERT INTO clockgrove.artifact_references SELECT (jsonb_populate_record(kept, jsonb_build_object(
+            'artifact_id',made.id,'created_at',clock_timestamp()))).*
+          FROM clockgrove.artifact_references AS kept CROSS JOIN unnest(ARRAY['${lateOne}','${theirs}']) AS made(id)
+          WHERE kept.artifact_id=(SELECT min(artifact_id) FROM clockgrove.artifact_references WHERE artifact_id LIKE '%:research-prompt:%');
+        SELECT 'unnamed '||(count(*) > 0) FROM clockgrove.artifact_references AS kept WHERE artifact_id LIKE '%:research-prompt:%'
+          AND artifact_id NOT LIKE '%:late' AND NOT EXISTS (SELECT 1 FROM clockgrove.run_steps WHERE input_artifact_id=kept.artifact_id);
+        SELECT clockgrove.scrub_run_media(tenant_id,run_id) FROM clockgrove.agent_runs WHERE input_message_id='question';
+        SELECT 'left '||string_agg(artifact_id,' ') FROM clockgrove.artifact_references
+          WHERE artifact_id LIKE '%:research-prompt:%' AND erased_at IS NULL;
+        ROLLBACK`);
+      expect(scrubbed).toContain("unnamed true");
+      expect(scrubbed).toMatch(new RegExp(`^left ${theirs}$`, "mu"));
       const state = await store.researchState(participant, fiber);
       expect([
         state.modelSteps,

@@ -90,7 +90,7 @@ async function world(policy: BringingPolicy | undefined) {
       port,
       route,
       decodeMediaRequest(route, { version: 1, ...SCOPE, ...body }),
-      { principalId: SENDER } as TrustedExecutionContext,
+      { principalId: SENDER, roles: [] as readonly string[] } as TrustedExecutionContext,
       { principalId: SENDER } as unknown as RuntimeAuthorizationContext,
     );
   const receipt = async (item: string, keep: "file" | "words" = "file") =>

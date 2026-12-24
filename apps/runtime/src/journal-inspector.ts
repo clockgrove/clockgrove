@@ -14,6 +14,7 @@ import {
   replayBirth,
   replayReached,
   replayToSequence,
+  shownWithout,
   snapshotCompatibility,
 } from "@clockgrove/application";
 import { ContractDecodeError, decodeBrowserScope, type PrincipalId } from "@clockgrove/contracts";
@@ -27,6 +28,7 @@ import {
   PostgreSqlObjectHistoryReader,
   PostgreSqlRuntimeStateReader,
   PostgreSqlSnapshotStore,
+  withdrawnThings,
 } from "@clockgrove/persistence";
 import { replayHistory } from "./history-replay.js";
 import { assertIdLengths, INSPECT_GRANT } from "./inspector.js";
@@ -334,8 +336,9 @@ export class PostgreSqlJournalInspector {
         ...(committed && to === committed.coveredPartitionSequence
           ? { matchesLive: replayReached(replayed, committed.stored.stateHash) }
           : {}),
-        entities: state.entities
-          .filter((entity) => entity.spaceId === spaceId)
+        // The hash is the fold's; the entities shown leave out what a visitor deleted since.
+        entities: shownWithout(state, await withdrawnThings(this.client, auth, partition))
+          .entities.filter((entity) => entity.spaceId === spaceId)
           .map((entity) => ({
             objectId: entity.objectId,
             locationId: entity.locationId ?? null,

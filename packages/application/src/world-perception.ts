@@ -47,6 +47,7 @@ import {
   VISITOR_REFEREE,
   VISITOR_SPEECH,
   VISITOR_USE,
+  VISITOR_WITHDRAWN,
   WORLD_KERNEL_EVENT_TYPES,
 } from "./event-registry.js";
 import type { PhysicalPartitionReplayPorts } from "./partition-replay.js";
@@ -60,7 +61,7 @@ import {
   salienceScoringCandidates,
 } from "./salience-scoring.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
-import { replayBrought } from "./visitor-bring.js";
+import { replayBrought, replayWithdrawn } from "./visitor-bring.js";
 import {
   decodeVisitorMedia,
   decodeVisitorSpeech,
@@ -623,6 +624,7 @@ type PhysicalSource =
   | { readonly mobility: unknown }
   | { readonly commons: unknown }
   | { readonly brought: unknown }
+  | { readonly withdrawn: unknown }
   | {
       readonly referee: VisitorRefereePayload["effect"];
       readonly eventId: string;
@@ -684,6 +686,7 @@ export function physicalSources(
     if (event.type === VISITOR_MOBILITY) sources.push({ mobility: event.payload });
     else if (event.type === VISITOR_COMMONS) sources.push({ commons: event.payload });
     else if (event.type === VISITOR_BROUGHT) sources.push({ brought: event.payload });
+    else if (event.type === VISITOR_WITHDRAWN) sources.push({ withdrawn: event.payload });
     else if (event.type === VISITOR_REFEREE && event.privacyClass === "public_scene")
       sources.push({
         referee: (event.payload as VisitorRefereePayload).effect,
@@ -753,6 +756,9 @@ export function perceivePage(
     } else if ("brought" in source) {
       flush();
       state = replayBrought(state, source.brought);
+    } else if ("withdrawn" in source) {
+      flush();
+      state = replayWithdrawn(state, source.withdrawn);
     } else if ("use" in source || "referee" in source) {
       flush();
       state =

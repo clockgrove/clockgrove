@@ -46,6 +46,7 @@ import {
   VISITOR_REFEREE,
   VISITOR_SENSE,
   VISITOR_USE,
+  VISITOR_WITHDRAW,
 } from "./event-registry.js";
 import type { StoredEvent } from "./journal-reader.js";
 import { computePayloadHash } from "./journal-verification.js";
@@ -104,6 +105,14 @@ function speechRecipient(value: unknown) {
   );
 }
 
+/**
+ * The grant a visitor command needs. Taking a deleted thing out needs only what erasing its file and
+ * words needed, so a narrowed caller never leaves the thing standing.
+ */
+export function visitorCommandGrant(type: string): string {
+  return type === VISITOR_WITHDRAW ? "runtime:world-observe" : "runtime:world-command";
+}
+
 export function isVisitorCommand(type: string) {
   return (
     type === VISITOR_USE ||
@@ -112,6 +121,7 @@ export function isVisitorCommand(type: string) {
     type === VISITOR_COMMONS ||
     type === VISITOR_PLAY ||
     type === VISITOR_BRING ||
+    type === VISITOR_WITHDRAW ||
     speechKind(type) !== undefined ||
     type === "visitor.mobility" ||
     type === "visitor.join" ||
@@ -453,6 +463,8 @@ export function visitorAction(
   readonly play?: { readonly target: string };
   /** The media desk item, which the player passed, to bring into their hands. */
   readonly bring?: { readonly item: string };
+  /** The deleted thing to take out of the world, from wherever its bringer or owner is. */
+  readonly withdraw?: { readonly thing: ObjectId };
 } {
   const {
     command,
@@ -476,7 +488,7 @@ export function visitorAction(
     attribution.effectiveActorId !== inputs.personaId ||
     !inputs.worldMembershipId ||
     inputs.worldMembershipId !== attribution.worldMembershipId ||
-    !inputs.grants.some((grant) => grant === "runtime:world-command") ||
+    !inputs.grants.some((grant) => grant === visitorCommandGrant(command.type)) ||
     !inputs.privacyCeiling.allowedCategories.some((category) => category === "public_scene") ||
     !authorization.privacyCeiling.allowedCategories.some((category) => category === "public_scene")
   )
@@ -553,6 +565,16 @@ export function visitorAction(
         anchor === null
           ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
           : { ok: true, spaceId: anchor, transition: null, bring };
+    }
+    if (
+      command.type === VISITOR_WITHDRAW &&
+      Object.keys(payload).length === 2 &&
+      "thing" in payload
+    ) {
+      const withdraw = { thing: decodeOpaqueId(payload.thing, "ObjectId") };
+      // Deleting takes no place in the world: a bringer who left can still do it.
+      const entry = decodeOpaqueId(installed.policy.entrySpaceId, "SpaceId");
+      return (anchor) => ({ ok: true, spaceId: anchor ?? entry, transition: null, withdraw });
     }
     const confirmation =
       (command.type === VISITOR_REFEREE || command.type === VISITOR_USE) &&

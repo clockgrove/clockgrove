@@ -91,6 +91,7 @@ it.skipIf(parent)(
           "visitor.mobility",
           "visitor.referee",
           "visitor.use",
+          "visitor.withdrawn",
         ].sort(),
       );
       const authorization = {

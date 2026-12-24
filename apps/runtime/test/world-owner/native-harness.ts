@@ -800,6 +800,8 @@ export async function withNativeWorldOwner(
       | { url: string; receive(request: Request): Promise<Response> }
       | undefined,
     pilotTransport = undefined as ((request: Request) => Promise<Response>) | undefined,
+    /** Turns the media desk on: `MEDIA_DESK` and the world's signing key. */
+    mediaDesk = undefined as { desk: object; signingKey: object } | undefined,
     /** Disable provider transport for every route through the real gateway. */
     modelRoutes = true,
     /** Route fixture turns through the real prepared gateway with the scripted breaker adapter. */
@@ -1009,6 +1011,10 @@ export async function withNativeWorldOwner(
       bindings: {
         ...worldBindings,
         ...(eventWebhook && { MCP_EVENT_WEBHOOK_URL: eventWebhook.url }),
+        ...(mediaDesk && {
+          MEDIA_DESK: JSON.stringify(mediaDesk.desk),
+          MEDIA_DESK_SIGNING_JWK: JSON.stringify(mediaDesk.signingKey),
+        }),
         NATIVE_MODEL_ROUTES_DISABLED: !modelRoutes,
         NATIVE_SCRIPTED_BREAKER: scriptedBreaker,
         NATIVE_RESEARCH_DEFERRED: researchDeferred,
@@ -1087,7 +1093,8 @@ export async function withNativeWorldOwner(
         MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
         WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
         RUNTIME_SIGNING_SECRET: fixtureSecret,
-        TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
+        // A token may claim a role, as a game's own issuer's can.
+        TRUSTED_ISSUERS: JSON.stringify([{ ...issuer.setting, claims: { role: "role" } }]),
         USAGE_WEBHOOK_SECRET: NATIVE_USAGE_WEBHOOK_SECRET,
         ARTIFACT_KEYRING: NATIVE_ARTIFACT_KEYRING,
         RUNTIME_ORIGIN: "https://runtime.example.test",

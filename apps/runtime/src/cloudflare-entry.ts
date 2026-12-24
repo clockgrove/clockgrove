@@ -75,12 +75,16 @@ import {
   activationEventPage,
   activationEventSubscribers,
   activationPerceptionSubscribers,
+  beginMediaDeletion,
   type CognitiveEmbeddingRoute,
   controlPreviewRun,
   conversationMessageLimit,
   currentTrace,
   currentVisitorTransition,
+  deletableMedia,
   type EffectIntentMetadata,
+  erasedObjectsDeleted,
+  forgetBroughtMedia,
   freshTraceId,
   ingestionArtifactStore,
   PostgreSqlActivations,
@@ -116,6 +120,7 @@ import {
   type SelfCapabilityResult,
   sessionSelfResults,
   settlePreviewRun,
+  sweepForgottenMedia,
   WebCryptoKeyring,
   WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
@@ -504,8 +509,67 @@ function mediaDeskPort(
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaTickets(client)),
       ),
+    brought: {
+      find: (authorization, asked, key) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          deletableMedia(client, authorization, asked, key),
+        ),
+      begin: (authorization, asked, item) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          beginMediaDeletion(client, authorization, asked, item),
+        ),
+      forget: (authorization, asked, item, own) =>
+        withHyperdrivePostgreSqlClient(connection, async (client) => {
+          const { brought, stored } = await withClientTransaction(
+            client,
+            { authorization },
+            async () => {
+              const forgotten = await forgetBroughtMedia(client, authorization, asked, item);
+              if (own !== undefined)
+                await new PostgreSqlMediaItems(client).settleHere(
+                  authorization,
+                  asked as RuntimeScope,
+                  own,
+                  "erased",
+                );
+              return forgotten;
+            },
+          );
+          await deleteErasedObjects(env, client, stored, authorization);
+          return brought;
+        }),
+    },
     fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
   };
+}
+
+/** Deletes erased artifacts too large for a row from the bucket, then records that they are gone. */
+async function deleteErasedObjects(
+  env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET">,
+  client: PostgreSqlClient,
+  keys: readonly string[],
+  authorization?: RuntimeAuthorizationContext,
+): Promise<void> {
+  if (keys.length === 0) return;
+  const bucket = env.ARTIFACTS_BUCKET;
+  if (bucket === undefined) throw new Error("artifact bucket unavailable");
+  for (const key of keys) await workersR2Eraser(bucket).delete(key);
+  await withClientTransaction(client, authorization ? { authorization } : {}, () =>
+    erasedObjectsDeleted(client, keys),
+  );
+}
+
+/**
+ * Finishes the deletion of photos and recordings (issue 1930) without anyone coming back: what a
+ * turn stored after its memory was forgotten is erased, and erased artifacts leave the bucket.
+ */
+export async function sweepDeletedMedia(env: RuntimeEnvironment) {
+  if (!env.HYPERDRIVE?.connectionString) return undefined;
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, async (client) => {
+    const stored = await sweepForgottenMedia(client);
+    await deleteErasedObjects(env, client, stored);
+    return { objects: stored.length };
+  });
 }
 
 /** A shared world's door: the space and admission are the calling member's. */
@@ -4227,6 +4291,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     ingestion,
     embeddings,
     moderationRetention,
+    deletedMedia,
   ] = await Promise.allSettled([
     processWorldReactionDispatches(env),
     reconcileOpenWorldProvisioning(env),
@@ -4236,6 +4301,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     reconcileOpenIngestion(env),
     reconcileCognitiveEmbeddings(env),
     retireModerationRecords(env),
+    sweepDeletedMedia(env),
   ]);
   if (reactions.status === "rejected") throw reactions.reason;
   if (provisioning.status === "rejected") throw provisioning.reason;
@@ -4245,6 +4311,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (ingestion.status === "rejected") throw ingestion.reason;
   if (embeddings.status === "rejected") throw embeddings.reason;
   if (moderationRetention.status === "rejected") throw moderationRetention.reason;
+  if (deletedMedia.status === "rejected") throw deletedMedia.reason;
   return {
     reactions: reactions.value,
     provisioning: provisioning.value,
@@ -4254,6 +4321,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     ingestion: ingestion.value,
     embeddings: embeddings.value,
     moderationRetention: moderationRetention.value,
+    deletedMedia: deletedMedia.value,
   };
 }
 

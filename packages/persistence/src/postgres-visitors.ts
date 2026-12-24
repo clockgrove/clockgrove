@@ -9,7 +9,9 @@ import {
   MEDIA_ITEM_ID,
   type RuntimeAuthorizationContext,
   replayVisitorSenses,
+  VISITOR_WITHDRAW,
   type VisitorHoldings,
+  visitorCommandGrant,
   visitorPossession,
   visitorSoundChanges,
   type WorldPartitionScope,
@@ -70,11 +72,16 @@ function historyValues(scope: VisitorScope, cut?: Cut) {
   return [...values.slice(0, 5), cut?.parent ?? null, cut?.sequence ?? null, ...values.slice(5)];
 }
 
-async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: readonly string[]) {
+async function authorize(
+  client: PostgreSqlClient,
+  scope: VisitorScope,
+  roles?: readonly string[],
+  type = "visitor.join",
+) {
   const values = visitorValues(scope);
   const result = await client.query(
-    `SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [...values, roles ?? null],
+    `SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9)`,
+    [...values, roles ?? null, visitorCommandGrant(type)],
   );
   if (result.rows.length !== 1)
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
@@ -111,7 +118,7 @@ async function readPossessions(
     `SELECT DISTINCT ON (${heldObject}) payload,payload_hash AS "payloadHash"
  ${lineage} AND (event_type='visitor.mobility' AND payload->>'kind'<>'crossSpace'
    OR event_type='visitor.brought')
- AND ($8::bigint IS NULL OR partition_sequence<=$8)
+ AND ($8::bigint IS NULL OR partition_sequence<=$8)${notWithdrawn(heldObject)}
  ORDER BY ${heldObject},partition_sequence DESC`,
     [
       scope.tenantId,
@@ -135,7 +142,40 @@ export function compareIds(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-const heldObject = "coalesce(payload#>>'{action,objectId}',payload->>'objectId')";
+const heldObject = "coalesce(events.payload#>>'{action,objectId}',events.payload->>'objectId')";
+
+/**
+ * Nothing withdrawn from this timeline, or from the one it branched from, is held or shown, at any
+ * moment asked for: a deleted thing is gone from its past too.
+ */
+const notWithdrawn = (object: string) => ` AND NOT EXISTS (
+   SELECT 1 FROM clockgrove.events AS gone WHERE gone.tenant_id=$1 AND gone.world_id=$2
+      AND gone.timeline_id IN ($3,$6) AND gone.event_type='visitor.withdrawn'
+      AND gone.payload->>'objectId'=${object})`;
+
+/** The things withdrawn from this timeline, or from the one it branched from, so no past shows them. */
+export async function withdrawnThings(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+): Promise<ReadonlySet<string>> {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query(
+      `SELECT payload->>'objectId' AS id FROM clockgrove.events
+        WHERE tenant_id=$1 AND world_id=$2 AND event_type='visitor.withdrawn'
+          AND (timeline_id=$3 OR timeline_id=(SELECT parent_timeline_id FROM clockgrove.timelines
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3))`,
+      [scope.tenantId, scope.worldId, scope.timelineId],
+    ),
+  );
+  return new Set((rows as { id: string }[]).map(({ id }) => id));
+}
+
+/** The brought thing a withdrawal names, if it names one. */
+export function namedThing(payload: unknown): string | undefined {
+  const thing = (payload as { thing?: unknown } | null)?.thing;
+  return typeof thing === "string" ? thing : undefined;
+}
 
 /** The things brought into this partition's lineage: their ids and kinds, never their words. */
 async function readBrought(
@@ -146,8 +186,9 @@ async function readBrought(
 ): Promise<BroughtThing[]> {
   const { rows } = await client.query(
     `SELECT payload->>'objectId' AS "objectId",payload->>'mediaId' AS "mediaId",
-       payload->>'mediaKind' AS "mediaKind"
+       payload->>'mediaKind' AS "mediaKind",payload->>'personaId' AS "personaId"
      ${lineage} AND event_type='visitor.brought' AND ($8::bigint IS NULL OR partition_sequence<=$8)
+       ${notWithdrawn("events.payload->>'objectId'")}
      ORDER BY partition_sequence`,
     [
       scope.tenantId,
@@ -160,12 +201,19 @@ async function readBrought(
       through?.toString() ?? null,
     ],
   );
-  return (rows as { objectId: string; mediaId: string; mediaKind: string }[]).map((row) => ({
+  return (
+    rows as { objectId: string; mediaId: string; mediaKind: string; personaId: string }[]
+  ).map((row) => ({
     objectId: decodeOpaqueId(row.objectId, "ObjectId"),
+    personaId: decodeOpaqueId(row.personaId, "WorldPersonaId"),
     mediaId: row.mediaId,
     mediaKind: row.mediaKind === "sound" ? "sound" : "photo",
   }));
 }
+
+/** The key a desk item's writes lock, of a tenant ($1), world ($2) and item ($3). */
+export const MEDIA_ITEM_LOCK =
+  "hashtextextended('media_desk_items' || '/' || $1 || '/' || $2 || '/' || $3, 1926)";
 
 /**
  * The caller's own desk item a bring names, kept or reduced to its words: its kind and the SHA-256
@@ -177,6 +225,12 @@ export async function readBringingItem(
   scope: Pick<Route, "tenantId" | "worldId">,
   item: string,
 ): Promise<BringingItem | undefined> {
+  // An item is erased under this lock, so it is brought first or not at all.
+  await client.query(`SELECT pg_advisory_xact_lock_shared(${MEDIA_ITEM_LOCK})`, [
+    scope.tenantId,
+    scope.worldId,
+    item,
+  ]);
   const { rows } = await client.query(
     `SELECT kind,encode(sha256(convert_to(words,'UTF8')),'hex') AS "wordsSha256"
        FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3
@@ -204,6 +258,119 @@ export function broughtMediaWords(
     );
     return (rows[0] as { words: string | null } | undefined)?.words ?? undefined;
   });
+}
+
+/** A brought thing its caller may delete: they brought it, or own the world. */
+export interface DeletableMedia {
+  readonly item: string;
+  readonly thing: string;
+  /** Whose item it is, as the desk knows them. */
+  readonly sender: string;
+  /** Its file or words are still kept. */
+  readonly held: boolean;
+  /** It stands in the place asked about, not withdrawn. */
+  readonly here: boolean;
+  /** It still stands where it was brought, in another place or timeline. */
+  readonly elsewhere: boolean;
+  /** As whom the caller deletes it; null when they brought it but may no longer delete it. */
+  readonly deletesAs: "bringer" | "owner" | null;
+}
+
+/** Where a caller asks to delete a brought thing. */
+export type MediaDeletionScope = Pick<Route, "tenantId" | "worldId" | "timelineId" | "spaceId">;
+
+/** The brought thing `key` names, by its own id or its desk item's; undefined for anyone else. */
+export function deletableMedia(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  key: string,
+): Promise<DeletableMedia | undefined> {
+  return withClientTransaction(client, { authorization }, () =>
+    readDeletable(client, authorization, scope, key),
+  );
+}
+
+const deletionValues = (
+  { claimsOwner }: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  key: string,
+) => [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, key, claimsOwner === true];
+
+/** The one rule of who may delete a brought thing, for the lookup and the withdrawal's commit. */
+async function readDeletable(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  key: string,
+) {
+  const { rows } = await client.query(
+    `SELECT item, thing, sender, held, here, elsewhere, deletes_as AS "deletesAs"
+       FROM clockgrove.deletable_brought_media($1,$2,$3,$4,$5,$6)`,
+    deletionValues(authorization, scope, key),
+  );
+  return rows[0] as DeletableMedia | undefined;
+}
+
+/**
+ * Begins the deletion of `item`, before the desk is asked to erase it; false when its caller may not
+ * delete the thing it became. Once begun, its caller completes it, also if they may no longer delete.
+ */
+export function beginMediaDeletion(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  item: string,
+): Promise<boolean> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      "SELECT clockgrove.begin_media_deletion($1,$2,$3,$4,$5,$6) AS begun",
+      deletionValues(authorization, scope, item),
+    );
+    return (rows[0] as { begun: boolean }).begun;
+  });
+}
+
+/**
+ * Forgets an item whose deletion its caller has begun, in their open transaction, under the lock a
+ * bring of it shares, so the thing it became is found even if it was brought just now: the words,
+ * characters' memories of it and the prompts that quoted it. Answers with that thing, if there is
+ * one, and the storage keys of erased artifacts still in the bucket. Throws, forgetting nothing, when
+ * the item was brought and its caller never began to delete it.
+ */
+export async function forgetBroughtMedia(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  item: string,
+): Promise<{ readonly brought?: DeletableMedia; readonly stored: readonly string[] }> {
+  const key = [scope.tenantId, scope.worldId, item];
+  await client.query(`SELECT pg_advisory_xact_lock(${MEDIA_ITEM_LOCK})`, key);
+  const { rows } = await client.query(
+    "SELECT storage_key AS key FROM clockgrove.forget_brought_media($1,$2,$3)",
+    key,
+  );
+  const brought = await readDeletable(client, authorization, scope, item);
+  return { ...(brought && { brought }), stored: (rows as { key: string }[]).map(({ key }) => key) };
+}
+
+/**
+ * The scheduled sweep of what a forgetting's running turns stored late, in any world. Answers with
+ * the storage keys of erased artifacts still in the bucket, at most 100.
+ */
+export async function sweepForgottenMedia(client: PostgreSqlClient): Promise<readonly string[]> {
+  const { rows } = await withClientTransaction(client, {}, () =>
+    client.query("SELECT storage_key AS key FROM clockgrove.sweep_forgotten_media()"),
+  );
+  return (rows as { key: string }[]).map(({ key }) => key);
+}
+
+/** Records that erased artifacts' objects are gone from the bucket, so no sweep asks for them again. */
+export async function erasedObjectsDeleted(
+  client: PostgreSqlClient,
+  keys: readonly string[],
+): Promise<void> {
+  await client.query("SELECT clockgrove.erased_objects_deleted($1)", [keys]);
 }
 
 /** Restrict the temporary evidence ceiling to a trusted query in the visitor transaction. */
@@ -533,7 +700,14 @@ export async function lockedVisitorAnchor(
   payload: unknown,
   policy?: InstalledVisitorPolicy["policy"],
 ) {
-  const { values, cut } = await authorize(client, scope, roles);
+  const thing = namedThing(payload);
+  const { values, cut } = await authorize(
+    client,
+    scope,
+    // Who may take a thing out is `withdrawal` below: their token may name a role no membership holds.
+    thing === undefined ? roles : undefined,
+    thing === undefined ? undefined : VISITOR_WITHDRAW,
+  );
   const { rows } = await client.query(
     `${history} ORDER BY partition_sequence DESC LIMIT 1`,
     values,
@@ -543,6 +717,9 @@ export async function lockedVisitorAnchor(
   const brought = await readBrought(client, scope, cut);
   const item = namedDeskItem(payload);
   const bringing = item === undefined ? undefined : await readBringingItem(client, scope, item);
+  const deletable =
+    thing === undefined ? undefined : await readDeletable(client, authorization, scope, thing);
+  const withdrawal = deletable?.deletesAs && { held: deletable.held, by: deletable.deletesAs };
   let presentRecipient: VisitorHoldings["presentRecipient"];
   const recipient = namedPersona(payload);
   if (recipient) {
@@ -574,6 +751,7 @@ export async function lockedVisitorAnchor(
     visitorAnchor,
     ...(brought.length ? { brought } : {}),
     ...(bringing ? { bringing } : {}),
+    ...(withdrawal ? { withdrawal } : {}),
     ...(needsSenses
       ? { visitorSenses: (await readSenses(client, authorization, scope, values)).senses }
       : {}),

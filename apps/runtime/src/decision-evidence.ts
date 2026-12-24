@@ -1,4 +1,5 @@
 import type { ArtifactStore, RuntimeAuthorizationContext } from "@clockgrove/application";
+import { ArtifactTombstonedError } from "@clockgrove/application";
 import { type BrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
 import {
@@ -206,18 +207,26 @@ export async function searchDecisionCalls(
       allowed.includes("conversation") &&
       allowed.includes(entry.privacyClass)
     ) {
-      const content = await artifacts.get(authorization, {
-        ...scope,
-        partitionId: decodeOpaqueId(partitionId, "PartitionId"),
-        artifactId: decodeOpaqueId(artifactId, "ArtifactId"),
-      });
-      if (content.ref.privacyClass !== entry.privacyClass)
+      const content = await artifacts
+        .get(authorization, {
+          ...scope,
+          partitionId: decodeOpaqueId(partitionId, "PartitionId"),
+          artifactId: decodeOpaqueId(artifactId, "ArtifactId"),
+        })
+        .catch((error: unknown) => {
+          // Erased with the words of a deleted photo or recording it quoted: it stays redacted.
+          if (error instanceof ArtifactTombstonedError) return undefined;
+          throw error;
+        });
+      if (content && content.ref.privacyClass !== entry.privacyClass)
         throw new Error("decision privacy mismatch");
-      const stored = JSON.parse(new TextDecoder().decode(content.bytes)) as DecisionText;
-      text =
-        rerunCallId === undefined
-          ? { request: stored.request, answer: stored.answer, answers: stored.answers }
-          : stored;
+      if (content) {
+        const stored = JSON.parse(new TextDecoder().decode(content.bytes)) as DecisionText;
+        text =
+          rerunCallId === undefined
+            ? { request: stored.request, answer: stored.answer, answers: stored.answers }
+            : stored;
+      }
     }
     calls.push({
       ...scope,

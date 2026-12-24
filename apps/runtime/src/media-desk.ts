@@ -4,11 +4,13 @@
 // It never holds, fetches or serves the file itself. Before a player's first ticket it shows them
 // what happens to the file and takes their yes, and it records each ticket so the player alone can
 // follow it (issue 1929).
+
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type BringingView,
   ContractDecodeError,
   decodeBrowserScope,
+  decodeOpaqueId,
   exactKeys,
   literal,
   literalVersion,
@@ -16,7 +18,13 @@ import {
   string,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import {
+  type DeletableMedia,
+  MEDIA_ITEM_LOCK,
+  type MediaDeletionScope,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { decodeJwt, importJWK, type JWK, jwtVerify, SignJWT } from "jose";
 import { now as wallClock } from "./clock.js";
 import type { RuntimeScope } from "./types.js";
@@ -354,10 +362,11 @@ export class PostgreSqlMediaItems implements MediaItems {
    * later of the two, the stricter state, is what stays.
    */
   private async lockItem(scope: RuntimeScope, item: string): Promise<void> {
-    await this.client.query(
-      "SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended('media_desk_items' || '/' || $1 || '/' || $2 || '/' || $3, 1926))",
-      [scope.tenantId, scope.worldId, item],
-    );
+    await this.client.query(`SELECT 1 AS locked FROM pg_advisory_xact_lock(${MEDIA_ITEM_LOCK})`, [
+      scope.tenantId,
+      scope.worldId,
+      item,
+    ]);
   }
 
   async keep(
@@ -440,34 +449,38 @@ export class PostgreSqlMediaItems implements MediaItems {
     item: MediaReceipt,
     state: "words" | "erased",
   ): Promise<void> {
+    await withClientTransaction(this.client, { authorization }, () =>
+      this.settleHere(authorization, scope, item, state),
+    );
+  }
+
+  /** `settle`, in the caller's open transaction. */
+  async settleHere(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    item: MediaReceipt,
+    state: "words" | "erased",
+  ): Promise<void> {
     const key = [scope.tenantId, scope.worldId, item.item];
-    await withClientTransaction(this.client, { authorization }, async () => {
-      await this.lockItem(scope, item.item);
+    await this.lockItem(scope, item.item);
+    await this.client.query(
+      `DELETE FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3
+         AND ($4 = 'erased' OR state = 'kept')`,
+      [...key, state],
+    );
+    // `words` replaces a `kept` row and records an absent one; it never brings back an erased item.
+    await this.client.query(
+      `INSERT INTO clockgrove.media_desk_items
+         (tenant_id,world_id,item_id,principal_id,kind,words,state) VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT DO NOTHING`,
+      [...key, authorization.principalId, item.kind, state === "words" ? item.words : null, state],
+    );
+    if (state === "erased")
       await this.client.query(
-        `DELETE FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3
-           AND ($4 = 'erased' OR state = 'kept')`,
-        [...key, state],
+        `DELETE FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2
+           AND state = 'erased' AND recorded_at < statement_timestamp() - make_interval(days => $3)`,
+        [scope.tenantId, scope.worldId, ERASED_MARKER_DAYS],
       );
-      // `words` replaces a `kept` row and records an absent one; it never brings back an erased item.
-      await this.client.query(
-        `INSERT INTO clockgrove.media_desk_items
-           (tenant_id,world_id,item_id,principal_id,kind,words,state) VALUES ($1,$2,$3,$4,$5,$6,$7)
-         ON CONFLICT DO NOTHING`,
-        [
-          ...key,
-          authorization.principalId,
-          item.kind,
-          state === "words" ? item.words : null,
-          state,
-        ],
-      );
-      if (state === "erased")
-        await this.client.query(
-          `DELETE FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2
-             AND state = 'erased' AND recorded_at < statement_timestamp() - make_interval(days => $3)`,
-          [scope.tenantId, scope.worldId, ERASED_MARKER_DAYS],
-        );
-    });
   }
 }
 
@@ -504,15 +517,15 @@ export async function mediaNotice(view: BringingView | undefined): Promise<Media
   const wordsOnly = photo !== "file" && sound !== "file";
   const words = {
     seenBy: wordsOnly
-      ? "The media desk deletes your file once it is checked, and only its description stays. You can read it, and so can the world's owner, who runs the desk. Nobody else in this world can."
-      : "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else in this world can open it.",
+      ? "The media desk deletes your file once it is checked, and only its description stays. You can read it, and so can the world's owner, who runs the desk. Nobody else in this world can, unless you bring it into the world: then those in the room when it is shown or played, characters too, learn its words."
+      : "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else in this world can open it. If you bring it into the world, those in the room when it is shown or played, characters too, learn its words.",
     checkedBy: [
       ...(photo ? PHOTO_SERVICES : []),
       ...(sound ? SOUND_SERVICES : []),
       ...(photo || sound ? [WORDS_SERVICE] : []),
     ],
     deleting:
-      "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads; erase what you brought to remove that too.",
+      "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads; erase what you brought to remove that too.",
   };
   const bytes = new TextEncoder().encode(JSON.stringify(words));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -893,7 +906,38 @@ export interface MediaDeskPort {
   ): Promise<BringingView | undefined>;
   items<T>(operation: (items: MediaItems) => Promise<T>): Promise<T>;
   tickets<T>(operation: (tickets: MediaTickets) => Promise<T>): Promise<T>;
+  /** What became of items brought into the world; absent, erasing one touches the item alone. */
+  readonly brought?: BroughtMedia;
   readonly fetch: typeof fetch;
+}
+
+/** Brought photos and recordings, for whoever may delete them. */
+export interface BroughtMedia {
+  find(
+    authorization: RuntimeAuthorizationContext,
+    asked: MediaDeletionScope,
+    key: string,
+  ): Promise<DeletableMedia | undefined>;
+  /**
+   * Records that the caller may delete the item, before the desk is asked, so they complete the
+   * deletion whatever they become meanwhile; false when they may not.
+   */
+  begin(
+    authorization: RuntimeAuthorizationContext,
+    asked: MediaDeletionScope,
+    item: string,
+  ): Promise<boolean>;
+  /**
+   * Forgets the item's words, characters' memories of it and every prompt that quoted it, and settles
+   * the caller's `own` item as erased, in one transaction no bring of it can cut into. Answers with
+   * the thing it became, also one brought only just now.
+   */
+  forget(
+    authorization: RuntimeAuthorizationContext,
+    asked: MediaDeletionScope,
+    item: string,
+    own: MediaReceipt | undefined,
+  ): Promise<DeletableMedia | undefined>;
 }
 
 export type MediaRoute =
@@ -921,6 +965,8 @@ export interface MediaRequest {
   readonly kind?: MediaKind;
   readonly receipt?: string;
   readonly item?: string;
+  /** Erase: the brought thing, by its id in the world, in place of its item. */
+  readonly thing?: string;
   /** Receipt (optional), report and collect: the ticket the answer is for. */
   readonly ticketId?: string;
   /** Consent: the version of the notice the player says yes to, or false to take the yes back. */
@@ -969,8 +1015,9 @@ const uuid = (value: unknown, path: string, what: string): string => {
 export function decodeMediaRequest(route: MediaRoute, value: unknown): MediaRequest {
   const v = record(value, "media");
   // An erase names its item, or the receipt that proves the item the sender's, for one the
-  // world never kept.
-  const fields = route === "erase" && "receipt" in v ? ["receipt"] : routeKeys[route];
+  // world never kept, or the thing it became.
+  const other = route === "erase" && ["receipt", "thing"].find((field) => field in v);
+  const fields = other ? [other] : routeKeys[route];
   exactKeys(v, [...scopeKeys, ...fields], route === "receipt" ? ["ticketId"] : [], "media");
   literalVersion(v.version, 1, "media.version");
   const scope = decodeBrowserScope({
@@ -1004,12 +1051,15 @@ export function decodeMediaRequest(route: MediaRoute, value: unknown): MediaRequ
         ticketId: uuid(v.ticketId, "media.ticketId", "ticket id"),
       }),
     };
+  if (fields[0] === "thing") return { scope, thing: decodeOpaqueId(v.thing, "ObjectId") };
   return { scope, item: uuid(v.item, "media.item", "desk item id") };
 }
 
 export interface MediaAnswer {
   readonly status: number;
   readonly body: Record<string, unknown>;
+  /** An erase's thing that still stands in this place: the caller's `visitor.withdraw` takes it out. */
+  readonly withdraw?: string;
 }
 
 const refused = (status: number, error: string): MediaAnswer => ({ status, body: { error } });
@@ -1349,24 +1399,47 @@ export async function answerMedia(
       },
     };
   }
+  const asked = scope as MediaDeletionScope;
   // An erase names a kept item, or brings the desk's receipt, of any age, for one the world never
   // kept: a sender who lost the race to register it can still have it erased.
   let target: MediaReceipt | undefined;
+  let brought: DeletableMedia | undefined;
   if (input.receipt !== undefined) {
     target = await checkedReceipt(port, scope, input.receipt, sender, true);
     if (target === undefined) return refused(422, "media_receipt_refused");
+    brought = await port.brought?.find(authorization, asked, target.item);
   } else {
-    const found = await port.items((store) =>
-      store.find(authorization, scope, input.item as string),
-    );
-    if (found === undefined || found.state === "erased")
+    brought = await port.brought?.find(authorization, asked, (input.item ?? input.thing) as string);
+    const item = input.item ?? brought?.item;
+    const found =
+      item === undefined
+        ? undefined
+        : await port.items((store) => store.find(authorization, scope, item));
+    if (found !== undefined && found.state !== "erased") target = found;
+    else if (brought === undefined || !(brought.held || brought.here || brought.elsewhere))
       return refused(404, "media_item_not_found");
-    target = found;
   }
   // The world forgets the item only once the desk confirms, so it never forgets an item the desk
   // still keeps; the marker it leaves refuses the item's receipt from then on.
-  if (!(await deskErase(port, scope, sender, target.item)))
+  // The desk knows the item as its sender's, whoever deletes it. One already erased, whose thing is
+  // still there because its withdrawal was lost, has nothing left at the desk.
+  const item = target?.item ?? brought!.item;
+  if (port.brought !== undefined && !(await port.brought.begin(authorization, asked, item)))
+    return refused(404, "media_item_not_found");
+  const kept = target !== undefined || brought!.held;
+  if (kept && !(await deskErase(port, scope, target ? sender : brought!.sender, item)))
     return refused(502, "media_desk_unreachable");
-  await port.items((store) => store.settle(authorization, scope, target, "erased"));
-  return { status: 200, body: { erased: true } };
+  const own = target;
+  // Looked up again as it is forgotten: a bring may have come in while the desk was asked.
+  if (port.brought !== undefined)
+    brought = await port.brought.forget(authorization, asked, item, own);
+  else if (own !== undefined)
+    await port.items((store) => store.settle(authorization, scope, own, "erased"));
+  if (brought === undefined) return { status: 200, body: { erased: true } };
+  const { here, elsewhere, thing } = brought;
+  return {
+    status: 200,
+    body: { erased: true, thing: elsewhere ? "elsewhere" : "withdrawn" },
+    ...(here && { withdraw: thing }),
+  };
 }
