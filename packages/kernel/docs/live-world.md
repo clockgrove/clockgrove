@@ -58,8 +58,10 @@ same act in stores of different sizes.
 ## A world's rows
 
 `worldRows(state)` lists a `WorldState` as rows, and `worldStateFromRows(rows)` gives back the
-identical state, validated. Both touch the whole state, so they are for building, snapshots and
-restarts only.
+identical state, validated. `worldValueFromRows(rows)` skips that validation, for a store that
+checks the state by its hash. All touch the whole state, so they are for building, snapshots and
+restarts only. PostgreSQL stores these rows, with the header in the partition's document (see the
+[database runbook](../../../docs/runbooks/database.md#journal-tables)).
 
 - Each item of a per-thing collection is its own row, keyed by its id:
 
@@ -81,8 +83,9 @@ restarts only.
   table beside it (`perishable-rank`, say), keyed like the item, whose value is the item's position.
   The header never lists the items. A collection whose items lack a unique key stays whole in the
   header.
-- `worldStateFromRows` refuses a header naming a table no collection uses or a repeated table, rows
-  of a table the header does not name, and, for an ordered collection, ranks that are not exactly
+- `worldStateFromRows` and `worldValueFromRows` refuse a header naming a table no collection uses or
+  a repeated table, rows of a table the header does not name, a row whose key is not the one its item
+  gives (the state hash cannot show it, because the state drops the keys), and, for an ordered collection, ranks that are not exactly
   one per item numbered from 0, or that put its items in ascending key order. It sorts such a
   collection by rank.
 - `writeWorldRows(transaction, before, after)` writes the header, each item that is not the very

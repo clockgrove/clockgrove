@@ -9,7 +9,11 @@ import type {
   SnapshotRef,
   WorldPartitionScope,
 } from "@clockgrove/application";
-import { SnapshotConflictError, snapshotCompatibility } from "@clockgrove/application";
+import {
+  decodeStateRows,
+  SnapshotConflictError,
+  snapshotCompatibility,
+} from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCategory } from "@clockgrove/contracts";
 
 import {
@@ -118,6 +122,7 @@ export async function readCommittedPartitionRows(
                      ORDER BY event.partition_sequence DESC LIMIT 1), 0)::text AS covered_sequence,
           installation.content_hash, state.revision::text AS revision,
           state.simulation_time::text AS simulation_time, state.document_version, state.document,
+          clockgrove.read_partition_rows(state.tenant_id, state.timeline_id, state.partition_id) AS rows,
           state.document_hash, state.state_hash, state.continuation IS NOT NULL AS continuation_open
      FROM clockgrove.partition_states AS state
      JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
@@ -157,6 +162,7 @@ export function committedPartitionOf(
       document,
       documentHash: text(row, "document_hash"),
       stateHash: text(row, "state_hash"),
+      rows: decodeStateRows(row.rows),
       schedules,
     },
     continuationOpen: row.continuation_open === true,

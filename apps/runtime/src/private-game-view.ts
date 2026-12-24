@@ -15,8 +15,10 @@ const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
 
 /** What a player reads for an action the world could not rule on; operators keep the engine's reason. */
 const refereeWords: Readonly<Record<string, string>> = {
-  "referee-off": "That isn't something this world can work out. Try one of the actions look lists.",
-  "referee-budget": "That can't be tried right now. Try one of the actions look lists.",
+  "referee-off":
+    "Free-form words are switched off in this world. Named actions still work; try one of the actions look lists.",
+  "referee-budget":
+    "This world has spent what it allows for free-form words for now. Named actions still work; try one of the actions look lists.",
   "referee-unavailable":
     "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
 };
@@ -31,6 +33,7 @@ type PlayerAnswer = {
   [K in Exclude<
     keyof GameAnswer,
     | "look"
+    | "moves"
     | "speech"
     | "lightLeft"
     | "ruling"
@@ -46,6 +49,7 @@ type PlayerAnswer = {
     | "holding"
   >]: GameAnswer[K];
 } & {
+  moves?: number;
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
   speech?: NonNullable<GameAnswer["speech"]>;
   facts?: NonNullable<GameAnswer["facts"]>;
@@ -141,6 +145,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     gameId: answer.gameId,
     guestId: answer.guestId,
     turn: answer.turn,
+    ...(answer.moves === undefined ? {} : { moves: answer.moves }),
     ...playerScore(answer),
     outcome: answer.outcome,
     inventory: answer.inventory.map(named),
@@ -204,7 +209,7 @@ export function redactPerception(perception: PrivateGameFeedPerception) {
 
 export function redactJournal(journal: readonly GameEvent[]): GameEvent[] {
   return journal.map((entry) =>
-    entry.kind === "action"
+    entry.kind === "action" || entry.kind === "warned"
       ? { ...entry, action: redactAction(entry.action) }
       : entry.kind === "perception"
         ? { ...entry, perception: redactPerception(entry.perception) }
@@ -230,6 +235,9 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
         const { ruling: _proposal, ...described } = action;
         return { kind, action: described, ruling: { ...entry.ruling, disclosure }, place };
       }
+      // The act the visitor was warned would bring parts down.
+      case "warned":
+        return { kind, action: entry.action, place };
       case "hearing":
         return { kind, cause: entry.cause, text: entry.hearing.text, change: entry.hearing.kind };
       case "perception":

@@ -4,7 +4,8 @@ import {
   createModelGateway,
   decisionAlias,
   InMemoryModelBudget,
-  OPUS_5_5_PRICE,
+  PPLX_DECIDER_MODEL,
+  PPLX_DECIDER_PRICE_CEILING,
 } from "@clockgrove/model-gateway";
 import type { CaveChooser } from "@clockgrove/simulator";
 import type { localSpend } from "./spend.js";
@@ -17,8 +18,8 @@ export function caveDecisions(
 ): CaveChooser {
   const alias = decisionAlias({
     alias: "cave.choice",
-    model: "anthropic/claude-opus-5.5",
-    priceUsdPerMTok: OPUS_5_5_PRICE,
+    model: PPLX_DECIDER_MODEL,
+    priceUsdPerMTok: PPLX_DECIDER_PRICE_CEILING,
   });
   const gateway = createModelGateway({
     aliases: [],

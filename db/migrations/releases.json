@@ -100,7 +100,19 @@
     "upgrade": "110abe20cff2b8a3d5293bbf0ab4911bf101a2d03e8c697c00899d8f6aaa6573"
   },
   {
-    "baseline": "457d763e1bafb6a363597997fab5a3b94b8a64b33353fe80bb0566917d9de642",
+    "baseline": "ce51edf039c84892907ed5b168ed50bdf29e9c9c5b7783ef1085db77e85c3027",
+    "upgrade": "ffa352b640f05cc3f9705a2652b51f545fe525fbe05aa5b9a3f08accf84b9e7d"
+  },
+  {
+    "baseline": "86364d491a2091a13d258d213a47f6bffd242f5d472afdd25c723193e251bb56",
+    "upgrade": "1c9764ad98bbffeee54d8fafaab29c5449953120e500c460c5b8ca548ebb580f"
+  },
+  {
+    "baseline": "4b3de9d619a3ead7abbb6d76a63b585a8b36e034766bfa96c412a500cf23770f",
+    "upgrade": "7851ffb3da1f035a8c78c2ab2dede51c086682122f086d7cbaf7ad6ad40c9e4a"
+  },
+  {
+    "baseline": "18c14f7a047cbf817552bb648aabd704c5aedee49462d61cf5f87d2f9fdd9bd2",
     "upgrade": "7ebab04bdb40a241e8c082a9cc3621f6dd018d97b1be9142c503c9e1ae88bf2f"
   }
 ]

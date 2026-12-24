@@ -375,7 +375,9 @@ The usual authentication, body size and game capacity limits apply.
 ## Play
 
 Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, send the JSON body shown below or an empty object for other POSTs. A game answer contains `gameId`, `guestId`, `turn`, `score`,
-`outcome` (`playing` or `won`), `look`, `light` and `inventory`. It may include `sounds`,
+`outcome` (`playing` or `won`), `look`, `light` and `inventory`, and a private game's answer
+`moves`: how many times the player has changed place so far, which tells a light change in the
+dark from a move without naming the place. It may include `sounds`,
 `changes`, `found`, `ruling`, `refusal` and, for a pack with plain facts, `facts`: each fact the
 player's senses reach from here as `{subject, fact, senses, value, words}`, where `subject` is a
 listed thing's id, a person's id or `here` for the place, `senses` lists `sight`, `touch`, `smell`,
@@ -412,7 +414,7 @@ and a new value needs an owner decision.
 | GET /why?event=N | `{event, cause?}` with the selected journal entry and its cause where recorded |
 | GET /why?chain=ID | `{gameId, guestId, thing, steps}`: the [chain of causes](../../packages/simulator/docs/breakage.md#the-record-and-the-chain) behind a thing the answer shows, or one the player saw change, each step in words only if they perceived it, else `{kind: "missed"}`; any other thing is 404 `unknown-thing`. SDK: `whyChain(gameId, token, thing)`, drawn with `whyPanels` or [as a strip](../../apps/media-desk/docs/media-desk.md#why-strips) |
 | GET /why?refusal=N | `{refusal}` for a past refusal, even after play continues |
-| GET /history?thing=ID | `{changes, shows?}`: `thingHistory` of the thing's pack id (every change without `thing`) as the player may know it, each change's `cause` a position in their own journal. SDK: `thingHistory(gameId, token, thing?)` |
+| GET /history?thing=ID | `{changes, shows?}`: `thingHistory` of the thing's pack id (every change without `thing`) as the player may know it, each change's `cause` a position in their own journal. A part that fell is a `collapse` change with `after` (the change before it), `on` (the part it came to rest on, absent for the ground) and `place`, in the order they fell ([structures](../../packages/simulator/docs/structures.md)). SDK: `thingHistory(gameId, token, thing?)` |
 | POST /act | Answer after one action. For a pack's [test of skill](../../packages/simulator/docs/private-game.md#tests-of-skill), the player's app sends `{"kind": "try", "result", "action"}` with `result` `good`, `fair` or `poor` and a `move`, `pickup`, `drop`, `put`, `use`, `listen`, `touch`, `light` or `extinguish` action; the answer adds `skill: {test, result, source, happens, words}`, and the journal's action entry `skill: {test, result, source}` |
 | POST /undo | Answer after undoing the last active turn, including points and win |
 | POST /start-over or POST /restart | Answer at turn zero under the same game id, retaining history |
@@ -544,7 +546,7 @@ Use public handles for objects. All operands are strings.
 | bar | objectId, targetId |
 | claim | objectId |
 | allow | objectId, personId (the visitor the claimer lets damage it) |
-| restore | objectId (a broken thing's pack id or name; the starter only) |
+| restore | objectId (a broken thing's or fallen part's pack id or name; the starter only) |
 
 The last six play [breakage](../../packages/simulator/docs/breakage.md): their refusals are the
 simulator's codes and reasons. In a game that allows harm, an answer carries `hurt` (`bruised` or
@@ -596,41 +598,73 @@ The codes are as follows.
 | Tool use | `unknown-use`, `same-object`, `tool-unreachable`, `target-unreachable`, `tool-unsupported`, `target-unsupported`, `missing-physics`, `unusable`, `already-opened` |
 | Referee | `no-effect`, `referee-off`, `referee-budget`, `referee-unavailable` |
 
-A player can send `{"kind":"referee","action":"Scratch the desk with the hammer."}`.
+A player can send `{"kind":"referee","action":"Unlock the gate with the key."}`, in their own
+words and in any language.
 The text must be 1 to 512 UTF-16 units, nonblank, well formed and free of NUL.
-The referee can choose a tool and target by public ID from things the player sees or
-carries. The menu also includes objects the player has discovered, even by touch in
-the dark, while they remain within reach.
-Supply either `toolId` or `targetId` to constrain that choice, or both to specify the pair.
-The kernel offers discoveries and legal marks. Private games exclude destruction, killing
-and strikes that require confirmation. An empty menu refuses `no-effect` without a model call.
+With words alone, the referee gets one closed list of what the player could do where they stand,
+in ordinary games, caves and expeditions alike:
 
-The referee picks `none` or one offered effect. Only the runtime supplies that choice.
-Each valid ruling takes one turn, even when nothing changed. The answer carries
-`ruling: {changed, reason, mark?, toolId?, targetId?, disclosure}`. An inferred mark records
-both public IDs. The `disclosure` is `{voiceMode: "interpreted", text: "AI decision"}`.
-The journal entry and `/why?event=N` show the original action and that ruling. Undo,
-replay and copies reuse the recorded ruling without a model.
+- `{kind: "act", act}`: every act the player could name there, before the rules decide it:
+  every kind in the table above that the game has something for, except `referee` itself and
+  `say`, `whisper`, a fastening's `word` and a talk's `topic`, whose words are the player's own to
+  send. Each names its tool, target, thing, container, person or exit by the public ID that act
+  takes. A way out is described by what the player sees of it, its lock included, and never by
+  what they have not found. Every way can be forced, whether or not something unseen holds it, and
+  a claimer can `allow` damage to what they claimed from wherever they stand.
+- `{kind: "examine", sense, objectId?}`: looking closely (`look`), touching, smelling or listening
+  to the place, each thing in view or carried, and each person.
+- In an ordinary game, discoveries and legal marks as before. The menu also includes objects the
+  player has discovered, even by touch in the dark, while they remain within reach.
+
+The menu's `scene` names the place, things and people the offers name. Supply `toolId` or
+`targetId` to ask only about marks with that tool or target, or both to specify the pair; then an
+empty menu refuses `no-effect` without a model call. Private games exclude destruction, killing
+and uses or strikes that require confirmation, as marks and as acts. Gifts go to other visitors
+here, talk to inhabitants, and at the entry a thing another visitor holds can be recalled by
+name; said and whispered words are never chosen for the player.
+
+The model picks one label of that list, or `none`. It sees the player's text only as data inside
+the decision's state, and the runtime maps its label back to the offer; a label outside the list
+refuses `referee-unavailable`. Rules then decide what happens: an `act` is played exactly as the
+player naming it would play it, so it changes the world only as that act would, a guard refuses it
+in the author's own words, and the journal records that named act. An `examine` answers what that
+sense tells, as `{"kind":"examine"}` does. `none` refuses `no-effect` with "Nothing you can do here
+matches that. Try one of the actions look lists." A refusal of any kind takes no turn; an accepted
+act takes one, as the named act does, and a mark or discovery takes one even when nothing changed.
+The answer carries `ruling: {changed, reason, act?, examined?, mark?, toolId?, targetId?,
+disclosure}`: an act's ruling names the `act` played; an examination's `examined` names its
+`sense` and `objectId` (none for the place), and its `reason` is what the sense told. A chosen
+`talk` asks the character as the named talk does, in caves and expeditions too. Long descriptions
+are shortened, then left out, in the model's decision until it fits, then what each kind of act
+does is said once and ids go by short references; no act it lists is left out. A place so full that ids and names
+alone are too many refuses `referee-unavailable` with no model call and no turn. An inferred
+mark records both public IDs. The `disclosure` is `{voiceMode: "interpreted", text: "AI decision"}`.
+The journal entry and `/why?event=N` show the named act, or for a mark or discovery the original
+action and its ruling. Undo, replay and copies reuse what was recorded without a model.
 
 For local play, `world dev --referee-script rulings.json` or `runLocalWorld` with
 `refereeScript` uses a record keyed by exact action text, for example
+`{"Unlock the gate with the key.":{"kind":"act","act":{"kind":"move","exit":"stairs"}}}` or
 `{"Scratch the desk with the hammer.":{"kind":"mark","grade":1,"toolId":"beacon.hammer","targetId":"beacon.desk"}}`.
 An entry may instead be a list of rulings, answered in order for that text, its last repeating.
 The script takes precedence over the gateway and needs no key. A missing entry or a
 choice outside the current menu refuses `referee-unavailable` without spending a turn.
-Without a script, the local world asks the model only with a gateway key
-(`VERCEL_AI_GATEWAY_API_KEY`) and `--spend-cap`, shared with cave choices. Without them,
-and on the hosted Worker, the action is refused `referee-off`. A spent cap refuses `referee-budget` and a failed
-or invalid decision `referee-unavailable`. If the game moved while the model decided, the request
+Without a script, the local world asks the model (alias `private.referee`) only with a gateway key
+(`VERCEL_AI_GATEWAY_API_KEY`) and `--spend-cap`, shared with cave choices. Without them, the action
+is refused `referee-off`. The hosted Worker's referee is described under [Hosted](#hosted). A
+spent cap refuses `referee-budget` and a failed or invalid decision `referee-unavailable`. Named
+actions work whatever the referee answers. If the game moved while the model decided, the request
 returns 409 `game-changed` and the ruling is discarded. Once someone joined, only a move that
 changes what the referee was asked does so; one that makes the action impossible refuses it as
 any act is refused, naming the change. An `actionId` already committed or
 still awaiting its ruling returns 409 `duplicate-action` before any model call.
 A player reads these three codes in plain words that point back to look's actions (for
-`referee-off`, "That isn't something this world can work out. Try one of the actions look
-lists."); the inspecting owner's why and journal, receipts and call records keep the real reason.
+`referee-off`, "Free-form words are switched off in this world. Named actions still work;
+try one of the actions look lists."; for `referee-budget`, "This world has spent what it allows
+for free-form words for now."); the inspecting owner's why and journal, receipts and call records keep the real reason.
 | Characters | `unknown-character`, `not-present`, `declined`, `board-changed` |
 | Expeditions | `confirm` |
+| Structures | `would-fall`: the act would bring parts down on the visitor or someone beside them. The journal keeps `{kind: "warned", action}`; the same act as their next goes ahead ([structures](../../packages/simulator/docs/structures.md#the-warning)) |
 | Holdings | `needs-piece`, `not-held` |
 
 ## Client calls
@@ -808,6 +842,17 @@ is retried under the same call and, if it still fails, logged as
 (its own call refused by a spent budget, failed or late), the character still answers: the turn
 is journaled without the topic, with the pack's line as `budget` or `failed`, and no model is
 asked.
+
+A hosted game's referee rules free-text actions through the same gateway with the alias
+`private.referee`. Each call is usage-admitted first with source `private_referee`, as the
+world's system principal in the definition's first space, against the world's mode, its
+owner-set world and player `model_call` budgets and the space's admission hook, then settled
+into the world's tallies and recorded as feature `private-referee`. Without the gateway's key,
+models are off and the action is refused `referee-off`; a refused admission refuses it
+`referee-budget`, and an admission that cannot be asked or a failed call `referee-unavailable`.
+The player reads each in plain words, no turn is spent, and named actions keep working. A
+settlement that fails is retried under the same call and, if it still fails, logged as
+`private-referee-settle-failed`.
 
 Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
 as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `guest_passes`,

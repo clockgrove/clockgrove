@@ -67,6 +67,15 @@ const OPUS_5_5_MAX_INPUT_TOKENS = OPUS_5_5_CONTEXT_TOKENS - ACTOR_MAX_OUTPUT_TOK
 // Claude Opus 5.5: $4 input and $20 output per million tokens (Anthropic pricing, 2026-10-06).
 export const OPUS_5_5_PRICE = { input: 4, output: 20 } as const;
 
+/** The decision model of the private games' referee, hint screen and cave choices (issue 1952). */
+export const PPLX_DECIDER_MODEL = "perplexity/pplx-decider-v1.3";
+/**
+ * A ceiling to reserve and estimate by, not the published tariff: the owner's live run (issue
+ * 1952) paid $0.0010 for 63 referee decisions of several kilobytes each, about 16 microdollars a
+ * call, and this prices such a call several times higher. A cost the gateway reports always wins.
+ */
+export const PPLX_DECIDER_PRICE_CEILING = { input: 0.1, output: 1 } as const;
+
 /**
  * Production aliases. Decision (issue 16): Vercel AI Gateway first, Anthropic directly as the
  * same-model fallback, so a fallback never changes policy or eval identity.

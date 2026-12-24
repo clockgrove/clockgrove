@@ -122,44 +122,45 @@ COMMIT;
 
 The privacy value is `{"version":1,"allowedCategories":[...]}`. Categories are exactly `public_scene`, `private_cognition`, `conversation`, `credential` and `operator_evidence`. It is a set, not an ordering. Duplicate or unknown categories fail closed. Privacy never grants tenant, world, timeline, actor, session or principal authority. No session-level `SET` is used.
 
-RLS is enabled and forced on every runtime tenant-owned table. Policies require tenant and principal membership; privacy-bearing rows also require the category.
+RLS is enabled and forced on every runtime tenant-owned table. Policies require tenant and principal membership, and the category on privacy-bearing rows.
 
-`tests/database/authorization.sql` is the attack suite. It runs as the runtime role over `seed.sql` and `hostile-fixture.sql` and proves:
+`tests/database/authorization.sql` is the attack suite. As the runtime role over `seed.sql` and `hostile-fixture.sql`, it proves:
 
 - cross-tenant UPDATE and DELETE reach no rows, with or without `WHERE`, and no row moves to another tenant;
 - UPDATE and DELETE on `events`, `event_dispatches` and `authority_decisions`, and DELETE on `command_receipts`, fail with `insufficient_privilege`;
 - hostile context values never match another tenant or widen a ceiling;
-- errors carry no other tenant's identifiers; a foreign identifier is refused exactly like an unknown one; hidden rows are never evaluated;
+- errors carry no other tenant's identifiers; foreign identifiers are refused like unknown ones; hidden rows are never evaluated;
 - tables the runtime cannot touch (`world_memberships`, `inspector_accesses`, `runtime_operator_actions`, `clockgrove_management.*`) and the `clockgrove_birth` tables refuse cross-tenant access;
 - `record_inspector_access`, `record_runtime_operator_action` and `repair_world_reaction_publication` take tenant and principal only from the installed context.
 
-The suite's `attack_surface` list must cover every RLS table in `clockgrove`, `clockgrove_management` and `clockgrove_birth`; a completeness check names any table missing. `test:db` also proves the suite fails on an extra unexercised RLS table. **A new RLS table needs** a row in `attack_surface`, fixture rows in `seed.sql` and `hostile-fixture.sql`, and its attacks in `authorization.sql`.
+`attack_surface` must cover every RLS table in `clockgrove`, `clockgrove_management` and `clockgrove_birth`; a completeness check names any missing (`test:db` proves this). **A new RLS table needs** an `attack_surface` row, fixture rows in `seed.sql` and `hostile-fixture.sql`, and attacks in `authorization.sql`.
 
-`tests/database/journal-immutability.sql` proves the receipt rules for the admin, migrator and runtime roles. `apps/runtime/test/journal-isolation.postgres.test.ts` proves no authority or rows leak between transactions on one connection.
+`tests/database/journal-immutability.sql` proves the receipt rules for admin, migrator and runtime. `apps/runtime/test/journal-isolation.postgres.test.ts` proves no authority or rows leak between one connection's transactions.
 
 ### One transaction per client
 
-Concurrent transactions on one `PostgreSqlClient` mix authorization settings.
+Concurrent transactions on one `PostgreSqlClient` mix authorization.
 
-- Use one client per request (`withHyperdrivePostgreSqlClient`).
-- Adapters use `withClientTransaction` (`packages/persistence/src/postgres-transaction.ts`). It rejects concurrent and nested transactions with `ConcurrentClientTransactionError` before SQL. Never send `BEGIN` directly.
+- One client per request (`withHyperdrivePostgreSqlClient`).
+- Adapters use `withClientTransaction` (`packages/persistence/src/postgres-transaction.ts`). It rejects concurrent and nested transactions (`ConcurrentClientTransactionError`) before SQL. Never send `BEGIN`.
 
 Owner-only `configureReferee` defaults off per world. Before inference, `reserveRefereeModelCallResult` debits `referee_budgets` (microdollar ceiling) or returns `referee-off`, `referee-budget` or `unavailable`. Reconfiguration preserves spend.
 
 ## Journal tables
 
-The ordering and crash contract is in the [journal runbook](journal-replay.md).
+Ordering and crash contract: [journal runbook](journal-replay.md).
 
 | Table (schema file) | Rules |
 | --- | --- |
 | `command_receipts` (`03_journal.sql`) | `provenance` is `attributed` or `legacy-wave0`; a `legacy-wave0` receipt has no attribution, ActionId or decision. CHECKs require an attributed receipt's attribution, ActionId (= `attribution.causalRootActionId`), correlation, expected values, and a decision once not pending. `committed_at` is set exactly for `committed`/`rejected`, `failed_at` for `failed`. |
 | `authority_decisions` (`02_authority.sql`) | One immutable allow or deny per `(tenant_id, command_id)`; `reason_code` exactly for deny. Forced tenant RLS. |
-| `partition_states` (`04_partitions.sql`) | One hashed state document per partition with `revision`, `covered_head_sequence`, `document_hash` and `state_hash`; `document_version` is 2. `continuation`, `continuation_hash` and `continuation_command_id` are all set or all null. Revision and covered head never move back. |
+| `partition_states` (`04_partitions.sql`) | One hashed document per partition (`document_version` 3): the world's header, random state and queue hash. `state_hash` covers it and every `partition_state_rows` row. `continuation`, `continuation_hash` and `continuation_command_id` are all set or all null. Revision and covered head never move back. |
+| `partition_state_rows` (`04_partitions.sql`) | One row per thing or per-thing record ([keys](../../packages/kernel/docs/live-world.md#a-worlds-rows)). A command deletes and inserts only the rows it changed. |
 | `partition_schedules` (`04_partitions.sql`) | One row per occurrence `(schedule_id, idempotency_key)`, `pending` or `done`. `partition_schedules_due_idx` serves the due and next-deadline queries in queue order (`tie_break_key` in `COLLATE "C"`). A `done` row completed over 90 days ago is retired, up to 100 per partition per completing statement. |
 
-Receipt transitions (trigger `command_receipts_guard_transition`, SQLSTATE `CG006`): `pending -> committed | rejected | failed`. Terminal receipts never change, receipt identity is immutable, and receipts are never deleted or truncated. Decisions refuse UPDATE, DELETE and TRUNCATE; partition states refuse DELETE (`partition_states_guard`). These triggers apply to every role, owner and superuser included.
+Receipt transitions (trigger `command_receipts_guard_transition`, SQLSTATE `CG006`): `pending -> committed | rejected | failed`. Terminal receipts never change; receipt identity is immutable; receipts are never deleted or truncated. Decisions refuse UPDATE, DELETE and TRUNCATE; partition states refuse DELETE (`partition_states_guard`). These triggers bind every role, superusers included.
 
-Runtime grants: `SELECT, INSERT` on `authority_decisions`, `events` and `event_dispatches`; `SELECT, INSERT, UPDATE` on `command_receipts`, `partition_states` and `partition_schedules`. Dispatch rows change only through the functions in [Dispatch claims and leases](#dispatch-claims-and-leases). Only the runtime may execute `begin_command`, `append_command` and `execute_journal`.
+Runtime grants: `SELECT, INSERT` on `authority_decisions`, `events` and `event_dispatches`; `SELECT, INSERT, UPDATE` on `command_receipts`, `partition_states` and `partition_schedules`; `SELECT, INSERT, DELETE` on `partition_state_rows`. Dispatch rows change only through [Dispatch claims and leases](#dispatch-claims-and-leases). Only the runtime may execute `begin_command`, `append_command` and `execute_journal`.
 
 `append_command` raises `CG010` for an existing or repeated event ID and `CG011` for a `done` schedule naming no pending row.
 

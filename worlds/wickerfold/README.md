@@ -31,15 +31,19 @@ The green also has four open plots that no grower owns: the Stile bed and the Ha
 `wick.plot-green-4` with crops `wick.crop-green-<n>`. Each has its own watering can
 (`wick.can-green-<n>`, 10 water) and empty basket (`wick.basket-green-<n>`) standing beside it,
 carried by nobody. Visitors claim one plot each, water it from its can, harvest into its basket and
-let other visitors help. No grower can tend them. The visitor policy sets `sharedGuests`, so
+let other visitors help. Each yields 1 seed per food and starts with 1 seed, so a visitor clears a
+spent bed and plants it again, and refills its can (up to 10 water) at the well or a barrel. No
+grower can tend them. The visitor policy sets `sharedGuests`, so
 guests share the village, and offers two narrator voices. The green's beds are at least 10 metres
 from any grower, and a grower with no needs never seeks their cans or baskets. Unwatered, they
 grow on the rain alone, as the growers' dry crops do.
 
 Visitors trade their plot's water and food with each other, or offer it to a grower. Growers
 speak in an `interpreted` voice, and the actor-command policy `wick.actor-commands` lets a grower's
-own Talk propose `trade.accept` (one call a turn) and nothing else, so a grower answers an offer
-only through its own capability. The guest MCP tools include no Talk; a world member Talks.
+own Talk propose `trade.accept`, its plot commands (`plot.grant`, `plot.water`, `plot.harvest`,
+`plot.clear` and `plot.plant`) and `water.draw`, one call a turn and nothing else. Watering and
+harvesting through Talk move one unit. So a grower answers an offer and tends its plot only through
+its own capability. The guest MCP tools include no Talk; a world member Talks.
 
 ## Scenarios
 

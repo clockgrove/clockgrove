@@ -89,9 +89,15 @@ it("characters who perceive a brought thing recall its words quoted, and its ord
       const sound = await passed(owner.sql, principal, "sound", TAPE);
       await submit("bring-photo", "visitor.bring", { item: photo });
       await submit("bring-sound", "visitor.bring", { item: sound });
-      const world =
-        "SELECT revision||' '||md5(document::text) FROM clockgrove.partition_states ORDER BY 1";
+      // Each partition's revision, its header document and every row of its things.
+      const world = `SELECT revision||' '||md5(document::text)||' '||(
+          SELECT count(*)||' '||md5(string_agg(held::text, ',' ORDER BY held.collection, held.row_key))
+            FROM clockgrove.partition_state_rows AS held
+           WHERE (held.tenant_id, held.timeline_id, held.partition_id)
+               = (physical.tenant_id, physical.timeline_id, physical.partition_id))
+        FROM clockgrove.partition_states AS physical ORDER BY 1`;
       const before = await owner.sql(world);
+      expect(before).toMatch(/^\d+ [0-9a-f]{32} [1-9]\d* [0-9a-f]{32}$/mu);
       await submit("show", "visitor.play", { target: broughtObjectId(photo) });
       await submit("play", "visitor.play", { target: broughtObjectId(sound) });
       const passes = `/scene/perception-passes?${new URLSearchParams(owner.scope)}`;

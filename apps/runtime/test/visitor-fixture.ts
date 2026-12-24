@@ -31,13 +31,23 @@ type VisitorVariant =
   | "sound"
   | "sensory-targets"
   | "dark"
+  | "dark-carrying"
   | "media"
   | "pebble-day"
   | "pebble-dark"
   | "bringing";
 
+/** The dark variant's carrying world: a hammer too heavy to lift, an axe too big for the chest and the way north. */
+const CARRYING_FACTS = [
+  { subject: "beacon.hammer", fact: "mass", value: 60_000 },
+  { subject: "beacon.axe-01", fact: "size", value: "armful" },
+  { subject: "beacon.chest", fact: "size", value: "hand" },
+];
+
 /** Share the installed policy between direct journal and native Worker journeys. */
-export async function visitorSource(variant?: VisitorVariant, soundCount = 1) {
+export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
+  const carrying = asked === "dark-carrying";
+  const variant = carrying ? "dark" : asked;
   const source = await buildVisitorWorldSource(variant === "sight" || variant === "sound");
   const pebble = variant === "pebble-day" || variant === "pebble-dark";
   const dark = variant === "dark" || variant === "media";
@@ -65,9 +75,22 @@ export async function visitorSource(variant?: VisitorVariant, soundCount = 1) {
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const bytes = encodeResource({
       ...visitors,
+      ...(carrying && { carrying }),
       ...((dark || variant === "pebble-dark") && {
         spaces: visitors.spaces.map((space) =>
-          space.id === "beacon.hall" ? { ...space, dark: true, lights: ["beacon.gallery"] } : space,
+          space.id === "beacon.hall"
+            ? {
+                ...space,
+                dark: true,
+                lights: ["beacon.gallery"],
+                // The axe is too wide for this way.
+                ...(carrying && {
+                  exits: space.exits.map((exit) =>
+                    exit.name === "north" ? { ...exit, way: { width: "tight" } } : exit,
+                  ),
+                }),
+              }
+            : space,
         ),
       }),
       ...(variant === "dark" && {
@@ -205,6 +228,12 @@ export async function visitorFixture(
     createSimulatorPackPorts({ sha256: sha256Hex }),
   );
   if (!validated.ok) throw new Error("invalid fixture");
+  const visitors = {
+    policy,
+    spaceDefinitions: validated.value.spaces,
+    contentHash: world.behavior.contentHash,
+    ...(variant === "dark-carrying" && { facts: CARRYING_FACTS }),
+  };
   const submit = (
     key: string,
     input?: string | object,
@@ -212,6 +241,7 @@ export async function visitorFixture(
     actor = identity,
     ordinary?: string,
     timelineId = target.timelineId,
+    journal?: WorldCommandPorts["journal"],
   ) => {
     const exit = typeof input === "string" ? input : undefined;
     const base = advanceCommand(world, key, 0n, expected);
@@ -258,7 +288,7 @@ export async function visitorFixture(
           }),
         },
         {
-          journal: new PostgreSqlWorldCommandJournal(client),
+          journal: journal ?? new PostgreSqlWorldCommandJournal(client),
           behavior: provisioned.behavior,
           ...(variant === "sensory-targets" && {
             referee: {
@@ -269,11 +299,7 @@ export async function visitorFixture(
             },
           }),
           ...(referee && { referee }),
-          visitors: {
-            policy,
-            spaceDefinitions: validated.value.spaces,
-            contentHash: world.behavior.contentHash,
-          },
+          visitors,
         },
       ),
     );

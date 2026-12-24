@@ -114,7 +114,9 @@ it("packed world preserves the budget and resolves the saved key recipe for the 
     const registration = recipe.steps.find(
       (step: { id: string }) => step.id === "claude-code.user-scope",
     );
-    expect(registration.detail).toContain(`node ${world}/.clockgrove/key-recipe.mjs --mcp`);
+    expect(registration.detail).toContain(
+      "run `npx assetgrove keys --harness claude-code --providers vercel-ai-gateway`",
+    );
     const registrationBinary = path.join(world, "node_modules/@clockgrove/assetgrove/dist/cli.js");
     const pinnedAssetgrove = JSON.parse(
       await readFile(path.resolve(import.meta.dirname, "../package.json"), "utf8"),
@@ -130,18 +132,18 @@ it("packed world preserves the budget and resolves the saved key recipe for the 
     expect(run(process.execPath, [registrationBinary, "--version"], world).trim()).toBe(
       pinnedAssetgrove,
     );
-    const search = path.dirname(
-      createRequire(import.meta.url).resolve("@clockgrove/assetgrove-search/package.json"),
+    const icons = path.dirname(
+      createRequire(import.meta.url).resolve("@clockgrove/assetgrove-icons/package.json"),
     );
     await import("node:fs/promises").then(({ symlink }) =>
-      symlink(search, path.join(world, "node_modules/@clockgrove/assetgrove-search"), "dir"),
+      symlink(icons, path.join(world, "node_modules/@clockgrove/assetgrove-icons"), "dir"),
     );
     await writeFile(
       settingsPath,
       JSON.stringify({
         format: "assetgrove-settings/2",
         stateDir: currentState,
-        extensions: ["@clockgrove/assetgrove-search"],
+        extensions: ["@clockgrove/assetgrove-icons"],
       }),
     );
     for (const denied of [settingsPath, path.join(currentState, "spend.jsonl")]) {
@@ -175,15 +177,19 @@ it("packed world preserves the budget and resolves the saved key recipe for the 
       delete serverEnv[name as keyof typeof serverEnv];
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [path.join(world, ".clockgrove/key-recipe.mjs"), "--mcp"],
+      args: [registrationBinary, "mcp"],
       cwd: scratch,
       env: serverEnv,
     });
     const client = new Client({ name: "world-setup-test", version: "1" });
     try {
       await client.connect(transport);
-      const listed = await client.listTools();
-      expect(listed.tools.map((tool) => tool.name)).toContain("find");
+      // Started outside the world, the server still loads the world's own add-on.
+      const extensions = await client.callTool({ name: "extensions", arguments: {} });
+      expect(extensions.structuredContent).toMatchObject({
+        ok: true,
+        extensions: [{ name: "core" }, { name: "icons" }],
+      });
       const status = await client.callTool({
         name: "spend",
         arguments: { action: "status", profile: profilePath },

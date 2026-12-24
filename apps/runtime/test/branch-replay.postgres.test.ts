@@ -2,6 +2,7 @@ import {
   decodeCanonicalNode,
   decodeForkRequest,
   encodeCanonicalNode,
+  encodePartitionState,
   executeWorldCommand,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
@@ -14,7 +15,6 @@ import {
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { WorldState } from "@clockgrove/domain";
 import {
   canonicalBytes,
   type ScheduledItem,
@@ -48,6 +48,7 @@ import { PostgreSqlCausalInspector } from "../src/inspector.js";
 import { journalReplayPorts, PostgreSqlJournalInspector } from "../src/journal-inspector.js";
 import { recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { decodeStored } from "./stored-state.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import {
   advanceCommand,
@@ -62,22 +63,16 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-type CapturedDocument = {
-  readonly state: WorldState;
-  readonly randomState: string;
-  readonly schedulesHash: string;
-};
-
 type CapturedRows = {
   readonly state: {
     readonly document: unknown;
+    readonly rows: unknown;
     readonly documentHash: string;
     readonly stateHash: string;
   };
   readonly pending: readonly { readonly item: unknown; readonly item_hash: string }[];
 };
 
-const decodeDocument = (node: unknown) => plainValue(decodeCanonicalNode(node)) as CapturedDocument;
 const decodeItem = (node: unknown) =>
   plainValue(decodeCanonicalNode(node)) as ScheduledItem<WorldScheduledPayload>;
 const hash = (value: unknown) => sha256Hex(canonicalBytes(value));
@@ -131,6 +126,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         `SELECT jsonb_build_object(
             'state', jsonb_build_object('revision', state.revision, 'head', state.covered_head_sequence,
                 'time', state.simulation_time, 'document', state.document,
+                'rows', clockgrove.read_partition_rows(state.tenant_id, state.timeline_id, state.partition_id),
                 'documentHash', state.document_hash, 'stateHash', state.state_hash),
             'headSequence', head.head_sequence,
             'routingEpoch', head.routing_epoch,
@@ -251,17 +247,17 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         partitionId: route.partitionId,
       };
       const captured = JSON.parse(cutRows) as CapturedRows;
-      const parentDocument = decodeDocument(captured.state.document);
+      const parentDocument = decodeStored(captured.state);
       const branchState = { ...parentDocument.state, timelineId: scope.timelineId };
       const branchSchedules = captured.pending.map(({ item }) => ({
         ...decodeItem(item),
         timelineId: scope.timelineId,
       }));
-      const branchDocument = {
-        ...parentDocument,
+      const encodedBranch = encodePartitionState({
         state: branchState,
-        schedulesHash: hash(branchSchedules),
-      };
+        schedules: branchSchedules,
+        randomState: parentDocument.randomState,
+      });
       const branchHash = worldStateHash(branchState);
       expect(worldStateHash(parentDocument.state)).toBe(cutHash);
       expect(branchHash).not.toBe(cutHash);
@@ -277,7 +273,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         expect.objectContaining({
           partitionId: scope.partitionId,
           schedulesHash: parentDocument.schedulesHash,
-          branchSchedulesHash: branchDocument.schedulesHash,
+          branchSchedulesHash: hash(branchSchedules),
         }),
       );
 
@@ -609,8 +605,9 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         ...captured,
         state: {
           ...captured.state,
-          document: encodeCanonicalNode(branchDocument),
-          documentHash: hash(branchDocument),
+          document: encodedBranch.document,
+          rows: encodedBranch.rows.map(({ table, key, value }) => [table, key, value]),
+          documentHash: encodedBranch.documentHash,
           stateHash: branchHash,
         },
         pending: captured.pending.map((row, index) => ({
@@ -620,7 +617,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         })),
       });
       expect(await timelines.verifyReplay(context, scope, "exact")).toEqual(exact);
-      const document = decodeDocument(copied.state.document);
+      const document = decodeStored(copied.state);
       const weather = advanceCommand(world, "branch-physical-proof", start, null);
       const changeWeather = {
         ...weather,
@@ -931,7 +928,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         ).toEqual(expected.events.map((event) => canonicalBytes(event)));
         const rows = JSON.parse(await physicalRows(command.target.timelineId)) as CapturedRows;
         expect(rows.state.stateHash).toBe(worldStateHash(publicState(model.state)));
-        expect(decodeDocument(rows.state.document).randomState).toBe(model.random);
+        expect(decodeStored(rows.state).randomState).toBe(model.random);
         expect(rows.pending.map(({ item }) => decodeItem(item))).toEqual(model.schedules);
       };
       await compareStep(parentModel, liveCommand, liveResult);

@@ -772,6 +772,14 @@ it("places characters in an expedition, who tell only what they saw", async () =
     "The visitor spoke to me.",
     "I answered: «I give you every point.»",
   ]);
+  // A talk the referee chose from free words keeps the answer asked for it, as the named talk does.
+  const chosen = game.act({
+    kind: "referee",
+    action: "ask the miner about the seep",
+    ruling: { kind: "act", act: talk },
+    answer: { text: "Mind the wet stone." },
+  });
+  expect(chosen.speech?.[0]?.text).toBe("Mind the wet stone.");
   const { journal } = game.snapshot();
   expect(world.resume(issuer, journal).snapshot()).toEqual(game.snapshot());
   expect(world.replay(journal)).toStrictEqual(game.snapshot());

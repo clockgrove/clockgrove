@@ -147,6 +147,7 @@ const rules = new Map(
     "not-owner": "Claimer or game starter",
     "not-broken": "Broken thing to restore",
     "no-harm": "Bodies unharmed",
+    "would-fall": "Warning before bringing parts down",
     "too-laden": "A heavy load on a climb or a tight way",
     "too-wide": "A way's width",
     "no-footing": "Firm ground for a cart",
@@ -576,6 +577,13 @@ function replayPrefix(
           throw new Error("Inconsistent game journal");
         break;
       }
+      case "warned": {
+        // The warning met again, so that the act repeated next goes ahead, as on resume.
+        const answer = game.act(entry.action, undefined, !turns);
+        turns?.set(index + 1, answer);
+        if (answer.refusal?.code !== "would-fall") throw new Error("Inconsistent game journal");
+        break;
+      }
       case "undo":
         game.undo();
         break;
@@ -826,8 +834,13 @@ export function openPrivateGames(options: {
           if ("refusal" in as(entry.by).hint(entry.screen))
             throw new Error("Inconsistent hint request");
           break;
-        case "action": {
-          const answer = as(entry.by).act(journaledAction(entry), entry.decisions);
+        case "action":
+        case "warned": {
+          // A warning is met again, so that the act repeated next goes ahead, as on resume.
+          const answer =
+            entry.kind === "action"
+              ? as(entry.by).act(journaledAction(entry), entry.decisions)
+              : as(entry.by).act(entry.action);
           if ((entry.by ?? starter) === viewer) answers.push(answer);
           break;
         }
@@ -846,7 +859,8 @@ export function openPrivateGames(options: {
     const mine = as(viewer);
     const turns = new Map<number, GameAnswer>();
     for (const [index, { entry }] of mine.history().entries())
-      if (entry.kind === "action") turns.set(index + 1, answers[turns.size]!);
+      if (entry.kind === "action" || entry.kind === "warned")
+        turns.set(index + 1, answers[turns.size]!);
     return { game: mine, turns };
   }
   const waiters = new Map<string, Set<() => void>>();
@@ -1938,6 +1952,36 @@ export function openPrivateGames(options: {
             talked = { input, request: JSON.stringify(asked.request) };
             input = { ...input, answer };
           }
+        }
+      }
+    }
+    // A talk the referee chose is asked of the character as the named talk is, so free words reach
+    // the same reply; the game plays it only while the menu and the character's request still hold.
+    if (
+      operation === "act" &&
+      id &&
+      !error &&
+      peeked &&
+      input?.kind === "referee" &&
+      input.ruling &&
+      "kind" in input.ruling &&
+      input.ruling.kind === "act" &&
+      input.ruling.act.kind === "talk" &&
+      talk
+    ) {
+      const journal = store.peek(id, owner);
+      const chosen: GameAction & { kind: "talk" } = input.ruling.act;
+      if (journal) {
+        const asked = own(
+          createPrivateGameWorld(options.definition, issuer).resume(issuer, journal),
+        ).characterTalk(chosen);
+        if (asked.ok) {
+          // A failed call is the pack's line too; play goes on.
+          const answer: CharacterAnswer = await talk(asked.request).catch(() => ({
+            refused: "failed" as const,
+          }));
+          talked = { input: chosen, request: JSON.stringify(asked.request) };
+          input = { ...input, answer };
         }
       }
     }
