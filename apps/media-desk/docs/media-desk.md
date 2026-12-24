@@ -168,6 +168,7 @@ A sender posts the appeal token to `/appeals`. The desk records an `Appeal` with
 | `POST /pictures` | `Bearer <media pass>` | `{ "answer", "before"? }`, at most 256 KiB | `200 { type: "image/svg+xml", svg, alt, view }`, `400 { error: "invalid-answer" }` or `422 { error: "nothing-to-show" }`; before the body is read, `403 { error: "media-not-allowed" }` without a valid pass naming `picture`, or `402 { error: "media-budget-spent" }`; see [Pictures](#pictures) |
 | `POST /paintings` | `Bearer <media pass>` | `{ "answer", "before"?, "asked" }`, `asked` being `look` or `return`, at most 256 KiB | `200` a [painting](#paintings) or the drawn picture, `400 { error: "invalid-answer" }`, `422 { error: "nothing-to-show" }` or `409 { error: "superseded" }`; refused before the body as `/pictures` is; `503 { error: "media-part-off", part: "making" }` while making is off |
 | `POST /strips` | `Bearer <media pass>` | `{ "panels": [answer, …], "before"? }`, 1 to 6 panels, at most 1 MiB | `200 { panels }`, each a painting or a drawn picture ([comic strips](#comic-strips)); otherwise as `/paintings` |
+| `POST /why-strips` | `Bearer <media pass>` | `{ "chain" }`, at most 256 KiB | `200` a [Why strip](#why-strips) or the same chain in words, `400 { error: "invalid-chain" }` or `409 { error: "superseded" }`; before the body is read, `403` or `402` as for `/pictures`, with a pass naming `comic_strip`; `503` as for `/paintings` while making is off |
 | `POST /sounds` | `Bearer <media pass>` | `{ "answer", "before"? }`, at most 256 KiB | `200 { type: "audio/mpeg", audio, transcript, view }` (`audio` base64), `400 { error: "invalid-answer" }`, `422 { error: "nothing-to-show" }` or `429 { error: "busy" }`; `404 { error: "no-sounds" }` when the look file gives no sound; before the body is read, `403` or `402` as for `/pictures`, with a pass naming `ambient_sound`; see [Sounds](#sounds) |
 | `POST /budget` | `Bearer <budget request>` | none | `200 { spent }`, `spent` true once spent plus reserved has reached a set budget; or `401 { error: "invalid-request" }` |
 | `GET /owner/counts` | `Bearer <owner token>` | none | `200 { held, passed, matched, refused, spentMicrousd, budgetMicrousd, paintings }`, `paintings` being `[{ world, model, passed, failed }]` |
@@ -316,7 +317,7 @@ Every store call carries its own time limit (`STORE_CALL_MS`, 20 s). The holding
 
 The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-separated: `pictures` (drawn pictures), `uploads` (players' photos and recordings) and `making` (made pictures and sound). Each part asks only for what it uses, and the desk reads no setting of a part that is off.
 
-- **Off answers plainly.** A route of a part that is off answers `503 { "error": "media-part-off", "part" }` and reads nothing the sender sent. `POST /pictures` and `POST /sounds` belong to `pictures`, because a sound is mixed from the look file and costs nothing, as a drawn picture is. `POST /paintings` and `POST /strips` belong to `making`. The intake, upload page, appeal, link, erase and owner-appeal routes belong to `uploads`. `GET /owner/counts` and `POST /budget` belong to the whole desk. With `making` off, `Desk.make` and `Desk.read` answer `off`.
+- **Off answers plainly.** A route of a part that is off answers `503 { "error": "media-part-off", "part" }` and reads nothing the sender sent. `POST /pictures` and `POST /sounds` belong to `pictures`, because a sound is mixed from the look file and costs nothing, as a drawn picture is. `POST /paintings`, `POST /strips` and `POST /why-strips` belong to `making`. The intake, upload page, appeal, link, erase and owner-appeal routes belong to `uploads`. `GET /owner/counts` and `POST /budget` belong to the whole desk. With `making` off, `Desk.make` and `Desk.read` answer `off`.
 - **Off loads nothing.** Each part's providers are loaded by a dynamic `import()` only when it is on: the upload checks (`src/checks.ts`: Rekognition, Anthropic, OpenAI and the gateway judge) and Assetgrove's library (`src/adapters/assetgrove.ts`). A desk with drawn pictures alone loads none of them.
 - **Uploads take every check.** Every upload check's settings are required, so no check can be turned off by leaving out its key: the desk does not start without all of them.
 - **A budget, never a default.** Uploads and making call paid services, so each needs `MEDIA_DESK_BUDGET_MICROUSD`. Drawn pictures cost nothing and take no budget; a desk with them alone has no budget to spend.
@@ -361,9 +362,9 @@ After a move, a player can ask the desk for a picture of what they perceive. The
 
 ### One record
 
-`POST /pictures` takes `{ answer, before? }`: the `PrivateGameAnswer` the game gave this visitor now, and the one it gave them before, both checked with the client SDK's `decodePrivateGameAnswer`. `buildView` (`src/picture/view.ts`) makes one record from them and nothing else: the place, its light, its ways out and where they lead, the things in view (`look.entities`), the things carried (`inventory`), the people present other than the visitor, and, given `before`, what changed since: the place they came from, the light before, lights now burning or out, things no longer in view and people who left. A thing or person missing from `before` is marked new. Answers of two visitors are refused, so nothing another visitor perceived reaches the record. An answer whose look failed has no picture (`422`). The desk keeps nothing between requests.
+`POST /pictures` takes `{ answer, before? }`: the `PrivateGameAnswer` the game gave this visitor now, and the one it gave them before, both checked with the client SDK's `decodePrivateGameAnswer`. `buildView` (`src/picture/view.ts`) makes one record from them and nothing else: the place, its light, its ways out and where they lead, the things in view (`look.entities`), each thing in or on another with that `holder` (the entry's `container`), the things carried (`inventory`), the people present other than the visitor, and, given `before`, what changed since: the place they came from, the light before, lights now burning or out, things no longer in view and people who left. A thing or person missing from `before` is marked new. Answers of two visitors are refused, so nothing another visitor perceived reaches the record. An answer whose look failed has no picture (`422`). The desk keeps nothing between requests.
 
-The picture (`src/picture/draw.ts`) and the alt text (`src/picture/alt.ts`) are made only from that record and the look file. The alt text names every fact the picture shows: the place and its light, each way out and where it leads, each thing with whether it burns and whether it is new, each person, and the change since the last look. The answer carries the record as `view`.
+The picture (`src/picture/draw.ts`) and the alt text (`src/picture/alt.ts`) are made only from that record and the look file. The alt text names every fact the picture shows: the place and its light, each way out and where it leads, each thing with what holds it ("held by …"), whether it burns and whether it is new, each person, and the change since the last look. The answer carries the record as `view`. In a look file's picture a held thing sits on the token of the thing at the bottom of its holders, stacked half a token up; one whose holder has no slot counts in the `+N`. A holder the player carries has its token, and what it holds, in the carried row. A thing put down in view, held or loose, is never "no longer in view".
 
 ### The look file
 
@@ -386,7 +387,7 @@ Swapping the style changes the look file's `style` and its pieces, and nothing e
 
 ### The plain map
 
-A world without a look file, or a place its look file doesn't name, gets the plain labelled map: the place, its light and up to five things in a box (with more, four and a count of the rest), each way out in a box by its compass direction (`up` and `down` take northeast and southwest when free; other names take what is left, eight at most, the rest counted), joined by lines, and lines for what is carried, who is here and what changed. Its labels are the alt text's own words.
+A world without a look file, or a place its look file doesn't name, gets the plain labelled map: the place, its light and up to five things in a box (with more, four and a count of the rest, held things first; a held thing past the four gets a line of its own below), each way out in a box by its compass direction (`up` and `down` take northeast and southwest when free; other names take what is left, eight at most, the rest counted), joined by lines, and lines for what is carried, who is here and what changed. Its labels are the alt text's own words.
 
 ### Same bytes
 
@@ -408,15 +409,15 @@ In the dark nothing is painted and no call is made: the answer is one fixed dark
 
 ### What is asked
 
-The facts come from the record alone (`factsOf`): the place, each way out by the place it leads to (or its exit), each thing in view and carried with whether a light burns, each person, and the light's amount left (`lightLeft`). Things that share a name and state are one piece with their count, and the amount left is a number: quantities are painted as numbers, never as so many copies. A name is 1 to 64 characters (`MAX_PAINTED_WORDS`; decision: a name lettered on a piece); a longer one is not painted.
+The facts come from the record alone (`factsOf`): the place, each way out by the place it leads to (or its exit), each thing in view and carried with whether a light burns and what holds it, each person, and the light's amount left (`lightLeft`). Things that share a name, state and holder are one piece with their count, and the amount left is a number: quantities are painted as numbers, never as so many copies. A name is 1 to 64 characters (`MAX_PAINTED_WORDS`; decision: a name lettered on a piece); a longer one is not painted.
 
 The request keeps the facts and the style apart: `prompt` holds the facts in fixed words (`factsPrompt`), `style` holds the look file's `style`, and nothing else differs between two styles. The references are the drawn picture of this moment as a PNG (`layout`) and the look file's pieces this record draws with (`piece`, labelled by key), rasterised by sharp, because Assetgrove takes container images. No earlier painting is ever a reference.
 
 ### The check
 
-The reader reads the painting into a form (`decodeForm`): `{ light, pieces }`, `pieces` being `"nothing"` or a list of `{ kind, words, number?, lit? }`, `kind` one of `place`, `way`, `thing`, `carried`, `person` and `gauge`. Any field may be `"cant-tell"`. The reader is never given the facts. Code then compares the form with the facts (`compare`): words after Unicode NFC and trimming, every piece once, nothing more or less. Only an exact match is sent; `"cant-tell"` anywhere fails the painting. A reading allows 4,096 output tokens (`READ_TOKENS`; decision: a busy place's form is far shorter).
+The reader reads the painting into a form (`decodeForm`): `{ light, pieces }`, `pieces` being `"nothing"` or a list of `{ kind, words, number?, lit?, holder? }`, `kind` one of `place`, `way`, `thing`, `carried`, `person` and `gauge`, `holder` the words of the piece it is in or on. Any field may be `"cant-tell"`. The reader is never given the facts. Code then compares the form with the facts (`compare`): words after Unicode NFC and trimming, every piece once, nothing more or less. Only an exact match is sent; `"cant-tell"` anywhere fails the painting. A reading allows 4,096 output tokens (`READ_TOKENS`; decision: a busy place's form is far shorter).
 
-Before the first painting the reader must read a board drawn by code, where the truth is known (`factBoard`: each piece's kind, words, number and state in a row). Until it has read one exactly, nothing is painted; a misreading keeps painting off until the desk restarts (`why: "unqualified"`, counted as a failure), and a call that fails leaves it to be tried on the next look.
+Before the first painting the reader must read a board drawn by code, where the truth is known (`factBoard`: each piece's kind, words, number, state and holder in a row). Until it has read one exactly, nothing is painted; a misreading keeps painting off until the desk restarts (`why: "unqualified"`, counted as a failure), and a call that fails leaves it to be tried on the next look.
 
 A painting is sent only if its file carries Assetgrove's AI mark (IPTC `trainedAlgorithmicMedia`; otherwise `why: "unmarked"`).
 
@@ -438,7 +439,21 @@ One painting is under way per pass holder: a newer request drops the older, whos
 
 After days away, the client's `strip(panels, { awayMs, before? })` asks `/strips` for up to six panels (`MAX_PANELS`, from issue 1947), each one of the player's own answers. It asks only after two days away (`MEDIA_DESK_STRIP_AWAY_MS`; decision: "days away"). The desk takes only answers of one game and guest with rising turns, so a strip shows only what the game told this player. Each panel is its own moment: its record, its drawn picture, its facts and its check, exactly as a painting; a panel that fails is its drawn picture, and a dark panel is the dark picture.
 
-It works the same for every kind of private game and for a shared board (`mode: "shared"`), because it reads only the answer the game gave this visitor.
+It works the same for every kind of private game, played alone or with others, because it reads only the answer the game gave this visitor.
+
+### Why strips
+
+"Show me why" (issue 1801) draws the chain of causes behind something the player perceived as one picture of three to six captioned panels (`src/picture/why-strip.ts`). The game gives the chain ([`GET /why?chain=ID`](../../../docs/protocols/private-games.md)), and the client SDK's `whyPanels` turns it into panels in the chain's own words:
+
+- One panel for each step, the latest six of a longer chain. In a chain of one or two steps each change is told as its act and then its outcome, and a single change alone begins with how the thing was.
+- A step the player did not perceive is a mystery panel, captioned "Something happened that you didn't see." The game sends nothing else of it, so neither the desk nor the painter knows it. Being told of it changes nothing; a player who saw it has it in their chain.
+- A thing nothing happened to has fewer than three panels and no strip (`why: "short"`).
+
+`POST /why-strips` takes `{ chain }` from the holder of a pass naming `comic_strip`. It runs the paintings' own steps (`src/picture/check.ts`): the reader first reads a fixed strip drawn by code, the painter gets the captions and each panel's named things and people as facts, the look file's style apart, and the strip's layout drawn by code with the look's pieces as references; the file must carry the AI mark. The reader answers `{ panels: [{ caption, mystery, pieces }] }`, and code passes it only when every panel is there in order with exactly its caption (line breaks aside), its mystery and its lettered pieces. It has the same 90 s, budget and counts as a painting. A caption is at most 200 characters (`MAX_CAPTION`; decision: a longer one can't be lettered legibly in one of six panels).
+
+The answer is `{ painted: true, madeBy: "ai", type, image, alt, captions }`, `alt` being `Made by AI. A comic strip of 3 panels. 1. … 2. … 3. …`, or the same chain in words, `{ painted: false, captions, why }`, `why` as for a painting. A strip that passed is kept in the kept store as `strips/<chain>`, the SHA-256 of the pass's world and holder, the game, guest and thing, the panels and the look file; asking again for that chain returns it with no call. A chain that has changed is another strip.
+
+The client's `showWhy(chain)` hands back `captions` at once and `strip` as its own promise, which is `null` when no strip came, so the words are always there.
 
 ## Sounds
 

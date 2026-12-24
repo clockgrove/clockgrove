@@ -772,9 +772,8 @@ export function openPrivateGames(options: {
   const { store } = options;
   const { narrator } = options.definition.policy;
   const rulesOfPlay = options.definition.policy.game;
-  // Caves and expeditions are for one visitor whatever the pack says.
-  const maximum =
-    rulesOfPlay?.cave || rulesOfPlay?.expedition ? 1 : (rulesOfPlay?.visitors?.maximum ?? 1);
+  // An expedition is for one visitor whatever the pack says.
+  const maximum = rulesOfPlay?.expedition ? 1 : (rulesOfPlay?.visitors?.maximum ?? 1);
   const anyone = () => ({ gameId: crypto.randomUUID(), guestId: crypto.randomUUID() });
   /** Why nobody more could join the game `journal` records now: the simulator's own refusal. */
   /** Each invitation refusal's plain reason, as the simulator gives it, for when it gives none. */
@@ -1013,7 +1012,7 @@ export function openPrivateGames(options: {
     request: Request,
     verifier: TrustedIssuers,
     inspectOwner: InspectOwner | undefined,
-    choose: ((actor: string) => CaveChooser) | undefined,
+    choose: CaveChooser | undefined,
     referee: RefereePort | undefined,
     hints: HintPort | undefined,
     talk: TalkPort | undefined,
@@ -1870,9 +1869,9 @@ export function openPrivateGames(options: {
       if (!id || copy) {
         if (!note || error) return invalid();
         if (name !== undefined) {
-          // Only an ordinary game names its visitors; the simulator says why a cave can't.
+          // An expedition names no visitor; the simulator says why.
           const solo =
-            (rulesOfPlay?.cave || rulesOfPlay?.expedition) &&
+            rulesOfPlay?.expedition &&
             seatRefusal(world.start(issuer, { agree: ["harm"] }).snapshot().journal);
           if (solo) return refused(solo, 409);
           const unfit = world.nameRefusal(name);
@@ -2127,6 +2126,16 @@ export function openPrivateGames(options: {
           case "why": {
             if (!searchParams.size)
               return result({ refusal: saved.refusal && explain(saved.refusal, inspect) });
+            // The causes behind a thing, in words only where this visitor perceived them.
+            const about = searchParams.get("chain");
+            if (about !== null) {
+              if (searchParams.size !== 1 || !about || about.length > 512)
+                return result({ error: "invalid-query" }, 400, "invalid-query");
+              const chain = game.whyChain?.(about);
+              if (!chain) return result({ error: "unknown-thing" }, 404, "unknown-thing");
+              const { gameId, guestId } = game.read();
+              return result({ gameId, guestId, ...chain });
+            }
             const index =
               searchParams.get("event") ??
               searchParams.get("refusal") ??
@@ -2245,10 +2254,12 @@ export function openPrivateGames(options: {
           hold(`${id}/${owner}/${actionId}`);
         }
         try {
-          const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, saved);
+          const resumed = createPrivateGameWorld(options.definition, issuer).resume(issuer, saved);
+          // The characters are asked as the visitor who acts.
+          const game = resumed.visitor(owner) ?? resumed;
           live = {
             length: saved.length,
-            decisions: (await game.decide?.(input, choose(owner))) ?? [],
+            decisions: (await game.decide?.(input, choose)) ?? [],
           };
         } catch (error) {
           settle?.();
@@ -2308,7 +2319,7 @@ export function openPrivateGames(options: {
     bind(
       resolveIdentity: IdentityLinkResolver,
       inspectOwner?: InspectOwner,
-      choose?: (actor: string) => CaveChooser,
+      choose?: CaveChooser,
       referee?: RefereePort,
       hints?: HintPort,
       talk?: TalkPort,

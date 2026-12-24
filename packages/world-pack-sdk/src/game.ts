@@ -503,12 +503,18 @@ export function parseGame(
       ordinary,
     );
   if (isRecord(value) && Object.hasOwn(value, "cave")) {
-    exact(value, ["cave"], ["characters"], path, code);
+    // A cave may seat several visitors, as any private game may.
+    exact(value, ["cave"], ["characters", "visitors"], path, code);
     const cave = parseCave(value.cave, `${path}.cave`, visitor);
-    if (!Object.hasOwn(value, "characters")) return { cave };
-    const parsed = characters(value.characters);
-    playedCharacters({ cave }, parsed, visitor.entities, `${path}.characters`);
-    return { cave, characters: parsed };
+    const parsed = Object.hasOwn(value, "characters") ? characters(value.characters) : undefined;
+    if (parsed) playedCharacters({ cave }, parsed, visitor.entities, `${path}.characters`);
+    return {
+      cave,
+      ...(parsed && { characters: parsed }),
+      ...(Object.hasOwn(value, "visitors") && {
+        visitors: parseVisitors(value.visitors, `${path}.visitors`),
+      }),
+    };
   }
   if (isRecord(value) && Object.hasOwn(value, "expedition")) {
     exact(value, ["expedition"], ["characters"], path, code);

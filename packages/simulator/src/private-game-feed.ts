@@ -124,7 +124,7 @@ export function placeLight(
   return visitorDark(policy, spaceId, state, senses) ? "dark" : "lantern";
 }
 
-const BECAME: Readonly<Record<string, string>> = {
+export const BECAME: Readonly<Record<string, string>> = {
   marked: "was marked",
   cracked: "cracked",
   broken: "broke",

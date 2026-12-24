@@ -29,18 +29,22 @@ simulator's limit; dropped things show in `look.entities` where they lie. Answer
 ## Characters
 
 A pack declaring `game.cave`, such as [Bellwater](../../examples/world-packs/bellwater/README.md),
-is played on the same routes as any private game. Each game is the player's own copy of the cave.
-The hermit and the tinker act by the pack's fixed choices unless the installation allows live
-choices.
+is played on the same routes as any private game. Each game is its own copy of the cave. A cave
+whose `game.visitors.maximum` is more than one is played together with the invitations, routes
+and `/mcp` tools of [Play together](#play-together). Bellwater declares two. The hermit and the
+tinker act by the pack's fixed choices unless the installation allows live choices.
 
 A cave's answer carries [`light`](#play) like any other: `daylight` in a room not marked dark,
 `lantern` in a dark room while the player holds the lit lantern, otherwise `dark`. Send
 `extinguish` with the held lantern as its `target` to put it out (another target is refused
-`unusable`, one not carried `not-held`). It is offered wherever `light` is: anywhere in a
-private copy, at home on the shared board.
+`unusable`, one not carried `not-held`). It is offered wherever `light` is. The lantern burns
+only for the visitor who holds it.
 
 With live choices (a local world given a gateway key and `--spend-cap`), each character choice
-an action meets is asked of the model before the turn is stored, within the spending cap. A
+an action meets is asked of the model before the turn is stored, within the spending cap. The
+model is given the name of the visitor who acted (their own, else `Visitor N` as `people` shows
+them, never a guest id) and only what that character perceived: each accepted act of a visitor
+in its own place, seen where the place is lit, otherwise heard from "Someone". A
 refused, failed or invalid answer falls back to the fixed choice. The turn's journal entry records
 every choice, so resume and replay never call a model. An answer adds `explanations`, one line
 per choice and routine behind the turn, live or fixed, such as
@@ -49,36 +53,9 @@ per choice and routine behind the turn, live or fixed, such as
 inspecting owner keeps; a player's lines name characters and say only what they perceived. Send `GET /why?decisions=N` for the
 `{explanations}` of the action at journal position `N` (a perception's `cause`); an action with
 nothing to explain answers 404 `unknown-event`. A retried `actionId` the game already stored, or
-one still being chosen, answers 409 `duplicate-action` before any character is asked. When another turn is stored while a character
-chooses, the action is refused with `board-changed` and nothing changes. On the shared board, a
-turn's answer lists the people as the board stands once it is stored, and a turn whose board
-expired while a character chose answers 404 `unknown-game`.
-
-A local world installed with `caveMode: "shared"` serves one board instead, to signed-in members
-with the `runtime:world-command` grant in every space. `POST /v1/private-games` joins it with the
-member's own credential and returns `{answer, identity, howTo, suggestions}` without a token.
-As in [guest play](mcp.md#guest-play), `howTo` gives brief instructions and `suggestions` holds
-read-only actions selected from this member's current view. `status` and `inventory` take the
-member's `answer.look.selfId` (equal to `answer.guestId`) as `characterId`. When an object is
-visible, `examine` takes the first
-`answer.look.entities` entry's id as `objectId`. Send these actions to `act` to refresh the member's
-answer without spending a turn, even on a won board. An action outside the current suggestions
-for these three kinds returns 400 `invalid-action`. Every answer is marked
-`mode: "shared"`. Members send the same actions to `POST /{gameId}/act` and read `GET /{gameId}`,
-`GET /{gameId}/perceptions` and `GET /{gameId}/why?decisions=N`, where `N` and each perception's
-`cause` are the board's turn numbers. Turns run one at a time, and each `actionId` is stored with
-its turn, so a retry answers 409 `duplicate-action`. Answers show a player's projection, without
-space IDs or exit destinations. `score` is the board's common score and `credit` the treasures
-this member deposited. A member's treasures and puzzles renew on their first accepted turn when the
-pack's renewal rule is `per-visitor`; that turn's explanations say so, and `burningLanterns` lists
-the members whose own lanterns burn. At home, `recall` calls back a thing another member carries,
-sending its holder home (`unknown-target` when no one else carries it, `policy-denied` away from
-home). Any authorized access keeps the board a year from then. A member
-perceives their own turns and, in their own feed, the characters arriving, leaving or trading in
-their place on anyone's turn; `say` is refused with `policy-denied`, and the board offers no
-undo, start-over, hints, journal or copies (404 `unknown-route`). A member whose membership
-lapses during a turn or a queued read gets 403 `authorization_refused`, and their turn is not
-stored. Answers record every choice's explanation, with models off by default.
+one still being chosen, answers 409 `duplicate-action` before any character is asked. When another turn is stored while
+a character chooses, the action is refused with `board-changed` and nothing changes. A
+character's speech and acts are perceived by every visitor in its place.
 
 Any private game can have characters, a cave's beside its own hermit and tinker, and an
 expedition's beside its light and treasure. A pack's
@@ -105,10 +82,9 @@ answered from its record without a call. When the game changed what the characte
 asked while the model answered (an undo, or another visitor's turn there), the act is refused 409
 `game-changed` and nothing is stored. A local world without a key replies with that line
 (`off`); a hosted world asks as [Hosted](#hosted) describes. A reply changes nothing: no thing moves and no point is earned.
-In a private cave, a pack character's talk follows the same path and leaves the cave as it was:
+In a cave, a pack character's talk follows the same path and leaves the cave as it was:
 the tinker does not walk. A character there sees an act in its room when the room is daylit or
-the player's lantern burns, and otherwise hears it. On the shared cave board a pack character is
-listed in `people`, but `talk` to it is refused `policy-denied`; it talks only in a private game.
+a visitor's lantern burns there, and otherwise hears it. Every visitor in its room hears the reply.
 
 Every answer lists `people`: each person the player perceives now, as `{id, name, kind}` with
 `kind` `visitor` or `inhabitant`, never the player (`[]` in packs without characters). An
@@ -191,10 +167,10 @@ game can resume it."), also for unknown, expired or another caller's games; 409 
 
 ## Play together
 
-A pack's `game.visitors.maximum` (default 1, at most 8; caves and expeditions hold one) lets
-several visitors share one game. A start may send `{"name": "Ada"}`: how other visitors see
-you. A refused name answers 400 `name-invalid` or `name-taken` with the simulator's `reason`,
-and a name in a cave or expedition 409 `single-visitor`.
+A pack's `game.visitors.maximum` (default 1, at most 8; an expedition holds one) lets
+several visitors share one game, a cave's included. A start may send `{"name": "Ada"}`: how other
+visitors see you. A refused name answers 400 `name-invalid` or `name-taken` with the simulator's
+`reason`, and a name in an expedition 409 `single-visitor`.
 
 Where the pack declares `"harm": true`, a start (hosted too), join or copy must also send
 `"agree": ["harm"]`; without it the answer is 400 `harm-not-agreed`, before any game is read.
@@ -397,6 +373,7 @@ and a new value needs an owner decision.
 | POST /hint | Send `{}` to request a pack hint. Returns `{hint: {level, text, cost}}` or `{refusal: {code, reason}}`. SDK: `PrivateGameClient.hint(gameId, token)` |
 | GET /why | `{refusal}` with the last refusal's code and reason, or null |
 | GET /why?event=N | `{event, cause?}` with the selected journal entry and its cause where recorded |
+| GET /why?chain=ID | `{gameId, guestId, thing, steps}`: the [chain of causes](../../packages/simulator/docs/breakage.md#the-record-and-the-chain) behind a thing the answer shows, or one the player saw change, each step in words only if they perceived it, else `{kind: "missed"}`; any other thing is 404 `unknown-thing`. SDK: `whyChain(gameId, token, thing)`, drawn with `whyPanels` or [as a strip](../../apps/media-desk/docs/media-desk.md#why-strips) |
 | GET /why?refusal=N | `{refusal}` for a past refusal, even after play continues |
 | GET /history?thing=ID | `{changes, shows?}`: `thingHistory` of the thing's pack id (every change without `thing`) as the player may know it, each change's `cause` a position in their own journal. SDK: `thingHistory(gameId, token, thing?)` |
 | POST /act | Answer after one action. For a pack's [test of skill](../../packages/simulator/docs/private-game.md#tests-of-skill), the player's app sends `{"kind": "try", "result", "action"}` with `result` `good`, `fair` or `poor` and a `move`, `pickup`, `drop`, `put`, `use`, `listen`, `touch`, `light` or `extinguish` action; the answer adds `skill: {test, result, source, happens, words}`, and the journal's action entry `skill: {test, result, source}` |
@@ -428,8 +405,16 @@ same entry it would have in `look.entities` in the same light. In the light, eac
 member of a group gives its own entry, reading as the group's entry. A light source's entry in
 `look.entities`, `inventory` and look's `things` carries `lit`, true while it burns for this
 player, a group's entry while any of its lights burns, and a light in an open container is
-listed with its `lit` though `look.entities` lists only loose things; in a cave or an
-expedition, only the game's own light can burn. Other entries have no `lit`. Lighting or putting out a light shows in the same answer,
+listed with its `lit`; in a cave or an
+expedition, only the game's own light can burn. Other entries have no `lit`.
+A thing put in or on an open container (one that shows what it holds) is in `look.entities`
+after the loose things, with `container: {id, name}` and the holder's `proper` or `article`,
+naming what holds it as look shows that holder, for every player who sees that place, on the
+answer that wins too. A shut container's contents, the dark and another place keep it out of
+the look as they keep out anything else. A group's handle can repeat: one entry for its loose
+members and one, with its `container`, for each holder of others. Taken back, it is in
+`inventory` and gone from `look.entities`. The client SDK's `decodePrivateGameAnswer` and `/mcp` carry `container` as
+they are. Lighting or putting out a light shows in the same answer,
 in daylight too. Action entries show the submitted action with a normalized
 kind. Hearing entries contain the change, text and cause. The host keeps raw sensory facts,
 resolved targets and world state private. Reads never advance play. A control or an accepted
@@ -500,7 +485,7 @@ Use public handles for objects. All operands are strings.
 | wait | none |
 | pour | objectId (a carried holder), optional into (a holder or thing within reach) |
 | hold | objectId (a carried thing, a lit light say), targetId; with a personId instead, see lift |
-| recall | objectId (a shared cave board only) |
+| recall | objectId (a game someone joined, at the entry; a cave's home) |
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
 | unfasten, fasten | target (an exit here or a thing's handle), optional word (at most 64 characters) |
 | force | target, optional toolId (a carried tool; one that pries doubles the push) |
