@@ -134,7 +134,7 @@ async function talk({
           JSON.stringify({ modelAlias: "judge", model: "test/judge" }),
         ),
         optOut: false,
-        secret: "a-test-personal-details-key",
+        secret: crypto.randomUUID(),
       },
     },
     { log: (record: unknown) => kept.push(record) } as never,
