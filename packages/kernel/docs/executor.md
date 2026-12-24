@@ -46,7 +46,7 @@ The policy is checked before any handler code runs. A mismatch is `revision-conf
 
 A result with zero events is refused with `empty-result` unless the registration declares
 `idempotentNoOp: true`. In the world kernel, `world.advance` and the scheduled `world.decision`
-declare it. A no-op emits no event, so it does not advance `simulationTime`; projections integrate
+declare it. A no-op emits no event, so it does not [advance](../../../docs/world-and-play.md#time) `simulationTime`; projections integrate
 forward from `integratedAt` (see [utility decisions](utility-decisions.md)).
 
 ## Provisional event identity

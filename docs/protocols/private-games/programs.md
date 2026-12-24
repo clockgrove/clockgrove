@@ -1,6 +1,6 @@
 # Programs that play for guests
 
-A [storyteller](../mcp/guest-play.md)'s program starts a guest's game and later resumes it from the
+A [storyteller](../mcp/guest-play.md)'s program starts a [guest's](../../world-and-play.md#player) game and later resumes it from the
 game's id alone over `/mcp`; there is no HTTP route for it. It sends `Clockgrove-Program: <token>` on
 every `/mcp` request: a token from one of the world's trusted issuers, with no identity link needed;
 not a service caller, not a guest token. It is not `Authorization`, which selects a member's tools,

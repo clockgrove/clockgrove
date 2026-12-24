@@ -9,7 +9,7 @@ and `talk`, `hush` and `shove` are offered there. In a pack without characters, 
 
 `talk` takes `characterId` and `topic`, the player's question in plain words of at most 1000
 characters; a longer one is refused `invalid-action`. Talking to a character in the player's place
-takes one turn; one elsewhere is refused `not-present`. The answer's `speech` holds the reply as
+takes one [turn](../../world-and-play.md#words-with-no-special-meaning); one elsewhere is refused `not-present`. The answer's `speech` holds the reply as
 `{speaker, text}`. The reply draws only on what that character perceived in this game and what the
 pack says they knew. A character perceives each accepted act of a visitor in its own place: by
 sight where the place is lit, by hearing in the dark. It perceives nothing elsewhere, and never a

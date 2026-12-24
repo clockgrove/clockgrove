@@ -42,7 +42,7 @@ Interaction and HTTP browser refinements use the same example file. Entries with
 the SDK decoder to apply; other entries use `decodeObserverSceneMessage`. Action kinds must be
 distinct within an interaction summary. Directory entries must have distinct tenant/world/space
 triples. Diagnostic patches advance their numeric revision. Status calendar fields equal the
-quotient-plus-one and remainder of simulation time divided by positive day length; all calendar
+quotient-plus-one and remainder of [simulation time](../world-and-play.md#time) divided by positive day length; all calendar
 fields are null without a day length. Say text must contain non-whitespace and occupy at most
 1024 UTF-8 octets; bounded IDs must be trimmed and occupy at most 1024 octets. UTC timestamps
 must describe a real calendar instant. Examples include positive and negative cases for these

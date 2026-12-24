@@ -2,7 +2,7 @@
 
 A pack declaring `game.cave`, such as [Bellwater](../../../examples/world-packs/bellwater/README.md),
 is played on the same routes as any private game. Each game is its own copy of the cave. A cave
-whose `game.visitors.maximum` is more than one is played together with the invitations, routes
+whose `game.visitors.maximum` is more than one is played together with the [invitations](../../world-and-play.md#invitation), routes
 and `/mcp` tools of [Play together](play-together.md). Bellwater declares two. The hermit and the
 tinker act by the pack's fixed choices unless the installation allows live choices.
 

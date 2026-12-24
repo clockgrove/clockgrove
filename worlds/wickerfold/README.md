@@ -5,7 +5,7 @@ of garden plots, Lantern Lane and Millbrook Row, and a green with a well, two ra
 weathervane. Twenty-four growers (`wick.<name>`) each own one plot (`wick.plot-<name>`), whose
 crop is an ecology plant (`wick.crop-<name>`) that starts as a seed. Each grower carries a water
 can (`wick.can-<name>`, 10 water) and an empty basket (`wick.basket-<name>`); the seed commands
-put both in the grower's inventory. Crops grow while their owners are away, ripen into a finite
+put both in the grower's inventory. Crops grow [while their owners are away](../../docs/world-and-play.md#time), ripen into a finite
 yield, and spoil if nobody harvests them. Neighbours help under a plot grant, trade over the fence,
 and sell produce to the Lowwater Exchange, a finite market beyond the map that pays in water.
 

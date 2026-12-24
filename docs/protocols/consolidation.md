@@ -41,7 +41,7 @@ is declared by the pack.
 | `distillationWindow` | 50 | Newest choices examined for a feature band (#557) |
 | `distillationDisagreementCeilingBp` | 500 | Retire a binding above 5% answered shadow disagreement (#557) |
 
-The job applies forgetting through deterministic maintenance after its recorded evidence decisions. All maintenance uses the frozen policy and simulation time.
+The job applies forgetting through deterministic maintenance after its recorded evidence decisions. All maintenance uses the frozen policy and [simulation time](../world-and-play.md#time).
 
 ## The job
 

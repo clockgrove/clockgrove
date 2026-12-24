@@ -12,7 +12,7 @@ Every call needs its own approval:
 
 | Proposal | Approver |
 | --- | --- |
-| Session turn | The session person, within their grants |
+| Session [turn](../../world-and-play.md#words-with-no-special-meaning) | The session person, within their grants |
 | Operator retry of their own uncertain call | That operator |
 | Proactive (actor-initiated) | `WORLD_APPROVER` ([runtime runbook](../../runbooks/runtime.md)); refused `approver_unconfigured` when unset |
 

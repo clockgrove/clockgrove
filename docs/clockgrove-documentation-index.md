@@ -20,6 +20,7 @@ The code is current behaviour. A document that disagrees with it is a bug: fix t
 | --- | --- |
 | [`AGENTS.md`](../AGENTS.md#documentation-map) | Agent rules and the per-package documentation map |
 | [`README.md`](../README.md) | What Clockgrove is, quick start, where to go next |
+| [`docs/world-and-play.md`](world-and-play.md) | What a world, player, time, act, game and invitation are |
 | [`docs/adr/`](adr/) | Accepted decisions: actor decision ladder, CORS headers, field guides and counterfactual Why, incremental wave delivery, world personas and object mobility, test session reuse |
 | [`docs/protocols/`](protocols/) | Wire and cross-package contracts: scene protocol, realtime projection, runtime world commands, rules on a live world, world inputs, world observation, gazette, world graph, changesets, conversations, conversation fibers, channels, context assembly, context ingestion, cognitive events, decision shadow, runs, capabilities, MCP, timelines, usage, shared contracts |
 | `packages/<package>/docs/` | One contract per subsystem: kernel, domain, simulator, world-pack SDK, model gateway |
@@ -55,9 +56,10 @@ Changing one needs an ADR.
 
 ## Terms
 
+World, player, time, act, game and invitation are defined in [one page](world-and-play.md), and only there.
+
 | Term | Meaning |
 | --- | --- |
-| World | One persistent place with its own clock, history and inhabitants |
 | World pack | The immutable, versioned definition a world is born from: spaces, actors, rules, policies and assets |
 | Command | A typed request to change the world; authorized, validated, then accepted or refused with a reason |
 | Event | A recorded fact that an accepted command produced |

@@ -1,6 +1,6 @@
 # News while away
 
-A visitor can agree once that the world may tell them when there is news while they are away. It is
+A visitor can agree once that the [world](../../world-and-play.md#world) may tell them when there is news while they are away. It is
 off until they turn it on. `GET /v1/private-games/{gameId}/news` answers their own agreement, and
 `POST` with any of its fields changes those and answers the same:
 

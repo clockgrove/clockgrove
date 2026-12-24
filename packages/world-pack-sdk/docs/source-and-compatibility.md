@@ -37,7 +37,7 @@ non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE` (`enco
 - Declare every trait, archetype and actor override component at a registered domain version.
 - The domain resolver resolves every archetype and actor at build time, catching missing
   definitions, cycles and invalid overrides.
-- Exactly one clock policy and at least one named random stream are required. Streams use
+- Exactly one [clock](../../../docs/world-and-play.md#time) policy and at least one named random stream are required. Streams use
   `pure-rand@8.4.2/xoroshiro128plus` version 1: four int32 words, not all zero.
 - `expectedSeedProjectionHash` is a lowercase SHA-256, copied verbatim; it is the simulator's
   genesis projection hash.

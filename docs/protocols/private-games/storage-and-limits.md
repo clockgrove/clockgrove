@@ -2,7 +2,7 @@
 
 Malformed bodies return 400. Completions allow 1 MiB for multiple escaped model
 requests and metrics. Other bodies allow 8 KiB. Excess returns 413. The simulator allows 256
-active turns. Local and hosted storage allow 1,024 games per world. Starting or copying a game at
+active [turns](../../world-and-play.md#words-with-no-special-meaning). Local and hosted storage allow 1,024 games per world. Starting or copying a game at
 capacity returns 409 `world-full`. The server serializes competing updates and assigns
 each call its sequence number in the same transaction as the game update.
 

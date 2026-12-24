@@ -49,7 +49,7 @@ that is not walking.
 
 ## Visitor offers
 
-A visitor persona trades too, never through an actor. Its goods are the can (`water`) and basket
+A [visitor](../../../docs/world-and-play.md#player) persona trades too, never through an actor. Its goods are the can (`water`) and basket
 (`food`) of the [open plot](plots.md#open-plots-and-visitors) it holds, while they are in place
 (`visitorTradeHolder`); a visitor without a plot has none. A visitor's offer in `state.trades` has
 `personaId` instead of `actorId`, and names `toActorId` (a grower) or `toPersonaId` (another

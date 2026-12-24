@@ -48,7 +48,7 @@ The last six play [breakage](../../../packages/simulator/docs/breakage.md): thei
 simulator's codes and reasons. In a game that allows harm, an answer carries `hurt` (`bruised` or
 `hurt`) once the player's body is harmed.
 
-Once the player is authenticated, every string in a request body, the `Clockgrove-Call` note and
+Once the [player](../../world-and-play.md#player) is authenticated, every string in a request body, the `Clockgrove-Call` note and
 every query value except `actionId` is screened for card numbers and secrets. A hit answers 422
 `sensitive-text` with no turn, refusal entry or call record ([sensitive text](../sensitive-text.md)).
 

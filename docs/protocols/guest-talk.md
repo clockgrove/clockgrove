@@ -1,6 +1,6 @@
 # Guest talk
 
-`POST /v1/runtime/guests/talk` (`version`, scope, `actorId`, `messageId`, `text`) lets a shared guest
+`POST /v1/runtime/guests/talk` (`version`, scope, `actorId`, `messageId`, `text`) lets a shared [guest](../world-and-play.md#player)
 talk with a resident aloud. Its words are an ordinary `visitor.say`, under the same moderation and
 personal-details checks. The resident then takes one Talk turn in a session it shares with that
 guest alone. Its answer is journaled as `VisitorSpeech` with `speakerActorId`, so whoever could hear

@@ -15,7 +15,7 @@ Renewal replaces that lease's credential. Resubscribe after expiry/restart.
 [Private](../private-games.md) `game.started`, `game.won` (empty inputs) and `game.idle`
 (positive integer `idleSeconds` while playing) return `gameId` (`game_client_calls`)
 and entry scope `{tenantId,worldId,timelineId,spaceId}` (`runtime_state`).
-Checks spend principal quota scanning 100 retained-game transitions.
+Checks spend principal quota scanning 100 [retained-game](../../world-and-play.md#game) transitions.
 
 Other events enforce scope/tool limits.
 
