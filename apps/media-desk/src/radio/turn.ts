@@ -20,6 +20,8 @@ export interface HeardTurn {
   /** What makes this turn's moment its own, besides what is said and heard in it. */
   readonly moment: readonly unknown[];
   readonly place: string;
+  /** The visitor is where it is too dark to see. */
+  readonly dark: boolean;
   /** The turn's words in order. */
   readonly lines: readonly TurnLine[];
   readonly heard: readonly HeardSound[];
@@ -79,6 +81,8 @@ function putDown(
 
 /** The light of a place too dark to see, where the answer names every place `Darkness`. */
 const DARK = "dark";
+/** The place's words in a look at the dark of the shared space, which gives no light. */
+const DARK_PLACE = { name: "Darkness", description: "It is too dark to see." };
 
 type Heard = Pick<
   NonNullable<PrivateGameAnswer["heardSince"]>[number],
@@ -141,6 +145,7 @@ function gameTurn(
   return {
     moment: ["game", answer.gameId, answer.guestId, answer.turn],
     place: view.place,
+    dark: answer.light === DARK,
     lines,
     heard: answer.heard ?? [],
     earlier: before?.heard ?? [],
@@ -173,6 +178,7 @@ function worldTurn(
   return {
     moment: ["world", turn, before],
     place: place.name,
+    dark: place.name === DARK_PLACE.name && place.description === DARK_PLACE.description,
     lines: [
       ...(before === undefined || moved || before.place.name !== place.name
         ? [{ text: place.description }]
