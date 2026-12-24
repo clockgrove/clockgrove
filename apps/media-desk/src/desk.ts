@@ -192,7 +192,10 @@ export interface Desk {
    * makes anything: `not-allowed` without a valid pass naming the kind, `budget-spent` once the
    * owner's budget is spent.
    */
-  mayMake(passToken: string, kind: "picture"): Promise<PassHolder | "not-allowed" | "budget-spent">;
+  mayMake(
+    passToken: string,
+    kind: "picture" | "ambient_sound",
+  ): Promise<PassHolder | "not-allowed" | "budget-spent">;
   /** The painter and reader when making is on. */
   makers(): { readonly painter: string; readonly reader: string } | undefined;
   /** Counts one painting's check for the owner, per world and painter model. */

@@ -379,5 +379,10 @@
     "tier": 0,
     "seconds": 1,
     "claim": "Every check that reads a world's state runs over the whole of it when a pack's seed world is built, which a world's birth runs too, and when a live world is opened on a restart, which refuses a world one check refuses"
+  },
+  "test/skill-test.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "A test of skill lets the player's app pick only among the results the rules worked out first, records its claim, gives the fair result without an app, refuses ranked games and taking from another visitor, and winnability counts the good result while requiring a fair-only win"
   }
 }

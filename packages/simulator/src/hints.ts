@@ -151,7 +151,7 @@ function screen(policy: Policy, seen: Seen, text: string): boolean | HintScreen 
   };
 }
 
-function perceived(policy: Policy, seen: Seen, when: GameFact) {
+function perceived(policy: Policy, seen: Seen, when: GameFact): boolean | string | undefined {
   const observed = (item: Policy["entities"][number], index: number) =>
     seen.names.has(item.discoverBy || item.group ? `visitor-object-${index}` : item.id);
   const known = (id: string) =>
@@ -186,6 +186,10 @@ function perceived(policy: Policy, seen: Seen, when: GameFact) {
         when.sense === "touch" ||
         policy.entities.some((item, index) => item.light && observed(item, index))
       );
+    case "skill": {
+      const test = policy.game?.skillTests?.find(({ id }) => id === when.test);
+      return !!test && perceived(policy, seen, test.act);
+    }
   }
 }
 

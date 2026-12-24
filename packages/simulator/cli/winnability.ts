@@ -114,11 +114,14 @@ export function checkWinnability(
     }
     return checkExpedition(game, limit);
   }
+  const tests = !!definition.policy.game?.skillTests?.length;
+  // With tests of skill, every result an app could claim is a possible play.
   const { start, winning, reached, positions, complete } = explore(
     definition.policy,
     () => world.start(issuer),
     "complete",
     limit,
+    tests,
   );
   if (!complete) return tooLarge(positions);
 
@@ -126,7 +129,7 @@ export function checkWinnability(
   const order = ordinaryGoals(policy);
   const graph = { ...ordinaryGraph(policy, start), facts: (p: Position) => p.facts };
   const goals = points.filter(({ id }) => !reached.has(id));
-  const first = winning[0];
+  let first = winning[0];
   if (!first || goals.length) {
     if (!first && win && !("points" in win)) goals.push({ id: "win", when: win });
     if (!goals.length && win && "points" in win)
@@ -143,13 +146,58 @@ export function checkWinnability(
         route: [],
         step: "start",
         goals,
-        routes: ordinaryRoutes(definition, graph, order, limit),
+        routes: ordinaryRoutes(definition, graph, order, limit, tests),
       },
     );
   }
+  const routes = ordinaryRoutes(definition, graph, order, limit, tests);
+  const trap = trappedAt(policy, start, winning, graph, order, "game", routes);
+  if (trap) return trap;
+  if (tests) {
+    // Without an app that runs the tests, every one takes its fair result: that play must win too.
+    const fair = explore(policy, () => world.start(issuer), "complete", limit);
+    if (!fair.complete) return tooLarge(fair.positions);
+    first = fair.winning[0];
+    if (!first)
+      return failed(
+        {
+          code: "UNREACHABLE_GOAL",
+          path: "game.skillTests",
+          message: "Without an app that runs the tests of skill, the game cannot be won.",
+        },
+        { spaceId: fair.start.spaceId, route: [], step: "start", goals: [], routes },
+      );
+    const fairGraph = { ...ordinaryGraph(policy, fair.start), facts: (p: Position) => p.facts };
+    const fairTrap = trappedAt(
+      policy,
+      fair.start,
+      fair.winning,
+      fairGraph,
+      order,
+      "game.skillTests",
+      routes,
+    );
+    if (fairTrap) return fairTrap;
+  }
+  if ((policy.game?.visitors?.maximum ?? 1) === 1)
+    return succeed({ walkthrough: first.route, routes });
+  return withRoutes(
+    checkSharedPlay(world, issuer, policy, first.route, limit) ?? tooLarge(limit),
+    routes,
+  );
+}
 
+/** The first position whose shortest arrival leaves too few turns to win from it, as a refusal. */
+function trappedAt(
+  policy: PrivateGameDefinition["policy"],
+  start: Position,
+  winning: Position[],
+  graph: Graph<Position> & { facts(node: Position): readonly string[] },
+  order: readonly Goal[],
+  path: string,
+  routes: ReturnType<typeof report>,
+) {
   assignDistances(winning);
-  const routes = ordinaryRoutes(definition, graph, order, limit);
   // A position is trapped when even its shortest arrival leaves too few turns to win from it.
   // Later arrivals through a cycle only waste turns the player chose to spend.
   const trapped = (position: Position) =>
@@ -157,36 +205,29 @@ export function checkWinnability(
   const seen = new Set<Position>([start]);
   for (const position of seen) for (const { target } of position.moves) seen.add(target);
   const position = [...seen].find(trapped);
-  if (position) {
-    const step = position.route.at(-1);
-    const how = (before: Position, after: Position) =>
-      trapHow(graph, order, before, after, ordinaryFactWords(policy));
-    const traps = trapsOf(seen, graph, trapped, how, (before, action) => ({
-      key: JSON.stringify([before.spaceId, action]),
-      report: { spaceId: before.spaceId, step: action, route: [...before.route, action] },
-    }));
-    return failed(
-      {
-        code: "TRAPPED",
-        path: "game",
-        message: "No winning continuation from this position.",
-      },
-      {
-        spaceId: position.spaceId,
-        route: position.route,
-        step: step ?? "start",
-        goals: [],
-        ...(step && { how: how(position.previous[0]!, position) }),
-        traps,
-        routes,
-      },
-    );
-  }
-  if ((policy.game?.visitors?.maximum ?? 1) === 1)
-    return succeed({ walkthrough: first.route, routes });
-  return withRoutes(
-    checkSharedPlay(world, issuer, policy, first.route, limit) ?? tooLarge(limit),
-    routes,
+  if (!position) return undefined;
+  const step = position.route.at(-1);
+  const how = (before: Position, after: Position) =>
+    trapHow(graph, order, before, after, ordinaryFactWords(policy));
+  const traps = trapsOf(seen, graph, trapped, how, (before, action) => ({
+    key: JSON.stringify([before.spaceId, action]),
+    report: { spaceId: before.spaceId, step: action, route: [...before.route, action] },
+  }));
+  return failed(
+    {
+      code: "TRAPPED",
+      path,
+      message: "No winning continuation from this position.",
+    },
+    {
+      spaceId: position.spaceId,
+      route: position.route,
+      step: step ?? "start",
+      goals: [],
+      ...(step && { how: how(position.previous[0]!, position) }),
+      traps,
+      routes,
+    },
   );
 }
 
@@ -204,6 +245,8 @@ function ordinaryRoutes(
   graph: Graph<Position>,
   order: readonly Goal[],
   limit: number,
+  /** Whether the search claimed each good and poor try, as an app that runs tests of skill may. */
+  tries = false,
 ) {
   const found = findRoutes(graph, order, limit);
   const fastenings = definition.policy.game?.fastenings ?? [];
@@ -222,7 +265,7 @@ function ordinaryRoutes(
     },
   };
   const world = createPrivateGameWorld(lifted, issuer);
-  const search = explore(lifted.policy, () => world.start(issuer), "complete", limit);
+  const search = explore(lifted.policy, () => world.start(issuer), "complete", limit, tries);
   if (!search.complete)
     return report([found, { goals: [], complete: false, checked: search.positions }], []);
   const open = findRoutes(ordinaryGraph(lifted.policy, search.start), order, limit);

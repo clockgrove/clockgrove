@@ -18,6 +18,7 @@ import {
   type GameEvent,
   type HintScreen,
   type HintVerdict,
+  journaledAction,
   ownJournal,
   type PrivateGameDefinition,
   type RefereeMenu,
@@ -125,6 +126,9 @@ const rules = new Map(
     apart: "Fastened things together",
     "unknown-exit": "Exit from the current room",
     "not-at-entry": "Calling things back at the world's entry",
+    "no-skill-test": "Declared test of skill",
+    "unknown-skill-result": "Good, fair or poor try",
+    "skill-not-yours": "A try takes nothing from another visitor",
     "no-matter": "A thing with a mass and a material",
     "not-damaged": "Damage to mend",
     "wrong-material": "Mending material of the thing's kind",
@@ -202,6 +206,18 @@ export function examination(value: unknown): Examination | undefined {
   };
 }
 
+/** The acts a test of skill can cover: a player's own plain act. */
+const triable = new Set([
+  "move",
+  "pickup",
+  "drop",
+  "put",
+  "use",
+  "listen",
+  "touch",
+  "light",
+  "extinguish",
+]);
 /** Each damage act's fields besides `kind`. */
 const damageActs = {
   hit: ["toolId", "targetId"],
@@ -233,6 +249,15 @@ export function action(value: unknown): GameAction | undefined {
   const fields = Object.keys(value).length;
   const { kind } = value;
   switch (kind) {
+    case "try": {
+      // The player's app claims how a test of skill went; the game decides what that may cause.
+      if (fields !== 3 || !("result" in value) || !("action" in value)) return;
+      const { result } = value;
+      if (result !== "good" && result !== "fair" && result !== "poor") return;
+      const tried = action(value.action);
+      if (!tried || !triable.has(tried.kind) || tried.kind === "try") return;
+      return { kind, result, action: tried };
+    }
     case "move":
       if (fields === 2 && "exit" in value && typeof value.exit === "string" && value.exit)
         return { kind, exit: value.exit };
@@ -506,7 +531,7 @@ function replayPrefix(
         break;
       case "action": {
         // A cave's recorded character choices, made again on menus regenerated for the guest.
-        const answer = game.act(entry.action, entry.decisions, !turns);
+        const answer = game.act(journaledAction(entry), entry.decisions, !turns);
         turns?.set(index + 1, answer);
         const { refusal } = answer;
         if (refusal && !expectedRefusal(entry.event, refusal.code))
@@ -761,7 +786,7 @@ export function openPrivateGames(options: {
             throw new Error("Inconsistent hint request");
           break;
         case "action": {
-          const answer = as(entry.by).act(entry.action, entry.decisions);
+          const answer = as(entry.by).act(journaledAction(entry), entry.decisions);
           if ((entry.by ?? starter) === viewer) answers.push(answer);
           break;
         }

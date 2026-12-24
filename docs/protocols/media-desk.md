@@ -72,3 +72,6 @@ A world's author can describe how its pictures look in `picture/look.json` in th
 
 With making on, a look or a return after a change brings a painting instead: the desk paints from the drawn picture, the world's pieces and the look file's style, has a second model read the painting back, and sends it only when code finds the reading exactly the record; otherwise, and in the dark, the player gets the drawn picture or one dark picture. After days away a comic strip of up to six panels comes the same way. Each is labelled AI-made in its file and in the answer, and spends from the owner's budget ([paintings](../../apps/media-desk/docs/media-desk.md#paintings)).
 
+## Sounds
+
+The same look file may also say which sound stands for which fact: the light, a thing, someone with you or anything new. A client whose Settings read allowed `ambient_sound` sends the desk the player's own answers with the read's `mediaPass`, on a return and when the player asks, never on every message. It gets back a ten-second clip mixed from those answers alone, with a transcript naming each fact ([sounds](../../apps/media-desk/docs/media-desk.md#sounds)). A world whose look file gives no sound sends none.
