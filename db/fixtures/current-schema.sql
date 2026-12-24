@@ -330,7 +330,7 @@ BEGIN
     INSERT INTO clockgrove.partition_states(tenant_id,world_id,timeline_id,partition_id,space_id,revision,
       covered_head_sequence,simulation_time,document_version,document,document_hash,state_hash)
       SELECT h.tenant_id,h.world_id,h.timeline_id,h.partition_id,h.space_id,h.head_sequence,h.head_sequence,
-        0,2,'[]',repeat('a',64),repeat('a',64) FROM clockgrove.timeline_partitions h
+        0,3,'[]',repeat('a',64),repeat('a',64) FROM clockgrove.timeline_partitions h
         WHERE (h.tenant_id,h.world_id,h.timeline_id)=(f.tenant_id,f.world_id,f.timeline_id)
       ON CONFLICT DO NOTHING;
     SELECT jsonb_agg(jsonb_build_object('partitionId',partition_id,'revision',revision::text) ORDER BY partition_id COLLATE "C")

@@ -30,6 +30,7 @@ import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { FIXTURE_PACK } from "../local/world-pack.js";
 import { catchUpDeath } from "../src/perceptions.js";
 import { decodeWorldCommandInput, PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { replaceStoredState } from "./stored-state.js";
 import { trustedTestContext } from "./trusted-context.js";
 import { withClient } from "./world-fixture.js";
 
@@ -433,7 +434,7 @@ it("reads resident life history, own archives and recorded death through dev:wor
       return database.psqlQuery(
         fixture!.tools,
         fixture!.environment,
-        `UPDATE clockgrove.partition_states SET document=${literal(JSON.stringify(encoded.document))}::jsonb,document_hash=${literal(encoded.documentHash)},state_hash=${literal(encoded.stateHash)} WHERE partition_id=${literal(stored.partitionId)}`,
+        replaceStoredState(stored.partitionId, encoded),
         { viaStdin: true },
       );
     };

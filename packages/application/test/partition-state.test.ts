@@ -68,9 +68,19 @@ it("reports tampered documents, state hashes, revisions and schedule rows", () =
     return "verified";
   };
   const tampered = JSON.parse(
-    JSON.stringify(encoded.document).replace("object-1", "object-2"),
+    JSON.stringify(encoded.document).replace("world-1", "world-2"),
   ) as readonly unknown[];
   expect(reason({ ...encoded, document: tampered })).toBe("document-hash-mismatch");
+  // A row is outside the document and its hash: the state hash is what covers it.
+  const [thing, ...ranks] = encoded.rows;
+  const moved = JSON.parse(JSON.stringify(thing).replace('"-4"', '"-5"')) as typeof thing;
+  expect(moved).not.toEqual(thing);
+  expect(reason({ ...encoded, rows: [moved!, ...ranks] })).toBe("state-hash-mismatch");
+  expect(reason({ ...encoded, rows: ranks })).toBe("state-hash-mismatch");
+  // SQL finds a thing by its row's key, which the rebuilt state and its hash leave out.
+  expect(reason({ ...encoded, rows: [{ ...thing!, key: "object-2" }, ...ranks] })).toBe(
+    "malformed-document",
+  );
   expect(reason({ ...encoded, stateHash: "0".repeat(64) })).toBe("state-hash-mismatch");
   expect(reason({ ...encoded, revision: 8n })).toBe("revision-mismatch");
   const [first, second] = encoded.schedules;
