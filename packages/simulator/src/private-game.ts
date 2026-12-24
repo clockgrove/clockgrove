@@ -5325,6 +5325,8 @@ export function createPrivateGameWorld(
         learned,
       } = result;
       const tried = "skill" in result ? result : undefined;
+      // A try that came to nothing did no work, ate nothing and followed no hint.
+      const cameToNothing = tried !== undefined && !tried.outcome.happens;
       const by = together() ? { by: guestId } : {};
       const cause = journal.push({
         kind: "action",
@@ -5362,7 +5364,7 @@ export function createPrivateGameWorld(
       };
       if (learned) learn(learned.holder, learned.record);
       let tired = top.tired;
-      if (tiredness) {
+      if (tiredness && !cameToNothing) {
         const level = tired.get(guestId) ?? 0;
         const next = working(action)
           ? Math.min(tiredness.limit, level + 1)
@@ -5445,7 +5447,8 @@ export function createPrivateGameWorld(
           ? win.points.every((id) => earned.some((point) => point.id === id))
           : causes.some(({ event }) => matches(win, event)));
       // Compare public operands before the action changes what can be resolved.
-      if (earned.length > before.earned.length || (pending && followed(pending))) progress();
+      if (earned.length > before.earned.length || (pending && !cameToNothing && followed(pending)))
+        progress();
       function followed(step: GameAction) {
         if (action.kind !== step.kind) return false;
         function same(left: string, right: string) {

@@ -56,16 +56,27 @@ function game(extra: Record<string, unknown> = {}) {
 
 /**
  * `carriedGlass`: the glass can be carried, so one visitor can hold what another might strike.
+ * `eats`: the hammer can feed a visitor the glass.
  * `shut`: the hall has no way out. `hum`: lighting the hammer silences a standing hum.
  */
 async function lighthouse(
   rules: unknown,
-  { carriedGlass = false, shut = false, hum = false } = {},
+  { carriedGlass = false, shut = false, hum = false, eats = false } = {},
 ) {
   // Forward only, with an anchored hammer that still strikes: the checks' searches stay small.
   const source = await lighthouseSource((policy) => ({
     ...policy,
     game: rules,
+    ...(eats && {
+      // The hammer can feed a visitor the glass, as in the know-how journey.
+      entities: policy.entities.map((item) =>
+        item.id === hammer
+          ? { ...item, toolUses: ["strike", "consume"] }
+          : item.id === glass
+            ? { ...item, targetUses: ["strike", "consume"], visitorUses: ["strike", "consume"] }
+            : item,
+      ),
+    }),
     ...(hum && {
       // The hammer burns as a light, and the hall's hum falls silent while it burns nearby.
       entities: policy.entities.map((item) =>
@@ -308,11 +319,6 @@ it("a preview counts what an act's sounds cause, and a try that came to nothing 
   const session = world.start(issuer);
   const light = { kind: "light", target: hammer } as const;
   const preview = session.skillTest(light);
-  console.log(
-    "DBG",
-    JSON.stringify(preview),
-    JSON.stringify(session.act({ kind: "try", result: "good", action: light })),
-  );
   expect(preview).toMatchObject({
     ok: true,
     test: {
@@ -383,4 +389,36 @@ it("a claim never takes from another invited player", async () => {
     .journal.flatMap((entry) => (entry.kind === "action" && entry.skill ? [entry.skill] : []));
   expect(claims).toEqual([]);
   expect(ada.act(claim("good"))).toMatchObject({ skill: { result: "good", source: "app-claim" } });
+});
+
+it("a try that came to nothing neither tires the player nor rests them", async () => {
+  const eat = { kind: "use", use: "consume", toolId: hammer, targetId: glass } as const;
+  const meal = {
+    ...swingTest,
+    id: "meal",
+    act: { kind: "use", use: "consume", targetId: "beacon.glass" },
+    poor: { happens: false, words: "It slips from your hand." },
+  };
+  const { world, issuer } = await lighthouse(
+    { tiredness: { limit: 2 }, skillTests: [swingTest, meal] },
+    { eats: true },
+  );
+  const session = world.start(issuer);
+  // A poor swing strikes nothing, so it is no work.
+  for (let i = 0; i < 3; i++)
+    expect(session.act(claim("poor"))).toMatchObject({
+      skill: { happens: false },
+      tiredness: { level: 0 },
+    });
+  expect(session.act(claim("good")).tiredness).toEqual({ level: 1, limit: 2 });
+  // A poor bite eats nothing, so it rests nobody, however often it is claimed.
+  for (let i = 0; i < 3; i++)
+    expect(session.act({ kind: "try", result: "poor", action: eat })).toMatchObject({
+      skill: { happens: false },
+      tiredness: { level: 1 },
+    });
+  expect(session.act({ kind: "try", result: "fair", action: eat })).toMatchObject({
+    skill: { happens: true },
+    tiredness: { level: 0 },
+  });
 });
