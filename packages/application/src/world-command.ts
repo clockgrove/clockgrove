@@ -39,6 +39,7 @@ import {
 import type {
   BeliefPolicy,
   LiveWorld,
+  PlaceSeeds,
   RelationshipPolicy,
   ThingLookup,
   UtilityDecisionResolution,
@@ -52,6 +53,7 @@ import {
   burningSpaces,
   canonicalBytes,
   cognitionTime,
+  commonsVisitorMap,
   createDeterministicIdSource,
   decideCommons,
   decideVisitorMedia,
@@ -162,6 +164,7 @@ import {
   isVisitorPlotAction,
   isVisitorTradeAction,
   recordedVisitorFact,
+  type VisitorCommonsAction,
   visitorAction,
   witnessedSpeech,
   witnessedVisit,
@@ -1313,37 +1316,140 @@ function exceedsCeiling(
   );
 }
 
+type ThingChange = readonly [before: WorldEntity | undefined, after: WorldEntity | undefined];
+
+/** Every thing of either state, as it was and as it is. */
+function* everyThing(before: WorldState, after: WorldState): Iterable<ThingChange> {
+  const next = new Map(after.entities.map((entity) => [entity.objectId, entity]));
+  for (const entity of before.entities) {
+    yield [entity, next.get(entity.objectId)];
+    next.delete(entity.objectId);
+  }
+  for (const entity of next.values()) yield [undefined, entity];
+}
+
+/** The things an act on a live world changed, made or removed, and everything possessed. */
+function* possessionsAndChanges(
+  live: LivePartition,
+  world: LiveWorld,
+  holdings: VisitorHoldings,
+): Iterable<ThingChange> {
+  for (const { table, before, after } of live.changes())
+    if (table === "thing")
+      yield [before as WorldEntity | undefined, after as WorldEntity | undefined];
+  for (const thing of world.within(holdings.possessions.map(({ objectId }) => objectId)))
+    yield [thing, thing];
+}
+
 // Kernel parents stop at an inventory root. Only visitor commands may change that subtree.
-function changesPossessions(before: WorldState, after: WorldState, holdings: VisitorHoldings) {
-  const held = new Set(holdings.possessions.map(({ objectId }) => objectId));
-  const previous = new Map(before.entities.map((e) => [e.objectId, e]));
-  const next = new Map(
-    after.entities.filter((e) => e.lifecycle?.status !== "retired").map((e) => [e.objectId, e]),
-  );
-  function possessed(id: WorldState["entities"][number]["objectId"] | undefined) {
+function changesPossessions(
+  things: Iterable<ThingChange>,
+  before: ThingLookup,
+  holdings: VisitorHoldings,
+) {
+  const held = new Set<string>(holdings.possessions.map(({ objectId }) => objectId));
+  function possessed(id: string | undefined) {
     while (id !== undefined) {
       if (held.has(id)) return true;
-      id = previous.get(id)?.containment?.containerId;
+      id = before(id)?.containment?.containerId;
     }
     return false;
   }
-  for (const [id, entity] of previous) {
-    const updated = next.get(id);
+  for (const [entity, after] of things) {
+    const updated = after?.lifecycle?.status === "retired" ? undefined : after;
     if (
+      entity &&
       (!updated ||
         updated.spaceId !== entity.spaceId ||
         updated.containment?.kind !== entity.containment?.kind ||
         updated.containment?.containerId !== entity.containment?.containerId ||
         (!entity.conversationMode && updated.conversationMode)) &&
-      possessed(id)
+      possessed(entity.objectId)
     )
       return true;
-  }
-  for (const [id, entity] of next) {
-    const parent = entity.containment?.containerId;
-    if (parent !== previous.get(id)?.containment?.containerId && possessed(parent)) return true;
+    const parent = updated?.containment?.containerId;
+    if (parent !== entity?.containment?.containerId && possessed(parent)) return true;
   }
   return false;
+}
+
+/** Every text in `value`, at any depth, with the names of its fields. */
+function* textsIn(value: unknown): Iterable<string> {
+  if (typeof value === "string") yield value;
+  else if (Array.isArray(value)) for (const item of value) yield* textsIn(item);
+  else if (typeof value === "object" && value !== null)
+    for (const [name, item] of Object.entries(value)) {
+      yield name;
+      yield* textsIn(item);
+    }
+}
+
+/** Everything a world's perception policy names: whoever perceives, and what its rules are about. */
+export function perceptionNames({ actors, policy }: WorldPerceptionPolicy): Iterable<string> {
+  return textsIn([actors, policy]);
+}
+
+/**
+ * What a visitor's act on a live world reads (#1964): the room they are in, or enter by, and the one
+ * they move to; and, wherever they are, the things the act names, what its visitor and whoever it
+ * gives to hold, what burns, what sounds, and whoever the world's perception policy names. The kernel's
+ * place adds every actor and what is in each of these. `undefined` for an act that makes or removes
+ * things or tends plants, and for a referee's, which read the world whole.
+ */
+function visitorPlace(
+  command: CommandEnvelope<string, unknown>,
+  policy: InstalledVisitorPolicy["policy"],
+  locked: LockedPartitionState,
+  personaId: string,
+  world: Pick<WorldState, "commons" | "simulationTime">,
+  perceivers: readonly (WorldPerceptionPolicy | undefined)[],
+): PlaceSeeds | undefined {
+  const payload = command.payload as { readonly action?: unknown; readonly exit?: unknown };
+  const named = new Set<string>();
+  switch (command.type) {
+    case VISITOR_COMMONS: {
+      const action = payload.action as VisitorCommonsAction;
+      if (isVisitorPlotAction(action) || isVisitorTradeAction(action)) return undefined;
+      break;
+    }
+    case VISITOR_MOBILITY:
+    case VISITOR_SENSE:
+    case VISITOR_USE:
+    case VISITOR_PLAY:
+      for (const text of textsIn(payload)) named.add(text);
+      break;
+    case "visitor.join":
+    case "visitor.move":
+    case "visitor.say":
+    case "visitor.emote":
+    case "visitor.whisper":
+      break;
+    default:
+      return undefined;
+  }
+  const anchor = locked.visitorAnchor ?? undefined;
+  const spaces = [anchor ?? policy.entrySpaceId];
+  if (command.type === "visitor.move" && anchor !== undefined)
+    // The rooms visitors build have exits too.
+    for (const { id, exits } of commonsVisitorMap(
+      policy,
+      world.commons,
+      personaId,
+      world.simulationTime,
+      anchor,
+    ).spaces)
+      if (id === anchor)
+        for (const { name, to } of exits) if (name === payload.exit) spaces.push(to);
+  const receivers = new Set(named).add(personaId);
+  for (const { objectId, holder } of locked.holdings?.possessions ?? [])
+    if (receivers.has(holder.kind === "persona" ? holder.personaId : holder.objectId))
+      named.add(objectId);
+  for (const id of locked.visitorSenses?.burning ?? []) named.add(id);
+  for (const { entityId } of policy.standingSounds ?? [])
+    if (entityId !== undefined) named.add(entityId);
+  for (const perceiver of perceivers)
+    if (perceiver) for (const name of perceptionNames(perceiver)) named.add(name);
+  return { spaces, named: [...named] };
 }
 
 function runKernel(
@@ -1399,8 +1505,8 @@ function runKernel(
   // Only its kernel input binds the revision protected by the command transaction's lock.
   // An owner that keeps the partition live hands the kernel its live world, so the act decodes and
   // encodes only what it touches; whichever act comes first opens it, which checks the whole state. A
-  // visitor's act reads the state whole and stores its clock only with a change of its own. A kernel a
-  // test supplies runs on a state of its own, as it always did.
+  // visitor's act reads the visitor's place (`visitorPlace`) and stores its clock only with a change of
+  // its own. A kernel a test supplies runs on a state of its own, as it always did.
   const live = kernel === executeWorldKernel ? locked.live : undefined;
   let world: LiveWorld | undefined;
   try {
@@ -1541,7 +1647,17 @@ function runKernel(
   }
   const basis = world?.version() ?? versionOf(state);
   if (visit) {
-    state = basis.state();
+    const seeds =
+      live &&
+      visitorPlace(
+        command,
+        visit.installed.policy,
+        locked,
+        authorityDecision.inputs.personaId!,
+        state,
+        [visit.speechPolicy, perception?.policy],
+      );
+    state = live && seeds ? live.place(seeds) : basis.state();
     const senses = locked.visitorSenses ?? emptyVisitorSenses;
     const result = visit.run(state, senses);
     if (!result.ok)
@@ -2194,7 +2310,13 @@ function runKernel(
   }
   const possessionChange =
     locked.holdings?.possessions.length &&
-    changesPossessions(basis.state(), result.state, locked.holdings);
+    changesPossessions(
+      live === undefined || world === undefined
+        ? everyThing(basis.state(), result.state)
+        : possessionsAndChanges(live, world, locked.holdings),
+      thingsOf(basis),
+      locked.holdings,
+    );
   if (
     possessionChange ||
     (placementPolicy?.mobility &&

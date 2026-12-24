@@ -1,7 +1,10 @@
 import { writeSync } from "node:fs";
 import { availableParallelism, cpus } from "node:os";
 import { expect, it, vi } from "vitest";
+import { KeptLooks } from "../apps/runtime/src/kept-looks.js";
+import { PostgreSqlCommandOwner } from "../apps/runtime/src/world-commands.js";
 import { grownWorld, replaceStoredState, settleLamp } from "../apps/runtime/test/stored-state.js";
+import { testPlayerCaller } from "../apps/runtime/test/trusted-context.js";
 import { visitorFixture } from "../apps/runtime/test/visitor-fixture.js";
 import {
   advanceCommand,
@@ -14,6 +17,7 @@ import {
   LivePartition,
   WorldTimeWorkPendingError,
 } from "../packages/application/src/index.js";
+import { constructTrustedExecutionContext } from "../packages/contracts/src/trusted.js";
 import type { WorldEntity } from "../packages/domain/src/index.js";
 import {
   type PostgreSqlClient,
@@ -22,8 +26,8 @@ import {
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "./database/lib.mjs";
 
-// `pnpm run measure:act` (issue 1964): how long one act takes, by the size of the world and by where
-// its things are, through the place owner's own journal on PostgreSQL. It asserts that each act
+// `pnpm run measure:act` (issue 1964): how long one act, or one look, takes, by the size of the world
+// and by where its things are, through the place owner's own journal on PostgreSQL. It asserts that each act
 // commits and prints times; it holds no act to a time.
 
 const SIZES = [128, 1_280, 12_800, 50_000] as const;
@@ -138,6 +142,23 @@ async function withWorld(
       const journal = new PostgreSqlPlaceJournal(timedClient(client), { ownerGeneration: 0n });
       const begun = vi.spyOn(LivePartition.prototype, "begin");
       const live = () => begun.mock.contexts.at(-1) as LivePartition;
+      const owner = new PostgreSqlCommandOwner(timedClient(client));
+      const looks = new KeptLooks(() => journal);
+      const { tenantId, worldId, timelineId } = visitors.target;
+      const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
+      const visitor = constructTrustedExecutionContext({
+        version: 1,
+        ...scope,
+        ...visitors.identity,
+        ...testPlayerCaller,
+        roles: ["member"],
+        grants: ["runtime:world-command", "runtime:world-observe"],
+        privacyCeiling: visitors.authorization.privacyCeiling,
+        correlationId: "look",
+        requestId: "look",
+        codeVersion: "measured",
+        protocolVersion: 1,
+      });
       let acts = 0;
       const act = async (kind: Kind) => {
         acts += 1;
@@ -187,11 +208,17 @@ async function withWorld(
         expect(settled.value).toMatchObject({ status: "committed" });
       };
       const timeOne = async (kind: Kind): Promise<Timing> => {
-        // A visitor acts on a world the act before it changed, as in a place in play.
-        if (kind === VISITOR) await act("a chair is moved");
+        // A visitor acts, or looks, on a world the act before it changed, as in a place in play.
+        if (kind === VISITOR || kind === LOOK) await act("a chair is moved");
         const whole = live().steps()!.materialized;
         Object.assign(spent, { due: 0, kernel: 0, postgres: 0 });
         const from = performance.now();
+        if (kind === LOOK) {
+          const look = await owner.look(scope, visitor, looks);
+          const total = performance.now() - from;
+          expect(look).toMatchObject({ ok: true, spaceId: HERE });
+          return { ...spent, total, whole: live().steps()!.materialized - whole };
+        }
         const result = await act(kind).catch((error: unknown) => {
           if (error instanceof WorldTimeWorkPendingError) return undefined;
           throw error;
@@ -222,10 +249,12 @@ async function withWorld(
 }
 
 const VISITOR = "a visitor picks up or drops the axe";
+const LOOK = "a visitor looks";
 const KINDS = [
   "a chair is moved",
   "a chair is moved, clock running",
   VISITOR,
+  LOOK,
   "the weather is set",
 ] as const;
 type Kind = (typeof KINDS)[number];

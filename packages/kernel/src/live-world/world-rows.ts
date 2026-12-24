@@ -1,4 +1,5 @@
 import {
+  advanceWorldClock,
   createWorldState,
   physicalWorldState,
   reduceWorldEvent,
@@ -15,6 +16,7 @@ import {
   RowStore,
   RowStoreError,
   type RowTransaction,
+  readBefore,
   StagingFailed,
 } from "./rows.js";
 
@@ -389,6 +391,8 @@ export interface LiveRows<TState> {
   readonly stage: (next: TState) => StagedRows;
   /** The place an act on `seeds` runs on, or `undefined` (or a `whole` place) for the whole state. */
   readonly place?: (seeds: PlaceSeeds) => LivePlace<TState> | undefined;
+  /** The report of an act that read the whole state and was refused before it wrote anything. */
+  readonly wholeRead?: () => RowAccessReport;
 }
 
 /** A live world's counted work: its rows', its indexes', and whole states put together. */
@@ -581,6 +585,12 @@ interface PlaceView {
   readonly header: WorldHeader;
 }
 
+/**
+ * An act on a place made a change only the whole state can take: to how the world is rowed, or to
+ * which items a policy keeps in order. Nothing is written, and the act runs on the whole state.
+ */
+export class NotOnAPlace extends RowStoreError {}
+
 /** The rows that differ between a place's state and `next`, and the header to write. */
 function placeChanges(
   view: PlaceView,
@@ -594,14 +604,14 @@ function placeChanges(
     after.header.rowed.some((table) => !rowed.has(table)) ||
     after.header.ordered.some((table) => !view.header.ordered.includes(table))
   )
-    throw new RowStoreError("an act on a place changed how the world is rowed");
+    throw new NotOnAPlace("an act on a place changed how the world is rowed");
   // A collection a policy orders keeps a rank row per item, which a place reads but does not
   // write, so a place may change its items' values but neither add, remove nor reorder them.
   for (const table of view.header.ordered) {
     const was = before.collections.get(table) ?? [];
     const now = after.collections.get(table) ?? [];
     if (was.length !== now.length || was.some(([key], index) => key !== now[index]![0]))
-      throw new RowStoreError("an act on a place changed the order a policy keeps");
+      throw new NotOnAPlace("an act on a place changed the order a policy keeps");
   }
   const header: WorldHeader = Object.freeze({
     state: after.header.state,
@@ -628,7 +638,26 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "object.settled",
   "location.changed",
   "needs.changed",
+  "wellbeing.integrated",
+  "growth.integrated",
+  "containment.put",
+  "containment.removed",
+  "containment.transferred",
+  "resource.consumed",
+  "resource.transferred",
 ]);
+
+/** The payload fields in which those events name things. */
+const REPLAYED_THINGS = [
+  "objectId",
+  "locationId",
+  "containerId",
+  "fromContainerId",
+  "toContainerId",
+  "fromObjectId",
+  "toObjectId",
+  "consumerId",
+] as const;
 
 /**
  * A world's state kept live by its owner, with its rows, their running fingerprint and their place
@@ -712,11 +741,19 @@ export class LiveWorld implements LiveRows<WorldState> {
     const before = this.state;
     const transaction = this.#rows.begin();
     try {
+      transaction.readWhole();
       writeWorldRows(transaction, before, next);
     } catch (error) {
       throw new StagingFailed(error, transaction.rollback());
     }
     return this.#staged(transaction, StateVersion.of(next));
+  }
+
+  /** What an act that read the whole state read, for one refused before it staged any row. */
+  wholeRead(): RowAccessReport {
+    const transaction = this.#rows.begin();
+    transaction.readWhole();
+    return transaction.rollback();
   }
 
   /** The rows `transaction` wrote, which make `next`, for the executor to keep or put back. */
@@ -807,17 +844,27 @@ export class LiveWorld implements LiveRows<WorldState> {
    * advance found no boundary on the way. Writes the header row alone.
    */
   moveClock(simulationTime: WorldState["simulationTime"]): void {
+    this.#onHeader((state) => {
+      if (simulationTime < state.simulationTime)
+        throw new RowStoreError("a world's clock never moves back");
+      return { simulationTime };
+    });
+  }
+
+  /** Changes the header row's own fields, reading and writing that row alone. */
+  #onHeader(change: (state: WorldState) => Partial<WorldState>): RowAccessReport {
     const transaction = this.#rows.begin();
     try {
       const held = decodeHeader(transaction.read(WORLD_HEADER_TABLE, WORLD_HEADER_KEY));
-      if (simulationTime < (held.state as unknown as WorldState).simulationTime)
-        throw new RowStoreError("a world's clock never moves back");
       const header: WorldHeader = Object.freeze({
         ...held,
-        state: Object.freeze({ ...held.state, simulationTime }),
+        state: Object.freeze({
+          ...held.state,
+          ...change(held.state as unknown as WorldState),
+        }),
       });
       transaction.write(WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header);
-      this.#staged(transaction, StateVersion.under(header)).commit();
+      return this.#staged(transaction, StateVersion.under(header)).commit();
     } catch (error) {
       transaction.rollback();
       throw error;
@@ -827,6 +874,18 @@ export class LiveWorld implements LiveRows<WorldState> {
   /** The thing with this id as it stands, read alone; `undefined` when there is none. */
   thing(objectId: string): WorldState["entities"][number] | undefined {
     return this.#rows.value("thing", objectId) as WorldState["entities"][number] | undefined;
+  }
+
+  /** The things `objectIds` name and everything inside them, at any depth, read alone. */
+  within(objectIds: Iterable<string>): readonly WorldState["entities"][number][] {
+    const found = new Map<string, WorldState["entities"][number]>();
+    const walk = new Set(objectIds);
+    for (const id of walk) {
+      const thing = this.thing(id);
+      if (thing !== undefined) found.set(id, thing);
+      for (const inside of this.#indexes.keys("container", id)) walk.add(inside);
+    }
+    return [...found.values()];
   }
 
   /** The header row of the physical state, as `worldRows(physicalWorldState(state))` lists it. */
@@ -870,15 +929,17 @@ export class LiveWorld implements LiveRows<WorldState> {
   }
 
   /**
-   * Applies one journaled event. One that changes only the things it names runs on their place
-   * and writes only its changed rows; any other, or one the place cannot take, runs on the whole
-   * state.
+   * Applies one journaled event. `time.advanced` reads and writes the header alone. One that changes
+   * only the things it names runs on their place and writes only its changed rows. Any other, or one
+   * the place cannot take, runs on the whole state.
    */
   replay(event: WorldEvent): RowAccessReport {
+    if (event.type === "time.advanced")
+      return this.#onHeader((state) => advanceWorldClock(state, event));
     if (!REPLAYED_ON_A_PLACE.has(event.type))
       return this.adopt(reduceWorldEvent(this.state, event));
-    const payload = event.payload as { readonly objectId?: unknown; readonly locationId?: unknown };
-    const things = [payload.objectId, payload.locationId].filter(
+    const payload = event.payload as Readonly<Record<string, unknown>>;
+    const things = REPLAYED_THINGS.map((name) => payload[name]).filter(
       (id): id is string => typeof id === "string",
     );
     const transaction = this.#rows.begin();
@@ -899,13 +960,20 @@ export class LiveWorld implements LiveRows<WorldState> {
       place.release();
       throw error;
     }
-    return place.stage(next).commit();
+    try {
+      return place.stage(next).commit();
+    } catch (error) {
+      // An event that adds, removes or reorders items of a collection a policy orders runs whole.
+      if (!(error instanceof StagingFailed && error.failure instanceof NotOnAPlace)) throw error;
+      return readBefore(error.access, this.adopt(reduceWorldEvent(this.state, event)));
+    }
   }
 
   /** The place `view` read in `transaction`; with none, the whole state, in that transaction. */
   #open(transaction: RowTransaction, view: PlaceView | undefined): LivePlace<WorldState> {
     const base = this.#version;
     let staged = false;
+    if (view === undefined) transaction.readWhole();
     return Object.freeze({
       state: view === undefined ? base.state(this.#rows, this.#count) : view.state,
       ...(view === undefined ? { whole: true } : {}),

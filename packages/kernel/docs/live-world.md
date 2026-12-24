@@ -132,7 +132,10 @@ An owner also has, each at the cost of what changed:
 journal steps each act on it and stores the rows `changes()` lists. It keeps the act once queued for
 its write, and puts it back when it is refused, throws or runs another way. A visitor's act, first or
 later, begins on the same live world, and what follows it (the world graph, standing sounds, scene
-cues) looks up only the things it needs. The rules of a visit itself still read the whole state.
+cues) looks up only the things it needs. The visit's own rules read a place too
+(`live.place(seeds)`): the visitor's room, the things the act names, what they hold, and what sounds
+or perceives. Bringing something in, withdrawing it, the referee's acts, plots and trades still read
+the whole state.
 
 ## The state hash
 
@@ -152,8 +155,10 @@ part; `worldStateHashMatches` still accepts that form, and its next command reco
   check, and builds the whole result. A refusal there, or in `executeWorldKernel`'s own result,
   rolls every row back and the live state stays as it was. A kept act commits and moves
   `live.state` on to `result.state`.
-- The result's `access` is the transaction's report. A refusal after rows were written carries
-  it too, as `outcome.access`. It is recorded and decides nothing.
+- The result's `access` is the transaction's report, and a refusal carries it as `outcome.access`. An
+  act that ran on the whole state reports every row as read, and so does one refused before it wrote
+  anything (`live.wholeRead()`). An act tried on a place and run again whole reports both. A whole
+  read's list of rows is built only when someone reads it. The report decides nothing.
 - A live world that cannot take the rows (a transaction already open, or rows that do not hold its
   state) is refused with `invalid-input` at `options.live`.
 
@@ -200,7 +205,10 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   item in `steps().materialized`. The act's result `state` and `projectionDelta` are getters that
   do the same, so serialise a spread copy of such a result, never the result itself.
 - The world kernel runs on a place the acts that read only the things they name and those things'
-  place: `object.move_within_space`, unless the pack declares processes, which may react anywhere.
+  place (`ACTS_ON_A_PLACE`): `object.move_within_space`, `object.retire`, `containment.put`, `.remove`
+  and `.transfer`, `resource.consume` and `.transfer`. `world.weather.set` runs on what time alone
+  changes (`timed` seeds, below). A pack that declares processes, which may react anywhere, runs every
+  act on the whole state. So does an act that finds its place cannot take the change (`NotOnAPlace`).
   Every check runs on the place, and the decision queue is checked whole: the place holds every
   actor and every thing a scheduled item names. The confrontations and the scripted cognition record
   are checked whole too, so the place also holds each confrontation's origin with its space, each
@@ -219,9 +227,11 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   anything but time passing (an event, a decision, a refusal), the rows are put back and it runs on the
   whole state, and its access report keeps what the first try read. A pack with declared processes looks
   over the whole state.
-- `live.replay(event)` applies one journaled event. `object.settled`, `location.changed` and
-  `needs.changed` run on the place of the things they name; any other event, or one the place
-  cannot take, runs on the whole state.
+- `live.replay(event)` applies one journaled event. `time.advanced` reads and writes the header alone.
+  The events in `REPLAYED_ON_A_PLACE` (settling, moving, needs, wellbeing, growth, containment and
+  resources) run on the place of the things they name; any other event, or one the place cannot
+  take, runs on the whole state.
+- `live.within(objectIds)` lists those things and everything inside them, through the container index.
 - `lookAsVisitorOnLiveWorld(policy, anchor, live, holders)` answers a look from the anchor's place:
   the anchor and, when the pack makes it dark, the spaces whose flames light it (`lookSpaces`). It
   takes `holders`, a lookup from thing to holder (`HolderLookup`) that whoever owns the possessions
@@ -229,9 +239,15 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   in view. It finds the pack's items for the things in view through the pack's own indexes, built
   once per pack (`indexVisitorMap`, when a host loads the pack). The ordinary `lookAsVisitor` keeps
   taking the possessions list and indexes it once per list.
+- In the runtime, a visitor's look is answered by the owner of their space (`SpaceDO.lookAround`),
+  without waiting for its turn among acts. It reads the place the owner's journal keeps for its acts
+  (`KeptLooks`), and waits for any act it shows to be written first. When no act has loaded the place,
+  the look reads it whole from PostgreSQL and keeps it for the looks after it. A look also reads the
+  place whole when another writer has moved it on, or when its owner cannot be reached.
 
-`test/act-steps.journey.test.ts` counts the steps of one act, its undo, one look for due work, one
-replayed event and one visitor's look at 128, 1,280, 12,800 and 50,000 things, and they are the same at every size.
+`test/act-steps.journey.test.ts` counts the steps of moving a thing and of putting one in another, an
+undo, one look for due work, replayed events (time passing among them) and one visitor's look at 128,
+1,280, 12,800 and 50,000 things, and they are the same at every size.
 
 ## Whole-state checks
 
@@ -265,14 +281,15 @@ particular commands. A check tied to a command checks that act and runs with it.
 
 Acts on the whole state keep every check over the whole state.
 
-Still whole-state: acts not named above, a visit's own rules, a look for due work that finds some, the
+Still whole-state: acts not named above, a look for due work that finds some, a guest's perceptions
+feed, the visitor map and plot reads, which read the place from PostgreSQL each time, the
 schedule queue an owner passes with each act (created and checked whole as input), and reading
 `live.state` after an act on a place. The header row holds every collection not rowed, such as lifecycle
 households, so it is read and hashed whole.
 
 ## Measuring an act
 
-`pnpm run measure:act` times acts through a place owner's journal on PostgreSQL, at 128, 1,280, 12,800
+`pnpm run measure:act` times acts, and a visitor's look, through a place owner's journal on PostgreSQL, at 128, 1,280, 12,800
 and 50,000 things, with the others in other places and all in the act's own place. It prints a Markdown
 table of median milliseconds: the look for due work, the kernel, PostgreSQL and the rest. It takes one to
 two minutes, needs PostgreSQL on the machine as the database tests do, and holds no act to a time.

@@ -233,6 +233,19 @@ export function perceivesVisitor(
   );
 }
 
+/** The perception policy an installed pack declares, if it does. */
+export function installedPerceptionPolicy(installed: Pick<InstalledWorldResources, "resources">) {
+  return perceptionPolicyOf(
+    installed.resources
+      .filter((r) => r.kind === "policies")
+      .map(({ id, version, content, path }) => ({
+        id,
+        version,
+        value: decodeResource(content, path),
+      })),
+  );
+}
+
 /**
  * Whether `personaId`, at `spaceId`, sees the other visitors there as a scene observer does: every
  * visitor without a perception policy, else only with its full sight (the roster's rule).
@@ -243,15 +256,7 @@ export function seesVisitorsAt(
   spaceId: SpaceId,
   personaId: string,
 ) {
-  const policy = perceptionPolicyOf(
-    installed.resources
-      .filter((r) => r.kind === "policies")
-      .map(({ id, version, content, path }) => ({
-        id,
-        version,
-        value: decodeResource(content, path),
-      })),
-  );
+  const policy = installedPerceptionPolicy(installed);
   if (!policy) return true;
   const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
   return perceivesVisitor(state, policy, anchor, `presence:visitor:${state.revision}`, "sight");

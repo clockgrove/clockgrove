@@ -320,6 +320,17 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
  */
 export function withBrought(policy: VisitorMap, brought: readonly BroughtThing[]): VisitorMap {
   if (brought.length === 0) return policy;
+  // One map per pack and list, so what the kernel indexes of it is found again by the next act or look.
+  const maps = broughtMaps.get(policy) ?? new WeakMap<readonly BroughtThing[], VisitorMap>();
+  broughtMaps.set(policy, maps);
+  const map = maps.get(brought) ?? mapWithBrought(policy, brought);
+  maps.set(brought, map);
+  return map;
+}
+
+const broughtMaps = new WeakMap<VisitorMap, WeakMap<readonly BroughtThing[], VisitorMap>>();
+
+function mapWithBrought(policy: VisitorMap, brought: readonly BroughtThing[]): VisitorMap {
   return {
     ...policy,
     entities: [

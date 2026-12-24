@@ -3,6 +3,7 @@ import {
   createWorldState,
   parseSpatialRegion,
   reduceWorldEvent,
+  type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
@@ -25,7 +26,7 @@ import {
   worldRows,
   worldStateFingerprint,
 } from "../src/index.js";
-import { containmentFixture, containmentInput } from "./containment.scenario.js";
+import { containmentFixture, containmentInput, fixturePayload } from "./containment.scenario.js";
 import { SCRIPTED_SPEC, SNACK_SPEC, utilityWorld } from "./decisions.scenario.js";
 import {
   BATCH_SPEC,
@@ -34,7 +35,12 @@ import {
   ecologyWorld,
   MIXED_SPEC,
 } from "./ecology.scenario.js";
-import { commandInput, type EnvironmentWorld } from "./environment.scenario.js";
+import {
+  commandInput,
+  type EnvironmentWorld,
+  environmentWorld,
+  KINDS_SPEC,
+} from "./environment.scenario.js";
 import { lifeWorld, lifeWorldFromSample, SURE_SPEC } from "./lifecycle.scenario.js";
 import { scenarioInput, scenarios } from "./weather-needs.scenario.js";
 
@@ -356,6 +362,102 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
   for (const steps of counted) expect(steps).toEqual(expected);
 });
 
+it("putting a thing in another, and a replayed passing of time, take the same steps at every size", async () => {
+  const base = await containmentFixture();
+  const { object } = fixturePayload(base, "bowl");
+  const thing = (objectId: string, spaceId: string) => ({
+    ...object.spatial,
+    objectId,
+    archetypeId: object.archetypeId,
+    containment: object.containment,
+    spaceId,
+  });
+  const counted: unknown[] = [];
+  for (const size of SIZES) {
+    const state = createWorldState({
+      ...base.partition.state,
+      entities: [
+        thing("bowl", "fixture-space"),
+        thing("cup", "fixture-space"),
+        ...Array.from({ length: size - 2 }, (_, index) =>
+          thing(farId(index), `far-${index % FAR_SPACES}`),
+        ),
+      ],
+    } as unknown as WorldState);
+    const live = LiveWorld.from(state);
+    const again = live.fork();
+    const world = { ...base, partition: { ...base.partition, state: live.current } };
+    const put = containmentInput(world, "containment.put", {
+      schemaVersion: 1,
+      objectId: "cup",
+      containerId: "bowl",
+    });
+    const act = measure(live, () => executeWorldKernel(put, { mode: "production", live }));
+    if (!act.result.ok) throw new Error(act.result.error.path);
+    expect(act.result.result.access).toEqual({
+      reads: [
+        ["thing", "bowl"],
+        ["thing", "cup"],
+        ["world", "header"],
+      ],
+      writes: [
+        ["thing", "cup"],
+        ["world", "header"],
+      ],
+    });
+    // The event it wrote replays on the same place, and the passing of time on the header alone.
+    const [event] = act.result.result.events;
+    const replay = measure(again, () => again.replay(event!));
+    expect(again.stateHash).toBe(live.stateHash);
+    const { revision, simulationTime } = again.current;
+    const passed = {
+      ...event!,
+      type: "time.advanced",
+      sourceRevision: revision,
+      revision: revision + 1n,
+      simulationTime: simulationTime + 5n,
+      payload: {},
+    } as unknown as WorldEvent;
+    const time = measure(again, () => again.replay(passed));
+    expect(time.result).toEqual({ reads: [["world", "header"]], writes: [["world", "header"]] });
+    if (size === SIZES[0]) {
+      const whole = executeWorldKernel(
+        { ...put, partition: { ...base.partition, state } },
+        { mode: "production" },
+      );
+      if (!whole.ok) throw new Error(whole.error.path);
+      same({ ...act.result.result }, { ...whole.result, access: act.result.result.access });
+      same(again.state, reduceWorldEvent(whole.result.state, passed));
+    }
+    counted.push({ act: act.steps, replay: replay.steps, time: time.steps });
+  }
+  expect(counted[0]).toMatchObject({
+    act: { reads: 3, writes: 2, materialized: 0 },
+    replay: { reads: 3, writes: 2, materialized: 0 },
+    time: { reads: 1, writes: 1, lookups: 0, materialized: 0 },
+  });
+  for (const steps of counted) expect(steps).toEqual(counted[0]);
+});
+
+it("a look refused before it runs again on the whole state still reports what it read", async () => {
+  const start = await environmentWorld(KINDS_SPEC);
+  const live = LiveWorld.from(start.state);
+  const look = commandInput({ ...start, state: live.current }, "world.advance", "narrow", {
+    targetTime: start.state.simulationTime + 20_000n,
+    maxInputs: 64,
+    maxEvents: 1,
+    lazy: true,
+  });
+  const refused = executeWorldKernel(look, { mode: "production", live });
+  expect(refused).toMatchObject({
+    ok: false,
+    error: { code: "invalid-input", path: "payload.maxEvents" },
+    access: { writes: [] },
+  });
+  const reads = refused.ok ? [] : (refused.access?.reads ?? []);
+  for (const [table, key] of live.rows()) expect(reads).toContainEqual([table, key]);
+});
+
 it("acts on a place agree with the whole world over a long random run", async () => {
   const base = await yard();
   const live = LiveWorld.from(worldOf(base.partition.state, 256));
@@ -452,6 +554,7 @@ it("a look for due work reads only what time changes, and finds what the whole w
           table === "thing" &&
           (value as { movement?: { status: string } }).movement?.status === "active",
       );
+      const rows = [...live.rows()].map(([table, key]) => `${table}\n${key}`);
       // Test mode runs a look kept on its place on the whole world too, and refuses one that differs.
       const look = executeWorldKernel(
         lookForDueWork(world, `${name}-${world.state.simulationTime}`, 70n),
@@ -459,6 +562,12 @@ it("a look for due work reads only what time changes, and finds what the whole w
       );
       if (!look.ok) throw new Error(`${name} ${world.state.simulationTime}: ${look.error.path}`);
       const { place, access } = look.result;
+      // One that found something decided on the whole state: the food a hungry resident sets out for
+      // is among what it read, wherever it is.
+      if (place === undefined) {
+        const read = new Set(access!.reads.map((address) => address.join("\n")));
+        expect(rows.filter((row) => !read.has(row))).toEqual([]);
+      }
       looks[place === undefined ? "something" : "nothing"] += 1;
       // A look run again on the whole state still reports what it first read, every actor included.
       const actors = world.schedules.map((item) => (item.payload as { objectId: string }).objectId);
