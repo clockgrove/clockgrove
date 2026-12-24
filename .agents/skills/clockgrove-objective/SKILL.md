@@ -61,3 +61,5 @@ Answer all six in the plan comment before code, and in the PR body with `file:li
 - Never commit to `.github/`, `.agents/skills/` or `.claude/`. Add no tool-orchestration workflow, vendored tool code or secret.
 - Provider SDK types stay behind project-owned adapters. Cloudflare types stay in the runtime's Cloudflare entry and adapter modules.
 - PostgreSQL is the canonical durable history; nothing else becomes world-truth authority.
+
+[word-budget]: # (770)

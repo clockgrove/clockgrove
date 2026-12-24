@@ -53,3 +53,5 @@ The database attack suite (`tests/database/`) proves authorization and isolation
 ## Reject
 
 Authorization inferred from UI state, provider organization as world permission, "admin can edit any runtime row", client-supplied attribution, private cognition in generic search or projection, secrets shared across planes, logging everything for debugging.
+
+[word-budget]: # (720)
