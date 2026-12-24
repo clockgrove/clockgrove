@@ -29,6 +29,7 @@ import {
   type HintVerdict,
   journaledAction,
   ownJournal,
+  type PlayableGameSession,
   type PrivateGameDefinition,
   type RefereeMenu,
   type RefereeRuling,
@@ -59,6 +60,7 @@ import {
   type ForgetGone,
   finishDeskJob,
   gameMediaRoute,
+  openGameMedia,
   type PrivateGameDesk,
 } from "./private-game-media.js";
 import { everBrought, gameSender } from "./private-game-media-store.js";
@@ -186,7 +188,7 @@ const rules = new Map(
     mixed: "One substance in a holder",
     "burned-away": "A thing not burned to ash",
     absent: "A photo or recording of the visitor's own that passed the desk",
-    "not-media": "A photo or recording a visitor brought",
+    "not-media": "A photo, a recording or a film",
     unplayable: "A photo or recording to show or play",
     "no-player": "What it takes to play a recording",
   }),
@@ -1322,6 +1324,33 @@ export function openPrivateGames(options: {
     // Whoever left the game may still delete what they brought; anything else is for its players.
     const member = store.membership(gameId, viewer) !== undefined;
     if (!member && route !== "erase") return json({ error: "unknown-game" }, 404);
+    if (route === "open") {
+      const { allowedMedia = [], guestMedia, entities } = options.definition.policy;
+      const { tenantId, worldId } = guestScope() as unknown as RuntimeScope;
+      try {
+        const { status, body: answer } = await openGameMedia(
+          {
+            desk: options.mediaDesk,
+            store,
+            world: { tenantId, worldId },
+            allowed: allowedMedia,
+            // As in the shared world: the pack grants its guests, a member's token its bearer.
+            granted:
+              player.issuer === guest.issuer
+                ? guestMedia
+                : (await verifier.facts(credential)).media,
+            assetOf: (thing) => entities.find(({ id }) => id === thing)?.media?.assetId,
+          },
+          value as Record<string, unknown>,
+          { gameId, viewer },
+        );
+        return json(answer, status);
+      } catch (error) {
+        if (error instanceof ContractDecodeError)
+          return json({ error: "invalid-body", reason: error.message }, 400);
+        throw error;
+      }
+    }
     if (!options.mediaDesk)
       return json(
         {
@@ -2394,6 +2423,18 @@ export function openPrivateGames(options: {
           response: json(status === 200 ? tagged(data) : data, status),
           call: callRecord(note, outcome),
         });
+        const whoLeft = (game: PlayableGameSession, thing: string) => {
+          if (!thing || thing.length > 512)
+            return result({ error: "invalid-query" }, 400, "invalid-query");
+          const left = game.whoLeft?.(thing);
+          if (!left) return result({ error: "unknown-thing" }, 404, "unknown-thing");
+          if ("refusal" in left) {
+            const { code, reason } = left.refusal;
+            return result({ error: code, reason }, 409, code);
+          }
+          const { gameId, guestId } = game.read();
+          return result({ gameId, guestId, ...left });
+        };
         // An inspecting owner without conversation access never reads the player's words.
         const start = saved.journal[0];
         const conversation =
@@ -2447,6 +2488,8 @@ export function openPrivateGames(options: {
               return badQuery();
             return result(previewHint(game, level));
           }
+          const left = searchParams.get("left");
+          if (left !== null) return searchParams.size === 2 ? whoLeft(game, left) : badQuery();
           const topic = searchParams.get("topic");
           const event = searchParams.get("event");
           if (searchParams.size === 1 || (searchParams.size === 2 && topic === "refusal"))
@@ -2575,6 +2618,11 @@ export function openPrivateGames(options: {
           case "why": {
             if (!searchParams.size)
               return result({ refusal: saved.refusal && explain(saved.refusal, inspect) });
+            const left = searchParams.get("left");
+            if (left !== null)
+              return searchParams.size === 1
+                ? whoLeft(game, left)
+                : result({ error: "invalid-query" }, 400, "invalid-query");
             // The causes behind a thing, in words only where this visitor perceived them.
             const about = searchParams.get("chain");
             if (about !== null) {

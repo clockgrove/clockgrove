@@ -6,13 +6,14 @@ import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE, GUEST_TALK_ROUTE } from "../guest-shared.js";
+import { NO_LINK } from "../media-open.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { refereeWord } from "../private-game-view.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
-import { type Fields, KEY_REUSED, KEYED, key, list, message, object } from "./schema.js";
+import { type Fields, KEY_REUSED, KEYED, key, list, message, object, presents } from "./schema.js";
 
 /** A personal-details answer: the command was held before anything was kept. */
 function personalDetailsHold(body: unknown) {
@@ -371,7 +372,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const result = canonical(body);
     const value = message(result?.value);
     if (value?.status === "committed") {
-      const event = list(result?.events).find(({ type }) => type === "visitor.referee");
+      const events = list(result?.events);
+      const event = events.find(({ type }) => type === "visitor.referee");
+      const played = events.find(({ type }) => type === "visitor.media");
       const ruling = message(message(event?.payload)?.outcome);
       if (ruling?.code)
         return { status: "refused", code: ruling.code, reason: plain(ruling.code, ruling.reason) };
@@ -380,6 +383,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         status: "committed",
         placeId: value.visitorSpaceId,
         ...(typeof value.brought === "string" && { thingId: value.brought }),
+        ...(played && { eventId: played.eventId }),
         ...(ruling && { ruling: { ...ruling, reason }, text: reason }),
       } as Fields;
     }
@@ -790,6 +794,25 @@ const retryable = new Set<string>();
 /** The command types the defined `shared_*` tools build, and so the only ones `shared_retry` resubmits. */
 export const retryableCommands: ReadonlySet<string> = retryable;
 
+/** A committed play's result with what the player's app may open of it, or why it has only words. */
+async function withOpened(shared: SharedPlay, token: string, result: Fields, presents: unknown) {
+  const outcome = message(result.outcome);
+  if (outcome?.status !== "committed" || outcome.eventId === undefined) return result;
+  try {
+    const { ok: _ok, ...media } = await shared.observe(
+      "/v1/runtime/media/open",
+      token,
+      await shared.scopeOf(token),
+      { event: outcome.eventId, ...(presents !== undefined && { presents }) },
+    );
+    return { ...result, media };
+  } catch (error) {
+    // The play stands, and its words were answered with it, whatever became of the file.
+    const reason = error instanceof SharedRefusal ? error.body.reason : undefined;
+    return { ...result, media: { reason: reason ?? NO_LINK } };
+  }
+}
+
 /** Defines one `shared_*` tool: its refusals answered as the tool's error, its result as structured content. */
 export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly name: string;
@@ -800,13 +823,19 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly readOnly?: boolean;
   /** Each `visitor.*` command type the tool submits; a pending one of these `shared_retry` resends. */
   readonly commands?: readonly string[];
+  /**
+   * The tool may play a photo or recording: it takes an optional `presents`, and a committed play is
+   * answered with the `media` the player's app may open. Asked anew on every repeat, never kept.
+   */
+  readonly opens?: boolean;
   /** Takes an optional `key` that makes repeating the same action answer as the first did. */
   readonly keyed?: boolean;
 }): GuestTool {
-  const { name, run, readOnly = false, commands = [], keyed = false } = spec;
+  const { name, run, readOnly = false, commands = [], keyed = false, opens = false } = spec;
   const description = keyed ? `${spec.description}${KEYED}` : spec.description;
-  const properties = keyed ? { ...spec.properties, key } : spec.properties;
-  const optional = keyed ? [...(spec.optional ?? []), "key"] : (spec.optional ?? []);
+  const extra = { ...(opens && { presents }), ...(keyed && { key }) };
+  const properties = { ...spec.properties, ...extra };
+  const optional = [...(spec.optional ?? []), ...Object.keys(extra)];
   for (const type of commands) retryable.add(type);
   return defineGuestTool({
     names: [name],
@@ -829,8 +858,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               WORLD_MCP_READ_MAX_ARGUMENT_BYTES
             )
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
-            const { key: chosen, ...rest } = args as Record<string, unknown>;
-            const result =
+            // What the app presents decides no action, so a repeat may say it differently.
+            const { key: chosen, presents, ...rest } = args as Record<string, unknown>;
+            const answered =
               keyed && typeof chosen === "string"
                 ? await context.shared.keyed(
                     String(rest.token),
@@ -857,7 +887,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                         context,
                       ),
                   )
-                : await run(context.shared, args as Args, context);
+                : await run(context.shared, rest as Args, context);
+            const result = opens
+              ? await withOpened(context.shared, String(rest.token), answered, presents)
+              : answered;
             return {
               content: [{ type: "text" as const, text: JSON.stringify(result) }],
               structuredContent: result,

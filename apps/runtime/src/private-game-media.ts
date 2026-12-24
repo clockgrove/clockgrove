@@ -4,12 +4,19 @@ import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type BringingCap,
   type BringingPolicy,
+  CLIENT_PRESENTS,
   capBringing,
   decodeBringingCap,
+  exactKeys,
+  literal,
+  literalVersion,
+  type MediaKind,
+  mediaEntitlements,
+  string,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { broughtObjectId } from "@clockgrove/kernel";
-import type { GameEvent, GameRows } from "@clockgrove/simulator";
+import { type GameEvent, type GameRows, ownJournal } from "@clockgrove/simulator";
 import {
   answerMedia,
   type DeskAccess,
@@ -20,11 +27,13 @@ import {
   MEDIA_ROUTES,
   type MediaAnswer,
   type MediaDeskService,
+  type MediaRoute,
   type MediaWorld,
   mediaDeskConfig,
   mediaDeskFetch,
   mediaDeskSigner,
 } from "./media-desk.js";
+import { mediaOpening, NOT_OPENED } from "./media-open.js";
 import { deskSender, everBrought, type MediaDeskJob } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
 import type { RuntimeScope } from "./types.js";
@@ -72,6 +81,58 @@ export function gameMediaRoute(path: string) {
   return gameId && route ? { gameId, route } : undefined;
 }
 
+/**
+ * What a player of the game may open of `thing`, which their own last act showed or played: the
+ * shared world's rule, with that act in place of its event. An item deleted since opens for nobody.
+ */
+export async function openGameMedia(
+  {
+    desk,
+    store,
+    world,
+    allowed,
+    granted,
+    assetOf,
+  }: {
+    readonly desk: PrivateGameDesk | undefined;
+    readonly store: GameStore;
+    readonly world: MediaWorld;
+    readonly allowed: readonly MediaKind[];
+    readonly granted: readonly MediaKind[] | undefined;
+    /** The asset the pack's author gave a thing. */
+    readonly assetOf: (thing: string) => string | undefined;
+  },
+  body: Record<string, unknown>,
+  { gameId, viewer }: Pick<GameMediaCaller, "gameId" | "viewer">,
+): Promise<MediaAnswer> {
+  exactKeys(body, ["version", "thing"], ["presents"], "media");
+  literalVersion(body.version, 1, "media.version");
+  const thing = string(body.thing, "media.thing");
+  const presents =
+    body.presents === undefined
+      ? "text"
+      : literal(body.presents, CLIENT_PRESENTS, "media.presents");
+  const last = ownJournal(store.peek(gameId, viewer) ?? [], viewer).entries.findLast(
+    ({ entry }) => entry.kind === "action" || entry.kind === "undo",
+  )?.entry;
+  const refused: MediaAnswer = { status: 404, body: { ...NOT_OPENED } };
+  if (last?.kind !== "action" || last.event.kind !== "played" || !("objectId" in last.event))
+    return refused;
+  const { objectId, medium, mediaId } = last.event;
+  if (thing !== objectId && !("objectId" in last.action && last.action.objectId === thing))
+    return refused;
+  const held = mediaId === undefined ? undefined : store.media.holder(gameId, mediaId);
+  if (mediaId !== undefined && !held?.held) return refused;
+  const opening = await mediaOpening(
+    { kind: medium, mediaId, assetId: assetOf(objectId) },
+    mediaEntitlements(allowed, granted, { presents, budgetSpent: false }),
+    desk,
+    world,
+    deskSender(gameId, viewer),
+  );
+  return { status: 200, body: { ...opening } };
+}
+
 /** One caller of one game's media routes. */
 export interface GameMediaCaller {
   readonly gameId: string;
@@ -104,7 +165,7 @@ export async function answerGameMedia(
       by: "bringer" | "owner" | "desk",
     ) => { turns: number; journal: GameEvent[]; rows: GameRows } | undefined;
   },
-  route: NonNullable<ReturnType<typeof gameMediaRoute>>["route"],
+  route: MediaRoute,
   body: Record<string, unknown>,
   { gameId, viewer, owner }: GameMediaCaller,
 ): Promise<MediaAnswer> {

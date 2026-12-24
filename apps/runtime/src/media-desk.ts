@@ -8,6 +8,8 @@
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type BringingView,
+  CLIENT_PRESENTS,
+  type ClientPresents,
   ContractDecodeError,
   decodeBrowserScope,
   decodeOpaqueId,
@@ -571,7 +573,7 @@ export async function mediaNotice(
   const words = {
     seenBy: wordsOnly
       ? "The media desk deletes your file once it is checked, and only its description stays. You can read it, and so can the world's owner, who runs the desk. Nobody else in this world can, unless you bring it into the world: then those in the room when it is shown or played, characters too, learn its words."
-      : "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else in this world can open it. If you bring it into the world, those in the room when it is shown or played, characters too, learn its words.",
+      : "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else can open it unless you bring it into the world: then whoever finds it can show or play it, and open the file through a link that works for a few minutes. Those in the room, characters too, learn its words.",
     checkedBy: [
       ...(photo ? PHOTO_SERVICES : []),
       ...(sound ? SOUND_SERVICES : []),
@@ -583,7 +585,7 @@ export async function mediaNotice(
             "What you bring stays in this game: when the game expires, its files and words are erased.",
           ]
         : []),
-      "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads; erase what you brought to remove that too.",
+      "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads; erase what you brought to remove that too.",
     ].join(" "),
   };
   const bytes = new TextEncoder().encode(JSON.stringify(words));
@@ -1014,7 +1016,9 @@ export type MediaRoute =
   | "collect"
   | "link"
   | "erase";
-export const MEDIA_ROUTES: Readonly<Record<string, MediaRoute>> = {
+/** `open` also answers in a world without a desk, for what its pack's author put there. */
+export type MediaPath = MediaRoute | "open";
+export const MEDIA_ROUTES: Readonly<Record<string, MediaPath>> = {
   "/v1/runtime/media/status": "status",
   "/v1/runtime/media/consent": "consent",
   "/v1/runtime/media/report": "report",
@@ -1022,6 +1026,7 @@ export const MEDIA_ROUTES: Readonly<Record<string, MediaRoute>> = {
   "/v1/runtime/media/receipt": "receipt",
   "/v1/runtime/media/collect": "collect",
   "/v1/runtime/media/link": "link",
+  "/v1/runtime/media/open": "open",
   "/v1/runtime/media/erase": "erase",
 };
 
@@ -1036,6 +1041,9 @@ export interface MediaRequest {
   readonly ticketId?: string;
   /** Consent: the version of the notice the player says yes to, or false to take the yes back. */
   readonly agree?: string | false;
+  /** Open: the caller's own play, and what their app can present (`text` when it doesn't say). */
+  readonly event?: string;
+  readonly presents?: ClientPresents;
   /** Report: what the desk answered, or `unreachable`. */
   readonly outcome?: MediaOutcome;
 }
@@ -1060,7 +1068,7 @@ export function mediaFilters(view: BringingView): MediaFilters {
 }
 
 const scopeKeys = ["version", "tenantId", "worldId", "timelineId", "spaceId"];
-const routeKeys: Record<MediaRoute, readonly string[]> = {
+const routeKeys: Record<MediaPath, readonly string[]> = {
   status: [],
   consent: ["agree"],
   ticket: ["kind"],
@@ -1068,6 +1076,7 @@ const routeKeys: Record<MediaRoute, readonly string[]> = {
   receipt: ["receipt"],
   collect: ["ticketId"],
   link: ["item"],
+  open: ["event"],
   erase: ["item"],
 };
 
@@ -1077,13 +1086,14 @@ const uuid = (value: unknown, path: string, what: string): string => {
   return text;
 };
 
-export function decodeMediaRequest(route: MediaRoute, value: unknown): MediaRequest {
+export function decodeMediaRequest(route: MediaPath, value: unknown): MediaRequest {
   const v = record(value, "media");
   // An erase names its item, or the receipt that proves the item the sender's, for one the
   // world never kept, or the thing it became.
   const other = route === "erase" && ["receipt", "thing"].find((field) => field in v);
   const fields = other ? [other] : routeKeys[route];
-  exactKeys(v, [...scopeKeys, ...fields], route === "receipt" ? ["ticketId"] : [], "media");
+  const optional = { receipt: ["ticketId"], open: ["presents"] }[route as string] ?? [];
+  exactKeys(v, [...scopeKeys, ...fields], optional, "media");
   literalVersion(v.version, 1, "media.version");
   const scope = decodeBrowserScope({
     tenantId: v.tenantId,
@@ -1100,6 +1110,14 @@ export function decodeMediaRequest(route: MediaRoute, value: unknown): MediaRequ
       throw new ContractDecodeError("media.agree", "expected a notice version or false");
     return { scope, agree: notice };
   }
+  if (route === "open")
+    return {
+      scope,
+      event: decodeOpaqueId(v.event, "EventId", "media.event"),
+      ...(v.presents !== undefined && {
+        presents: literal(v.presents, CLIENT_PRESENTS, "media.presents"),
+      }),
+    };
   if (route === "report")
     return {
       scope,

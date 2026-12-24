@@ -1,3 +1,4 @@
+import { CLIENT_PRESENTS } from "@clockgrove/contracts";
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 
 export const text = { type: "string", minLength: 1 } as const;
@@ -46,3 +47,14 @@ export const KEY_REUSED = {
   error: "key-reused",
   reason: "This key was already used for a different action; send a new key for a new action.",
 };
+
+/** What the player's app can show, for a tool that may open a photo or recording. */
+export const presents: JsonSchemaType = {
+  type: "string",
+  enum: [...CLIENT_PRESENTS],
+  description:
+    "What this app can show the player: pictures, sound, both or only text (the default). It decides whether `media` holds the file or only why there are words.",
+};
+/** What a play's `media` holds, for the descriptions of the tools that answer it. */
+export const OPENS =
+  " With `presents`, `media` holds what your app can open: `file` (its `url` works for `expiresInS` seconds and stops when the item is deleted; give it only to this player) or the world's own `assetId`, else the `reason` there are only words, which carry everything.";
