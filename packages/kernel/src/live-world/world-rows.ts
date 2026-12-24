@@ -349,8 +349,10 @@ export interface PlaceSeeds {
   /** Things read with their whole space. */
   readonly things?: readonly string[];
   readonly spaces?: readonly string[];
-  /** Things read with what holds or shelters them, but not their spaces. */
+  /** Things read with what holds or shelters them and what is in them, but not their spaces. */
   readonly named?: readonly string[];
+  /** Things a rule only asks about: read with what holds or shelters them, never what is in them. */
+  readonly referenced?: readonly string[];
   /**
    * Read what time alone can change, wherever it is: every plant, perishable and water holder, and
    * the covers a walking actor may pass under. Every actor, and so every life, is read anyway.
@@ -638,7 +640,9 @@ function placeChanges(
 
 /**
  * Events whose reducer reads only the things they name, those things' place and the header, which
- * holds the clock, the weather, its environment and the surface zones the rain settles.
+ * holds the clock, the weather, its environment, the surface zones, promises, trades, plots,
+ * processes and confrontations. A birth is not one: whether it moves the dead out depends on how
+ * many things the world holds. Nor are the edits an author makes to the world itself.
  */
 const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "object.settled",
@@ -660,6 +664,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "lifecycle.died",
   "lifecycle.successor-intended",
   "movement.started",
+  "movement.region-entered",
   "movement.region-exited",
   "movement.region-remained",
   "movement.portal-crossed",
@@ -672,9 +677,45 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "resource.consumed",
   "resource.transferred",
   "resource.spoiled",
+  "resource.appeared",
   "resource.weather-integrated",
+  "resource.boundary-exchanged",
+  "resource.boundary-paid",
+  "resource.purchase-granted",
+  "resource.purchase-refunded",
+  "boundary.departed",
+  "boundary.returned",
+  "object.created",
+  "portal.opened",
+  "portal.closed",
+  "plot.granted",
+  "plot.watered",
+  "plot.cleared",
+  "plot.planted",
+  "plot.seeds-gathered",
+  "trade.offered",
+  "trade.settled",
+  "trade.withdrawn",
+  "process.command-attempted",
+  "confrontation.started",
+  "confrontation.opened",
+  "confrontation.resolved",
+  "social.promised",
+  "social.promise-kept",
+  "social.promise-broken",
+  "social.promise-expired",
+  "social.waited",
+  "social.refused",
+  "social.told",
+  "social.taught",
+  "social.lead-offered",
+  "social.lead-followed",
+  "social.demonstrated",
   "environment.phase-changed",
   "surface.band-crossed",
+  "surface.interacted",
+  "surface.carried-drained",
+  "surface.repaired",
   "weather.changed",
   "weather.transitioned",
 ]);
@@ -691,6 +732,17 @@ const REPLAYED_THINGS = [
   "consumerId",
   "sourceObjectId",
   "childId",
+  "actorId",
+  "toActorId",
+  "granteeActorId",
+  "promisorId",
+  "recipientId",
+  "portalId",
+  "plantId",
+  "playerId",
+  "residentId",
+  "playerTo",
+  "residentTo",
 ] as const;
 
 /**
@@ -945,8 +997,9 @@ export class LiveWorld implements LiveRows<WorldState> {
 
   /**
    * The place an act on `seeds` reads: the header; every thing in the seeds' spaces and the
-   * spaces of the things named; every actor and every portal; whatever holds, shelters or is in
-   * one of those; for `timed` seeds, what time alone changes; and their per-thing records. Read in
+   * spaces of the things named, with whatever holds, shelters or is in one of those; every actor,
+   * every portal, what is `referenced` and, for `timed` seeds, what time alone changes, each with
+   * only what holds or shelters it; and their per-thing records. Read in
    * a transaction, through the place indexes, so its cost is the place's size, not the world's.
    * When those rows are not a valid state on their own, the place is the whole state (`whole`),
    * read in the same transaction.
@@ -963,7 +1016,7 @@ export class LiveWorld implements LiveRows<WorldState> {
   }
 
   /**
-   * Applies one journaled event. `time.advanced` reads and writes the header alone. One that changes
+   * Applies one journaled event. `time.advanced` reads and writes the header alone. One that reads
    * only the header and the things it names (`REPLAYED_ON_A_PLACE`) runs on their place and writes
    * only its changed rows. Any other, or one the place cannot take, runs on the whole state.
    */
@@ -973,11 +1026,19 @@ export class LiveWorld implements LiveRows<WorldState> {
     if (!REPLAYED_ON_A_PLACE.has(event.type))
       return this.adopt(reduceWorldEvent(this.state, event));
     const payload = event.payload as Readonly<Record<string, unknown>>;
-    // A routine's choice names its target within the action chosen.
-    const { action } = payload;
+    // A routine's choice names its target within the action chosen, and a creation what holds or
+    // shelters the thing within the thing made.
+    const { action, object } = payload;
     const things = [
       ...REPLAYED_THINGS.map((name) => payload[name]),
       isRecord(action) ? action.targetObjectId : undefined,
+      ...(isRecord(object)
+        ? [
+            object.objectId,
+            object.locationId,
+            isRecord(object.containment) ? object.containment.containerId : undefined,
+          ]
+        : []),
     ].filter((id): id is string => typeof id === "string");
     const transaction = this.#rows.begin();
     let view: PlaceView | undefined;
@@ -1046,21 +1107,30 @@ export class LiveWorld implements LiveRows<WorldState> {
     if (!header.rowed.includes("thing")) return undefined;
     const things = new Map<string, Readonly<Record<string, unknown>>>();
     const queue: string[] = [];
-    const want = (id: unknown): void => {
-      if (typeof id !== "string" || id.length === 0 || things.has(id)) return;
-      const thing = transaction.read("thing", id);
-      if (!isRecord(thing)) return;
-      things.set(id, thing);
-      queue.push(id);
+    // The things of the act's own place, read with what is in them. Any other is there only because
+    // a rule asks about it, and what else its shelter or container holds is no part of the act.
+    const local = new Set<string>();
+    const want = (id: unknown, isLocal = false): void => {
+      if (typeof id !== "string" || id.length === 0) return;
+      const known = things.has(id);
+      if (!known) {
+        const thing = transaction.read("thing", id);
+        if (!isRecord(thing)) return;
+        things.set(id, thing);
+      }
+      const joins = isLocal && !local.has(id);
+      if (joins) local.add(id);
+      if (joins || !known) queue.push(id);
     };
     const spaces = new Set(seeds.spaces ?? []);
     for (const id of seeds.things ?? []) {
-      want(id);
+      want(id, true);
       const spaceId = things.get(id)?.spaceId;
       if (typeof spaceId === "string") spaces.add(spaceId);
     }
-    for (const space of spaces) for (const id of this.#indexes.keys("space", space)) want(id);
-    for (const id of seeds.named ?? []) want(id);
+    for (const space of spaces) for (const id of this.#indexes.keys("space", space)) want(id, true);
+    for (const id of seeds.named ?? []) want(id, true);
+    for (const id of seeds.referenced ?? []) want(id);
     // Rules an act runs read every actor (its decision queue, wellbeing and lifecycle) and every
     // portal (the sides of a guarded anchor graph), wherever they are.
     for (const id of this.#indexes.keys("actor", "actor")) want(id);
@@ -1086,12 +1156,14 @@ export class LiveWorld implements LiveRows<WorldState> {
     for (let next = 0; next < queue.length; next += 1) {
       const id = queue[next]!;
       const thing = things.get(id)!;
-      want(thing.locationId);
-      want(isRecord(thing.containment) ? thing.containment.containerId : undefined);
+      const isLocal = local.has(id);
+      want(thing.locationId, isLocal);
+      want(isRecord(thing.containment) ? thing.containment.containerId : undefined, isLocal);
       // An actor's chosen action names its target, which may be anywhere.
       want(isRecord(thing.selectedAction) ? thing.selectedAction.targetObjectId : undefined);
-      for (const other of this.#indexes.keys("location", id)) want(other);
-      for (const other of this.#indexes.keys("container", id)) want(other);
+      if (!isLocal) continue;
+      for (const other of this.#indexes.keys("location", id)) want(other, true);
+      for (const other of this.#indexes.keys("container", id)) want(other, true);
     }
     const state: Record<string, unknown> = { ...header.state };
     for (const collection of WORLD_ROW_COLLECTIONS) {

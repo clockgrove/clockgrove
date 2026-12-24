@@ -806,7 +806,7 @@ export class PostgreSqlCommandOwner {
       const { anchor, burning } = standing;
       const glance = kept.glance(scope, personaId, {
         spaces: anchor === null ? [] : [anchor],
-        named: [...named, ...burning],
+        referenced: [...named, ...burning],
       });
       if (
         glance === undefined ||

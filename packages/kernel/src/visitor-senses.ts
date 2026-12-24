@@ -248,7 +248,11 @@ type Space = VisitorMap["spaces"][number];
 // new maps around a pack's lists (its facts, the rooms visitors built), and finds the indexes again.
 const itemIndexes = new WeakMap<VisitorMap["entities"], ItemIndex>();
 const spaceIndexes = new WeakMap<VisitorMap["spaces"], ReadonlyMap<string, Space>>();
-const foundIndexes = new WeakMap<readonly Condition[], ReadonlyMap<string, Condition>>();
+const conditionIndexes = new WeakMap<
+  readonly Condition[],
+  ReadonlyMap<string, readonly Condition[]>
+>();
+const playerIndexes = new WeakMap<VisitorMap["entities"], readonly Item[]>();
 
 function indexedItems({ entities }: Pick<VisitorMap, "entities">): ItemIndex {
   const index = op(itemIndexes.get(entities));
@@ -283,20 +287,33 @@ function indexedSpaces({ spaces }: Pick<VisitorMap, "spaces">): ReadonlyMap<stri
   return built;
 }
 
-/** The condition on finding the thing `id`, if the pack has one. */
-function foundCondition({ stateConditions }: VisitorMap, id: string): Condition | undefined {
-  if (!stateConditions) return undefined;
-  let index = op(foundIndexes.get(stateConditions));
+/** The pack's conditions on the state of the thing `id`, in pack order, found through its index. */
+export function visitorConditionsOf(
+  { stateConditions }: Pick<VisitorMap, "stateConditions">,
+  id: string,
+): readonly Condition[] {
+  if (!stateConditions) return [];
+  let index = op(conditionIndexes.get(stateConditions));
   if (!index) {
-    const built = new Map<string, Condition>();
+    const built = new Map<string, Condition[]>();
     for (const row of stateConditions) {
       visit();
-      if (row.state === "found" && !op(built.has(row.entityId))) op(built.set(row.entityId, row));
+      const rows = op(built.get(row.entityId));
+      if (rows) rows.push(row);
+      else op(built.set(row.entityId, [row]));
     }
     index = built;
-    op(foundIndexes.set(stateConditions, index));
+    op(conditionIndexes.set(stateConditions, index));
   }
-  return op(index.get(id));
+  return op(index.get(id)) ?? [];
+}
+
+/** The condition on finding the thing `id`, if the pack has one. */
+function foundCondition(policy: VisitorMap, id: string): Condition | undefined {
+  return visitorConditionsOf(policy, id).find((row) => {
+    visit();
+    return row.state === "found";
+  });
 }
 
 /** The pack's first item describing the thing `id`, found through the pack's index. */
@@ -356,15 +373,35 @@ function itemsById(policy: VisitorMap): ReadonlyMap<string, readonly Item[]> {
   return index;
 }
 
+/** The pack's items that some medium names as its player, in pack order; listed once per pack. */
+export function visitorMediaPlayers(policy: Pick<VisitorMap, "entities">): readonly Item[] {
+  let players = op(playerIndexes.get(policy.entities));
+  if (!players) {
+    const ids = new Set<string>();
+    for (const { media } of policy.entities) {
+      visit();
+      if (media?.playerId !== undefined) op(ids.add(media.playerId));
+    }
+    players = policy.entities.filter((item) => {
+      visit();
+      return op(ids.has(item.id));
+    });
+    op(playerIndexes.set(policy.entities, players));
+  }
+  return players;
+}
+
 /**
- * Builds a pack's look indexes (its spaces, and its items by thing and in pack order), once per
- * pack. They belong to the pack, not to any state: a host builds them when it loads the pack, and a
+ * Builds a pack's indexes (its spaces, its items by thing and in pack order, its conditions by thing
+ * and the players its media name), once per pack. They belong to the pack, not to any state: a host builds them when it loads the pack, and a
  * look that finds them missing builds them itself.
  */
 export function indexVisitorMap(policy: VisitorMap): void {
   indexedItems(policy);
   indexedSpaces(policy);
   itemsById(policy);
+  visitorConditionsOf(policy, "");
+  visitorMediaPlayers(policy);
 }
 
 /** The pack's space `id`, found through the pack's index. */

@@ -10,6 +10,7 @@ import type { MobilityState } from "./mobility.js";
 import {
   type VisitorSenses,
   visitorConditionDenial,
+  visitorConditionsOf,
   visitorItemById,
   visitorTargetDenial,
 } from "./visitor-senses.js";
@@ -174,8 +175,8 @@ export function visitorUseDenial(
   transition: VisitorUseTransition,
 ) {
   const { targetId, spaceId, use, condition } = transition;
-  for (const rule of policy.stateConditions ?? []) {
-    if (rule.entityId !== targetId || rule.state === "found") continue;
+  for (const rule of visitorConditionsOf(policy, targetId)) {
+    if (rule.state === "found") continue;
     const field = rule.state === "marked" ? "mark" : rule.state;
     if (condition[field] === previous?.[field]) continue;
     const denial = visitorConditionDenial(policy, state, spaceId, senses, rule, use);

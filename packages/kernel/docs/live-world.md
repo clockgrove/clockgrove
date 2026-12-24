@@ -178,10 +178,12 @@ moved is counted.
 
 ## Acts on a place
 
-A place is part of the live state: the header, every thing in some spaces (those named, and those
-of the things named), the things named without their spaces (`seeds.named`), every actor and every
-portal, whatever holds, shelters or is held or sheltered by one of those or is an actor's chosen
-target, and their per-thing records. Every actor is there because the decision queue, wellbeing
+A place is part of the live state. Its own things are every thing in some spaces (those named, and
+those of the things named), the things named without their spaces (`seeds.named`), and whatever
+holds, shelters or is held or sheltered by one of those. Beside them are the header, their per-thing
+records, and the things a rule only asks about: every actor and its chosen target, every portal, and
+what the owner lists in `seeds.referenced` (what burns or sounds, say). Each of these comes with only
+what holds or shelters it, never with what else that shelter or container holds. Every actor is there because the decision queue, wellbeing
 and lifecycle checks read all of them; every portal because the sides of a guarded anchor graph
 depend on all of them. The whole lineage of the dead is there too: no thing leads to it, and the
 living name their parents in it. Actors and the lineage have caps of their own, and portals belong
@@ -213,7 +215,7 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   act on the whole state. So does an act that finds its place cannot take the change (`NotOnAPlace`).
   Every check runs on the place, and the decision queue is checked whole: the place holds every
   actor and every thing a scheduled item names. The confrontations and the scripted cognition record
-  are checked whole too, so the place also holds each confrontation's origin with its space, each
+  are checked whole too, so the place also holds each confrontation's origin, each
   place an outcome sends someone to, and each target and attribution a scripted entry names. A pack
   is validated, and what an act reads of its ecology (each declaration's index, whether a plant
   spoils) prepared, once per pack, when a world is born or opened, so an act never traverses what
@@ -230,10 +232,11 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   whole state, and its access report keeps what the first try read. A pack with declared processes looks
   over the whole state.
 - `live.replay(event)` applies one journaled event. `time.advanced` reads and writes the header alone.
-  The events in `REPLAYED_ON_A_PLACE` read the header and the place of the things they name: every
-  event an act on a place emits, and most of what time does. A change of weather names no thing, and
-  the surface zones it settles are in the header. Any other event (a birth, say), or one the place
-  cannot take, runs on the whole state.
+  The events in `REPLAYED_ON_A_PLACE` read the header and the place of the things they name: all
+  but a birth, which may move the dead out of a full world, and the edits an author makes to the
+  world itself (its entities, portals, spaces, rules and assets). A change of weather names no thing,
+  and the surface zones it settles are in the header. Those others, or one the place cannot take, run
+  on the whole state.
 - `live.within(objectIds)` lists those things and everything inside them, through the container index.
 - `lookAsVisitorOnLiveWorld(policy, anchor, live, holders)` answers a look from the anchor's place:
   the anchor and, when the pack makes it dark, the spaces whose flames light it (`lookSpaces`). It
@@ -241,7 +244,8 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   keeps, changing only the entries an act changed; the look reads only the holders of the things in
   view. It finds the pack's items for the things in view through the pack's own indexes, built once
   per pack (`indexVisitorMap`, when a host loads the pack). A visitor's act finds what the pack says
-  of a thing, and whether senses matter at all, through the same indexes. They are kept by the
+  of a thing, the conditions on its state, the players its media name, and whether senses matter at
+  all, through the same indexes. They are kept by the
   pack's own lists, so a map made around those lists for one act finds them again. The ordinary
   `lookAsVisitor` keeps taking the possessions list and indexes it once per list.
 - In the runtime, a visitor's look is answered by the owner of their space (`SpaceDO.lookAround`),
@@ -256,6 +260,9 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
 `test/act-steps.journey.test.ts` counts the steps of moving a thing and of putting one in another,
 an undo, one look for due work, replayed events (time passing and weather among them) and one
 visitor's look at 128, 1,280, 12,800 and 50,000 things, and they are the same at every size.
+`test/place-steps.journey.test.ts` does so for a replayed walk into another region, for weather and
+an act elsewhere while a resident shares a shelter with every other thing, and for a visitor opening
+a box or playing a recording.
 
 ## Whole-state checks
 

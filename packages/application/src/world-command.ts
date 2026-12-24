@@ -1397,8 +1397,9 @@ export function perceptionNames({ actors, policy }: WorldPerceptionPolicy): Iter
  * What a visitor's act on a live world reads (#1964): the room they are in, or enter by, and the one
  * they move to; and, wherever they are, the things the act names, what its visitor and whoever it
  * gives to hold, what burns, what sounds, and whoever the world's perception policy names. The kernel's
- * place adds every actor and what is in each of these. `undefined` for an act that makes or removes
- * things or tends plants, and for a referee's, which read the world whole.
+ * place adds every actor, and what is inside the things the act names or those people hold.
+ * `undefined` for an act that makes or removes things or tends plants, and for a referee's, which
+ * read the world whole.
  */
 function visitorPlace(
   command: CommandEnvelope<string, unknown>,
@@ -1444,16 +1445,17 @@ function visitorPlace(
     ).spaces)
       if (id === anchor)
         for (const { name, to } of exits) if (name === payload.exit) spaces.push(to);
+  const referenced = new Set<string>();
   const receivers = new Set(named).add(personaId);
   for (const { objectId, holder } of locked.holdings?.possessions ?? [])
     if (receivers.has(holder.kind === "persona" ? holder.personaId : holder.objectId))
       named.add(objectId);
-  for (const id of locked.visitorSenses?.burning ?? []) named.add(id);
+  for (const id of locked.visitorSenses?.burning ?? []) referenced.add(id);
   for (const { entityId } of policy.standingSounds ?? [])
-    if (entityId !== undefined) named.add(entityId);
+    if (entityId !== undefined) referenced.add(entityId);
   for (const perceiver of perceivers)
-    if (perceiver) for (const name of perceptionNames(perceiver)) named.add(name);
-  return { spaces, named: [...named] };
+    if (perceiver) for (const name of perceptionNames(perceiver)) referenced.add(name);
+  return { spaces, named: [...named], referenced: [...referenced] };
 }
 
 function runKernel(

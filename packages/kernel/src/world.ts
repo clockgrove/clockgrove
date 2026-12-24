@@ -899,10 +899,10 @@ function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
     .filter((id): id is string => typeof id === "string");
   if (!timed && things.length === 0) return undefined;
   // The decision queue is checked whole, so each thing a scheduled item names is read too.
-  const named: string[] = [];
+  const referenced: string[] = [];
   // Whether whoever has something used up is a thing of the world is asked too.
   const sender: unknown = input.attribution.effectiveActorId;
-  if (command.type === "resource.consume" && typeof sender === "string") named.push(sender);
+  if (command.type === "resource.consume" && typeof sender === "string") referenced.push(sender);
   for (const item of Array.isArray(input.schedules)
     ? (input.schedules as readonly unknown[])
     : []) {
@@ -910,16 +910,16 @@ function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
       typeof item === "object" && item !== null
         ? (item as { readonly payload?: { readonly objectId?: unknown } | null }).payload
         : undefined;
-    if (typeof payload?.objectId === "string") named.push(payload.objectId);
+    if (typeof payload?.objectId === "string") referenced.push(payload.objectId);
   }
-  // Confrontations are checked whole with each act: each origin is read with its space, and each
-  // place an outcome sends someone to is read too. Their actors are read with every actor.
+  // Confrontations are checked whole with each act: each origin, and each place an outcome sends
+  // someone to, is read too. Their actors are read with every actor.
   for (const declaration of policy.confrontations ?? []) {
-    things.push(declaration.at);
+    referenced.push(declaration.at);
     for (const outcome of Object.values(declaration.outcomes))
-      named.push(outcome.playerTo, outcome.residentTo);
+      referenced.push(outcome.playerTo, outcome.residentTo);
   }
-  return { things, named, ...(timed ? { timed: true as const } : {}) };
+  return { things, referenced, ...(timed ? { timed: true as const } : {}) };
 }
 
 function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefined): WorldState {

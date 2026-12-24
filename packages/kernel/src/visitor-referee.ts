@@ -16,6 +16,7 @@ import {
   nameReading,
   type VisitorSenses,
   visitorConditionDenial,
+  visitorConditionsOf,
   visitorDiscoveryCandidates,
   visitorHandle,
   visitorItemById,
@@ -219,9 +220,10 @@ export function visitorRefereeChoices(
 type RefereeOffer = (typeof strikes)[number] | { kind: "found"; thing: string };
 
 function conditionsFor(policy: VisitorMap, id: string, thing: string) {
-  return (policy.stateConditions ?? [])
-    .filter((rule) => rule.entityId === id)
-    .map(({ entityId: _id, ...facts }) => ({ thing, ...facts }));
+  return visitorConditionsOf(policy, id).map(({ entityId: _id, ...facts }) => ({
+    thing,
+    ...facts,
+  }));
 }
 
 function discover(
