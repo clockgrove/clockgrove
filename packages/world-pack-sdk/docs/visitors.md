@@ -15,6 +15,9 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
   before the name, such as `"a"` or `"some"` for some water. Never declare both. A name that
   declares neither carries nothing extra. Private-game answers carry the declaration next to
   the name.
+- An entity that is a character may say `unavailable`, at most 500 characters: its own words when it
+  cannot answer a [guest](../../../docs/protocols/guest-talk.md), for instance past the
+  owner's budget. Without one it says "I can't talk just now."
 - Optional `opening` is a premise of one or two sentences, at most 512 characters (the scene
   protocol's limit on spoken text). A private game's start response carries it.
 

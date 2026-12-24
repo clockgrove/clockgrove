@@ -16,6 +16,15 @@ import { growersModel, STILE, serving, wickerfold } from "./wickerfold-world.js"
 const HELLO = "Good day to you!";
 const PLAIN = "I must see to my quickcress first. Ask me again by and by.";
 
+/** What a guest is told whenever she has no other answer: the same whatever the cause. */
+const plainly = {
+  status: "committed",
+  talkId: expect.any(String),
+  text: `You said: ${HELLO}`,
+  reply: { speaker: { id: "wick.bettany", name: "Bettany Crake" }, text: PLAIN },
+  disclosure: expect.any(String),
+};
+
 const act = (reply: string, input: object) => ({
   reply,
   command: {
@@ -49,11 +58,11 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const model = await growersModel(answer, onTestFinished);
   const workerScript = bundleLocalWorker(directory);
-  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+  const on = database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const games = path.join(directory, "games");
     const sql = async (text: string): Promise<string> =>
       (await database.psqlQuery(fixture.tools, fixture.environment, text)).trim();
-    const answered = await serving(
+    await serving(
       fixture,
       workerScript,
       wickerfold,
@@ -110,48 +119,39 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       expect(silenced.reply).toBeUndefined();
 
       // Past the owner's budget she gives her author's plain line, aloud, and asks no model.
-      const limit = async (value: number | null) => {
-        const budget = {
-          scope: "world",
-          category: "model_call",
-          quantity: "calls",
-          period: "total",
-          limit: value,
-        };
-        const set = { version: 1, ...world.scope, budget };
-        const response = await poster(world.origin)(
-          "/v1/runtime/usage/budget",
-          set,
-          world.owner.credential,
-        );
-        expect([response.status, await response.json()]).toEqual([200, expect.anything()]);
+      const budget = {
+        scope: "world",
+        category: "model_call",
+        quantity: "calls",
+        period: "total",
+        limit: 0,
       };
-      await limit(0);
+      const set = await poster(world.origin)(
+        "/v1/runtime/usage/budget",
+        { version: 1, ...world.scope, budget },
+        world.owner.credential,
+      );
+      expect(set.status).toBe(200);
       const spent = model.turns;
       const refused = await talk(HELLO);
-      const plain = {
-        status: "committed",
-        talkId: expect.any(String),
-        text: `You said: ${HELLO}`,
-        reply: { speaker: { id: "wick.bettany", name: "Bettany Crake" }, text: PLAIN },
-        disclosure: expect.any(String),
-      };
-      expect(refused.outcome).toEqual(plain);
+      expect(refused.outcome).toEqual(plainly);
       expect(model.turns).toBe(spent);
-      await limit(null);
-      return { token: asker.token as string, plain };
     });
+  });
 
-    // With models off the same resident answers the same way.
+  // With models off she answers the same way.
+  const off = database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const games = path.join(directory, "off");
     await serving(
       fixture,
       workerScript,
       wickerfold,
       games,
-    )("resume", async (_world, call) => {
-      const talk = { token: answered.token, personId: "wick.bettany", text: HELLO };
-      const { outcome } = (await call("shared_talk", talk)).value;
-      expect(outcome).toEqual(answered.plain);
+    )("provision", async (_world, call) => {
+      const { token } = (await call("shared_join")).value;
+      const talk = { token, personId: "wick.bettany", text: HELLO };
+      expect((await call("shared_talk", talk)).value.outcome).toEqual(plainly);
     });
   });
+  await Promise.all([on, off]);
 });

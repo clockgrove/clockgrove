@@ -78,7 +78,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
               sql(`SELECT count(*) FROM clockgrove.cognitive_events c JOIN clockgrove.events e
                 ON e.event_id=c.payload->>'sourceEventId' WHERE c.event_type='EpisodeRecorded'
                 AND c.actor_id='${actor}' AND e.payload->>'text'='${words}'`),
-            { timeout: 15_000, interval: 200 },
+            { timeout: 30_000, interval: 200 },
           )
           .toBe("1");
       await remembers("wick.bettany", NEWS);

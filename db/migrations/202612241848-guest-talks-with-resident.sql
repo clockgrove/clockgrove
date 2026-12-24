@@ -121,15 +121,15 @@ CREATE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_session_id 
        AND item.search_vector @@ 'visitorspeech'::tsquery
      ORDER BY item.actor_sequence DESC LIMIT 512
   )
-  SELECT heard.event_id, round(ts_rank(words, clockgrove.actor_memory_query(row_query)) * 1000000)::integer
+  SELECT heard.event_id, round(ts_rank(to_tsvector('pg_catalog.english'::regconfig, e.payload ->> 'text'),
+           clockgrove.actor_memory_query(row_query)) * 1000000)::integer
     FROM heard
     JOIN clockgrove.cognitive_events AS c ON c.tenant_id = row_tenant_id AND c.event_id = heard.event_id
     JOIN clockgrove.events AS e
       ON e.tenant_id = row_tenant_id AND e.world_id = heard.world_id AND e.timeline_id = heard.timeline_id
      AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type = 'VisitorSpeech'
      AND e.privacy_class = 'public_scene'
-    CROSS JOIN LATERAL to_tsvector('pg_catalog.english'::regconfig, e.payload ->> 'text') AS words
-   WHERE words @@ clockgrove.actor_memory_query(row_query)
+   WHERE to_tsvector('pg_catalog.english'::regconfig, e.payload ->> 'text') @@ clockgrove.actor_memory_query(row_query)
      AND (e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? heard.actor_id
        OR e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = heard.actor_id
           AND NOT e.payload ? 'recipientUnheard')
