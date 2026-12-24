@@ -114,4 +114,14 @@ it("carries a guest into another app as the same player", {
   expect(there.look).toEqual(ada.look);
   // The runtime acted for the ended token a moment ago, and refuses it now.
   expect(await say()).toBe(401);
+
+  // The client SDK presents the shared space's pass too, whichever client asked for it.
+  const spoken = (await call("make_pass", { token: there.token })).value.pass;
+  const onward = await games.carryOn(spoken, { endOld: true });
+  const { narrator } = start.answer;
+  expect(onward).toEqual({ token: expect.any(String), scope, narrator });
+  expect(decodeJwt(onward.token).sub).toBe(decodeJwt(ada.token).sub);
+  expect(await guestScope(world.origin, there.token)).toBeUndefined();
+  const again = await games.carryOn((await games.pass(undefined, onward.token)).pass);
+  expect(await guestScope(world.origin, again.token)).toEqual(scope);
 });

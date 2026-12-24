@@ -177,7 +177,9 @@ The token that asked for the pass keeps working. `"endOld": true` ends that toke
 the visitor's: from then on it answers 401 `invalid-token` everywhere, the shared space included.
 Carrying on counts as the visitor's access: it restarts the 14-day interval and records a call. A
 finished game can still be carried on, to read it. The client calls are
-`PrivateGameClient.pass(gameId, token)` and `PrivateGameClient.carryOn(pass, {endOld?})`.
+`PrivateGameClient.pass(gameId, token)`, with `undefined` for the shared space, and
+`PrivateGameClient.carryOn(pass, {endOld?})`, which answers either shape: `answer` marks a game's,
+`scope` the shared space's.
 
 ### Hosted guests
 
