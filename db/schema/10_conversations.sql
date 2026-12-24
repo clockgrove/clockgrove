@@ -522,7 +522,7 @@ CREATE TABLE clockgrove.conversation_sessions (
     partition_id text NOT NULL,
     space_id text NOT NULL,
     actor_id text NOT NULL,
-    channel text DEFAULT 'browser'::text NOT NULL,
+    channel text DEFAULT 'default'::text NOT NULL,
     privacy_class text DEFAULT 'conversation'::text NOT NULL,
     voice_mode text NOT NULL,
     state text DEFAULT 'active'::text NOT NULL,
@@ -533,7 +533,7 @@ CREATE TABLE clockgrove.conversation_sessions (
     wake_of text,
     wake_generation integer,
     CONSTRAINT conversation_sessions_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
-    CONSTRAINT conversation_sessions_channel_check CHECK ((channel = ANY (ARRAY['browser'::text, 'cli'::text, 'fake'::text]))),
+    CONSTRAINT conversation_sessions_channel_check CHECK (((octet_length(channel) >= 1) AND (octet_length(channel) <= 256))),
     CONSTRAINT conversation_sessions_message_count_check CHECK (((message_count >= 0) AND (message_count <= 1000))),
     CONSTRAINT conversation_sessions_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
     CONSTRAINT conversation_sessions_session_id_check CHECK (((octet_length(session_id) >= 1) AND (octet_length(session_id) <= 1024))),
@@ -1250,7 +1250,7 @@ CREATE TABLE clockgrove.channel_bindings (
     channel text NOT NULL,
     thread_id text NOT NULL,
     privacy_class text DEFAULT 'conversation'::text NOT NULL,
-    CONSTRAINT channel_bindings_channel_check CHECK ((channel = ANY (ARRAY['browser'::text, 'cli'::text, 'fake'::text]))),
+    CONSTRAINT channel_bindings_channel_check CHECK (((octet_length(channel) >= 1) AND (octet_length(channel) <= 256))),
     CONSTRAINT channel_bindings_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
     CONSTRAINT channel_bindings_thread_id_check CHECK (((octet_length(thread_id) >= 1) AND (octet_length(thread_id) <= 1024)))
 );

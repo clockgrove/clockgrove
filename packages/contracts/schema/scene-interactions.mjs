@@ -116,7 +116,7 @@ export const interactionSchemas = {
     messageId: text,
     actorId: id,
     text,
-    channel: z.enum(["browser", "cli", "fake"]).optional(),
+    channel: text.optional(),
     threadId: text.optional(),
     ingress: z
       .strictObject({

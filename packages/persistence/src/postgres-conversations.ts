@@ -54,6 +54,7 @@ import {
   type ConversationSession,
   type ConversationTranscript,
   type ConversationTurn,
+  DEFAULT_CHANNEL,
   DISCLOSURE_POLICY_TYPE,
   decodeAnswerGrounding,
   decodeConversationMessage,
@@ -352,7 +353,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     input: OpenConversation,
   ): Promise<ConversationSession> {
     let sessionId = this.newSessionId();
-    const channel = input.channel ?? "browser";
+    const channel = input.channel ?? DEFAULT_CHANNEL;
     const threadId = input.threadId ?? sessionId;
     let created = false;
     const { tenantId, worldId, timelineId, spaceId } = input.scope;

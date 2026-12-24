@@ -75,7 +75,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         session.threadId,
         session.actorId,
         cli.actorId,
-      ]).toEqual(["browser", "fake", "cli", "same-thread", "fixture.keeper", "fixture.keeper"]);
+      ]).toEqual(["default", "fake", "cli", "same-thread", "fixture.keeper", "fixture.keeper"]);
       expect(new Set([browser.sessionId, session.sessionId, cli.sessionId]).size).toBe(3);
       const receipt = decodeTalkReceipt(
         await fake.talk(session.sessionId, "fake-1", "private fake note", {
@@ -233,6 +233,24 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ).trim(),
       ).toBe("1");
 
+      // Issue 2085: the engine lists no channels; any handle carries a conversation, kept off the journal.
+      const handle = "+1 555 0100@news.any-app.example";
+      const open = (channel: string) =>
+        post("/v1/runtime/conversations/create", { actorId: "fixture.keeper", channel });
+      const opaque = decodeConversationSession((await open(handle)).body);
+      expect(opaque.channel).toBe(handle);
+      const heard = { sessionId: opaque.sessionId, messageId: "opaque-1", text: "any app" };
+      expect((await post("/v1/runtime/talk", heard)).status).toBe(200);
+      expect((await open("x".repeat(257))).status).toBe(400);
+      expect(
+        (
+          await owner.sql(`SELECT
+        (SELECT request#>>'{channelBinding,channel}' FROM clockgrove.deliveries
+          WHERE session_id='${opaque.sessionId}') || '/' ||
+        (SELECT count(*) FROM clockgrove.events e WHERE strpos(e::text,'news.any-app.example')>0)
+      `)
+        ).trim(),
+      ).toBe(`${handle}/0`);
       const agent = (fields: object) =>
         post("/actor-agent", {
           scope: owner.scope,

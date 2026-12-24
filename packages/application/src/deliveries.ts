@@ -94,7 +94,10 @@ export function validateDeliveryConsent(
 
 /** Caller has already reserved capacity. Re-evaluate this against current consent before dispatch. */
 export function evaluateDeliveryPolicy(
-  request: DeliveryRequested,
+  request: Pick<
+    DeliveryRequested,
+    "policyVersion" | "reason" | "consentVersion" | "urgency" | "quietHoursBehavior"
+  >,
   consent: DeliveryConsent | undefined,
   now: Date,
 ): DeliveryDecision {

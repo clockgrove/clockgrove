@@ -256,6 +256,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       "join_game",
       "leave_game",
       "look",
+      "news",
       "recap",
       "remove_visitor",
       ...[
