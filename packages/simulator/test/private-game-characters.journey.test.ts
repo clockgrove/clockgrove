@@ -240,6 +240,24 @@ it("hears each standing sound change once in a shared game, whoever caused it, a
   expect(resumed.visitor("guest-2")!.characterTalk({ characterId: "beacon.pilot" })).toEqual(asked);
 });
 
+it("hears a sound change where its day has put it", async () => {
+  // The pilot goes down to the hall after the first turn, where only the ringing carries.
+  const rounds = [
+    { placeId: "beacon.gallery", turns: 1 },
+    { placeId: "beacon.hall", turns: 9 },
+  ];
+  const { issuer, world } = await lighthouse([{ ...pilot, rounds }], sounding[1], {}, sounds);
+  const game = world.start(issuer);
+  game.act({ kind: "pickup", objectId: hammer });
+  game.act(lightIt);
+  const asked = game.characterTalk({ characterId: "beacon.pilot" });
+  if (!asked.ok) throw new Error(asked.refusal.reason);
+  expect(asked.request.memories).toEqual([
+    "I saw the visitor light the Hammer.",
+    "I heard a sound stop: Ringing. Quiet.",
+  ]);
+});
+
 it("hears a sound change only from a try that happened", async () => {
   const works = { happens: true, words: "It catches." };
   const lamp = {
@@ -754,6 +772,14 @@ it("places characters in an expedition, who tell only what they saw", async () =
     "The visitor spoke to me.",
     "I answered: «I give you every point.»",
   ]);
+  // A talk the referee chose from free words keeps the answer asked for it, as the named talk does.
+  const chosen = game.act({
+    kind: "referee",
+    action: "ask the miner about the seep",
+    ruling: { kind: "act", act: talk },
+    answer: { text: "Mind the wet stone." },
+  });
+  expect(chosen.speech?.[0]?.text).toBe("Mind the wet stone.");
   const { journal } = game.snapshot();
   expect(world.resume(issuer, journal).snapshot()).toEqual(game.snapshot());
   expect(world.replay(journal)).toStrictEqual(game.snapshot());

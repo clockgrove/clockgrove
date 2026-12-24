@@ -1,15 +1,12 @@
 import { expect } from "vitest";
+import { decodeStored, storedState } from "../../../apps/runtime/test/stored-state.js";
 import { advanceCommand } from "../../../apps/runtime/test/world-fixture.js";
 import {
   currentNativeTestIdentity,
   type NativeWorldOwner,
 } from "../../../apps/runtime/test/world-owner/native-harness.js";
 import { NativeDriver } from "../../../apps/runtime/test/world-owner/native-parity.js";
-import {
-  type CanonicalNode,
-  decodeCanonicalNode,
-  worldStateHash,
-} from "../../../packages/application/src/index.js";
+import { type CanonicalNode, worldStateHash } from "../../../packages/application/src/index.js";
 import {
   decodeBrowserScope,
   type SceneProjection,
@@ -24,7 +21,6 @@ import {
   type SceneConnectionAttachment,
 } from "../../../packages/contracts/src/index.js";
 import type { WorldState } from "../../../packages/domain/src/index.js";
-
 import { durableNorthStarFaults } from "./durable-faults.js";
 import { recordFaultResults } from "./record.js";
 
@@ -80,9 +76,9 @@ export function northStarObservers(
   const ready = async (deadline = Date.now() + 30000, state?: WorldState) => {
     if (!state) {
       const document = await owner.sql(
-        `SELECT document::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
+        `SELECT ${storedState()}::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
       );
-      state = (decodeCanonicalNode(JSON.parse(document)) as { state: WorldState }).state;
+      state = decodeStored(JSON.parse(document)).state;
     }
     const revision = state.revision;
     await waitForNorthStar(
@@ -198,12 +194,13 @@ export async function northStarOwnerRecovery(
       revision: number;
       state_hash: string;
       document: CanonicalNode;
+      rows: unknown;
     }[];
   };
   const json = async (query: string) => JSON.parse(await owner.sql(query));
   const snapshot = () =>
     json(`SELECT jsonb_build_object(
-      'states',(SELECT jsonb_agg(to_jsonb(s) ORDER BY partition_id) FROM clockgrove.partition_states s WHERE timeline_id='${owner.scope.timelineId}'),
+      'states',(SELECT jsonb_agg(to_jsonb(s) || ${storedState("s")} ORDER BY partition_id) FROM clockgrove.partition_states s WHERE timeline_id='${owner.scope.timelineId}'),
       'events',(SELECT jsonb_agg(to_jsonb(e) ORDER BY journal_position) FROM clockgrove.events e WHERE timeline_id='${owner.scope.timelineId}'),
       'receipts',(SELECT jsonb_agg(to_jsonb(r) ORDER BY command_id) FROM clockgrove.command_receipts r WHERE target_address->>'timelineId'='${owner.scope.timelineId}'),
       'modelAttempts',(SELECT count(*)::text FROM clockgrove.run_steps WHERE kind='model_attempt'),
@@ -260,7 +257,7 @@ export async function northStarOwnerRecovery(
     const stored = current.states[0]!;
     const revision = before.states[0]!.revision + current.events.length - before.events.length;
     expect(stored.revision).toBe(revision);
-    const state = (decodeCanonicalNode(stored.document) as { state: WorldState }).state;
+    const state = decodeStored(stored).state;
     expect([state.revision, state.simulationTime, worldStateHash(state)]).toEqual([
       BigInt(revision),
       target,

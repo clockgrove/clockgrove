@@ -427,11 +427,9 @@ export async function collectEvidence(directory, execution, buildDirectory) {
   };
   const canonicalResults = (names) => names.map(observed).filter(Boolean);
   // Imported here, not at the top: bootstrap loads this module before dependencies are installed.
-  const { contractVersion } = await import("../contract-drift.mjs");
-  const inventory = JSON.parse(
-    await readFile(path.join(root, "scripts/contracts.generated.json"), "utf8"),
-  );
-  const contracts = { version: contractVersion(inventory.files), files: inventory.files };
+  const { contractInventory, contractVersion } = await import("../contract-drift.mjs");
+  const contractFiles = await contractInventory(root);
+  const contracts = { version: contractVersion(contractFiles), files: contractFiles };
   // #381: the toolchain the repository pins, not a copy that a dependency update leaves stale.
   const pins = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   const manifest = {

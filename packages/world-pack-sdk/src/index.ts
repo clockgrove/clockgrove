@@ -1,6 +1,6 @@
 export type { Narrator, NarratorVoice } from "@clockgrove/contracts";
 export type { WorldPackBuild, WorldPackResult } from "./build.js";
-export { buildWorldPack, validateWorldPack } from "./build.js";
+export { buildWorldPack, validateAndBuildWorldPack, validateWorldPack } from "./build.js";
 export type {
   CapabilityCommandRequest,
   CapabilityCommandResult,
@@ -32,9 +32,11 @@ export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export {
   BODY_FACTS,
+  checkFacts,
   FACT_FOOTINGS,
   FACT_GRIPS,
   FACT_HEATS,
+  FACT_HEIGHTS,
   FACT_LIGHTS,
   FACT_MOVES,
   FACT_POURABLES,
@@ -47,6 +49,7 @@ export {
   FACT_WATERS,
   FACT_WETNESS,
   type FactProposalPort,
+  type FactSubject,
   factKind,
   factValue,
   MATERIAL_KINDS,
@@ -67,6 +70,7 @@ export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
 export type {
   GameFact,
+  GameRain,
   HoldingPiece,
   KnowHowCause,
   KnowHowRule,
@@ -149,6 +153,8 @@ export {
   type RoundOrderKind,
   type RoundRules,
 } from "./rounds.js";
+export type { PartKind, StructurePart } from "./structures.js";
+export { PART_KINDS, parseStructure, STRUCTURE_PARTS } from "./structures.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {
@@ -157,3 +163,15 @@ export {
   VISITOR_POLICY_TYPE,
   type VisitorPolicy,
 } from "./visitor-policy.js";
+export {
+  GENERATOR_ATTEMPT_LIMIT,
+  GENERATOR_PLACE_LIMIT,
+  GENERATOR_THING_LIMIT,
+  type GeneratedFacts,
+  type GeneratorJoin,
+  parseWorldGenerator,
+  type RoomPart,
+  type ThingPart,
+  WORLD_GENERATOR_TYPE,
+  type WorldGenerator,
+} from "./world-generator.js";

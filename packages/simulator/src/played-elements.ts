@@ -144,13 +144,15 @@ export function playedElements(
         where,
         was,
         actor,
-        // Nothing breaks here and nobody claims a thing, so there are no pieces and none is spared.
+        // Nothing breaks here and nobody claims a thing, so there are no pieces, none is spared
+        // and none holds up another's.
         broken: new Set(),
         pieces: new Map(),
         ...(act?.kind === "restore" && { restored: act.objectId }),
         mass,
         placedBy: () => undefined,
         spared: () => false,
+        upholds: () => false,
       },
       act?.kind === "hold"
         ? { ...act, lit: act.objectId === reach.lit }
@@ -175,7 +177,7 @@ export function playedElements(
       if (act.kind === "pour" && [act.objectId, act.into].some((id) => id && counted.has(id)))
         return refuse("sealed", act, called);
       const made = step(elements, { was: where, where, actor: "", reach, act });
-      return made.ok ? undefined : refuse(made.code, act, called);
+      return made.ok || made.code === "upholds" ? undefined : refuse(made.code, act, called);
     },
     /** Whether what is poured onto `id` goes into it. */
     holds: (elements: Elements, id: string) => rules.capacity.has(id) && !elements.things[id]?.ash,
@@ -223,7 +225,7 @@ function reachRefusal(
 }
 
 function refuse(
-  code: ElementRefusal,
+  code: Exclude<ElementRefusal, "upholds">,
   act: Exclude<PlayedAct, { kind: "restore" }>,
   called: (id: string) => string,
 ): Refusal {

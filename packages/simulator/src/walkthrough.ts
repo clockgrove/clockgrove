@@ -24,6 +24,7 @@ import {
 } from "./private-game.js";
 import { type Helping, helpKey } from "./private-game-together.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
+import { dayPhases } from "./word.js";
 
 type Snapshot = GameSnapshot;
 
@@ -62,8 +63,12 @@ export function* actions(
   // An act that works out know-how is worth trying as much as one that scores.
   for (const { workedOutBy } of policy.game?.knowHow ?? [])
     if (workedOutBy) facts.push(workedOutBy);
+  // Where the characters stand turns on their days, letting a turn pass is worth trying: a listen
+  // passes one, or a touch where a hidden thing here refuses the listen.
+  const timed = daysKey(policy, snapshot.turn).length > 0;
   for (const kind of ["listen", "touch"] as const) {
     if (
+      timed ||
       policy.entities.some((item) => item.discoverBy === kind) ||
       // A found condition's own actions replace the thing's discoverBy.
       policy.stateConditions?.some(
@@ -105,6 +110,11 @@ export function* actions(
   // way where one takes it, a lift of what is too much for one, a hold of what one carries, a yes
   // to an ask (a gift's too), and letting go.
   const people = snapshot.people.map(({ id }) => id);
+  // Where a hidden thing refuses both, asking a character here to keep quiet passes the turn; unlike
+  // a talk, it has the character take no act.
+  if (timed)
+    for (const { id, kind } of snapshot.people)
+      if (kind === "inhabitant") yield { kind: "hush", characterId: id };
   for (const { name, way } of room.exits)
     for (const personId of people) {
       if (way?.high) yield { kind: "leg-up", exit: name, personId };
@@ -167,7 +177,7 @@ export function* actions(
   const shared = (policy.game?.visitors?.maximum ?? 1) > 1;
   for (const { id: knowHowId } of knowHow) {
     for (const character of policy.game?.characters ?? [])
-      if (character.placeId === snapshot.spaceId) {
+      if (people.includes(character.id)) {
         yield { kind: "learn", knowHow: knowHowId, from: character.id };
         if (shared) yield { kind: "teach", knowHow: knowHowId, to: character.id };
       }
@@ -175,6 +185,19 @@ export function* actions(
       if (person.kind === "visitor") yield { kind: "teach", knowHow: knowHowId, to: person.id };
   }
   if (snapshot.tiredness?.level) yield { kind: "rest" };
+}
+
+/**
+ * How far the characters are into their days, for a position key: where one will stand next decides
+ * who can help or teach. Empty where no character can do either, as nothing else a search tries
+ * depends on it.
+ */
+export function daysKey(policy: PrivateGameDefinition["policy"], turn: number): number[] {
+  const matters =
+    !!policy.carrying ||
+    !!policy.game?.knowHow?.length ||
+    policy.spaces.some((space) => space.exits.some(({ way }) => way));
+  return matters ? dayPhases(policy.game?.characters ?? [], turn) : [];
 }
 
 /**
@@ -348,6 +371,7 @@ export function explore(
       // How a person came by know-how cannot affect a turn, only whether they hold it.
       knowHow.map(({ id }) => id).sort(),
       tiredness?.level ?? 0,
+      daysKey(policy, snapshot.turn),
     ]);
     const known = positions.get(key);
     if (known) return known;

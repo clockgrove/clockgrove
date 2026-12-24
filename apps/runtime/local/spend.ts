@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { TransformStream } from "node:stream/web";
 
-import { OPUS_5_5_PRICE } from "@clockgrove/model-gateway";
+import {
+  OPUS_5_5_PRICE,
+  PPLX_DECIDER_MODEL,
+  PPLX_DECIDER_PRICE_CEILING,
+} from "@clockgrove/model-gateway";
 
 const GATEWAY = "https://ai-gateway.vercel.sh";
 
@@ -84,7 +88,9 @@ export function localSpend(
             ? { input: 0, output: 50 }
             : model === "anthropic/claude-opus-5.5"
               ? OPUS_5_5_PRICE
-              : undefined;
+              : model === PPLX_DECIDER_MODEL
+                ? PPLX_DECIDER_PRICE_CEILING
+                : undefined;
         const ceiling =
           price && input >= 0 && output > 0
             ? Math.ceil(input * price.input + output * price.output)

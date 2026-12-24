@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { build } from "esbuild";
+import { contractInventoryAt, contractVersion } from "../contract-drift.mjs";
 
 // deploy.yml's commands, plus code loaded through subprocesses, NODE_OPTIONS and Vitest.
 const entries = [
@@ -27,7 +28,6 @@ const data = new Set([
   ".npmrc",
   "tsconfig.base.json",
   "scripts/ci/wave0-exit-checklist.json",
-  "scripts/contracts.generated.json",
   "schemas/evidence-manifest.schema.json",
   "scripts/database/deployment-grants.sql",
   "scripts/database/research-grants.sql",
@@ -44,6 +44,9 @@ const configuration = [
   /^infra\/opentofu\/.*(?:\.tf(?:\.json)?|\.terraform\.lock\.hcl)$/u,
   /^infra\/environments\/.*\.json$/u,
   /^worlds\/fixture\/(?:deploy|resources)\/.*\.json$/u,
+  // The media desk's image, which a world's deploy builds (docs/runbooks/media-desk-deploy.md).
+  /^\.dockerignore$/u,
+  /^apps\/media-desk\/(?:Dockerfile|package\.json|NOTICE\.md|cloudflare\/.+|licenses\/.+|src\/.+)$/u,
 ];
 
 // Vitest resolves one config per packages/* project before filtering to cloud.
@@ -121,5 +124,7 @@ export async function deployDigest(root, revision) {
       hash.update(records[index]).update("\0");
   // A root test's own tier header is data like tests/test-tiers.json (scripts/test-tiers.mjs).
   for (const header of tierHeaders(root, revision)) hash.update(header).update("\0");
+  // Admission's evidence names the contract version, which changes only with a contract's meaning.
+  hash.update(contractVersion(await contractInventoryAt(root, revision))).update("\0");
   return hash.digest("hex");
 }

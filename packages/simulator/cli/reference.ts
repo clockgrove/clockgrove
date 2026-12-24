@@ -389,8 +389,17 @@ export function exactFirstEvents(
   });
 }
 
-/** The reference of a scenario's canonical output bytes; throws when they are not a scenario bundle. */
-export function scenarioReference(bytes: Uint8Array): ScenarioReference {
+function decodedBundle(bytes: Uint8Array): unknown {
+  const decoded = decodeCanonicalBytes(bytes);
+  if (!decoded.ok) throw new Error("the output is not canonical bytes");
+  return decoded.value;
+}
+
+/**
+ * The reference of a scenario's canonical output bytes; throws when they are not a scenario bundle.
+ * `decoded`, when given, is the caller's own `decodeCanonicalBytes(bytes)` value, not decoded again.
+ */
+export function scenarioReference(bytes: Uint8Array, decoded?: unknown): ScenarioReference {
   const document: unknown = JSON.parse(new TextDecoder().decode(bytes));
   if (!Array.isArray(document) || typeof document[0] !== "string")
     throw new Error("the output is not canonical bytes");
@@ -398,9 +407,8 @@ export function scenarioReference(bytes: Uint8Array): ScenarioReference {
   const runsNode = top.get("runs");
   if (runsNode === undefined || runsNode[0] !== "array" || !Array.isArray(runsNode[1]))
     throw new Error("the output has no runs");
-  const decoded = decodeCanonicalBytes(bytes);
-  if (!decoded.ok) throw new Error("the output is not canonical bytes");
-  const decodedRuns = (decoded.value as Rec).runs as Rec[];
+  const bundle = decoded ?? decodedBundle(bytes);
+  const decodedRuns = (bundle as Rec).runs as Rec[];
   const fields: Record<string, string> = {};
   for (const [key, node] of top) if (key !== "runs") fields[key] = hex(JSON.stringify(node));
   const runs = (runsNode[1] as Node[]).map((runNode, index): ReferenceRun => {
@@ -558,8 +566,9 @@ const sameBytes = (left: Uint8Array, right: Uint8Array) =>
 export function compareWithReference(
   referenceFile: Uint8Array,
   output: Uint8Array,
+  decoded?: unknown,
 ): ReferenceComparison {
-  const actual = scenarioReference(output);
+  const actual = scenarioReference(output, decoded);
   if (sameBytes(referenceFile, referenceBytes(actual))) return { match: true };
   const expected = parseReference(referenceFile);
   if (expected === null)

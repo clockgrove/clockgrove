@@ -54,6 +54,7 @@ import {
   confrontationRefusal,
   coverIntervals,
   createWorldState,
+  cropSpent,
   currentInside,
   type DecisionTrace,
   declaredPlantsAmong,
@@ -92,6 +93,7 @@ import {
   movementCompletionTime,
   type NamedRandomState,
   nextProcessTime,
+  type PlotClearPayload,
   type PlotGrantPayload,
   type PlotHarvestPayload,
   type PlotUse,
@@ -145,6 +147,7 @@ import {
   validateWorldBehaviorPack,
   validateWorldState,
   visitorTradeHolder,
+  type WaterDrawPayload,
   WORLD_COMMAND_DEFINITIONS,
   WORLD_MAX_ENTITIES,
   type WorldBehaviorPack,
@@ -159,6 +162,7 @@ import {
   worldEventVersion,
   worldProcessDisagreement,
 } from "@clockgrove/domain";
+import { isBroughtArchetype } from "./brought.js";
 import { canonicalSerialize } from "./canonical.js";
 import { createDeterministicIdSource } from "./deterministic-id.js";
 import { createKernel, type ExecuteOptions, type Kernel, lazily } from "./execute/executor.js";
@@ -4174,7 +4178,9 @@ function registerWorldChecks(
       check: ({ state, input }) => {
         if (state.entities.length > WORLD_MAX_ENTITIES) return "state.entities";
         const index = state.entities.findIndex(
-          (entity) => !input.pack.pack.archetypes.includes(entity.archetypeId),
+          (entity) =>
+            !input.pack.pack.archetypes.includes(entity.archetypeId) &&
+            !isBroughtArchetype(entity.archetypeId),
         );
         return index < 0 ? undefined : `state.entities[${index}].archetypeId`;
       },
@@ -7207,14 +7213,8 @@ function runContainmentCommand(
       const policy = input.pack.pack.policy;
       const plantId = plotNamed(policy, p.plotId)!.plantId;
       // Growth and wetness settle to the command instant before the water lands.
-      const growth = worldContinuousAt(state, policy, state.simulationTime).plants.find(
-        (entry) => entry.objectId === plantId,
-      );
-      if (growth !== undefined)
-        emit({
-          type: "growth.integrated",
-          payload: { ...growth, integratedAt: state.simulationTime },
-        });
+      const growth = plotGrowthAt(state, policy, plantId);
+      if (growth !== undefined) emit({ type: "growth.integrated", payload: growth });
       const before = state.ecology!.plants.find((entry) => entry.objectId === plantId)!;
       emit({
         type: "plot.watered",
@@ -7229,10 +7229,42 @@ function runContainmentCommand(
       });
       break;
     }
-    case "plot.harvest":
+    case "plot.harvest": {
+      const p = payload as PlotHarvestPayload;
+      const plot = plotNamed(input.pack.pack.policy, p.plotId)!;
       emit({
         type: "resource.transferred",
-        payload: harvestTransfer(input.pack.pack.policy, payload as PlotHarvestPayload),
+        payload: harvestTransfer(input.pack.pack.policy, p),
+      });
+      if (plot.seedsPerFood !== undefined)
+        emit({
+          type: "plot.seeds-gathered",
+          payload: {
+            plotId: p.plotId,
+            actorId: p.actorId as ObjectId,
+            plantId: plot.plantId as ObjectId,
+            quantity: p.quantity * plot.seedsPerFood,
+          },
+        });
+      break;
+    }
+    case "plot.clear":
+    case "plot.plant": {
+      const p = payload as PlotClearPayload;
+      const plantId = plotNamed(input.pack.pack.policy, p.plotId)!.plantId as ObjectId;
+      // Growth settles to the command instant, so the crop is judged and restarted from there.
+      const growth = plotGrowthAt(state, input.pack.pack.policy, plantId);
+      if (growth !== undefined) emit({ type: "growth.integrated", payload: growth });
+      emit({
+        type: type === "plot.clear" ? "plot.cleared" : "plot.planted",
+        payload: { plotId: p.plotId, actorId: p.actorId as ObjectId, plantId },
+      });
+      break;
+    }
+    case "water.draw":
+      emit({
+        type: "resource.transferred",
+        payload: drawTransfer(state, input.pack.pack.policy, payload as WaterDrawPayload),
       });
       break;
     case "purchase.grant":
@@ -7275,6 +7307,7 @@ function runContainmentCommand(
     type === "object.give" ||
     type === "plot.harvest" ||
     type === "plot.water" ||
+    type === "water.draw" ||
     type === "trade.accept"
   ) {
     for (const objectId of impossibleSelections(final, new Set(), {
@@ -7916,6 +7949,86 @@ export function wateredWetness(
     clamp(BigInt(wetness) + BigInt(quantity) * BigInt(policy.plots!.wetnessPerWaterUnit)),
   );
 }
+/** The plant's `growth.integrated` payload at the command instant, or undefined when settled. */
+function plotGrowthAt(state: WorldState, policy: WorldBehaviorPolicy, plantId: string) {
+  const growth = worldContinuousAt(state, policy, state.simulationTime).plants.find(
+    (entry) => entry.objectId === plantId,
+  );
+  return growth === undefined ? undefined : { ...growth, integratedAt: state.simulationTime };
+}
+/** A vessel's draw capacity: its declared one, or less when it is also a smaller ecology water holder. */
+export function vesselCapacity(policy: WorldBehaviorPolicy, vesselObjectId: string): number {
+  const declared = policy.plots!.water!.vessels.find(
+    (vessel) => vessel.objectId === vesselObjectId,
+  )!.capacity;
+  const holder = policy.ecology?.waterHolders?.find((entry) => entry.objectId === vesselObjectId);
+  return holder === undefined ? declared : Math.min(declared, holder.capacity);
+}
+/** A draw fills the vessel as far as the source and the vessel's capacity allow. */
+function drawTransfer(state: WorldState, policy: WorldBehaviorPolicy, payload: WaterDrawPayload) {
+  const held = (id: string) =>
+    state.entities.find((entry) => entry.objectId === id)?.resource?.quantity ?? 0;
+  const capacity = vesselCapacity(policy, payload.vesselObjectId);
+  return {
+    fromObjectId: payload.sourceObjectId as ObjectId,
+    toObjectId: payload.vesselObjectId as ObjectId,
+    kind: "water" as const,
+    quantity: Math.min(held(payload.sourceObjectId), capacity - held(payload.vesselObjectId)),
+  };
+}
+/**
+ * The first `water.*` check a `water.draw` fails ([plots](../../domain/docs/plots.md#drawing-water)):
+ * a declared source and a declared vessel the actor carries, the actor beside the source, water in
+ * the source and room in the vessel.
+ */
+function waterRefusal(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  type: string,
+  payload: unknown,
+  effectiveActorId: string | undefined,
+): { readonly path: string; readonly check: string } | undefined {
+  if (type !== "water.draw") return undefined;
+  const p = payload as WaterDrawPayload;
+  const water = policy.plots?.water;
+  const source = state.entities.find((entry) => entry.objectId === p.sourceObjectId);
+  if (
+    water === undefined ||
+    !water.sources.includes(p.sourceObjectId) ||
+    source === undefined ||
+    !active(source) ||
+    source.resource?.kind !== "water"
+  )
+    return { path: "payload.sourceObjectId", check: "water.source@1" };
+  const actor = state.entities.find((entry) => entry.objectId === p.actorId);
+  if (
+    actor === undefined ||
+    actor.needs === undefined ||
+    !active(actor) ||
+    actor.movement?.status === "active"
+  )
+    return { path: "payload.actorId", check: "water.actor@1" };
+  if (effectiveActorId !== p.actorId)
+    return { path: "attribution.effectiveActorId", check: "water.actor@1" };
+  const vessel = water.vessels.find((entry) => entry.objectId === p.vesselObjectId);
+  const holder = heldBy(state, p.vesselObjectId, actor.objectId);
+  if (vessel === undefined || holder === undefined || holder.resource?.kind !== "water")
+    return { path: "payload.vesselObjectId", check: "water.vessel@1" };
+  if (
+    actor.containment?.containerId !== undefined ||
+    source.containment?.containerId !== undefined ||
+    actor.spaceId !== source.spaceId ||
+    actor.pose.frameId !== source.pose.frameId ||
+    actor.pose.frameVersion !== source.pose.frameVersion ||
+    distanceFloor(actor.pose.coordinates, source.pose.coordinates) > BigInt(water.reach)
+  )
+    return { path: "payload.actorId", check: "water.reach@1" };
+  if (source.resource.quantity === 0)
+    return { path: "payload.sourceObjectId", check: "water.empty@1" };
+  if (holder.resource.quantity >= vesselCapacity(policy, vessel.objectId))
+    return { path: "payload.vesselObjectId", check: "water.full@1" };
+  return undefined;
+}
 function harvestTransfer(policy: WorldBehaviorPolicy, payload: PlotHarvestPayload) {
   return {
     fromObjectId: plotNamed(policy, payload.plotId)!.plantId as ObjectId,
@@ -7950,13 +8063,26 @@ function plotRefusal(
   effectiveActorId: string | undefined,
 ): { readonly path: string; readonly check: string } | undefined {
   if (type === "resource.transfer" || type === "object.give") {
-    const from = (payload as { fromObjectId: string }).fromObjectId;
+    const { fromObjectId: from, toObjectId: to } = payload as {
+      fromObjectId: string;
+      toObjectId: string;
+    };
+    // Only its crop's growth puts food on a plot's plant, so harvested seed is always grown.
+    if (policy.plots?.entries.some((entry) => entry.plantId === to) === true)
+      return { path: "payload.toObjectId", check: "plot.crop@1" };
     const plot = policy.plots?.entries.find((entry) => entry.plantId === from);
     return plot === undefined || plotAllows(policy, state, plot.id, effectiveActorId, "harvest")
       ? undefined
       : { path: "uses.harvest", check: "plot.permission@1" };
   }
-  if (type !== "plot.grant" && type !== "plot.water" && type !== "plot.harvest") return undefined;
+  if (
+    type !== "plot.grant" &&
+    type !== "plot.water" &&
+    type !== "plot.harvest" &&
+    type !== "plot.clear" &&
+    type !== "plot.plant"
+  )
+    return undefined;
   const p = payload as PlotGrantPayload & PlotWaterPayload & PlotHarvestPayload;
   const plot = plotNamed(policy, p.plotId);
   const plant = state.entities.find((entry) => entry.objectId === plot?.plantId);
@@ -7979,11 +8105,24 @@ function plotRefusal(
       ? { path: "payload.granteeActorId", check: "plot.actor@1" }
       : undefined;
   }
-  const use: PlotUse = type === "plot.water" ? "water" : "harvest";
+  const use = type.slice("plot.".length) as PlotUse;
   if (!plotAllows(policy, state, plot.id, p.actorId, use))
     return { path: `uses.${use}`, check: "plot.permission@1" };
   if (actor.containment?.containerId !== undefined || actor.spaceId !== plant.spaceId)
     return { path: "payload.actorId", check: "plot.reach@1" };
+  const cursor = state.plots?.find((entry) => entry.plotId === plot.id);
+  if (type === "plot.harvest" && cursor?.fallow === true)
+    return { path: "payload.plotId", check: "plot.fallow@1" };
+  if (type === "plot.clear") {
+    if (cursor?.fallow === true) return { path: "payload.plotId", check: "plot.fallow@1" };
+    return cropSpent(policy, state, plot.plantId)
+      ? undefined
+      : { path: "payload.plotId", check: "plot.spent@1" };
+  }
+  if (type === "plot.plant") {
+    if (cursor?.fallow !== true) return { path: "payload.plotId", check: "plot.occupied@1" };
+    return (cursor.seeds ?? 0) < 1 ? { path: "payload.plotId", check: "plot.seed@1" } : undefined;
+  }
   const key = type === "plot.water" ? "fromObjectId" : "toObjectId";
   const holder = heldBy(state, p[key], actor.objectId);
   if (holder?.resource?.kind !== (use === "water" ? "water" : "food"))
@@ -7995,7 +8134,11 @@ function plotRefusal(
   const transfer = { schemaVersion: 1 as const, ...harvestTransfer(policy, p) };
   if (transferBatchPath(state, transfer) !== undefined)
     return { path: "payload.toObjectId", check: "plot.holder@1" };
-  return transferAvailablePath(state, transfer) === undefined
+  if (transferAvailablePath(state, transfer) !== undefined)
+    return { path: "payload.quantity", check: "plot.quantity@1" };
+  // The seed the harvest gathers must still fit the plot's store.
+  return plot.seedsPerFood === undefined ||
+    Number.isSafeInteger((cursor?.seeds ?? 0) + p.quantity * plot.seedsPerFood)
     ? undefined
     : { path: "payload.quantity", check: "plot.quantity@1" };
 }
@@ -8011,8 +8154,12 @@ function plotJournalDisagreement(
     (event) =>
       event.type === "plot.granted" ||
       event.type === "plot.watered" ||
+      event.type === "plot.cleared" ||
+      event.type === "plot.planted" ||
+      event.type === "plot.seeds-gathered" ||
       (event.type === "resource.transferred" &&
-        plantPlot(event.payload.fromObjectId) !== undefined),
+        (plantPlot(event.payload.fromObjectId) !== undefined ||
+          plantPlot(event.payload.toObjectId) !== undefined)),
   );
   if (policy === undefined || !relevant)
     return relevant
@@ -8040,9 +8187,30 @@ function plotJournalDisagreement(
         wetness !== wateredWetness(policy, entry.wetness, ordinary.quantity)
       )
         problem ??= "payload.wetness";
+    } else if (event.type === "plot.cleared" || event.type === "plot.planted") {
+      const { plantId, ...ordinary } = event.payload;
+      const command = event.type === "plot.cleared" ? "plot.clear" : "plot.plant";
+      problem = plotRefusal(state, policy, command, ordinary, actor)?.path;
+      if (plotNamed(policy, ordinary.plotId)?.plantId !== plantId) problem ??= "payload.plantId";
+    } else if (event.type === "plot.seeds-gathered") {
+      // Seed follows, in the same command, the harvest transfer it was gathered from.
+      const harvest = events[index - 1];
+      const plot = plotNamed(policy, event.payload.plotId);
+      if (
+        plot?.seedsPerFood === undefined ||
+        harvest?.type !== "resource.transferred" ||
+        harvest.payload.fromObjectId !== plot.plantId ||
+        event.payload.plantId !== plot.plantId ||
+        event.payload.actorId !== actor ||
+        event.payload.quantity !== harvest.payload.quantity * plot.seedsPerFood
+      )
+        problem = "payload.quantity";
+      else if (state.plots?.find((entry) => entry.plotId === plot.id)?.fallow === true)
+        problem = "payload.plotId";
     } else if (event.type === "resource.transferred") {
       const plot = plantPlot(event.payload.fromObjectId);
-      if (plot !== undefined && !plotAllows(policy, state, plot.id, actor, "harvest"))
+      if (plantPlot(event.payload.toObjectId) !== undefined) problem = "payload.toObjectId";
+      else if (plot !== undefined && !plotAllows(policy, state, plot.id, actor, "harvest"))
         problem = "attribution.effectiveActorId";
     }
     if (problem !== undefined) return `events[${index}].${problem}`;
@@ -8520,7 +8688,10 @@ function registerContainmentChecks(
     "resource.transfer": ["resource.transferred"],
     "plot.grant": ["plot.granted"],
     "plot.water": ["growth.integrated", "plot.watered"],
-    "plot.harvest": ["resource.transferred"],
+    "plot.harvest": ["resource.transferred", "plot.seeds-gathered"],
+    "plot.clear": ["growth.integrated", "plot.cleared"],
+    "plot.plant": ["growth.integrated", "plot.planted"],
+    "water.draw": ["resource.transferred"],
     "trade.offer": ["trade.offered"],
     "trade.accept": ["resource.transferred", "trade.settled"],
     "trade.withdraw": ["trade.withdrawn"],
@@ -8601,6 +8772,11 @@ function registerContainmentChecks(
       "plot.plot",
       "plot.quantity",
       "plot.reach",
+      "plot.spent",
+      "plot.fallow",
+      "plot.occupied",
+      "plot.seed",
+      "plot.crop",
     ].map((name) =>
       registerPre(name, ({ state, payload, input, command }) => {
         const refused = plotRefusal(
@@ -8609,6 +8785,25 @@ function registerContainmentChecks(
           command.type,
           payload,
           // A declared process's transfer is re-checked without an attribution: never an owner.
+          (input.attribution as { effectiveActorId?: string } | undefined)?.effectiveActorId,
+        );
+        return refused?.check === `${name}@1` ? refused.path : undefined;
+      }),
+    ),
+    ...[
+      "water.source",
+      "water.actor",
+      "water.vessel",
+      "water.reach",
+      "water.empty",
+      "water.full",
+    ].map((name) =>
+      registerPre(name, ({ state, payload, input, command }) => {
+        const refused = waterRefusal(
+          state,
+          input.pack.pack.policy,
+          command.type,
+          payload,
           (input.attribution as { effectiveActorId?: string } | undefined)?.effectiveActorId,
         );
         return refused?.check === `${name}@1` ? refused.path : undefined;

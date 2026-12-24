@@ -1,0 +1,221 @@
+import {
+  type BringingPolicy,
+  decodeOpaqueId,
+  type ObjectId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
+import { createWorldState, sha256Hex, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import { BROUGHT_ARCHETYPES, type VisitorMap } from "@clockgrove/kernel";
+import { PartitionStateIntegrityError } from "./partition-state.js";
+
+export type BroughtKind = "photo" | "sound";
+
+/**
+ * What the command's lock found of the desk item a bring names: the caller's own item, kept or
+ * reduced to its words, and the SHA-256 of those words. The words themselves never leave the
+ * database here, so they can never reach the journal.
+ */
+export interface BringingItem {
+  readonly item: string;
+  readonly kind: BroughtKind;
+  readonly wordsSha256: string;
+}
+
+/** A thing brought into this partition, as its `visitor.brought` event records it. */
+export interface BroughtThing {
+  readonly objectId: ObjectId;
+  readonly mediaId: string;
+  readonly mediaKind: BroughtKind;
+}
+
+/**
+ * The `visitor.brought` payload: the thing, the desk's random media id, who brought it, where, and
+ * the fingerprint of the words. Never the file, its name, the description or the transcript.
+ */
+export interface BroughtPayload {
+  readonly objectId: ObjectId;
+  readonly mediaId: string;
+  readonly mediaKind: BroughtKind;
+  readonly personaId: WorldPersonaId;
+  readonly spaceId: SpaceId;
+  readonly frameId: string;
+  readonly wordsSha256: string;
+  readonly revision: string;
+  readonly simulationTime: string;
+}
+
+/** One desk item makes at most one thing; its id doesn't spell out the media id. */
+export function broughtObjectId(item: string): ObjectId {
+  const digest = sha256Hex(new TextEncoder().encode(item)).slice(0, 32);
+  return decodeOpaqueId(`brought.${digest}`, "ObjectId");
+}
+
+function broughtEntity(
+  state: WorldState,
+  objectId: ObjectId,
+  kind: BroughtKind,
+  spaceId: SpaceId,
+  frameId: string,
+): WorldEntity | undefined {
+  const frame = state.spatialFrames.find((item) => item.frameId === frameId);
+  if (!frame) return;
+  return {
+    objectId,
+    spaceId,
+    archetypeId: BROUGHT_ARCHETYPES[kind],
+    pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },
+    containment: { kind: "object", capacity: 1 },
+  };
+}
+
+type Refusal = { readonly ok: false; readonly code: string; readonly reason: string };
+
+/**
+ * The player's own act brings their desk item into the room as a new thing in their hands. Refused
+ * when the item isn't theirs (or not passed), was brought already, or its kind is no longer one
+ * the world's bringing rules take.
+ */
+export function bringThing(
+  policy: VisitorMap,
+  spaceDefinitions: readonly { id: string; frame: { frameId: string } }[],
+  state: WorldState,
+  brought: readonly BroughtThing[],
+  item: BringingItem | undefined,
+  personaId: WorldPersonaId,
+  spaceId: SpaceId,
+): Refusal | { readonly ok: true; readonly next: WorldState; readonly payload: BroughtPayload } {
+  if (!item)
+    return {
+      ok: false,
+      code: "absent",
+      reason: "You have no photo or recording that passed the desk with that id.",
+    };
+  if (brought.some((thing) => thing.mediaId === item.item))
+    return { ok: false, code: "unavailable", reason: "That is already in the world." };
+  if (bringingRule(policy.bringing, item.kind) === undefined)
+    return {
+      ok: false,
+      code: "policy-denied",
+      reason: "This world doesn't take this kind of file.",
+    };
+  const objectId = broughtObjectId(item.item);
+  const rooms = spaceDefinitions.filter((room) => room.id === spaceId);
+  const entity =
+    rooms.length === 1
+      ? broughtEntity(state, objectId, item.kind, spaceId, rooms[0]!.frame.frameId)
+      : undefined;
+  if (!entity || state.entities.some((other) => other.objectId === objectId))
+    return { ok: false, code: "unavailable", reason: "Nothing can be brought here." };
+  const next = createWorldState({
+    ...state,
+    entities: [...state.entities, entity],
+    revision: state.revision + 1n,
+  });
+  return {
+    ok: true,
+    next,
+    payload: {
+      objectId,
+      mediaId: item.item,
+      mediaKind: item.kind,
+      personaId,
+      spaceId,
+      frameId: entity.pose.frameId,
+      wordsSha256: item.wordsSha256,
+      revision: next.revision.toString(),
+      simulationTime: next.simulationTime.toString(),
+    },
+  };
+}
+
+/** Folds a recorded bring: the same thing, at the same revision, or the journal is not intact. */
+export function replayBrought(state: WorldState, payload: unknown): WorldState {
+  const event = payload as BroughtPayload;
+  if (
+    event.revision !== (state.revision + 1n).toString() ||
+    BigInt(event.simulationTime) !== state.simulationTime
+  )
+    throw new PartitionStateIntegrityError("revision-mismatch");
+  const entity = broughtEntity(
+    state,
+    event.objectId,
+    event.mediaKind,
+    event.spaceId,
+    event.frameId,
+  );
+  if (
+    !entity ||
+    entity.objectId !== broughtObjectId(event.mediaId) ||
+    state.entities.some((other) => other.objectId === event.objectId)
+  )
+    throw new PartitionStateIntegrityError("malformed-document");
+  return createWorldState({
+    ...state,
+    entities: [...state.entities, entity],
+    revision: state.revision + 1n,
+  });
+}
+
+function bringingRule(bringing: BringingPolicy | undefined, kind: BroughtKind) {
+  if (!bringing || bringing.level === "off") return;
+  return kind === "photo" ? bringing.photograph : bringing.recording;
+}
+
+/** What the rules say the file becomes ("a print"). */
+function becomes(bringing: BringingPolicy | undefined, kind: BroughtKind): string {
+  return (
+    bringingRule(bringing, kind)?.becomes ?? (kind === "photo" ? "a photograph" : "a recording")
+  );
+}
+
+/** Whether seeing a brought thing takes light, as the bringing rules say. */
+export function broughtNeedsLight(
+  bringing: BringingPolicy | undefined,
+  kind: BroughtKind,
+): boolean {
+  return kind === "photo" && (bringing?.photograph?.needsLight ?? true);
+}
+
+// The room a perception's description has for words, as the pack's own found media are held to.
+const WORDS_LIMIT = 4000;
+
+/** A brought thing's words as a perceiver gets them: cut to what one perception can carry. */
+export function perceivedWords(words: string): string {
+  return words.length <= WORDS_LIMIT
+    ? words
+    : `${words.slice(0, WORDS_LIMIT - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * The visitor map with the partition's brought things added, so a visitor sees, carries, hides,
+ * puts down, gives and plays or views them as they do any other thing.
+ */
+export function withBrought(policy: VisitorMap, brought: readonly BroughtThing[]): VisitorMap {
+  if (brought.length === 0) return policy;
+  return {
+    ...policy,
+    entities: [
+      ...policy.entities,
+      ...brought.map((thing) => {
+        const thingIs = becomes(policy.bringing, thing.mediaKind);
+        return {
+          id: thing.objectId,
+          // Its name drops the article: "a print" is named "Print".
+          name: capital(thingIs.replace(/^(?:a|an|the) /iu, "")),
+          description: `${capital(thingIs)} a visitor brought into the world.`,
+          // Played or viewed like found media, by the rules of its kind; the words stay behind.
+          media: {
+            kind: thing.mediaKind === "photo" ? ("photograph" as const) : ("recording" as const),
+            mediaId: thing.mediaId,
+            needsLight: broughtNeedsLight(policy.bringing, thing.mediaKind),
+            ...(thing.mediaKind === "sound" &&
+              policy.bringing?.recording?.needsPlayer && { needsPlayer: true as const }),
+          },
+        };
+      }),
+    ],
+  };
+}

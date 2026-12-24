@@ -26,6 +26,7 @@ import {
 import type { LearnedCognition, WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   createWorldState,
+  describeTendingRefusal,
   MAX_SCRIPTED_ENTRIES,
   validateWorldBehaviorPack,
   withResourcePerception,
@@ -60,6 +61,7 @@ import {
   RULE_FIRING_ID_PREFIX,
   requestSuccessorIntent,
   resolveLiveDecision,
+  resolveVisitorSource,
   resolveVisitorTarget,
   restoreNamedRandomState,
   serializeNamedRandomState,
@@ -85,6 +87,8 @@ import {
   CLOCK_POLICY_CHANGED,
   JOURNAL_EVENT_REGISTRY,
   RULE_CONTROL_CHANGED,
+  VISITOR_BRING,
+  VISITOR_BROUGHT,
   VISITOR_COMMONS,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
@@ -128,6 +132,7 @@ import {
   isClockCommand,
   transitionTimelineClockPolicy,
 } from "./timeline-clock.js";
+import { type BringingItem, type BroughtThing, bringThing, withBrought } from "./visitor-bring.js";
 import {
   characterPresent,
   type InstalledVisitorPolicy,
@@ -203,6 +208,10 @@ export interface LockedPartitionState {
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
   readonly visitorAnchor?: SpaceId | null;
+  /** The things brought into this partition, which a visitor sees and carries like any other. */
+  readonly brought?: readonly BroughtThing[];
+  /** A bring's desk item, when the caller holds it: its kind and words' fingerprint only. */
+  readonly bringing?: BringingItem;
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */
   readonly physicalBranch?: true;
   /** The journal verified the registered authoring operation in this transaction. */
@@ -871,7 +880,12 @@ async function runWorldCommand(
           visit && anchor !== undefined && ports.visitors
             ? {
                 run: (state, senses) => visit(anchor, { state, senses }),
-                installed: ports.visitors,
+                installed: locked.brought?.length
+                  ? {
+                      ...ports.visitors,
+                      policy: withBrought(ports.visitors.policy, locked.brought),
+                    }
+                  : ports.visitors,
                 speechPolicy,
                 referee: ports.referee,
                 decision: locked.refereeDecision,
@@ -1067,6 +1081,7 @@ function appendControl(
     | typeof VISITOR_REFEREE
     | typeof VISITOR_USE
     | typeof VISITOR_MEDIA
+    | typeof VISITOR_BROUGHT
     | typeof VISITOR_SPEECH
     | typeof VISITOR_COMMONS,
   payload: object | null,
@@ -1408,7 +1423,8 @@ function runKernel(
         command.type === VISITOR_MOBILITY ||
         command.type === VISITOR_USE ||
         command.type === VISITOR_REFEREE ||
-        command.type === VISITOR_PLAY
+        command.type === VISITOR_PLAY ||
+        command.type === VISITOR_BRING
           ? { visitorDenial: result.code }
           : {}),
         events: [],
@@ -1496,12 +1512,14 @@ function runKernel(
         result.play.target,
       );
       if (!played.ok) return visitorRefusal(played);
-      const { objectId, kind, text, assetId } = played.media;
+      const { objectId, kind, text, assetId, mediaId } = played.media;
       const append = appendControl(
         request,
         locked,
         VISITOR_MEDIA,
-        { objectId, spaceId, kind, text, ...(assetId !== undefined && { assetId }) },
+        mediaId !== undefined
+          ? { objectId, spaceId, kind, mediaId }
+          : { objectId, spaceId, kind, text, ...(assetId !== undefined && { assetId }) },
         undefined,
         spaceId,
         state.simulationTime,
@@ -1535,6 +1553,37 @@ function runKernel(
         // Leave drafts absent for recovery, as for kernel commands.
         return { ...append, perceptions: perception };
       }
+    }
+    if (result.bring) {
+      const brought = bringThing(
+        policy,
+        visit.installed.spaceDefinitions ?? [],
+        state,
+        locked.brought ?? [],
+        locked.bringing?.item === result.bring.item ? locked.bringing : undefined,
+        personaId,
+        spaceId,
+      );
+      if (!brought.ok) return visitorRefusal(brought);
+      const append = appendControl(
+        request,
+        locked,
+        VISITOR_BROUGHT,
+        brought.payload,
+        undefined,
+        spaceId,
+        state.simulationTime,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        brought.next,
+      );
+      // The receipt names the new thing, so the player can carry, hide, put down or give it.
+      const receipt = append.stableResult as Record<string, unknown>;
+      return receipt.status === "committed"
+        ? { ...append, stableResult: { ...receipt, brought: brought.payload.objectId } }
+        : append;
     }
     const worldMembershipId = authorityDecision.inputs.worldMembershipId!;
     const current = { state, possessions: holdings?.possessions ?? [] };
@@ -1576,7 +1625,17 @@ function runKernel(
       // Plot and trade actions need no commons policy or role: any joined visitor may farm an
       // open plot and trade its goods.
       const decision = isVisitorPlotAction(result.commons)
-        ? decideVisitorPlot(behavior.policy, state, { personaId, spaceId }, result.commons)
+        ? decideVisitorPlot(
+            behavior.policy,
+            state,
+            {
+              personaId,
+              spaceId,
+              sourceOf: (operand) =>
+                resolveVisitorSource(policy, current, { personaId, spaceId, senses }, operand),
+            },
+            result.commons,
+          )
         : isVisitorTradeAction(result.commons)
           ? decideVisitorTrade(behavior.policy, state, { personaId, spaceId }, result.commons)
           : decideCommons(
@@ -1908,6 +1967,10 @@ function runKernel(
       : kernel(committedInput);
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
+    const reason = describeTendingRefusal(behavior.policy, kernelCommand, {
+      path: String(path),
+      ...(check === undefined ? {} : { check: String(check) }),
+    });
     return {
       outcome: "rejected",
       events: [],
@@ -1917,6 +1980,7 @@ function runKernel(
           code: String(code),
           path: String(path),
           ...(check === undefined ? {} : { check: String(check) }),
+          ...(reason === undefined ? {} : { reason }),
         },
       },
       projectionDelta: null,

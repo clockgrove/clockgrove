@@ -1,8 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect } from "vitest";
 import { scenarioDocument } from "../journal-parity.js";
+import { decodeStored, storedState } from "../stored-state.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 import { nativeScenarioParity } from "./native-parity.js";
 
@@ -80,12 +80,10 @@ async function verifyStoredLesson(owner: NativeWorldOwner, run: string) {
   }
   if (owner.packName === elderKitPack && run === "main") {
     const row = await owner.sql(
-      `SELECT document::text FROM clockgrove.partition_states WHERE space_id='${owner.scope.spaceId}'`,
+      `SELECT ${storedState()}::text FROM clockgrove.partition_states WHERE space_id='${owner.scope.spaceId}'`,
     );
-    const document = decodeCanonicalNode(JSON.parse(row)) as {
-      state: { lifecycle: { entries: { objectId: string; stageIndex: number; bornAt: bigint }[] } };
-    };
-    expect(document.state.lifecycle.entries).toEqual(
+    const document = decodeStored(JSON.parse(row));
+    expect(document.state.lifecycle?.entries).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ objectId: "fixture.companion", bornAt: 0n, stageIndex: 3 }),
         expect.objectContaining({

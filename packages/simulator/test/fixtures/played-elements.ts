@@ -111,10 +111,15 @@ async function furnished(source: FixtureSource, facts: readonly Fact[], fire: bo
 /** The six-room cave of `caveFixture`, furnished. */
 export async function caveSource(
   facts: readonly Fact[],
-  { fire = false, variant }: { fire?: boolean; variant?: "renewal" } = {},
+  { fire = false, visitors }: { fire?: boolean; visitors?: number } = {},
 ) {
-  const { source } = await caveFixture(false, variant);
-  return furnished(source as unknown as FixtureSource, facts, fire);
+  const { source } = await caveFixture();
+  const cave = await furnished(source as unknown as FixtureSource, facts, fire);
+  if (visitors === undefined) return cave;
+  return editVisitorPolicy(cave, (policy) => ({
+    ...policy,
+    game: { ...policy.game, visitors: { maximum: visitors } },
+  }));
 }
 
 /** The humming stone expedition, furnished. */

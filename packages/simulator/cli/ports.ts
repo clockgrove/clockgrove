@@ -7,6 +7,21 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { createSimulatorPackPorts, type SimulatorPorts } from "../src/index.js";
 
+const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
+/** Below this size the pure hash is quicker than a round trip to the platform's WebCrypto. */
+const NATIVE_HASH_BYTES = 65_536;
+
+/** SHA-256 as lowercase hex: the same digest, by WebCrypto when the input is large. */
+async function sha256(bytes: Uint8Array): Promise<string> {
+  if (bytes.length < NATIVE_HASH_BYTES) return sha256Hex(bytes);
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>),
+  );
+  let hex = "";
+  for (const byte of digest) hex += HEX[byte];
+  return hex;
+}
+
 /**
  * The CLI's ports under an environment: `WORLD_PACK_LIMITS`, when set, is the world owner's raise of
  * the pack size limits, applied alike when a pack is built, validated, seeded and run.
@@ -17,7 +32,7 @@ export function cliPorts(environment: Readonly<Record<string, string | undefined
 } {
   const raises = environment.WORLD_PACK_LIMITS;
   const ports: SimulatorPorts = {
-    sha256: (bytes) => Promise.resolve(sha256Hex(bytes)),
+    sha256,
     ...(raises === undefined ? {} : { packLimits: parseWorldPackLimits(raises) }),
   };
   return { ports, packPorts: createSimulatorPackPorts(ports) };

@@ -1,13 +1,5 @@
 import { expect, it } from "vitest";
-import {
-  disclosure,
-  gold,
-  guestWorlds,
-  mark,
-  narrator,
-  pair,
-  scratch,
-} from "./guest-shared-world.js";
+import { gold, guestWorlds, mark, narrator, pair, scratch } from "./guest-shared-world.js";
 
 it("has the referee rule a guest's private attempt, leaving a mark, no effect or a refusal", {
   timeout: 120_000,
@@ -30,14 +22,18 @@ it("has the referee rule a guest's private attempt, leaving a mark, no effect or
     code: "no-effect",
     reason: "That action has no supported effect here.",
   });
+  // No act fits: a plain answer, and no turn spent.
   const unchanged = await attempt(gold, pair);
   expect(unchanged.structured).toMatchObject({
-    turn: 1,
+    turn: 0,
     look: started.answer.look,
-    ruling: { changed: false, reason: "That action has no supported effect here.", disclosure },
+    refusal: {
+      code: "no-effect",
+      reason: "Nothing you can do here matches that. Try one of the actions look lists.",
+    },
   });
   const marked = await attempt(scratch);
-  expect(marked.structured).toMatchObject({ turn: 2, ruling: { ...mark, ...pair } });
+  expect(marked.structured).toMatchObject({ turn: 1, ruling: { ...mark, ...pair } });
   expect(marked.value.look.entities).toContainEqual({
     id: pair.targetId,
     name: "Desk",
@@ -45,7 +41,8 @@ it("has the referee rule a guest's private attempt, leaving a mark, no effect or
   });
   expect((await attempt("Try again.")).value.refusal).toEqual({
     code: "referee-budget",
-    reason: "That can't be tried right now. Try one of the actions look lists.",
+    reason:
+      "This world has spent what it allows for free-form words for now. Named actions still work; try one of the actions look lists.",
   });
   expect((await attempt("Make it disappear.")).value.refusal).toEqual({
     code: "referee-unavailable",

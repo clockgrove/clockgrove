@@ -1,3 +1,5 @@
+import { AnswerHistory, deskRequest } from "./answer-history.js";
+import { mediaDeskRoute } from "./media-desk-url.js";
 import type { MediaSettings } from "./media-pictures.js";
 import type { PrivateGameAnswer } from "./private-games.js";
 
@@ -16,7 +18,7 @@ export interface MediaDeskClip {
 }
 
 export interface MediaDeskSoundsOptions {
-  /** The desk's address. Absent or empty, media is off and no request is ever made. */
+  /** The desk's address, with its path if it has one. Absent or empty, media is off and no request is ever made. */
   readonly deskUrl?: string | null | undefined;
   readonly fetch?: typeof globalThis.fetch;
   /** How long to wait for a clip before giving up on it; 15 s by default. */
@@ -48,12 +50,13 @@ export class MediaDeskSounds {
   readonly #now: () => number;
   #settings: MediaSettings | undefined;
   #last: number | undefined;
+  readonly #history = new AnswerHistory();
 
   constructor(options: MediaDeskSoundsOptions = {}) {
     this.#url =
       options.deskUrl === undefined || options.deskUrl === null || options.deskUrl.trim() === ""
         ? undefined
-        : new URL("/sounds", options.deskUrl);
+        : mediaDeskRoute(options.deskUrl, "/sounds");
     this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.#waitMs = options.waitMs ?? MEDIA_DESK_SOUND_WAIT_MS;
     this.#returnAfterMs = options.returnAfterMs ?? MEDIA_DESK_RETURN_AFTER_MS;
@@ -67,21 +70,31 @@ export class MediaDeskSounds {
 
   /**
    * The answer to one message, unchanged and at once, and the clip when this message is a return
-   * or `asked` says the player asked to hear their world.
+   * or `asked` says the player asked to hear their world. Hand it every answer, from the visitor's
+   * first: nothing shown on an earlier turn sounds as new, and when turns are missing, nothing does.
    */
   message(
     answer: PrivateGameAnswer,
     before?: PrivateGameAnswer,
     options: { readonly asked?: boolean } = {},
   ): { readonly answer: PrivateGameAnswer; readonly clip: Promise<MediaDeskClip | null> } {
+    const seen = this.#history.add(answer, before);
     const at = this.#now();
     const returning = this.#last === undefined || at - this.#last >= this.#returnAfterMs;
     this.#last = at;
     const due = returning || options.asked === true;
-    return { answer, clip: due ? this.clip(answer, before) : Promise.resolve(null) };
+    return { answer, clip: due ? this.clip(answer, before, seen) : Promise.resolve(null) };
   }
 
-  async clip(answer: PrivateGameAnswer, before?: PrivateGameAnswer): Promise<MediaDeskClip | null> {
+  /**
+   * The clip of `answer`, given the answer before and `seen`, the ids every earlier answer showed.
+   * Without `seen`, nothing sounds as new.
+   */
+  async clip(
+    answer: PrivateGameAnswer,
+    before?: PrivateGameAnswer,
+    seen?: readonly string[],
+  ): Promise<MediaDeskClip | null> {
     const url = this.#url;
     const pass = this.#settings?.media.ambient_sound.allowed ? this.#settings.mediaPass : undefined;
     if (url === undefined || pass === undefined) return null;
@@ -89,7 +102,7 @@ export class MediaDeskSounds {
       const response = await this.#fetch(url, {
         method: "POST",
         headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" },
-        body: JSON.stringify(before === undefined ? { answer } : { answer, before }),
+        body: JSON.stringify(deskRequest(answer, before, seen)),
         signal: AbortSignal.timeout(this.#waitMs),
       });
       if (!response.ok) return null;

@@ -13,7 +13,8 @@ it("gives a guest's shared_attempt the referee's refusal, no effect or mark as i
     outcome: {
       status: "refused",
       code: "referee-budget",
-      reason: "That can't be tried right now. Try one of the actions look lists.",
+      reason:
+        "This world has spent what it allows for free-form words for now. Named actions still work; try one of the actions look lists.",
     },
   });
   const missing = await call("shared_attempt", { token: a.token, text: "Make it disappear." });

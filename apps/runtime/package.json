@@ -22,7 +22,7 @@
     "check": "tsc --noEmit --project tsconfig.json",
     "test": "vitest run --config vitest.config.ts",
     "test:long-run": "vitest run --config vitest.long-run.config.ts",
-    "test:live": "vitest run --config vitest.config.ts test/actor-model-route.journey.test.ts"
+    "test:live": "vitest run --config vitest.config.ts test/actor-model-route.journey.test.ts test/referee-attempts.journey.test.ts"
   },
   "dependencies": {
     "@clockgrove/application": "workspace:*",
@@ -34,6 +34,7 @@
     "@clockgrove/simulator": "workspace:*",
     "@clockgrove/world-pack-sdk": "workspace:*",
     "@modelcontextprotocol/server": "2.6.0",
+    "@scure/bip39": "2.5.0",
     "agents": "0.37.1",
     "card-validator": "10.0.4",
     "eventsource-parser": "4.1.3",

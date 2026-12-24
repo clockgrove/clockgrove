@@ -11,7 +11,7 @@ export const THING_FACTS = [
   "bears",
   "moves",
 ] as const;
-export const BODY_FACTS = ["hands", "reach", "strength", "senses", "mends"] as const;
+export const BODY_FACTS = ["hands", "reach", "strength", "senses", "height", "mends"] as const;
 export const PLACE_FACTS = ["light", "weather", "ground", "grip", "passages", "footing"] as const;
 /** What a thing starts as and holds; the author declares these, a build never proposes them. */
 export const THING_STATE_FACTS = ["wetness", "heat", "holds", "amount", "capacity"] as const;
@@ -26,6 +26,7 @@ export type PlainFactName =
 export const FACT_SIZES = ["palm", "hand", "armful", "two-person", "fixed"] as const;
 export const FACT_REACHES = ["short", "ordinary", "long"] as const;
 export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
+export const FACT_HEIGHTS = ["short", "ordinary", "tall"] as const;
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
 export const FACT_WETNESS = ["dry", "damp", "soaked"] as const;
@@ -144,6 +145,8 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_REACHES, value) ? value : undefined;
     case "strength":
       return has(FACT_STRENGTHS, value) ? value : undefined;
+    case "height":
+      return has(FACT_HEIGHTS, value) ? value : undefined;
     case "light":
       return has(FACT_LIGHTS, value) ? value : undefined;
     case "wetness":

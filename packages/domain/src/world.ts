@@ -715,6 +715,7 @@ export function physicalWorldState(state: WorldState): WorldState {
 }
 
 const ownedFrozenValues = new WeakSet<object>();
+const isOwnedFrozen = (value: object): boolean => ownedFrozenValues.has(value);
 const validatedOwnedStates = new WeakSet<WorldState>();
 const canonicalOwnedStates = new WeakSet<WorldState>();
 const canonicalFrames = new WeakSet<object>();
@@ -901,76 +902,101 @@ export function validateWorldState(state: WorldState): void {
   }
   validateSemanticHierarchy(state);
   for (const [entityIndex, entity] of state.entities.entries()) {
-    if (entity.containment !== undefined)
-      validateOwnedPart(entity.containment, containmentSchema.parse);
-    if (entity.resource !== undefined) validateOwnedPart(entity.resource, resourceSchema.parse);
-    if (entity.lifecycle !== undefined) validateOwnedPart(entity.lifecycle, lifecycleSchema.parse);
-    requireName(entity.spaceId, "entity.spaceId");
-    requireName(entity.archetypeId, "entity.archetypeId");
-    const frame = state.spatialFrames.find(
-      (candidate) => candidate.frameId === entity.pose.frameId,
-    );
-    if (frame === undefined) {
-      throw new DomainValidationError("entity.pose.frameId", "does not reference a declared frame");
-    }
-    validateSpatialBinding(frame, { identity: { objectId: entity.objectId }, pose: entity.pose });
-    if (entity.blockingRadius !== undefined)
-      fixed(entity.blockingRadius, "entity.blockingRadius", 0n);
-    if (entity.pose.coordinates.some((coordinate) => typeof coordinate !== "bigint")) {
-      throw new DomainValidationError("entity.pose.coordinates", "must use bigint fixed point");
-    }
-    if (entity.personality !== undefined)
-      validateOwnedPart(entity.personality, personalitySchema.parse);
-    if (entity.useCondition !== undefined)
-      validateOwnedPart(entity.useCondition, useConditionSchema.parse);
-    if (entity.physics !== undefined) validateOwnedPart(entity.physics, physicsSchema.parse);
-    if (entity.scriptedConversationLines !== undefined)
-      conversationModeSchema.parse({
-        mode: entity.conversationMode,
-        scriptedLines: entity.scriptedConversationLines,
-      });
-    if (entity.needs !== undefined) {
-      requireBasisPoints(entity.needs.hunger, "entity.needs.hunger");
-      requireBasisPoints(entity.needs.wetness, "entity.needs.wetness");
-      requireTime(entity.needs.integratedAt, "entity.needs.integratedAt");
-      if (entity.needs.integratedAt > state.simulationTime)
-        throw new DomainValidationError(
-          "entity.needs.integratedAt",
-          "must not exceed the state simulation time",
-        );
-      for (const name of ["hungerRemainder", "wetnessRemainder"] as const) {
-        if (typeof entity.needs[name] !== "bigint" || entity.needs[name] < 0n) {
-          throw new DomainValidationError(`entity.needs.${name}`, "must be a nonnegative bigint");
-        }
-      }
-      if (
-        entity.needs.hungerRemainder >= MAX_SIM_TIME ||
-        entity.needs.wetnessRemainder >= MAX_SIM_TIME * 100_000_000n
-      ) {
-        throw new DomainValidationError(
-          "entity.needs.remainder",
-          "exceeds any supported integration denominator",
-        );
-      }
-    }
-    if (entity.shelter !== undefined)
-      requireBasisPoints(entity.shelter.rainProtection, "entity.shelter.rainProtection");
-    if (entity.shelter?.coverRadius !== undefined && entity.shelter.coverRadius < 0n)
+    const knownFrame = validatedEntities.get(entity);
+    const known =
+      knownFrame !== undefined &&
+      knownFrame ===
+        state.spatialFrames.find((candidate) => candidate.frameId === entity.pose.frameId);
+    const frame = known ? knownFrame : validateEntityShape(state, entity);
+    if (entity.needs !== undefined && entity.needs.integratedAt > state.simulationTime)
       throw new DomainValidationError(
-        "entity.shelter.coverRadius",
-        "must be a nonnegative fixed-point distance",
+        "entity.needs.integratedAt",
+        "must not exceed the state simulation time",
       );
-    if (entity.weatherProtection !== undefined)
-      requireBasisPoints(
-        entity.weatherProtection.rainProtection,
-        "entity.weatherProtection.rainProtection",
-      );
+    if (!known) {
+      validateEntityNeedRemainders(entity);
+      validateEntityProtection(entity);
+      if (ownedFrozenValues.has(entity) && ownedFrozenValues.has(frame))
+        validatedEntities.set(entity, frame);
+    }
     if (entity.locationId !== undefined) requireShelter(state, entity, entity.locationId);
     if (entity.selectedAction !== undefined) validateAction(state, entity, entity.selectedAction);
-    validateEntityMovement(state, entity, `state.entities[${entityIndex}]`);
+    validateEntityMovement(state, entity, `state.entities[${entityIndex}]`, isOwnedFrozen);
   }
   validatePortals(state);
   if (ownedFrozenValues.has(state)) validatedOwnedStates.add(state);
+}
+
+// Owned entities whose state-independent checks passed, keyed to the owned frame they were bound to.
+const validatedEntities = new WeakMap<WorldEntity, SpatialFrame>();
+
+function validateEntityShape(state: WorldState, entity: WorldEntity): SpatialFrame {
+  if (entity.containment !== undefined)
+    validateOwnedPart(entity.containment, containmentSchema.parse);
+  if (entity.resource !== undefined) validateOwnedPart(entity.resource, resourceSchema.parse);
+  if (entity.lifecycle !== undefined) validateOwnedPart(entity.lifecycle, lifecycleSchema.parse);
+  requireName(entity.spaceId, "entity.spaceId");
+  requireName(entity.archetypeId, "entity.archetypeId");
+  const frame = state.spatialFrames.find((candidate) => candidate.frameId === entity.pose.frameId);
+  if (frame === undefined) {
+    throw new DomainValidationError("entity.pose.frameId", "does not reference a declared frame");
+  }
+  validateSpatialBinding(frame, { identity: { objectId: entity.objectId }, pose: entity.pose });
+  if (entity.blockingRadius !== undefined)
+    fixed(entity.blockingRadius, "entity.blockingRadius", 0n);
+  if (entity.pose.coordinates.some((coordinate) => typeof coordinate !== "bigint")) {
+    throw new DomainValidationError("entity.pose.coordinates", "must use bigint fixed point");
+  }
+  if (entity.personality !== undefined)
+    validateOwnedPart(entity.personality, personalitySchema.parse);
+  if (entity.useCondition !== undefined)
+    validateOwnedPart(entity.useCondition, useConditionSchema.parse);
+  if (entity.physics !== undefined) validateOwnedPart(entity.physics, physicsSchema.parse);
+  if (entity.scriptedConversationLines !== undefined)
+    conversationModeSchema.parse({
+      mode: entity.conversationMode,
+      scriptedLines: entity.scriptedConversationLines,
+    });
+  if (entity.needs !== undefined) {
+    requireBasisPoints(entity.needs.hunger, "entity.needs.hunger");
+    requireBasisPoints(entity.needs.wetness, "entity.needs.wetness");
+    requireTime(entity.needs.integratedAt, "entity.needs.integratedAt");
+  }
+  return frame;
+}
+
+function validateEntityNeedRemainders(entity: WorldEntity): void {
+  if (entity.needs !== undefined) {
+    for (const name of ["hungerRemainder", "wetnessRemainder"] as const) {
+      if (typeof entity.needs[name] !== "bigint" || entity.needs[name] < 0n) {
+        throw new DomainValidationError(`entity.needs.${name}`, "must be a nonnegative bigint");
+      }
+    }
+    if (
+      entity.needs.hungerRemainder >= MAX_SIM_TIME ||
+      entity.needs.wetnessRemainder >= MAX_SIM_TIME * 100_000_000n
+    ) {
+      throw new DomainValidationError(
+        "entity.needs.remainder",
+        "exceeds any supported integration denominator",
+      );
+    }
+  }
+}
+
+function validateEntityProtection(entity: WorldEntity): void {
+  if (entity.shelter !== undefined)
+    requireBasisPoints(entity.shelter.rainProtection, "entity.shelter.rainProtection");
+  if (entity.shelter?.coverRadius !== undefined && entity.shelter.coverRadius < 0n)
+    throw new DomainValidationError(
+      "entity.shelter.coverRadius",
+      "must be a nonnegative fixed-point distance",
+    );
+  if (entity.weatherProtection !== undefined)
+    requireBasisPoints(
+      entity.weatherProtection.rainProtection,
+      "entity.weatherProtection.rainProtection",
+    );
 }
 
 /** Copies and canonicalizes owned collections without mutating or freezing the caller's input. */
@@ -985,7 +1011,7 @@ export function createWorldState(state: WorldState): WorldState {
   // Capture caller getters and proxies once before validation and canonicalization share the data.
   state = frozenCopy(state);
   validateWorldState(state);
-  const created = frozenCopy({
+  const canonical: WorldState = {
     ...state,
     spatialFrames:
       ownCanonicalCollection(state, "spatialFrames", canonicalFrames) ??
@@ -1008,10 +1034,17 @@ export function createWorldState(state: WorldState): WorldState {
               .map((graph) => parseAnchorGraph(graph))
               .sort((left, right) => compareNames(left.graphId, right.graphId)),
         }),
-    entities: [...state.entities].sort((left, right) =>
-      compareNames(left.objectId, right.objectId),
-    ),
-  });
+    entities:
+      ownedSortedEntities(state.entities) ??
+      [...state.entities].sort((left, right) => compareNames(left.objectId, right.objectId)),
+  };
+  // When canonicalization kept every validated owned part, the validated state is the result.
+  const unchanged = ownedFrozenValues.has(state) && sameParts(state, canonical);
+  const created = unchanged ? Object.freeze(canonical) : frozenCopy(canonical);
+  if (unchanged) {
+    ownedFrozenValues.add(created);
+    validatedOwnedStates.add(created);
+  }
   sealLifecycleLineage(created.lifecycle?.lineage);
   canonicalOwnedStates.add(created);
   if (ownedFrozenValues.has(created.spatialFrames)) canonicalFrames.add(created.spatialFrames);
@@ -1020,6 +1053,26 @@ export function createWorldState(state: WorldState): WorldState {
   if (created.anchorGraphs !== undefined && ownedFrozenValues.has(created.anchorGraphs))
     canonicalGraphs.add(created.anchorGraphs);
   return created;
+}
+
+function sameParts(left: object, right: object): boolean {
+  const keys = Reflect.ownKeys(left);
+  if (keys.length !== Reflect.ownKeys(right).length) return false;
+  return keys.every(
+    (key) =>
+      Object.hasOwn(right, key) &&
+      Object.getOwnPropertyDescriptor(left, key)?.value ===
+        Object.getOwnPropertyDescriptor(right, key)?.value,
+  );
+}
+
+/** An owned entity list already in canonical order is its own sorted copy. */
+function ownedSortedEntities(entities: WorldState["entities"]): WorldState["entities"] | undefined {
+  if (!ownedFrozenValues.has(entities)) return undefined;
+  for (let index = 1; index < entities.length; index += 1)
+    if (compareNames(entities[index - 1]!.objectId, entities[index]!.objectId) > 0)
+      return undefined;
+  return entities;
 }
 
 export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldState {
@@ -1371,6 +1424,48 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           ),
         },
       });
+    }
+    case "plot.cleared":
+    case "plot.planted":
+    case "plot.seeds-gathered": {
+      const payload = event.payload;
+      const cursor = state.plots?.find((entry) => entry.plotId === payload.plotId);
+      const ecology = requireEcology(state);
+      const plant = ecology.plants.find((entry) => entry.objectId === payload.plantId);
+      if (cursor === undefined || plant === undefined)
+        throw new DomainValidationError("event.plotId", `invalid ${event.type}`);
+      const { seeds = 0, fallow, ...rest } = cursor;
+      const withPlot = (next: PlotState, plants = ecology.plants) => {
+        const plots = state.plots!.map((entry) => (entry === cursor ? next : entry));
+        validatePlotState(plots);
+        return createWorldState({ ...advanced, plots, ecology: { ...ecology, plants } });
+      };
+      if (event.type === "plot.seeds-gathered") {
+        const quantity = (payload as { quantity: number }).quantity;
+        if (
+          !Number.isSafeInteger(quantity) ||
+          quantity <= 0 ||
+          !Number.isSafeInteger(seeds + quantity)
+        )
+          throw new DomainValidationError("event.quantity", "expected gathered seed");
+        return withPlot({ ...cursor, seeds: seeds + quantity });
+      }
+      if (event.type === "plot.cleared") {
+        if (fallow === true || (requireEntity(state, payload.plantId).resource?.quantity ?? 0) > 0)
+          throw new DomainValidationError("event.plotId", "only a planted, spent plot clears");
+        return withPlot({ ...cursor, fallow: true });
+      }
+      if (fallow !== true || seeds < 1 || plant.integratedAt !== event.simulationTime)
+        throw new DomainValidationError(
+          "event.plotId",
+          "only a settled, fallow plot with seed plants",
+        );
+      return withPlot(
+        seeds > 1 ? { ...rest, seeds: seeds - 1 } : rest,
+        ecology.plants.map((entry) =>
+          entry === plant ? { ...entry, stage: 0, growingMs: 0n } : entry,
+        ),
+      );
     }
     case "resource.purchase-granted":
     case "resource.purchase-refunded": {
@@ -2509,6 +2604,31 @@ function compareNames(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+/**
+ * `value.map(callback)` performed step for step when the species is the intrinsic Array, so the
+ * result is a plain array holding only the mapped data. Any other species returns undefined before
+ * a callback runs, for the caller's `value.map`.
+ */
+function intrinsicArrayMap(
+  value: readonly unknown[],
+  callback: (item: unknown) => unknown,
+): unknown[] | undefined {
+  const number = +value.length;
+  const length = Number.isNaN(number) ? 0 : Math.max(0, Math.trunc(number));
+  if (length > 0xffff_ffff) return undefined;
+  // A plain array with no own constructor makes `map` create through the intrinsic Array's species.
+  if (Object.getPrototypeOf(value) !== Array.prototype || Object.hasOwn(value, "constructor"))
+    return undefined;
+  if ((Array as { readonly [Symbol.species]?: unknown })[Symbol.species] !== Array)
+    return undefined;
+  const result: unknown[] = [];
+  for (let index = 0; index < length; index += 1) {
+    if (index in value) result.push(callback(value[index]));
+    else result.length = index + 1;
+  }
+  return result;
+}
+
 function frozenCopy<T>(value: T, ancestors = new WeakSet<object>()): T {
   // A sealed lineage is already a validated deep-frozen copy; the new state shares it (#358).
   if (isSealedLifecycleLineage(value)) return value;
@@ -2531,8 +2651,9 @@ function frozenCopy<T>(value: T, ancestors = new WeakSet<object>()): T {
       return copied;
     };
     const array = Array.isArray(value);
+    const intrinsic = array ? intrinsicArrayMap(value, copyItem) : undefined;
     const copy = array
-      ? Object.freeze(value.map(copyItem))
+      ? Object.freeze(intrinsic ?? value.map(copyItem))
       : Object.freeze(
           Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copyItem(item)])),
         );
@@ -2541,6 +2662,7 @@ function frozenCopy<T>(value: T, ancestors = new WeakSet<object>()): T {
     if (
       shareable &&
       (!array ||
+        intrinsic !== undefined ||
         (Object.getPrototypeOf(copy) === Array.prototype &&
           Object.values(Object.getOwnPropertyDescriptors(copy)).every(
             (descriptor) =>

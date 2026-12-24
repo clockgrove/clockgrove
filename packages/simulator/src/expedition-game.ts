@@ -443,6 +443,8 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       read: () => read(),
       accepts,
       act: (action) => act(action),
+      // What burned here comes back only by undo or starting over.
+      refereeElements: () => (game.view().state.elements ? { burned: [] } : undefined),
       characterTalk,
       undo,
       startOver,

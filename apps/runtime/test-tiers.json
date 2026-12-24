@@ -1,4 +1,9 @@
 {
+  "test/bellwater-together.journey.test.ts": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Two guests win Bellwater together through /mcp: one starts and invites, the other joins, and each banks a treasure."
+  },
   "test/branch-promotion-delivery.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 11.6,
@@ -273,8 +278,8 @@
   },
   "test/clock-boundaries.postgres.test.ts": {
     "tier": 0,
-    "seconds": 1.8,
-    "claim": "Finishes an immutable accepted continuation after cap reduction without admitting its target again"
+    "seconds": 3.2,
+    "claim": "Finishes an accepted continuation after cap reduction without admitting its target again, and answers acts on a running clock in a world with a water holder"
   },
   "test/clock-schedule-boundaries.postgres.test.ts": {
     "tier": 0,
@@ -912,8 +917,8 @@
   },
   "test/owner-metrics.postgres.test.ts": {
     "tier": 0,
-    "seconds": 6.1,
-    "claim": "Owner metrics record queued commands, late alarms continued by catch-up, catch-up steps and rehydration, and a running place's due work from its acts and alarm steps on its memory, read once"
+    "seconds": 12,
+    "claim": "Owner metrics record queued commands, late alarms continued by catch-up, catch-up steps and rehydration, and a running place's due work from its acts and alarm steps on its memory, read once, with an act that arrives during an alarm's or catch-up's write in the next batch"
   },
   "test/partition-snapshot.postgres.test.ts": {
     "tier": 0,
@@ -999,7 +1004,7 @@
   "test/cave-games.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 15,
-    "claim": "Private cave games isolate inventories and replay live choices under the spend cap, the packed client decodes daylight, lantern and dark, one shared treasure race replays with signed-in player identities, and all of it is played on /v1/private-games."
+    "claim": "Private cave games isolate inventories and replay live choices under the spend cap asking characters by the visitor's name, and the packed client decodes daylight, lantern and dark, all of it played on /v1/private-games."
   },
   "test/world-mcp-game-events.journey.postgres.test.ts": {
     "tier": 0,
@@ -1013,7 +1018,7 @@
   },
   "test/schema-upgrade.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 10,
+    "seconds": 17,
     "claim": "A signed-in player resumes private games and reads the same journal and personal cursor after a deploy upgrades a populated database."
   },
   "test/proactive-delivery.journey.postgres.test.ts": {
@@ -1363,7 +1368,7 @@
   "test/know-how-act.journey.test.ts": {
     "tier": 0,
     "seconds": 0.3,
-    "claim": "A visitor reads, works out, teaches, learns and rests through the client contract and the act route, and the hosted answer carries their know-how with its cause and their tiredness"
+    "claim": "A visitor reads, works out, teaches, learns and rests through the client contract and the act route, and the hosted answer carries their know-how with its cause and their tiredness; they shove and hush a character there as the look offers"
   },
   "test/guest-words.journey.test.ts": {
     "tier": 0,
@@ -2034,5 +2039,10 @@
     "tier": 0,
     "seconds": 10,
     "claim": "A guest tool gives a player a link to the media desk's one-time upload page that works once, only for them, and runs out; once the desk passes the file the player brings it into the world from their app, which can tell it is ready, and a refusal comes back with the desk's reason, while another player gets nothing."
+  },
+  "test/place-owner-distance.postgres.test.ts": {
+    "tier": 0,
+    "seconds": 26,
+    "claim": "With its database about 33 ms away each way, a place's owner steps work just fallen due on the place's memory, starts no catch-up Workflow for it and refuses no act, and a place left asleep catches up through its Workflow on that memory"
   }
 }
