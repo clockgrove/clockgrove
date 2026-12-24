@@ -90,6 +90,7 @@ describe("a place's owner far from its database", () => {
           expect(await owner.sql(OPEN)).toBe("0");
           await metrics();
           expect(named("alarm_batch_ms", "catch-up")).toEqual([]);
+          expect(named("catch_up_starts")).toEqual([]);
           expect(named("catch_up_step_ms")).toEqual([]);
           expect((await memory()).loads).toBe(1);
 
@@ -113,6 +114,7 @@ describe("a place's owner far from its database", () => {
             )
             .toBe(1);
           expect(named("catch_up_step_ms", "failed")).toEqual([]);
+          expect(named("catch_up_starts")).toHaveLength(1);
           expect(due((await memory()).batches).length).toBeGreaterThan(0);
           expect(await owner.sql(OPEN)).toBe("0");
           expect((await memory()).loads).toBe(1);

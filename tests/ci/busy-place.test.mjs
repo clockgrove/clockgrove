@@ -150,7 +150,9 @@ function providers({ ownerDbMs = 2, neonStatus = 200 } = {}) {
             p50: String(ownerDbMs),
           },
           { name: "alarm_batch_ms", label: "drained", points: "4", value: "40", count: "4" },
-          { name: "alarm_batch_ms", label: "catch-up", points: "1", value: "300", count: "1" },
+          // Two alarms asked for a catch-up; one launch failed, so one Workflow ran.
+          { name: "alarm_batch_ms", label: "catch-up", points: "2", value: "600", count: "2" },
+          { name: "catch_up_starts", label: "workflow", points: "1", value: "1", count: "0" },
           { name: "catch_up_step_ms", label: "continue", points: "2", value: "900", count: "4" },
           { name: "catch_up_step_ms", label: "complete", points: "1", value: "400", count: "2" },
         ],

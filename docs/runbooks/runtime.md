@@ -229,9 +229,8 @@ its kind, enqueue order and time, deadline and start time, plus:
 Mailbox order is admission order only; PostgreSQL assigns canonical order at commit.
 
 - **Place batches.** A live place's client act, once stepped into memory (`PostgreSqlPlaceJournal`),
-  frees the lane but keeps its slot and deadline until its batch commits. Clock and rule controls,
-  and due work an act, alarm or catch-up step finds, batch. Catch-up steps keep the memory. Other
-  entries wait.
+  frees the lane but keeps its slot and deadline until its batch commits. Clock and rule controls
+  and due work batch. Clock steps free it during writes.
 
 - **Depth.** A client request beyond `maxDepth` client entries (active included) is refused 503
   `owner_mailbox_full`, as `admission` shows; `depth` counts all.
@@ -652,7 +651,7 @@ turn. `scripts/ci/busy-place.mjs` measures:
 | Window | Load | Recorded |
 | --- | --- | --- |
 | Round trip | 10 unauthenticated commands, refused at the Worker | client round trip (p50, p95, max) |
-| Curve | 1, 2, 4, 8, 16, 32, 48, 64 and 96 closed-loop clients sending `world.weather.set`, 20 s or an even share of 5,000 acts each (`capped`); an act `unanswered` in 30 s ends it | acts a second, client wait (p50, p95, max), time in the lane (`mailbox_service_ms`), database round trips for each act (statements in `activation_db_transactions`), catch-ups (`catchUps`: Workflows started and steps) |
+| Curve | 1, 2, 4, 8, 16, 32, 48, 64 and 96 closed-loop clients sending `world.weather.set`, 20 s or an even share of 5,000 acts each (`capped`); an act `unanswered` in 30 s ends it | acts a second, client wait (p50, p95, max), time in the lane (`mailbox_service_ms`), database round trips for each act (statements in `activation_db_transactions`), catch-ups (`catchUps`: Workflow starts, steps) |
 | 1,000 acts | 8 closed-loop clients until 1,000 commit, 2,000 are sent or the hour asleep would no longer fit; fewer ends `incomplete` | every provider meter below |
 | An hour asleep | none | every provider meter below |
 
@@ -735,6 +734,7 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | `projection_lag_ms` | each clock advance (`world-commands.ts`) | `partition-state` | wall ms behind earned work / simulated ms |
 | `alarm_lateness_ms` | each `SpaceDO` alarm delivery with a stored scope | `planned`, `recovery` | ms late / 0 |
 | `alarm_batch_ms` | each alarm activation that ran due work | `drained`, `refused`, `continued`, `catch-up` | batch ms / commands |
+| `catch_up_starts` | Workflow start | `workflow` | 1 / 0 |
 | `catch_up_step_ms` | each catch-up step (`SpaceDO.catchUp`) | `continue`, `complete`, `superseded`, `failed` | enqueue-to-settle ms / commands |
 | `owner_initializations` | once per owner incarnation | `rehydrated`, `reconciled`, `unchanged` | 1 / 0 |
 | `mailbox_wait_ms` | each settled mailbox entry (`owner-activation.ts`) | `command`, `resume`, `inspect`, `alarm`, `reconcile-alarm`, `catch-up` | enqueue-to-start ms / 0 |

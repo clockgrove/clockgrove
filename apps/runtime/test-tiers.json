@@ -912,8 +912,8 @@
   },
   "test/owner-metrics.postgres.test.ts": {
     "tier": 0,
-    "seconds": 6.1,
-    "claim": "Owner metrics record queued commands, late alarms continued by catch-up, catch-up steps and rehydration, and a running place's due work from its acts and alarm steps on its memory, read once"
+    "seconds": 12,
+    "claim": "Owner metrics record queued commands, late alarms continued by catch-up, catch-up steps and rehydration, and a running place's due work from its acts and alarm steps on its memory, read once, with an act that arrives during an alarm's or catch-up's write in the next batch"
   },
   "test/partition-snapshot.postgres.test.ts": {
     "tier": 0,

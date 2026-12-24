@@ -131,11 +131,23 @@ export class OwnerMailboxError extends Error {
   }
 }
 
+/** What a started operation may do with the lane it holds. */
+export interface OwnerMailboxLane {
+  /** A `releasable` client entry's: lets the next entry start before it settles. */
+  readonly release: () => void;
+  /**
+   * Clock work's: lets releasable client entries start while `wait` settles, those behind waiting
+   * clock work included, then takes the lane back before any other entry starts and settles as
+   * `wait` did. Nothing that is not releasable starts meanwhile. Any other entry keeps the lane.
+   */
+  readonly beside: <T>(wait: Promise<T>) => Promise<T>;
+}
+
 interface Slot {
   entry: OwnerMailboxEntry;
   /** Clock work's kind and `clockKey`; undefined for a client entry. */
   readonly clock: string | undefined;
-  readonly operation: (entry: OwnerMailboxEntry, release: () => void) => Promise<unknown>;
+  readonly operation: (entry: OwnerMailboxEntry, lane: OwnerMailboxLane) => Promise<unknown>;
   readonly answer: PromiseWithResolvers<unknown>;
   readonly retryAfterSeconds: number;
   /** Whether it may give up the lane before settling; any other entry starts only after those that did. */
@@ -143,6 +155,12 @@ interface Slot {
   answered: boolean;
   timer?: ReturnType<typeof setTimeout>;
   work?: Promise<unknown>;
+}
+
+/** Clock work standing beside the lane; `resume` is set once its wait settled and it wants it back. */
+interface Aside {
+  readonly slot: Slot;
+  resume?: () => void;
 }
 
 export interface OwnerMailboxOptions {
@@ -163,8 +181,11 @@ export class OwnerMailbox {
   /**
    * Client entries that gave up the lane before settling (issue 1968: an act stepped into its place's
    * memory waits for its batch's commit). Each keeps its client slot and its deadline until it settles.
+   * Clock work that stands beside the lane is here too, until it takes the lane back.
    */
   private readonly released = new Set<Slot>();
+  /** The clock work standing beside the lane (at most one), and its return once its wait settled. */
+  private aside: Aside | undefined;
   private enqueued = 0;
   /** Waiting, unstarted clock work by key: at most one entry per key. */
   private readonly waitingClock = new Map<string, Slot>();
@@ -177,11 +198,12 @@ export class OwnerMailbox {
    * joins a waiting entry with its key instead of queueing a second. A client operation may call
    * `release` to let the next entry start before it settles; it still counts toward the depth, and
    * its deadline still answers its caller. Only a `releasable` client entry may; any other entry
-   * starts once every released entry has settled, as it would have behind them in the lane.
+   * starts once every released entry has settled, as it would have behind them in the lane. Clock
+   * work may stand `beside` the lane while it waits, so client acts step between its writes.
    */
   admit<T>(
     request: OwnerMailboxRequest,
-    operation: (entry: OwnerMailboxEntry, release: () => void) => Promise<T>,
+    operation: (entry: OwnerMailboxEntry, lane: OwnerMailboxLane) => Promise<T>,
     releasable = false,
   ): Promise<T> {
     const bounds = this.options.bounds();
@@ -217,11 +239,14 @@ export class OwnerMailbox {
   }
 
   state(): OwnerMailboxState {
-    // FIFO: a released or active entry was enqueued before every waiting one.
-    const oldest = [...this.released][0] ?? this.active ?? this.queued[0];
+    const now = clockNow();
+    // Client acts may start ahead of waiting clock work, so the oldest may stand in any place.
+    const ages = [...this.released, ...(this.active ? [this.active] : []), ...this.queued].map(
+      (slot) => now - slot.entry.enqueuedAt,
+    );
     return {
       depth: this.depth,
-      oldestEntryAgeMs: oldest === undefined ? 0 : clockNow() - oldest.entry.enqueuedAt,
+      oldestEntryAgeMs: Math.max(0, ...ages),
       active: this.active?.entry ?? null,
       admission: this.clientDepth >= this.options.bounds().maxDepth ? "full" : "open",
     };
@@ -232,14 +257,29 @@ export class OwnerMailbox {
   }
 
   private get clientDepth(): number {
-    return this.depth - this.waitingClock.size - (this.active?.clock === undefined ? 0 : 1);
+    return (
+      this.depth -
+      this.waitingClock.size -
+      (this.active?.clock === undefined ? 0 : 1) -
+      (this.aside === undefined ? 0 : 1)
+    );
   }
 
   private pump(): void {
     while (this.active === undefined) {
-      const next = this.queued[0];
-      if (next === undefined || (!next.releasable && this.released.size > 0)) return;
-      const slot = this.queued.shift()!;
+      const { aside } = this;
+      if (aside?.resume !== undefined) {
+        this.aside = undefined;
+        this.released.delete(aside.slot);
+        this.active = aside.slot;
+        aside.resume();
+        return;
+      }
+      // Waiting clock work cannot start before the clock work aside settles, so it holds up no act.
+      const index = aside ? this.queued.findIndex((slot) => slot.clock === undefined) : 0;
+      const slot = this.queued[index];
+      if (slot === undefined || (!slot.releasable && this.released.size > 0)) return;
+      this.queued.splice(index, 1);
       if (slot.clock !== undefined) this.waitingClock.delete(slot.clock);
       const { deadlineAt } = slot.entry;
       if (deadlineAt !== null && clockNow() >= deadlineAt) {
@@ -257,7 +297,23 @@ export class OwnerMailbox {
         this.released.add(slot);
         this.pump();
       };
-      const work = Promise.resolve().then(() => slot.operation(entry, release));
+      const beside = async <T>(wait: Promise<T>): Promise<T> => {
+        if (this.active !== slot || slot.clock === undefined) return wait;
+        const aside: Aside = { slot };
+        this.active = undefined;
+        this.aside = aside;
+        this.released.add(slot);
+        this.pump();
+        try {
+          return await wait;
+        } finally {
+          await new Promise<void>((resolve) => {
+            aside.resume = resolve;
+            this.pump();
+          });
+        }
+      };
+      const work = Promise.resolve().then(() => slot.operation(entry, { release, beside }));
       slot.work = work;
       work.then(
         (value) => this.finish(slot, () => slot.answer.resolve(value)),

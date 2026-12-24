@@ -163,8 +163,8 @@ const sqlTime = (iso) => {
  * time in the lane is `mailbox_service_ms` of `command` entries, database round trips are the
  * statements `activation_db_transactions` counts, and the owner's database round trip is the
  * median `lock_wait_ms` (one `begin_command` round trip). `catchUps` counts the durable catch-ups
- * that ran: Workflows alarms started (`alarm_batch_ms` labelled `catch-up`) and their steps
- * (`catch_up_step_ms`), none when the window's points report none (issue 1968). Points are sampled
+ * that ran: Workflow executions, each recorded by the Workflow as it starts (`catch_up_starts`),
+ * and their steps (`catch_up_step_ms`), none when the window's points report none (issue 1968). Points are sampled
  * under load, so every figure is weighted by `_sample_interval`.
  */
 export function runtimePoints({ request = fetch, token, account, dataset, worldId }) {
@@ -184,7 +184,7 @@ export function runtimePoints({ request = fetch, token, account, dataset, worldI
 FROM "${dataset}"
 WHERE blob3 = '${worldId}' AND timestamp >= ${sqlTime(from)} AND timestamp < ${sqlTime(to)}
   AND blob1 IN ('mailbox_service_ms', 'activation_db_transactions', 'lock_wait_ms',
-    'alarm_batch_ms', 'catch_up_step_ms')
+    'catch_up_starts', 'catch_up_step_ms')
 GROUP BY name, label
 FORMAT JSON`;
         const body = await json(
@@ -213,16 +213,12 @@ FORMAT JSON`;
         if (lock && number(lock.points) > 0) out.figures.ownerDbRoundTripMs = number(lock.p50);
         else missing("ownerDbRoundTripMs");
         // A window whose acts left points says how many catch-ups ran, none included.
-        const points = (name, label) =>
-          sum(
-            body.data?.filter(
-              (point) => point.name === name && (label === undefined || point.label === label),
-            ) ?? [],
-            (point) => point.points,
-          ) ?? 0;
+        const points = (name) =>
+          sum(body.data?.filter((point) => point.name === name) ?? [], (point) => point.points) ??
+          0;
         if (lane && number(lane.points) > 0)
           out.figures.catchUps = {
-            started: points("alarm_batch_ms", "catch-up"),
+            started: points("catch_up_starts"),
             steps: points("catch_up_step_ms"),
           };
         else missing("catchUps");

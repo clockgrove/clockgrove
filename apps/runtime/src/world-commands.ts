@@ -483,6 +483,11 @@ export interface OwnedPlace {
   readonly stepped?: () => void;
   /** Counts the round trips the journal makes for this act or alarm (`OwnerActivation.counted`). */
   readonly meter?: (client: PostgreSqlClient) => PostgreSqlClient;
+  /**
+   * An alarm's or catch-up's: awaits a database wait while the owner lets client acts step on the
+   * memory (`OwnerMailboxLane.beside`), so an act that arrives during a write goes into the next one.
+   */
+  readonly beside?: <T>(wait: Promise<T>) => Promise<T>;
 }
 
 /** The time a client act runs at (none: the stored time) and the clock policy it was decided under. */
@@ -1767,8 +1772,10 @@ export class PostgreSqlCommandOwner {
     // Whoever does not wait for the answer still must not leave its failure unhandled: the acts
     // stepped on top of this one fail with its write.
     answer.catch(() => undefined);
-    if (answered) await answer;
-    else await Promise.race([stepped.promise, answer]);
+    await Promise.race([stepped.promise, answer]);
+    // A step in memory waits only for its commit, and client acts may step meanwhile; one that ran
+    // alone has already answered.
+    if (answered) await (stepMs === undefined || !place.beside ? answer : place.beside(answer));
     return { answer, stepMs };
   }
 
@@ -2124,7 +2131,11 @@ export class PostgreSqlCommandOwner {
     );
   }
 
-  /** Due deadlines and accepted continuations, rather than elapsed physical deltas, define work. */
+  /**
+   * Due deadlines and accepted continuations, rather than elapsed physical deltas, define work. On a
+   * place's memory, work that only a step not yet written has done is still pending: a catch-up
+   * must not complete on a write that may fail.
+   */
   async catchUpPending(
     scope: RuntimeScope,
     wallTime: bigint,
@@ -2132,16 +2143,16 @@ export class PostgreSqlCommandOwner {
     /** The place's memory, which holds the due work stepped and not yet written as done. */
     place?: PostgreSqlPlaceJournal,
   ) {
+    const pending = (owner: Pick<ClockOwnerState, "policy" | "continuation" | "nextDueAt">) =>
+      owner.policy.running &&
+      (owner.continuation ||
+        (owner.nextDueAt !== null &&
+          owner.nextDueAt <= clockEarnedSimulationTime(owner.policy, wallTime)));
     // A place's memory holds a live timeline only, never a stopped preview.
-    const owner =
-      place?.clockFacts(scope) ?? (await this.reader.clockOwner(scope, ownerGeneration));
-    if (owner === undefined || ("previewStopped" in owner && owner.previewStopped)) return false;
-    if (!owner.policy.running) return false;
-    return (
-      owner.continuation ||
-      (owner.nextDueAt !== null &&
-        owner.nextDueAt <= clockEarnedSimulationTime(owner.policy, wallTime))
-    );
+    const facts = place?.alarmFacts(scope);
+    if (facts !== undefined) return facts.some(pending);
+    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    return owner !== undefined && !owner.previewStopped && pending(owner);
   }
 
   /**
