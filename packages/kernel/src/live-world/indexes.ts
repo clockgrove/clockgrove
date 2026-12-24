@@ -17,6 +17,18 @@ const PLACE_INDEXES = Object.freeze({
    * on depends on every portal in the partition, so each place holds them.
    */
   portal: { table: "thing", field: (item) => (item.portal === undefined ? undefined : "portal") },
+  /** Shelters that declare a cover, by the space they stand in: a walk there passes under them. */
+  cover: {
+    table: "thing",
+    field: (item) => (record(item.shelter)?.coverRadius === undefined ? undefined : item.spaceId),
+  },
+  /**
+   * The things time alone changes, each kind under the one value `"timed"`: plants grow, food spoils
+   * and water gathers and dries. A look for due work reads these.
+   */
+  plant: { table: "plant", field: () => "timed" },
+  perishable: { table: "perishable", field: () => "timed" },
+  water: { table: "water", field: () => "timed" },
   /** Asset bindings by the thing they bind. */
   subject: { table: "asset-binding", field: (item) => item.subjectId },
   /** Carried surface records by the thing carrying them. */

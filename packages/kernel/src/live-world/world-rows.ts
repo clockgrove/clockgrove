@@ -346,7 +346,15 @@ export interface PlaceSeeds {
   readonly spaces?: readonly string[];
   /** Things read with what holds or shelters them, but not their spaces. */
   readonly named?: readonly string[];
+  /**
+   * Read what time alone can change, wherever it is: every plant, perishable and water holder, and
+   * the covers a walking actor may pass under. Every actor, and so every life, is read anyway.
+   */
+  readonly timed?: true;
 }
+
+/** The place indexes that list the things time alone changes. */
+const TIMED_INDEXES = ["plant", "perishable", "water"] as const;
 
 /** A place's changed rows, written but not yet kept, and the whole state they make, on demand. */
 export interface StagedPlace<TState> extends StagedRows {
@@ -845,7 +853,7 @@ export class LiveWorld implements LiveRows<WorldState> {
   /**
    * The place an act on `seeds` reads: the header; every thing in the seeds' spaces and the
    * spaces of the things named; every actor and every portal; whatever holds, shelters or is in
-   * one of those; and their per-thing records. Read in a transaction, through the place indexes,
+   * one of those; what time alone changes, for `timed` seeds; and their per-thing records. Read in a transaction, through the place indexes,
    * so its cost is the place's size, not the world's. When those rows are not a valid state on
    * their own, the place is the whole state (`whole`), read in the same transaction.
    */
@@ -951,6 +959,15 @@ export class LiveWorld implements LiveRows<WorldState> {
     // portal (the sides of a guarded anchor graph), wherever they are.
     for (const id of this.#indexes.keys("actor", "actor")) want(id);
     for (const id of this.#indexes.keys("portal", "portal")) want(id);
+    if (seeds.timed === true) {
+      const walked = new Set<string>();
+      for (const { movement, spaceId } of things.values())
+        if (isRecord(movement) && movement.status === "active" && typeof spaceId === "string")
+          walked.add(spaceId);
+      for (const space of walked) for (const id of this.#indexes.keys("cover", space)) want(id);
+      for (const name of TIMED_INDEXES)
+        for (const id of this.#indexes.keys(name, "timed")) want(id);
+    }
     // The scripted cognition record is checked whole with each act, so each thing an entry names
     // is read too: its actor (read above), its target and whoever it is attributed to.
     const scripted = (header.state as { readonly scriptedCognition?: unknown }).scriptedCognition;

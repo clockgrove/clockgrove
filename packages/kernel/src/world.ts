@@ -824,20 +824,71 @@ function partitionState(input: WorldKernelInput, live: LiveState | undefined): W
   return live.state;
 }
 
+/** Whether an act is a look for due work: a lazy advance, which stops nowhere when nothing is due. */
+function looksForDueWork(input: WorldKernelInput): boolean {
+  if (input.input?.kind !== "command" || input.continuation !== undefined) return false;
+  const command = input.input.command as { readonly type?: string; readonly payload?: unknown };
+  return (
+    command?.type === "world.advance" &&
+    (command.payload as { readonly lazy?: unknown } | undefined)?.lazy === true
+  );
+}
+
+/** Whether a look found nothing due: time passed, and nothing else happened or was decided. */
+function onlyTimePassed({
+  events,
+  scheduleMutations,
+  decisionDrafts,
+  extra,
+}: {
+  readonly events: readonly { readonly type: string }[];
+  readonly scheduleMutations: readonly unknown[];
+  readonly decisionDrafts: readonly unknown[];
+  readonly extra?: { readonly complete: boolean } | undefined;
+}): boolean {
+  return (
+    events.length === 1 &&
+    events[0]!.type === "time.advanced" &&
+    scheduleMutations.length === 0 &&
+    decisionDrafts.length === 0 &&
+    extra?.complete === true
+  );
+}
+
+/** `report` with the rows read by an attempt that came before it in the same act. */
+function readBefore(tried: RowAccessReport | undefined, report: RowAccessReport): RowAccessReport {
+  if (tried === undefined) return report;
+  const seen = new Set(report.reads.map((address) => JSON.stringify(address)));
+  const reads = [
+    ...report.reads,
+    ...tried.reads.filter((address) => !seen.has(JSON.stringify(address))),
+  ].sort(
+    ([leftTable, leftKey], [rightTable, rightKey]) =>
+      compareText(leftTable, rightTable) || compareText(leftKey, rightKey),
+  );
+  return Object.freeze({ reads: Object.freeze(reads), writes: report.writes });
+}
+
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 /**
  * The place an act reads, for the acts that read only the things they name and those things'
- * place: moving an object within its space (#1964). A pack with declared processes may react
- * anywhere, so its acts run on the whole state.
+ * place: moving an object within its space, and a look for due work, which reads what time alone
+ * changes (#1964). A look that finds anything due is run again on the whole state. A pack with
+ * declared processes may react anywhere, so its acts run on the whole state.
  */
 function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
   const stimulus = input.input;
   if (stimulus.kind !== "command") return undefined;
   const command = stimulus.command as { readonly type: string; readonly payload: unknown };
-  if (command.type !== "object.move_within_space") return undefined;
+  const look = looksForDueWork(input);
+  if (command.type !== "object.move_within_space" && !look) return undefined;
   const policy = input.pack.pack.policy;
   if ((policy.processes?.length ?? 0) > 0) return undefined;
-  const objectId = (command.payload as { readonly objectId?: unknown }).objectId;
-  if (typeof objectId !== "string") return undefined;
+  const objectId = look ? undefined : (command.payload as { readonly objectId?: unknown }).objectId;
+  if (!look && typeof objectId !== "string") return undefined;
   // The decision queue is checked whole, so each thing a scheduled item names is read too.
   const named: string[] = [];
   for (const item of Array.isArray(input.schedules)
@@ -851,13 +902,13 @@ function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
   }
   // Confrontations are checked whole with each act: each origin is read with its space, and each
   // place an outcome sends someone to is read too. Their actors are read with every actor.
-  const things = [objectId];
+  const things = typeof objectId === "string" ? [objectId] : [];
   for (const declaration of policy.confrontations ?? []) {
     things.push(declaration.at);
     for (const outcome of Object.values(declaration.outcomes))
       named.push(outcome.playerTo, outcome.residentTo);
   }
-  return { things, named };
+  return { things, named, ...(look ? { timed: true as const } : {}) };
 }
 
 function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefined): WorldState {
@@ -6018,18 +6069,32 @@ export function executeWorldKernel(
       (policy?.processes?.length ?? 0) > 0
         ? new Map<CommandId, ValidatedProcessVerdict>()
         : undefined;
-    const previousSurfaceStates = activeSurfaceStates;
-    activeSurfaceStates = policy?.surfaces === undefined ? undefined : new Map();
-    const previousPlace = activePlace;
-    activePlace = false;
-    let outcome;
-    try {
-      outcome = withProcessVerdicts(verdicts, () =>
-        withActivePolicy(policy, () => kernel.execute(input, holding)),
-      );
-    } finally {
-      activeSurfaceStates = previousSurfaceStates;
-      activePlace = previousPlace;
+    const execute = (on: ExecuteOptions<WorldState>) => {
+      const previousSurfaceStates = activeSurfaceStates;
+      activeSurfaceStates = policy?.surfaces === undefined ? undefined : new Map();
+      const previousPlace = activePlace;
+      activePlace = false;
+      try {
+        return withProcessVerdicts(verdicts, () =>
+          withActivePolicy(policy, () => kernel.execute(input, on)),
+        );
+      } finally {
+        activeSurfaceStates = previousSurfaceStates;
+        activePlace = previousPlace;
+      }
+    };
+    let outcome = execute(holding);
+    // What a look on its place read, when it found something due and runs again on the whole state.
+    let tried: RowAccessReport | undefined;
+    if (onPlace && looksForDueWork(input) && !(outcome.ok && onlyTimePassed(outcome.result))) {
+      tried = held === undefined ? (outcome.ok ? undefined : outcome.access) : held.rollback();
+      held = undefined;
+      onPlace = false;
+      placeBefore = undefined;
+      const { place: _place, ...whole } = holding.live!;
+      outcome = execute(Object.freeze({ ...holding, live: Object.freeze(whole) }));
+      if (!outcome.ok && outcome.access !== undefined)
+        outcome = Object.freeze({ ...outcome, access: readBefore(tried, outcome.access) });
     }
     if (!outcome.ok) {
       if (onPlace && checked) {
@@ -6057,7 +6122,7 @@ export function executeWorldKernel(
       evidenceDrafts: result.evidenceDrafts,
       updatedRandomState: result.updatedRandomState,
       state: onPlace ? (undefined as unknown as WorldState) : result.state,
-      ...(result.access === undefined ? {} : { access: result.access }),
+      ...(result.access === undefined ? {} : { access: readBefore(tried, result.access) }),
       ...(extra.utilityDecisions ? { utilityDecisions: extra.utilityDecisions } : {}),
       ...(extra.utilityInputs ? { utilityInputs: extra.utilityInputs } : {}),
       schedules: extra.schedules,

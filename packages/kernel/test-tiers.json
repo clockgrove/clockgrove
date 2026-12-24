@@ -2,7 +2,7 @@
   "test/act-steps.journey.test.ts": {
     "tier": 0,
     "seconds": 6,
-    "claim": "One act, its undo, one replayed event and one look take the same counted steps at 128, 1,280, 12,800 and 50,000 things, and acts on a place agree with the whole world"
+    "claim": "One act, its undo, a look for due work, one replayed event and one look take the same counted steps at 128, 1,280, 12,800 and 50,000 things, and acts on a place agree with the whole world"
   },
   "test/anchor-perception.journey.test.ts": {
     "tier": 0,

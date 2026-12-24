@@ -1,6 +1,6 @@
 # Live rows and the running fingerprint
 
-A world's state is moving from one document into rows. Each thing gets its own row, so an act
+A world's state is kept in rows, not in one document. Each thing has its own row, so an act
 reads, writes and hashes only the rows it touches (issue #1964). This page is the contract for the
 row store, `RowStore` in `src/live-world/rows.ts`, and for the world's rows, `LiveWorld` in
 `src/live-world/world-rows.ts`. The executor writes an act's changed rows through it (see
@@ -102,8 +102,7 @@ restarts only. PostgreSQL stores these rows, with the header in the partition's 
   collection by rank.
 - `writeWorldRows(transaction, before, after)` writes the header, each item that is not the very
   value it was before, and each rank that changed. It reads each row before writing it, and refuses a store that does not hold
-  `before`. Finding the changed items still walks each collection; acts that write their own rows
-  come in a later part of #1964.
+  `before`. Finding the changed items walks each collection; an act on a place writes its own rows.
 
 ## A live world
 
@@ -166,8 +165,8 @@ live world only when its state came from elsewhere, such as a restart.
 
 A live world keeps indexes beside its rows (`PlaceIndexes` in `src/live-world/indexes.ts`): things
 by space, by the shelter they stand in (`locationId`) and by the container holding them, asset
-bindings by the thing they bind, carried surface records by the thing carrying them, and every
-actor and every portal. The row store tells them of every row it places, by building, a write or a
+bindings by the thing they bind, carried surface records by the thing carrying them, shelters with a
+declared cover by their space, and every actor, portal, plant, perishable and water holder. The row store tells them of every row it places, by building, a write or a
 rollback, so they always agree with the rows. A write keeps its undo entry before the row is
 placed, so a write that fails part way is still put back by a rollback. Each lookup and each entry
 moved is counted.
@@ -213,6 +212,13 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   in declared order, and asks each declared thing in the place to have its record
   (`ecologyPlaceDisagreement`); it does not read the declarations of things elsewhere. Outside production, `executeWorldKernel` also runs each act on a place on
   the whole state and refuses it at `options.live.place` if the two differ.
+- A look for due work, which an owner makes before an act at a later time than the stored state's, is a
+  `lazy` `world.advance`. It runs on the place of what time alone changes (`timed` seeds): every actor,
+  plant, perishable and water holder, whatever a scheduled item names, and the covers in a space where
+  an actor is walking. A plain thing has no time of its own, so none is read. When the look finds
+  anything but time passing (an event, a decision, a refusal), the rows are put back and it runs on the
+  whole state, and its access report keeps what the first try read. A pack with declared processes looks
+  over the whole state.
 - `live.replay(event)` applies one journaled event. `object.settled`, `location.changed` and
   `needs.changed` run on the place of the things they name; any other event, or one the place
   cannot take, runs on the whole state.
@@ -224,8 +230,8 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   once per pack (`indexVisitorMap`, when a host loads the pack). The ordinary `lookAsVisitor` keeps
   taking the possessions list and indexes it once per list.
 
-`test/act-steps.journey.test.ts` counts the steps of one act, its undo, one replayed event and one
-look at 128, 1,280, 12,800 and 50,000 things, and they are the same at every size.
+`test/act-steps.journey.test.ts` counts the steps of one act, its undo, one look for due work, one
+replayed event and one visitor's look at 128, 1,280, 12,800 and 50,000 things, and they are the same at every size.
 
 ## Whole-state checks
 
@@ -259,7 +265,14 @@ particular commands. A check tied to a command checks that act and runs with it.
 
 Acts on the whole state keep every check over the whole state.
 
-Still whole-state, for later parts of #1964: acts not named above, the header row (which holds
-every collection not rowed, such as lifecycle households), the schedule queue an owner passes with
-each act (created and checked whole as input), reading `live.state` after an act on a place, and
-the look for due work before an act at a later time than the stored state's.
+Still whole-state: acts not named above, a visit's own rules, a look for due work that finds some, the
+schedule queue an owner passes with each act (created and checked whole as input), and reading
+`live.state` after an act on a place. The header row holds every collection not rowed, such as lifecycle
+households, so it is read and hashed whole.
+
+## Measuring an act
+
+`pnpm run measure:act` times acts through a place owner's journal on PostgreSQL, at 128, 1,280, 12,800
+and 50,000 things, with the others in other places and all in the act's own place. It prints a Markdown
+table of median milliseconds: the look for due work, the kernel, PostgreSQL and the rest. It takes about a
+minute, needs PostgreSQL on the machine as the database tests do, and holds no act to a time.

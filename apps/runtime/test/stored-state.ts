@@ -68,8 +68,15 @@ export function replaceStoredState(partitionId: string, stored: EncodedPartition
 
 export const LAMP = "beacon.lamp";
 
-/** The fixture world with its lamp movable and things far from it added until it holds `size`. */
-export function grownWorld(world: TestWorld, size: number) {
+/**
+ * The fixture world with its lamp movable and things far from it added until it holds `size`, laid
+ * out again by `arrange` if given.
+ */
+export function grownWorld(
+  world: TestWorld,
+  size: number,
+  arrange = (entities: readonly WorldEntity[]) => entities,
+) {
   const { state: born, schedules, random } = kernelModel(world);
   const lamp = {
     ...born.entities.find((entity) => entity.objectId === LAMP)!,
@@ -87,7 +94,7 @@ export function grownWorld(world: TestWorld, size: number) {
   );
   const state: WorldState = {
     ...born,
-    entities: [...born.entities.map((e) => (e.objectId === LAMP ? lamp : e)), ...far],
+    entities: arrange([...born.entities.map((e) => (e.objectId === LAMP ? lamp : e)), ...far]),
   };
   return { state, stored: encodePartitionState({ state, schedules, randomState: random }) };
 }

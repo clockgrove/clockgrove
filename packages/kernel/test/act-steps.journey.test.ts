@@ -26,9 +26,16 @@ import {
   worldStateFingerprint,
 } from "../src/index.js";
 import { containmentFixture, containmentInput } from "./containment.scenario.js";
-import { SCRIPTED_SPEC, utilityWorld } from "./decisions.scenario.js";
-import { BATCH_SPEC, CEDAR_SPEC, ecologyWorld } from "./ecology.scenario.js";
-import type { EnvironmentWorld } from "./environment.scenario.js";
+import { SCRIPTED_SPEC, SNACK_SPEC, utilityWorld } from "./decisions.scenario.js";
+import {
+  BATCH_SPEC,
+  CEDAR_SPEC,
+  ecologySample,
+  ecologyWorld,
+  MIXED_SPEC,
+} from "./ecology.scenario.js";
+import { commandInput, type EnvironmentWorld } from "./environment.scenario.js";
+import { lifeWorld, lifeWorldFromSample, SURE_SPEC } from "./lifecycle.scenario.js";
 import { scenarioInput, scenarios } from "./weather-needs.scenario.js";
 
 const SIZES = [128, 1_280, 12_800, 50_000] as const;
@@ -137,6 +144,15 @@ function uncopyable<T extends WorldKernelInput | ReturnType<typeof containmentIn
   } as unknown as T;
 }
 
+/** The look for due work an owner makes before an act on a running clock: a lazy advance. */
+const lookForDueWork = (world: EnvironmentWorld, id: string, ms: bigint) =>
+  commandInput(world, "world.advance", id, {
+    targetTime: world.state.simulationTime + ms,
+    maxInputs: 64,
+    maxEvents: 4_096,
+    lazy: true,
+  });
+
 const label = (id: string) => ({ id, name: id, description: id });
 const farId = (index: number) => `far-${String(index).padStart(5, "0")}`;
 
@@ -242,6 +258,22 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
     expect(live.fingerprint).toBe(held);
     expect(live.current).toBe(after);
 
+    // The look for due work before an act a millisecond later, which finds none and is put back.
+    const schedules = base.schedules.map((item) => ({
+      ...item,
+      dueAt: item.dueAt + 1_000n,
+      idempotencyKey: `${item.id}:${item.dueAt + 1_000n}`,
+    })) as unknown as WorldKernelInput["schedules"];
+    const trial = live.hold();
+    const waiting = { template: base, state: live.current, schedules };
+    const due = measure(live, () =>
+      executeWorldKernel(lookForDueWork(waiting, "due", 1n), { mode: "production", live }),
+    );
+    trial.undo();
+    if (!due.result.ok) throw new Error(due.result.error.path);
+    expect(due.result.result.events.map((event) => event.type)).toEqual(["time.advanced"]);
+    expect(live.fingerprint).toBe(held);
+
     // One replayed event, on a world rebuilt from the same rows.
     const again = LiveWorld.fromRows(worldRows(start));
     const settled = kept.events[0]!;
@@ -262,6 +294,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
     counted.push({
       act: act.steps,
       undo: undo.steps,
+      due: due.steps,
       replay: replay.steps,
       look: { ...look.steps, listing: look.result.steps },
     });
@@ -287,6 +320,16 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
       updates: 0,
       materialized: 0,
       noted: 4,
+    },
+    due: {
+      reads: 2,
+      writes: 1,
+      hashed: 1,
+      restored: 0,
+      lookups: 7,
+      updates: 0,
+      materialized: 0,
+      noted: 1,
     },
     replay: {
       reads: 4,
@@ -350,6 +393,85 @@ it("acts on a place agree with the whole world over a long random run", async ()
         .map((entity) => entity.objectId),
     );
     place.release();
+  }
+});
+
+it("a look for due work reads only what time changes, and finds what the whole world has due", async () => {
+  const snack = await utilityWorld(SNACK_SPEC);
+  const covered = createWorldState({
+    ...snack.state,
+    entities: snack.state.entities.map((entity) =>
+      entity.shelter ? { ...entity, shelter: { ...entity.shelter, coverRadius: 1_500n } } : entity,
+    ),
+  } as WorldState);
+  const life = await lifeWorld(SURE_SPEC);
+  const wet = ecologySample(MIXED_SPEC);
+  const pan = { objectId: "water-reserve", capacity: 12, catchment: 0, evaporationPerHour: 3_600 };
+  wet.pack.policy.ecology.waterHolders = [pan];
+  wet.initialState.ecology.waterHolders = [
+    {
+      objectId: pan.objectId,
+      collectionRemainder: "0",
+      evaporationRemainder: "0",
+      integratedAt: wet.initialState.simulationTime,
+    },
+  ];
+  // Weather, growth and spoilage; ages and births; and a resident who walks, under a cover too.
+  const worlds = {
+    // The weather changes its water at every moment, so each look finds something.
+    water: await lifeWorldFromSample(wet),
+    ecology: await ecologyWorld(MIXED_SPEC),
+    lives: { ...life, template: { ...life.template, randomState: life.random } },
+    walks: { ...snack, state: covered },
+  };
+  for (const [name, start] of Object.entries(worlds)) {
+    const { archetypeId, pose } = start.state.entities[0]!;
+    const far = Array.from({ length: 8 }, (_, index) => ({
+      objectId: farId(index),
+      archetypeId,
+      pose,
+      spaceId: "far-0",
+    }));
+    const live = LiveWorld.from(
+      createWorldState({
+        ...start.state,
+        entities: [...start.state.entities, ...far],
+      } as unknown as WorldState),
+    );
+    let { schedules } = start;
+    let { randomState } = start.template;
+    const looks = { nothing: 0, something: 0, walking: 0 };
+    while (live.current.simulationTime < 14_000n) {
+      const world = {
+        template: { ...start.template, randomState },
+        state: live.current,
+        schedules,
+      };
+      const walking = [...live.rows()].some(
+        ([table, , value]) =>
+          table === "thing" &&
+          (value as { movement?: { status: string } }).movement?.status === "active",
+      );
+      // Test mode runs a look kept on its place on the whole world too, and refuses one that differs.
+      const look = executeWorldKernel(
+        lookForDueWork(world, `${name}-${world.state.simulationTime}`, 70n),
+        { mode: "test", live },
+      );
+      if (!look.ok) throw new Error(`${name} ${world.state.simulationTime}: ${look.error.path}`);
+      const { place, access } = look.result;
+      looks[place === undefined ? "something" : "nothing"] += 1;
+      if (place !== undefined) {
+        if (walking) looks.walking += 1;
+        expect(look.result.events.map((event) => event.type)).toEqual(["time.advanced"]);
+        expect(access!.reads.filter(([, key]) => key.startsWith("far-"))).toEqual([]);
+      }
+      ({ schedules, updatedRandomState: randomState } = look.result);
+    }
+    if (name === "water") expect(looks.nothing).toBe(0);
+    else expect(looks.nothing, name).toBeGreaterThan(10);
+    expect(looks.something, name).toBeGreaterThan(5);
+    if (name === "walks") expect(looks.walking).toBeGreaterThan(10);
+    expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(live.state)));
   }
 });
 
