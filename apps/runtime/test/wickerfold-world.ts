@@ -14,6 +14,7 @@ export function serving(
   workerScript: Promise<string>,
   pack: string,
   privateGameDirectory: string,
+  refereeScript: NonNullable<Parameters<typeof runLocalWorld>[0]["refereeScript"]> = {},
 ) {
   return async <T>(
     mode: "provision" | "resume",
@@ -27,7 +28,7 @@ export function serving(
         workerScript,
         pack,
         privateGameDirectory,
-        refereeScript: {},
+        refereeScript,
         reuseSessions: true,
         port: 0,
         sessionMs: 5 * 60_000,

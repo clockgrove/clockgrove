@@ -28,6 +28,25 @@ CREATE TABLE clockgrove_birth.world_invitations (
 ALTER TABLE clockgrove_birth.world_invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove_birth.world_invitations FORCE ROW LEVEL SECURITY;
 
+-- Whose operator limits hold in a world (issue 2165): a private world spends within its town's budgets
+-- and obeys its mode, so starting worlds is no way round either. Any other world, or a branch, is its own.
+CREATE FUNCTION clockgrove.governing_scope(t text, w text, tl text) RETURNS TABLE(world_id text, timeline_id text)
+LANGUAGE sql STABLE SECURITY DEFINER ROWS 1 SET search_path TO pg_catalog AS $$
+  SELECT coalesce(town.world_id, w), coalesce(town.timeline_id, tl) FROM (SELECT 1) AS one
+    LEFT JOIN (
+      SELECT l.world_id, l.timeline_id FROM clockgrove_birth.kept_worlds k
+        JOIN clockgrove.timelines own ON (own.tenant_id, own.world_id, own.timeline_id, own.kind) = (t, w, tl, 'live')
+        JOIN clockgrove.timelines l ON (l.tenant_id, l.world_id, l.kind, l.state) = (t, k.town_world_id, 'live', 'active')
+       WHERE k.tenant_id = t AND k.world_id = w
+    ) town ON true
+$$;
+CREATE FUNCTION clockgrove.governing_world(t text, w text) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT coalesce((SELECT k.town_world_id FROM clockgrove_birth.kept_worlds k WHERE k.tenant_id = t AND k.world_id = w), w)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.governing_scope(text,text,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.governing_world(text,text) FROM PUBLIC;
+
 -- Copies a person's memberships of the town to every space of the private world. A watcher keeps only
 -- the right to observe what is public. A membership they already have there, a ban included, stays.
 CREATE FUNCTION clockgrove.copy_town_membership(t text, w text, person text, watching boolean) RETURNS void
@@ -76,6 +95,8 @@ BEGIN
   UPDATE clockgrove_birth.kept_worlds k SET town_world_id = town, entry = who
    WHERE k.tenant_id = t AND k.world_id = w AND k.person_id = person AND k.town_world_id IS NULL;
   IF NOT FOUND THEN RETURN false; END IF;
+  INSERT INTO clockgrove.visitor_moderation_settings (tenant_id, world_id, terms)
+    SELECT t, w, s.terms FROM clockgrove.visitor_moderation_settings s WHERE s.tenant_id = t AND s.world_id = town;
   PERFORM clockgrove.copy_town_membership(t, w, person, false);
   FOR owner_id IN
     SELECT DISTINCT m.principal_id FROM clockgrove.world_memberships m
@@ -501,6 +522,547 @@ BEGIN
   INSERT INTO clockgrove.visitor_reviews
     VALUES(NEW.tenant_id, NEW.world_id, opts.last_id, NEW.event_id, NEW.principal_id, targets, flagged);
   RETURN NEW;
+END $$;
+
+
+CREATE OR REPLACE FUNCTION clockgrove.world_mode(t text, w text, tl text, s text) RETURNS TABLE(mode text, reason text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT coalesce(m.mode, 'active'), m.reason
+    FROM (SELECT 1) AS one
+    -- A town that is paused or restricted is so in the private worlds started from it too.
+    LEFT JOIN LATERAL (
+      SELECT x.mode, x.reason FROM clockgrove.world_modes x
+       WHERE x.tenant_id = t AND x.space_id = s AND x.mode <> 'active'
+         AND (x.world_id, x.timeline_id) IN
+           (SELECT w, tl UNION SELECT g.world_id, g.timeline_id FROM clockgrove.governing_scope(t, w, tl) g)
+       ORDER BY x.world_id = w DESC LIMIT 1
+    ) m ON true
+   WHERE clockgrove.runtime_tenant_id() IS NULL OR clockgrove.runtime_tenant_id() = t
+$$;
+
+CREATE OR REPLACE FUNCTION clockgrove.usage_budget_refusal(f clockgrove.conversation_turn_fibers, sp text, cat text, src text) RETURNS text
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  t text := f.tenant_id;
+  sess text := f.session_id;
+  b record;
+  y clockgrove.usage_tallies%ROWTYPE;
+  used bigint;
+  unknown_at timestamptz;
+  held bigint;
+  subject text;
+  why text;
+  -- The town's limits hold for the town and every private world started from it, together.
+  town record;
+BEGIN
+  SELECT * INTO town FROM clockgrove.governing_scope(t, f.world_id, f.timeline_id);
+  FOR b IN
+    SELECT u.scope, u.quantity, u.period, u.max_quantity, u.acknowledged_at
+      FROM clockgrove.usage_budgets u
+     WHERE u.tenant_id = t AND u.world_id = town.world_id AND u.timeline_id = town.timeline_id
+       AND u.space_id = sp AND u.category = cat AND u.max_quantity IS NOT NULL
+       -- A call outside any session (sess NULL) is not held to a session's budget.
+       AND (u.scope <> 'session' OR sess IS NOT NULL)
+     ORDER BY u.scope, u.quantity, u.period
+  LOOP
+    subject := CASE b.scope WHEN 'world' THEN '' WHEN 'player' THEN f.principal_id ELSE sess END;
+    used := 0;
+    unknown_at := NULL;
+    SELECT * INTO y FROM clockgrove.usage_tallies x
+     WHERE x.tenant_id = t AND x.world_id = town.world_id AND x.scope = b.scope
+       AND x.subject_id = subject AND x.category = cat AND x.period = b.period
+       AND x.period_start = CASE b.period WHEN 'day'
+         THEN (statement_timestamp() AT TIME ZONE 'UTC')::date ELSE DATE '1970-01-01' END;
+    IF FOUND THEN
+      used := CASE b.quantity WHEN 'calls' THEN y.calls WHEN 'inputTokens' THEN y.input_tokens
+        ELSE y.output_tokens END;
+      unknown_at := CASE b.quantity WHEN 'calls' THEN y.calls_unknown_at
+        WHEN 'inputTokens' THEN y.input_tokens_unknown_at ELSE y.output_tokens_unknown_at END;
+    END IF;
+    IF unknown_at > b.acknowledged_at THEN
+      why := 'usage_budget_unknown';
+      EXIT;
+    END IF;
+    held := 0;
+    IF b.quantity = 'calls' THEN
+      SELECT count(*) INTO held FROM clockgrove.usage_reservations v
+       WHERE v.tenant_id = t AND clockgrove.governing_world(t, v.world_id) = town.world_id AND v.category = cat
+         AND v.expires_at > statement_timestamp()
+         AND NOT (v.session_id IS NOT DISTINCT FROM sess AND v.source = src)
+         AND CASE b.scope WHEN 'world' THEN true
+           WHEN 'player' THEN v.principal_id = f.principal_id ELSE v.session_id = sess END;
+    END IF;
+    IF used + held + 1 > b.max_quantity THEN why := 'usage_budget_exhausted'; EXIT; END IF;
+  END LOOP;
+  RETURN why;
+END $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean DEFAULT false, audit_paired_provider boolean DEFAULT false) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text, preview_model boolean, budget_snapshots jsonb)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+#variable_conflict use_column
+DECLARE
+  f clockgrove.conversation_turn_fibers%ROWTYPE;
+  sp text;
+  why text := NULL;
+  hook clockgrove.usage_admission_hooks%ROWTYPE;
+  qualified boolean;
+  md text;
+  reservation bigint;
+BEGIN
+  IF cat NOT IN ('model_call', 'tool_call')
+     OR src NOT IN ('run_step', 'wake_triage', 'moderation_shadow', 'actor_reply_shadow',
+       'scene_reference')
+     OR (src <> 'run_step' AND cat <> 'model_call')
+     OR NOT clockgrove.runtime_can_access(t, 'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t, sess) THEN
+    RAISE EXCEPTION 'usage admission refused' USING ERRCODE = '42501';
+  END IF;
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers x
+   WHERE x.tenant_id = t AND x.session_id = sess AND x.message_id = msg;
+  IF NOT FOUND OR f.principal_id IS DISTINCT FROM clockgrove.runtime_principal_id() THEN
+    RAISE EXCEPTION 'usage admission refused' USING ERRCODE = '42501';
+  END IF;
+  SELECT c.space_id INTO STRICT sp FROM clockgrove.conversation_sessions c
+   WHERE c.tenant_id = t AND c.session_id = sess;
+  -- Serialize the selector's admission with cancellation, including before the external hook.
+  IF res='memory.selection' AND cat='model_call' AND src='run_step' THEN
+    SELECT * INTO f FROM clockgrove.conversation_turn_fibers x
+      WHERE x.tenant_id=t AND x.session_id=sess AND x.message_id=msg FOR UPDATE;
+    IF NOT FOUND OR f.phase<>'accepted' OR f.memory_selection IS NULL
+       OR f.memory_selection ?| ARRAY['selected','dispatched'] THEN
+      RAISE EXCEPTION 'memory selection reservation required' USING ERRCODE='42501';
+    END IF;
+  END IF;
+  IF res IS NULL AND cat = 'model_call' AND src = 'run_step' THEN
+    SELECT r.model INTO res FROM clockgrove.agent_runs r
+     WHERE r.tenant_id = t AND r.run_id = f.run_id;
+  END IF;
+  IF f.preview_fixture_run_key IS NOT NULL THEN
+    PERFORM clockgrove.require_paired_fixture(t,f.world_id,f.timeline_id,sess,f.actor_id,f.principal_id,f.preview_fixture_run_key);
+    IF cat <> 'model_call' OR src <> 'run_step' OR res IS DISTINCT FROM 'scripted.paired-greeting-v1' THEN
+      RAISE EXCEPTION 'paired turn admits only its declared fixture' USING ERRCODE='42501';
+    END IF;
+    SELECT * INTO STRICT f FROM clockgrove.conversation_turn_fibers x
+      WHERE x.tenant_id=t AND x.session_id=sess AND x.message_id=msg FOR UPDATE;
+    IF f.preview_fixture_admission IS NOT NULL THEN
+      -- A retry reuses this reservation, subject to the current branch activity gate.
+      IF NOT clockgrove.admit_preview_activity(t,f.world_id,f.timeline_id) THEN
+        RETURN QUERY SELECT 'refused'::text,'branch_stopped'::text,NULL::text,NULL::text,f.world_id,
+          f.timeline_id,sp,f.principal_id,f.persona_id,f.actor_id,f.run_id,res,true,NULL::jsonb;
+        RETURN;
+      END IF;
+      RETURN QUERY SELECT CASE WHEN f.preview_fixture_admission='admitted' THEN 'admitted' ELSE 'refused' END,
+        nullif(f.preview_fixture_admission,'admitted'), NULL::text,NULL::text,f.world_id,f.timeline_id,sp,
+        f.principal_id,f.persona_id,f.actor_id,f.run_id,res,true,NULL::jsonb;
+      RETURN;
+    END IF;
+  END IF;
+  PERFORM clockgrove.usage_admission_lock(t, f.world_id);
+  -- A restricted or paused space spends nothing: refused before any budget or the hook is asked.
+  SELECT m.mode INTO md FROM clockgrove.world_mode(t, f.world_id, f.timeline_id, sp) m;
+  IF md IN ('restricted', 'paused') THEN why := 'world_mode_' || md; END IF;
+  IF cat = 'model_call' AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id = t AND tl.world_id = f.world_id
+      AND tl.timeline_id = f.timeline_id AND tl.kind = 'live'
+  ) THEN
+    -- Hold the same world gate as physical branch activity until this reservation commits.
+    IF why IS NULL AND NOT clockgrove.admit_preview_activity(t, f.world_id, f.timeline_id) THEN
+      why := 'branch_stopped';
+    END IF;
+    IF why IS NULL THEN
+      -- Reserve one dispatch before invoking the model. An interrupted attempt stays charged.
+      UPDATE clockgrove.timelines tl SET model_calls_admitted = tl.model_calls_admitted + 1
+        FROM clockgrove.fork_manifests fm
+       WHERE tl.tenant_id = t AND tl.world_id = f.world_id AND tl.timeline_id = f.timeline_id
+         AND tl.kind = 'branch' AND tl.state = 'active'
+         AND fm.tenant_id = tl.tenant_id AND fm.world_id = tl.world_id
+         AND fm.branch_timeline_id = tl.timeline_id
+         AND tl.model_calls_admitted < coalesce((fm.manifest->>'modelCallLimit')::bigint, 0)
+       RETURNING tl.model_calls_admitted INTO reservation;
+      IF NOT FOUND THEN
+        why := 'preview_model_budget_exhausted';
+      ELSIF preview_provider_withheld AND src='run_step' THEN
+        INSERT INTO clockgrove.preview_model_binding_denials
+          (tenant_id,world_id,timeline_id,reservation_ordinal,space_id,principal_id,actor_id,session_id,message_id,run_id)
+          VALUES (t,f.world_id,f.timeline_id,reservation,sp,f.principal_id,f.actor_id,sess,msg,f.run_id);
+        PERFORM clockgrove.record_inspector_access(f.world_id,f.timeline_id,sp,NULL,'deny',
+          'preview_credential_denied','model-provider-credential',NULL);
+      END IF;
+    END IF;
+    IF f.preview_fixture_run_key IS NOT NULL AND (why IS NULL OR why='preview_model_budget_exhausted') THEN
+      -- Recovery returns the saved result above, so this audit and its funded reservation happen once.
+      IF why IS NULL AND audit_paired_provider THEN
+        PERFORM clockgrove.record_inspector_access(f.world_id,f.timeline_id,sp,NULL,'deny',
+          'preview_credential_denied','model-provider-credential',NULL);
+      END IF;
+      UPDATE clockgrove.conversation_turn_fibers x SET preview_fixture_admission=coalesce(why,'admitted')
+        WHERE x.tenant_id=t AND x.session_id=sess AND x.message_id=msg;
+    END IF;
+    RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
+      NULL::text, NULL::text, f.world_id, f.timeline_id, sp, f.principal_id, f.persona_id,
+      f.actor_id, f.run_id, res, true, NULL::jsonb;
+    RETURN;
+  END IF;
+  IF cat = 'tool_call' AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id=t AND tl.world_id=f.world_id
+      AND tl.timeline_id=f.timeline_id AND tl.kind='live'
+  ) AND why IS NULL AND NOT clockgrove.admit_preview_activity(t,f.world_id,f.timeline_id) THEN
+    why := 'branch_stopped';
+  END IF;
+  budget_snapshots := CASE WHEN why IS NULL
+    THEN clockgrove.usage_budget_snapshots(t, f.world_id, cat) ELSE '[]'::jsonb END;
+  IF why IS NULL THEN
+    why := clockgrove.usage_budget_refusal(f,sp,cat,src);
+  END IF;
+  SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
+   WHERE h.tenant_id = t AND (h.world_id, h.timeline_id) =
+       (SELECT g.world_id, g.timeline_id FROM clockgrove.governing_scope(t, f.world_id, f.timeline_id) g)
+     AND h.space_id = sp AND h.url IS NOT NULL
+     AND EXISTS (SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id=t
+       AND tl.world_id=f.world_id AND tl.timeline_id=f.timeline_id AND tl.kind='live');
+  IF FOUND AND why IS NULL THEN
+    qualified := EXISTS (
+      SELECT 1 FROM clockgrove.world_memberships m
+       WHERE m.tenant_id = hook.tenant_id AND m.world_id = hook.world_id
+         AND m.timeline_id = hook.timeline_id AND m.space_id = hook.space_id
+         AND m.principal_id = hook.principal_id AND clockgrove.membership_in_force(m)
+         AND 'runtime:world-inspect' = ANY(m.grants)
+         AND clockgrove.usage_webhook_authority(m.roles, m.grants, m.principal_id)
+         AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence');
+    -- A hook is a limit on spend: one whose registrar lost the authority is not asked, and its
+    -- space refuses rather than lose the limit.
+    IF NOT qualified THEN
+      why := coalesce(why, 'usage_admission_unavailable');
+      hook := NULL;
+    END IF;
+  END IF;
+  IF why IS NULL AND src <> 'actor_reply_shadow' THEN
+    INSERT INTO clockgrove.usage_reservations AS v (tenant_id, session_id, category, source,
+      world_id, timeline_id, space_id, principal_id, expires_at)
+    VALUES (t, sess, cat, src, f.world_id, f.timeline_id, sp, f.principal_id,
+      statement_timestamp() + interval '300 seconds')
+    ON CONFLICT (tenant_id, session_id, category, source)
+    DO UPDATE SET world_id = EXCLUDED.world_id, timeline_id = EXCLUDED.timeline_id,
+      space_id = EXCLUDED.space_id, principal_id = EXCLUDED.principal_id,
+      expires_at = EXCLUDED.expires_at;
+  END IF;
+  IF why IS NOT NULL THEN hook := NULL; END IF;
+  RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
+    hook.hook_id, hook.url, f.world_id, f.timeline_id, sp, f.principal_id, f.persona_id,
+    f.actor_id, f.run_id, res, false, budget_snapshots;
+END $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.admit_space_usage(t text, w text, tl text, sp text, src text, call text) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, principal_id text, persona_id text)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+#variable_conflict use_column
+DECLARE
+  caller text := clockgrove.runtime_principal_id();
+  pers text;
+  why text := NULL;
+  hook clockgrove.usage_admission_hooks%ROWTYPE;
+  qualified boolean;
+  md text;
+BEGIN
+  IF src IS NULL OR src NOT IN ('personal_details', 'private_character', 'private_referee') OR coalesce(call, '') = ''
+     OR NOT clockgrove.has_runtime_context(t)
+     OR NOT EXISTS (SELECT 1 FROM clockgrove.timelines x WHERE x.tenant_id = t
+       AND x.world_id = w AND x.timeline_id = tl AND x.kind = 'live') THEN
+    RAISE EXCEPTION 'usage admission refused' USING ERRCODE = '42501';
+  END IF;
+  -- The world's system principal asks for its private games' guests, who are no members; it has
+  -- no persona.
+  IF caller IS DISTINCT FROM 'system:world:' || w THEN
+    SELECT m.persona_id INTO pers FROM clockgrove.world_memberships m
+     WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = sp
+       AND m.principal_id = caller AND clockgrove.membership_in_force(m);
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'usage admission refused' USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  PERFORM clockgrove.usage_admission_lock(t, w);
+  -- Each call reserves under its own key, so an abandoned one is never replaced: every admission
+  -- sweeps up to 32 of the world's expired ones, more than the one row it adds.
+  DELETE FROM clockgrove.usage_reservations r
+   WHERE r.ctid = ANY (ARRAY(SELECT v.ctid FROM clockgrove.usage_reservations v
+     WHERE v.tenant_id = t AND v.world_id = w AND v.category = 'model_call'
+       AND v.source IN ('personal_details', 'private_character', 'private_referee') AND v.expires_at <= statement_timestamp() LIMIT 32));
+  SELECT m.mode INTO md FROM clockgrove.world_mode(t, w, tl, sp) m;
+  IF md IN ('restricted', 'paused') THEN why := 'world_mode_' || md; END IF;
+  IF why IS NULL THEN
+    -- No session: a NULL session_id leaves session-scope budgets out.
+    why := clockgrove.usage_budget_refusal(jsonb_populate_record(
+      NULL::clockgrove.conversation_turn_fibers, jsonb_build_object('tenant_id', t, 'world_id', w,
+        'timeline_id', tl, 'principal_id', caller, 'session_id', NULL)), sp, 'model_call', src);
+  END IF;
+  SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
+   WHERE h.tenant_id = t AND (h.world_id, h.timeline_id) =
+       (SELECT g.world_id, g.timeline_id FROM clockgrove.governing_scope(t, w, tl) g)
+     AND h.space_id = sp AND h.url IS NOT NULL;
+  IF FOUND AND why IS NULL THEN
+    qualified := EXISTS (
+      SELECT 1 FROM clockgrove.world_memberships m
+       WHERE m.tenant_id = hook.tenant_id AND m.world_id = hook.world_id
+         AND m.timeline_id = hook.timeline_id AND m.space_id = hook.space_id
+         AND m.principal_id = hook.principal_id AND clockgrove.membership_in_force(m)
+         AND 'runtime:world-inspect' = ANY(m.grants)
+         AND clockgrove.usage_webhook_authority(m.roles, m.grants, m.principal_id)
+         AND m.privacy_ceiling->'allowedCategories' ? 'operator_evidence');
+    IF NOT qualified THEN why := 'usage_admission_unavailable'; END IF;
+  END IF;
+  IF why IS NOT NULL THEN hook := NULL; END IF;
+  IF why IS NULL THEN
+    -- Held against the world and player budgets until settled, or for five minutes.
+    INSERT INTO clockgrove.usage_reservations (tenant_id, session_id, category, source,
+      world_id, timeline_id, space_id, principal_id, expires_at)
+    VALUES (t, src || ':' || call, 'model_call', src, w, tl, sp, caller,
+      statement_timestamp() + interval '300 seconds')
+    ON CONFLICT (tenant_id, session_id, category, source) DO NOTHING;
+  END IF;
+  RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
+    hook.hook_id, hook.url, caller, pers;
+END $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.settle_space_usage(t text, w text, tl text, sp text, src text, call text, c bigint, i bigint, o bigint) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  caller text := clockgrove.runtime_principal_id();
+  seen timestamptz := clock_timestamp();
+BEGIN
+  IF src IS NULL OR src NOT IN ('personal_details', 'private_character', 'private_referee') OR NOT clockgrove.has_runtime_context(t) THEN
+    RAISE EXCEPTION 'usage settlement refused' USING ERRCODE = '42501';
+  END IF;
+  PERFORM clockgrove.usage_admission_lock(t, w);
+  DELETE FROM clockgrove.usage_reservations r
+   WHERE r.tenant_id = t AND r.session_id = src || ':' || call
+     AND r.category = 'model_call' AND r.source = src AND r.world_id = w
+     AND r.timeline_id = tl AND r.space_id = sp AND r.principal_id = caller;
+  IF NOT FOUND OR c = 0 THEN RETURN; END IF;
+  INSERT INTO clockgrove.usage_tallies AS u (tenant_id, world_id, scope, subject_id, category,
+    period, period_start, calls, input_tokens, output_tokens, calls_unknown_at,
+    input_tokens_unknown_at, output_tokens_unknown_at)
+  SELECT t, clockgrove.governing_world(t, w), b.scope, CASE b.scope WHEN 'world' THEN '' ELSE caller END, 'model_call', b.period,
+         CASE b.period WHEN 'day' THEN (statement_timestamp() AT TIME ZONE 'UTC')::date
+           ELSE DATE '1970-01-01' END,
+         coalesce(c, 0), coalesce(i, 0), coalesce(o, 0),
+         CASE WHEN c IS NULL THEN seen END, CASE WHEN i IS NULL THEN seen END,
+         CASE WHEN o IS NULL THEN seen END
+    FROM (SELECT DISTINCT x.scope, x.period FROM clockgrove.usage_budgets x
+           WHERE x.tenant_id = t AND x.world_id = clockgrove.governing_world(t, w) AND x.category = 'model_call'
+             AND x.scope <> 'session') b
+  ON CONFLICT (tenant_id, world_id, scope, subject_id, category, period, period_start)
+  DO UPDATE SET calls = u.calls + EXCLUDED.calls,
+                input_tokens = u.input_tokens + EXCLUDED.input_tokens,
+                output_tokens = u.output_tokens + EXCLUDED.output_tokens,
+                calls_unknown_at = coalesce(EXCLUDED.calls_unknown_at, u.calls_unknown_at),
+                input_tokens_unknown_at =
+                  coalesce(EXCLUDED.input_tokens_unknown_at, u.input_tokens_unknown_at),
+                output_tokens_unknown_at =
+                  coalesce(EXCLUDED.output_tokens_unknown_at, u.output_tokens_unknown_at);
+END $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.capture_usage_admission() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  -- Tokens do not apply to a tool, so a tool call adds zero; an absent model quantity is unknown.
+  c bigint := (NEW.quantities->>'calls')::bigint;
+  i bigint := CASE WHEN NEW.category = 'tool_call' THEN 0
+    ELSE (NEW.quantities->>'inputTokens')::bigint END;
+  o bigint := CASE WHEN NEW.category = 'tool_call' THEN 0
+    ELSE (NEW.quantities->>'outputTokens')::bigint END;
+  seen timestamptz := clock_timestamp();
+  snapshots jsonb;
+  town record;
+BEGIN
+  SELECT * INTO town FROM clockgrove.governing_scope(NEW.tenant_id, NEW.world_id, NEW.timeline_id);
+  PERFORM clockgrove.usage_admission_lock(NEW.tenant_id, NEW.world_id);
+  DELETE FROM clockgrove.usage_reservations r
+   WHERE r.tenant_id = NEW.tenant_id AND r.session_id = NEW.session_id
+     AND r.category = NEW.category AND r.source = NEW.source;
+  -- Preview attempts were charged at admission. Their recorded usage belongs to that branch.
+  IF NEW.category = 'model_call' AND NOT EXISTS (
+    SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id = NEW.tenant_id
+      AND tl.world_id = NEW.world_id AND tl.timeline_id = NEW.timeline_id AND tl.kind = 'live'
+  ) THEN RETURN NULL; END IF;
+  INSERT INTO clockgrove.usage_tallies AS u (tenant_id, world_id, scope, subject_id, category,
+    period, period_start, calls, input_tokens, output_tokens, calls_unknown_at,
+    input_tokens_unknown_at, output_tokens_unknown_at)
+  SELECT NEW.tenant_id, town.world_id, b.scope,
+         CASE b.scope WHEN 'world' THEN '' WHEN 'player' THEN NEW.principal_id
+           ELSE NEW.session_id END,
+         NEW.category, b.period,
+         CASE b.period WHEN 'day' THEN (NEW.occurred_at AT TIME ZONE 'UTC')::date
+           ELSE DATE '1970-01-01' END,
+         coalesce(c, 0), coalesce(i, 0), coalesce(o, 0),
+         CASE WHEN c IS NULL THEN seen END, CASE WHEN i IS NULL THEN seen END,
+         CASE WHEN o IS NULL THEN seen END
+    FROM (SELECT DISTINCT x.scope, x.period FROM clockgrove.usage_budgets x
+           WHERE x.tenant_id = NEW.tenant_id AND x.world_id = town.world_id
+             AND x.category = NEW.category
+             AND (x.scope <> 'session' OR (NEW.session_id IS NOT NULL
+               AND x.timeline_id = town.timeline_id AND x.space_id = NEW.space_id))) b
+  ON CONFLICT (tenant_id, world_id, scope, subject_id, category, period, period_start)
+  DO UPDATE SET calls = u.calls + EXCLUDED.calls,
+                input_tokens = u.input_tokens + EXCLUDED.input_tokens,
+                output_tokens = u.output_tokens + EXCLUDED.output_tokens,
+                calls_unknown_at = coalesce(EXCLUDED.calls_unknown_at, u.calls_unknown_at),
+                input_tokens_unknown_at =
+                  coalesce(EXCLUDED.input_tokens_unknown_at, u.input_tokens_unknown_at),
+                output_tokens_unknown_at =
+                  coalesce(EXCLUDED.output_tokens_unknown_at, u.output_tokens_unknown_at);
+  IF FOUND THEN
+    snapshots := clockgrove.usage_budget_snapshots(NEW.tenant_id, NEW.world_id, NEW.category);
+    IF snapshots <> '[]'::jsonb THEN
+      -- Only the settling connection receives this notice. Export waits for COMMIT.
+      RAISE NOTICE 'usage budgets' USING ERRCODE = 'CGUB1', DETAIL = jsonb_build_object(
+        'admission', jsonb_build_object('worldId', NEW.world_id, 'category', NEW.category),
+        'budgetSnapshots', snapshots)::text;
+    END IF;
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.set_usage_budget(t text, w text, tl text, s text, sc text, cat text, qty text, per text, mx bigint) RETURNS TABLE(scope text, category text, quantity text, period text, max_quantity bigint)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+#variable_conflict use_column
+BEGIN
+  IF NOT clockgrove.runtime_usage_reader(t, w, tl, s) OR NOT EXISTS (
+       SELECT 1 FROM clockgrove.world_memberships m
+        WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
+          AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
+          AND 'runtime:world-operate' = ANY(m.grants))
+     -- A private world spends within its town's budgets, so they are set there.
+     OR clockgrove.governing_world(t, w) <> w THEN
+    RAISE EXCEPTION 'usage budget refused' USING ERRCODE = '42501';
+  END IF;
+  INSERT INTO clockgrove.usage_budgets AS u (tenant_id, world_id, timeline_id, space_id, scope,
+    category, quantity, period, max_quantity, principal_id, updated_at)
+  VALUES (t, w, tl, s, sc, cat, qty, per, mx, clockgrove.runtime_principal_id(),
+    statement_timestamp())
+  ON CONFLICT (tenant_id, world_id, timeline_id, space_id, scope, category, quantity, period)
+  DO UPDATE SET max_quantity = EXCLUDED.max_quantity, principal_id = EXCLUDED.principal_id,
+    updated_at = EXCLUDED.updated_at, acknowledged_at = EXCLUDED.updated_at;
+  RETURN QUERY SELECT u.scope, u.category, u.quantity, u.period, u.max_quantity
+    FROM clockgrove.usage_budgets u
+   WHERE u.tenant_id = t AND u.world_id = w AND u.timeline_id = tl AND u.space_id = s
+   ORDER BY u.scope, u.category, u.quantity, u.period;
+END $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.usage_admission_lock(t text, w text) RETURNS void
+    LANGUAGE sql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT pg_advisory_xact_lock(hashtextextended('usage-admission:'
+    || jsonb_build_array(t, clockgrove.governing_world(t, w))::text, 0));
+$$;
+
+CREATE OR REPLACE FUNCTION clockgrove.usage_budget_snapshots(t text, w text, cat text) RETURNS jsonb
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  WITH pairs AS (
+    SELECT b.scope, b.quantity, b.period, b.max_quantity,
+           coalesce(max(CASE b.quantity WHEN 'calls' THEN x.calls
+             WHEN 'inputTokens' THEN x.input_tokens ELSE x.output_tokens END), 0) AS used
+      FROM clockgrove.usage_budgets b
+      LEFT JOIN clockgrove.usage_tallies x
+        ON x.tenant_id = b.tenant_id AND x.world_id = b.world_id AND x.category = b.category
+       AND x.scope = b.scope AND x.period = b.period
+       AND x.period_start = CASE b.period WHEN 'day'
+         THEN (statement_timestamp() AT TIME ZONE 'UTC')::date ELSE DATE '1970-01-01' END
+       AND (b.scope <> 'session' OR EXISTS (
+         SELECT 1 FROM clockgrove.conversation_sessions s
+          WHERE s.tenant_id = b.tenant_id AND s.session_id = x.subject_id
+            AND s.timeline_id = b.timeline_id AND s.space_id = b.space_id))
+     WHERE b.tenant_id = t AND b.world_id = clockgrove.governing_world(t, w) AND b.category = cat
+       AND b.max_quantity IS NOT NULL
+     GROUP BY b.scope, b.quantity, b.period, b.max_quantity
+  ), peak AS (
+    SELECT DISTINCT ON (scope, quantity, period) * FROM pairs
+     ORDER BY scope, quantity, period, (max_quantity = 0 AND used > 0) DESC,
+              used::numeric / nullif(max_quantity, 0) DESC NULLS LAST, max_quantity
+  )
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+    'scope', scope, 'quantity', quantity, 'period', period,
+    'limit', max_quantity::text, 'use', used::text) ORDER BY scope, quantity, period), '[]'::jsonb)
+    FROM peak
+$$;
+
+CREATE OR REPLACE FUNCTION clockgrove.configure_referee(t text,w text,active boolean,allowance bigint)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF clockgrove.has_runtime_context(t) IS NOT TRUE OR NOT clockgrove.world_is_ready(t,w)
+    OR NOT EXISTS (
+      SELECT FROM clockgrove.world_memberships m
+      JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
+      WHERE m.tenant_id=t AND m.world_id=w AND l.kind='live' AND l.state='active'
+        AND m.principal_id=clockgrove.runtime_principal_id() AND m.principal_id NOT LIKE 'system:%'
+        AND 'owner'=ANY(m.roles) AND NOT ('actor'=ANY(m.roles)) AND clockgrove.membership_in_force(m)
+      FOR SHARE OF m
+    )
+    -- A private world's referee spends the town's allowance, so it is set there.
+    OR clockgrove.governing_world(t,w)<>w THEN
+    RAISE EXCEPTION 'referee configuration refused' USING ERRCODE='42501';
+  END IF;
+  INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd)
+    VALUES (t,w,active,allowance)
+    ON CONFLICT (tenant_id,world_id) DO UPDATE
+      SET enabled=excluded.enabled,limit_microusd=excluded.limit_microusd;
+END $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.reserve_referee_model_call_result(
+  t text,w text,tl text,p text,s text,membership text,persona text,charge bigint
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  budget clockgrove.referee_budgets%ROWTYPE;
+  town text := clockgrove.governing_world(t,w);
+BEGIN
+  IF charge IS NULL OR charge NOT BETWEEN 1 AND 9007199254740991
+    OR clockgrove.runtime_can_access(t,'public_scene') IS NOT TRUE
+    OR NOT EXISTS (SELECT FROM clockgrove.timelines
+      WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND kind='live')
+    OR clockgrove.visitor_authorized(t,w,tl,p,s,membership,persona) IS NOT TRUE THEN
+    RETURN 'unavailable';
+  END IF;
+  SELECT * INTO budget FROM clockgrove.referee_budgets
+    WHERE tenant_id=t AND world_id=town FOR UPDATE;
+  IF NOT FOUND OR NOT budget.enabled THEN RETURN 'referee-off'; END IF;
+  IF charge>budget.limit_microusd-budget.spent_microusd THEN RETURN 'referee-budget'; END IF;
+  UPDATE clockgrove.referee_budgets SET spent_microusd=spent_microusd+charge
+    WHERE tenant_id=t AND world_id=town;
+  RETURN 'admitted';
+END $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.configure_visitor_moderation(t text,w text,terms text[])
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF clockgrove.runtime_moderation_operator(t,w) IS NOT TRUE THEN
+    RAISE EXCEPTION 'visitor moderation refused' USING ERRCODE='42501';
+  END IF;
+  -- Bound matching to 32 literals per line, each at most one speech line (#1514).
+  IF cardinality(terms)>32 OR array_ndims(terms)>1 OR EXISTS (
+    SELECT FROM unnest(terms) term WHERE term IS NULL OR btrim(term)='' OR length(term)>512
+  ) THEN
+    RAISE EXCEPTION 'invalid visitor moderation terms' USING ERRCODE='22023';
+  END IF;
+  INSERT INTO clockgrove.visitor_moderation_settings(tenant_id, world_id, terms)
+    -- The town's terms hold in the private worlds started from it.
+    SELECT t,w,terms UNION ALL
+    SELECT t,k.world_id,terms FROM clockgrove_birth.kept_worlds k WHERE k.tenant_id=t AND k.town_world_id=w
+    ON CONFLICT (tenant_id,world_id) DO UPDATE SET terms=excluded.terms;
 END $$;
 
 CREATE OR REPLACE FUNCTION clockgrove.brought_media_words(t text, w text, tl text, played_event text) RETURNS text

@@ -67,7 +67,10 @@ BEGIN
     RAISE EXCEPTION 'invalid visitor moderation terms' USING ERRCODE='22023';
   END IF;
   INSERT INTO clockgrove.visitor_moderation_settings(tenant_id, world_id, terms)
-    VALUES(t,w,terms) ON CONFLICT (tenant_id,world_id) DO UPDATE SET terms=excluded.terms;
+    -- The town's terms hold in the private worlds started from it.
+    SELECT t,w,terms UNION ALL
+    SELECT t,k.world_id,terms FROM clockgrove_birth.kept_worlds k WHERE k.tenant_id=t AND k.town_world_id=w
+    ON CONFLICT (tenant_id,world_id) DO UPDATE SET terms=excluded.terms;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.configure_visitor_moderation(text,text,text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.configure_visitor_moderation(text,text,text[]) TO clockgrove_runtime;

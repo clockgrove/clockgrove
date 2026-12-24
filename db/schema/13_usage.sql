@@ -86,11 +86,14 @@ DECLARE
   held bigint;
   subject text;
   why text;
+  -- The town's limits hold for the town and every private world started from it, together.
+  town record;
 BEGIN
+  SELECT * INTO town FROM clockgrove.governing_scope(t, f.world_id, f.timeline_id);
   FOR b IN
     SELECT u.scope, u.quantity, u.period, u.max_quantity, u.acknowledged_at
       FROM clockgrove.usage_budgets u
-     WHERE u.tenant_id = t AND u.world_id = f.world_id AND u.timeline_id = f.timeline_id
+     WHERE u.tenant_id = t AND u.world_id = town.world_id AND u.timeline_id = town.timeline_id
        AND u.space_id = sp AND u.category = cat AND u.max_quantity IS NOT NULL
        -- A call outside any session (sess NULL) is not held to a session's budget.
        AND (u.scope <> 'session' OR sess IS NOT NULL)
@@ -100,7 +103,7 @@ BEGIN
     used := 0;
     unknown_at := NULL;
     SELECT * INTO y FROM clockgrove.usage_tallies x
-     WHERE x.tenant_id = t AND x.world_id = f.world_id AND x.scope = b.scope
+     WHERE x.tenant_id = t AND x.world_id = town.world_id AND x.scope = b.scope
        AND x.subject_id = subject AND x.category = cat AND x.period = b.period
        AND x.period_start = CASE b.period WHEN 'day'
          THEN (statement_timestamp() AT TIME ZONE 'UTC')::date ELSE DATE '1970-01-01' END;
@@ -117,7 +120,7 @@ BEGIN
     held := 0;
     IF b.quantity = 'calls' THEN
       SELECT count(*) INTO held FROM clockgrove.usage_reservations v
-       WHERE v.tenant_id = t AND v.world_id = f.world_id AND v.category = cat
+       WHERE v.tenant_id = t AND clockgrove.governing_world(t, v.world_id) = town.world_id AND v.category = cat
          AND v.expires_at > statement_timestamp()
          AND NOT (v.session_id IS NOT DISTINCT FROM sess AND v.source = src)
          AND CASE b.scope WHEN 'world' THEN true
@@ -193,9 +196,7 @@ BEGIN
   END IF;
   PERFORM clockgrove.usage_admission_lock(t, f.world_id);
   -- A restricted or paused space spends nothing: refused before any budget or the hook is asked.
-  SELECT m.mode INTO md FROM clockgrove.world_modes m
-   WHERE m.tenant_id = t AND m.world_id = f.world_id AND m.timeline_id = f.timeline_id
-     AND m.space_id = sp;
+  SELECT m.mode INTO md FROM clockgrove.world_mode(t, f.world_id, f.timeline_id, sp) m;
   IF md IN ('restricted', 'paused') THEN why := 'world_mode_' || md; END IF;
   IF cat = 'model_call' AND NOT EXISTS (
     SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id = t AND tl.world_id = f.world_id
@@ -251,7 +252,8 @@ BEGIN
     why := clockgrove.usage_budget_refusal(f,sp,cat,src);
   END IF;
   SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
-   WHERE h.tenant_id = t AND h.world_id = f.world_id AND h.timeline_id = f.timeline_id
+   WHERE h.tenant_id = t AND (h.world_id, h.timeline_id) =
+       (SELECT g.world_id, g.timeline_id FROM clockgrove.governing_scope(t, f.world_id, f.timeline_id) g)
      AND h.space_id = sp AND h.url IS NOT NULL
      AND EXISTS (SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id=t
        AND tl.world_id=f.world_id AND tl.timeline_id=f.timeline_id AND tl.kind='live');
@@ -328,8 +330,7 @@ BEGIN
    WHERE r.ctid = ANY (ARRAY(SELECT v.ctid FROM clockgrove.usage_reservations v
      WHERE v.tenant_id = t AND v.world_id = w AND v.category = 'model_call'
        AND v.source IN ('personal_details', 'private_character', 'private_referee') AND v.expires_at <= statement_timestamp() LIMIT 32));
-  SELECT m.mode INTO md FROM clockgrove.world_modes m
-   WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = sp;
+  SELECT m.mode INTO md FROM clockgrove.world_mode(t, w, tl, sp) m;
   IF md IN ('restricted', 'paused') THEN why := 'world_mode_' || md; END IF;
   IF why IS NULL THEN
     -- No session: a NULL session_id leaves session-scope budgets out.
@@ -338,8 +339,9 @@ BEGIN
         'timeline_id', tl, 'principal_id', caller, 'session_id', NULL)), sp, 'model_call', src);
   END IF;
   SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
-   WHERE h.tenant_id = t AND h.world_id = w AND h.timeline_id = tl AND h.space_id = sp
-     AND h.url IS NOT NULL;
+   WHERE h.tenant_id = t AND (h.world_id, h.timeline_id) =
+       (SELECT g.world_id, g.timeline_id FROM clockgrove.governing_scope(t, w, tl) g)
+     AND h.space_id = sp AND h.url IS NOT NULL;
   IF FOUND AND why IS NULL THEN
     qualified := EXISTS (
       SELECT 1 FROM clockgrove.world_memberships m
@@ -387,14 +389,14 @@ BEGIN
   INSERT INTO clockgrove.usage_tallies AS u (tenant_id, world_id, scope, subject_id, category,
     period, period_start, calls, input_tokens, output_tokens, calls_unknown_at,
     input_tokens_unknown_at, output_tokens_unknown_at)
-  SELECT t, w, b.scope, CASE b.scope WHEN 'world' THEN '' ELSE caller END, 'model_call', b.period,
+  SELECT t, clockgrove.governing_world(t, w), b.scope, CASE b.scope WHEN 'world' THEN '' ELSE caller END, 'model_call', b.period,
          CASE b.period WHEN 'day' THEN (statement_timestamp() AT TIME ZONE 'UTC')::date
            ELSE DATE '1970-01-01' END,
          coalesce(c, 0), coalesce(i, 0), coalesce(o, 0),
          CASE WHEN c IS NULL THEN seen END, CASE WHEN i IS NULL THEN seen END,
          CASE WHEN o IS NULL THEN seen END
     FROM (SELECT DISTINCT x.scope, x.period FROM clockgrove.usage_budgets x
-           WHERE x.tenant_id = t AND x.world_id = w AND x.category = 'model_call'
+           WHERE x.tenant_id = t AND x.world_id = clockgrove.governing_world(t, w) AND x.category = 'model_call'
              AND x.scope <> 'session') b
   ON CONFLICT (tenant_id, world_id, scope, subject_id, category, period, period_start)
   DO UPDATE SET calls = u.calls + EXCLUDED.calls,
@@ -420,7 +422,9 @@ DECLARE
     ELSE (NEW.quantities->>'outputTokens')::bigint END;
   seen timestamptz := clock_timestamp();
   snapshots jsonb;
+  town record;
 BEGIN
+  SELECT * INTO town FROM clockgrove.governing_scope(NEW.tenant_id, NEW.world_id, NEW.timeline_id);
   PERFORM clockgrove.usage_admission_lock(NEW.tenant_id, NEW.world_id);
   DELETE FROM clockgrove.usage_reservations r
    WHERE r.tenant_id = NEW.tenant_id AND r.session_id = NEW.session_id
@@ -433,7 +437,7 @@ BEGIN
   INSERT INTO clockgrove.usage_tallies AS u (tenant_id, world_id, scope, subject_id, category,
     period, period_start, calls, input_tokens, output_tokens, calls_unknown_at,
     input_tokens_unknown_at, output_tokens_unknown_at)
-  SELECT NEW.tenant_id, NEW.world_id, b.scope,
+  SELECT NEW.tenant_id, town.world_id, b.scope,
          CASE b.scope WHEN 'world' THEN '' WHEN 'player' THEN NEW.principal_id
            ELSE NEW.session_id END,
          NEW.category, b.period,
@@ -443,10 +447,10 @@ BEGIN
          CASE WHEN c IS NULL THEN seen END, CASE WHEN i IS NULL THEN seen END,
          CASE WHEN o IS NULL THEN seen END
     FROM (SELECT DISTINCT x.scope, x.period FROM clockgrove.usage_budgets x
-           WHERE x.tenant_id = NEW.tenant_id AND x.world_id = NEW.world_id
+           WHERE x.tenant_id = NEW.tenant_id AND x.world_id = town.world_id
              AND x.category = NEW.category
              AND (x.scope <> 'session' OR (NEW.session_id IS NOT NULL
-               AND x.timeline_id = NEW.timeline_id AND x.space_id = NEW.space_id))) b
+               AND x.timeline_id = town.timeline_id AND x.space_id = NEW.space_id))) b
   ON CONFLICT (tenant_id, world_id, scope, subject_id, category, period, period_start)
   DO UPDATE SET calls = u.calls + EXCLUDED.calls,
                 input_tokens = u.input_tokens + EXCLUDED.input_tokens,
@@ -698,7 +702,9 @@ BEGIN
        SELECT 1 FROM clockgrove.world_memberships m
         WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
           AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
-          AND 'runtime:world-operate' = ANY(m.grants)) THEN
+          AND 'runtime:world-operate' = ANY(m.grants))
+     -- A private world spends within its town's budgets, so they are set there.
+     OR clockgrove.governing_world(t, w) <> w THEN
     RAISE EXCEPTION 'usage budget refused' USING ERRCODE = '42501';
   END IF;
   INSERT INTO clockgrove.usage_budgets AS u (tenant_id, world_id, timeline_id, space_id, scope,
@@ -749,7 +755,7 @@ CREATE FUNCTION clockgrove.usage_admission_lock(t text, w text) RETURNS void
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
   SELECT pg_advisory_xact_lock(hashtextextended('usage-admission:'
-    || jsonb_build_array(t, w)::text, 0));
+    || jsonb_build_array(t, clockgrove.governing_world(t, w))::text, 0));
 $$;
 
 -- World and player usage counts across spaces. A session belongs to exactly one space.
@@ -773,7 +779,7 @@ CREATE FUNCTION clockgrove.usage_budget_snapshots(t text, w text, cat text) RETU
          SELECT 1 FROM clockgrove.conversation_sessions s
           WHERE s.tenant_id = b.tenant_id AND s.session_id = x.subject_id
             AND s.timeline_id = b.timeline_id AND s.space_id = b.space_id))
-     WHERE b.tenant_id = t AND b.world_id = w AND b.category = cat
+     WHERE b.tenant_id = t AND b.world_id = clockgrove.governing_world(t, w) AND b.category = cat
        AND b.max_quantity IS NOT NULL
      GROUP BY b.scope, b.quantity, b.period, b.max_quantity
   ), peak AS (

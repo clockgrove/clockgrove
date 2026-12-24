@@ -182,8 +182,14 @@ CREATE FUNCTION clockgrove.world_mode(t text, w text, tl text, s text) RETURNS T
     AS $$
   SELECT coalesce(m.mode, 'active'), m.reason
     FROM (SELECT 1) AS one
-    LEFT JOIN clockgrove.world_modes m
-      ON m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
+    -- A town that is paused or restricted is so in the private worlds started from it too.
+    LEFT JOIN LATERAL (
+      SELECT x.mode, x.reason FROM clockgrove.world_modes x
+       WHERE x.tenant_id = t AND x.space_id = s AND x.mode <> 'active'
+         AND (x.world_id, x.timeline_id) IN
+           (SELECT w, tl UNION SELECT g.world_id, g.timeline_id FROM clockgrove.governing_scope(t, w, tl) g)
+       ORDER BY x.world_id = w DESC LIMIT 1
+    ) m ON true
    WHERE clockgrove.runtime_tenant_id() IS NULL OR clockgrove.runtime_tenant_id() = t
 $$;
 

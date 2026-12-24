@@ -22,7 +22,9 @@ BEGIN
         AND m.principal_id=clockgrove.runtime_principal_id() AND m.principal_id NOT LIKE 'system:%'
         AND 'owner'=ANY(m.roles) AND NOT ('actor'=ANY(m.roles)) AND clockgrove.membership_in_force(m)
       FOR SHARE OF m
-    ) THEN
+    )
+    -- A private world's referee spends the town's allowance, so it is set there.
+    OR clockgrove.governing_world(t,w)<>w THEN
     RAISE EXCEPTION 'referee configuration refused' USING ERRCODE='42501';
   END IF;
   INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd)
@@ -36,7 +38,9 @@ GRANT EXECUTE ON FUNCTION clockgrove.configure_referee(text,text,boolean,bigint)
 CREATE FUNCTION clockgrove.reserve_referee_model_call_result(
   t text,w text,tl text,p text,s text,membership text,persona text,charge bigint
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-DECLARE budget clockgrove.referee_budgets%ROWTYPE;
+DECLARE
+  budget clockgrove.referee_budgets%ROWTYPE;
+  town text := clockgrove.governing_world(t,w);
 BEGIN
   IF charge IS NULL OR charge NOT BETWEEN 1 AND 9007199254740991
     OR clockgrove.runtime_can_access(t,'public_scene') IS NOT TRUE
@@ -46,11 +50,11 @@ BEGIN
     RETURN 'unavailable';
   END IF;
   SELECT * INTO budget FROM clockgrove.referee_budgets
-    WHERE tenant_id=t AND world_id=w FOR UPDATE;
+    WHERE tenant_id=t AND world_id=town FOR UPDATE;
   IF NOT FOUND OR NOT budget.enabled THEN RETURN 'referee-off'; END IF;
   IF charge>budget.limit_microusd-budget.spent_microusd THEN RETURN 'referee-budget'; END IF;
   UPDATE clockgrove.referee_budgets SET spent_microusd=spent_microusd+charge
-    WHERE tenant_id=t AND world_id=w;
+    WHERE tenant_id=t AND world_id=town;
   RETURN 'admitted';
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.reserve_referee_model_call_result(text,text,text,text,text,text,text,bigint) FROM PUBLIC;

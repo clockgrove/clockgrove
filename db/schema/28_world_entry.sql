@@ -22,6 +22,25 @@ CREATE TABLE clockgrove_birth.world_invitations (
 ALTER TABLE clockgrove_birth.world_invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove_birth.world_invitations FORCE ROW LEVEL SECURITY;
 
+-- Whose operator limits hold in a world (issue 2165): a private world spends within its town's budgets
+-- and obeys its mode, so starting worlds is no way round either. Any other world, or a branch, is its own.
+CREATE FUNCTION clockgrove.governing_scope(t text, w text, tl text) RETURNS TABLE(world_id text, timeline_id text)
+LANGUAGE sql STABLE SECURITY DEFINER ROWS 1 SET search_path TO pg_catalog AS $$
+  SELECT coalesce(town.world_id, w), coalesce(town.timeline_id, tl) FROM (SELECT 1) AS one
+    LEFT JOIN (
+      SELECT l.world_id, l.timeline_id FROM clockgrove_birth.kept_worlds k
+        JOIN clockgrove.timelines own ON (own.tenant_id, own.world_id, own.timeline_id, own.kind) = (t, w, tl, 'live')
+        JOIN clockgrove.timelines l ON (l.tenant_id, l.world_id, l.kind, l.state) = (t, k.town_world_id, 'live', 'active')
+       WHERE k.tenant_id = t AND k.world_id = w
+    ) town ON true
+$$;
+CREATE FUNCTION clockgrove.governing_world(t text, w text) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT coalesce((SELECT k.town_world_id FROM clockgrove_birth.kept_worlds k WHERE k.tenant_id = t AND k.world_id = w), w)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.governing_scope(text,text,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.governing_world(text,text) FROM PUBLIC;
+
 -- Copies a person's memberships of the town to every space of the private world. A watcher keeps only
 -- the right to observe what is public. A membership they already have there, a ban included, stays.
 CREATE FUNCTION clockgrove.copy_town_membership(t text, w text, person text, watching boolean) RETURNS void
@@ -70,6 +89,8 @@ BEGIN
   UPDATE clockgrove_birth.kept_worlds k SET town_world_id = town, entry = who
    WHERE k.tenant_id = t AND k.world_id = w AND k.person_id = person AND k.town_world_id IS NULL;
   IF NOT FOUND THEN RETURN false; END IF;
+  INSERT INTO clockgrove.visitor_moderation_settings (tenant_id, world_id, terms)
+    SELECT t, w, s.terms FROM clockgrove.visitor_moderation_settings s WHERE s.tenant_id = t AND s.world_id = town;
   PERFORM clockgrove.copy_town_membership(t, w, person, false);
   FOR owner_id IN
     SELECT DISTINCT m.principal_id FROM clockgrove.world_memberships m
