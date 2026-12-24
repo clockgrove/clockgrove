@@ -52,18 +52,16 @@ IDs, spatial units and the decoding helpers (`ContractDecodeError` and the field
 undefined for any other name, so frame decoding, domain frame validation and pack decoding refuse
 it.
 
-## Contract inventory version
+## Contract version
 
-`scripts/contracts.generated.json` holds one digest per `packages/contracts/src` file, taken from
-its parsed syntax so formatting and comments never count.
+`scripts/contract-drift.mjs` computes one digest per `packages/contracts/src` file, from its parsed
+syntax so formatting and comments never count. No digest is committed; nothing is regenerated.
 
-- `pnpm check` refuses an inventory that differs from the sources.
-- `node scripts/contract-drift.mjs . --generate` rewrites it.
-- The contract version is the `sha256:` digest of the inventory. It is derived, never assigned, so
+- `pnpm check` compares the checkout with its base commit and names each changed contract.
+- The contract version is the `sha256:` digest of those digests, computed where it is used, so
   concurrent pull requests never race for a number.
-- The file also holds the scene protocol specification's digests (`sceneSpecification`) and the
-  scene vocabulary digest (`successorVocabulary`). It is the only place a contract digest is
-  written. `.gitattributes` marks it `pendulum-generated`.
+- A changed scene protocol source or scene vocabulary is refused unless the
+  [specification](scene-protocol.md) changes too.
 
 The contract version is a build identity only. Wire compatibility is decided by the versions above.
 
