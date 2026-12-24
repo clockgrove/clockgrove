@@ -19,7 +19,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
-import { sha256Hex } from "@clockgrove/kernel";
+import { CONSOLIDATION_PAGE, sha256Hex } from "@clockgrove/kernel";
 import {
   PostgreSqlManagementReaders,
   PostgreSqlWorldAuthorizationReader,
@@ -88,12 +88,19 @@ const EXTERNAL_EFFECTS_QUEUE = "local-external-effects";
  */
 const EXTERNAL_EFFECTS_RETRIES = 30;
 
+/**
+ * Decision: four consolidation pages. A village whose residents all remember one event starts a whole
+ * page of workflows at once, a connection each, and a bridge at its default of 16 cuts off the
+ * requests beside them, which the world then refuses as unauthenticated. Below PostgreSQL's own 100.
+ */
+const WORLD_CONNECTIONS = 4 * CONSOLIDATION_PAGE;
+
 export interface LocalDatabaseFixture {
   tools: { psql: string };
   environment: Record<string, string>;
   withLoopbackTransport<T>(
     operation: (port: number) => Promise<T>,
-    options?: { readonly reuseSessions?: boolean },
+    options?: { readonly connections?: number; readonly reuseSessions?: boolean },
   ): Promise<T>;
 }
 
@@ -901,6 +908,7 @@ export async function runLocalWorld(
           }
         };
         await fixture.withLoopbackTransport(serve, {
+          connections: WORLD_CONNECTIONS,
           reuseSessions:
             options.reuseSessions ?? (!provided && !!process.env[sharedServerVariable]),
         });

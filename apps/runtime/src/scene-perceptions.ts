@@ -220,6 +220,24 @@ export function visitorSpeechAt(
   );
 }
 
+/** Whether the listener hears a resident in full from where the resident stands. */
+export function hearsResident(
+  state: WorldState,
+  policy: WorldPerceptionPolicy,
+  anchor: PerceptionAnchor,
+  actorId: string,
+  eventId: string,
+) {
+  const resident = state.entities.find(({ objectId }) => objectId === actorId);
+  return (
+    resident !== undefined &&
+    hasFullDetail(
+      senseSubject(state, policy, anchor, resident, eventId, "sound"),
+      anchor.observerId,
+    )
+  );
+}
+
 export function perceivesVisitor(
   state: WorldState,
   policy: WorldPerceptionPolicy,
@@ -276,6 +294,13 @@ function visitorAtOrigin(state: WorldState, anchor: PerceptionAnchor) {
 export interface TransitionSubject {
   readonly personId: string;
   readonly placeId: string;
+}
+
+/** What a resident said aloud, and its name. */
+export interface ResidentLine {
+  readonly id: string;
+  readonly name: string;
+  readonly text: string;
 }
 
 type SceneVisitor = VisitorObserver & { readonly policy: VisitorPolicy };
@@ -382,6 +407,8 @@ export async function readScenePerceptions(
   attachment: SceneConnectionAttachment,
   request: SceneFeedRequest & {
     readonly onVisibleTransition?: (cursor: string, personId: string, arrived: boolean) => void;
+    /** A resident's words the reader heard: their frame carries them only in its description. */
+    readonly onResidentSpeech?: (cursor: string, actorId: string, text: string) => void;
     readonly guestEvidence?: {
       joined(sequence: bigint): void;
       perceived(
@@ -390,6 +417,7 @@ export async function readScenePerceptions(
         source: { eventId: string; causationId?: string },
         category: string,
         subject?: TransitionSubject,
+        said?: ResidentLine,
       ): void;
     };
   },
@@ -589,9 +617,10 @@ export async function readScenePerceptions(
     category: string,
     frame: ScenePerception,
     subject?: TransitionSubject,
+    said?: ResidentLine,
   ) {
     frames.push(frame);
-    request.guestEvidence?.perceived(frame, sequence, source, category, subject);
+    request.guestEvidence?.perceived(frame, sequence, source, category, subject, said);
   }
   const finish = (spaceId: SpaceId) => ({
     cursor,
@@ -689,7 +718,39 @@ export async function readScenePerceptions(
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
     if (event.type === "VisitorSpeech") {
       const speech = decodeVisitorSpeech(event);
-      const { kind, text } = speech;
+      const { kind, text, speakerActorId } = speech;
+      if (speakerActorId !== undefined) {
+        // Its principal is the visitor it answered, who hears it as anyone here does.
+        if (
+          speech.spaceId !== spaceId ||
+          (policy && !hearsResident(at, policy, anchor, speakerActorId, event.eventId))
+        )
+          continue;
+        const name = visitors?.entities.find(({ id }) => id === speakerActorId)?.name;
+        const cursor = position(event.partitionSequence);
+        request.onResidentSpeech?.(cursor, speakerActorId, text);
+        emit(
+          event.partitionSequence,
+          event,
+          kind,
+          {
+            protocolVersion: 1,
+            type: "perception",
+            cursor,
+            resolverVersion: "visitor-speech@1",
+            reasonCode: "space-contents",
+            modality: "sound",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: `${name ?? "Someone here"} says: ${JSON.stringify(text)}`,
+            actorId: speakerActorId,
+          },
+          undefined,
+          { id: speakerActorId, name: name ?? "Someone here", text },
+        );
+        continue;
+      }
       const speakerPersonaId = event.attribution.personaId;
       if (
         request.after !== undefined &&

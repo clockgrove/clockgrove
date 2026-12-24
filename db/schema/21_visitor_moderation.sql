@@ -158,7 +158,8 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.review_visitor_speech() FROM PUBLIC;
 CREATE TRIGGER visitor_speech_review AFTER INSERT ON clockgrove.events FOR EACH ROW
-  WHEN (NEW.event_type='VisitorSpeech') EXECUTE FUNCTION clockgrove.review_visitor_speech();
+  -- A resident's answer is no guest's words to hold or review (issue 2192).
+  WHEN (NEW.event_type='VisitorSpeech' AND NOT NEW.payload ? 'speakerActorId') EXECUTE FUNCTION clockgrove.review_visitor_speech();
 
 CREATE FUNCTION clockgrove.visitor_moderation_queue(t text,w text,after_id bigint)
 RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$

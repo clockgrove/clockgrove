@@ -23,7 +23,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { sceneHistory } from "./scene-perception-history.js";
-import { perceivesVisitor, visitorSpeechAt } from "./scene-perceptions.js";
+import { hearsResident, perceivesVisitor, visitorSpeechAt } from "./scene-perceptions.js";
 
 interface VisitorLine {
   readonly category: "movement" | "routine";
@@ -86,17 +86,27 @@ export async function awayVisitors(
     );
     const pending = new Map<
       EventId,
-      { line: VisitorLine; spaceId: SpaceId; modality: "sight" | "sound" }
+      {
+        line: VisitorLine;
+        spaceId: SpaceId;
+        modality: "sight" | "sound";
+        speaker?: string | undefined;
+      }
     >();
     for (const { event } of group) {
       const persona = event.attribution.personaId!;
       const spaceId = rooms.get(event.partitionSequence) ?? route.spaceId;
       let line: VisitorLine;
       let modality: "sight" | "sound" = "sight";
+      let speaker: string | undefined;
       if (event.type === VISITOR_SPEECH) {
         const speech = decodeVisitorSpeech(event);
         if (!visitorSpeechAt(speech, spaceId, listener)) continue;
-        line = { category: "routine", text: `${persona} ${verbs[speech.kind]}: ${speech.text}` };
+        speaker = speech.speakerActorId;
+        line = {
+          category: "routine",
+          text: `${speaker ?? persona} ${verbs[speech.kind]}: ${speech.text}`,
+        };
         if (speech.kind === "whisper") {
           lines.set(event.eventId, line);
           continue;
@@ -127,7 +137,7 @@ export async function awayVisitors(
         };
       }
       if (!policy) lines.set(event.eventId, line);
-      else pending.set(event.eventId, { line, spaceId, modality });
+      else pending.set(event.eventId, { line, spaceId, modality, speaker });
     }
 
     // Replay only the page's sensory candidates. A history gap cannot establish full detail.
@@ -172,7 +182,11 @@ export async function awayVisitors(
           spaceId: match.spaceId,
           ceiling: "full",
         } as const;
-        if (perceivesVisitor(state, policy, anchor, event.eventId, match.modality))
+        if (
+          match.speaker === undefined
+            ? perceivesVisitor(state, policy, anchor, event.eventId, match.modality)
+            : hearsResident(state, policy, anchor, match.speaker, event.eventId)
+        )
           lines.set(event.eventId, match.line);
       }
     }

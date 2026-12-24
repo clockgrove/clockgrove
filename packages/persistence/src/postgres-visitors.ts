@@ -881,6 +881,7 @@ export function currentVisitorTransition(
     const { rows: remarks } = await client.query(
       `${speakerHistory} AND partition_sequence<=$10 AND event_type='VisitorSpeech'
         AND payload->'witnesses' ? $11 AND payload->>'kind' IN ('say','emote')
+        AND NOT payload ? 'speakerActorId'
         ORDER BY partition_sequence DESC LIMIT 1`,
       [...values, through.toString(), actorId],
     );
