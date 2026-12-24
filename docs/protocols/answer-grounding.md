@@ -17,7 +17,7 @@ Transcript grounding must match the message voice and session ID. Participant me
 carry answer grounding. Canonical operator explanations cannot carry grounding as actor transcript
 entries. The complete envelope decoder also applies to nested message grounding.
 
-Talk checkpoints grounding with its reply on the existing turn fiber and appends that metadata
+Talk checkpoints grounding with its reply on the existing [turn](../world-and-play.md#words-with-no-special-meaning) fiber and appends that metadata
 with the immutable message. Replays, reads and retries return the stored envelope. The captured
 partition revision at context assembly anchors scripted or unavailable-model replies (zero when the partition has no physical state yet); a model
 step replaces it with the exact scene revision supplied to that step, even if the world advances

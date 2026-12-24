@@ -13,7 +13,7 @@ The desk knows a player as `game:<game id>:<player id>`, so an item and its rece
 game. The rules' `perVisitor` and `worldTotal` count within that game.
 
 `act` with `{"kind": "bring", "item"}`, `item` being the caller's own item that passed, puts the
-new thing in their hands, at the cost of a turn. It is then carried, hidden, put down and given
+new thing in their hands, at the cost of a [turn](../../world-and-play.md#words-with-no-special-meaning). It is then carried, hidden, put down and given
 like any other. Another's item, or an unknown or deleted one, is refused `absent`; one already in
 the game `unavailable`. `{"kind": "play", "objectId"}` shows the photograph or plays the recording
 to everyone there. The answer has `media: {objectId, medium, mediaId, words?}` and the others' feed

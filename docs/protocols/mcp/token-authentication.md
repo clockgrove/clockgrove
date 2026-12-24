@@ -3,7 +3,7 @@
 `/mcp` and `/v1/*` verify `Authorization: Bearer <token>` issuer, audience, expiry and signature
 through `apps/runtime/src/trusted-issuers.ts`. Issuer and subject require an existing identity
 link to a principal. MCP never enrolls, links or grants. Invalid or missing credentials outside
-[guest play](guest-play.md) return 401 with
+[guest](../../world-and-play.md#player) [play](guest-play.md) return 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
 RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` and

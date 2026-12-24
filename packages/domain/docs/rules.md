@@ -23,7 +23,7 @@ most 16 levels; a root is level 1.
 
 ## Triggers
 
-Every trigger supplies `at` (integer).
+Every trigger supplies `at` (integer), a [simulation time](../../../docs/world-and-play.md#time).
 
 | Kind | Fields | Extra variables |
 | --- | --- | --- |

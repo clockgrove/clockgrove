@@ -76,7 +76,7 @@ normalizes arguments through the pin's schema. A member turn also needs the exac
 capability in its current membership grants; a binding cannot supply it. A proactive turn uses the
 installing owner's current authority.
 
-Capacity belongs to the turn across retries and run segments. One transaction reserves call, time,
+Capacity belongs to the [turn](../../world-and-play.md#words-with-no-special-meaning) across retries and run segments. One transaction reserves call, time,
 output and cost with the intent and outbox; identical retries reserve nothing more. A conflicting
 retry writes an immutable refusal receipt (`arguments_changed` or `retry_conflict`) without its
 arguments. Reservations stay when actual cost is unknown, and are not price observations.

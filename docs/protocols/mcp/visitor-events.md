@@ -7,7 +7,7 @@ Supply `shared_join`’s `{token}`, `start_game`’s `{token,gameId}` or bearer 
 - `visitor.speech` — `{speakerId,kind,text}` for audible `say`, visible `emote` or recipient-only `whisper`.
 - `visitor.arrived`/`visitor.left` — `{personId}` entering/leaving view.
 - `visitor.place` — `{placeId}`. Changed conditions/exits.
-- `visitor.outcome` — private `{outcome}`, `won` or `ended` (turn limit).
+- `visitor.outcome` — private `{outcome}`, `won` or `ended` ([turn](../../world-and-play.md#words-with-no-special-meaning) limit).
 
 Private events require player credentials.
 One-second `poll` (`events/poll`) or `push` (SSE `events/stream`) checks reauthorize

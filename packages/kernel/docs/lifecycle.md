@@ -93,7 +93,7 @@ Same-time order: health crossings, then `lifecycle.died` (each followed by its
 `lifecycle.born`, `lifecycle.conceived` (each in object-id order), then routine region crossings,
 arrivals and decisions.
 
-A lifecycle time group is atomic under `maxEvents`. Its size is:
+A lifecycle [time](../../../docs/world-and-play.md#time) group is atomic under `maxEvents`. Its size is:
 
 - one event per lifecycle action;
 - one per death for the successor intent;

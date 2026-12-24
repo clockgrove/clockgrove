@@ -2,7 +2,7 @@
 
 `pnpm test:soak [empty-output-directory] [horizon-days]` qualifies the fixture reference world
 on the scenario engine and native PostgreSQL owner, with model routes off and scripted.
-The default horizon is 365 simulated days; accepted local proofs use a test-sized horizon
+The default horizon is 365 [simulated days](../../../docs/world-and-play.md#time); accepted local proofs use a test-sized horizon
 (owner decision on issue #959, comment 7662855611). The command retains schema-validated
 daily, 30-day month and year reports plus a four-cell manifest, including failed evidence.
 Native catch-up and fast-forward durations come from independent grouped advances of the same

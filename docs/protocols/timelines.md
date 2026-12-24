@@ -95,7 +95,7 @@ access. Revocation, bans and loss of a required grant or public ceiling deny acc
 First writes atomically install partition state, clock policy,
 stream heads and attributed schedules from the cut. Concurrent retries reuse it.
 Branch rules replay their suffix from the pinned head, cooldowns and controls. For unprocessed kernel events, pending firings or a held group, fork again after live settles to write that partition.
-Branch clocks run physical steps, rules and learned decisions. The system principal records branch
+Branch [clocks](../world-and-play.md#time) run physical steps, rules and learned decisions. The system principal records branch
 perceptions, episodes and beliefs. Actor wakes, consolidation and automatic snapshots stay on live.
 
 Cognitive histories, document versions and policy adoptions inherit the cut. Branch-local document paths shadow inherited paths.

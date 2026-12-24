@@ -40,7 +40,7 @@ resolves the original sequence within that game before writing the receipt, retu
 completion. It never replays the action or interprets a lost response as a failed decision.
 
 For words the client could not interpret, send the note with `POST /calls` and `{}`.
-This returns `{sequence}` and records `not-understood` without changing the turn or journal.
+This returns `{sequence}` and records `not-understood` without changing the [turn](../../world-and-play.md#words-with-no-special-meaning) or journal.
 After answering, send `POST /calls/{sequence}/complete` with a body like this one.
 
 ```json

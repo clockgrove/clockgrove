@@ -5,7 +5,7 @@ answers as the local world. It handles these routes before the runtime's authent
 Play needs no PostgreSQL. The Worker binds the world's
 [personal-details](../personal-details.md#private-games) door for its private games from its own
 environment, as for the shared world: the judge, gateway key, `PERSONAL_DETAILS` and signing secret.
-A guest is no world member, so the judge's call is usage-admitted and settled in the world's
+A [guest](../../world-and-play.md#player) is no world member, so the judge's call is usage-admitted and settled in the world's
 PostgreSQL as the world's system principal (`system:world:<worldId>`), with no persona.
 
 A hosted game's [characters](characters.md) answer `talk` through the world's model gateway

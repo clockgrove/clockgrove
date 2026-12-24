@@ -141,7 +141,7 @@ namespace and may coincide with actor or landmark IDs. Unknown references and du
 use the existing `BRIEF_UNKNOWN_REFERENCE` and `BRIEF_DUPLICATE_ID` diagnostics with scalar field paths.
 
 Generated packs compile these declarations into native local confrontation actions and resident
-memories. The [in-page host](in-page-host.md#local-confrontations) describes the finite turn
+memories. The [in-page host](in-page-host.md#local-confrontations) describes the finite [turn](../../../docs/world-and-play.md#words-with-no-special-meaning)
 controls, outcome placement and replay. Generated player and resident travel capabilities let both
 participants reach declared encounter landmarks before interaction. `brief check` refuses
 `BRIEF_CONFRONTATION_DISTANCE` when travel between origin and any encounter/outcome destinations, or

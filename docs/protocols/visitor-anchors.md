@@ -8,7 +8,7 @@ a partition migration or a change to the kernel revision.
 
 After receipt lookup the journal checks the live membership and persona under lock, then reads
 the most recent `VisitorTransition` for that principal, membership and persona in the partition.
-An open continuation blocks visitor actions, including on a paused clock. On a running clock
+An open continuation blocks visitor actions, including on a paused [clock](../world-and-play.md#time). On a running clock
 the client command probes for pending boundaries before stamping the transition and receipt
 at earned time. This control event leaves the physical state and its replay hash unchanged.
 The journal finalizes the authority decision after evaluating entry under the anchor lock.

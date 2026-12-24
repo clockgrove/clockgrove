@@ -1,6 +1,6 @@
 # Together
 
-Some things take two. The rules are in `src/together.ts`. Their [carrying](carrying.md) part is
+Some [acts](../../../docs/world-and-play.md#act) take two. The rules are in `src/together.ts`. Their [carrying](carrying.md) part is
 in `src/carrying.ts`. The [shared private game](../../simulator/docs/private-game.md#together)
 plays them.
 

@@ -37,7 +37,7 @@ has no check.
 
 - State stores, per zone channel, only the value, the remainder and when it last settled.
 - A channel heals lazily: any command touching it settles it in closed form at its own instant.
-- While time passes, the only events are band crossings. `world.advance` and time-passing moves
+- While [time](../../../docs/world-and-play.md#time) passes, the only events are band crossings. `world.advance` and time-passing moves
   treat the earliest due crossing as a barrier. It runs after the instant's physical causes and
   before declared processes, and journals one `surface.band-crossed` per crossing channel.
 - A crossing group counts against `maxEvents` as a whole. An advance that cannot fit it stops

@@ -36,7 +36,7 @@ Only births create it, so the scenario decoder does not accept it.
 | `validateLifecyclePolicy(value, wellbeing, path?)`, `validateLifecycleState(value, path?)` | throw `LifecycleValidationError` at `policy.lifecycle...` or `state.lifecycle...` |
 | `lifecycleForKind(policy, archetypeId)` | the kind an archetype follows, or `undefined` |
 | `lifecycleDisagreement(policy, state)` | the first disagreeing path: presence, actors one-for-one, stage index, parents, household, death against Lifecycle status |
-| `deriveLifecycleStage(kind, bornAt, atTime)`, `deriveLifecycleSeason` | the stage index (or season) reached at `atTime` |
+| `deriveLifecycleStage(kind, bornAt, atTime)`, `deriveLifecycleSeason` | the stage index (or season) [reached](../../../docs/world-and-play.md#time) at `atTime` |
 | `resolveLifecycleLinks(state, objectId)` | the object's entry, parent entries and household members, living or dead, and its entity while it has one; a parent the lineage dropped is `{ objectId, status: "evicted" }` |
 | `findLifecycleLife(lifecycle, objectId)` | the entry from `entries` or the lineage |
 | `removableLifecycleDead(state)` | the dead (death record, status `dead`) named nowhere else in the state but their own entity, wellbeing entry and lifecycle record |

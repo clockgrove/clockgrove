@@ -22,7 +22,7 @@ Add a `manifest.policies` entry whose resource has `type: "clockgrove.world-gene
 | `joins` | `[{ exit, back }]`: the exit from the earlier place to the new one, and the way back |
 | `rooms` | room parts: `{ id, name, description, facts, at?, denyEntry? }` |
 | `items` | optional thing parts: `{ id, name, description, archetype, facts }` |
-| `requires` | optional `{ walkthrough: { min, max } }`: the turns the shortest win must take |
+| `requires` | optional `{ walkthrough: { min, max } }`: the [turns](../../../docs/world-and-play.md#words-with-no-special-meaning) the shortest win must take |
 
 Part ids are lowercase words (`[a-z][a-z0-9-]*`), unique within rooms and within items. A room's `at`
 is `first`, `middle` or `last`. Without it, the room may stand anywhere. The first place made is the

@@ -10,7 +10,7 @@ It counts as one game and expires after 14 days of guest inactivity. Copying rec
 inspection without extending the original's lifetime or changing its journal or snapshot.
 
 Position 1 selects `started`. Replay includes actions and controls through the selected
-position, with each action's recorded character choices made again for the copy's guest. A turn is indivisible. Selecting an action or any hearing or point it caused
+position, with each action's recorded character choices made again for the copy's guest. A [turn](../../world-and-play.md#words-with-no-special-meaning) is indivisible. Selecting an action or any hearing or point it caused
 includes all consequences of that action. Refusals have no journal position, so the
 copy starts with an empty refusal history. An expedition's fatal action that answered `confirm`,
 and an action that cancelled such a warning, are journaled: the copy replays them, so a warning

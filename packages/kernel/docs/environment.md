@@ -2,7 +2,7 @@
 
 A behaviour policy may carry an optional `environment` record. `world.advance` then emits day/night
 phase changes, authored weather transitions and moisture exposure crossings through the catch-up
-engine ([scheduler](scheduler.md)). A movement or portal command that moves world time emits the
+engine ([scheduler](scheduler.md)). A movement or portal command that moves [world time](../../../docs/world-and-play.md#time) emits the
 ones it passes ([spatial movement](spatial-movement.md#world-time-a-move-passes)).
 
 ## Policy

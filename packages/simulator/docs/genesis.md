@@ -28,7 +28,7 @@ The bundle is the canonical document hashed into `bundleHash`. Every field is al
 
 ## Initial state
 
-The initial state has revision 0 and simulation time equal to the clock policy epoch. It has a frame for
+The initial state has revision 0 and simulation time equal to the [clock](../../../docs/world-and-play.md#time) policy epoch. It has a frame for
 every declared space (with its regions and anchor graphs) and one entity per actor with a `placement`, in
 actor id order.
 

@@ -79,7 +79,7 @@ as its `when`. Include each required point ID in `win.points` and update the max
 
 ## Hazard and recovery alternative
 
-For a dangerous retrieval, propose an expedition because it actually models exposure
+For a dangerous retrieval, propose an [expedition](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) because it actually models exposure
 and recovery. Explain that it replaces custom points and conditions. Use plain spaces
 and entities, omitting darkness flags, mobility, sounds, discovery, special uses and
 state conditions. Set `entrySpaceId` to the safe place the visitor returns to after

@@ -14,7 +14,7 @@ Routes follow visible exits and remembered passages, including paired returns in
 between rooms visited since the last restart, including visits later undone.
 The path is empty here and null for unknown, ambiguous or unreachable names. A route describes
 the map even if a carried item prevents travel. Only the actions list checks current conditions.
-No assist uses a model or takes a turn.
+No assist uses a model or takes a [turn](../../world-and-play.md#words-with-no-special-meaning).
 
 POST /hint follows the [pack policy](../../../packages/world-pack-sdk/docs/visitors.md#single-player-game).
 It takes no turn. A missing or disabled policy returns `hints-off`. An exhausted route

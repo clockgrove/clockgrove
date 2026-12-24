@@ -32,7 +32,7 @@ effectiveAt}`, with optional `attributedTo`.
 `validateScriptedCognition` refuses it at `state.scriptedCognition.entries[i].attributedTo` when it
 is not an object id, equals the entry's `actorId`, or sits on a `memory` entry.
 `scriptedCognitionDisagreement` names it when that actor is unknown or has no needs. Attributed
-entries count only when `effectiveAt <= decisionTime` and `effectiveAt <= death.diedAt`
+entries [count](../../../docs/world-and-play.md#time) only when `effectiveAt <= decisionTime` and `effectiveAt <= death.diedAt`
 for a dead attributing actor. Without lifecycle nobody dies.
 
 ## Actions and events

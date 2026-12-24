@@ -212,7 +212,7 @@ except `revision`, incidental integrations and trace `inputRevision`.
   `selectedAction`. Replay/rules refuse or skip other versions.
 - Unchanged `world.decision` upserts its schedule without selection events. With repertoire
   and lifecycle, pending water integrations and necessary `time.advanced` commit the observed
-  horizon except during moves. Otherwise `simulationTime` holds and projections integrate
+  [horizon](../../../docs/world-and-play.md#time) except during moves. Otherwise `simulationTime` holds and projections integrate
   from `integratedAt`.
 
 ## Same-time order

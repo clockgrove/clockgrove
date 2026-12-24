@@ -440,7 +440,7 @@ One painting is under way per pass holder: a newer request drops the older, whos
 
 After days away, the client's `strip(panels, { awayMs, before? })` asks `/strips` for up to six panels (`MAX_PANELS`, from issue 1947), each one of the player's own answers. It asks only after two days away (`MEDIA_DESK_STRIP_AWAY_MS`; decision: "days away"). The desk takes only answers of one game and guest with rising turns, so a strip shows only what the game told this player. A panel marks something new only when the strip, `before` included, holds every turn from turn 0 up to it and none of those showed it; a strip that starts later marks nothing new. Each panel is its own moment: its record, its drawn picture, its facts and its check, exactly as a painting; a panel that fails is its drawn picture, and a dark panel is the dark picture.
 
-It works the same for every kind of private game, played alone or with others, because it reads only the answer the game gave this visitor.
+It works the same for every kind of private [game](../../../docs/world-and-play.md#game), played alone or with others, because it reads only the answer the game gave this visitor.
 
 ### Why strips
 
@@ -485,7 +485,7 @@ The client SDK's `MediaDeskSounds` keeps the latest Settings read and sends its 
 
 ## Radio play
 
-With sound on, each turn a player plays can come back as a radio play as well as words (#1800): a narrator, each character in their own voice, and the sounds the player hears under them, each from its direction. The desk only chooses what goes in (`src/radio/`); Assetgrove's library speaks, checks and mixes. It is on with `making`, `speech` and `check` set, and a look file that gives `radio`.
+With sound on, each [turn](../../../docs/world-and-play.md#words-with-no-special-meaning) a player plays can come back as a radio play as well as words (#1800): a narrator, each character in their own voice, and the sounds the player hears under them, each from its direction. The desk only chooses what goes in (`src/radio/`); Assetgrove's library speaks, checks and mixes. It is on with `making`, `speech` and `check` set, and a look file that gives `radio`.
 
 ### The look file's `radio`
 

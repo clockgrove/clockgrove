@@ -31,7 +31,7 @@ refuses `referee-unavailable`. Rules then decide what happens: an `act` is playe
 player naming it would play it, so it changes the world only as that act would, a guard refuses it
 in the author's own words, and the journal records that named act. An `examine` answers what that
 sense tells, as `{"kind":"examine"}` does. `none` refuses `no-effect` with "Nothing you can do here
-matches that. Try one of the actions look lists." A refusal of any kind takes no turn; an accepted
+matches that. Try one of the actions look lists." A refusal of any kind takes no [turn](../../world-and-play.md#words-with-no-special-meaning); an accepted
 act takes one, as the named act does, and a mark or discovery takes one even when nothing changed.
 The answer carries `ruling: {changed, reason, act?, examined?, mark?, toolId?, targetId?,
 disclosure}`: an act's ruling names the `act` played; an examination's `examined` names its

@@ -103,7 +103,7 @@ place in it is declared, never inferred from nested shapes.
   ([collections](../../world-pack-sdk/docs/collections.md)). World state holds no space records, so
   this level stays pack data.
 
-A region may declare `dwell: {durationMs}`, a positive simulation-time span. Staying inside that long
+A region may declare `dwell: {durationMs}`, a positive [simulation-time](../../../docs/world-and-play.md#time) span. Staying inside that long
 after entering fires the kernel's remain-in-region schedule and `movement.region-remained
 {objectId, regionId, regionVersion, enteredAt}`
 ([spatial movement](../../kernel/docs/spatial-movement.md#remain-in-region-schedules)). Its reducer

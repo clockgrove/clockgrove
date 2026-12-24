@@ -8,7 +8,7 @@ records why they are built this way.
 ## What is screened
 
 Every free-text field a visitor sends: speech, emotes, whispers, Talk, attempts in their own
-words, conversation titles and way-back place names. This covers private games, the shared
+words, conversation titles and way-back place names. This covers private [games](../world-and-play.md#game), the shared
 space and member conversations. It applies over HTTP and over `/mcp`, whose tools reach the same
 HTTP doors.
 
