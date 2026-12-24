@@ -1810,8 +1810,8 @@ export class PostgreSqlCommandOwner {
 
   /**
    * As `boundaryStep`, on the place's memory: the environment boundaries up to earned time as one
-   * lazy advance, into the place's batches. It waits for that advance's answer, as `boundaryStep`
-   * waits for its transaction, and refuses the act as `boundaryStep` does.
+   * lazy advance, into the batch the act that met them goes into. The memory says at once whether it
+   * reached earned time; one that did not refuses the act as `boundaryStep` does, by its answer.
    */
   private async boundaryInPlace(
     place: OwnedPlace,
@@ -1823,11 +1823,13 @@ export class PostgreSqlCommandOwner {
     if (spent(budget)) throw new WorldCatchingUpError();
     if (!facts.policy.running) return;
     const earned = clockEarnedSimulationTime(facts.policy, wallTime);
-    const result = await (
-      await timedInMemory(budget, () =>
-        this.dueWorkInPlace(place, scope, facts, earned, true, true),
-      )
-    ).answer;
+    const { answer, stepMs } = await timedInMemory(budget, () =>
+      this.dueWorkInPlace(place, scope, facts, earned, false, true),
+    );
+    const since = stepMs === undefined ? undefined : place.journal.clockFacts(scope);
+    if (since !== undefined && !since.continuation && since.simulationTime >= earned) return;
+    place.journal.flush();
+    const result = await answer;
     const last = result.commands.at(-1)?.value;
     if (result.status === "refused" || (last?.status === "committed" && !last.complete))
       throw new WorldCatchingUpError();

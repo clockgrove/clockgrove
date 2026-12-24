@@ -31,6 +31,7 @@ import {
   JournalRouteNotFoundError,
   NO_METRICS,
   recordMetric,
+  WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId } from "@clockgrove/contracts";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
@@ -563,7 +564,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
                 },
               }),
         });
-      } catch {
+      } catch (error) {
+        // Work the owner must step first is no answer: the owner steps it on this memory, and the act
+        // on top of it. If any of it is out of date, their write fails and both are stepped again.
+        if (error instanceof WorldTimeWorkPendingError) throw error;
         // Memory may be ahead of the committed place or behind it, so nothing thrown while stepping
         // on it is an answer: the act runs alone, after the writes before it, on committed rows, and
         // the memory is read afresh after it. A decided refusal is a result, not a throw, and batches.

@@ -957,10 +957,10 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         const got = await run(fixture, true);
         const want = await run(expectedFixture, false);
         // The place was read once and never dropped: every due step and act went into a batch.
-        // An act that meets a boundary is tried alone, writes nothing, and the memory stays.
+        // An act that meets a boundary steps it on the memory too: nothing ran alone.
         expect(got.loads).toBe(1);
-        expect(got.lone).toBeGreaterThan(0);
-        expect(got.rollbacks).toBe(got.lone);
+        expect(got.lone).toBe(0);
+        expect(got.rollbacks).toBe(0);
         expect(got.acts).toBeGreaterThan(clientActs.length);
         expect(want.acts).toBe(0);
         expect(untimed(got.answers)).toBe(untimed(want.answers));
