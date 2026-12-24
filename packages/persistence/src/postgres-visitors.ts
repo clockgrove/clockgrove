@@ -182,7 +182,7 @@ async function readBringingItem(
 
 /**
  * The words of the brought photo or recording a `visitor.media` event showed, read from their own
- * erasable row for a caller in that event's space; undefined once they were erased.
+ * erasable row for a caller who stood in the room where it was played; undefined once they were erased.
  */
 export function broughtMediaWords(
   client: PostgreSqlClient,

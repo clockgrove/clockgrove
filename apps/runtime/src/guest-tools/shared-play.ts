@@ -60,20 +60,24 @@ const brought = (result: Fields) =>
 /**
  * `result` with each brought thing's words, in item order, given by `words`. Those words can be
  * erased, so a kept answer never holds them: a repeat reads them again, while they last.
+ * `perceived` ends with the descriptions of the items that aren't speech, in item order, so each
+ * brought line is known by its item, never by what it says.
  */
 function broughtWords(result: Fields, words: (item: Fields) => string): Fields {
   const items = brought(result);
   if (items.length === 0) return result;
-  const said = items.map(({ text }) => text);
-  const given = items.map(words);
-  let next = 0;
+  const given = new Map(items.map((item) => [item, words(item)]));
+  const perceived = Array.isArray(result.perceived) ? result.perceived : [];
+  const described = list(result.items).filter((item) => !("speech" in item));
+  const before = perceived.length - described.length;
   return {
     ...result,
-    perceived: (Array.isArray(result.perceived) ? result.perceived : []).map((line) =>
-      next < said.length && line === said[next] ? given[next++] : line,
-    ),
+    perceived: perceived.map((line, index) => {
+      const item = described[index - before];
+      return (item && given.get(item)) ?? line;
+    }),
     items: list(result.items).map((item) =>
-      item.category === "brought" ? { ...item, text: given[items.indexOf(item)] } : item,
+      given.has(item) ? { ...item, text: given.get(item) } : item,
     ),
   };
 }

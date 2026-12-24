@@ -65,9 +65,10 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
  * perceived in full, the words of visitor speech it heard (only when the database returned them), or
  * the description of a visitor's act by the sense it was perceived with. Any other episode, or any
  * missing field, keeps the
- * indexed text.
+ * indexed text. A brought thing's words are quoted whole, or with `cut` only to what one perception
+ * carries.
  */
-export function recalledEpisodeText(indexed: string, recall: RecallRow): string {
+export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
   if (type !== "visitor.media" && type !== "visitor.use" && type !== "VisitorSpeech")
     return indexed;
@@ -103,7 +104,7 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow): string 
   // A brought thing whose words were erased leaves only the indexed text.
   if (!kind || said === undefined || !objectId) return indexed;
   const brought = text(source?.mediaId) !== undefined;
-  const words = brought ? perceivedWords(said) : said;
+  const words = brought && cut ? perceivedWords(said) : said;
   const holder = policy.entities.find(({ id }) => id === objectId)?.name ?? "something";
   const from = brought ? "a visitor brought" : `at ${holder}`;
   return `${indexed}. I ${modality === "sound" ? "heard" : "saw"} a ${kind} ${from}; its words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
