@@ -1,0 +1,60 @@
+import type { UtilityDecisionResolution } from "@clockgrove/kernel";
+
+export class UtilityPrepared extends Error {
+  constructor(readonly resolve: () => Promise<readonly UtilityDecisionResolution[]>) {
+    super("Utility choices prepared");
+  }
+}
+
+/**
+ * Environment boundaries (or an unusable probe) lie between the stored time and `runAt`: only an
+ * advance emits them, so they run as their own trusted step first. Nothing is written.
+ */
+export class WorldTimeWorkPendingError extends Error {
+  constructor(readonly runAt: bigint) {
+    super(`work is pending before ${runAt}`);
+    this.name = "WorldTimeWorkPendingError";
+  }
+}
+
+/** The behavior source names a different pack than the one the world has installed. Nothing is written. */
+export class WorldBehaviorMismatchError extends Error {
+  constructor(
+    readonly installed: string | undefined,
+    readonly supplied: string,
+  ) {
+    super(`world behavior ${supplied} is not the installed pack ${installed ?? "(none)"}`);
+    this.name = "WorldBehaviorMismatchError";
+  }
+}
+
+/**
+ * A client command named an ID in the trusted namespace. Only trusted code mints those IDs (due-work
+ * advances, continuation chunks), so a client can never take over their receipts or event IDs.
+ * Nothing is written.
+ */
+export class TrustedCommandIdRefusedError extends Error {
+  constructor(readonly commandId: string) {
+    super(`command ID ${commandId} is reserved for trusted commands`);
+    this.name = "TrustedCommandIdRefusedError";
+  }
+}
+
+/**
+ * The partition has an open continuation and this command is not its next chunk (or a chunk found no
+ * open continuation). The chain runs to completion first, as in the simulator. Nothing is written;
+ * the command is retryable once the continuation completes.
+ */
+export class WorldContinuationPendingError extends Error {
+  constructor(
+    readonly commandId: string,
+    readonly openCommandId: string | undefined,
+  ) {
+    super(
+      openCommandId === undefined
+        ? `continuation chunk ${commandId} has no open continuation`
+        : `partition has an open continuation; its next chunk is ${openCommandId}`,
+    );
+    this.name = "WorldContinuationPendingError";
+  }
+}

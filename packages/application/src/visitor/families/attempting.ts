@@ -1,23 +1,55 @@
-import type { EventId, ObjectId, PrincipalId, SpaceId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type EventId,
+  type ObjectId,
+  type PrincipalId,
+  type SpaceId,
+} from "@clockgrove/contracts";
 import { createWorldState, type LifecyclePolicy, type WorldState } from "@clockgrove/domain";
 import {
+  createDeterministicIdSource,
   decideVisitorReferee,
   decideVisitorRefereeFound,
   lookAsVisitor,
   type MobilityState,
+  perceiveVisitorUse,
   type RefereeTransition,
   replayVisitorReferee,
   replayVisitorRefereeStrike,
+  requestSuccessorIntent,
+  resolveVisitorTarget,
   type VisitorMap,
   type VisitorObserver,
+  validSpeechText,
   visitorDark,
   visitorInventory,
   visitorItem,
   visitorItemById,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
+  type WorldSemanticEvent,
 } from "@clockgrove/kernel";
-import { PartitionStateIntegrityError } from "./partition-state.js";
+import { PartitionStateIntegrityError } from "../../partition-state.js";
+import { WORLD_COMMAND_ID_STREAM } from "../../world-command/types.js";
+import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
+import { confirmationOf, confirming } from "../confirming.js";
+import type { VisitorFamily } from "../family.js";
+import { joined } from "../reading.js";
+
+export const VISITOR_REFEREE = "visitor.referee";
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    attempting: {
+      readonly referee: {
+        readonly action: string;
+        readonly toolId?: ObjectId;
+        readonly targetId?: ObjectId;
+      };
+      readonly confirmCommandId?: string;
+    };
+  }
+}
 
 interface Context {
   readonly lifecycle?: LifecyclePolicy | undefined;
@@ -398,3 +430,237 @@ export function replayRecordedReferee(
     revision,
   });
 }
+
+export type PreparedReferee = Parameters<typeof settleVisitorReferee>[1];
+
+export type RefereeAnswer =
+  | {
+      readonly ok: false;
+      readonly code?: "referee-off" | "referee-budget" | "referee-unavailable";
+      readonly reason: string;
+    }
+  | { readonly ok: true; readonly reply: Parameters<typeof settleVisitorReferee>[2] };
+
+export class RefereePrepared extends Error {
+  constructor(
+    readonly prepared: PreparedReferee,
+    readonly anchor: SpaceId,
+  ) {
+    super("Referee prepared");
+  }
+}
+
+/** The kernel's own events of a death the referee settled, and of the successor it names. */
+function refereeDeathEvents(
+  { commandId, attribution, behavior }: VisitorAct,
+  state: WorldState,
+  objectId: ObjectId,
+): WorldSemanticEvent[] {
+  const { tenantId, worldId, timelineId, partitionId, simulationTime } = state;
+  function scope(offset: number) {
+    const eventIndex = Number(state.revision) + offset;
+    if (!Number.isSafeInteger(eventIndex)) throw new RangeError("Event index exhausted");
+    return {
+      schemaVersion: 1 as const,
+      tenantId,
+      worldId,
+      timelineId,
+      partitionId,
+      simulationTime,
+      attribution,
+      commandId,
+      eventIndex,
+      eventId: createDeterministicIdSource({
+        commandId,
+        eventIndex,
+        randomStream: WORLD_COMMAND_ID_STREAM,
+      }).next("EventId"),
+      policyVersions: { routine: behavior.policy.version },
+    };
+  }
+  const events: WorldSemanticEvent[] = [
+    {
+      ...scope(0),
+      type: "lifecycle.died",
+      payload: { objectId, cause: "health", health: 0 },
+    },
+  ];
+  const intent = requestSuccessorIntent(state, behavior.policy, objectId);
+  if ("successorId" in intent)
+    events.push({
+      ...scope(1),
+      type: "lifecycle.successor-intended",
+      payload: { objectId, successorId: intent.successorId, rule: intent.rule },
+    });
+  return events;
+}
+
+/** Finds what the visitor names and leaves the attempt to the referee, or says why it can't. */
+function prepare(
+  act: VisitorAct,
+  context: Context,
+  { action, toolId, targetId }: { action: string; toolId?: ObjectId; targetId?: ObjectId },
+) {
+  const resolve = (operand: ObjectId) =>
+    resolveVisitorTarget(context.policy, context.current, act, operand);
+  const tool = toolId && resolve(toolId);
+  const target = targetId && resolve(targetId);
+  if (target && !target.ok && target.code === "group") return refused(target);
+  if (tool && !tool.ok && tool.code === "group") return refused(tool);
+  if (!act.referee)
+    return refused({
+      code: "unavailable",
+      reason: "The referee is unavailable for this action.",
+    });
+  if (tool && !tool.ok) return refused(tool);
+  if (target && !target.ok) return refused(target);
+  const prepared = prepareVisitorReferee(
+    context,
+    { alias: act.referee.alias, action, callId: act.eventId },
+    { ...(tool && { toolId: tool.objectId }), ...(target && { targetId: target.objectId }) },
+  );
+  if (!prepared.ok)
+    return refused({
+      code: "code" in prepared ? prepared.code : "invalid-input",
+      reason: prepared.reason,
+    });
+  throw new RefereePrepared(prepared, act.spaceId);
+}
+
+const REFEREE_FIELDS = ["schemaVersion", "action", "toolId", "targetId", "confirmCommandId"];
+
+export const attemptingFamily: VisitorFamily<"attempting"> = {
+  id: "attempting",
+  commands: [VISITOR_REFEREE],
+  events: [VISITOR_REFEREE],
+  perceived: true,
+  decode({ payload }) {
+    const confirmation = confirmationOf(payload);
+    const { action } = payload;
+    if (
+      !Object.keys(payload).every((key) => REFEREE_FIELDS.includes(key)) ||
+      !validSpeechText(action)
+    )
+      return undefined;
+    const referee = {
+      action,
+      ...("toolId" in payload && { toolId: decodeOpaqueId(payload.toolId, "ObjectId") }),
+      ...("targetId" in payload && { targetId: decodeOpaqueId(payload.targetId, "ObjectId") }),
+    };
+    return joined({ referee, ...confirmation });
+  },
+  run(act, { referee, confirmCommandId }) {
+    const { spaceId, commandId } = act;
+    const held = heldBy(act);
+    if (!held.ok) return held.refusal;
+    const context: Context = {
+      policy: act.policy,
+      current: act.current,
+      lifecycle: act.behavior.policy.lifecycle,
+      visitor: act,
+    };
+    const confirmed = confirmCommandId !== undefined;
+    const confirm = confirming(act, referee, confirmed);
+    const decision = act.locked.refereeDecision;
+    if (!confirm.matches() || (confirmed && !decision)) return confirm.mismatch();
+    if (!decision) return prepare(act, context, referee);
+    const { prepared, answer } = decision;
+    if (!answer.ok)
+      return {
+        ...refused({ code: answer.code ?? "unavailable", reason: answer.reason }),
+        // The journal classifies dispatch failures as unavailable even for a more specific player refusal.
+        visitorDenial: "unavailable",
+      };
+    const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
+    const { transition } = settled.effect;
+    if (transition) {
+      const warned = confirm.warning(transition.targetId, transition.condition, {
+        use: "strike",
+        breaking: true,
+        ...(transition.killed && { killed: true }),
+      });
+      if (warned) return { ...warned, referee: settled.evidence };
+    }
+    const payload = publicVisitorRefereePayload(settled);
+    const lifecycle = transition?.killed
+      ? refereeDeathEvents(act, settled.state, transition.targetId)
+      : [];
+    const next = lifecycle.length
+      ? createWorldState({
+          ...settled.state,
+          revision: settled.state.revision + BigInt(lifecycle.length),
+        })
+      : settled.state;
+    // Death ends both the actor's decisions and any outstanding region dwells.
+    const { schedules } = act.locked.document;
+    const remaining = transition?.killed
+      ? schedules.filter((item) => item.payload.objectId !== transition.targetId)
+      : schedules;
+    const settlement = settling(act);
+    const append = {
+      ...act.append(
+        VISITOR_REFEREE,
+        confirmed && transition
+          ? { ...payload, outcome: { ...payload.outcome, confirmed: true } }
+          : payload,
+        {
+          simulationTime: next.simulationTime,
+          ...("discovery" in settled
+            ? {
+                settlement: {
+                  ...settlement,
+                  action: { kind: "referee", discovery: settled.discovery },
+                },
+              }
+            : transition && {
+                settlement: { ...settlement, action: { kind: "referee", after: next } },
+              }),
+          lifecycle,
+          ...("publicTargetId" in settled && {
+            receipt: { refereeTargetId: settled.publicTargetId },
+          }),
+          changed: next,
+          remaining,
+        },
+      ),
+      referee: settled.evidence,
+    };
+    if (!transition || append.outcome === "rejected") return append;
+    if (lifecycle.length && act.perception) return act.perceiveEvents(next, append);
+    return withPerceptions(act, append, next, (policy, options) =>
+      perceiveVisitorUse(
+        next,
+        {
+          eventId: append.events[0]!.eventId,
+          commandId,
+          targetId: transition.targetId,
+          spaceId,
+        },
+        policy,
+        options,
+      ),
+    );
+  },
+  replay: {
+    [VISITOR_REFEREE]: (state, payload) =>
+      replayRecordedReferee(state, (payload as VisitorRefereePayload).effect),
+  },
+  recover({ payload, eventId, commandId, privacyClass }) {
+    if (privacyClass !== "public_scene") return null;
+    const { transition } = (payload as VisitorRefereePayload).effect;
+    return (state, policy, options) =>
+      transition
+        ? perceiveVisitorUse(
+            state,
+            {
+              commandId,
+              eventId,
+              targetId: transition.targetId,
+              spaceId: transition.spaceId,
+            },
+            policy,
+            options,
+          )
+        : undefined;
+  },
+};

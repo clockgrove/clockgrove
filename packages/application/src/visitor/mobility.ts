@@ -1,7 +1,6 @@
 import {
-  type AuthorityDecisionInputs,
-  ContractDecodeError,
   decodeOpaqueId,
+  type ObjectId,
   type PrincipalId,
   type SpaceId,
   type WorldMembershipId,
@@ -12,12 +11,10 @@ import {
   bodyOf,
   carriedLoad,
   decideVisitorMobility,
-  type decideVisitorUse,
   hidesVisitorItems,
   type MobilityAction,
   type MobilityState,
   type Possession,
-  resolveVisitorTarget,
   VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorObserver,
@@ -26,9 +23,10 @@ import {
   visitorItem,
   visitorItemById,
 } from "@clockgrove/kernel";
-import { computePayloadHash } from "./journal-verification.js";
-import { PartitionStateIntegrityError } from "./partition-state.js";
-import type { InstalledVisitorPolicy } from "./visitor-command.js";
+import { PartitionStateIntegrityError } from "../partition-state.js";
+import type { WorldCommandAppend } from "../world-command/types.js";
+import { type Held, refused, settling, type VisitorAct } from "./act.js";
+import { VISITOR_TRANSITION } from "./events.js";
 
 export interface VisitorHoldings {
   readonly possessions: readonly Possession[];
@@ -40,125 +38,16 @@ export interface VisitorHoldings {
   };
 }
 
+/** A change of what a visitor holds, or what is inside what, within one room. */
 type LocalAction = Exclude<MobilityAction, { kind: "crossSpace" }>;
 
-function invalid(): never {
-  throw new ContractDecodeError("command.payload", "expected a visitor mobility action");
-}
-
-export function decodeLocalAction(value: unknown): LocalAction {
-  if (!value || typeof value !== "object" || !("kind" in value) || !("objectId" in value))
-    return invalid();
-  const objectId = decodeOpaqueId(value.objectId, "ObjectId");
-  const { kind } = value;
-  const length = Object.keys(value).length;
-  if ((kind === "pickup" || kind === "drop") && length === 2) return { kind, objectId };
-  if (
-    (kind === "placeInContainer" || kind === "removeFromContainer") &&
-    length === 3 &&
-    "containerId" in value
-  )
-    return { kind, objectId, containerId: decodeOpaqueId(value.containerId, "ObjectId") };
-  if (kind === "give" && length === 3 && "recipient" in value) {
-    const r = value.recipient;
-    if (r && typeof r === "object" && Object.keys(r).length === 2 && "kind" in r) {
-      if (r.kind === "persona" && "personaId" in r)
-        return {
-          kind,
-          objectId,
-          recipient: { kind: r.kind, personaId: decodeOpaqueId(r.personaId, "WorldPersonaId") },
-        };
-      if (r.kind === "character" && "objectId" in r)
-        return {
-          kind,
-          objectId,
-          recipient: { kind: r.kind, objectId: decodeOpaqueId(r.objectId, "ObjectId") },
-        };
-    }
-  }
-  return invalid();
-}
-
-export function visitorPossession(event: {
-  payload: unknown;
-  payloadHash: string;
-}): Possession | null {
-  const { payload } = event;
-  // A brought thing's first holder is its bringer; nothing else of its event says who holds it.
-  if (
-    payload &&
-    typeof payload === "object" &&
-    "mediaId" in payload &&
-    "objectId" in payload &&
-    "personaId" in payload &&
-    !("action" in payload)
-  ) {
-    if (computePayloadHash(payload) !== event.payloadHash)
-      throw new PartitionStateIntegrityError("malformed-document");
-    return {
-      objectId: decodeOpaqueId(payload.objectId, "ObjectId"),
-      holder: { kind: "persona", personaId: decodeOpaqueId(payload.personaId, "WorldPersonaId") },
-    };
-  }
-  if (
-    !payload ||
-    typeof payload !== "object" ||
-    !("action" in payload) ||
-    !("personaId" in payload) ||
-    computePayloadHash(payload) !== event.payloadHash
-  )
-    throw new PartitionStateIntegrityError("malformed-document");
-  const action = decodeLocalAction(payload.action);
-  if (action.kind === "drop" || action.kind === "placeInContainer") return null;
-  const holder =
-    action.kind === "give"
-      ? action.recipient
-      : {
-          kind: "persona" as const,
-          personaId: decodeOpaqueId(payload.personaId, "WorldPersonaId"),
-        };
-  return { objectId: action.objectId, holder };
-}
-
-type ObjectUse = Parameters<typeof decideVisitorUse>[3];
-
-/** Resolve both public operands before ownership checks, giving a lit group precedence. */
-export function resolveVisitorOperands(
-  policy: VisitorMap,
-  current: MobilityState,
-  visitor: VisitorObserver & { spaceId: SpaceId },
-  input: LocalAction | ObjectUse,
-) {
-  if (!hidesVisitorItems(policy)) return { ok: true, input } as const;
-  const first = resolveVisitorTarget(
-    policy,
-    current,
-    visitor,
-    "toolId" in input ? input.toolId : input.objectId,
-  );
-  const other =
-    "targetId" in input
-      ? input.targetId
-      : "containerId" in input
-        ? input.containerId
-        : input.kind === "give" && input.recipient.kind === "character"
-          ? input.recipient.objectId
-          : undefined;
-  const second =
-    other === undefined ? undefined : resolveVisitorTarget(policy, current, visitor, other);
-  if (second && !second.ok && second.code === "group") return second;
-  if (!first.ok) return first;
-  if (second && !second.ok) return second;
-  const objectId = first.objectId;
-  const resolved: LocalAction | ObjectUse =
-    "toolId" in input
-      ? { ...input, toolId: objectId, targetId: second!.objectId }
-      : "containerId" in input
-        ? { ...input, objectId, containerId: second!.objectId }
-        : input.kind === "give" && input.recipient.kind === "character"
-          ? { ...input, objectId, recipient: { kind: "character", objectId: second!.objectId } }
-          : { ...input, objectId };
-  return { ok: true, input: resolved } as const;
+/** The visitor a recorded act names, holding the thing it moved. */
+export function heldByActor(
+  objectId: ObjectId,
+  payload: Readonly<Record<string, unknown>>,
+): Possession {
+  const personaId = decodeOpaqueId(payload.personaId, "WorldPersonaId");
+  return { objectId, holder: { kind: "persona", personaId } };
 }
 
 /** Use the same public handles and lit groups for look and the committed mobility receipt. */
@@ -182,19 +71,16 @@ export function publicVisitorInventory(
   return [...inventory];
 }
 
+/** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
-  installed: InstalledVisitorPolicy,
-  state: WorldState,
-  holdings: VisitorHoldings,
-  inputs: AuthorityDecisionInputs,
-  spaceId: SpaceId,
+  { installed, state, senses, personaId, request }: VisitorAct,
+  { holdings, anchor: spaceId }: Held,
   action: LocalAction | SpaceId,
-  senses: VisitorObserver["senses"],
   /** The exit a crossing takes, whose way a carrying world reads. */
   exit?: string,
 ) {
+  const { inputs } = request.authorityDecision;
   const definitions = installed.spaceDefinitions;
-  const personaId = inputs.personaId!;
   if (!definitions) throw new TypeError("visitor mobility requires installed space definitions");
   const rooms = definitions.filter((room) => room.id === action);
   // Missing or ambiguous rooms must reach the kernel's hierarchy refusal, even without a frame.
@@ -268,9 +154,28 @@ export function movePossessions(
   };
 }
 
+export type Movement = Extract<ReturnType<typeof movePossessions>, { ok: true }>;
+
+/** The world's refusal of a movement, with the evidence the journal keeps of it. */
+export function refusedMovement(
+  movement: Extract<ReturnType<typeof movePossessions>, { ok: false }>,
+): WorldCommandAppend {
+  return { ...refused(movement), mobility: movement.evidence };
+}
+
+/** Moves one thing within the visitor's room and records it. */
+export function moveThing(act: VisitorAct, held: Held, action: LocalAction): WorldCommandAppend {
+  const movement = movePossessions(act, held, action);
+  if (!movement.ok) return refusedMovement(movement);
+  return act.append(VISITOR_TRANSITION, null, {
+    movement,
+    settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
+  });
+}
+
 /** Apply only the recorded physical effects. Possessions fold separately by object and timeline. */
 export function replayMobility(state: WorldState, payload: unknown): WorldState {
-  const event = payload as Extract<ReturnType<typeof movePossessions>, { ok: true }>["payload"];
+  const event = payload as Movement["payload"];
   if (
     event.revision !== (state.revision + 1n).toString() ||
     BigInt(event.simulationTime) < state.simulationTime

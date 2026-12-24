@@ -8,7 +8,7 @@ import {
 
 import type { ArtifactScope } from "./artifacts.js";
 import { CanonicalNodeError, decodeCanonicalNode } from "./canonical-node.js";
-import { JOURNAL_EVENT_REGISTRY, VISITOR_SPEECH } from "./event-registry.js";
+import { JOURNAL_EVENT_REGISTRY } from "./event-registry.js";
 import type { JournalRangeSource, SequenceRange } from "./journal-reader.js";
 import { JournalRangeReader } from "./journal-reader.js";
 import { replayBirth, replayPartition, replayReached } from "./partition-replay.js";
@@ -16,6 +16,7 @@ import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { PartitionSnapshotStore, SnapshotCompatibility } from "./snapshots.js";
 import { snapshotCompatibility } from "./snapshots.js";
+import { VISITOR_SPEECH } from "./visitor/families.js";
 import type { BirthSeedResource, BirthState, DecodeResource } from "./world-birth.js";
 import type { WorldPartitionScope } from "./world-command.js";
 import type { WorldProvisioningStore } from "./world-provisioning-ports.js";

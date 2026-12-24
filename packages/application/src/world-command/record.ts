@@ -1,0 +1,317 @@
+import {
+  type AttributionEnvelope,
+  decodeOpaqueId,
+  type ObjectId,
+  type RuleFiringId,
+  type SimTimeMs,
+  type SpaceId,
+} from "@clockgrove/contracts";
+import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import {
+  type ThingLookup,
+  thingsOf,
+  versionOf,
+  type WorldSemanticEvent,
+  type WorldVersion,
+} from "@clockgrove/kernel";
+import { encodeCanonicalNode } from "../canonical-node.js";
+import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
+import type {
+  JournalDispatchIntent,
+  JournalEventDraft,
+  JournalExecuteRequest,
+} from "../journal.js";
+import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
+import { encodePartitionState, scheduleChanges } from "../partition-state.js";
+import type { TimelineClockPolicy } from "../timeline-clock.js";
+import { refused } from "../visitor/act.js";
+import { VISITOR_MOBILITY } from "../visitor/events.js";
+import type { Movement } from "../visitor/mobility.js";
+import { settleVisitorSenses } from "../visitor/senses.js";
+import { encodeWorldContinuation } from "../world-continuation.js";
+import {
+  isEmptyGraphBatch,
+  projectsToGraph,
+  projectWorldEvents,
+  type WorldGraphBatch,
+  worldGraphEntitiesOf,
+} from "../world-graph.js";
+import {
+  KERNEL_EVENT_PRIVACY_CLASS,
+  type LockedPartitionState,
+  type WorldCommandAppend,
+} from "./types.js";
+
+/** A locked partition's state as far as its own fields go (revision, time, ids), never its things. */
+export function headOf(locked: LockedPartitionState): WorldState {
+  return locked.live?.head ?? locked.document.state;
+}
+
+export function controlEventId(request: JournalExecuteRequest) {
+  return decodeOpaqueId(`${request.command.commandId}:event:0`, "EventId");
+}
+
+export type Settlement = Parameters<typeof settleVisitorSenses>[0];
+
+/** What an appended control event carries besides its own payload. */
+export interface ControlRecord {
+  readonly clockPolicy?: TimelineClockPolicy;
+  /** Where the visitor stands after the act. */
+  readonly visitorSpaceId?: SpaceId;
+  readonly simulationTime?: SimTimeMs;
+  /** What moved with the act, as its own event. */
+  readonly movement?: Movement;
+  /** The senses the act is settled with: what its visitor finds, and who hears a change. */
+  readonly settlement?: Omit<Settlement, "firstEventIndex">;
+  /** World events the act caused, such as a death. */
+  readonly lifecycle?: readonly WorldSemanticEvent[];
+  /** The state the act made, when it changed the world otherwise than by `movement`. */
+  readonly changed?: WorldState;
+  /** The schedules the act left, when it ended some. */
+  readonly remaining?: LockedPartitionState["document"]["schedules"];
+  /** What the caller's own answer says besides the receipt's usual fields. */
+  readonly receipt?: Readonly<Record<string, unknown>>;
+}
+
+/** Appends one event of `type` that no kernel command made, with everything `record` says of it. */
+export function appendControl(
+  request: JournalExecuteRequest,
+  locked: LockedPartitionState,
+  type: string,
+  payload: object | null,
+  record: ControlRecord = {},
+): WorldCommandAppend {
+  const { clockPolicy, visitorSpaceId, movement, settlement, changed, remaining } = record;
+  const { simulationTime = headOf(locked).simulationTime, lifecycle = [] } = record;
+  const route = request.route;
+  if (route === undefined) throw new TypeError("control command route required");
+  const envelope = {
+    ...route,
+    simulationTime,
+    correlationId: request.command.context.correlationId,
+    attribution: {
+      ...request.command.attribution,
+      authorityDecisionId: request.authorityDecision.authorityDecisionId,
+    },
+    ...(request.command.attribution.principalId === undefined
+      ? {}
+      : { principalId: request.command.attribution.principalId }),
+    policyVersions: clockPolicy === undefined ? {} : { clock: clockPolicy.version.toString() },
+  };
+  const events: JournalEventDraft[] = [];
+  if (payload !== null)
+    events.push({
+      ...envelope,
+      schemaVersion: 2,
+      eventId: controlEventId(request),
+      type,
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payloadHash: computePayloadHash(payload),
+      payload,
+    });
+  if (movement) {
+    const payload = movement.payload;
+    events.push({
+      ...envelope,
+      schemaVersion: 2,
+      eventId: decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId"),
+      type: VISITOR_MOBILITY,
+      policyVersions: Object.fromEntries(
+        payload.versions.map((v) => [v.policyId, v.policyVersion]),
+      ),
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payloadHash: computePayloadHash(payload),
+      payload,
+    });
+  }
+  for (const event of lifecycle)
+    events.push(draftOf(request, event.attribution, event, events.length, lifecycle));
+  // The public receipt must not reveal how many other visitors heard the act.
+  const eventCount = events.length;
+  const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
+  const sensory = settlement && settleVisitorSenses({ ...settlement, firstEventIndex: eventCount });
+  if (sensory) {
+    if (!sensory.ok) return refused(sensory);
+    for (const draft of sensory.events) events.push({ ...envelope, ...draft });
+  }
+  verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
+  const next = movement?.next ?? changed;
+  const live = next ? locked.live?.move(next, remaining) : locked.live?.unchanged();
+  const state =
+    live?.state ??
+    encodePartitionState(
+      next
+        ? { ...locked.document, state: next, ...(remaining && { schedules: remaining }) }
+        : locked.document,
+    );
+  return {
+    outcome: "committed",
+    events,
+    ...(clockPolicy === undefined ? {} : { clockPolicy }),
+    state,
+    ...(live && { rowChanges: live.rowChanges }),
+    ...(dispatches && { dispatches }),
+    ...(lifecycle.length && {
+      startingThings: thingsBefore(lifecycle, thingsOf(versionOf(locked.document.state))),
+    }),
+    schedules: lifecycle.length
+      ? scheduleChanges(locked.schedules, state.schedules)
+      : { done: [], put: [] },
+    continuation:
+      locked.continuation === undefined
+        ? null
+        : encodeWorldContinuation(locked.continuation.record),
+    stableResult: {
+      status: "committed",
+      revision: state.revision.toString(),
+      simulationTime: simulationTime.toString(),
+      complete: locked.continuation === undefined,
+      eventCount,
+      ...(sensory?.found.length ? { found: sensory.found } : {}),
+      ...(sensory?.changes.length ? { soundChanges: sensory.changes } : {}),
+      ...(visitorSpaceId === undefined ? {} : { visitorSpaceId }),
+      ...record.receipt,
+      ...(movement ? { inventory: movement.inventory } : {}),
+      stateHash: state.stateHash,
+      ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
+    },
+    ...(movement ? { mobility: movement.evidence } : {}),
+    projectionDelta:
+      next && locked.revision.toString() !== state.revision.toString()
+        ? { fromRevision: locked.revision.toString(), toRevision: state.revision.toString() }
+        : null,
+  };
+}
+
+/** The thing a kernel event is about: whoever moved, acted or changed. */
+export function eventSubject({ type, payload }: WorldSemanticEvent): ObjectId | undefined {
+  if (type === "surface.interacted") return payload.actorId;
+  // A portal crossing names both the mover and the portal. The mover owns the step.
+  if ("objectId" in payload) return decodeOpaqueId(payload.objectId, "ObjectId");
+  if ("fromObjectId" in payload) return payload.fromObjectId;
+  if ("portalId" in payload) return payload.portalId;
+  if ("object" in payload) return payload.object.objectId;
+  return undefined;
+}
+
+export function thingsBefore(
+  events: readonly WorldSemanticEvent[],
+  thing: ThingLookup,
+): ReadonlyMap<string, WorldEntity> {
+  const things = new Map<string, WorldEntity>();
+  for (const event of events) {
+    const id = eventSubject(event);
+    const found = id === undefined ? undefined : thing(id);
+    if (found !== undefined) things.set(found.objectId, found);
+  }
+  return things;
+}
+
+/**
+ * The graph a command's committed events project, keyed by their journal IDs. The entities (node
+ * kinds and spaces) are read from the state the kernel stepped from, as a rebuild reads them from the
+ * birth state and the events before.
+ */
+export function graphOf(
+  drafts: readonly JournalEventDraft[],
+  events: readonly WorldSemanticEvent[],
+  before: Pick<WorldVersion, "item">,
+): { readonly graph?: WorldGraphBatch } {
+  if (!drafts.some(({ type }) => projectsToGraph(type))) return {};
+  const graph = projectWorldEvents(
+    drafts.map((draft, index) => ({
+      eventId: draft.eventId,
+      type: draft.type,
+      simulationTime: BigInt(draft.simulationTime),
+      payload: events[index]?.payload,
+    })),
+    worldGraphEntitiesOf(before),
+  );
+  return isEmptyGraphBatch(graph) ? {} : { graph };
+}
+
+/**
+ * The outbox intent of a committed world command: one `world-reactions` dispatch for the whole
+ * command (the semantic action), anchored on its first event, with an ID derived from the journal
+ * command ID like its event IDs. A command without events dispatches nothing.
+ */
+export function worldReactionDispatches(
+  request: JournalExecuteRequest,
+  events: readonly JournalEventDraft[],
+): readonly JournalDispatchIntent[] {
+  const first = events[0];
+  if (first === undefined) return [];
+  return [
+    {
+      dispatchId: `${request.command.commandId}:dispatch:world-reactions`,
+      eventId: first.eventId,
+      channel: "world-reactions",
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payload: { eventId: first.eventId, eventCount: events.length },
+    },
+  ];
+}
+
+/**
+ * One kernel event as a journal draft on the command's route. The complete kernel event is the
+ * payload (typed-node encoded, so bigints survive storage); its journal event ID derives from the
+ * journal command ID and the event's position in the result.
+ */
+export function draftOf(
+  request: JournalExecuteRequest,
+  attribution: AttributionEnvelope,
+  event: WorldSemanticEvent,
+  index: number,
+  batch: readonly WorldSemanticEvent[],
+  ruleFiringId?: RuleFiringId,
+): JournalEventDraft {
+  const { command, route } = request;
+  if (route === undefined) throw new TypeError("a world command always has a route");
+  const payload = {
+    kernelEvent: encodeCanonicalNode(event),
+    ...(event.type === "lifecycle.died" ? { lifecycleActorId: event.payload.objectId } : {}),
+    ...(event.type === "rule.authored" ? { ruleId: event.payload.ruleId } : {}),
+  };
+  let causationId: JournalEventDraft["causationId"];
+  if (event.type === "social.demonstrated") {
+    const physicalIndex = batch.findIndex(
+      (source) =>
+        source.type === "resource.consumed" &&
+        source.eventId === event.payload.consumptionKernelEventId,
+    );
+    if (physicalIndex < 0 || physicalIndex >= index)
+      throw new TypeError("demonstration must follow its consumption");
+    causationId = decodeOpaqueId(`${command.commandId}:event:${physicalIndex}`, "CausationId");
+  } else if (
+    event.type === "social.promise-kept" ||
+    event.type === "social.promise-broken" ||
+    event.type === "social.promise-expired"
+  ) {
+    causationId = decodeOpaqueId(`${event.payload.promiseId}:event:0`, "CausationId");
+  } else if (event.type === "social.lead-followed" || event.type === "social.refused") {
+    causationId = decodeOpaqueId(`${event.payload.invitationId}:event:0`, "CausationId");
+  } else if (
+    event.type === "movement.started" &&
+    (batch[0]?.type === "social.lead-offered" || batch[0]?.type === "social.lead-followed")
+  ) {
+    causationId = decodeOpaqueId(`${command.commandId}:event:0`, "CausationId");
+  }
+  return {
+    schemaVersion: 2,
+    eventId: decodeOpaqueId(`${command.commandId}:event:${index}`, "EventId"),
+    type: event.type,
+    ...route,
+    simulationTime: event.simulationTime,
+    correlationId: command.context.correlationId,
+    ...(causationId === undefined ? {} : { causationId }),
+    attribution,
+    ...(command.attribution.principalId === undefined
+      ? {}
+      : { principalId: command.attribution.principalId }),
+    ...(ruleFiringId === undefined ? {} : { ruleFiringId }),
+    policyVersions: event.policyVersions,
+    privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+    payloadHash: computePayloadHash(payload),
+    payload,
+  };
+}

@@ -24,12 +24,12 @@ import {
   visitorItem,
   visitorItemById,
 } from "@clockgrove/kernel";
-import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_TRANSITION } from "./event-registry.js";
-import type { JournalEventDraft } from "./journal.js";
-import type { StoredEvent } from "./journal-reader.js";
-import { computePayloadHash } from "./journal-verification.js";
-import { PartitionStateIntegrityError } from "./partition-state.js";
-import { decodeVisitorTransition } from "./visitor-command.js";
+import type { JournalEventDraft } from "../journal.js";
+import type { StoredEvent } from "../journal-reader.js";
+import { computePayloadHash } from "../journal-verification.js";
+import { PartitionStateIntegrityError } from "../partition-state.js";
+import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_TRANSITION } from "./events.js";
+import { decodeVisitorTransition } from "./transitions.js";
 
 type SenseAction = Parameters<typeof decideVisitorSense>[3];
 const physicalActs = [
