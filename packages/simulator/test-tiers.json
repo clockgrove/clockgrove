@@ -4,6 +4,11 @@
     "seconds": 2,
     "claim": "Bellwater plays and replays without models and every reachable position has a winning continuation"
   },
+  "test/word.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Word of a visitor's deeds travels only as characters perceive, meet and tell it; they act on what they believe, read traces, and their fear and distrust ease"
+  },
   "test/carrying.journey.test.ts": {
     "tier": 0,
     "seconds": 2,

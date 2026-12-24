@@ -558,6 +558,23 @@ game and from `knew`, the things it knew before the game began. When no model
 answers, because models are off, the budget is spent or the model failed, the
 character says `unavailable`.
 
+In an ordinary game, a character can also carry what the simulator's
+[word of deeds](../../simulator/docs/private-game.md#word-of-deeds) reads:
+
+- `owns`: distinct ids of things and places of this visitor policy that are
+  the character's. Taking one, forcing a fastening on one, or bringing one
+  back is a deed toward the character.
+- `rounds`: its day, `[{ "placeId": "hall", "turns": 4 }, ...]`, each place it
+  keeps for a positive number of the game's turns, in order, repeating. The
+  first is its `placeId`; a day lasts at most 256 turns, the game's own limit.
+- `trusts`: its trust in other characters by id, integers 0 to 10000; one not
+  listed is trusted 5000.
+
+Beside a cave or an expedition, which play their characters by their own
+rules, these fields are refused. The game can also say when rain falls, `rain:
+{ "every": 10, "lasts": 1 }`: the last `lasts` turns of every `every` (both
+positive, `lasts` at most `every`). Rain takes the prints soft ground keeps.
+
 ### Fastenings
 
 An ordinary game can list `fastenings`: what holds a door, a passage, a
