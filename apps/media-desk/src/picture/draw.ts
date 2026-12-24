@@ -12,11 +12,11 @@ const xmlText = (value: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&apos;");
 
-function base64(bytes: Uint8Array): string {
+export function base64(bytes: Uint8Array): string {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
 
-function svg(width: number, height: number, body: readonly string[]): string {
+export function svg(width: number, height: number, body: readonly string[]): string {
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
     `<rect width="${width}" height="${height}" fill="#ffffff"/>`,
@@ -26,7 +26,7 @@ function svg(width: number, height: number, body: readonly string[]): string {
   ].join("\n");
 }
 
-function label(x: number, y: number, words: string, anchor = "middle", size = 14): string {
+export function label(x: number, y: number, words: string, anchor = "middle", size = 14): string {
   return `<text x="${x}" y="${y}" font-family="sans-serif" font-size="${size}" text-anchor="${anchor}" fill="#000000">${xmlText(words)}</text>`;
 }
 
