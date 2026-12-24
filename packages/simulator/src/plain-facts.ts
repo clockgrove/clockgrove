@@ -36,6 +36,8 @@ const PLACE: readonly PlainFactName[] = [
   "grip",
   "passages",
   "footing",
+  "sky",
+  "water",
 ];
 const TRIED: readonly PlainFactName[] = ["mass", "size", "material", "condition"];
 
@@ -48,10 +50,10 @@ const REACHES: Record<"thing" | "body" | "place", Record<FactSense, readonly Pla
   },
   body: { sight: ["hands", "reach", "strength"], touch: [], smell: [], hearing: [] },
   place: {
-    sight: ["light", "weather", "ground", "grip", "passages", "footing"],
-    touch: ["ground", "grip", "footing"],
+    sight: ["light", "weather", "ground", "grip", "passages", "footing", "sky", "water"],
+    touch: ["ground", "grip", "footing", "water"],
     smell: ["weather"],
-    hearing: ["weather", "passages"],
+    hearing: ["weather", "passages", "sky"],
   },
 };
 
@@ -100,6 +102,17 @@ const PLAIN: Partial<Record<PlainFactName, Readonly<Record<string, string>>>> = 
     dark: "It is dark here.",
     dim: "The light here is dim.",
     bright: "It is bright here.",
+  },
+  sky: {
+    covered: "There is a roof overhead.",
+    clear: "The sky is open overhead.",
+    sun: "The sun shines here.",
+    rain: "Rain falls here.",
+  },
+  water: {
+    none: "There is no standing water here.",
+    shallow: "Shallow water covers the ground here.",
+    deep: "Deep water fills this place.",
   },
 };
 
@@ -190,6 +203,11 @@ export interface ShownThing {
   readonly shown: string;
 }
 
+/** The senses every visitor's body has: all four unless the pack says otherwise. */
+export function bodySenses(policy: FactPolicy): readonly FactSense[] {
+  return ownSenses(policy, SENSES);
+}
+
 /** The senses the visitor's body has of `reached`: all of them unless the pack says otherwise. */
 function ownSenses(policy: FactPolicy, reached: readonly FactSense[]) {
   const own = bodyValue(policy, "senses");
@@ -205,6 +223,13 @@ export function answerFacts(
   viewer: FactViewer,
   things: readonly ShownThing[],
   people: GameAnswer["people"],
+  /** What a thing's state tells now, by the senses each reaches: wetness, heat and contents. */
+  states: (entity: string) => readonly {
+    readonly fact: PlainFactName;
+    readonly value: PlainFactValue;
+    readonly words: string;
+    readonly senses: readonly FactSense[];
+  }[] = () => [],
 ): KnownFact[] {
   if (!policy.facts?.length) return [];
   const lit = !visitorDark(policy, viewer.spaceId, viewer.state, viewer.senses);
@@ -215,8 +240,21 @@ export function answerFacts(
     "smell",
     "hearing",
   ]);
-  for (const { entity, shown } of things)
+  for (const { entity, shown } of things) {
+    const reached = ownSenses(policy, [...sight, "touch", "smell"]);
     known.push(...tell(policy, entity, shown, "thing", [...sight, "touch", "smell"]));
+    for (const state of states(entity)) {
+      const by = state.senses.filter((sense) => reached.includes(sense));
+      if (by.length)
+        known.push({
+          subject: shown,
+          fact: state.fact,
+          senses: by,
+          value: state.value,
+          words: state.words,
+        });
+    }
+  }
   if (lit)
     for (const person of people)
       if (person.kind === "visitor")

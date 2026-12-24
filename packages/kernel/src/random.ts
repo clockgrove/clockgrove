@@ -118,6 +118,30 @@ export function drawNamedRandomStream(
   });
 }
 
+/** `state` after `count` draws of stream `name`, as many `drawNamedRandomStream` calls leave it. */
+export function advanceNamedRandomStream(
+  state: NamedRandomState,
+  name: string,
+  count: number,
+): NamedRandomState {
+  validate(state);
+  if (!Object.hasOwn(state, name))
+    throw new TypeError("recorded stream required; implicit reseeding is unsupported");
+  if (!Number.isSafeInteger(count) || count < 0)
+    throw new TypeError("a whole, non-negative draw count required");
+  const stream = state[name]!;
+  const generator = xoroshiro128plusFromState(stream.state.map(Number));
+  for (let drawn = 0; drawn < count; drawn++) generator.next();
+  return freezeState({
+    ...state,
+    [name]: {
+      ...stream,
+      state: generator.getState().map(BigInt),
+      draws: stream.draws + BigInt(count),
+    },
+  });
+}
+
 export function serializeNamedRandomState(state: NamedRandomState): string {
   validate(state);
   return canonicalSerialize([

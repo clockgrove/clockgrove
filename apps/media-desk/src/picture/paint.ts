@@ -19,6 +19,8 @@ export interface PaintPiece {
   readonly words: string;
   readonly number?: number;
   readonly lit?: boolean;
+  /** Only for a thing in or on another: the words of what holds it. */
+  readonly holder?: string;
 }
 
 /** The facts of one moment, in one order: what a painting must show and nothing else. */
@@ -38,9 +40,9 @@ export interface Form {
 export const MAX_PAINTED_WORDS = 64;
 /** Decision: a form of a busy place, every piece in a line of JSON, stays far under this. */
 export const READ_TOKENS = 4096;
-const CANT_TELL = "cant-tell";
+export const CANT_TELL = "cant-tell";
 
-const tidy = (words: string) => words.normalize("NFC").trim();
+export const tidy = (words: string) => words.normalize("NFC").trim();
 const order = (pieces: readonly PaintPiece[]) =>
   [...pieces].sort((a, b) => {
     const [x, y] = [JSON.stringify(canonical(a)), JSON.stringify(canonical(b))];
@@ -51,23 +53,25 @@ const canonical = (piece: PaintPiece): PaintPiece => ({
   words: tidy(piece.words),
   ...(piece.number === undefined ? {} : { number: piece.number }),
   ...(piece.lit === undefined ? {} : { lit: piece.lit }),
+  ...(piece.holder === undefined ? {} : { holder: tidy(piece.holder) }),
 });
 
-function words(text: string): string {
+export function words(text: string): string {
   const tidied = tidy(text);
   if (tidied === "" || tidied.length > MAX_PAINTED_WORDS)
     throw new Error("A painted name is 1 to 64 characters");
   return tidied;
 }
 
-/** Things that share a name and state are painted once, with their count as a number. */
-function grouped(kind: PieceKind, things: readonly Pick<SeenThing, "name" | "lit">[]) {
+/** Things that share a name, state and holder are painted once, with their count as a number. */
+function grouped(kind: PieceKind, things: readonly Pick<SeenThing, "name" | "lit" | "holder">[]) {
   const counts = new Map<string, { piece: PaintPiece; count: number }>();
   for (const thing of things) {
     const piece: PaintPiece = {
       kind,
       words: words(thing.name),
       ...(thing.lit === undefined ? {} : { lit: thing.lit }),
+      ...(thing.holder === undefined ? {} : { holder: words(thing.holder.name) }),
     };
     const key = JSON.stringify(piece);
     const seen = counts.get(key);
@@ -120,7 +124,8 @@ function line(piece: PaintPiece): string {
       : piece.kind === "gauge"
         ? `, showing the number ${piece.number}`
         : `, painted once with the number ${piece.number} beside it`;
-  return `- ${KIND_WORDS[piece.kind]} «${piece.words}»${state}${number}`;
+  const holder = piece.holder === undefined ? "" : `, in or on the piece «${piece.holder}»`;
+  return `- ${KIND_WORDS[piece.kind]} «${piece.words}»${state}${holder}${number}`;
 }
 
 /** The prompt holds the facts and nothing of the style. */
@@ -130,13 +135,14 @@ export function factsPrompt(facts: Facts): string {
     "Show every piece listed and nothing else: no other thing, person, sign, word or number.",
     "Letter each piece's words on or beside it exactly as written between « and », spelling and capitals included.",
     "Where a piece has a number, paint the piece once and the number in digits.",
+    "Paint a piece that is in or on another touching it, so what holds it is plain; paint no other piece in or on another.",
     "Keep the places of the layout reference, and draw each piece as its piece reference shows it.",
     "Pieces:",
     ...facts.pieces.map(line),
   ].join("\n");
 }
 
-async function png(media: { readonly bytes: Uint8Array; readonly type: string }) {
+export async function png(media: { readonly bytes: Uint8Array; readonly type: string }) {
   if (media.type === "image/png") return media.bytes;
   return new Uint8Array(await sharp(Buffer.from(media.bytes)).png().toBuffer());
 }
@@ -193,9 +199,9 @@ export async function paintRequest(
 const READ_PROMPT = [
   "Read this picture into JSON, and answer only with that JSON:",
   '{"light": "daylight" | "lantern" | "dark" | "cant-tell", "pieces": [piece, …] | "nothing" | "cant-tell"}',
-  'Each piece: {"kind": "place" | "way" | "thing" | "carried" | "person" | "gauge" | "cant-tell", "words": the words lettered on it exactly as written, or "cant-tell", "number": the number painted with it, if any, or "cant-tell", "lit": true or false for a light, or "cant-tell"}.',
+  'Each piece: {"kind": "place" | "way" | "thing" | "carried" | "person" | "gauge" | "cant-tell", "words": the words lettered on it exactly as written, or "cant-tell", "number": the number painted with it, if any, or "cant-tell", "lit": true or false for a light, or "cant-tell", "holder": the words lettered on the piece it is in or on, or "cant-tell"}.',
   "A place is where the picture is; a way is a way out with the sign of where it leads; a thing lies here; a carried thing is held by the player; a person is anyone but the player; a gauge shows how much a light has left.",
-  'List every piece you see once. Leave out number and lit where the picture shows none. Answer "nothing" for pieces when there are none, and "cant-tell" for anything you can\'t read for certain. Never guess.',
+  'List every piece you see once. Leave out number and lit where the picture shows none, and holder for a piece in or on no other. Answer "nothing" for pieces when there are none, and "cant-tell" for anything you can\'t read for certain. Never guess.',
 ].join("\n");
 
 function field<T>(value: unknown, allowed: readonly T[], path: string): T | typeof CANT_TELL {
@@ -217,21 +223,24 @@ export function decodeForm(value: unknown): Form {
     if (!Array.isArray(pieces)) throw new Error("The form's pieces are a list");
     for (const entry of pieces) {
       if (typeof entry !== "object" || entry === null) throw new Error("A piece is an object");
-      const { kind, words, number, lit, ...rest } = entry as Record<string, unknown>;
+      const { kind, words, number, lit, holder, ...rest } = entry as Record<string, unknown>;
       if (Object.keys(rest).length > 0) throw new Error("A piece has only its own fields");
       const k = field(kind, KINDS, "kind");
-      if (k === CANT_TELL || words === CANT_TELL || number === CANT_TELL || lit === CANT_TELL) {
+      if (k === CANT_TELL || [words, number, lit, holder].includes(CANT_TELL)) {
         cantTell = true;
         continue;
       }
       if (typeof words !== "string") throw new Error("A piece's words are text");
       if (number !== undefined && !Number.isSafeInteger(number)) throw new Error("A whole number");
       if (lit !== undefined && typeof lit !== "boolean") throw new Error("Lit is true or false");
+      if (holder !== undefined && typeof holder !== "string")
+        throw new Error("A piece's holder is text");
       list.push({
         kind: k,
         words,
         ...(number === undefined ? {} : { number: number as number }),
         ...(lit === undefined ? {} : { lit }),
+        ...(holder === undefined ? {} : { holder }),
       });
     }
   }
@@ -262,7 +271,7 @@ const escapeXml = (text: string) =>
 
 /**
  * The facts of the board the reader is tried on: fixed by the desk, never a caller's, short enough
- * that every row fits, and with a count, a gauge and a light's state among them.
+ * that every row fits, and with a count, a gauge, a light's state and a held thing among them.
  */
 export const BOARD_FACTS: Facts = {
   light: "lantern",
@@ -271,14 +280,16 @@ export const BOARD_FACTS: Facts = {
     { kind: "way", words: "Bat hall" },
     { kind: "thing", words: "Coin", number: 2 },
     { kind: "thing", words: "Rope" },
+    { kind: "thing", words: "Chest" },
+    { kind: "thing", words: "Key", holder: "Chest" },
     { kind: "carried", words: "Lantern", lit: true },
     { kind: "gauge", words: "Lantern", number: 7 },
   ],
 };
 
 /**
- * A board drawn by code where the truth is known: each piece's kind, words, number and state in a
- * plain row. The reader must read it exactly before the desk trusts it with a painting.
+ * A board drawn by code where the truth is known: each piece's kind, words, number, state and
+ * holder in a plain row. The reader must read it exactly before the desk trusts it with a painting.
  */
 export async function factBoard(
   facts: Facts = BOARD_FACTS,
@@ -288,7 +299,8 @@ export async function factBoard(
     ...facts.pieces.map((piece) => {
       const state = piece.lit === undefined ? "" : piece.lit ? " (lit)" : " (not lit)";
       const number = piece.number === undefined ? "" : ` ${piece.number}`;
-      return `${piece.kind}: ${piece.words}${number}${state}`;
+      const holder = piece.holder === undefined ? "" : ` (in or on ${piece.holder})`;
+      return `${piece.kind}: ${piece.words}${number}${state}${holder}`;
     }),
   ];
   const height = 40 + rows.length * 36;

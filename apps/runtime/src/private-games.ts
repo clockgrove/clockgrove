@@ -13,6 +13,7 @@ import {
   type CharacterAnswer,
   type CharacterTalkRequest,
   createPrivateGameWorld,
+  type DealStart,
   type GameAction,
   type GameAnswer,
   type GameEvent,
@@ -157,6 +158,11 @@ const rules = new Map(
     "not-asked": "An open ask to answer",
     "not-together": "Help to let go of",
     stays: "A character keeps to its place",
+    "not-carried": "Carry what you pour or hold",
+    "not-a-holder": "A holder to pour from",
+    empty: "A holder with something in it",
+    mixed: "One substance in a holder",
+    "burned-away": "A thing not burned to ash",
   }),
 );
 
@@ -307,6 +313,16 @@ export function action(value: unknown): GameAction | undefined {
           };
       }
       return;
+    case "pour":
+      if (fields === 2 && "objectId" in value)
+        return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId") };
+      if (fields === 3 && "objectId" in value && "into" in value)
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          into: decodeOpaqueId(value.into, "ObjectId"),
+        };
+      return;
     case "talk":
       if (
         (fields === 2 || fields === 3) &&
@@ -362,6 +378,13 @@ export function action(value: unknown): GameAction | undefined {
       return fields === 1 ? { kind } : undefined;
     case "lift":
     case "hold":
+      // Held to another thing, a lit light say, rather than by a person.
+      if (kind === "hold" && fields === 3 && "objectId" in value && "targetId" in value)
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          targetId: decodeOpaqueId(value.targetId, "ObjectId"),
+        };
       if (fields === 3 && "objectId" in value && named(value, "personId"))
         return {
           kind,
@@ -450,6 +473,15 @@ export function action(value: unknown): GameAction | undefined {
       return;
     case "rest":
       return fields === 1 ? { kind } : undefined;
+    // A held piece by its id; the game refuses one the player does not hold.
+    case "show":
+    case "pass":
+      if (fields === 3 && named(value, "pieceId") && named(value, "personId"))
+        return { kind, pieceId: value.pieceId, personId: value.personId };
+      return;
+    case "play":
+      if (fields === 2 && named(value, "pieceId")) return { kind, pieceId: value.pieceId };
+      return;
     // Damage and its record: each field a non-empty string; a target or person may be a visitor.
     case "hit":
     case "mend":
@@ -1830,7 +1862,9 @@ export function openPrivateGames(options: {
     let stored = false;
     let idle = false;
     const play = () => {
-      const world = createPrivateGameWorld(options.definition, issuer);
+      // A new game is dealt from where the world's dealing stands, never where a game was dealt.
+      const dealt = !id || copy ? (store.dealt() as DealStart | undefined) : undefined;
+      const world = createPrivateGameWorld(options.definition, issuer, dealt && { dealt });
       const { opening } = options.definition.policy;
       const goal = statedGoal(options.definition.policy.game);
       if (!id || copy) {
@@ -1846,10 +1880,16 @@ export function openPrivateGames(options: {
         }
         const unagreed = world.agreementRefusal(agree);
         if (unagreed) return refused(unagreed, 400);
+        // A copy holds what its source was dealt, so the source's acts replay on it.
+        const first = source?.[0];
+        const deal = first?.kind === "started" ? first.deal : undefined;
         const game = world.start(issuer, {
           ...(name !== undefined && { name }),
           ...(agree && { agree }),
+          ...(deal && { deal }),
         });
+        const next = world.dealt();
+        if (next) store.keepDealt(next);
         if (source) {
           // Validate facts under the recorded identity before regenerating them for the guest.
           try {
@@ -2087,6 +2127,16 @@ export function openPrivateGames(options: {
           case "why": {
             if (!searchParams.size)
               return result({ refusal: saved.refusal && explain(saved.refusal, inspect) });
+            // The causes behind a thing, in words only where this visitor perceived them.
+            const about = searchParams.get("chain");
+            if (about !== null) {
+              if (searchParams.size !== 1 || !about || about.length > 512)
+                return result({ error: "invalid-query" }, 400, "invalid-query");
+              const chain = game.whyChain?.(about);
+              if (!chain) return result({ error: "unknown-thing" }, 404, "unknown-thing");
+              const { gameId, guestId } = game.read();
+              return result({ gameId, guestId, ...chain });
+            }
             const index =
               searchParams.get("event") ??
               searchParams.get("refusal") ??

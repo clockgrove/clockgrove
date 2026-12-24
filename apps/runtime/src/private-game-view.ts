@@ -44,6 +44,7 @@ type PlayerAnswer = {
     | "load"
     | "skill"
     | "together"
+    | "holding"
   >]: GameAnswer[K];
 } & {
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
@@ -57,6 +58,8 @@ type PlayerAnswer = {
   load?: NonNullable<GameAnswer["load"]>;
   skill?: NonNullable<GameAnswer["skill"]>;
   together?: NonNullable<GameAnswer["together"]>;
+  /** The player's own pieces, and what the pack lets them tell of the others'. */
+  holding?: NonNullable<GameAnswer["holding"]>;
   burningLanterns?: readonly string[];
   narrator?: Narrator;
   ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
@@ -101,6 +104,8 @@ type Named = {
   article?: string;
   description: string;
   lit?: boolean;
+  /** A thing in an open container: what holds it. */
+  container?: { id: string; name: string; proper?: true; article?: string };
 };
 
 const named = <T extends Omit<Named, "lit">>(entry: T): Named & Pick<T, "id"> => ({
@@ -109,6 +114,13 @@ const named = <T extends Omit<Named, "lit">>(entry: T): Named & Pick<T, "id"> =>
   ...nameReading(entry),
   description: entry.description,
   ...("lit" in entry && typeof entry.lit === "boolean" && { lit: entry.lit }),
+  ...(entry.container && {
+    container: {
+      id: entry.container.id,
+      name: entry.container.name,
+      ...nameReading(entry.container),
+    },
+  }),
 });
 
 type KnowHowRecord = NonNullable<GameAnswer["knowHow"]>[number];
@@ -153,6 +165,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     ...(answer.load === undefined ? {} : { load: answer.load }),
     ...(answer.skill === undefined ? {} : { skill: answer.skill }),
     ...(answer.together === undefined ? {} : { together: answer.together }),
+    ...(answer.holding === undefined ? {} : { holding: answer.holding }),
     look: look.ok
       ? {
           ok: true,

@@ -1,10 +1,11 @@
-// Test tiers (docs/runbooks/testing.md, "Test tiers"). Every test file is listed once, in the
-// test-tiers.json of its package or app, or in tests/test-tiers.json for the root tests, with its
-// tier, the one claim it protects, its measured seconds and, above tier 0, why it is not tier 0.
-// The lists live beside the packages so that adding a test changes only that package's inputs.
-// No Vitest import: the Vitest configs, the per-file limit and scripts/check-test-file-limit.mjs
-// all load this module.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+// Test tiers (docs/runbooks/testing.md, "Test tiers"). Every test file is described once, with its
+// tier, the one claim it protects, its measured seconds and, above tier 0, why it is not tier 0:
+// in a header at the top of the file itself (TIER_HEADER), or, for files listed before headers
+// existed (issue 2092; #2046 moves them), in the test-tiers.json of its package or app, or in
+// tests/test-tiers.json for the root tests. A header lets two changes each add a test without
+// touching a common file. No Vitest import: the Vitest configs, the per-file limit and
+// scripts/check-test-file-limit.mjs all load this module.
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import path from "node:path";
 
 export const root = path.resolve(import.meta.dirname, "..");
@@ -21,19 +22,119 @@ export function tierListDirectory(file) {
   }
 }
 
+/**
+ * A test file's own description: `//` lines at the top of the file (after any shebang; blank lines
+ * allowed) such as `// test-tier: 1`, `// test-seconds: 4.2`, `// test-claim: …` and
+ * `// test-reason: …`. A `//` line indented two or more spaces continues the claim or reason above.
+ */
+export const TIER_HEADER = /^\/\/\s*test-(tier|seconds|claim|reason):(.*)$/u;
+const HEADER_BYTES = 8192;
+const headers = new Map();
+/**
+ * The header of `file` (absolute) as `{ entry: { tier, claim, seconds, reason? }, problems }`, or
+ * undefined when its leading comment names no `test-` key. A tier or seconds that is not a number
+ * is kept as written, so the check names it; a repeated key is a problem.
+ */
+export function readTierHeader(file) {
+  if (headers.has(file)) return headers.get(file);
+  let text = "";
+  if (existsSync(file)) {
+    const buffer = Buffer.alloc(HEADER_BYTES);
+    const descriptor = openSync(file, "r");
+    try {
+      text = buffer.toString("utf8", 0, readSync(descriptor, buffer, 0, HEADER_BYTES, 0));
+    } finally {
+      closeSync(descriptor);
+    }
+  }
+  const result = parseTierHeader(text);
+  headers.set(file, result);
+  return result;
+}
+
+/** The header at the top of a test file's `text`, as readTierHeader gives it. */
+export function parseTierHeader(text) {
+  const values = {};
+  const problems = [];
+  let last;
+  for (const [index, raw] of text.split("\n").entries()) {
+    const line = raw.trim();
+    if (line === "" || (index === 0 && line.startsWith("#!"))) continue;
+    if (!line.startsWith("//")) break;
+    const match = TIER_HEADER.exec(line);
+    if (match) {
+      last = match[1];
+      if (last in values) problems.push(`its header gives test-${last} twice`);
+      values[last] = match[2].trim();
+    } else if ((last === "claim" || last === "reason") && /^\/\/ {2,}\S/u.test(raw.trimStart()))
+      values[last] += ` ${line.slice(2).trim()}`;
+    else last = undefined;
+  }
+  const number = (value) => (/^\d+(?:\.\d+)?$/u.test(value ?? "") ? Number(value) : value);
+  return Object.keys(values).length === 0
+    ? undefined
+    : {
+        entry: Object.fromEntries(
+          [
+            ["tier", number(values.tier)],
+            ["seconds", number(values.seconds)],
+            ["claim", values.claim],
+            ["reason", values.reason],
+          ].filter(([, value]) => value !== undefined),
+        ),
+        problems,
+      };
+}
+
+const SKIPPED = new Set(["node_modules", "dist", "coverage"]);
+/** Test files under `directory` whose nearest tier list directory is `directory`, as absolute paths. */
+function ownTestFiles(directory) {
+  const files = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name.startsWith(".") || SKIPPED.has(entry.name)) continue;
+      if (existsSync(path.join(full, TIER_LIST))) continue;
+      files.push(...ownTestFiles(full));
+    } else if (entry.isFile() && TEST_FILE.test(entry.name)) files.push(full);
+  }
+  return files;
+}
+
+const listed = new Map();
+/** The entries `directory`'s test-tiers.json lists (none when it has no list), keyed relative to it. */
+export function readListedTiers(directory) {
+  if (!listed.has(directory)) {
+    const list = path.join(directory, TIER_LIST);
+    listed.set(directory, existsSync(list) ? JSON.parse(readFileSync(list, "utf8")) : {});
+  }
+  return listed.get(directory);
+}
+
 const lists = new Map();
-/** The parsed tier list in `directory`: `{ [path relative to it]: { tier, claim, seconds, reason? } }`. */
+/**
+ * The tier entries of `directory`: its test-tiers.json and the header of each test file under it
+ * that no nearer list covers, `{ [path relative to it]: { tier, claim, seconds, reason? } }`. A
+ * file both list and header describe (which `pnpm check` refuses) keeps its list entry.
+ */
 export function readTierList(directory) {
-  if (!lists.has(directory))
-    lists.set(directory, JSON.parse(readFileSync(path.join(directory, TIER_LIST), "utf8")));
+  if (!lists.has(directory)) {
+    const entries = {};
+    for (const file of ownTestFiles(directory)) {
+      const header = readTierHeader(file);
+      if (header) entries[path.relative(directory, file).replaceAll("\\", "/")] = header.entry;
+    }
+    lists.set(directory, Object.assign(entries, readListedTiers(directory)));
+  }
   return lists.get(directory);
 }
 
-/** The tier list entry of `file` (absolute), or undefined when no list names it. */
+/** The tier entry of `file` (absolute): its list's, else its header's, else undefined. */
 export function tierEntry(file) {
   const directory = tierListDirectory(file);
-  if (!directory) return undefined;
-  return readTierList(directory)[path.relative(directory, file).replaceAll("\\", "/")];
+  const listedEntry =
+    directory && readListedTiers(directory)[path.relative(directory, file).replaceAll("\\", "/")];
+  return listedEntry ?? readTierHeader(file)?.entry;
 }
 
 /**
@@ -70,7 +171,7 @@ export function outsideTier(
   );
 }
 
-/** Every tier list's entries as `[file relative to the checkout, entry]`. */
+/** Every entry of `directories` (lists and headers) as `[file relative to the checkout, entry]`. */
 export function allTierEntries(directories) {
   return directories.flatMap((directory) =>
     Object.entries(readTierList(directory)).map(([file, entry]) => [
@@ -86,48 +187,30 @@ export function fileBudgetSeconds(file, tier, budgets) {
 }
 
 /**
- * Time limits fail a run on GitHub's runners only, where nothing else competes for the machine
- * (owner decision, 2026-12-13). Elsewhere load sets the wall clock: the per-file budget reports
- * and each Vitest timeout is multiplied by this one factor, which leaves a guard against hangs.
+ * A time limit guards against a hang and never fails a slow test (owner decision, 2026-12-23): the
+ * processor and its load set the wall clock, on GitHub's runners too. Each timeout a Vitest config
+ * sets is multiplied by this factor, and a file over its budget is reported.
  */
-export const OFF_RUNNER_TIMEOUT_FACTOR = 4;
+export const TIMEOUT_FACTOR = 4;
 
-/**
- * On a runner, a run this share over its time limit is reported, not failed: GitHub's processors
- * differ in speed (owner decision, 2026-12-21). The seconds the lists record get no grace.
- */
-export const TIME_LIMIT_GRACE = 0.1;
-
-/** Whether a time limit fails the run. `CI` is no signal: local validation sets it too. */
-export function timeLimitsFail(environment = process.env) {
-  return environment.GITHUB_ACTIONS === "true";
-}
-
-/** Whether a file's measured seconds fail it: over its budget and the grace, on a GitHub runner. */
-export function overrunFails(seconds, budget, environment = process.env) {
-  return timeLimitsFail(environment) && seconds > budget * (1 + TIME_LIMIT_GRACE);
-}
-
-/** A timeout in milliseconds: with the grace on a GitHub runner, times the factor elsewhere. */
-export function timeLimit(milliseconds, environment = process.env) {
-  return Math.round(
-    milliseconds * (timeLimitsFail(environment) ? 1 + TIME_LIMIT_GRACE : OFF_RUNNER_TIMEOUT_FACTOR),
-  );
+/** A timeout in milliseconds, as a guard against hangs. */
+export function timeLimit(milliseconds) {
+  return milliseconds * TIMEOUT_FACTOR;
 }
 
 /**
  * The `vi.setConfig` options that replace the timeouts a Vitest config set (`testTimeout`,
- * `hookTimeout`, `expect.poll.timeout`) with this machine's.
+ * `hookTimeout`, `expect.poll.timeout`) with hang guards.
  */
-export function configTimeouts(config, environment = process.env) {
+export function configTimeouts(config) {
   const options = {};
   for (const name of ["testTimeout", "hookTimeout"])
-    if (typeof config[name] === "number") options[name] = timeLimit(config[name], environment);
+    if (typeof config[name] === "number") options[name] = timeLimit(config[name]);
   const poll = config.expect?.poll;
   if (typeof poll?.timeout === "number")
     options.expect = {
       ...config.expect,
-      poll: { ...poll, timeout: timeLimit(poll.timeout, environment) },
+      poll: { ...poll, timeout: timeLimit(poll.timeout) },
     };
   return options;
 }

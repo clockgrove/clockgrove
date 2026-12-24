@@ -123,7 +123,9 @@ nothing otherwise.
 After each accepted action the journal holds one `perception` entry, `{kind, cause, perception}`,
 for each thing the player noticed in their room: a character's speech (`speech`), act (`act`),
 the tinker's arrival or departure (`arrived`, `left`) and the player's own `say`, from a speaker named
-`you`. `cause` is the position of the action.
+`you`. `cause` is the position of the action. In an ordinary game whose author turned fire on, a fire's light, smoke
+or sound reaching the player as it begins is `{kind: "fire", sense, text}`, `sense` being `sight`,
+`smell` or `hearing` ([fire, water, heat and cold](../../packages/simulator/docs/private-game.md#fire-water-heat-and-cold)).
 
 Send `GET /perceptions?after=N&waitMs=M` to follow them. It answers
 `{perceptions: [{position, cause, perception}]}` for each perception entry after position `N`
@@ -395,6 +397,7 @@ and a new value needs an owner decision.
 | POST /hint | Send `{}` to request a pack hint. Returns `{hint: {level, text, cost}}` or `{refusal: {code, reason}}`. SDK: `PrivateGameClient.hint(gameId, token)` |
 | GET /why | `{refusal}` with the last refusal's code and reason, or null |
 | GET /why?event=N | `{event, cause?}` with the selected journal entry and its cause where recorded |
+| GET /why?chain=ID | `{gameId, guestId, thing, steps}`: the [chain of causes](../../packages/simulator/docs/breakage.md#the-record-and-the-chain) behind a thing the answer shows, or one the player saw change, each step in words only if they perceived it, else `{kind: "missed"}`; any other thing is 404 `unknown-thing`. SDK: `whyChain(gameId, token, thing)`, drawn with `whyPanels` or [as a strip](../../apps/media-desk/docs/media-desk.md#why-strips) |
 | GET /why?refusal=N | `{refusal}` for a past refusal, even after play continues |
 | GET /history?thing=ID | `{changes, shows?}`: `thingHistory` of the thing's pack id (every change without `thing`) as the player may know it, each change's `cause` a position in their own journal. SDK: `thingHistory(gameId, token, thing?)` |
 | POST /act | Answer after one action. For a pack's [test of skill](../../packages/simulator/docs/private-game.md#tests-of-skill), the player's app sends `{"kind": "try", "result", "action"}` with `result` `good`, `fair` or `poor` and a `move`, `pickup`, `drop`, `put`, `use`, `listen`, `touch`, `light` or `extinguish` action; the answer adds `skill: {test, result, source, happens, words}`, and the journal's action entry `skill: {test, result, source}` |
@@ -426,8 +429,16 @@ same entry it would have in `look.entities` in the same light. In the light, eac
 member of a group gives its own entry, reading as the group's entry. A light source's entry in
 `look.entities`, `inventory` and look's `things` carries `lit`, true while it burns for this
 player, a group's entry while any of its lights burns, and a light in an open container is
-listed with its `lit` though `look.entities` lists only loose things; in a cave or an
-expedition, only the game's own light can burn. Other entries have no `lit`. Lighting or putting out a light shows in the same answer,
+listed with its `lit`; in a cave or an
+expedition, only the game's own light can burn. Other entries have no `lit`.
+A thing put in or on an open container (one that shows what it holds) is in `look.entities`
+after the loose things, with `container: {id, name}` and the holder's `proper` or `article`,
+naming what holds it as look shows that holder, for every player who sees that place, on the
+answer that wins too. A shut container's contents, the dark and another place keep it out of
+the look as they keep out anything else. A group's handle can repeat: one entry for its loose
+members and one, with its `container`, for each holder of others. Taken back, it is in
+`inventory` and gone from `look.entities`. The client SDK's `decodePrivateGameAnswer` and `/mcp` carry `container` as
+they are. Lighting or putting out a light shows in the same answer,
 in daylight too. Action entries show the submitted action with a normalized
 kind. Hearing entries contain the change, text and cause. The host keeps raw sensory facts,
 resolved targets and world state private. Reads never advance play. A control or an accepted
@@ -496,6 +507,8 @@ Use public handles for objects. All operands are strings.
 | whisper | personId, text (at most 1000 characters) |
 | give | objectId, characterId |
 | wait | none |
+| pour | objectId (a carried holder), optional into (a holder or thing within reach) |
+| hold | objectId (a carried thing, a lit light say), targetId; with a personId instead, see lift |
 | recall | objectId (a shared cave board only) |
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
 | unfasten, fasten | target (an exit here or a thing's handle), optional word (at most 64 characters) |
@@ -510,6 +523,8 @@ Use public handles for objects. All operands are strings.
 | accept | personId (the visitor who asked), help (`give` for a gift), objectId or exit (as `together` lists the ask) |
 | decline | personId (the visitor who asked) |
 | let-go | none |
+| show, pass | pieceId (one the player holds), personId (a visitor here) |
+| play | pieceId |
 | hit | toolId (a carried tool), targetId (a thing, or a visitor's person id where harm is allowed) |
 | mend | targetId, materialId, toolId |
 | bar | objectId, targetId |
@@ -526,6 +541,11 @@ an answer carries `knowHow`: `{id, name, cause}` for each thing the player knows
 `taught` (optional `by`, the teacher), `read` (optional `thing`) or `worked-out` (optional `by`,
 the deed; a sound by its kind only). In a game with tiredness, it carries `tiredness`:
 `{level, limit}`.
+
+In a game with [holdings](../../packages/simulator/docs/private-game.md#holdings), it carries
+`holding`: `{pieces: [{id, name, description?}], others?: [{id, name, count}]}`, the player's own
+pieces and, where the pack lets others count them, how many each visitor beside them holds. An act
+the pack needs a piece for is refused `needs-piece`.
 
 In a game with [fastenings](../../packages/simulator/docs/private-game.md#fastenings), a lit
 answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.
@@ -597,6 +617,7 @@ A player reads these three codes in plain words that point back to look's action
 lists."); the inspecting owner's why and journal, receipts and call records keep the real reason.
 | Characters | `unknown-character`, `not-present`, `declined`, `board-changed` |
 | Expeditions | `confirm` |
+| Holdings | `needs-piece`, `not-held` |
 
 ## Client calls
 
