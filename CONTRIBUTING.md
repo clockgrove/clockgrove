@@ -29,8 +29,11 @@ Search existing issues, then file one with the matching form. The [delivery reco
 - Reference the issue the pull request resolves (`Fixes #123`) and keep to that one outcome.
 - Answer the six questions of [the design checklist](docs/runbooks/design-checklist.md) in the description, with `file:line` evidence.
 - Run `pnpm format`, then `pnpm check`, `pnpm test` and `pnpm run verify:docs`, plus any command the runbooks require for the area. Report the commands and their results.
+- Keep a document within its word budget, the `[word-budget]: # (N)` line at its end, which the rendered page hides. `pnpm check` refuses a document that is over its budget or loses it.
 - Never include credentials, secrets, personal data or private source in an issue, pull request or commit.
 
 ## Security
 
 Report a suspected vulnerability privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue or pull request.
+
+[word-budget]: # (430)

@@ -313,3 +313,5 @@ path never reads it.
 
 Event rows, webhook rows, budgets, tallies, hooks, offers and presentations are kept for the world's
 life (`db/retention.json`). Reservations go when captured. Modes are one row per space.
+
+[word-budget]: # (2400)

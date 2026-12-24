@@ -42,3 +42,5 @@ scenarios and check committed packs, headlessly through the `clockgrove` CLI.
   files, contracts, domain, kernel, the world-pack SDK, simulator sources, Node built-ins and the root
   `wrangler`, `yaml` and Ajv. A committed negative fixture proves `@clockgrove/testkit`, `@clockgrove/application`,
   `@clockgrove/persistence` and `apps/` are rejected.
+
+[word-budget]: # (394)

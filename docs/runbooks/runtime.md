@@ -1783,3 +1783,5 @@ protected writes routed to an operator, such as an actor's proactive call: `{"pr
 
 Approvals expire after 600 s by default. A pending call that loses its grant, installation, binding or
 membership is refused canonically; restore nothing to approve it.
+
+[word-budget]: # (14830)

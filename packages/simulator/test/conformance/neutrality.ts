@@ -61,6 +61,23 @@ export function stripComments(text: string): string {
   let index = 0;
   const length = text.length;
   while (index < length) {
+    // A run of characters that cannot open a comment or a literal is copied whole.
+    let end = index;
+    while (end < length) {
+      const code = text.charCodeAt(end);
+      if (code === 47 || code === 34 || code === 39 || code === 96) break;
+      end += 1;
+    }
+    if (end > index) {
+      out += text.slice(index, end);
+      for (let back = end - 1; back >= index; back -= 1)
+        if (!/\s/u.test(text[back]!)) {
+          last = text[back]!;
+          break;
+        }
+      index = end;
+      continue;
+    }
     const char = text[index]!;
     const next = text[index + 1];
     if (char === "/" && next === "/") {
@@ -170,8 +187,10 @@ export async function checkEngineNeutrality(
       });
       continue;
     }
-    for (const file of await sourceFiles(root)) {
-      const code = stripComments(await readFile(file, "utf8"));
+    const files = await sourceFiles(root);
+    const texts = await Promise.all(files.map((file) => readFile(file, "utf8")));
+    for (const [index, file] of files.entries()) {
+      const code = stripComments(texts[index]!);
       const shown = file.startsWith(REPO_ROOT) ? file.slice(REPO_ROOT.length + 1) : file;
       for (const { pack, regexp } of patterns) {
         regexp.lastIndex = 0;

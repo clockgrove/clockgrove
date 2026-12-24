@@ -16,3 +16,5 @@ field equals a fresh re-seeding of the artifact. Checks run in this order and st
    at `artifact.<field>`) pass through.
 6. Top-level fields, compared in bundle order by canonical encoding. The first difference is
    `BUNDLE_FIELD_MISMATCH` at `bundle.<field>`.
+
+[word-budget]: # (200)

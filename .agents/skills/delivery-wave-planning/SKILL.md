@@ -66,3 +66,5 @@ Never exit on merged code or closed child issues. Use the plan's exit checklist 
 ## Anti-patterns
 
 Vague mega-packets ("implement memory"), parallel competing architectures, exits proven by a happy-path demo, billing or provisioning before the runtime is qualified, and a later wave excusing a shortcut that corrupts an earlier durable contract.
+
+[word-budget]: # (770)

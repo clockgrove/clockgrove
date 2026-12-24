@@ -54,6 +54,7 @@ import {
   type ConversationSession,
   type ConversationTranscript,
   type ConversationTurn,
+  DEFAULT_CHANNEL,
   DISCLOSURE_POLICY_TYPE,
   decodeAnswerGrounding,
   decodeConversationMessage,
@@ -353,7 +354,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
     input: OpenConversation,
   ): Promise<ConversationSession> {
     let sessionId = this.newSessionId();
-    const channel = input.channel ?? "browser";
+    const channel = input.channel ?? DEFAULT_CHANNEL;
+    // Also reaches a thread stored under an earlier default; its unique index refuses a second one.
+    const unnamed = channel === DEFAULT_CHANNEL;
     const threadId = input.threadId ?? sessionId;
     let created = false;
     const { tenantId, worldId, timelineId, spaceId } = input.scope;
@@ -374,8 +377,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
           `SELECT s.session_id, s.actor_id, s.state FROM clockgrove.channel_bindings b
              JOIN clockgrove.conversation_sessions s USING (tenant_id, world_id, timeline_id, session_id)
             WHERE b.tenant_id=$1 AND b.world_id=$2 AND b.timeline_id=$3 AND b.principal_id=$4
-              AND b.channel=$5 AND b.thread_id=$6`,
-          [tenantId, worldId, timelineId, participant.principalId, channel, threadId],
+              AND b.thread_id=$6 AND (b.channel=$5 OR ($7 AND b.unnamed))`,
+          [tenantId, worldId, timelineId, participant.principalId, channel, threadId, unnamed],
         );
         if (binding.rows[0] !== undefined) {
           const bound = binding.rows[0] as Row;
@@ -419,9 +422,18 @@ export class PostgreSqlConversationStore implements ConversationStore {
           throw new BranchRefusedError("branch_stopped");
         await this.client.query(
           `INSERT INTO clockgrove.channel_bindings
-            (tenant_id, world_id, timeline_id, principal_id, session_id, channel, thread_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-          [tenantId, worldId, timelineId, participant.principalId, sessionId, channel, threadId],
+            (tenant_id, world_id, timeline_id, principal_id, session_id, channel, thread_id, unnamed)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [
+            tenantId,
+            worldId,
+            timelineId,
+            participant.principalId,
+            sessionId,
+            channel,
+            threadId,
+            unnamed,
+          ],
         );
         created = true;
       } catch (error) {

@@ -131,3 +131,5 @@ The `lifecycle` section of the [evidence reports](evidence.md#evidence-report-fi
 summaries and hashes of the `lifecycle-30-day` and `lifecycle-one-year` long runs.
 `test/lifecycle-generations.test.ts` runs one line of descent past 128 cumulative births and resolves
 the latest child's ancestry through the lineage. Trait inheritance and genetics are not simulated.
+
+[word-budget]: # (1270)

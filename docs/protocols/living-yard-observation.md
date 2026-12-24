@@ -346,3 +346,5 @@ Intervals span cursor (initially genesis/fork) and visible times including laggi
 Only `markSummaryRead` advances member/world/timeline cursors. POST any authorized unread `readThroughEventId` across pages to `/v1/runtime/away-summary/read`.
 
 [Ecology observation](ecology-observation.md) reads public weather, resources, vegetation and envelope status.
+
+[word-budget]: # (2840)

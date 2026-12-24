@@ -35,3 +35,5 @@ Persist the serialized bytes and restore them on restart; never initialize again
 - Restore refuses whitespace, duplicate names, reordered tuples, extra fields, alternative number
   spellings, and unknown algorithm or contract versions.
 - Consumers compute SHA-256 of the bytes outside the kernel.
+
+[word-budget]: # (310)

@@ -70,3 +70,5 @@ see or do.
   (`pnpm dev:world --scenario approvals|runs|grants|research|conversations`), described in the
   [runtime runbook](../../../docs/runbooks/runtime.md#local-world-scenarios). They are not part of
   the pack's hashed content.
+
+[word-budget]: # (540)

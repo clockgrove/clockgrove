@@ -5,3 +5,5 @@ Clockgrove is MIT licensed (see [LICENSE](LICENSE)). Every npm dependency's lice
 licence differs from their npm package's and requires a notice to travel with redistributions.
 
 No such component is part of Clockgrove today.
+
+[word-budget]: # (60)

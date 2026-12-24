@@ -54,3 +54,5 @@ Only births create it, so the scenario decoder does not accept it.
 | `lifecycle.stage-changed` | `{objectId, stageIndex, stageName}` | sets the stage |
 | `lifecycle.died` | `{objectId, cause, health}` | sets Lifecycle status `dead`, records the death, clears any gestation |
 | `lifecycle.successor-intended` | `{objectId, successorId, rule}` | nothing |
+
+[word-budget]: # (610)

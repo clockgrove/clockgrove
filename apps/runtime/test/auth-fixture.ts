@@ -3,7 +3,7 @@ import type {
   WorkspaceAuthorization,
   WorldAuthorization,
 } from "@clockgrove/application";
-import { decodeOpaqueId, type GrantRef } from "@clockgrove/contracts";
+import { decodeOpaqueId, type GrantRef, type PrincipalId } from "@clockgrove/contracts";
 
 import {
   DeterministicTestAuthProvider,
@@ -23,6 +23,8 @@ export function authenticationFixture(
     mapping: PrincipalMappingPort;
   },
   role?: LocalTestRole,
+  /** The member whose workspace and world these are, when no local role is. */
+  member?: PrincipalId,
 ) {
   const context = trustedTestContext();
   const provider = new DeterministicTestAuthProvider(() => 100);
@@ -46,7 +48,7 @@ export function authenticationFixture(
       : provider.createRoleSession(role, { revision: 1, expiresAt: 200 });
   if (role === undefined) provider.applyEvent(event);
   const principalId =
-    role === undefined ? context.principalId : LOCAL_TEST_PRINCIPALS[role].principalId;
+    member ?? (role === undefined ? context.principalId : LOCAL_TEST_PRINCIPALS[role].principalId);
   const privacyCeiling: WorldAuthorization["privacyCeiling"] =
     role === undefined
       ? context.privacyCeiling

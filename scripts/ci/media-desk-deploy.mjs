@@ -4,6 +4,7 @@
 // desk's bucket is OpenTofu's and is never removed here.
 import assert from "node:assert/strict";
 import { createPrivateKey } from "node:crypto";
+import { cp, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { durableObjectLocationHint } from "../../infra/check-configuration.mjs";
 import { mediaDeskSecretNames, mediaDeskSecrets } from "../../infra/environment-schema.ts";
@@ -18,6 +19,13 @@ const deskPort = 8080;
 const ownerTokenLength = 16;
 // 4 GiB: an iPhone photo's decode needs more memory than a smaller instance has.
 const instanceType = "standard-1";
+
+// The world's own files the desk reads, in its image: a directory of the checkout the deploy fills
+// for the image's build and empties after it, at its path under the image's /clockgrove.
+const worldFiles = "apps/media-desk/world";
+const imageRoot = "/clockgrove";
+/** Where a world repository keeps its look file, and its own sound set if it has one. */
+export const mediaDeskFiles = { look: "picture/look.json", soundSet: "sounds/set.json" };
 
 /** The desk Worker's name, and its container application's: derived from the pair's prefix. */
 export const mediaDeskWorker = (world, environment) =>
@@ -73,10 +81,82 @@ export function assertMediaDeskReady(config, declarations, env) {
 }
 
 /**
+ * The world's own files its desk is given: `picture/`, when it holds a look file, and with making
+ * `sounds/`, when it holds a sound set. Each is read by the desk's own readers, so a file the desk
+ * would refuse at its start stops the deploy before anything is applied, and so does a radio play
+ * asked for with no look file to give its voices. Undefined when the desk is off.
+ * @param {{ mediaDesk?: { parts: string[], making?: { speech?: unknown } } }} config
+ * @param {string} directory the world's
+ * @returns {Promise<{ picture?: string, sounds?: string } | undefined>}
+ */
+export async function mediaDeskWorldFiles(config, directory) {
+  if (config.mediaDesk === undefined) return undefined;
+  const { parts, making } = config.mediaDesk;
+  const held = async (file) => {
+    const found = await stat(path.join(directory, file)).catch((error) => {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+      throw error;
+    });
+    if (!found) return undefined;
+    const own = path.join(directory, path.dirname(file));
+    // A link could put any file of the deploy's machine in the image.
+    for (const entry of await readdir(own, { recursive: true, withFileTypes: true }))
+      assert(
+        !entry.isSymbolicLink(),
+        `media desk not ready: ${path.relative(directory, path.join(entry.parentPath, entry.name))} is a symbolic link`,
+      );
+    return own;
+  };
+  const read = async (file, reader) => {
+    try {
+      return await reader();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new assert.AssertionError({ message: `media desk not ready: ${file}: ${reason}` });
+    }
+  };
+  const on = (part) => parts.includes(part);
+  const picture = on("pictures") || on("making") ? await held(mediaDeskFiles.look) : undefined;
+  const sounds = on("making") ? await held(mediaDeskFiles.soundSet) : undefined;
+  await import("../../packages/simulator/cli/typescript-hooks.mjs");
+  const { readLook } = await import("../../apps/media-desk/src/picture/look.ts");
+  const look = picture && (await read(mediaDeskFiles.look, () => readLook(picture)));
+  assert(
+    making?.speech === undefined || look?.radio !== undefined,
+    `media desk not ready: mediaDesk.making.speech: a radio play needs its voices, the radio block of the world's ${mediaDeskFiles.look}`,
+  );
+  if (sounds) {
+    const { readSet } = await import("../../apps/media-desk/src/radio/set.ts");
+    await read(mediaDeskFiles.soundSet, () => readSet(sounds));
+  }
+  return { ...(picture && { picture }), ...(sounds && { sounds }) };
+}
+
+/**
+ * Runs `build`, which builds the desk's image from the checkout at `root`, with the world's own
+ * files where the image reads them. Nothing of an earlier world is left there, before or after.
+ * @template T
+ * @param {string} root
+ * @param {{ picture?: string, sounds?: string } | undefined} files
+ * @param {() => Promise<T>} build
+ */
+export async function withMediaDeskFiles(root, files, build) {
+  const staged = path.join(root, worldFiles);
+  await rm(staged, { recursive: true, force: true });
+  try {
+    for (const [name, from] of Object.entries(files ?? {}))
+      await cp(from, path.join(staged, name), { recursive: true });
+    return await build();
+  } finally {
+    await rm(staged, { recursive: true, force: true });
+  }
+}
+
+/**
  * What the deploy would create and publish for the desk, shown by `pnpm world:deploy --plan`:
  * names, places and settings only. Undefined when the desk is off.
  */
-export function mediaDeskPlan(config, world, environment) {
+export function mediaDeskPlan(config, world, environment, files) {
   if (config.mediaDesk === undefined) return undefined;
   const { parts } = config.mediaDesk;
   const name = mediaDeskWorker(world.slug, environment);
@@ -90,6 +170,8 @@ export function mediaDeskPlan(config, world, environment) {
     bucket: config.resources.buckets.mediaDesk
       ? { name: config.resources.buckets.mediaDesk, locationHint: region.hint }
       : null,
+    look: files?.picture ? mediaDeskFiles.look : null,
+    soundSet: files?.sounds ? mediaDeskFiles.soundSet : null,
     keys: "the world's and the desk's Ed25519 keys, made by OpenTofu",
     world: ["MEDIA_DESK", "MEDIA_DESK_SIGNING_JWK"],
     secrets: mediaDeskSecretNames(parts),
@@ -117,10 +199,10 @@ const storeUri = (config, place) =>
 
 /**
  * The desk's own environment, as apps/media-desk/src/main.ts reads it: its parts, both keys, the
- * places in its bucket (the holding place under `hold/`, which the bucket expires after a day) and
- * each part's settings and secrets.
+ * places in its bucket (the holding place under `hold/`, which the bucket expires after a day), the
+ * world's own files in its image and each part's settings and secrets.
  */
-export function deskEnvironment({ config, worldId, keys, env }) {
+export function deskEnvironment({ config, worldId, keys, env, files }) {
   const { parts, budgetMicrousd, making, uploads } = config.mediaDesk;
   const on = (part) => parts.includes(part);
   const secrets = Object.fromEntries(
@@ -133,6 +215,8 @@ export function deskEnvironment({ config, worldId, keys, env }) {
     MEDIA_DESK_WORLD_PUBLIC_JWK: JSON.stringify(publicJwk(keys.world)),
     MEDIA_DESK_PRIVATE_JWK: JSON.stringify(keys.desk),
     ...secrets,
+    ...(files?.picture ? { MEDIA_DESK_LOOK_DIR: `${imageRoot}/${worldFiles}/picture` } : {}),
+    ...(files?.sounds ? { MEDIA_DESK_SOUND_SET: `${imageRoot}/${worldFiles}/sounds` } : {}),
     ...(on("uploads") || on("making")
       ? {
           MEDIA_DESK_KEEP_URI: storeUri(config, "kept"),
@@ -159,9 +243,18 @@ export function deskEnvironment({ config, worldId, keys, env }) {
  * Everything the deploy publishes for the desk, from the world's environment, the key seeds and the
  * desk's secrets: the world's `MEDIA_DESK` and signing key, and the desk Worker's Wrangler file and
  * its one secret, the container's environment. Pure, so a dry run shows it.
- * @param {{ config: any, world: { id: string, slug: string }, environment: string, seeds: { world: string, desk: string }, env: Record<string, string | undefined>, placement?: unknown, root: string }} input
+ * @param {{ config: any, world: { id: string, slug: string }, environment: string, seeds: { world: string, desk: string }, env: Record<string, string | undefined>, placement?: unknown, root: string, files?: { picture?: string, sounds?: string } }} input
  */
-export function mediaDeskDeployment({ config, world, environment, seeds, env, placement, root }) {
+export function mediaDeskDeployment({
+  config,
+  world,
+  environment,
+  seeds,
+  env,
+  placement,
+  root,
+  files,
+}) {
   const keys = { world: seedJwk(seeds.world), desk: seedJwk(seeds.desk) };
   const name = mediaDeskWorker(world.slug, environment);
   const region = mediaDeskRegion(config);
@@ -202,7 +295,7 @@ export function mediaDeskDeployment({ config, world, environment, seeds, env, pl
     },
     secrets: {
       MEDIA_DESK_CONTAINER_ENV: JSON.stringify(
-        deskEnvironment({ config, worldId: world.id, keys, env }),
+        deskEnvironment({ config, worldId: world.id, keys, env, files }),
       ),
     },
   };

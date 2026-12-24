@@ -1,9 +1,11 @@
 import {
   AuthorizationRefusedError,
+  broughtNeedsLight,
   decodeVisitorMedia,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   installedWorldBehaviorPack,
+  perceivedWords,
   VISITOR_MEDIA,
   VISITOR_TRANSITION,
   VISITOR_USE,
@@ -42,6 +44,7 @@ import {
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import {
+  broughtMediaWords,
   type InstalledWorldResources,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
@@ -77,6 +80,9 @@ const mediaCaptions = {
   photograph: "A photograph shows:",
   film: "A film plays:",
 };
+
+/** Someone else's words in a caption: no quote mark of theirs can end the quotation early. */
+const quotation = (words: string) => `“${words.replaceAll("“", "‘").replaceAll("”", "’")}”`;
 
 const gap: ScenePerceptionGap = { protocolVersion: 1, type: "perception_gap" };
 
@@ -723,11 +729,20 @@ export async function readScenePerceptions(
     }
     if (event.type === VISITOR_MEDIA) {
       // The player perceives it too, a shared guest included: the receipt carries only the kind.
-      const { objectId, kind, text, assetId, spaceId: playedAt } = decodeVisitorMedia(event);
+      const played = decodeVisitorMedia(event);
+      const { objectId, kind, assetId, mediaId, spaceId: playedAt } = played;
       if (playedAt !== spaceId) continue;
       const modality = mediaModality(kind);
-      if (dark && modality === "sight") continue;
+      const inTheDark = mediaId !== undefined && !broughtNeedsLight(visitors?.bringing, "photo");
+      if (dark && modality === "sight" && !inTheDark) continue;
       if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, modality)) continue;
+      // A brought thing's words are someone else's: quoted, and gone once they were erased.
+      const brought =
+        mediaId === undefined
+          ? undefined
+          : await broughtMediaWords(client, authorization, scope, event.eventId);
+      if (mediaId !== undefined && brought === undefined) continue;
+      const text = brought === undefined ? played.text! : perceivedWords(brought);
       const map = visitors ?? visitor?.policy;
       const item = map?.entities.find(({ id }) => id === objectId);
       // Name the object only as this listener's senses show it; the words reach them regardless.
@@ -735,7 +750,7 @@ export async function readScenePerceptions(
         map && item
           ? visitorItem(map, visitor, item, !visitorDark(map, spaceId, at, visitor?.senses))?.id
           : objectId;
-      emit(event.partitionSequence, event, "media", {
+      emit(event.partitionSequence, event, brought === undefined ? "media" : "brought", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(event.partitionSequence),
@@ -745,7 +760,7 @@ export async function readScenePerceptions(
         simulationTime: event.simulationTime,
         spaceId,
         detailLevel: "full",
-        description: `${mediaCaptions[kind]} ${text}`,
+        description: `${mediaCaptions[kind]} ${brought === undefined ? text : quotation(text)}`,
         ...(shown === undefined ? {} : { targetId: shown }),
         media: { kind, text, ...(assetId && { assetId }) },
       });

@@ -164,3 +164,5 @@ with an interaction that adds damage and a `growth` recovery driver that heals i
 during declared growing light bands. This damage does not reduce the plant stage
 or its finite food yield. The vegetation journey pins damage, recovery, finite
 yield and journal replay across live and bounded catch-up execution.
+
+[word-budget]: # (1290)

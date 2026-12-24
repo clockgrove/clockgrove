@@ -108,6 +108,8 @@ Later tools take `{gameId,token}`. Reads preserve turn/journal. Hide app-only tw
   `withdraw_invitation`, `remove_visitor`; anyone `leave_game`.
 - `make_pass {token,gameId?}`, then [elsewhere](private-games.md#carry-on-in-another-app)
   `use_pass {pass,endOld?}`, like `join_game` or `shared_join`.
+- `news {on?,kinds?,timeZone?,quietHours?,limit?,handle?}` sets the player's
+  [news agreement](private-games.md#news-while-away).
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](private-games.md#characters) from `after`
   (default 0). `waitMs`: 0–30000 (default 0). Timeout: `{perceptions:[]}`.
 - `view_perceptions`: app-only `wait_for_perceptions`.
@@ -164,7 +166,7 @@ Otherwise `guests-not-shared`.
 - `shared_whisper {personId,text,key?}` (confirms listener name).
 - `shared_wait {placeId?}`.
 - `shared_commons {kind,...}` [builds/makes/votes/farms/trades](../../packages/kernel/docs/commons.md#on-a-live-world).
-- `shared_bring {item,key?}` [brings](media-desk.md#bringing-it-into-the-world) a passed file.
+- `shared_bring {item,key?}`/`shared_play {target,key?}` [bring/play media](media-desk.md#bringing-it-into-the-world).
 - `shared_media`/`shared_media_page`/`shared_media_bring`: [media desk](media-desk.md#the-upload-page) notice, tickets, page link, passed file; never files.
 - `shared_plot {plotId?,since?}` reads [your plot](../../packages/kernel/docs/commons.md#visitor-plots) or open plots.
 - `shared_retry {retry}` accepts that guest’s exact command within five minutes (else `invalid-retry`).
@@ -172,7 +174,7 @@ Otherwise `guests-not-shared`.
   `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
   Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
 
-`shared_go`–`shared_commons` return `{outcome,look,perceived,speech,items}`. Outcomes include
+`shared_go`–`shared_play` return `{outcome,look,perceived,speech,items}`. Outcomes include
 `committed` (journaled text), `refused` (code/reason; [`sensitive-text`](sensitive-text.md) adds `category`) and `pending` (signed retry after three 5xxs).
 
 People match private play. Calls deliver unread [descriptions](scene-protocol.md) (`perceived`)
@@ -194,18 +196,18 @@ Supply `shared_join`’s `{token}`, `start_game`’s `{token,gameId}` or bearer 
 
 - `visitor.speech` — `{speakerId,kind,text}` for audible `say`, visible `emote` or recipient-only `whisper`.
 - `visitor.arrived`/`visitor.left` — `{personId}` entering/leaving view.
-- `visitor.place` — `{placeId}`. Look for changed conditions/exits.
+- `visitor.place` — `{placeId}`. Changed conditions/exits.
 - `visitor.outcome` — private `{outcome}`, `won` or `ended` (turn limit).
 
 Private events require player credentials.
 One-second `poll` (`events/poll`) or `push` (SSE `events/stream`) checks reauthorize
 within [budgets](#input-and-principal-limits) until game/visitor end without refreshing inactivity.
 Start live or resume independently of `perceived`. Signed shared cursors cover 128 scene positions.
-Snapshots can coalesce. Look after gaps.
+Snapshots coalesce. Look after gaps.
 
 Signed visitors alone get `webhook` to verified HTTPS `CLIENT_ORIGINS`
-(five-second timeout, no redirects/retries). Renew via `events/subscribe` within
-25 seconds or cancel via `events/unsubscribe`. Resubscribe after isolate eviction.
+(five-second timeout, no redirects/retries). Renew (`events/subscribe`) within
+25 seconds or cancel (`events/unsubscribe`). Resubscribe after isolate eviction.
 
 Fallbacks: `shared_wait`, private `act {kind:"wait"}`, `wait_for_perceptions`.
 
@@ -213,7 +215,7 @@ Fallbacks: `shared_wait`, private `act {kind:"wait"}`, `wait_for_perceptions`.
 
 `/mcp` and `/v1/*` verify `Authorization: Bearer <token>` issuer, audience, expiry and signature
 through `apps/runtime/src/trusted-issuers.ts`. Issuer and subject require an existing identity
-link to a principal. MCP never enrolls, links or grants. Invalid tokens or missing credentials outside
+link to a principal. MCP never enrolls, links or grants. Invalid or missing credentials outside
 [guest play](#guest-play) return 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
@@ -222,8 +224,8 @@ RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` and
 `authorization_servers`, excluding shared-key and test issuers. Authorization uses
 the mapped principal without OAuth scopes.
 
-Tokens never persist. Issuers can halt issuance. Every exchange checks issuer availability
-and principal, membership and link revocation. Browsers require runtime origin or
+Tokens never persist. Issuers can halt issuance. Exchanges check issuer availability,
+principal, membership and link revocation. Browsers require runtime origin or
 `CLIENT_ORIGINS` membership. Native clients without `Origin` authenticate by token.
 
 ### Real path and attacks
@@ -670,3 +672,5 @@ Models and tool results cannot set this or decide approval or resolution. The co
 pending approvals with their preview and the session's unresolved uncertainty, even if the model
 fails; the operator view shows routed approvals and uncertainty. The actor's reply cites its tool
 call, uncertain or not.
+
+[word-budget]: # (4785)

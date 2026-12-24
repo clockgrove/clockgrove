@@ -335,3 +335,5 @@ A moderation `signature` hashes policy version, input hash, disposition and inje
 categories. Miss signatures seen twice are listed for review
 ([procedure](../runbooks/runtime.md#moderation-shadow-report)). Scripted results prove the path;
 only real models measure quality.
+
+[word-budget]: # (2561)

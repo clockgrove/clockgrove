@@ -106,3 +106,5 @@ Related: water holders ([resources and growth](ecology.md)); needs, comfort and 
 ([wellbeing](wellbeing.md)). The `environment` section of the
 [evidence reports](evidence.md#evidence-report-files) uses stream `behavior`, seed
 `environment-thresholds-v1`.
+
+[word-budget]: # (970)

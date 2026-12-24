@@ -83,3 +83,5 @@ A decision change is complete when the same pull request updates:
 2. every protocol, package contract and runbook it affects;
 3. the affected wave plans;
 4. this index.
+
+[word-budget]: # (970)

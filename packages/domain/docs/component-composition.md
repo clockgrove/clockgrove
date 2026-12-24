@@ -116,3 +116,5 @@ Pack conformance composes every object of the committed packs. `test/archetypes/
 `test/canonical-codecs.test.ts` cover what no pack reaches: hostile override data, trait conflicts
 and cycles, prototype-named keys, UTF-16 ordering, and codec bytes and refusals. Containment,
 capacity and conservation are the kernel's [containment](../../kernel/docs/containment.md) checks.
+
+[word-budget]: # (910)

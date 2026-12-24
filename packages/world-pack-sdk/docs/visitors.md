@@ -42,8 +42,8 @@ none.
 "allowedMedia": ["picture", "ambient_sound"]
 ```
 
-The list grants nothing by itself. A game grants kinds per visitor through its token, and a grant
-never widens the list ([settings](../../../docs/protocols/settings.md)).
+The list grants nothing by itself. A game grants kinds per visitor through its token, `guestMedia`
+grants them to [guests](#guests-in-the-shared-space), and a grant never widens the list ([settings](../../../docs/protocols/settings.md)).
 
 All other strings are nonempty and trimmed. IDs are unique within each list and must identify exactly
 one manifest space or actor respectively, including across versions. Pack validation refuses
@@ -60,7 +60,9 @@ far a search reaches.
 `photograph` and `recording` each name what the file becomes here (`becomes`, at most 80
 characters), whether it `needsLight` (photograph) or `needsPlayer` (recording), how many one visitor
 may bring (`perVisitor`) and how many the world takes in all (`worldTotal`). Both counts are
-positive integers and `perVisitor` is at most `worldTotal`. Neither kind is the default.
+positive integers and `perVisitor` is at most `worldTotal`. Neither kind is the default. With
+`needsPlayer`, name at least one [medium's `playerId`](#found-media): any such thing plays a brought
+recording, and in a world without one nothing does.
 
 Optional `filters` turns on `violence`, `hate` and `badLanguage` with an editable list of `words`,
 each listed once ignoring case. All are off by default. They add to the fixed checks
@@ -91,6 +93,14 @@ filter, a `words` or `full` level with neither kind, and a key of the other kind
 Set `sharedGuests: true` to let guests with no account join the world's shared space through its
 `/mcp` ([guest shared play](../../../docs/protocols/mcp.md#guest-shared-play)). Omitted or false,
 guests play only private games.
+
+A guest's token grants no media. Optional `guestMedia` lists the kinds the world's owner grants every
+guest of the shared space, each at most once and within `allowedMedia`, which it never widens. They
+spend from the owner's media budget. Absent, guests get words alone.
+
+```json
+"guestMedia": ["ambient_sound", "voice"]
+```
 
 ## Narrator
 
@@ -373,7 +383,7 @@ on shared settings. Omit the record and nothing changes. Every field is required
 ## Single-player game
 
 The visitor policy can include a `game` for [private play](../../simulator/docs/private-game.md).
-For a retrieval game, make `expedition` the only field of `game`. See the
+For a retrieval game, supply `expedition` inside `game`, and optionally `characters` and `fire`. See the
 [fixture policy](../../simulator/test/fixtures/expedition/resources/policies/visitors.json).
 Name two distinct entities (`lightId`, `treasureId`) and two distinct spaces
 (`source`, `hazard`). Return the treasure to the entry space to win. The light
@@ -401,7 +411,8 @@ An ordinary game or a `cave` can declare how many visitors may share it with
 sets the ceiling at 8, and validation refuses a maximum above it. An `expedition`
 game takes no `visitors`.
 
-Fire is off unless an ordinary game says `"fire": true` (any other value is refused
+Fire is off unless the game, a `cave` or an `expedition` included, says `"fire": true` (any
+other value is refused
 `INVALID_POLICY`). Then dry fuel catches, spreads and burns
 ([fire, water, heat and cold](../../simulator/docs/private-game.md#fire-water-heat-and-cold)).
 
@@ -725,7 +736,7 @@ prizes or anything that must stay secret from the owner.
 
 ## Cave policy
 
-For a cave, supply `cave` inside `game`, and optionally `characters` and `visitors`. The SDK validates the following
+For a cave, supply `cave` inside `game`, and optionally `characters`, `fire` and `visitors`. The SDK validates the following
 authoring contract. Starting positions come from the pack's seeded actors.
 The visitor entry is home.
 
