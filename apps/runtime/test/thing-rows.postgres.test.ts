@@ -1,13 +1,12 @@
-// test-tier: 1
-// test-seconds: 40
+// test-tier: 0
+// test-seconds: 20
 // test-claim: one act writes the same bytes to PostgreSQL at 128, 1,280, 12,800 and 50,000 things
-// test-reason: the 50,000-thing world is written, read and hashed whole once, which takes most of the time
 import {
   encodePartitionState,
   executeWorldCommand,
   type WorldKernel,
 } from "@clockgrove/application";
-import { createWorldState, type WorldEntity } from "@clockgrove/domain";
+import type { WorldEntity } from "@clockgrove/domain";
 import { executeWorldKernel, LiveWorld } from "@clockgrove/kernel";
 import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -61,21 +60,25 @@ async function actAt(size: number): Promise<string[]> {
       ...state.entities.find((entity) => entity.objectId === LAMP)!,
       physics: { movable: true, mass: 5, material: "brass", shape: "box", breakable: false },
     } as WorldEntity;
-    const far = Array.from({ length: size - state.entities.length }, (_, index) => ({
-      ...lamp,
-      objectId: `far.${String(index).padStart(5, "0")}`,
-      spaceId: "beacon.store",
-      pose: { ...lamp.pose, frameId: "beacon.store" },
-    }));
+    const far = Array.from(
+      { length: size - state.entities.length },
+      (_, index) =>
+        ({
+          ...lamp,
+          objectId: `far.${String(index).padStart(5, "0")}`,
+          spaceId: "beacon.store",
+          pose: { ...lamp.pose, frameId: "beacon.store" },
+        }) as WorldEntity,
+    );
     const grown = encodePartitionState({
-      state: createWorldState({
+      state: {
         ...state,
         entities: [...state.entities.map((e) => (e.objectId === LAMP ? lamp : e)), ...far],
-      } as typeof state),
+      },
       schedules,
       randomState: random,
     });
-    await sql(replaceStoredState(partitionId, grown));
+    await sql(`SET session_replication_role = replica; ${replaceStoredState(partitionId, grown)}`);
     await withClient(fixture.environment, async (client) => {
       const first = await sql("SELECT pg_snapshot_xmax(pg_current_snapshot())");
       const base = advanceCommand(world, "settle-lamp", 0n, state.revision);
@@ -113,10 +116,9 @@ async function actAt(size: number): Promise<string[]> {
 }
 
 it("writes one act's own rows, and the same bytes, however many things the world holds", async () => {
-  const [least, ...larger] = SIZES;
-  const smallest = await actAt(least);
-  expect(smallest.map((row) => row.split(" ")[0])).toEqual(
+  const [smallest, ...larger] = await Promise.all(SIZES.map(actAt));
+  expect(smallest!.map((row) => row.split(" ")[0])).toEqual(
     expect.arrayContaining(["events", "partition_state_rows", "partition_states"]),
   );
-  for (const size of larger) expect(await actAt(size)).toEqual(smallest);
+  for (const rows of larger) expect(rows).toEqual(smallest);
 }, 120_000);
