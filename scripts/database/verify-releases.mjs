@@ -196,8 +196,10 @@ async function deployAt({ tools, environment }, commit, names) {
   );
 }
 
-/** Every row but the upgrade records, sorted; a time since `started` reads as `<now>`. */
-async function rows({ tools, environment }, started) {
+const timestamp = /(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d(?:\.\d+)?)\+00(?::00)?/gu;
+
+/** Every row but the upgrade records, each with its times apart, in an order no time decides. */
+async function rows({ tools, environment }) {
   const dump = await ownedSubprocess(
     tools.pg_dump,
     ["--data-only", "--exclude-schema=clockgrove_release", "--restrict-key=clockgrove"],
@@ -206,76 +208,67 @@ async function rows({ tools, environment }, started) {
   assert.equal(dump.status, 0, dump.stderr);
   let table = "";
   return dump.stdout
-    .replace(/(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d+)?)\+00/gu, (time, day, clock) =>
-      Date.parse(`${day}T${clock}Z`) >= started ? "<now>" : time,
-    )
     .split("\n")
     .map((line) => {
       if (line.startsWith("COPY ")) table = line.split(" ")[1];
-      return `${table}: ${line}`;
+      const text = `${table}: ${line}`;
+      const times = [...text.matchAll(timestamp)].map(([, day, clock]) => `${day}T${clock}Z`);
+      return { text, times, rest: text.replace(timestamp, "<time>") };
     })
-    .sort();
+    .sort((a, b) => order(a.rest, b.rest) || order(a.text, b.text));
 }
+const order = (a, b) => (a < b ? -1 : Number(a > b));
+
+/**
+ * Whether two replays, each `{ rows, deploys }`, wrote the same row. Their clocks differ, so a time
+ * may also be equally far from a deploy of each: five minutes after one is not twenty after the
+ * other. `deploys` holds when each deploy started and ended; a time from before them is a kept one.
+ */
+const sameRow = (one, other) => (a, b) =>
+  a?.rest === b?.rest &&
+  a.times.every((time, i) => {
+    if (time === b.times[i]) return true;
+    const [left, right] = [Date.parse(time), Date.parse(b.times[i])];
+    if (left < one.deploys[0][0] || right < other.deploys[0][0]) return false;
+    return one.deploys.some(([start, end]) =>
+      other.deploys.some(
+        ([otherStart, otherEnd]) =>
+          left - end <= right - otherStart && right - otherEnd <= left - start,
+      ),
+    );
+  });
 
 const advice =
   "An upgrade does not match db/schema, or undoes, needs or cannot run beside another one. Write this change's upgrade against main as it stands and name it with the current UTC minute, so it runs last (docs/runbooks/database.md).";
 
-function assertSame(expected, actual, what, [left, right]) {
-  const line = expected.findIndex((text, i) => actual[i] !== text);
-  if (line < 0 && expected.length === actual.length) return;
-  const at = line < 0 ? expected.length : line;
-  assert.fail(`${what}\n  ${left} ${expected[at]}\n  ${right} ${actual[at]}`);
+function assertSame(expected, actual, what, [left, right], same = (a, b) => a === b) {
+  const length = Math.max(expected.length, actual.length);
+  for (let at = 0; at < length; at++)
+    if (!same(expected[at], actual[at])) {
+      const [a, b] = [expected[at], actual[at]].map((line) => line?.text ?? line);
+      assert.fail(`${what}\n  ${left} ${a}\n  ${right} ${b}`);
+    }
 }
 
 let replays = 0;
 
 /**
- * Upgrades databases deployed from `commit`, with the rows it held, as this checkout's deploy does.
- * They are databases of `server`, beside the fresh installation `fresh` describes.
+ * Upgrades databases deployed from `commit`, empty and with the rows it held, as this checkout's
+ * deploy does. `later` are the states of `main` after it, one of which may have been deployed in
+ * between. The databases are on `server`, beside the fresh installation `fresh` describes.
  */
-async function verifyFrom(server, commit, fresh) {
+async function verifyFrom(server, commit, later, fresh) {
+  const { tools } = server;
   const from = `upgrading a database deployed from ${commit.slice(0, 8)}`;
-  const base = baseCommit(repositoryRoot);
-  const [held, merged] = [commit, base].map((at) => new Set(upgradesAt(at)));
+  const [held, merged] = [commit, baseCommit(repositoryRoot)].map((at) => new Set(upgradesAt(at)));
   const pending = currentUpgrades().filter((name) => !held.has(name));
   const added = pending.findIndex((name) => !merged.has(name));
-  // A new upgrade named before one on main: a database deployed in between runs them as they merged.
-  const reordered = added >= 0 && pending.slice(added).some((name) => merged.has(name));
-  const started = Date.now();
-  const create = async (options) => {
-    const database = `clockgrove_replay_${++replays}`;
-    const { tools, environment } = server;
-    await psql(tools, environment, `CREATE DATABASE ${database} ${options}`);
-    return { tools, environment: { ...environment, PGDATABASE: database } };
-  };
-  const deploy = async (replay, between) => {
-    const { tools, environment } = replay;
-    try {
-      if (between) await deployAt(replay, base, between);
-      await applyMigrations(tools, environment);
-    } catch (error) {
-      throw new Error(`${from} failed: ${error.message}`, { cause: error });
-    }
-    const schema = await definition(tools, environment);
-    return {
-      schema: schema.replaceAll(environment.PGDATABASE, server.environment.PGDATABASE),
-      rows: reordered ? await rows(replay, started) : [],
-    };
-  };
-  const once = await create(databaseCreateOptions);
-  await installSchemaAt(once.tools, once.environment, commit);
-  await loadFixture(once, commit);
-  // A copy, so that both hold the same generated ids.
-  const twice = reordered
-    ? await create(`TEMPLATE ${once.environment.PGDATABASE} OWNER clockgrove_migrator`)
-    : undefined;
-  const byName = await deploy(once);
-  const byMerge =
-    twice &&
-    (await deploy(
-      twice,
-      pending.filter((name) => merged.has(name)),
-    ));
+  // Upgrades on main that a new one is named before. A database deployed in between ran some of
+  // them first, over other rows. A state with none of them runs the rest in the same order anyway.
+  const overtaken = added < 0 ? [] : pending.slice(added).filter((name) => merged.has(name));
+  const between = later
+    .map((state) => [state, upgradesAt(state)])
+    .filter(([, names]) => overtaken.some((name) => names.includes(name)));
   // Upgrade 3 added a column last that db/schema declares earlier, and is frozen: a database from
   // before it differs from a fresh one in the order of columns, and in nothing else.
   const lines = (schema) =>
@@ -285,19 +278,69 @@ async function verifyFrom(server, commit, fresh) {
           .split("\n")
           .map((line) => line.replace(/,$/u, ""))
           .sort();
-  assertSame(
-    lines(fresh),
-    lines(byName.schema),
-    `${from}: upgraded schema differs from fresh installation`,
-    ["fresh:   ", "upgraded:"],
-  );
-  if (byMerge)
+
+  const databases = [];
+  const create = async (options) => {
+    const database = `clockgrove_replay_${++replays}`;
+    await psql(tools, server.environment, `CREATE DATABASE ${database} ${options}`);
+    databases.push(database);
+    return { tools, environment: { ...server.environment, PGDATABASE: database } };
+  };
+  const copy = ({ environment }) =>
+    create(`TEMPLATE ${environment.PGDATABASE} OWNER clockgrove_migrator`);
+
+  /** Deploys this checkout to a copy of `start`, after `state` of main when there is one. */
+  const replay = async (start, which, [state, names] = []) => {
+    const how = state ? `${which}, then from ${state.slice(0, 8)}` : which;
+    const target = await copy(start);
+    const deploys = [];
+    const timed = async (deploy) => {
+      const began = Date.now();
+      await deploy();
+      deploys.push([began, Date.now()]);
+    };
+    try {
+      if (state)
+        await timed(() =>
+          deployAt(target, state, names.filter((name) => !held.has(name)).sort(byOrder)),
+        );
+      await timed(() => applyMigrations(tools, target.environment));
+    } catch (error) {
+      throw new Error(`${from} failed (${how}): ${error.message}`, { cause: error });
+    }
+    const schema = await definition(tools, target.environment);
     assertSame(
-      byMerge.rows,
-      byName.rows,
-      `${from}: its rows depend on whether it was also deployed from ${base.slice(0, 8)}`,
-      ["deployed from both:", "deployed once:     "],
+      lines(fresh),
+      lines(schema.replaceAll(target.environment.PGDATABASE, () => server.environment.PGDATABASE)),
+      `${from}: upgraded schema differs from fresh installation (${how})`,
+      ["fresh:   ", "upgraded:"],
     );
+    return { rows: between.length > 0 ? await rows(target) : [], deploys };
+  };
+
+  const empty = await create(databaseCreateOptions);
+  await installSchemaAt(tools, empty.environment, commit);
+  // Copies of one database hold the same generated ids.
+  const kept = await copy(empty);
+  await loadFixture(kept, commit);
+  for (const [start, which] of [
+    [empty, "empty"],
+    [kept, "with rows"],
+  ]) {
+    const once = await replay(start, which);
+    for (const state of between) {
+      const twice = await replay(start, which, state);
+      assertSame(
+        twice.rows,
+        once.rows,
+        `${from}: its rows depend on whether it was also deployed from ${state[0].slice(0, 8)} (${which})`,
+        ["deployed from both:", "deployed once:     "],
+        sameRow(twice, once),
+      );
+    }
+  }
+  for (const database of databases)
+    await psql(tools, server.environment, `DROP DATABASE ${database}`);
   console.log(`${from.replace("upgrading", "upgraded")}: equals a fresh installation`);
 }
 
@@ -319,9 +362,11 @@ export async function verifyReleases(tools, environment) {
   await Promise.all(
     Array.from({ length: replaysAtOnce }, async () => {
       for (const [index, commit] of queue)
-        await verifyFrom({ tools, environment }, commit, fresh).catch((error) => {
-          failures[index] = error.message;
-        });
+        await verifyFrom({ tools, environment }, commit, starts.slice(0, index), fresh).catch(
+          (error) => {
+            failures[index] = error.message;
+          },
+        );
     }),
   );
   const found = failures.filter(Boolean);

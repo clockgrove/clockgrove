@@ -14,7 +14,7 @@ Take no number: `releases.json` is closed. Include policies, ownership and grant
 
 `pnpm check` (against `origin/main` or `CONTRACT_BASE_COMMIT`) refuses a schema change without a new upgrade, an edited or removed upgrade, transaction control, an empty file and a name over a day ahead.
 
-`pnpm run db:verify` (full Git history) upgrades every past `main` state, holding its fixture rows. Each must equal a fresh installation's schema and roles, with the same rows in either merge order, so clashing upgrades fail. Unchanged databases replay one state. Check data preservation separately.
+`pnpm run db:verify` (full Git history) upgrades every past `main` state, empty and with fixture rows, directly and via later states yours precedes. Each must equal a fresh installation's schema and roles, with equal rows either way. Unchanged databases replay one. Check data preservation separately.
 
 [Deploy](infrastructure.md#database-upgrades) applies, in one transaction, files missing from `clockgrove_release.named_upgrades`; new databases record all. Databases with a numbered release's `clockgrove baseline sha256:<digest>` comment first get missing numbers.
 
