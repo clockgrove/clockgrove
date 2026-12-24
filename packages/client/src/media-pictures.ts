@@ -66,14 +66,18 @@ function shown(value: unknown): Shown | null {
     : null;
 }
 
-/** What a Settings read says of media: each kind's entitlement and the world's pass for the desk. */
-export type MediaSettings = Pick<SettingsView, "media" | "mediaPass">;
+/**
+ * What a Settings read says of media: each kind's entitlement, the world's pass for the desk and
+ * the forms the app named.
+ */
+export type MediaSettings = Pick<SettingsView, "media" | "mediaPass" | "forms">;
 
 /**
  * Asks the media desk for a picture of each answer. The answer in words is handed back at once,
  * and the picture comes as its own promise, which resolves `null`, never rejects, when media is
  * off, pictures are not allowed by the latest Settings read (no request is made), the desk is
- * down, refuses or is slower than `waitMs`.
+ * down, refuses or is slower than `waitMs`. For an app whose Settings read named `descriptions`, a
+ * picture whose description is blank counts as none, so every picture it gets comes with one.
  */
 export class MediaDeskPictures {
   readonly #desk: string | undefined;
@@ -159,7 +163,7 @@ export class MediaDeskPictures {
     if (typeof answer !== "object" || answer === null) return null;
     const list = (answer as Record<string, unknown>).panels;
     if (!Array.isArray(list)) return null;
-    const strip = list.map(shown);
+    const strip = list.map((panel) => this.#shown(panel));
     return strip.every((panel) => panel !== null) ? (strip as Shown[]) : null;
   }
 
@@ -184,7 +188,7 @@ export class MediaDeskPictures {
     const { gameId, guestId, thing, steps } = chain;
     const signal = AbortSignal.timeout(this.#paintWaitMs);
     const body = { chain: { gameId, guestId, thing, steps } };
-    const strip = shown(await this.#post("/why-strips", body, signal, "comic_strip"));
+    const strip = this.#shown(await this.#post("/why-strips", body, signal, "comic_strip"));
     return strip === null || !("madeBy" in strip) ? null : strip;
   }
 
@@ -203,8 +207,15 @@ export class MediaDeskPictures {
     return painting ?? (await this.picture(answer, before));
   }
 
+  /** What the desk sent, unless this app takes descriptions and it came without one. */
+  #shown(value: unknown): Shown | null {
+    const made = shown(value);
+    const described = this.#settings?.forms?.includes("descriptions") ?? false;
+    return described && made?.alt.trim() === "" ? null : made;
+  }
+
   async #ask(path: `/${string}`, body: object, signal: AbortSignal): Promise<Shown | null> {
-    return shown(await this.#post(path, body, signal));
+    return this.#shown(await this.#post(path, body, signal));
   }
 
   async #post(
