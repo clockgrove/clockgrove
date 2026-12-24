@@ -36,6 +36,7 @@ import {
   type WorldContinuation,
   type WorldKernelInput,
   type WorldScheduledPayload,
+  worldStateFingerprint,
 } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,
@@ -1166,9 +1167,9 @@ export function publicState(state: WorldState): WorldState {
   return physical;
 }
 
-/** The state hash the runtime records: of the physical state, without private cognition. */
-export const stateHash = (state: WorldState): Promise<string> =>
-  sha256Hex(canonicalBytes(publicState(state)));
+/** The state hash the runtime records: the fingerprint of the physical state, without private cognition. */
+export const stateHash = async (state: WorldState): Promise<string> =>
+  worldStateFingerprint(publicState(state));
 
 /** `receipts|decisions|events` of one command. */
 export function commandCounts(
