@@ -8,6 +8,7 @@ import type {
 } from "@clockgrove/application";
 import {
   decodeVisitorTransition,
+  placeAfter,
   replayVisitorSenses,
   VISITOR_BROUGHT,
   VISITOR_HEARING,
@@ -22,11 +23,13 @@ import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
   compareIds,
   compareListeners,
+  isPlaced,
   namedPersona,
   type PlaceAnchor,
   placeAnchors,
   placeLights,
   placeVisitor,
+  readsEveryone,
   readsVisitorSenses,
 } from "./postgres-visitors.js";
 
@@ -107,7 +110,7 @@ export class PlaceVisitors {
     caller: PlaceCaller | undefined,
     policy: Policy | undefined,
   ): Asked {
-    const everyone = Boolean(policy?.standingSounds?.length);
+    const everyone = readsEveryone(policy, request.command.type);
     return {
       caller,
       senses: caller === undefined ? everyone : readsVisitorSenses(policy),
@@ -199,7 +202,8 @@ export class PlaceVisitors {
         .sort((a, b) => (a.sequence < b.sequence ? 1 : a.sequence > b.sequence ? -1 : 0))
         .slice(0, 1);
     const local = candidates.filter(
-      (candidate) => candidate.authorized && candidate.spaceId === visitorAnchor,
+      (candidate) =>
+        candidate.authorized && isPlaced(candidate) && candidate.spaceId === visitorAnchor,
     );
     const recipient = local.length === 1 ? local[0] : undefined;
     const presentRecipient = recipient && {
@@ -247,7 +251,7 @@ export class PlaceVisitors {
         // The batch checks this visitor's right to act before it writes the event.
         this.#place({
           ...visitor,
-          spaceId: decodeVisitorTransition(event).spaceId,
+          spaceId: placeAfter(decodeVisitorTransition(event)),
           eventId: event.eventId,
           sequence,
           authorized: true,
@@ -363,8 +367,10 @@ export class PlaceVisitors {
     };
   }
 
-  #everyone(): PlaceAnchor[] {
-    return [...this.#personas.values()].flatMap(({ anchors }) => [...anchors.values()]);
+  #everyone() {
+    return [...this.#personas.values()].flatMap(({ anchors }) =>
+      [...anchors.values()].filter(isPlaced),
+    );
   }
 
   #listeners(): NonNullable<LockedPartitionState["visitorListeners"]> {

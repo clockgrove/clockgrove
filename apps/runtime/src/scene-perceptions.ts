@@ -34,6 +34,8 @@ import {
   type PerceptionSourceEvent,
   type Possession,
   perceptionPolicyOf,
+  placeAfter,
+  placeBefore,
   resolveAnchoredPerception,
   resolveAudience,
   sha256Hex,
@@ -65,7 +67,12 @@ import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "
 import { sceneHistory, sceneSenses } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { usesVisitorSenses } from "./visitors.js";
-import { assertWorldCommandContext, publicVisitor } from "./world-commands.js";
+import {
+  assertWorldCommandContext,
+  isWorldWatcher,
+  publicVisitor,
+  watcherPlace,
+} from "./world-commands.js";
 
 export type { SceneFeedStart } from "./scene-perception-history.js";
 
@@ -460,15 +467,18 @@ export async function readScenePerceptions(
       senses: sensesAt(sequence),
     });
   };
-  const anchorAt = async (through: bigint) =>
-    visitors
-      ? ((await sceneVisitorAnchor(client, authorization, visitorScope, through)) ??
-        audience.spaceId)
-      : audience.spaceId;
+  // Where an observer stands who has no place of their own in the world.
+  const unjoined = visitors && isWorldWatcher(context) ? watcherPlace(visitors) : audience.spaceId;
+  /** Null once the visitor left the world; undefined for an observer who never joined it. */
+  const placeAt = async (through: bigint) =>
+    visitors ? sceneVisitorAnchor(client, authorization, visitorScope, through) : undefined;
+  const anchorAt = async (through: bigint) => (await placeAt(through)) ?? unjoined;
   const state = stored.document.state;
   if (request.presence !== undefined) {
     const through = request.presenceThrough ?? head;
-    const spaceId = await anchorAt(through);
+    const place = await placeAt(through);
+    if (place === null) return { frames: [] };
+    const spaceId = place ?? unjoined;
     let historical: WorldState | undefined;
     if (through < head && visitors && usesVisitorSenses(visitors)) {
       // Movement notifications may queue behind later transfers of a burning light.
@@ -494,8 +504,8 @@ export async function readScenePerceptions(
     const map = visitors
       ? commonsVisitorMap(visitors, state.commons, personaId, state.simulationTime, spaceId)
       : sceneLabels(state, spaceId);
-    const place = map.spaces.find((entry) => entry.id === spaceId);
-    if (!place || place.denyEntry !== undefined) return { frames: [] };
+    const room = map.spaces.find((entry) => entry.id === spaceId);
+    if (!room || room.denyEntry !== undefined) return { frames: [] };
     const visitor = (await readObserver(through))(through);
     if (visitorDark(map, spaceId, state, visitor?.senses))
       return { frames: [], room: { spaceId, canSeeVisitors: false, inhabitants: [] } };
@@ -518,8 +528,8 @@ export async function readScenePerceptions(
     const possessions = visitors
       ? await scenePossessions(client, authorization, scope, through)
       : [];
-    const room = lookAsVisitor(map, spaceId, state, possessions, visitor);
-    if (!room.ok) return { frames: [] };
+    const look = lookAsVisitor(map, spaceId, state, possessions, visitor);
+    if (!look.ok) return { frames: [] };
     const actors = new Map(
       state.entities
         .filter(
@@ -537,7 +547,7 @@ export async function readScenePerceptions(
           ] as const;
         }),
     );
-    const inhabitants = room.entities.flatMap(({ id, name }) => {
+    const inhabitants = look.entities.flatMap(({ id, name }) => {
       const subject = actors.get(id);
       if (!subject || !visible(subject)) return [];
       return [{ kind: "inhabitant" as const, id, name }];
@@ -612,10 +622,13 @@ export async function readScenePerceptions(
     frames.push(gap);
     after = floor;
   }
-  let spaceId =
+  const start =
     after === previous && request.start?.cursor === requested
       ? request.start.spaceId
-      : await anchorAt(after);
+      : await placeAt(after);
+  let spaceId = start ?? unjoined;
+  // A guest who left perceives nothing until they join again.
+  let away = request.after !== undefined && start === null;
   const observerId = `scene:${personaId}`;
   const hearings: {
     eventId: string;
@@ -684,6 +697,12 @@ export async function readScenePerceptions(
     }
     const { event, kernelEvent, state: at } = entry;
     hearThrough(event.partitionSequence);
+    const ownVisit =
+      event.type === VISITOR_TRANSITION &&
+      event.principalId === principalId &&
+      event.attribution.personaId === personaId &&
+      event.attribution.worldMembershipId === worldMembershipId;
+    if (away && !ownVisit) continue;
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     const visitor = observerAt(event.partitionSequence);
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
@@ -767,14 +786,12 @@ export async function readScenePerceptions(
       continue;
     }
     if (event.type === VISITOR_TRANSITION) {
-      if (
-        event.principalId === principalId &&
-        event.attribution.personaId === personaId &&
-        event.attribution.worldMembershipId === worldMembershipId
-      ) {
+      if (ownVisit) {
         const visit = decodeVisitorTransition(event);
         if (visit.kind === "joined") request.guestEvidence?.joined(event.partitionSequence);
-        spaceId = visit.spaceId;
+        const place = placeAfter(visit);
+        spaceId = place ?? unjoined;
+        away = request.after !== undefined && place === null;
       } else if (
         (request.after !== undefined || request.onVisibleTransition) &&
         event.attribution.personaId &&
@@ -782,11 +799,11 @@ export async function readScenePerceptions(
       ) {
         const visit = decodeVisitorTransition(event);
         const action =
-          visit.spaceId === spaceId
+          placeAfter(visit) === spaceId
             ? visit.kind === "joined"
               ? "joined"
               : "moved into"
-            : visit.kind === "moved" && visit.fromSpaceId === spaceId
+            : placeBefore(visit) === spaceId
               ? "left"
               : undefined;
         if (action && (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"))) {

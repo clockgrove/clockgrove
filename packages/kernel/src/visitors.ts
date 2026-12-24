@@ -45,6 +45,8 @@ export interface VisitorMap {
   /** The world opts into carrying ([carrying](../docs/carrying.md)). */
   readonly carrying?: true;
   readonly entrySpaceId: string;
+  /** How many visitors may have a place at once; absent, any number. */
+  readonly maximumPlayers?: number;
   readonly spaces: readonly (Description & {
     readonly exits: readonly {
       readonly name: string;
@@ -102,7 +104,20 @@ export type VisitorTransition =
       readonly spaceId: SpaceId;
       /** A carrying world's visitor crossed heavily laden, and so loudly. */
       readonly laden?: true;
-    };
+    }
+  /** `spaceId` is where they stood; they are nowhere until they join again. */
+  | { readonly kind: "left"; readonly spaceId: SpaceId };
+
+/** Where the transition leaves its visitor: nowhere once they left the world. */
+export function placeAfter(transition: VisitorTransition): SpaceId | null {
+  return transition.kind === "left" ? null : transition.spaceId;
+}
+
+/** Where the transition took its visitor from: nowhere when they joined. */
+export function placeBefore(transition: VisitorTransition): SpaceId | null {
+  if (transition.kind === "joined") return null;
+  return transition.kind === "left" ? transition.spaceId : transition.fromSpaceId;
+}
 
 type VisitorRefusal = {
   readonly ok: false;
@@ -162,7 +177,10 @@ export function remembersVisitorExit(
 export function decideVisitorAction(
   policy: VisitorMap,
   anchor: SpaceId | null,
-  action: { readonly kind: "join" } | { readonly kind: "move"; readonly exit: string },
+  action:
+    | { readonly kind: "join" }
+    | { readonly kind: "leave" }
+    | { readonly kind: "move"; readonly exit: string },
   visitor?: VisitorObserver & { readonly state: WorldState },
 ):
   | VisitorRefusal
@@ -172,10 +190,12 @@ export function decideVisitorAction(
       readonly transition: VisitorTransition | null;
     } {
   if (anchor === null) {
-    if (action.kind === "move") return notJoined;
+    if (action.kind !== "join") return notJoined;
     const spaceId = decodeOpaqueId(policy.entrySpaceId, "SpaceId");
     return { ok: true, spaceId, transition: { kind: "joined", spaceId } };
   }
+  if (action.kind === "leave")
+    return { ok: true, spaceId: anchor, transition: { kind: "left", spaceId: anchor } };
   const current = policy.spaces.find(({ id }) => id === anchor);
   if (!current) return unknownSpace;
   if (action.kind === "join") {
@@ -206,11 +226,10 @@ export function replayVisitorTransition(
   anchor: SpaceId | null,
   transition: VisitorTransition,
 ):
-  | { readonly ok: true; readonly spaceId: SpaceId }
+  | { readonly ok: true; readonly spaceId: SpaceId | null }
   | { readonly ok: false; readonly code: "discontinuous-history" } {
-  const expected = transition.kind === "joined" ? null : transition.fromSpaceId;
-  return anchor === expected
-    ? { ok: true, spaceId: transition.spaceId }
+  return anchor === placeBefore(transition)
+    ? { ok: true, spaceId: placeAfter(transition) }
     : { ok: false, code: "discontinuous-history" };
 }
 

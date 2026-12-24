@@ -172,6 +172,8 @@ export interface VisitorPolicy {
   readonly opening?: string;
   /** Lets guests with no account join the shared space through the world's own `/mcp`. */
   readonly sharedGuests?: boolean;
+  /** How many visitors may have a place in the world at once; absent, any number. */
+  readonly maximumPlayers?: number;
   /** What a body carries depends on its hands, its strength and the thing; absent leaves it out. */
   readonly carrying?: true;
   readonly spaces: readonly (Description & {
@@ -278,6 +280,12 @@ function carrying(value: unknown, path: string): true {
   if (value !== true)
     fail("INVALID_POLICY", `${path}.carrying`, "expected true; omit carrying otherwise");
   return true;
+}
+
+function maximumPlayers(value: unknown, path: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 1024)
+    return fail("INVALID_POLICY", path, "expected an integer from 1 to 1024");
+  return value;
 }
 
 function flag(value: unknown, path: string) {
@@ -470,6 +478,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     [
       "opening",
       "sharedGuests",
+      "maximumPlayers",
       "carrying",
       "mobility",
       "commons",
@@ -648,6 +657,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     entrySpaceId,
     ...(opening !== undefined && { opening }),
     ...(sharedGuests !== undefined && { sharedGuests }),
+    ...(Object.hasOwn(policy, "maximumPlayers") && {
+      maximumPlayers: maximumPlayers(policy.maximumPlayers, `${path}.maximumPlayers`),
+    }),
     ...(Object.hasOwn(policy, "carrying") && { carrying: carrying(policy.carrying, path) }),
     spaces,
     entities,

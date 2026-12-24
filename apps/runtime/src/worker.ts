@@ -337,6 +337,13 @@ import {
   type PolicyBindingsView,
 } from "./policy-bindings.js";
 import {
+  decodePrivateWorldBody,
+  type PrivateWorldAction,
+  type PrivateWorldsPort,
+  privateWorldAction,
+  privateWorldAnswer,
+} from "./private-worlds.js";
+import {
   mayHoldPurchaseGrant,
   PURCHASE_GRANT,
   purchaseCommand,
@@ -379,10 +386,12 @@ import {
   decodeWorldCommandInput,
   generatedId,
   isBranchPhysicalCommand,
+  isWorldWatcher,
   type PrepareBuiltOptions,
   type PreparedBuiltCommand,
   type PreparedCommandFields,
   privateVisitorReceipt,
+  refuseWatcher,
   runtimeFailureClass,
   runtimeFailureDetail,
   unplacedDenial,
@@ -417,6 +426,8 @@ export interface RuntimeOwnerBindings {
     context: TrustedContext,
     interest: SceneInterest,
   ) => Promise<Response>;
+  /** Worlds people start and enter by invitation; absent, their routes answer 503. */
+  readonly privateWorlds?: PrivateWorldsPort;
   /** Management's identity links (`IDENTITY_LINK_ROUTE`); absent, linking answers 503. */
   readonly identityLinking?: IdentityLinkPort | undefined;
   /** Signs and checks scene stream connection tickets; absent, the exchange and the join answer 503. */
@@ -1032,6 +1043,11 @@ export class RuntimeWorker {
           });
         }
       });
+    const privateWorld = privateWorldAction(url.pathname);
+    if (request.method === "POST" && privateWorld !== undefined)
+      return this.answer("runtime_action_answered", (note) =>
+        this.privateWorld(request, note, privateWorld),
+      );
     if (request.method === "POST" && url.pathname === "/v1/runtime/previews/experiments")
       return this.answer("world_command_answered", (note) =>
         this.previewCommand(request, note, "experiment"),
@@ -1680,6 +1696,37 @@ export class RuntimeWorker {
     );
   }
 
+  private async privateWorld(
+    request: Request,
+    note: RequestNote,
+    action: PrivateWorldAction,
+  ): Promise<Response> {
+    try {
+      let body!: ReturnType<typeof decodePrivateWorldBody>;
+      const identified = await this.authenticator.identifyWith(request, async () => {
+        body = decodePrivateWorldBody(
+          action,
+          JSON.parse((await readBoundedText(request, 4096)) ?? ""),
+        );
+        return body.scope;
+      });
+      const metadata = readMetadata(identified.correlationHeader);
+      note.ids = { ...body.scope, ...metadata };
+      const context = await this.authenticator.authorize(
+        identified,
+        metadata,
+        "runtime:world-command",
+        "command",
+      );
+      note.authorization = "authorized";
+      const port = this.bindings.privateWorlds;
+      if (port === undefined) throw new WorldOwnerUnavailableError();
+      return await privateWorldAnswer(action, body, context, port, note);
+    } catch (error) {
+      return this.worldCommandFailure(note, error, true, true);
+    }
+  }
+
   private async visitorRead(
     request: Request,
     note: RequestNote,
@@ -1717,12 +1764,15 @@ export class RuntimeWorker {
       const { version: _version, ...scope } = decodeObservationRequest(body);
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...scope, ...metadata };
-      const context = await this.authenticator.authorize(
-        identified,
-        metadata,
-        "runtime:world-command",
-        "command",
-      );
+      const context = await this.authenticator
+        .authorize(identified, metadata, "runtime:world-command", "command")
+        .catch(async (error: unknown) => {
+          const read = kind === "look" || kind === "guestPerceptions";
+          if (!read || !(error instanceof AuthorizationRefusedError)) throw error;
+          const observer = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+          if (!isWorldWatcher(observer)) throw error;
+          return observer;
+        });
       note.authorization = "authorized";
       if (kind === "visitorEvents") {
         const read = this.bindings.worldCommands?.visitorEvents;
@@ -2938,6 +2988,7 @@ export class RuntimeWorker {
         route === "erase" ? "read" : undefined,
       );
       assertContextScope(context, input.scope);
+      refuseWatcher(context);
       if (context.personaId === undefined) throw new AuthorizationRefusedError("media refused");
       note.authorization = "authorized";
       const answer = await answerMedia(desk, route, input, context, worldAuthorization(context));
@@ -3033,6 +3084,7 @@ export class RuntimeWorker {
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...say.scope, ...metadata };
       const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      refuseWatcher(context);
       const personaId = context.personaId;
       if (personaId === undefined) throw new AuthorizationRefusedError("say refused");
       note.authorization = "authorized";

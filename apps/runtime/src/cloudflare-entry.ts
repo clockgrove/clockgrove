@@ -255,6 +255,7 @@ import { preparePreviewExperiment } from "./preview-experiment.js";
 import { fastForwardPreviewPair } from "./preview-fast-forward.js";
 import { hostedReferee } from "./private-game-referee.js";
 import { privateGamePersonalDetailsWorld } from "./private-games.js";
+import { privateWorldsPort } from "./private-worlds.js";
 import {
   type ProbeBinding,
   qualificationFailure,
@@ -338,6 +339,7 @@ import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
   callWorldOwner,
+  clockBehind,
   HINT_PASS_DEADLINE_MS,
   PostgreSqlCommandOwner,
   unwrapWorldCommandRpc,
@@ -2154,6 +2156,7 @@ export interface RuntimeEnvironment {
           | "runtimeState"
           | "fetch"
           | "advanceLocalClock"
+          | "attend"
         >
       >
   >;
@@ -3531,12 +3534,21 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         ),
       ),
     );
+  const privateWorlds = privateWorldsPort(
+    (operation) => withHyperdrivePostgreSqlClient(connection, operation),
+    async (scope) => {
+      const stub = durableObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
+      if (stub.attend === undefined) throw new Error("the world's clock is unavailable");
+      await stub.attend(scope);
+    },
+  );
   const worker = new RuntimeWorker(
     new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
     {
       mcp: dependencies.mcp,
       mcpStrictlyPublic,
       identityLinking: dependencies.identityLinking,
+      privateWorlds,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       personalDetails: sharedPersonalDetailsPort(env),
       safetyRules: rules,
@@ -3554,6 +3566,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         return bringing && capBringing(bringing, cap);
       }),
       sceneConnection: async (scope, context, interest) => {
+        await privateWorlds.arrive(scope, context);
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {
           principalId: context.principalId,
@@ -3946,9 +3959,12 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         look: async (scope, context) => {
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.look(scope, context),
+          const { look, stored } = await withCommandOwner(
+            env.HYPERDRIVE?.connectionString ?? "",
+            (owner) => owner.lookWithState(scope, context),
           );
+          if (clockBehind(stored)) await privateWorlds.arrive(scope, context);
+          return look;
         },
         visitorContext: async (scope, context) => {
           if (scope.timelineId.startsWith("branch:"))

@@ -19,6 +19,7 @@ import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import {
   isWorldGuest,
+  isWorldWatcher,
   PostgreSqlCommandOwner,
   publicVisitor,
   worldAuthorization,
@@ -79,7 +80,12 @@ export async function readGuestPerceptions(
   const stored = await reader.hydrate(authorization, scope);
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const head = stored.coveredHeadSequence;
-  const consumed = await guestScenePosition(client, authorization, place);
+  let consumed = await guestScenePosition(client, authorization, place);
+  // A watcher never joins: they perceive from their first look on.
+  if (consumed === null && isWorldWatcher(context)) {
+    await advanceGuestScenePosition(client, authorization, place, head);
+    consumed = head;
+  }
   const after = eventIds ? 0n : consumed;
   const items: (Perception & { eventIds: string[] })[] = [];
   const evidence = new Map<string, Evidence>();

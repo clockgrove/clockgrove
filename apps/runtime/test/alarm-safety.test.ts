@@ -19,6 +19,7 @@ const clock = vi.hoisted(() => ({
   claim: vi.fn<PostgreSqlCommandOwner["claimClockOwner"]>(),
   observe: vi.fn<PostgreSqlCommandOwner["clockOwnerGeneration"]>(),
   resume: vi.fn<PostgreSqlCommandOwner["resume"]>(),
+  unattended: vi.fn<PostgreSqlCommandOwner["unattended"]>(async () => null),
 }));
 vi.mock("../src/cloudflare-entry.js", () => ({
   withCommandOwner: async (
@@ -30,6 +31,7 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       claimClockOwner: typeof clock.claim;
       clockOwnerGeneration: typeof clock.observe;
       resume: typeof clock.resume;
+      unattended: typeof clock.unattended;
     }) => Promise<unknown>,
   ) =>
     operation({
@@ -39,6 +41,7 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       claimClockOwner: clock.claim,
       clockOwnerGeneration: clock.observe,
       resume: clock.resume,
+      unattended: clock.unattended,
     }),
   composeRuntime: vi.fn(),
   runtimeLogger: () => ({ log: vi.fn() }),
@@ -198,6 +201,22 @@ it("removes the alarm without attempts when the durable plan is paused or exhaus
   expect(storage.deleteAlarm.mock.calls).toEqual([[]]);
   expect(storage.setAlarm.mock.calls).toHaveLength(1);
 });
+it("sets no next alarm for a private world nobody is in, and one again when someone comes", async () => {
+  const { owner, storage } = await alarmFixture();
+  clock.unattended.mockResolvedValueOnce(true);
+  await owner.alarm();
+  expect(clock.advance).not.toHaveBeenCalled();
+  expect(storage.deleteAlarm).toHaveBeenCalledOnce();
+  storage.setAlarm.mockClear();
+  await owner.attend(scope);
+  expect(storage.setAlarm).toHaveBeenCalledOnce();
+  // Attended just now, it works on without asking again.
+  clock.unattended.mockClear();
+  await owner.alarm();
+  expect(clock.unattended).not.toHaveBeenCalled();
+  expect(clock.advance).toHaveBeenCalled();
+});
+
 it("retains recovery alarm and activation identity when processing fails", async () => {
   const { owner, storage } = await alarmFixture();
   const failure = new Error("database unavailable");

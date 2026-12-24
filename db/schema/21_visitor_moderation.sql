@@ -113,7 +113,7 @@ BEGIN
       CROSS JOIN LATERAL (SELECT f.physical_members->NEW.space_id->m.principal_id AS facts,
         clockgrove.branch_membership_revoked(NEW.tenant_id,NEW.world_id,NEW.timeline_id,
           NEW.space_id,m.principal_id) AS revoked) pinned
-      WHERE l.payload->>'spaceId'=NEW.payload->>'spaceId'
+      WHERE l.payload->>'spaceId'=NEW.payload->>'spaceId' AND l.payload->>'kind'<>'left'
         AND m.tenant_id=NEW.tenant_id AND m.world_id=NEW.world_id AND m.space_id=NEW.space_id
         AND m.timeline_id=coalesce(cut.parent_timeline_id,NEW.timeline_id)
         AND clockgrove.membership_in_force(m) AND m.principal_id NOT LIKE 'system:%'

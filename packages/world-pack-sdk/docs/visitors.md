@@ -17,6 +17,9 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
   the name.
 - Optional `opening` is a premise of one or two sentences, at most 512 characters (the scene
   protocol's limit on spoken text). A private game's start response carries it.
+- Optional `maximumPlayers`, an integer from 1 to 1024, limits how many visitors have a place in the
+  world at once. While it is full, a new visitor's join is refused until someone
+  [leaves](../../../docs/protocols/visitor-anchors.md#leaving). Absent, any number may join.
 
 A character whose name is proper:
 

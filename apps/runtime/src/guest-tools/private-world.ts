@@ -1,0 +1,117 @@
+import { WORLD_ENTRIES } from "@clockgrove/application";
+import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
+import { type Fields, key, kind, message, text } from "./schema.js";
+import { join } from "./shared-join.js";
+import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
+
+/** A guest of the town, new or `resume`d, before they start or enter a world of their own. */
+async function townGuest({ required, charge }: SharedPlay, resume?: string) {
+  const identity =
+    resume === undefined
+      ? await required("games", GUEST_PATH, undefined, {})
+      : await required("games", GUEST_PATH, resume);
+  const token = resume ?? String(identity.token);
+  const town = sharedScope(identity.town ?? identity.scope);
+  // A token for a private world is a town guest's already.
+  if (JSON.stringify(town) === JSON.stringify(sharedScope(identity.scope)))
+    await required("runtime", GUEST_JOIN_ROUTE, token, town);
+  await charge(token);
+  return { token, town };
+}
+
+/** Exchanges the guest's token for one whose every shared_* call is in the world `answer` names. */
+async function inWorld({ required }: SharedPlay, token: string, answer: Fields) {
+  const { worldId, timelineId, spaceId } = message(answer.world) ?? {};
+  const world = { worldId, timelineId, spaceId };
+  return String((await required("games", GUEST_PATH, token, { world })).token);
+}
+
+/** A refusal after the guest was admitted carries their token, so the same guest can try again. */
+async function carrying<T>(token: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof SharedRefusal && error.body.token === undefined)
+      throw new SharedRefusal({ ...error.body, token });
+    throw error;
+  }
+}
+
+defineSharedTool({
+  name: "start_world",
+  commands: ["visitor.join"],
+  description:
+    "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. Pass a new key of your choosing, and that same key again only when unsure the first call went through: it answers with the same world and a new invitation in place of the last.",
+  properties: { token: text, entry: kind(...WORLD_ENTRIES), key },
+  run: async (shared, { token: resume, entry, key: chosen }) => {
+    const { token, town } = await townGuest(shared, resume);
+    return carrying(token, async () => {
+      const started = await shared.required("runtime", "/v1/runtime/worlds/start", token, {
+        version: 1,
+        ...town,
+        key: chosen ?? crypto.randomUUID(),
+        ...(entry !== undefined && { entry }),
+      });
+      const { world, invitation } = started;
+      const joined = await join(shared, await inWorld(shared, token, started));
+      return {
+        world,
+        entry: started.entry,
+        ...(invitation !== undefined && { invitation }),
+        ...joined,
+      };
+    });
+  },
+  optional: ["token", "entry", "key"],
+});
+
+defineSharedTool({
+  name: "enter_world",
+  commands: ["visitor.join"],
+  description:
+    "Enter a world someone started, by the invitation they gave you, or by its worldId when anyone may enter or you are in it already. An invitation to play joins you, as shared_join does; one to watch lets you look and wait there, and do nothing else. Returns world, as (`play` or `watch`), and a token that plays or watches there with every shared_* tool. Pass your token, if you have one, to stay the same visitor.",
+  properties: { token: text, invitation: text, worldId: text },
+  run: async (shared, { token: resume, invitation, worldId }) => {
+    const { token, town } = await townGuest(shared, resume);
+    return carrying(token, async () => {
+      const entered = await shared.required("runtime", "/v1/runtime/worlds/enter", token, {
+        version: 1,
+        ...town,
+        ...(invitation !== undefined && { invitation }),
+        ...(worldId !== undefined && { privateWorldId: worldId }),
+      });
+      const bound = await inWorld(shared, token, entered);
+      const { world, as, entry } = entered;
+      if (as === "play") return { world, as, entry, ...(await join(shared, bound)) };
+      const scope = await shared.authorizedScope(bound);
+      const look = await shared.lookAt(bound, scope);
+      return { world, as, entry, token: bound, look, ...(await shared.perceptions(bound, scope)) };
+    });
+  },
+  optional: ["token", "invitation", "worldId"],
+});
+
+defineSharedTool({
+  name: "invite_to_world",
+  description:
+    "Get a new invitation to the world you started, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Anyone who has its words may enter.",
+  properties: { token: text, kind: kind("play", "watch") },
+  run: async ({ required, scopeOf }, { token, kind: as }) =>
+    required("runtime", "/v1/runtime/worlds/invite", token, {
+      version: 1,
+      ...(await scopeOf(token!)),
+      ...(as !== undefined && { kind: as }),
+    }),
+  optional: ["kind"],
+});
+
+defineSharedTool({
+  name: "shared_leave",
+  commands: ["visitor.leave"],
+  description:
+    "Leave the world you are in. What you hold stays behind as the world's own rule says, and everyone near sees you go. shared_join with the same token brings you back.",
+  properties: { token: text },
+  run: async ({ command, scopeOf }, { token }) => ({
+    outcome: await command(token!, await scopeOf(token!), "leave", {}),
+  }),
+});

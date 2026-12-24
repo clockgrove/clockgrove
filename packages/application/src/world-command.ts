@@ -168,6 +168,7 @@ import {
 } from "./visitor-command.js";
 import {
   movePossessions,
+  putDownPossessions,
   resolveVisitorOperands,
   type VisitorHoldings,
 } from "./visitor-mobility.js";
@@ -1142,6 +1143,8 @@ function appendControl(
   changed?: WorldState,
   /** The schedules the act left, when it ended some. */
   remaining?: LockedPartitionState["document"]["schedules"],
+  /** What the visitor put down first; `changed` holds the state it left. */
+  putDown?: ReturnType<typeof putDownPossessions>,
 ): WorldCommandAppend {
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -1159,22 +1162,13 @@ function appendControl(
     policyVersions: clockPolicy === undefined ? {} : { clock: clockPolicy.version.toString() },
   };
   const events: JournalEventDraft[] = [];
-  if (payload !== null)
+  const nextEventId = () =>
+    decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId");
+  const journalMobility = (payload: NonNullable<typeof movement>["payload"]) =>
     events.push({
       ...envelope,
       schemaVersion: 2,
-      eventId: controlEventId(request),
-      type,
-      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-      payloadHash: computePayloadHash(payload),
-      payload,
-    });
-  if (movement) {
-    const payload = movement.payload;
-    events.push({
-      ...envelope,
-      schemaVersion: 2,
-      eventId: decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId"),
+      eventId: nextEventId(),
       type: VISITOR_MOBILITY,
       policyVersions: Object.fromEntries(
         payload.versions.map((v) => [v.policyId, v.policyVersion]),
@@ -1183,7 +1177,18 @@ function appendControl(
       payloadHash: computePayloadHash(payload),
       payload,
     });
-  }
+  putDown?.payloads.forEach(journalMobility);
+  if (payload !== null)
+    events.push({
+      ...envelope,
+      schemaVersion: 2,
+      eventId: nextEventId(),
+      type,
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payloadHash: computePayloadHash(payload),
+      payload,
+    });
+  if (movement) journalMobility(movement.payload);
   for (const event of lifecycle)
     events.push(draftOf(request, event.attribution, event, events.length, lifecycle));
   // The public receipt must not reveal how many other visitors heard the act.
@@ -1196,6 +1201,7 @@ function appendControl(
   }
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   const next = movement?.next ?? changed;
+  const mobility = (movement ?? putDown)?.evidence;
   const live = next ? locked.live?.move(next, remaining) : locked.live?.unchanged();
   const state =
     live?.state ??
@@ -1244,7 +1250,7 @@ function appendControl(
       stateHash: state.stateHash,
       ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
     },
-    ...(movement ? { mobility: movement.evidence } : {}),
+    ...(mobility && { mobility }),
     projectionDelta:
       next && (type !== VISITOR_REFEREE || locked.revision.toString() !== state.revision.toString())
         ? { fromRevision: locked.revision.toString(), toRevision: state.revision.toString() }
@@ -1567,6 +1573,21 @@ function runKernel(
         },
       };
     const holdings = locked.holdings;
+    const { maximumPlayers } = visit.installed.policy;
+    if (result.transition?.kind === "joined" && maximumPlayers !== undefined) {
+      if (!locked.visitorListeners) throw new TypeError("placed visitors unavailable");
+      const placed = new Set(locked.visitorListeners.map((visitor) => visitor.personaId));
+      placed.delete(authorityDecision.inputs.personaId!);
+      // The journal records a full world as a policy denial; the caller gets its own code.
+      if (placed.size >= maximumPlayers)
+        return {
+          ...visitorRefusal({
+            code: "world-full",
+            reason: "This world has no room for another player.",
+          }),
+          visitorDenial: "policy-denied",
+        };
+    }
     if (result.speech) {
       const recipient = result.speech.recipientPersonaId;
       const character = result.speech.recipientActorId;
@@ -1738,6 +1759,26 @@ function runKernel(
         [],
         undefined,
         withdrawn.next,
+      );
+    }
+    if (result.transition?.kind === "left") {
+      if (!holdings) throw new TypeError("visitor inventory unavailable");
+      const putDown = putDownPossessions(state, holdings.possessions, personaId, spaceId);
+      return appendControl(
+        request,
+        locked,
+        VISITOR_TRANSITION,
+        witnessedVisit(result.transition, state),
+        undefined,
+        undefined,
+        state.simulationTime,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        putDown?.next,
+        undefined,
+        putDown,
       );
     }
     const worldMembershipId = authorityDecision.inputs.worldMembershipId!;

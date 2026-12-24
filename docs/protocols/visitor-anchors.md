@@ -20,6 +20,30 @@ denial records a rejected receipt with a reason and leaves the anchor untouched.
 `replayVisitorAnchor` folds that same scoped history through an inclusive partition sequence.
 It checks payload hashes and continuity without consulting today's exit map.
 
+## Leaving
+
+A joined visitor sends `visitor.leave` with `{schemaVersion: 1}` to leave the world from any place.
+Without a place it is refused as `not-joined`. Nothing the visitor holds can make it refused, and it
+needs no `expected.partitionRevision`.
+
+Everything the visitor holds is first put down where they stand, whatever the pack's mobility
+bindings say about dropping: one ordinary `drop` in a `visitor.mobility` event for each thing held,
+with no policy versions. What a thing contains stays in it. Then one `VisitorTransition` records
+`{kind: "left", spaceId, arrivals: [], departures}`, where `spaceId` is the place they left. The
+receipt has no `visitorSpaceId`.
+
+After it the visitor is nowhere: no look, roster, whisper or hearing reaches them, and a shared
+guest perceives nothing. Those in the place perceive the leaving as they do a move away. A later
+`visitor.join` starts at the entry again. What the visitor discovered and which doors they used stay
+known to them.
+
+## A full world
+
+When the visitor policy sets [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), a
+`visitor.join` that would place one more visitor is refused with code `world-full` while that many
+other personas have a place. The decision records `policy-denied`. The count is taken under the
+partition lock, of visitors who may still visit. Resuming is never refused for it.
+
 ## Room speech
 
 After joining, send `visitor.say` or `visitor.emote` with `{schemaVersion: 1, text: string}`.

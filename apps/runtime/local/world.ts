@@ -507,7 +507,8 @@ export async function runLocalWorld(
           const sql = (text: string) => psqlQuery(fixture.tools, fixture.environment, text);
           await sql(
             `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(scope.tenantId)}, 'local');
-           INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(scope.tenantId)}, 'principal-runtime')`,
+           INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(scope.tenantId)}, 'principal-runtime');
+           INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person) VALUES (${literal(scope.tenantId)}, 20)`,
           );
           for (const tenant of options.qualificationTenants ?? []) {
             await sql(`INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(tenant)}, 'wave8-qualification');

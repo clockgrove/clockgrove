@@ -57,12 +57,13 @@ it("tells a guest the same instructions, tools, schemas and events in the same o
   expect(JSON.stringify(seen)).toBe(JSON.stringify(golden));
 });
 
-it("lets shared_retry resend exactly the commands the shared tools declare, as main's allowlist did", () => {
+it("lets shared_retry resend exactly the commands the shared tools declare", () => {
   expect([...retryableCommands].sort()).toEqual([
     "visitor.bring",
     "visitor.commons",
     "visitor.emote",
     "visitor.join",
+    "visitor.leave",
     "visitor.move",
     "visitor.play",
     "visitor.referee",

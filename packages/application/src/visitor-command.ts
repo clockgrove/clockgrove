@@ -54,6 +54,9 @@ import { PartitionStateIntegrityError } from "./partition-state.js";
 import { decodeLocalAction } from "./visitor-mobility.js";
 import type { WorldCommandRequest } from "./world-command.js";
 
+// Persistence reads visits without a dependency on the kernel.
+export { placeAfter } from "@clockgrove/kernel";
+
 export interface InstalledVisitorPolicy {
   readonly contentHash: string;
   readonly policy: VisitorMap;
@@ -125,6 +128,7 @@ export function isVisitorCommand(type: string) {
     speechKind(type) !== undefined ||
     type === "visitor.mobility" ||
     type === "visitor.join" ||
+    type === "visitor.leave" ||
     type === "visitor.move"
   );
 }
@@ -646,6 +650,8 @@ export function visitorAction(
           anchor,
           { kind: "join" },
         );
+    if (command.type === "visitor.leave" && Object.keys(payload).length === 1)
+      return (anchor) => decideVisitorAction(installed.policy, anchor, { kind: "leave" });
     if (
       command.type === "visitor.move" &&
       Object.keys(payload).length === 2 &&
@@ -679,6 +685,12 @@ type WitnessedVisit = VisitorTransition & {
 };
 
 export function witnessedVisit(transition: VisitorTransition, state: WorldState): WitnessedVisit {
+  if (transition.kind === "left")
+    return {
+      ...transition,
+      arrivals: [],
+      departures: visitorWitnesses(state, transition.spaceId).arrivals,
+    };
   return {
     ...transition,
     ...visitorWitnesses(
@@ -896,6 +908,8 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
   const departures = witnessIds(payload.departures);
   if (payload.kind === "joined" && departures.length === 0)
     return { kind: "joined", spaceId, arrivals, departures };
+  if (payload.kind === "left" && arrivals.length === 0 && Object.keys(payload).length === 4)
+    return { kind: "left", spaceId, arrivals, departures };
   if (
     payload.kind === "moved" &&
     "exit" in payload &&
@@ -914,7 +928,7 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
   throw new PartitionStateIntegrityError("malformed-document");
 }
 
-export function foldVisitorTransition(anchor: SpaceId | null, event: unknown): SpaceId {
+export function foldVisitorTransition(anchor: SpaceId | null, event: unknown): SpaceId | null {
   const next = replayVisitorTransition(anchor, decodeVisitorTransition(event));
   if (!next.ok) throw new PartitionStateIntegrityError("malformed-document");
   return next.spaceId;

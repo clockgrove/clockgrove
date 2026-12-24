@@ -512,7 +512,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             },
             request.authorization,
             request.authorityDecision.inputs.roles,
-            request.command.payload,
+            request.command,
             visitorPolicy,
           );
         }
