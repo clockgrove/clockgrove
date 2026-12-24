@@ -153,7 +153,8 @@ export function plotAwayReport(input: PlotAwayReportInput): PlotAwayReport {
   const lines: string[] = [];
   for (const event of input.events) {
     if (event.simulationTime <= input.since || event.simulationTime > input.until) continue;
-    if (!materialWorldEvent(event)) continue;
+    // A choice to work is no news; what the work did follows it.
+    if (event.type === "routine.selected" || !materialWorldEvent(event)) continue;
     if (
       event.type === "resource.weather-integrated" &&
       !(Number(field(event.payload, "collected")) > 0)

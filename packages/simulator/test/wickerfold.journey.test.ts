@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import {
   describePlotRefusal,
   plotDisagreement,
@@ -15,11 +14,12 @@ import {
   previewSeedProjection,
   runScenario,
 } from "../src/index.js";
-import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
+import { quietWickerfold } from "./fixtures/quiet-wickerfold.js";
 
+// Its growers have no working day here, so each command is the test's own.
 type Rec = Record<string, unknown>;
 const ports = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
-const pack = await loadPack(join(REPO_ROOT, "worlds/wickerfold"));
+const pack = await quietWickerfold();
 const POLICY = "policies/behavior.json";
 const policy = (decodeResource(pack.source.resources[POLICY]!, POLICY) as { policy: Rec })
   .policy as unknown as WorldBehaviorPolicy;

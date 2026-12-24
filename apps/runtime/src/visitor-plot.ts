@@ -5,7 +5,12 @@ import {
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 import { ContractDecodeError } from "@clockgrove/contracts";
-import { isVisitorTradeOffer, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
+import {
+  isVisitorTradeOffer,
+  timeOfDayAt,
+  type WorldBehaviorPolicy,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   knownVisitorItem,
   lookAsVisitor,
@@ -238,6 +243,30 @@ export function discoverableOpenPlots(
   });
 }
 
+/**
+ * The growers' plots a visitor may read from their lane: like the open plots, only one whose crop
+ * grows in a space of the visitor policy and whose crop and grower are its public entities.
+ */
+export function visibleGrowersPlots(
+  policy: WorldBehaviorPolicy | undefined,
+  state: WorldState,
+  installed: InstalledVisitorPolicy,
+) {
+  const spaces = new Set(installed.policy.spaces.map((space) => space.id));
+  const entities = new Set(installed.policy.entities.map((entity) => entity.id));
+  return (policy?.plots?.entries ?? []).flatMap((entry) => {
+    const grower = entry.ownerActorId;
+    const placeId = state.entities.find((value) => value.objectId === entry.plantId)?.spaceId;
+    return grower !== undefined &&
+      placeId !== undefined &&
+      spaces.has(placeId) &&
+      entities.has(entry.plantId) &&
+      entities.has(grower)
+      ? [{ id: entry.id, name: entry.name, placeId, growerId: grower }]
+      : [];
+  });
+}
+
 function named({ name, article }: { readonly name: string; readonly article?: string }): string {
   return article === undefined ? name : `${article} ${name}`;
 }
@@ -274,7 +303,8 @@ export function visiblePlotSources(
  * the partition head, and what happened to them in `(since, now]`. `since` defaults to the time of
  * the plot's claim. A persona holding no plot and naming none gets the open plots it may claim; one
  * naming a plot it neither holds nor helps on gets a refusal. `offers` lists the open trade offers the
- * persona made or was made.
+ * persona made or was made. Naming a grower's plot where the reader stands returns its crop and what
+ * its grower and others did to it, by default since the day began.
  */
 export async function readVisitorPlot(
   client: PostgreSqlClient,
@@ -295,8 +325,19 @@ export async function readVisitorPlot(
         (entry.holderPersonaId === personaId ||
           entry.helpers?.some((helper) => helper.personaId === personaId) === true),
   );
-  const plot = policy?.plots?.entries.find((entry) => entry.id === cursor?.plotId);
-  if (cursor === undefined || plot === undefined || cursor.holderPersonaId === undefined) {
+  const growers = visibleGrowersPlots(policy, state, read.installed);
+  const tended = cursor === undefined ? growers.find((entry) => entry.id === plotId) : undefined;
+  if (tended !== undefined && tended.placeId !== read.sight.anchor) {
+    const refusal: Refusal = {
+      ok: false,
+      error: "not-here",
+      reason: `You must be where ${tended.name} grows to see it.`,
+    };
+    return refusal;
+  }
+  const plot = policy?.plots?.entries.find((entry) => entry.id === (tended?.id ?? cursor?.plotId));
+  const holder = cursor?.holderPersonaId;
+  if (plot === undefined || (tended === undefined && holder === undefined)) {
     if (plotId !== undefined) {
       const refusal: Refusal = {
         ok: false,
@@ -310,6 +351,7 @@ export async function readVisitorPlot(
       ok: true as const,
       plot: null,
       open: discoverableOpenPlots(policy, state, read.installed),
+      growers,
     };
   }
   const entities = new Map(read.installed.policy.entities.map((entry) => [entry.id, entry]));
@@ -320,7 +362,9 @@ export async function readVisitorPlot(
     const known = entity && knownVisitorItem(read.installed.policy, read.sight.observer, entity);
     return known && named(known);
   };
-  const objects = [plot.plantId, plot.waterObjectId!, plot.foodObjectId!];
+  const objects = [plot.plantId, plot.waterObjectId, plot.foodObjectId].filter(
+    (id) => id !== undefined,
+  );
   const quantity = (id: string) =>
     state.entities.find((entity) => entity.objectId === id)?.resource?.quantity ?? 0;
   const growth = state.ecology?.plants.find((entry) => entry.objectId === plot.plantId);
@@ -356,7 +400,11 @@ export async function readVisitorPlot(
     rows,
     offers: offerFacts,
   } = await withClientTransaction(client, { authorization: read.authorization }, async () => {
-    let from = since;
+    let from =
+      since ??
+      (tended === undefined || policy?.environment === undefined
+        ? undefined
+        : String(state.simulationTime - timeOfDayAt(policy, state.simulationTime)));
     if (from === undefined) {
       const claimed = await client.query(
         `SELECT payload->>'simulationTime' AS time FROM clockgrove.events
@@ -367,13 +415,19 @@ export async function readVisitorPlot(
       );
       from = (claimed.rows[0] as { time: string } | undefined)?.time ?? "0";
     }
-    // The latest events of the window, read newest first and reported in journal order.
+    // The latest events of the window that visitors made, that are trades or that name the plot or
+    // its things, read newest first and reported in journal order. The rest of a village's day, its
+    // walks and settlements, would crowd them out.
     const events = await client.query(
       `SELECT event_type, simulation_time::text AS time, payload FROM clockgrove.events
           WHERE ${scoped} AND simulation_time>$6::bigint
-            AND (event_type='visitor.commons' OR payload ? 'kernelEvent')
+            AND (event_type='visitor.commons' OR payload ? 'kernelEvent' AND (
+              event_type LIKE 'trade.%' OR
+              event_type NOT IN ('routine.selected','growth.integrated') AND EXISTS (
+                SELECT 1 FROM unnest($7::text[]) AS id
+                  WHERE position(to_json(id)::text IN payload::text)>0)))
           ORDER BY partition_sequence DESC LIMIT ${PLOT_REPORT_MAX_EVENTS}`,
-      [tenantId, worldId, timelineId, partitionId, head, from],
+      [tenantId, worldId, timelineId, partitionId, head, from, [plot.id, ...objects]],
     );
     // Journal order; a kernel event is decoded once.
     const decoded = ([...events.rows].reverse() as { event_type: string; payload: unknown }[]).map(
@@ -488,12 +542,18 @@ export async function readVisitorPlot(
   // name, a thing or grower the author shows visitors by its public name, the plot's own things by
   // what they are to its holder, the reader's other holders as its own, anything else neutrally.
   const crop = publicName(plot.plantId) ?? "your plot";
+  const holders: [string | undefined, string][] = [
+    [plot.waterObjectId, "the plot's water"],
+    [plot.foodObjectId, "the plot's food"],
+  ];
   const names = new Map<string, string>([
     [plot.id, crop],
     [plot.plantId, crop],
-    [plot.waterObjectId!, publicName(plot.waterObjectId!) ?? "the plot's water"],
-    [plot.foodObjectId!, publicName(plot.foodObjectId!) ?? "the plot's food"],
-    ...[...personas].map((id): [string, string] => [id, read.personaName(id)]),
+    ...holders.flatMap(([id, unseen]): [string, string][] =>
+      id === undefined ? [] : [[id, publicName(id) ?? unseen]],
+    ),
+    // The offerer of a trade a visitor accepted may be a grower.
+    ...[...personas].map((id): [string, string] => [id, publicName(id) ?? read.personaName(id)]),
   ]);
   for (const event of events)
     for (const [fields, unseen] of [
@@ -515,29 +575,42 @@ export async function readVisitorPlot(
     reader: personaId,
     names: Object.fromEntries(names),
   });
+  const growing = {
+    id: plot.plantId,
+    stage: growth === undefined ? null : (stages?.[growth.stage]?.name ?? null),
+    food: quantity(plot.plantId),
+    wetness: growth?.wetness ?? 0,
+  };
+  const told = { since: from, lines: report.lines.slice(-PLOT_REPORT_MAX_LINES) };
+  if (cursor === undefined || holder === undefined)
+    return {
+      ok: true as const,
+      plot: {
+        id: plot.id,
+        name: plot.name,
+        grower: grower(plot.ownerActorId!),
+        crop: growing,
+      },
+      report: told,
+    };
   return {
     ok: true as const,
     plot: {
       id: plot.id,
       name: plot.name,
-      holder: person(cursor.holderPersonaId),
+      holder: person(holder),
       helpers: [
         ...(cursor.helpers ?? []).map(({ personaId: id, uses }) => ({ ...person(id), uses })),
         ...cursor.grants.map(({ actorId: id, uses }) => ({ ...grower(id), uses })),
       ],
-      crop: {
-        id: plot.plantId,
-        stage: growth === undefined ? null : (stages?.[growth.stage]?.name ?? null),
-        food: quantity(plot.plantId),
-        wetness: growth?.wetness ?? 0,
-      },
+      crop: growing,
       water: quantity(plot.waterObjectId!),
       food: quantity(plot.foodObjectId!),
       seeds: cursor.seeds ?? 0,
       fallow: cursor.fallow === true,
     },
     sources,
-    report: { since: from, lines: report.lines.slice(-PLOT_REPORT_MAX_LINES) },
+    report: told,
     offers,
   };
 }

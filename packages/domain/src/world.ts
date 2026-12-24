@@ -2462,7 +2462,19 @@ export function replayWorldEvents(state: WorldState, events: readonly WorldEvent
 }
 
 function requireEntity(state: WorldState, objectId: ObjectId): WorldEntity {
-  const entity = state.entities.find((candidate) => candidate.objectId === objectId);
+  // A canonical state lists its entities by id, so look there first.
+  let low = 0;
+  let high = state.entities.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (state.entities[middle]!.objectId < objectId) low = middle + 1;
+    else high = middle;
+  }
+  const at = state.entities[low];
+  const entity =
+    at?.objectId === objectId
+      ? at
+      : state.entities.find((candidate) => candidate.objectId === objectId);
   if (entity === undefined)
     throw new DomainValidationError("objectId", "does not reference a declared entity");
   return entity;
