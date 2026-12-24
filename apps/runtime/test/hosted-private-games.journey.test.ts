@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { decodeJwt } from "jose";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { decodePrivateGameAnswer } from "../../../packages/client/src/index.js";
 import { createTestIssuer, TEST_ISSUER } from "../local/test-issuer.js";
 import { bundleLocalWorker } from "../local/world.js";
@@ -365,7 +365,9 @@ it("retires a superseded definition's expired games at its alarm, with no reques
 
 it("answers a feed wait whose wakes all come back empty by its arrival deadline", async () => {
   const origin = "https://deadline.example";
-  // The test's controlled clock: each storage statement costs `step` of it while `slow` is set.
+  // The test's controlled clock: each storage statement costs `step` of it while `slow` is set, and
+  // the machine's own speed costs nothing.
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   let offset = 0;
   let slow = false;
   const step = 5;
@@ -420,15 +422,21 @@ it("answers a feed wait whose wakes all come back empty by its arrival deadline"
       settled = true;
     });
     let wakes = 0;
+    let longest = 0;
     for (; wakes < 100 && !settled; wakes++) {
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      const began = clock();
+      await vi.advanceTimersByTimeAsync(30);
       if (!settled) await send("/act", { kind: "move", exit: "nowhere" });
+      longest = Math.max(longest, clock() - began);
     }
+    const ended = clock();
+    await vi.advanceTimersByTimeAsync(waitMs); // so that a wait still open ends, and fails below
     expect((await quiet).body).toEqual({ perceptions: [] });
     expect(wakes).toBeGreaterThan(1);
-    // No later than its deadline plus one retry's processing, with timer slack.
-    expect(clock() - before).toBeLessThanOrEqual(waitMs + processing + 100);
+    // No later than its deadline plus one retry's processing, and the step it ends in.
+    expect(ended - before).toBeLessThanOrEqual(waitMs + processing + longest);
   } finally {
+    vi.useRealTimers();
     installRuntimeClock(undefined);
   }
 });

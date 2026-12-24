@@ -490,9 +490,9 @@ export function visitorInView(
 
 type Media = NonNullable<Item["media"]>;
 
-/** Whether making a medium out takes light: photographs, films and `needsLight` recordings. */
+/** Whether making a medium out takes light: what it says, else photographs and films do. */
 export function mediumNeedsSight(media: Media) {
-  return media.kind !== "recording" || media.needsLight === true;
+  return media.needsLight ?? media.kind !== "recording";
 }
 
 /** One room, or every room the visitor may enter. A room is wrapped, so no room id means the world. */
@@ -605,6 +605,32 @@ export function resolveVisitorTarget(
   }
   const [objectId] = matches;
   return matches.size === 1 && objectId ? ({ ok: true, objectId } as const) : unknown;
+}
+
+/**
+ * The canonical id of the thing a visitor names to draw from it, or undefined when they know no such
+ * thing. One shown to every visitor is also known by its own id from elsewhere, so a use of it is
+ * refused as too far rather than as unknown.
+ */
+export function resolveVisitorSource(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  operand: string,
+): string | undefined {
+  const resolved = resolveVisitorTarget(policy, current, visitor, operand);
+  if (resolved.ok) return resolved.objectId;
+  return policy.entities.find((item) => item.id === operand && !item.discoverBy && !item.group)?.id;
+}
+
+/** A thing's view when this visitor can tell it from every other in the light, else undefined. */
+export function knownVisitorItem(
+  policy: VisitorMap,
+  visitor: VisitorObserver | undefined,
+  item: Item,
+) {
+  const view = visitorItem(policy, visitor, item, true);
+  return view?.id === visitorHandle(policy, item) ? view : undefined;
 }
 
 export function visitorConditionDenial(

@@ -3,15 +3,14 @@
 // public surface, so `pnpm check` holds them whatever client reads them.
 import ts from "typescript";
 import {
-  committedVocabularyDigest,
   contractSources,
-  INVENTORY,
+  reviewedVocabularyDigest,
+  SCENE_SPEC,
   successorVocabularyDigest,
 } from "./contract-drift.mjs";
 
-// The successor scene vocabulary digest (`successorVocabularyDigest`) is recorded in the generated
-// inventory, scripts/contracts.generated.json, and never in this file (issue 686): a deliberate
-// vocabulary change is reviewed in that file's diff after `node scripts/contract-drift.mjs . --generate`.
+// The successor scene vocabulary (`successorVocabularyDigest`) must match the base commit's: a
+// deliberate change is reviewed in the scene protocol specification, which the same change edits.
 /** Closed field AND type allowlist: adding an alias, index signature or inheritance fails. */
 export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
   for (const [name, source] of Object.entries(sources)) {
@@ -23,7 +22,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
   const digest = successorVocabularyDigest(sources);
   if (digest !== pinnedVocabularyDigest)
     throw new Error(
-      `successor scene vocabulary changed: digest ${digest}; review the change, then regenerate ${INVENTORY}`,
+      `successor scene vocabulary changed: digest ${digest}; describe the change in ${SCENE_SPEC}, where it is reviewed`,
     );
   const ast = ts.createSourceFile(
     "browser-protocol.ts",
@@ -617,9 +616,9 @@ export function vocabularyPinRefusals(sources, pinnedVocabularyDigest) {
   return { cases: cases.length, accepted };
 }
 
-export async function checkContractVocabulary(root) {
+export async function checkContractVocabulary(root, base) {
   const sources = await contractSources(root);
-  const pinned = await committedVocabularyDigest(root);
+  const pinned = await reviewedVocabularyDigest(root, base);
   assertProjectionContracts(sources, pinned);
   const control = vocabularyPinRefusals(sources, pinned);
   if (control.accepted.length > 0)

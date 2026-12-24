@@ -43,6 +43,7 @@ function ownerOf(entry: GameEvent, owners: readonly string[], starter: string) {
     case "joined":
       return entry.guestId;
     case "action":
+    case "warned":
     case "hint-request":
     case "point":
       return entry.by ?? starter;

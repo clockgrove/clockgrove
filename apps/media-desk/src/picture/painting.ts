@@ -2,10 +2,10 @@
 // picture of its moment, is read back by a second model and is sent only when code finds the reading
 // exactly the record; otherwise the drawn picture is sent. Every call goes through the desk's making,
 // so it spends from the owner's one budget.
-import type { PrivateGameAnswer } from "@clockgrove/client";
+import { AnswerHistory, type PrivateGameAnswer } from "@clockgrove/client";
 import type { Desk, PassHolder } from "../desk.js";
 import type { MadeMedia, PaintingShelf } from "../ports.js";
-import { altText } from "./alt.js";
+import { altText, changesIn } from "./alt.js";
 import { AI_LABEL, createCheck, digestOf, oneAtATime, sha256, type Unmade } from "./check.js";
 import { draw } from "./draw.js";
 import type { Look } from "./look.js";
@@ -19,7 +19,7 @@ import {
   paintRequest,
   readRequest,
 } from "./paint.js";
-import { buildView, decodeAnswer, type View } from "./view.js";
+import { buildView, decodeAnswer, decodeSeen, type View } from "./view.js";
 
 /** From the issue: a strip has at most six panels. */
 export const MAX_PANELS = 6;
@@ -70,7 +70,12 @@ export type StripResult =
 export interface Paintings {
   paint(
     holder: PassHolder,
-    body: { readonly answer: unknown; readonly before?: unknown; readonly asked: unknown },
+    body: {
+      readonly answer: unknown;
+      readonly before?: unknown;
+      readonly seen?: unknown;
+      readonly asked: unknown;
+    },
     signal: AbortSignal,
   ): Promise<PaintingResult>;
   strip(
@@ -92,14 +97,7 @@ function changed(view: View, answer: PrivateGameAnswer): boolean {
   if ((answer.changes?.length ?? 0) > 0) return true;
   const since = view.since;
   if (since === undefined) return true;
-  return (
-    since.from !== undefined ||
-    since.light !== undefined ||
-    since.relit.length > 0 ||
-    since.gone.length > 0 ||
-    since.left.length > 0 ||
-    [...view.things, ...view.carried, ...view.people].some((entry) => entry.new)
-  );
+  return changesIn(since, view.light).length > 0;
 }
 
 export function createPaintings(deps: PaintingsDeps): Paintings {
@@ -187,7 +185,11 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       try {
         if (body.asked !== "look" && body.asked !== "return") return "invalid";
         answer = decodeAnswer(body.answer);
-        view = buildView(answer, body.before === undefined ? undefined : decodeAnswer(body.before));
+        view = buildView(
+          answer,
+          body.before === undefined ? undefined : decodeAnswer(body.before),
+          decodeSeen(body.seen),
+        );
       } catch {
         return "invalid";
       }
@@ -210,6 +212,8 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
         )
           return "invalid";
         let last = body.before === undefined ? undefined : decodeAnswer(body.before);
+        // Each panel is judged against every answer before it, back to the visitor's first turn.
+        const history = new AnswerHistory();
         for (const panel of body.panels) {
           const answer = decodeAnswer(panel);
           // Only this visitor's own answers, in the order the game gave them: a true account.
@@ -220,7 +224,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
               last.turn >= answer.turn)
           )
             return "invalid";
-          const view = buildView(answer, last);
+          const view = buildView(answer, last, history.add(answer, last));
           if (view === undefined) return "nothing";
           moments.push({ answer, view });
           last = answer;

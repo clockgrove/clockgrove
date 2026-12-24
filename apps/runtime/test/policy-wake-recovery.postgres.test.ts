@@ -1,11 +1,4 @@
-import {
-  canonicalBytes,
-  decodeCanonicalNode,
-  encodeCanonicalNode,
-  worldStateHash,
-} from "@clockgrove/application";
-import type { WorldState } from "@clockgrove/domain";
-import { sha256Hex } from "@clockgrove/kernel";
+import { encodeCanonicalNode, worldStateHash } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import {
   ACTOR,
@@ -14,6 +7,7 @@ import {
   grantPolicyAccess,
   MEMBER,
 } from "./policy-wake-fixture.js";
+import { decodeStored, storedState } from "./stored-state.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -37,10 +31,10 @@ it("recovers a reconfigured wake according to whether its policy command committ
     const script = async (enabled: boolean) =>
       owner.withSqlClient(async (client) => {
         const { rows } = await client.query(
-          "SELECT partition_id,document FROM clockgrove.partition_states",
+          `SELECT partition_id,${storedState()} AS stored FROM clockgrove.partition_states`,
         );
-        for (const row of rows as { partition_id: string; document: unknown }[]) {
-          const document = decodeCanonicalNode(row.document) as { state: WorldState };
+        for (const row of rows as { partition_id: string; stored: unknown }[]) {
+          const document = decodeStored(row.stored);
           const state = {
             ...document.state,
             entities: document.state.entities.map((entity) => {
@@ -51,15 +45,14 @@ it("recovers a reconfigured wake according to whether its policy command committ
                 : ordinary;
             }),
           };
-          const updated = { ...document, state };
+          const actor = state.entities.find((entity) => entity.objectId === ACTOR);
           await client.query(
-            "UPDATE clockgrove.partition_states SET document=$1,document_hash=$2,state_hash=$3 WHERE partition_id=$4",
-            [
-              JSON.stringify(encodeCanonicalNode(updated)),
-              sha256Hex(canonicalBytes(updated)),
-              worldStateHash(state),
-              row.partition_id,
-            ],
+            "UPDATE clockgrove.partition_state_rows SET value=$1 WHERE partition_id=$2 AND collection='thing' AND row_key=$3",
+            [JSON.stringify(encodeCanonicalNode(actor)), row.partition_id, ACTOR],
+          );
+          await client.query(
+            "UPDATE clockgrove.partition_states SET state_hash=$1 WHERE partition_id=$2",
+            [worldStateHash(state), row.partition_id],
           );
         }
       });

@@ -26,6 +26,7 @@ import {
 import type { LearnedCognition, WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   createWorldState,
+  describeTendingRefusal,
   MAX_SCRIPTED_ENTRIES,
   validateWorldBehaviorPack,
   withResourcePerception,
@@ -60,6 +61,7 @@ import {
   RULE_FIRING_ID_PREFIX,
   requestSuccessorIntent,
   resolveLiveDecision,
+  resolveVisitorSource,
   resolveVisitorTarget,
   restoreNamedRandomState,
   serializeNamedRandomState,
@@ -1510,12 +1512,14 @@ function runKernel(
         result.play.target,
       );
       if (!played.ok) return visitorRefusal(played);
-      const { objectId, kind, text, assetId } = played.media;
+      const { objectId, kind, text, assetId, mediaId } = played.media;
       const append = appendControl(
         request,
         locked,
         VISITOR_MEDIA,
-        { objectId, spaceId, kind, text, ...(assetId !== undefined && { assetId }) },
+        mediaId !== undefined
+          ? { objectId, spaceId, kind, mediaId }
+          : { objectId, spaceId, kind, text, ...(assetId !== undefined && { assetId }) },
         undefined,
         spaceId,
         state.simulationTime,
@@ -1621,7 +1625,17 @@ function runKernel(
       // Plot and trade actions need no commons policy or role: any joined visitor may farm an
       // open plot and trade its goods.
       const decision = isVisitorPlotAction(result.commons)
-        ? decideVisitorPlot(behavior.policy, state, { personaId, spaceId }, result.commons)
+        ? decideVisitorPlot(
+            behavior.policy,
+            state,
+            {
+              personaId,
+              spaceId,
+              sourceOf: (operand) =>
+                resolveVisitorSource(policy, current, { personaId, spaceId, senses }, operand),
+            },
+            result.commons,
+          )
         : isVisitorTradeAction(result.commons)
           ? decideVisitorTrade(behavior.policy, state, { personaId, spaceId }, result.commons)
           : decideCommons(
@@ -1953,6 +1967,10 @@ function runKernel(
       : kernel(committedInput);
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
+    const reason = describeTendingRefusal(behavior.policy, kernelCommand, {
+      path: String(path),
+      ...(check === undefined ? {} : { check: String(check) }),
+    });
     return {
       outcome: "rejected",
       events: [],
@@ -1962,6 +1980,7 @@ function runKernel(
           code: String(code),
           path: String(path),
           ...(check === undefined ? {} : { check: String(check) }),
+          ...(reason === undefined ? {} : { reason }),
         },
       },
       projectionDelta: null,

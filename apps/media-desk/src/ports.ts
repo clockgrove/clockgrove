@@ -125,38 +125,68 @@ export type MakeFailure = "invalid" | "cap" | "aborted" | "provider" | "output";
 export type MakeAnswer<T> =
   | { readonly ok: true; readonly value: T; readonly costMicrousd: MakeCost }
   | { readonly ok: false; readonly error: MakeFailure; readonly costMicrousd: MakeCost };
+/** One line of a radio play: who says it, its words, and the stock voice that speaks it. */
+export interface SpeechLine {
+  readonly speaker: string;
+  readonly words: string;
+  readonly voice: string;
+}
+/** A spoken line: WAV bytes, and when it starts in gapless playback of the lines in order. */
+export interface SpokenLine extends MadeMedia {
+  readonly speaker: string;
+  readonly words: string;
+  readonly offset: number;
+  readonly durationS: number;
+}
+/** What hearing a spoken line back found: its words exactly, others, or nothing clear. */
+export type LineCheck = "pass" | "mismatch" | "unclear";
 /**
- * Makes a picture or a sound, and has a second model read a picture. The reader is never the
- * painter. Each call is one attempt that costs at most `maxCostMicrousd` for its kind; a call that
- * aborts stops waiting. The adapter logs nothing it was given.
+ * Makes a picture, a sound or speech, has a second model read a picture, and checks a spoken line
+ * against its script. The reader is never the painter. Each call is one attempt that costs at most
+ * `maxCostMicrousd` for its kind (for speech, per line); a call that aborts stops waiting. The
+ * adapter logs nothing it was given.
  */
 export interface Maker {
   readonly painter: string;
   readonly reader: string;
-  maxCostMicrousd(call: MakeKind | "read"): number;
+  /** Whether speech and the line check are set; without both no line is spoken. */
+  readonly speaks: boolean;
+  maxCostMicrousd(call: MakeKind | "read" | "speech" | "check"): number;
   make(request: MakeRequest, options: CallOptions): Promise<MakeAnswer<MadeMedia>>;
   read<T>(request: ReadRequest<T>, options: CallOptions): Promise<MakeAnswer<T | null>>;
+  speak(lines: readonly SpeechLine[], options: CallOptions): Promise<MakeAnswer<SpokenLine[]>>;
+  checkLine(line: SpokenLine, options: CallOptions): Promise<MakeAnswer<LineCheck>>;
 }
-/** One sound in a mix: `file` names its bytes, `start` is in seconds and `name` is the fact it stands for. */
-export interface MixPart {
+/**
+ * One sound in a mix: `file` names its bytes and `start` is in seconds. A sound part's `name` is
+ * the fact it stands for; a speech part's `speaker` and `words` are its line. `pan` is −1 (left)
+ * to 1 (right); `distanceM` from 1, which halves the level at 2.
+ */
+export type MixPart = {
   readonly id: string;
   readonly file: string;
-  readonly role: "bed" | "effect";
   readonly start: number;
-  readonly name: string;
-}
-/** A mixed clip and, per part, when it sounds and the fact it stands for. */
+  readonly pan?: number;
+  readonly distanceM?: number;
+} & (
+  | { readonly role: "bed" | "effect"; readonly name: string }
+  | { readonly role: "speech"; readonly speaker: string; readonly words: string }
+);
+/** One entry of a clip's transcript: a sound by its name, or a line by its speaker and words. */
+export type MixLine = { readonly id: string; readonly start: number; readonly end: number } & (
+  | { readonly name: string }
+  | { readonly speaker: string; readonly words: string }
+);
+/** A mixed clip and, per part, when it sounds and what it is. */
 export interface MixedClip extends MadeMedia {
-  readonly transcript: readonly {
-    readonly id: string;
-    readonly start: number;
-    readonly end: number;
-    readonly name: string;
-  }[];
+  readonly transcript: readonly MixLine[];
+  /** The IPTC digital source type the mixer records for the clip. */
+  readonly source: string;
 }
 /**
  * Mixes sounds the caller holds into one clip, locally and free. The same parts and bytes always
- * give the same clip. `seconds` measures how long one sound file plays.
+ * give the same clip. `seconds` measures how long one sound file plays; `cut` gives its first
+ * `seconds` as WAV.
  */
 export interface Mixer {
   mix(
@@ -165,6 +195,7 @@ export interface Mixer {
     options: CallOptions,
   ): Promise<MixedClip>;
   seconds(bytes: Uint8Array, options: CallOptions): Promise<number>;
+  cut(bytes: Uint8Array, seconds: number, options: CallOptions): Promise<Uint8Array>;
 }
 /** The desk's answer to a making call: the maker's, or why the desk made no call. */
 export type Making<T> =
@@ -273,8 +304,9 @@ export interface PaintingCount {
 /** A painting kept for the moment it shows, by that moment's digest. */
 export interface StoredPainting extends MadeMedia {}
 /**
- * The owner's shelf of paintings: each one that passed its check, under the digest of the moment
- * it shows, so asking again for that moment returns it without another call.
+ * A shelf in the owner's kept store: paintings and radio plays that passed their checks under the
+ * digest of the moment they cover, and made sounds under the digest of what they sound like, so
+ * asking again returns the kept one without another call.
  */
 export interface PaintingShelf {
   read(moment: string): Promise<StoredPainting | undefined>;

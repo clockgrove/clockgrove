@@ -53,6 +53,35 @@ function holdsSensitiveText(bytes: string) {
   return [bytes, ...leaves].some((text) => findSensitiveText(text).length > 0);
 }
 
+const WORDS_WITHHELD = "What was shown or played here can't be read any more.";
+const brought = (result: Fields) =>
+  list(result.items).filter(({ category }) => category === "brought");
+
+/**
+ * `result` with each brought thing's words, in item order, given by `words`. Those words can be
+ * erased, so a kept answer never holds them: a repeat reads them again, while they last.
+ * `perceived` ends with the descriptions of the items that aren't speech, in item order, so each
+ * brought line is known by its item, never by what it says.
+ */
+function broughtWords(result: Fields, words: (item: Fields) => string): Fields {
+  const items = brought(result);
+  if (items.length === 0) return result;
+  const given = new Map(items.map((item) => [item, words(item)]));
+  const perceived = Array.isArray(result.perceived) ? result.perceived : [];
+  const described = list(result.items).filter((item) => !("speech" in item));
+  const before = perceived.length - described.length;
+  return {
+    ...result,
+    perceived: perceived.map((line, index) => {
+      const item = described[index - before];
+      return (item && given.get(item)) ?? line;
+    }),
+    items: list(result.items).map((item) =>
+      given.has(item) ? { ...item, text: given.get(item) } : item,
+    ),
+  };
+}
+
 /** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
 export class SharedRefusal extends Error {
   constructor(readonly body: Fields) {
@@ -503,10 +532,26 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   }
 
   /** A kept first answer: the tool's result, or the refusal it answered with. */
-  function replay(answer: string): Fields {
-    const { result, refusal } = JSON.parse(answer) as { result?: Fields; refusal?: Fields };
+  async function replay(token: string, answer: string): Promise<Fields> {
+    const { result = {}, refusal } = JSON.parse(answer) as { result?: Fields; refusal?: Fields };
     if (refusal !== undefined) throw new SharedRefusal(refusal);
-    return result ?? {};
+    const eventIds = brought(result).flatMap((item) =>
+      Array.isArray(item.eventIds) ? item.eventIds.map(String) : [],
+    );
+    if (eventIds.length === 0) return result;
+    try {
+      const scope = await authorizedScope(token);
+      const { events } = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, { eventIds });
+      const said = new Map(list(events).map(({ eventId, text }) => [eventId, text]));
+      return broughtWords(result, (item) =>
+        String(
+          said.get(Array.isArray(item.eventIds) ? item.eventIds[0] : undefined) ?? WORDS_WITHHELD,
+        ),
+      );
+    } catch (error) {
+      if (error instanceof SharedRefusal) return result;
+      throw error;
+    }
   }
 
   /**
@@ -518,7 +563,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
    * their one receipt. Just before observing, the holder checks it still holds the claim; a call
    * that lost it answers as the key now stands and reads nothing. Every answer but a pending one,
    * and every refusal of the request itself, is kept under the key; a pending answer or a failure
-   * releases the claim. The store keeps a digest of `request`, never its text.
+   * releases the claim. The store keeps a digest of `request`, never its text, and an answer
+   * without a brought thing's words, which a repeat reads again.
    */
   async function keyed(
     token: string,
@@ -532,15 +578,22 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const settled = async (state: Fields): Promise<Fields> => {
       if (state.state === "running") state = await step({ step: "wait" });
       if (state.state === "reused") throw new SharedRefusal(KEY_REUSED);
-      if (state.state === "answer") return replay(String(state.answer));
+      if (state.state === "answer") return replay(token, String(state.answer));
       // The other call is still running (or left the key unanswered): ask again with this key.
       return { outcome: RUNNING };
     };
     const claimed = await step({ step: "claim" });
     if (claimed.state !== "run") return settled(claimed);
     const holder = String(claimed.holder);
-    const keep = async (answer: Fields) =>
-      settled(await step({ step: "answer", answer: JSON.stringify(answer) }));
+    const keep = async ({ result, refusal }: { result?: Fields; refusal?: Fields }) => {
+      const kept = JSON.stringify(
+        result === undefined ? { refusal } : { result: broughtWords(result, () => WORDS_WITHHELD) },
+      );
+      const state = await step({ step: "answer", answer: kept });
+      // This call's own answer is whole; only what is kept of it leaves the words out.
+      if (result !== undefined && state.state === "answer" && state.answer === kept) return result;
+      return settled(state);
+    };
     // Nothing is read for this call unless it still holds its claim just before observing.
     const held = async () => {
       const row = await step({ step: "check", holder });

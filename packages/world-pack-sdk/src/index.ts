@@ -1,6 +1,6 @@
 export type { Narrator, NarratorVoice } from "@clockgrove/contracts";
 export type { WorldPackBuild, WorldPackResult } from "./build.js";
-export { buildWorldPack, validateWorldPack } from "./build.js";
+export { buildWorldPack, validateAndBuildWorldPack, validateWorldPack } from "./build.js";
 export type {
   CapabilityCommandRequest,
   CapabilityCommandResult,
@@ -36,6 +36,7 @@ export {
   FACT_FOOTINGS,
   FACT_GRIPS,
   FACT_HEATS,
+  FACT_HEIGHTS,
   FACT_LIGHTS,
   FACT_MOVES,
   FACT_POURABLES,
@@ -69,6 +70,7 @@ export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
 export type {
   GameFact,
+  GameRain,
   HoldingPiece,
   KnowHowCause,
   KnowHowRule,
@@ -151,6 +153,8 @@ export {
   type RoundOrderKind,
   type RoundRules,
 } from "./rounds.js";
+export type { PartKind, StructurePart } from "./structures.js";
+export { PART_KINDS, parseStructure, STRUCTURE_PARTS } from "./structures.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {

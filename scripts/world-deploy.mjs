@@ -19,7 +19,11 @@ import { maskedOutput } from "./check-secrets.mjs";
 import { assertProvisionableWorld, modelGatewaySecrets, runDeployment } from "./ci/deploy.mjs";
 import { deployScope } from "./ci/deployment-authority.mjs";
 import { root } from "./ci/evidence.mjs";
-import { assertMediaDeskReady, mediaDeskPlan } from "./ci/media-desk-deploy.mjs";
+import {
+  assertMediaDeskReady,
+  mediaDeskPlan,
+  mediaDeskWorldFiles,
+} from "./ci/media-desk-deploy.mjs";
 import { planWorldOffline, summarizePlan } from "./infra-plan.mjs";
 import { readWorld, readWorldEnvironment } from "./world/repository.mjs";
 
@@ -93,9 +97,10 @@ export async function planWorldDeploy({ world: directory, environment }) {
     throw environmentRefusal(error) ?? error;
   });
   // The deploy would refuse this pack, a named model gateway without its key, or a media desk
-  // missing a secret, before touching an account; the plan says so too.
+  // missing a secret or with a look file it can't read, before touching an account; the plan says so too.
   modelGatewaySecrets(config, secrets, process.env);
   assertMediaDeskReady(config, secrets, process.env);
+  const deskFiles = await mediaDeskWorldFiles(config, world.directory);
   await assertProvisionableWorld(world.directory);
   // Neither reads the other's output: build the candidate and plan the environment together. Both
   // settle before any failure is reported, so a failed plan never exits under a running build,
@@ -117,7 +122,9 @@ export async function planWorldDeploy({ world: directory, environment }) {
     buildDigest: build,
     plan: summarizePlan(environment, proposed),
     // Published by the deploy with Wrangler, after OpenTofu's stages: not in the plan above.
-    ...(config.mediaDesk ? { mediaDesk: mediaDeskPlan(config, world, environment) } : {}),
+    ...(config.mediaDesk
+      ? { mediaDesk: mediaDeskPlan(config, world, environment, deskFiles) }
+      : {}),
     zone: {
       id: config.safeIds.cloudflareZoneId,
       resources: zoneResources(proposed, config.safeIds.cloudflareZoneId),

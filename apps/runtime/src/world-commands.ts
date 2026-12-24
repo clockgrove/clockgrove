@@ -71,6 +71,7 @@ import {
   decodeOpaqueId,
   isAuthoringCommandType,
   type SceneCueKind,
+  type SpaceId,
   type SpaceUsageAdmissionSource,
   type WorldModeState,
   type WorldPersonaId,
@@ -84,16 +85,19 @@ import {
   type RuleDefinition,
   SPATIAL_MAX_TIME,
   WORLD_COMMAND_DEFINITIONS,
+  type WorldState,
 } from "@clockgrove/domain";
 import {
-  audibleStandingSounds,
   burningSpaces,
   commonsVisitorMap,
   decideVisitorAction,
   emptyVisitorSenses,
   executeWorldKernel,
+  type HeardSound,
+  heardStandingSounds,
   lookAsVisitor,
   sha256Hex,
+  standingSoundHeard,
   visitorDark,
   worldContinuousAt,
 } from "@clockgrove/kernel";
@@ -158,7 +162,12 @@ import {
 type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   readonly inventory?: readonly string[];
   readonly sounds?: readonly string[];
-  readonly soundChanges?: Awaited<ReturnType<typeof currentVisitorSenses>>["soundChanges"];
+  /** Each of `sounds` by its description, never its id, with the exit a distant one comes through. */
+  readonly heard?: readonly HeardSound[];
+  /** Each change names its sound, and the exit it was heard through, as `heard` does. */
+  readonly soundChanges?: readonly (Awaited<
+    ReturnType<typeof currentVisitorSenses>
+  >["soundChanges"][number] & { readonly sound?: string; readonly exit?: string })[];
   /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
   readonly people?: readonly ReturnType<typeof publicVisitor>[];
   /** For a guest looker: the exits a move through would be accepted now, in exit order. */
@@ -538,6 +547,56 @@ export function publicVisitor(personaId: string) {
   return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor", kind: "visitor" } as const;
 }
 
+/** A sound change as the journal recorded it: which sound, where it was heard and from which exit. */
+type HeardChange = {
+  readonly soundId: string;
+  readonly spaceId: SpaceId;
+  readonly exit: string | undefined;
+};
+
+/**
+ * What a visitor hears where they are, and each change they heard, by the sound's description. A
+ * change keeps the exit it was heard through then, wherever its source is now.
+ */
+function heardIn(
+  policy: Parameters<typeof heardStandingSounds>[0],
+  spaceId: SpaceId,
+  state: WorldState,
+  history: Awaited<ReturnType<typeof currentVisitorSenses>>,
+  changed: ReadonlyMap<string, HeardChange>,
+) {
+  const heard = heardStandingSounds(
+    policy,
+    spaceId,
+    new Set(burningSpaces(state, history.senses)),
+    state,
+  );
+  const declared = new Map(policy.standingSounds?.map((sound) => [sound.id, sound]));
+  return {
+    sounds: heard.map(({ text }) => text),
+    heard,
+    soundChanges: history.soundChanges.map((change) => {
+      const hearing = changed.get(change.eventId);
+      if (hearing === undefined) return change;
+      const { soundId, spaceId: at } = hearing;
+      const source = declared.get(soundId);
+      const sound = source?.description;
+      // A hearing journaled before its exit was recorded: a sound of a place is still where it was,
+      // but where a thing's sound came from then is not known.
+      const exit =
+        hearing.exit ??
+        (source?.entityId === undefined
+          ? standingSoundHeard(policy, soundId, at, state)?.exit
+          : undefined);
+      return {
+        ...change,
+        ...(sound === undefined ? {} : { sound }),
+        ...(exit === undefined ? {} : { exit }),
+      };
+    }),
+  };
+}
+
 export class PostgreSqlCommandOwner {
   constructor(
     private readonly client: PostgreSqlClient,
@@ -642,10 +701,8 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
     query: VisitorPlotQuery,
   ) {
-    const { authorization, state, installed, resources, visitor } = await this.visitorRead(
-      scope,
-      context,
-    );
+    const read = await this.visitorRead(scope, context);
+    const { authorization, state, installed, resources, visitor } = read;
     return readVisitorPlot(
       this.client,
       {
@@ -656,6 +713,7 @@ export class PostgreSqlCommandOwner {
         resources,
         installed,
         personaId: visitor.personaId,
+        sight: await this.visitorSight(read),
         personaName: (id) => publicVisitor(id).name,
       },
       query,
@@ -675,13 +733,10 @@ export class PostgreSqlCommandOwner {
     return { look: await this.projectLook(read, context), stored: read.state };
   }
 
-  private async projectLook(
-    read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
-    context: TrustedExecutionContext,
-  ): Promise<VisitorLook> {
-    const { authorization, state, installed, resources, visitor } = read;
+  /** Where the visitor is, what they hold and what they have found, at the read's partition head. */
+  private async visitorSight(read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>) {
+    const { authorization, state, installed, visitor } = read;
     const { personaId } = visitor;
-    const guest = isWorldGuest(context);
     const { anchor, possessions, brought } = await currentVisitorView(
       this.client,
       authorization,
@@ -698,11 +753,33 @@ export class PostgreSqlCommandOwner {
       simulationTime,
       anchor ?? undefined,
     );
+    const changed = new Map<string, HeardChange>();
     const history =
       anchor !== null && usesVisitorSenses(policy)
-        ? await currentVisitorSenses(this.client, authorization, visitor, state.coveredHeadSequence)
+        ? await currentVisitorSenses(
+            this.client,
+            authorization,
+            visitor,
+            state.coveredHeadSequence,
+            undefined,
+            (_sequence, _time, { eventId }, spaceId, soundId, exit) =>
+              changed.set(eventId, { soundId, spaceId, exit }),
+          )
         : undefined;
     const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };
+    return { policy, anchor, possessions, observer, history, changed };
+  }
+
+  private async projectLook(
+    read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
+    context: TrustedExecutionContext,
+  ): Promise<VisitorLook> {
+    const { authorization, state, resources, visitor } = read;
+    const { personaId } = visitor;
+    const guest = isWorldGuest(context);
+    const { commons } = state.document.state;
+    const { policy, anchor, possessions, observer, history, changed } =
+      await this.visitorSight(read);
     const view = lookAsVisitor(policy, anchor, state.document.state, possessions, observer);
     if (!view.ok) return view;
     // Only a shared guest's look lists who is here: a signed-in visitor's look keeps its
@@ -766,15 +843,7 @@ export class PostgreSqlCommandOwner {
           observer,
         ),
       }),
-      ...(history && {
-        sounds: audibleStandingSounds(
-          policy,
-          view.spaceId,
-          new Set(burningSpaces(state.document.state, history.senses)),
-          state.document.state,
-        ),
-        soundChanges: history.soundChanges,
-      }),
+      ...(history && heardIn(policy, view.spaceId, state.document.state, history, changed)),
     };
   }
 
@@ -1029,6 +1098,9 @@ export class PostgreSqlCommandOwner {
    * Runs a client act at earned time: the due work before it first, then `act` under the time and
    * clock policy it earned, again after any boundary it meets or a clock change since. With `place`,
    * the due work steps on the place's memory and goes into its batches before the act.
+   *
+   * After its boundary step the act runs at that step's time, or where the place has moved on to
+   * since. Time read again then would owe another step: a water holder integrates over any span.
    */
   private async withEarnedClock<T>(
     scope: RuntimeScope,
@@ -1040,12 +1112,14 @@ export class PostgreSqlCommandOwner {
   ): Promise<T> {
     const apart = <R>(work: () => Promise<R>) => (place ? place.journal.exclusive(work) : work());
     const budget = newCatchUpBudget();
+    let settledAt: bigint | undefined;
+    const wallTime = () => settledAt ?? trustedWallTime();
     for (;;) {
-      const remembered = place && (await this.earnedInPlace(place, scope, trustedWallTime, budget));
+      const remembered = place && (await this.earnedInPlace(place, scope, wallTime, budget));
       const run =
         remembered ??
         (await apart(() =>
-          this.catchUpToEarned(scope, trustedWallTime(), ownerGeneration, budget, correlationId),
+          this.catchUpToEarned(scope, wallTime(), ownerGeneration, budget, correlationId),
         ));
       const attempted = performance.now();
       try {
@@ -1059,12 +1133,14 @@ export class PostgreSqlCommandOwner {
           if (run.earned === undefined) throw error;
           // The boundaries ran as their own step; the command's transaction runs again after them.
           // On a place's memory that step goes into its batches, and the memory stays.
+          const boundaryAt = trustedWallTime();
+          settledAt = boundaryAt;
           const facts = place?.journal.clockFacts(scope);
           if (place !== undefined && facts !== undefined)
-            await this.boundaryInPlace(place, scope, facts, trustedWallTime(), budget);
+            await this.boundaryInPlace(place, scope, facts, boundaryAt, budget);
           else
             await apart(() =>
-              this.boundaryStep(scope, trustedWallTime(), ownerGeneration, budget, correlationId),
+              this.boundaryStep(scope, boundaryAt, ownerGeneration, budget, correlationId),
             );
           this.retried(scope, "catching_up");
         }
@@ -1074,7 +1150,11 @@ export class PostgreSqlCommandOwner {
           ++budget.used > OVERDUE_DEADLINE_LIMIT
         )
           throw error;
-        else this.retried(scope);
+        else {
+          // Time under the new policy is read afresh.
+          settledAt = undefined;
+          this.retried(scope);
+        }
       }
     }
   }
@@ -1517,6 +1597,12 @@ export class PostgreSqlCommandOwner {
       `route:${input.scope.spaceId}:${authorization.principalId}`,
       route,
     ) ?? route());
+    const visitors = async () =>
+      this.carryingVisitors(
+        authorization,
+        input.scope,
+        await this.reader.installedResources(authorization, input.scope, ["policies", "spaces"]),
+      );
     const previewHead = previewPrefix
       ? await this.reader.clockOwner(input.scope, ownerGeneration, undefined, context.correlationId)
       : undefined;
@@ -1637,14 +1723,10 @@ export class PostgreSqlCommandOwner {
           : {}),
         ...(isVisitorCommand(command.type)
           ? {
-              visitors: await this.carryingVisitors(
-                authorization,
-                input.scope,
-                await this.reader.installedResources(authorization, input.scope, [
-                  "policies",
-                  "spaces",
-                ]),
-              ),
+              visitors: await (place?.journal.remember(
+                `visitors:${input.scope.worldId}:${authorization.principalId}`,
+                visitors,
+              ) ?? visitors()),
             }
           : {}),
         ...(kernel ? { kernel } : {}),
@@ -1677,8 +1759,7 @@ export class PostgreSqlCommandOwner {
     const policyVersion = facts.policy.version;
     if (!facts.policy.running) return { policyVersion };
     const earned = clockEarnedSimulationTime(facts.policy, wallTime);
-    if (facts.continuation || (facts.nextDueAt !== null && facts.nextDueAt <= earned))
-      return undefined;
+    if (facts.continuation || dueBefore(facts, earned)) return undefined;
     return earned > facts.simulationTime ? { earned, policyVersion } : { policyVersion };
   }
 
@@ -1817,7 +1898,7 @@ export class PostgreSqlCommandOwner {
     for (;;) {
       if (owner === undefined || owner.previewStopped || !owner.policy.running) return undefined;
       const earned = clockEarnedSimulationTime(owner.policy, wallTime);
-      if (!owner.continuation && (owner.nextDueAt === null || owner.nextDueAt > earned))
+      if (!owner.continuation && !dueBefore(owner, earned))
         return earned > owner.simulationTime
           ? { earned, policyVersion: owner.policy.version }
           : undefined;
@@ -2507,7 +2588,8 @@ export class PostgreSqlCommandOwner {
   }
   /**
    * Asks the space's mode and budgets, and finds its hook, before a call outside any turn: the
-   * personal-details judge's, or a private game's character's (`private_character`).
+   * personal-details judge's, or a private game's character's (`private_character`) or referee's
+   * (`private_referee`).
    */
   async personalDetailsAdmission(
     authorization: RuntimeAuthorizationContext,
@@ -2693,6 +2775,14 @@ export function clockAdvanceComplete(owner: ClockOwnerState, through: bigint): b
 function nextThrough(owner: Pick<ClockOwnerState, "nextDueAt" | "simulationTime">): bigint {
   const { nextDueAt, simulationTime } = owner;
   return nextDueAt === null || nextDueAt < simulationTime ? simulationTime : nextDueAt;
+}
+
+/** Whether work is due at or before the time an act runs at: `earned`, or stored time when later. */
+function dueBefore(
+  { nextDueAt, simulationTime }: Pick<ClockOwnerState, "nextDueAt" | "simulationTime">,
+  earned: bigint,
+): boolean {
+  return nextDueAt !== null && (nextDueAt <= earned || nextDueAt <= simulationTime);
 }
 
 /**

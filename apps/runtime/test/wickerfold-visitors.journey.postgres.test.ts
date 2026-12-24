@@ -163,7 +163,14 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
           crop: { id: "wick.crop-green-1", stage: "ripe", food: 0, wetness: 3301 },
           water: 2,
           food: 3,
+          seeds: 4,
+          fallow: false,
         },
+        sources: [
+          { id: "wick.barrel-lane", name: expect.any(String), water: expect.any(Number) },
+          { id: "wick.barrel-row", name: expect.any(String), water: expect.any(Number) },
+          { id: "wick.well", name: expect.any(String), water: expect.any(Number) },
+        ],
         report: {
           since: "100000",
           lines: [
@@ -171,6 +178,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
             "Day 1 08:00 the Stile bed reached sprout.",
             "Day 1 12:00 the Stile bed ripened, yielding 3 food.",
             `Day 1 13:00 ${guestB} moved 3 food from the Stile bed to the Stile bed basket.`,
+            `Day 1 13:00 ${guestB} gathered 3 seed from the Stile bed.`,
           ],
         },
         offers: [],
@@ -183,16 +191,18 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
         "Day 1 08:00 the Stile bed reached sprout.",
         "Day 1 12:00 the Stile bed ripened, yielding 3 food.",
         "Day 1 13:00 You moved 3 food from the Stile bed to the Stile bed basket.",
+        "Day 1 13:00 You gathered 3 seed from the Stile bed.",
       ]);
 
-      // The ripe bed is spent once harvested: A plants it again, waters it, and it ripens the next
-      // morning.
+      // The ripe bed is spent once harvested: A clears it, plants it again and waters it, and it
+      // ripens the next morning.
       expect(await commons(b.token, { kind: "plot-plant", plotId: STILE })).toMatchObject({
-        code: "not-holder",
+        code: "not-allowed",
       });
+      expect(await commons(a.token, { kind: "plot-clear", plotId: STILE })).toEqual(done);
       expect(await commons(a.token, { kind: "plot-plant", plotId: STILE })).toEqual(done);
       expect(await commons(a.token, { kind: "plot-plant", plotId: STILE })).toMatchObject({
-        code: "growing",
+        code: "occupied",
       });
       expect(await commons(a.token, { kind: "plot-water", plotId: STILE, quantity: 2 })).toEqual(
         done,
@@ -203,12 +213,14 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
       );
       const replanted = (await call("shared_plot", { token: a.token })).value;
       expect(replanted.plot).toMatchObject({ crop: { stage: "ripe", food: 0 }, food: 6 });
-      expect(replanted.report.lines.slice(4)).toEqual([
+      expect(replanted.report.lines.slice(5)).toEqual([
+        "Day 1 13:00 You cleared the Stile bed.",
         "Day 1 13:00 You planted the Stile bed again.",
         "Day 1 13:00 You watered the Stile bed with 2 water.",
         "Day 1 15:00 the Stile bed reached sprout.",
         "Day 2 07:00 the Stile bed ripened, yielding 3 food.",
         "Day 2 12:00 You moved 3 food from the Stile bed to the Stile bed basket.",
+        "Day 2 12:00 You gathered 3 seed from the Stile bed.",
       ]);
       return { token: a.token, plot: replanted };
     });

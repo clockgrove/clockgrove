@@ -3,11 +3,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { deskRequest, MediaDesk } from "../../apps/media-desk/cloudflare/desk-worker.mjs";
-import { readConfig } from "../../apps/media-desk/src/main.ts";
+import { MIN_CHECK_MICROUSD, readConfig } from "../../apps/media-desk/src/main.ts";
 import { DEFAULT_READER } from "../../apps/media-desk/src/ports.ts";
 import { declaredSecrets, readJson } from "../../infra/check-configuration.mjs";
 import {
   mediaDeskDefaultReader,
+  mediaDeskMinCheckMicrousd,
   secretSchema,
   worldEnvironmentSchema,
 } from "../../infra/environment-schema.ts";
@@ -220,6 +221,27 @@ describe("the deploy's check names each missing or wrong setting and its part, n
     });
     const desk = JSON.parse(deploy(schema.parse(all)).secrets.MEDIA_DESK_CONTAINER_ENV);
     expect(readConfig(desk).making?.reader.model).toBe(DEFAULT_READER);
+  });
+
+  it("takes a radio play's speech and line check together, and the desk starts with them", async () => {
+    const made = (change: object) =>
+      withDesk({ parts: ["making"], budgetMicrousd: 1, making: { ...making, ...change } });
+    const speech = { maxMicrousd: 5_000 };
+    const check = { maxMicrousd: MIN_CHECK_MICROUSD };
+    expect(mediaDeskMinCheckMicrousd).toBe(MIN_CHECK_MICROUSD);
+    for (const alone of [{ speech }, { check }])
+      expect(await refusal(made(alone))).toContain(
+        "mediaDesk.making: the making part's speech and check come together or not at all",
+      );
+    expect(
+      await refusal(made({ speech, check: { maxMicrousd: MIN_CHECK_MICROUSD - 1 } })),
+    ).toContain("mediaDesk.making.check.maxMicrousd");
+    const both = schema.parse(await made({ speech, check }));
+    const desk = JSON.parse(deploy(both).secrets.MEDIA_DESK_CONTAINER_ENV);
+    expect(readConfig(desk).making).toMatchObject({
+      speech: { maxCostMicrousd: 5_000 },
+      check: { maxCostMicrousd: MIN_CHECK_MICROUSD },
+    });
   });
 
   it("keeps the desk Worker's name from the world's own Worker", async () => {

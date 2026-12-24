@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { previewSeedProjection } from "@clockgrove/simulator";
-import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource, encodeResource, type VisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { build } from "esbuild";
@@ -88,7 +88,7 @@ function buildWorker(work: string) {
 /**
  * A lighthouse world, its visitors' policy letting guests into the shared space or not; or, with
  * `pack`, a world with no visitor policy at all (so no private games). `extra` adds visitor policy
- * fields and may shorten the in-world day, which a local clock advance pays for minute by minute.
+ * fields, or edits the policy, and may shorten the in-world day, which a local clock advance pays for minute by minute.
  */
 export async function startWorld(
   work: string,
@@ -96,7 +96,7 @@ export async function startWorld(
   sharedGuests: boolean,
   plain?: string,
   extra: {
-    policy?: Record<string, unknown>;
+    policy?: Record<string, unknown> | ((policy: VisitorPolicy) => Record<string, unknown>);
     dayLengthMs?: bigint;
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
@@ -110,7 +110,7 @@ export async function startWorld(
       ...policy,
       game: sharedGuests ? game : { points: game.points },
       ...(sharedGuests && { sharedGuests, narrator }),
-      ...extra.policy,
+      ...(typeof extra.policy === "function" ? extra.policy(policy) : extra.policy),
     }));
     const { manifest, resources } = source;
     const { dayLengthMs } = extra;

@@ -119,7 +119,7 @@ with an `integratedAt`, so nothing is integrated.
 Environment boundaries (phase and weather changes, deliveries, spoilage, growth stages, threshold
 crossings) are emitted only by an advance. If a lazy probe finds boundaries at or before earned time,
 or cannot finish within its event budget, catch-up first commits one lazy advance through them
-(boundary events only). The command then runs at earned time. Time never moves backwards. A paused
+(boundary events only); the command then runs at that time. Time never moves backwards. A paused
 clock earns nothing; the command runs at the current time.
 
 More than 8 steps (due deadlines, continuation chunks, boundary advances), or a refused boundary

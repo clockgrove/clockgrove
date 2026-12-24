@@ -96,7 +96,8 @@ included, and every discovery the referee could rule, from visitor entry without
 some play before or at victory, including optional points. Every reachable position must
 allow a win within the [turn limit](#turns-and-history) when reached by its shortest route.
 Walking back, repeating an action or any other cycle only spends turns, so it never traps
-the player. Undo and restart are outside the check.
+the player. Where characters with [days](#word-of-deeds) can help or teach, the search also lets a
+turn pass where the visitor stands, with a `listen`, a `touch` or a `hush`, to meet one as it comes. Undo and restart are outside the check.
 
 With [tests of skill](#tests-of-skill), the search also claims a good and a poor try of every act,
 so a point only a good try earns counts as attainable and no result may trap the player. It then
@@ -286,10 +287,20 @@ and another player's place is out of sight. This
 holds on every answer, the one that wins the game included.
 Every answer has `light`: `daylight` in a room not marked dark, `lantern` when a
 light the player senses makes a dark room visible, and `dark` otherwise.
+A private game's answer (not a cave's or an expedition's) has `moves`, how many times the player has changed place over the turns up
+to the one read. A dark room's look is named "Darkness" whichever room it is, so two answers with
+the same `moves` tell a light lit or put out from a move without saying which room it is.
 Keep canonical object ids in host rules and snapshots private.
 
-With standing sounds, `sounds` lists the descriptions audible now. A turn that stops
-or restores a sound includes `changes`. Call `whySounds()` for all active changes.
+With standing sounds, `sounds` lists the descriptions audible now. `heard` gives
+each one's description (`sound`, never its id), its `text` and, when it comes from another
+room, the `exit` it is heard through. A turn that stops
+or restores a sound includes `changes`; each change names its sound by its description in `sound`
+and, from another room, the `exit` it was heard through. Call `whySounds()` for all active changes.
+`heardSince` lists, in the same shape, the changes others' actions made this visitor hear since their
+own action before this answer's; it is absent when there are none. A caller tells new ones from those an
+earlier answer gave by `position`. In a game played in rounds it goes back as many of the visitor's
+actions as a round takes orders and has their own changes too, because a settled round is read, not answered.
 Each identifies the causing act by kind and journal position (`cause`) and the guest's
 hearing by its own `position`. A point with
 `when: { kind: "sound-stopped", soundId: "hum" }` cites that hearing in `why()`.
@@ -303,8 +314,9 @@ When the pack declares plain facts, every answer of an ordinary game carries `fa
 entry per fact the visitor's senses reach from where they stand, with `subject` (a shown
 thing id, a person id, or `"here"` for the place), `fact`, the `senses` that reach it,
 `value` and plain `words`. The place comes first, then things in view, things carried,
-and other visitors. Packs without facts answer exactly as before; caves and expeditions
-carry none.
+and other visitors. Packs without facts answer exactly as before. Caves and expeditions
+carry only what [fire, water, heat and cold](#fire-water-heat-and-cold) move: a place's `sky` and
+`water`, and a thing's `wetness`, `heat`, `holds` and `amount`.
 
 | Subject | sight | touch | smell | hearing |
 | --- | --- | --- | --- | --- |
@@ -330,7 +342,8 @@ It returns undefined for a subject not in the answer and never tells a tried fac
 
 ## Fire, water, heat and cold
 
-In an ordinary game, every thing whose `material` fact has an
+In every private game, [caves and expeditions](#elements-in-caves-and-expeditions) included, every
+thing whose `material` fact has an
 [element class](../../world-pack-sdk/docs/facts.md#element-classes) (or that declares `capacity`,
 `wetness` or `heat`) has a wetness, `dry`, `damp` or `soaked`, and a heat, `frozen`, `cold`,
 `warm`, `hot`, `burning` or `charred`. Things start dry and cold unless the author declares
@@ -341,7 +354,7 @@ The material's class decides how it takes water and fire. It is what the pack bu
 author set, never read from the material's words; a material without one is left alone. Characters
 are bodies, not things. A `sealed` `wetness` or `heat` never changes, a holder whose `holds` or
 `amount` is sealed refuses `pour` with `sealed`, and a thing whose `condition` or `mass` is sealed
-never catches fire.
+never catches fire: declared `burning` it starts `hot`, unless its `heat` is sealed too.
 
 | Cause | Effect |
 | --- | --- |
@@ -370,7 +383,8 @@ back empty if restored. The pieces of a broken thing start as wet, as hot and as
 In a [shared game](breakage.md#shared-games) a thing another visitor claimed takes no harm from what
 a visitor without the claimer's yes set going. Holding a flame to it, pouring onto it (unless it is
 burning) or pouring out of it is refused `not-yours`. A fire that visitor lit or carried there, and
-the sun, rain or water they carried the thing into, leave it as it is. Water still puts it out.
+the sun, rain or water they carried the thing into, leave it as it is. Water still puts it out. Nor
+does their fire take a part that [holds up](structures.md#consent) another's claimed one.
 
 A holder is a thing with a `capacity`; it holds `water`, `oil` or `grain`. `{ kind: "pour",
 objectId, into? }` pours a carried holder into another holder within reach, the excess spilling
@@ -392,7 +406,36 @@ wax when hot as "It is hot and has gone soft." by sight and touch; a holder's `h
 A visitor at a burning place gets `{ kind: "fire", sense, text }` in their feed as it begins:
 "A fire burns here.", "You smell smoke." and "You hear a fire crackle."; one exit away, the glow,
 smoke and crackle come through that exit ("Firelight flickers through the way to the south.").
-Only the senses the `visitor` body has.
+Only the senses the `visitor` body has. A fire already burning reaches a visitor as they come: when
+the game starts, starts over or they join, with that entry as the `cause`.
+
+### Elements in caves and expeditions
+
+Caves (played alone or together) and expeditions play by the same rules without being asked, and
+fire is off there too until `game.fire` is `true` beside `cave` or `expedition`. The game's own rules
+for a thing win. A cave's light, treasures, fork, trinkets, keys, tools and their targets, and an
+expedition's light and treasure, get wet, warm and hot but never burn (declared `burning`, they
+start `hot`), so `pack winnability`
+gives the same answer with or without element facts. The contents of an expedition's light are what
+`lightLeft` counts, so no fact tells them and pouring from it or into it is refused `sealed`.
+
+`pour`, and `hold` with a `targetId`, take a whole turn, as `wait` does: the collector walks, a lit
+expedition light burns one unit, and a fatal one is refused `confirm` first. They name what the
+player carries (else `not-carried`) and what is carried or in view (else `unknown-target`). `matter`,
+`facts` and the `fire` perceptions are as above. A `talk` to one of the pack's own characters leaves
+the elements still, as it leaves the cave and the light.
+
+In a cave, `{ kind: "restore", objectId }` at home puts back a thing that burned to ash, by its id or
+name: whole, dry and as warm as before it caught, where its ash lies. It takes a turn. Once
+someone joined, any visitor of the game can, not only its starter, and even after the cave is won or
+its turns run out, then from any room (a cave played alone has undo instead). It is refused `policy-denied` away from
+home and `not-broken` for a thing that has not burned. An expedition has undo and starting over only.
+Visitors who play a cave together share its fires and water, and each perceives a fire from their
+own place.
+
+The text sessions `world.cave` and `world.expedition` take these acts as `hold ["ID","TARGET"]`,
+`pour ["ID"]` or `pour ["ID","INTO"]` and, in a cave, `restore ["ID"]`: the pack ids as a JSON list.
+Nothing breaks in a cave or an expedition, so a thing's `mass` counts only for its ash.
 
 ## Fastenings
 
@@ -529,7 +572,7 @@ Each visitor reads only what is theirs. `history()` lists their own entries: the
 join, actions, hint requests and hints, hearings, credited points and perceptions. They are
 numbered from 1 in their own order, with every `cause` in those positions. A cause that was
 another visitor's action becomes the entry's own position. `why()` lists only
-their credited points. `whySounds()`, `hintCosts()` and the answer's `changes` list only their own.
+their credited points. `whySounds()`, `hintCosts()` and the answer's `changes` and `heardSince` list only their own.
 A hearing that another visitor's action caused leaves out `act`: the listener knows only the sound.
 `turn` counts only their own accepted actions. `snapshot().journal` stays the whole shared
 record for the host to store; never show it to a visitor. Before anyone joins, the visitor's
@@ -641,8 +684,8 @@ give a leg up.") or `busy`. An ask lapses when either of you moves away or leave
 
 A character answers at once. It refuses `declined` with its pack's `declines` line for the help
 that line names ("The Pilot will not: My back is not what it was."). Otherwise it helps when its
-kind's body can. A character never leaves its place, so a move while you lift with one is refused
-`stays`.
+kind's body can. A character stays where it helps until the help ends, whatever its day says, so a
+move while you lift with one is refused `stays`.
 
 A lift goes to the asker's hands, and the partner bears half. Either one's `move` takes both: the
 way must take each bearer's load and bear all they carry, and no one crossing steadies it. The
@@ -726,26 +769,55 @@ when no further hint is available.
 
 ## Ask the referee
 
-A player can describe an action in free text. `game.referee({ action, toolId?, targetId? })`
-returns the menu without a turn: `{ ok: true, request: { action, tool?, target?, conditions,
-offers } }`. With words alone, the menu lists discoveries and legal marks using things
-the player sees or carries, plus discoveries still within reach, including objects found
-by touch in the dark. Either public handle can constrain the marks. Each mark then
-includes `toolId`, `targetId` and their `tool` and `target` descriptions. With both handles,
-the descriptions appear on the request and each mark needs only its grade. Private games
-exclude strikes requiring confirmation. Validate action text first, since blank, malformed,
-NUL-containing or over-512-unit UTF-16 text throws. An empty menu refuses with `no-effect`.
-`won` and `turn-limit` refuse first, then a supplied pair resolves as for `use`.
+A player can describe an action in free text, in any language. `game.referee({ action, toolId?,
+targetId? })` returns the menu without a turn: `{ ok: true, request: { action, tool?, target?,
+conditions, scene, offers } }`. `scene` names the place, the things in view or carried and the
+people there, by the handles the offers use, and in `others` what else an act names by id (a held
+piece, know-how, a visitor or thing elsewhere). `scene.exits` describes each way by what the
+visitor sees of it: where it leads if they can tell, and in the light what shuts it. A cave's
+key guard is a lock that asks for its key and its tool guard is the thing that holds the way; which
+key, where it lies and a load limit stay the guard's refusal to tell. With words alone, the offers are, in ordinary games,
+caves and expeditions alike:
+
+- `{ kind: "act", act }` for every act the player could name there before the rules decide it
+  (`move`, `pickup`, `drop`, `put`, `use`, `light`, `extinguish`, `listen`, `touch`, `wait`, `talk`,
+  `give`, `recall`, and in a cave or an expedition `deposit` and `refill`), each naming its operands
+  by the handle that act takes. Where the pack sorts what things are made of, a cave or an
+  expedition offers `pour` and `hold`, and a cave at home `restore` for what burned. An ordinary
+  game also offers, where it has what they act on,
+  `unfasten`, `fasten`, `force`, `brace`, `hit`, `mend`, `bar`, `claim`, `allow`, `restore`, `pour`,
+  `hold`, `lift`, `leg-up`, `steady`, `accept`, `decline`, `let-go`, `teach`, `learn`, `read`,
+  `rest`, `show`, `pass`, `play`, `hush` and `shove`. `force` is offered for every way out, as a
+  brace on its far side is not seen, and `allow` for every thing the visitor claimed, wherever
+  they stand. Acts that carry the visitor's words (`say`, `whisper`, a
+  fastening's `word`, a talk's `topic`) and the app's `try` stay named actions;
+- `{ kind: "examine", sense, objectId? }` for `look`, `touch`, `smell` and `listen` at the place,
+  each thing and each person, other visitors in a cave included;
+- in an ordinary game, discoveries and legal marks using things the player sees or carries, plus
+  discoveries still within reach, including objects found by touch in the dark. Either public
+  handle constrains the marks, and then only marks are offered. Each mark then includes `toolId`,
+  `targetId` and their `tool` and `target` descriptions. With both handles, the descriptions appear
+  on the request and each mark needs only its grade.
+
+Private games exclude strikes requiring confirmation and a use or hit that would break its target. Validate action text first, since blank,
+malformed, NUL-containing or over-512-unit UTF-16 text throws. A menu with handles and no mark
+refuses with `no-effect`. A visitor who left gets `left` and no menu. `won` and `turn-limit` refuse first, then a supplied pair resolves as for
+`use`.
 
 The caller sends `{ kind: "referee", action, toolId?, targetId?, ruling }` with
 `{ kind: "none" }` or one offer, omitting descriptions. The game rebuilds the menu and
-refuses a choice outside it with `referee-unavailable` without spending a turn.
-`mark` applies a recorded strike mark and `found` makes a discovery, named in `found`.
-`none` and a ruling the rules turn down still take a turn. The answer has
-`ruling: { changed, reason, mark?, toolId?, targetId? }` with public IDs for inferred marks.
-The journal keeps the action with its proposal, the event
-`{ kind: "referee" }` and the ruling. The event never earns a point. `replay` and
-`resume` reapply the recorded proposal without a model.
+refuses a choice outside it with `referee-unavailable` without spending a turn; key order does not
+matter. `act` plays the named act exactly as `act(ruling.act)` would, and answers as it does with
+`ruling: { changed, reason, act }`; a refusal of the named act carries its own reason and takes no
+turn, and the journal records only the named act, so `replay`, `resume` and copies never ask a
+model. `examine` answers `ruling: { changed: false, reason }` with what that sense tells
+(`examineText`) and takes no turn. `none` refuses `no-effect` ("Nothing you can do here matches
+that. Try one of the actions look lists.") without a turn. `mark` applies a recorded strike mark
+and `found` makes a discovery, named in `found`; a mark or discovery the rules turn down still
+takes a turn. Their answer has `ruling: { changed, reason, mark?, toolId?, targetId? }` with public
+IDs for inferred marks. The journal keeps a mark's or discovery's action with its proposal, the
+event `{ kind: "referee" }` and the ruling. The event never earns a point. `replay` and `resume`
+reapply the recorded proposal without a model.
 
 Without a ruling, the action refuses with `referee-off`. When the caller could not get one,
 send `ruling: { refused }` with `referee-off`, `referee-budget` or `referee-unavailable`.
@@ -753,7 +825,8 @@ The action refuses with that code and takes no turn.
 
 ## Talk to characters
 
-In an ordinary game, each of `game.characters` stands at its `placeId`. `read().people` lists
+In an ordinary game, each of `game.characters` stands at its `placeId`, or where its day puts it
+([word of deeds](#word-of-deeds)). `read().people` lists
 those in the visitor's place as `kind: "inhabitant"`, after any other visitors there,
 `scene().people` gives the characters' ids and names (never another visitor's), and
 `talk` is offered there. Without characters, `read().people` holds only other visitors, the scene
@@ -786,7 +859,9 @@ never ask a model.
 
 Memories come from the active turns on demand; nothing extra is stored. A character remembers
 each accepted action that started or ended in its place, oldest first. If the place was lit for
-that turn, it saw the action; in the dark it only heard it. A talk there gives the question and
+that turn, it saw the action; in the dark it only heard it, as done by "someone" in a shared
+game, and a quiet one (taking, putting down or away, opening or fastening, asking to keep quiet)
+not at all. A talk there gives the question and
 the reply, whether to this character or another, and a `say` gives the words. In a one-visitor
 game the actor is always "the visitor"; in a shared game each visitor is named as the others
 know them ("Ana", or "Visitor n"); the request lists those names as `visitors`, and
@@ -876,6 +951,89 @@ A world deals new games only within those 2^24 draws. A visitor's `history()` le
 out, as it would let them work out every hand. Undo and start over restore hands with the turn.
 The winnability check and walkthrough hints do not model holdings or their `needs`.
 The host's journal and state name every piece: the world's owner sees every holding.
+
+## Word of deeds
+
+What a visitor does to a character's things or person is known only to the characters whose
+senses caught it, and to those they tell. Nothing holds a reputation for the game: every belief,
+fear and distrust is one character's own, folded from the active turns on demand like memories,
+so undo, replay and resume follow it and nothing extra is stored.
+
+**Days.** A character with `rounds` ([characters](../../world-pack-sdk/docs/visitors.md#characters))
+stands, for each of the game's accepted turns, where its day puts it; `people`, `talk` and its
+memories follow it there, and so do help, teaching and what it hears. One without stays at its
+`placeId`. One helping a visitor ([together](#together)) stays until the help ends and cannot be
+fetched meanwhile. A visitor leaving takes no turn, so one whose help that ends goes on with its day
+at the next turn, and whoever it met before stays met.
+
+**Deeds.** `took` is picking up a thing a character owns, alone or lifted with another, `forced` forcing a fastening (against
+the owner of its thing or place, if any), `shoved` the action `{ kind: "shove", characterId }` on
+a character here, and `returned`, a kind deed, putting down or away a thing where its owner
+stands. A shove has no other effect; a character elsewhere is refused `not-present`.
+
+**Perceiving.** A character where the deed happens sees, in the light, the doer's face (the
+visitor's `visitor-person-n` handle, never a guest id) and height (the visitor body's `height`
+fact, default `ordinary`), and the thing as it could tell it: one with `discoverBy` it never found
+is "something". In the dark it hears a forcing or a shove and learns no one, nor what was forced;
+a forcing is heard one or two passages away as well. Only a character shoved in the dark knows it
+was itself. A quiet taking in the dark, or out of sight, is known to no one.
+
+**Beliefs.** Each belief is `{ turn, kind, place?, heard?, thing?, owner?, about, sure, source,
+teller?, since }`: `place`, `thing` and `owner` once its senses, a trace or a teller gave them. A
+forcing heard from another room gives no `place`, only `heard: { at, distance, way? }`: where the
+hearer stood, how many passages off it was and the first exit toward it. Learning the place fills
+in that same belief, and a teller passes on only what its own belief holds. `sure`, `source`
+and `teller` how sure it is the deed happened, in basis points. `about` holds who did it apart:
+the face and height its senses or a teller gave, with their own `sure`, `source` and `teller`, so
+a crash heard surely and a face told doubtfully stay apart.
+Seen and heard are 9000, a trace 6000, and told `floor(min(teller's, 7500) × trust / 10000)`, the
+listener's trust in the teller (`trusts`, else 5000): told is always weaker than seen. These follow
+the kernel's [belief](../../kernel/docs/beliefs.md) and [relationship](../../kernel/docs/relationships.md)
+defaults. `session.beliefsOf(characterId)` gives the host one character's `beliefs` and
+`standings` (`{ face, fear, distrust }`); never show it to a visitor.
+
+**Telling.** At the end of each turn, characters standing together meet: each tells every other
+it trusts at least 5000 what that one holds less surely or knows less of. `{ kind: "hush",
+characterId }` asks a character here not to tell of the asker. It answers in `speech`: "The Pilot
+nods: they will keep it to themselves." and keeps quiet of that visitor from then on, or "The
+Keeper will not promise that." when it believes that visitor wronged it.
+
+**Fear and distrust.** A harm a character comes to believe of a face adds two thirds of its
+sureness of who did it to its distrust, a shove to its fear too (one deed seen: 6000), and only
+what it gains when it grows surer. Both ease 100 a turn, and 2500 once for each kind deed whose
+doer's face it comes to know.
+
+**Acts.** A talk request carries the character's `beliefs`, as lines it could say, and `acts`,
+what the rules let it do about the visitor before it, who is known only by a face seen in the
+light:
+
+| Act | Offered when | Effect |
+| --- | --- | --- |
+| `forgive` | it is sore at the visitor and knows a kind deed of theirs | fear and distrust go to 0 |
+| `refuse` | distrust 5000 or more | none beyond its words |
+| `fetch` | fear 5000 or more, and a character it trusts 5000 or more stands elsewhere | the most trusted comes to stand here for the rest of the game |
+| `guard` | it believes its property was harmed, by anyone | from then on, a `pickup` or `lift` of its things where it stands in the light is refused `guarded` |
+| `warn` | distrust 5000 or more and another visitor is here | the others here perceive "Keeper warns you about Ada." |
+| `question` | distrust under 5000, or a harm by someone of the visitor's height and no face | none beyond its words |
+
+`characterTalkPrompt` lists them; a model takes one by starting its answer with it in brackets,
+`[warn] Watch that one.`, and the tag is cut from the reply. With no valid tag the rules take the
+first offered in the table's order; with no model the reply is the act in the character's own words,
+such as "The Keeper turns away and will not deal with you.", source `fallback`. The journal keeps
+the reply's `act`, and `fetched` for a fetch, so replay never asks again; a journaled act the rules
+do not offer at that turn, or a fetch of anyone but the one they name, is refused
+`invalid-action`. A character a day or a fetch moves is where `people` puts it in `look`, the
+scene and every action's targeting too.
+
+**Traces.** A forced fastening stays broken where it was forced, and a walk into or out of a place
+whose `footing` fact is `soft` leaves the walker's prints there until rain falls
+(`game.rain`). A place whose `sky` fact is `covered` stays dry, and one whose `sky` is `rain`
+keeps no prints.
+While the place is lit, answers carry `traces`: "Someone forced the Chest: it is broken, the marks
+fresh." and "Prints cross the soft ground here, of someone tall.", a thing named as the reading
+visitor could tell it. A visitor who left reads, as everything else, what lay there when they left. A character standing in the
+light where a fastening was forced, lit after the turn's moves, reads it as a `trace` belief, with the height of the prints lying
+there, if any: a forcing it only heard gains that height.
 
 ## Play the humming stone cave
 
@@ -1109,8 +1267,9 @@ turn adds `speech` when someone spoke.
 
 The structured actions map onto cave commands: `move`, `pickup`, `drop` (sets
 a thing down, only at home), `deposit` (banks a carried treasure at home), `use`, `light`,
-`extinguish`, `listen`, `wait`, `say { text }`, `talk { characterId, topic? }` and
-`give { objectId, characterId }`. A `use` opens a guarded route only with
+`extinguish`, `listen`, `wait`, `say { text }`, `talk { characterId, topic? }`,
+`give { objectId, characterId }`, and `pour`, `hold` and `restore`
+([elements](#elements-in-caves-and-expeditions)). A `use` opens a guarded route only with
 `use: "open"`, the guard's own tool and its own target in the guard's room: an
 unknown or misplaced target is refused with `unknown-target`, any other tool or
 use with `target-unsupported`. Each accepted action adds the cave's own sentence

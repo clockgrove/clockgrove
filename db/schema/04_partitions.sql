@@ -71,7 +71,7 @@ $$;
 -- A transaction that locked a state first and later key-shares its head (any insert whose foreign
 -- key names the partition, such as a session or an artifact) deadlocks a command that holds that
 -- head FOR UPDATE and waits on the state.
-CREATE FUNCTION clockgrove.lock_partition_states(t text, w text, tl text, partitions text[]) RETURNS TABLE(partition_id text, document jsonb)
+CREATE FUNCTION clockgrove.lock_partition_states(t text, w text, tl text, partitions text[]) RETURNS SETOF text
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -80,11 +80,36 @@ BEGIN
    WHERE head.tenant_id = t AND head.world_id = w AND head.timeline_id = tl
      AND head.partition_id = ANY (partitions)
    ORDER BY head.tenant_id, head.timeline_id, head.partition_id FOR KEY SHARE;
-  RETURN QUERY SELECT state.partition_id, state.document FROM clockgrove.partition_states AS state
+  RETURN QUERY SELECT state.partition_id FROM clockgrove.partition_states AS state
    WHERE state.tenant_id = t AND state.world_id = w AND state.timeline_id = tl
      AND state.partition_id = ANY (partitions)
    ORDER BY state.partition_id FOR UPDATE;
 END $$;
+
+-- A partition's world rows as `[collection, row_key, value]`, in address order. Its caller reads them
+-- in one statement with the partition's state, or holds that state's lock, so both are one commit's.
+CREATE FUNCTION clockgrove.read_partition_rows(p_tenant text, p_timeline text, p_partition text) RETURNS jsonb
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT coalesce(jsonb_agg(jsonb_build_array(held.collection, held.row_key, held.value)
+           ORDER BY held.collection, held.row_key), '[]'::jsonb)
+    FROM clockgrove.partition_state_rows AS held
+   WHERE held.tenant_id = p_tenant AND held.timeline_id = p_timeline
+     AND held.partition_id = p_partition
+$$;
+
+-- The partitions of a timeline whose world holds the thing: one key lookup per partition.
+CREATE FUNCTION clockgrove.partitions_holding(p_tenant text, p_world text, p_timeline text, p_thing text) RETURNS SETOF text
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT state.partition_id
+    FROM clockgrove.partition_states AS state
+    JOIN clockgrove.partition_state_rows AS held USING (tenant_id, timeline_id, partition_id)
+   WHERE state.tenant_id = p_tenant AND state.world_id = p_world AND state.timeline_id = p_timeline
+     AND held.collection = 'thing' AND held.row_key = p_thing
+$$;
 
 CREATE FUNCTION clockgrove.resolve_ready_clock_principal(p_tenant text, p_world text, p_timeline text, p_space text) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER
@@ -194,6 +219,7 @@ CREATE FUNCTION clockgrove.world_process_deadline(p_document jsonb) RETURNS bigi
     SET search_path TO 'pg_catalog'
     AS $_$
 DECLARE
+  v_header jsonb;
   v_state jsonb;
   v_processes jsonb;
   v_section text;
@@ -203,8 +229,10 @@ DECLARE
   v_due bigint;
   v_min bigint;
 BEGIN
+  SELECT entry->1 INTO v_header
+    FROM jsonb_array_elements(p_document->1) AS entry WHERE entry->>0 = 'header';
   SELECT entry->1 INTO v_state
-    FROM jsonb_array_elements(p_document->1) AS entry WHERE entry->>0 = 'state';
+    FROM jsonb_array_elements(v_header->1) AS entry WHERE entry->>0 = 'state';
   FOREACH v_section IN ARRAY ARRAY['processes', 'promises'] LOOP
     v_field := CASE WHEN v_section = 'processes' THEN 'nextAt' ELSE 'deadline' END;
     SELECT entry->1 INTO v_processes
@@ -327,12 +355,28 @@ CREATE TABLE clockgrove.partition_states (
     CONSTRAINT partition_states_covered_head_sequence_check CHECK ((covered_head_sequence >= 0)),
     CONSTRAINT partition_states_document_check CHECK ((jsonb_typeof(document) = 'array'::text)),
     CONSTRAINT partition_states_document_hash_check CHECK ((document_hash ~ '^[0-9a-f]{64}$'::text)),
-    CONSTRAINT partition_states_document_version_check CHECK ((document_version = 2)),
+    CONSTRAINT partition_states_document_version_check CHECK ((document_version = 3)),
     CONSTRAINT partition_states_revision_check CHECK ((revision >= 0)),
     CONSTRAINT partition_states_state_hash_check CHECK ((state_hash ~ '^[0-9a-f]{64}$'::text))
 );
 
 ALTER TABLE ONLY clockgrove.partition_states FORCE ROW LEVEL SECURITY;
+
+-- A partition's world, one row per thing and per per-thing record (issue 1964); `collection` and
+-- `row_key` are the kernel's row address, and `value` is the row's typed canonical node. The rest of
+-- the world is the header in `partition_states.document`, and `partition_states.state_hash` covers
+-- the header and every row. A command changes a row by deleting it and inserting its new value.
+CREATE TABLE clockgrove.partition_state_rows (
+    tenant_id text NOT NULL,
+    timeline_id text NOT NULL,
+    partition_id text NOT NULL,
+    collection text NOT NULL COLLATE pg_catalog."C",
+    row_key text NOT NULL COLLATE pg_catalog."C",
+    value jsonb NOT NULL,
+    CONSTRAINT partition_state_rows_value_check CHECK ((jsonb_typeof(value) = 'array'::text))
+);
+
+ALTER TABLE ONLY clockgrove.partition_state_rows FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE clockgrove.snapshots (
     tenant_id text NOT NULL,
@@ -369,6 +413,9 @@ ALTER TABLE ONLY clockgrove.partition_schedules
 
 ALTER TABLE ONLY clockgrove.partition_states
     ADD CONSTRAINT partition_states_pkey PRIMARY KEY (tenant_id, timeline_id, partition_id);
+
+ALTER TABLE ONLY clockgrove.partition_state_rows
+    ADD CONSTRAINT partition_state_rows_pkey PRIMARY KEY (tenant_id, timeline_id, partition_id, collection, row_key);
 
 ALTER TABLE ONLY clockgrove.snapshots
     ADD CONSTRAINT snapshots_pkey PRIMARY KEY (tenant_id, snapshot_id);
@@ -407,6 +454,9 @@ ALTER TABLE ONLY clockgrove.partition_schedules
 ALTER TABLE ONLY clockgrove.partition_states
     ADD CONSTRAINT partition_states_tenant_id_world_id_timeline_id_partition__fkey FOREIGN KEY (tenant_id, world_id, timeline_id, partition_id, space_id) REFERENCES clockgrove.timeline_partitions(tenant_id, world_id, timeline_id, partition_id, space_id);
 
+ALTER TABLE ONLY clockgrove.partition_state_rows
+    ADD CONSTRAINT partition_state_rows_state_fkey FOREIGN KEY (tenant_id, timeline_id, partition_id) REFERENCES clockgrove.partition_states(tenant_id, timeline_id, partition_id);
+
 ALTER TABLE ONLY clockgrove.snapshots
     ADD CONSTRAINT snapshots_tenant_id_world_id_timeline_id_partition_id_spac_fkey FOREIGN KEY (tenant_id, world_id, timeline_id, partition_id, space_id, stream_id) REFERENCES clockgrove.streams(tenant_id, world_id, timeline_id, partition_id, space_id, stream_id);
 
@@ -416,6 +466,8 @@ ALTER TABLE clockgrove.partition_schedules ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.partition_states ENABLE ROW LEVEL SECURITY;
 
+ALTER TABLE clockgrove.partition_state_rows ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE clockgrove.snapshots ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON clockgrove.clock_admissions USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
@@ -423,6 +475,8 @@ CREATE POLICY tenant_isolation ON clockgrove.clock_admissions USING (clockgrove.
 CREATE POLICY tenant_isolation ON clockgrove.partition_schedules USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
 
 CREATE POLICY tenant_isolation ON clockgrove.partition_states USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
+
+CREATE POLICY tenant_isolation ON clockgrove.partition_state_rows USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
 
 CREATE POLICY tenant_privacy_isolation ON clockgrove.snapshots USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class));
 
@@ -432,6 +486,12 @@ REVOKE ALL ON FUNCTION clockgrove.guard_partition_state() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.lock_partition_states(t text, w text, tl text, partitions text[]) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.lock_partition_states(t text, w text, tl text, partitions text[]) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.read_partition_rows(p_tenant text, p_timeline text, p_partition text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.read_partition_rows(p_tenant text, p_timeline text, p_partition text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.partitions_holding(p_tenant text, p_world text, p_timeline text, p_thing text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.partitions_holding(p_tenant text, p_world text, p_timeline text, p_thing text) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.resolve_ready_clock_principal(p_tenant text, p_world text, p_timeline text, p_space text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.resolve_ready_clock_principal(p_tenant text, p_world text, p_timeline text, p_space text) TO clockgrove_runtime;
@@ -446,6 +506,8 @@ GRANT SELECT,INSERT,DELETE ON TABLE clockgrove.clock_admissions TO clockgrove_ru
 GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.partition_schedules TO clockgrove_runtime;
 
 GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.partition_states TO clockgrove_runtime;
+
+GRANT SELECT,INSERT,DELETE ON TABLE clockgrove.partition_state_rows TO clockgrove_runtime;
 
 GRANT SELECT,INSERT ON TABLE clockgrove.snapshots TO clockgrove_runtime;
 

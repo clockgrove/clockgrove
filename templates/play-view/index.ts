@@ -29,6 +29,10 @@ function label(
       return `Go ${exit}`;
     case "talk":
       return `Talk to ${people.find((person) => person.id === characterId)?.name ?? characterId}`;
+    case "shove":
+      return `Shove ${people.find((person) => person.id === characterId)?.name ?? characterId}`;
+    case "hush":
+      return `Ask ${people.find((person) => person.id === characterId)?.name ?? characterId} to keep quiet`;
     case "pickup": {
       const things = look.ok ? look.entities : [];
       return `Pick up ${things.find((thing) => thing.id === objectId)?.name ?? objectId}`;

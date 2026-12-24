@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type Desk, MAX_BYTES } from "./desk.js";
 import type { Paintings, Pictures, Sounds, WhyStrips } from "./picture/index.js";
+import type { Radio } from "./radio/play.js";
 import { REFUSAL_STATUS, type Refusal } from "./refusals.js";
 import { loadUploadPage, PAGE_HEADERS } from "./upload.js";
 
@@ -130,6 +131,8 @@ function partOf(method: string | undefined, path: string): DeskPart | undefined 
   // Sounds are mixed, free, from the look file, as pictures are drawn from it.
   if (method === "POST" && (path === "/pictures" || path === "/sounds")) return "pictures";
   if (method === "POST" && ["/paintings", "/strips", "/why-strips"].includes(path)) return "making";
+  // A radio play speaks through paid models; a place's sound may need one made.
+  if (method === "POST" && (path === "/radio" || path === "/ambience")) return "making";
   if (path === "/upload" || path.startsWith("/upload/")) return "uploads";
   if (path === "/intake" || path === "/links" || path === "/erase") return "uploads";
   if (path === "/appeals" || ID.test(path)) return "uploads";
@@ -145,6 +148,7 @@ export function createDeskServer(
     readonly paintings?: Paintings;
     readonly whyStrips?: WhyStrips;
     readonly sounds?: Sounds;
+    readonly radio?: Radio;
     /** The parts that are on; all of them unless named. */
     readonly parts?: ReadonlySet<DeskPart>;
   },
@@ -222,7 +226,7 @@ export function createDeskServer(
   async function holder(
     request: IncomingMessage,
     response: ServerResponse,
-    kind: "picture" | "ambient_sound" | "comic_strip" = "picture",
+    kind: "picture" | "ambient_sound" | "comic_strip" | "voice" = "picture",
   ) {
     const may = await desk.mayMake(bearer(request), kind);
     if (typeof may !== "string") return may;
@@ -241,7 +245,7 @@ export function createDeskServer(
       response.setHeader("connection", "close");
       return send(response, 400, { error: "invalid-answer" });
     }
-    const made = pictures.picture(body.answer, body.before);
+    const made = pictures.picture(body.answer, body.before, body.seen);
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
     if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
     send(response, 200, { type: "image/svg+xml", svg: made.svg, alt: made.alt, view: made.view });
@@ -264,7 +268,7 @@ export function createDeskServer(
       ? await paintings.strip(passHolder, { panels: body.panels, before: body.before }, gone.signal)
       : await paintings.paint(
           passHolder,
-          { answer: body.answer, before: body.before, asked: body.asked },
+          { answer: body.answer, before: body.before, seen: body.seen, asked: body.asked },
           gone.signal,
         );
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
@@ -302,7 +306,7 @@ export function createDeskServer(
       response.setHeader("connection", "close");
       return send(response, 400, { error: "invalid-answer" });
     }
-    const made = await sounds.clip(body.answer, body.before);
+    const made = await sounds.clip(body.answer, body.before, body.seen);
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
     if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
     if (made === "busy") return send(response, 429, { error: "busy" });
@@ -312,6 +316,29 @@ export function createDeskServer(
       transcript: made.transcript,
       view: made.view,
     });
+  }
+
+  // A turn as a radio play for the holder of a pass naming `voice`, or the place's sound alone for
+  // one naming `ambient_sound`; a world whose look file gives no `radio` has neither.
+  async function radio(request: IncomingMessage, response: ServerResponse, alone: boolean) {
+    const plays = options.radio;
+    if (plays === undefined) return send(response, 404, { error: "no-radio" });
+    const passHolder = await holder(request, response, alone ? "ambient_sound" : "voice");
+    if (passHolder === undefined) return;
+    const body = await readJson(request, PICTURE_JSON_LIMIT);
+    if (body === undefined) {
+      response.setHeader("connection", "close");
+      return send(response, 400, { error: "invalid-answer" });
+    }
+    const gone = new AbortController();
+    response.on("close", () => gone.abort());
+    const asked = { answer: body.answer, world: body.world, before: body.before };
+    const made = alone
+      ? await plays.ambience(asked, gone.signal)
+      : await plays.play(passHolder, asked, gone.signal);
+    if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
+    if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
+    send(response, 200, made);
   }
 
   async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -357,6 +384,8 @@ export function createDeskServer(
     if (method === "POST" && path === "/strips") return painting(request, response, true);
     if (method === "POST" && path === "/why-strips") return whyStrip(request, response);
     if (method === "POST" && path === "/sounds") return sound(request, response);
+    if (method === "POST" && path === "/radio") return radio(request, response, false);
+    if (method === "POST" && path === "/ambience") return radio(request, response, true);
     if (method === "POST" && path === "/budget") {
       const budget = await desk.budget(bearer(request));
       return budget === undefined

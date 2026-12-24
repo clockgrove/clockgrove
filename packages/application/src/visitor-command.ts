@@ -156,7 +156,9 @@ const PLOT_ACTION_FIELDS: Readonly<Record<VisitorPlotAction["kind"], readonly st
   "plot-allow": ["plotId", "personaId", "uses"],
   "plot-water": ["plotId", "quantity"],
   "plot-harvest": ["plotId", "quantity"],
+  "plot-clear": ["plotId"],
   "plot-plant": ["plotId"],
+  "plot-fill": ["plotId", "sourceObjectId"],
 };
 
 function plotField(field: string, value: unknown): boolean {
@@ -282,22 +284,23 @@ const PLOT_FACT_FIELDS: Readonly<Record<VisitorPlotFact["action"], readonly stri
   "plot-allow": ["plotId", "helperPersonaId", "uses"],
   "plot-water": ["plotId", "plantId", "fromObjectId", "quantity", "wetness", "growth"],
   "plot-harvest": ["plotId", "plantId", "toObjectId", "quantity"],
+  "plot-clear": ["plotId", "plantId", "growth"],
   "plot-plant": ["plotId", "plantId", "growth"],
+  "plot-fill": ["plotId", "fromObjectId", "toObjectId", "quantity"],
 };
 
-/** The bigint fields of a watering's or planting's `growth.integrated` payload. */
+/** The bigint fields of a plot fact's `growth.integrated` payload. */
 const GROWTH_BIGINTS = ["growingMs", "wetnessRemainder", "integratedAt"] as const;
 
 /**
  * A visitor fact as its `visitor.commons` payload records it: journal payloads hold no bigint, so a
- * watering's or planting's `growth` carries its bigint fields as decimal strings. `replayCommons`
+ * watering's, clearing's or planting's `growth` carries its bigint fields as decimal strings. `replayCommons`
  * restores them.
  */
 export function recordedVisitorFact(
   fact: CommonsFact | VisitorPlotFact | VisitorTradeFact,
 ): CommonsFact | VisitorPlotFact | VisitorTradeFact | Record<string, unknown> {
-  if ((fact.action !== "plot-water" && fact.action !== "plot-plant") || fact.growth === null)
-    return fact;
+  if (!("growth" in fact) || fact.growth === null) return fact;
   const growth: Record<string, unknown> = { ...fact.growth };
   for (const field of GROWTH_BIGINTS) growth[field] = String(growth[field]);
   return { ...fact, growth };
@@ -319,10 +322,13 @@ function plotFact(record: Record<string, unknown>): VisitorPlotFact | undefined 
     typeof action === "string" && Object.hasOwn(PLOT_FACT_FIELDS, action)
       ? PLOT_FACT_FIELDS[action as VisitorPlotFact["action"]]
       : undefined;
+  // A harvest names the seed it yielded only when it yielded some.
+  const seeds = action === "plot-harvest" && "seeds" in record;
   if (
     fields &&
     typeof record.personaId === "string" &&
-    Object.keys(record).length === fields.length + 2 &&
+    Object.keys(record).length === fields.length + (seeds ? 3 : 2) &&
+    (!seeds || Number.isSafeInteger(record.seeds)) &&
     fields.every((field) =>
       field === "growth"
         ? record.growth === null ||
@@ -334,11 +340,7 @@ function plotFact(record: Record<string, unknown>): VisitorPlotFact | undefined 
           : plotField(field, record[field]),
     )
   ) {
-    if (
-      (record.action !== "plot-water" && record.action !== "plot-plant") ||
-      record.growth === null
-    )
-      return record as VisitorPlotFact;
+    if (!fields.includes("growth") || record.growth === null) return record as VisitorPlotFact;
     const growth = restoredGrowth(record.growth as Record<string, unknown>);
     return growth && ({ ...record, growth } as unknown as VisitorPlotFact);
   }
@@ -791,9 +793,7 @@ export function speechReceipt(event: StoredEvent): StoredEvent {
   return { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
 
-export interface VisitorMediaPayload extends VisitorMediaFact {
-  readonly spaceId: SpaceId;
-}
+export type VisitorMediaPayload = VisitorMediaFact & { readonly spaceId: SpaceId };
 
 export function decodeVisitorMedia(event: unknown): VisitorMediaPayload {
   if (!event || typeof event !== "object" || !("payload" in event) || !("payloadHash" in event))
@@ -805,7 +805,26 @@ export function decodeVisitorMedia(event: unknown): VisitorMediaPayload {
     !("objectId" in payload) ||
     !("spaceId" in payload) ||
     !("kind" in payload) ||
-    (payload.kind !== "recording" && payload.kind !== "photograph" && payload.kind !== "film") ||
+    (payload.kind !== "recording" && payload.kind !== "photograph" && payload.kind !== "film")
+  )
+    throw new PartitionStateIntegrityError("malformed-document");
+  // A brought thing's play names its desk item, never its words.
+  if ("mediaId" in payload) {
+    if (
+      typeof payload.mediaId !== "string" ||
+      !MEDIA_ITEM_ID.test(payload.mediaId) ||
+      Object.keys(payload).length !== 4 ||
+      computePayloadHash(payload) !== payloadHash
+    )
+      throw new PartitionStateIntegrityError("malformed-document");
+    return {
+      objectId: decodeOpaqueId(payload.objectId, "ObjectId"),
+      spaceId: decodeOpaqueId(payload.spaceId, "SpaceId"),
+      kind: payload.kind,
+      mediaId: payload.mediaId,
+    };
+  }
+  if (
     !("text" in payload) ||
     typeof payload.text !== "string" ||
     payload.text.trim() === "" ||

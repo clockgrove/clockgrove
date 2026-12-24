@@ -103,7 +103,7 @@ export interface ElementRules {
   readonly declared: ReadonlySet<string>;
   /** Things whose `wetness` or `heat`, or what they hold, the author sealed: these never change. */
   readonly sealed: Readonly<Record<"wetness" | "heat" | "contents", ReadonlySet<string>>>;
-  /** Things whose `condition` or `mass` the author sealed: they never catch fire. */
+  /** Things the game's rules protect, or whose `condition` or `mass` is sealed: never catch fire. */
   readonly unburnable: ReadonlySet<string>;
   readonly sky: ReadonlyMap<string, string>;
   readonly water: ReadonlyMap<string, string>;
@@ -124,6 +124,7 @@ function value(facts: readonly PlainFactRecord[], subject: string, fact: string)
 /**
  * The pack's element rules, or undefined when no thing has a sorted material, a capacity or a
  * state. A material no class sorts is left alone; `bodies`, the game's characters, are no things.
+ * What the game's own rules protect (`fireproof`) never burns, not even from the start.
  */
 export function elementRules(
   policy: {
@@ -133,6 +134,7 @@ export function elementRules(
     readonly game?: { readonly fire?: true };
   },
   bodies: ReadonlySet<string> = new Set(),
+  fireproof: Iterable<string> = [],
 ): ElementRules | undefined {
   const facts = policy.facts ?? [];
   if (!facts.length) return;
@@ -146,6 +148,16 @@ export function elementRules(
         status === "sealed" && names.includes(fact) ? [subject] : [],
       ),
     );
+  const shielded = new Set(fireproof);
+  const unburnable = sealing("condition", "mass");
+  const sealedHeat = sealing("heat");
+  /** Whether a thing may start burning: a sealed `burning` outlasts a seal on what would burn. */
+  const kindles = (id: string, kind: ElementClass | undefined) =>
+    fire &&
+    kind !== undefined &&
+    BURN_TURNS[kind] !== undefined &&
+    !shielded.has(id) &&
+    (!unburnable.has(id) || sealedHeat.has(id));
   const materials = new Map<string, ElementClass>();
   const capacity = new Map<string, number>();
   const declared = new Set<string>();
@@ -163,7 +175,7 @@ export function elementRules(
     if (kind) materials.set(id, kind);
     if (typeof holds === "number") capacity.set(id, holds);
     if (wetness !== undefined || heat !== undefined) declared.add(id);
-    if (heat === "burning" && !(fire && kind && BURN_TURNS[kind])) heat = "hot";
+    if (heat === "burning" && !kindles(id, kind)) heat = "hot";
     const substance = value(facts, id, "holds") as Pourable | undefined;
     const amount = (value(facts, id, "amount") as number | undefined) ?? 0;
     things[id] = {
@@ -190,10 +202,10 @@ export function elementRules(
     declared,
     sealed: {
       wetness: sealing("wetness"),
-      heat: sealing("heat"),
+      heat: sealedHeat,
       contents: sealing("holds", "amount"),
     },
-    unburnable: sealing("condition", "mass"),
+    unburnable: new Set([...unburnable, ...shielded]),
     sky: places("sky"),
     water: places("water"),
     start: { things, spilled: [] },
@@ -222,7 +234,29 @@ export type ElementRefusal =
   | "empty"
   | "mixed"
   | "invalid-action"
-  | "sealed";
+  | "sealed"
+  | "upholds";
+
+/** A pour or hold the elements turn down, in words naming the thing and what it was aimed at. */
+export function elementRefusalReason(
+  code: Exclude<ElementRefusal, "upholds">,
+  kind: ElementAct["kind"],
+  first: string,
+  other: string | undefined,
+) {
+  const second = other ?? "the ground";
+  const Upper = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
+  const refused = code === "no-effect" && kind === "pour" ? "not-a-holder" : code;
+  const reason = {
+    "no-effect": `Holding ${first} to ${second} changes nothing.`,
+    "not-a-holder": `${Upper(first)} holds nothing to pour.`,
+    empty: `${Upper(first)} is empty.`,
+    mixed: `${Upper(second)} holds something else; they would mix.`,
+    "invalid-action": "A thing cannot be poured into or held to itself.",
+    sealed: "What it holds stays as it is.",
+  }[refused];
+  return { code: refused, reason };
+}
 
 /** The world a turn's act left, as the elements find it. */
 export interface ElementWorld {
@@ -243,6 +277,11 @@ export interface ElementWorld {
   readonly placedBy: (id: string) => string | undefined;
   /** Whether another visitor claimed the thing and has not let `by` damage it. */
   readonly spared: (id: string, by: string) => boolean;
+  /**
+   * Whether burning the part `id` away, with the things `alight` gone too, would bring down a part
+   * another visitor claimed and has not let `by` damage.
+   */
+  readonly upholds: (id: string, by: string, alight: readonly string[]) => boolean;
 }
 
 /** One thing a turn burned to ash, and who set the fire. */
@@ -348,6 +387,61 @@ function spill(
   else spilled[index] = { ...spilled[index]!, amount: spilled[index]!.amount + amount };
 }
 
+/** Empty a holder onto the ground at `spaceId`, on record. */
+function empty(
+  draft: Draft,
+  spilled: Elements["spilled"][number][],
+  changes: ElementChange[],
+  id: string,
+  spaceId: string,
+) {
+  const { holds, amount, ...rest } = draft[id]!;
+  draft[id] = rest;
+  if (!holds || !amount) return;
+  const soaked = LIQUIDS.includes(holds);
+  changes.push({
+    kind: "spilled",
+    from: id,
+    onto: "ground",
+    spaceId,
+    substance: holds,
+    amount,
+    soaked,
+  });
+  spill(spilled, spaceId, holds, amount);
+}
+
+/** What broke spills what it held and passes its state to its pieces. */
+function breakApart(
+  rules: ElementRules,
+  draft: Draft,
+  spilled: Elements["spilled"][number][],
+  changes: ElementChange[],
+  { where, was, broken, pieces }: ElementWorld,
+) {
+  // A holder that broke or was used up spills where it was.
+  for (const id of rules.tracked) {
+    const at = where.get(id);
+    const place = at ?? was.get(id);
+    if (draft[id]!.holds && place && (!at || broken.has(id)))
+      empty(draft, spilled, changes, id, place.spaceId);
+  }
+  // Pieces start as wet, as hot and as far burned as the thing was.
+  for (const [piece, whole] of pieces) {
+    const { holds: _, amount: __, ...state } = draft[whole] ?? {};
+    if (draft[piece]) draft[piece] = { ...rules.start.things[piece]!, ...state };
+  }
+}
+
+/** The elements after things broke once the turn's own step was taken, as in a fire's collapse. */
+export function breakElements(rules: ElementRules, before: Elements, world: ElementWorld) {
+  const draft: Draft = { ...before.things };
+  const spilled = [...before.spilled];
+  const changes: ElementChange[] = [];
+  breakApart(rules, draft, spilled, changes, world);
+  return { elements: { things: draft, spilled }, changes };
+}
+
 function touching(a: Where, b: Where, aId: string, bId: string) {
   if (a.spaceId !== b.spaceId) return false;
   if (a.holder !== undefined && a.holder === b.holder) return true;
@@ -381,34 +475,12 @@ export function stepElements(
   const changes: ElementChange[] = [];
   const burned: BurnedThing[] = [];
   const heated = new Set<string>();
-  /** Empty a holder onto the ground at `spaceId`, on record. */
-  const empty = (id: string, spaceId: string) => {
-    const { holds, amount, ...rest } = draft[id]!;
-    draft[id] = rest;
-    if (!holds || !amount) return;
-    const soaked = LIQUIDS.includes(holds);
-    changes.push({
-      kind: "spilled",
-      from: id,
-      onto: "ground",
-      spaceId,
-      substance: holds,
-      amount,
-      soaked,
-    });
-    spill(spilled, spaceId, holds, amount);
-  };
-  // A holder that broke or was used up spills where it was.
-  for (const id of rules.tracked) {
-    const at = where.get(id);
-    const place = at ?? world.was.get(id);
-    if (draft[id]!.holds && place && (!at || world.broken.has(id))) empty(id, place.spaceId);
-  }
-  // Pieces start as wet, as hot and as far burned as the thing was.
-  for (const [piece, whole] of world.pieces) {
-    const { holds: _, amount: __, ...state } = draft[whole] ?? {};
-    if (draft[piece]) draft[piece] = { ...rules.start.things[piece]!, ...state };
-  }
+  const alightBut = (id: string) =>
+    rules.tracked.filter((other) => other !== id && burning(draft[other]));
+  /** Whether burning `id` away would bring down what another claimed and has not let one of `parties` damage. */
+  const upheld = (id: string, ...parties: (string | undefined)[]) =>
+    parties.some((by) => by !== undefined && world.upholds(id, by, alightBut(id)));
+  breakApart(rules, draft, spilled, changes, world);
   if (world.restored !== undefined && draft[world.restored]) {
     const thing = draft[world.restored]!;
     const { ash, ...rest } = unlit(thing);
@@ -420,7 +492,10 @@ export function stepElements(
     const hot = act.lit || burning(draft[act.objectId]);
     if (!hot || !rules.materials.has(act.targetId) || draft[act.targetId]?.ash)
       return { ok: false, code: "no-effect" };
+    const lit = burning(draft[act.targetId]);
     scorch(rules, draft, act.targetId, world.actor, changes);
+    if (!lit && burning(draft[act.targetId]) && upheld(act.targetId, world.actor))
+      return { ok: false, code: "upholds" };
     heated.add(act.targetId);
   } else if (act?.kind === "pour") {
     const from = draft[act.objectId];
@@ -461,7 +536,8 @@ export function stepElements(
     if (left > 0) {
       const onto = act.into !== undefined && room === undefined ? act.into : "ground";
       const soaked = LIQUIDS.includes(substance);
-      const spaceId = where.get(onto)?.spaceId ?? act.spaceId;
+      // Where the thing was when poured on: a character may carry it off in the same turn.
+      const spaceId = world.was.get(onto)?.spaceId ?? act.spaceId;
       changes.push({
         kind: "spilled",
         from: act.objectId,
@@ -521,7 +597,8 @@ export function stepElements(
     );
     const touched = near.find((other) => touching(at, where.get(other)!, id, other));
     if (touched !== undefined) {
-      if (!was) scorch(rules, draft, id, setter(touched), changes);
+      if (!was && !upheld(id, placer, draft[touched]!.by, world.placedBy(touched)))
+        scorch(rules, draft, id, setter(touched), changes);
       heated.add(id);
     } else if (near.length) {
       drier(rules, draft, id);
@@ -548,7 +625,7 @@ export function stepElements(
       objectId: id,
       ...(grams !== undefined && { ashGrams: ash!, goneGrams: grams - ash! }),
     });
-    empty(id, where.get(id)!.spaceId);
+    empty(draft, spilled, changes, id, where.get(id)!.spaceId);
   }
   return { ok: true, elements: { things: draft, spilled }, changes, burned };
 }

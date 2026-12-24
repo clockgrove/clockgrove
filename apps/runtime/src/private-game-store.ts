@@ -1,11 +1,21 @@
-import type { RunView } from "@clockgrove/contracts";
+import { evaluateDeliveryPolicy } from "@clockgrove/application";
+import type { DeliveryDecision, RunView } from "@clockgrove/contracts";
 import type { GameAnswer, GameEvent, GameStanding } from "@clockgrove/simulator";
+import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { base64url } from "jose";
 
 import { type CostRow, costTotals } from "./cost-totals.js";
 import { type callRecord, completion } from "./private-game-calls.js";
 
 import { GAME_EVENT_PAGE, type GameEventQuery } from "./private-game-events.js";
+import {
+  changedNews,
+  type NewsAgreement,
+  type NewsChange,
+  type NewsKind,
+  NO_NEWS,
+  newsConsent,
+} from "./private-game-news.js";
 
 type Call = ReturnType<typeof callRecord>;
 
@@ -107,10 +117,39 @@ function visitorView({ visitors, ...shared }: StoredState, guestId: string): Rec
 /** How long an invitation to join a game stays usable. */
 export const INVITATION_MS = 24 * 60 * 60 * 1000;
 
-async function invitationDigest(invitation: string) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(invitation));
+/** What the store keeps of an invitation, a pass or an ended token: its SHA-256 digest. */
+async function secretDigest(secret: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
   return base64url.encode(new Uint8Array(digest));
 }
+
+/**
+ * How long a pass stays usable (issue 2087): time to open another app and type a few words, and no
+ * more, since the words alone carry the visitor.
+ */
+export const PASS_MS = 10 * 60 * 1000;
+/** Five words of the 2,048 are 55 bits: past guessing in `PASS_MS` at any rate a world serves. */
+const PASS_WORDS = 5;
+
+const passWords = () =>
+  Array.from(
+    crypto.getRandomValues(new Uint16Array(PASS_WORDS)),
+    // The list's length divides 2^16, so every word is as likely.
+    (value) => wordlist[value % wordlist.length],
+  ).join(" ");
+
+/** A pass's words as issued, however a person typed them: any case, spacing or punctuation. */
+const spokenWords = (pass: string) =>
+  pass
+    .toLowerCase()
+    .match(/[a-z]+/gu)
+    ?.join(" ") ?? "";
+
+/**
+ * A token's digest without its signature: the signature covers these exact bytes, so no other
+ * spelling of the same token passes for another one.
+ */
+const tokenDigest = (token: string) => secretDigest(token.slice(0, token.lastIndexOf(".")));
 
 export type SqlValue = string | number | null;
 
@@ -249,6 +288,17 @@ export function openGameStore(db: GameSql, now: () => number) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS game_invitations_game ON game_invitations(game_id, created_at);
     CREATE INDEX IF NOT EXISTS game_invitations_expiry ON game_invitations(expires_at);
+    CREATE TABLE IF NOT EXISTS guest_passes (
+      viewer TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE, subject TEXT NOT NULL,
+      game_id TEXT REFERENCES games(id) ON DELETE CASCADE,
+      token TEXT NOT NULL, token_expires_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS guest_passes_game ON guest_passes(game_id);
+    CREATE INDEX IF NOT EXISTS guest_passes_expiry ON guest_passes(expires_at);
+    CREATE TABLE IF NOT EXISTS ended_tokens (
+      digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS ended_tokens_expiry ON ended_tokens(expires_at);
     CREATE TABLE IF NOT EXISTS game_call_viewers (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
       sequence INTEGER NOT NULL, viewer TEXT NOT NULL, PRIMARY KEY (game_id, sequence)
@@ -256,6 +306,16 @@ export function openGameStore(db: GameSql, now: () => number) {
     CREATE TABLE IF NOT EXISTS game_hosts (
       game_id TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
       host TEXT NOT NULL, subject TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS game_news (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      viewer TEXT NOT NULL, version INTEGER NOT NULL, agreement TEXT NOT NULL,
+      PRIMARY KEY (game_id, viewer)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS game_news_signals (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      viewer TEXT NOT NULL, event_id TEXT NOT NULL, version INTEGER NOT NULL, decision TEXT NOT NULL,
+      PRIMARY KEY (game_id, viewer, event_id)
     ) STRICT;
   `);
   db.query(
@@ -346,6 +406,20 @@ export function openGameStore(db: GameSql, now: () => number) {
   const withdrawInvitation = statement(
     "DELETE FROM game_invitations WHERE digest = ? AND game_id = ? RETURNING digest",
   );
+  const lapsePasses = statement("DELETE FROM guest_passes WHERE expires_at <= ?");
+  const forgetEnded = statement("DELETE FROM ended_tokens WHERE expires_at <= ?");
+  const keepPass = statement("INSERT OR REPLACE INTO guest_passes VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const passOf = first("SELECT * FROM guest_passes WHERE digest = ?");
+  const forgetPass = statement("DELETE FROM guest_passes WHERE digest = ?");
+  const endToken = statement("INSERT OR IGNORE INTO ended_tokens VALUES (?, ?)");
+  const ended = first("SELECT 1 FROM ended_tokens WHERE digest = ?");
+  /** `access`, with every pass and ended token past its time forgotten first. */
+  const passAccess = <T>(run: (time: number) => T): T =>
+    access((time) => {
+      lapsePasses(time);
+      forgetEnded(time);
+      return run(time);
+    });
   const insert = statement(`
     INSERT INTO games (id, owner, state, lifetime_ms, expires_at, started_at, turn, status)
     SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM games) < ? RETURNING id
@@ -519,6 +593,35 @@ export function openGameStore(db: GameSql, now: () => number) {
     }
   }
 
+  const newsRow = first(
+    "SELECT version, agreement FROM game_news WHERE game_id = ? AND viewer = ?",
+  );
+  const keepNews = statement(`
+    INSERT INTO game_news VALUES (?, ?, 1, ?) ON CONFLICT (game_id, viewer) DO UPDATE
+    SET version = version + 1, agreement = excluded.agreement
+    WHERE agreement <> excluded.agreement
+  `);
+  const forgetNews = statement("DELETE FROM game_news WHERE game_id = ? AND viewer = ?");
+  const signalCount = first(`
+    SELECT count(*) AS used FROM game_news_signals
+    WHERE game_id = ? AND viewer = ? AND decision ->> 'status' <> 'rejected'
+  `);
+  const signalRow = first(
+    "SELECT version, decision FROM game_news_signals WHERE game_id = ? AND viewer = ? AND event_id = ?",
+  );
+  const keepSignal = statement(`
+    INSERT INTO game_news_signals VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (game_id, viewer, event_id) DO UPDATE SET decision = excluded.decision
+  `);
+  const forgetSignals = statement("DELETE FROM game_news_signals WHERE game_id = ? AND viewer = ?");
+  const newsOf = (id: string, viewer: string) => {
+    const row = newsRow(id, viewer);
+    return {
+      version: Number(row?.version ?? 0),
+      agreement: row ? (JSON.parse(String(row.agreement)) as NewsAgreement) : NO_NEWS,
+      used: Number(signalCount(id, viewer)?.used),
+    };
+  };
   const callAudit = statement("INSERT INTO game_call_audit VALUES (?, ?, ?, ?, ?, ?)");
   return {
     key,
@@ -778,7 +881,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       | undefined
     > {
       const invitation = base64url.encode(crypto.getRandomValues(new Uint8Array(32)));
-      const digest = await invitationDigest(invitation);
+      const digest = await secretDigest(invitation);
       return access((time) => {
         const game = starter(id);
         if (!game) return undefined;
@@ -802,7 +905,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       caller: string,
       invitation: string,
     ): Promise<"ok" | "not-starter" | "unknown-invitation" | undefined> {
-      const digest = await invitationDigest(invitation);
+      const digest = await secretDigest(invitation);
       return access(() => {
         const game = starter(id);
         if (!game) return undefined;
@@ -836,7 +939,7 @@ export function openGameStore(db: GameSql, now: () => number) {
         };
       },
     ): Promise<Response | "invitation-refused" | "already-member" | "game-finished"> {
-      const digest = await invitationDigest(invitation);
+      const digest = await secretDigest(invitation);
       return access((time) => {
         const found = invitationGame(digest)?.game_id;
         if (typeof found !== "string") return "invitation-refused";
@@ -872,6 +975,75 @@ export function openGameStore(db: GameSql, now: () => number) {
         recordActivity(found, game.status);
         return log(found, viewer, call, response);
       });
+    },
+    /**
+     * Issues the guest `viewer` a pass, valid for `PASS_MS`: words that carry them, `subject` of
+     * the guest issuer, into another app, in game `id` or (null) the shared space. A new pass
+     * replaces their last. Only digests are kept, of the words and of the `token` that asked.
+     * Undefined when they are not in that game, or their token ended meanwhile.
+     */
+    async issuePass(
+      { viewer, subject, id }: { viewer: string; subject: string; id: string | null },
+      token: { credential: string; expiresAt: number },
+    ): Promise<{ pass: string; expiresAt: number } | undefined> {
+      const pass = passWords();
+      const [digest, asking] = await Promise.all([
+        secretDigest(pass),
+        tokenDigest(token.credential),
+      ]);
+      return passAccess((time) => {
+        if (ended(asking)) return undefined;
+        if (id !== null) {
+          const player = load(time, id, viewer);
+          if (!player) return undefined;
+          recordActivity(id, player.status);
+        }
+        const expiresAt = time + PASS_MS;
+        keepPass(viewer, digest, subject, id, asking, token.expiresAt, expiresAt);
+        return { pass, expiresAt };
+      });
+    },
+    /** The guest an unused, unexpired pass carries, and into which game; using nothing. */
+    async passHolder(
+      pass: string,
+    ): Promise<{ subject: string; viewer: string; id: string | null } | undefined> {
+      const digest = await secretDigest(spokenWords(pass));
+      return passAccess(() => {
+        const row = passOf(digest);
+        if (!row) return undefined;
+        const id = row.game_id === null ? null : String(row.game_id);
+        return { subject: String(row.subject), viewer: String(row.viewer), id };
+      });
+    },
+    /**
+     * Uses a pass once, in one transaction, and with `endOld` ends the token that asked for it.
+     * A game's pass is answered by `run` from its visitor's own view, logged as their call. A used,
+     * expired or unknown pass, or one to a game its visitor is no longer in, is undefined.
+     */
+    async usePass(
+      pass: string,
+      endOld: boolean,
+      run: (saved?: RecordState) => { response: Response; call: Call },
+    ): Promise<Response | undefined> {
+      const digest = await secretDigest(spokenWords(pass));
+      return passAccess((time) => {
+        const row = passOf(digest);
+        if (!row) return undefined;
+        const viewer = String(row.viewer);
+        const id = row.game_id === null ? undefined : String(row.game_id);
+        const player = id === undefined ? undefined : load(time, id, viewer);
+        if (id !== undefined && typeof player?.state !== "string") return undefined;
+        const { response, call } = run(player && visitorView(parsed(String(player.state)), viewer));
+        forgetPass(digest);
+        if (endOld) endToken(row.token!, row.token_expires_at!);
+        if (id === undefined || !player) return response;
+        recordActivity(id, player.status);
+        return log(id, viewer, call, response);
+      });
+    },
+    /** Whether its visitor ended this guest token as they carried on in another app. */
+    async tokenEnded(credential: string): Promise<boolean> {
+      return !!ended(await tokenDigest(credential));
     },
     /** The members of game `id` in join order, the starter first; empty for an unknown game. */
     members(id: string): { viewer: string; name: string | null }[] {
@@ -927,9 +1099,80 @@ export function openGameStore(db: GameSql, now: () => number) {
           if (!save(id, prior, player.status, caller, answer, standing, journal, own, departed))
             throw new Error("Game changed inside its transaction");
           forgetMember(id, departed);
+          forgetNews(id, departed);
+          forgetSignals(id, departed);
         }
         recordActivity(id, player.status);
         return log(id, caller, call, response);
+      });
+    },
+    /**
+     * `viewer`'s own agreement to be told of news in game `id`, after making `change` when given;
+     * the plain reason when it cannot be made, undefined when they are not a member. It lives beside
+     * the game, never in its journal or call records, and goes when the game or its member does.
+     */
+    news(
+      id: string,
+      viewer: string,
+      offered: readonly NewsKind[],
+      change?: NewsChange,
+    ): { agreement: NewsAgreement; used: number } | string | undefined {
+      return access((time) => {
+        const player = load(time, id, viewer);
+        if (!player) return undefined;
+        recordActivity(id, player.status);
+        if (change) {
+          const { agreement, used } = newsOf(id, viewer);
+          const next = changedNews(agreement, change, offered, used);
+          if (typeof next === "string") return next;
+          keepNews(id, viewer, JSON.stringify(next));
+        }
+        const { agreement, used } = newsOf(id, viewer);
+        return { agreement, used };
+      });
+    },
+    /**
+     * Whether the world may tell `viewer` now that `eventId`, news of `kind`, happened while they
+     * were away. The engine's delivery policy decides, reading their agreement as its consent.
+     * Approved and delayed signals count toward the limit; ask again with the same `eventId` to
+     * settle a delayed one, which is refused for good if the agreement changed since it was held.
+     * A settled one answers `deduplicated` when asked again, so it is sent once. `handle` comes only
+     * with an approval under the agreement as it stands.
+     */
+    signal(
+      id: string,
+      viewer: string,
+      kind: NewsKind,
+      eventId: string,
+    ): DeliveryDecision & {
+      disposition: "recorded" | "deduplicated";
+      handle: string | null;
+    } {
+      return access((time) => {
+        const { agreement, version, used } = newsOf(id, viewer);
+        const held = signalRow(id, viewer, eventId);
+        const before = held && (JSON.parse(String(held.decision)) as DeliveryDecision);
+        const asked = held ? Number(held.version) : version;
+        const handleFor = ({ status }: DeliveryDecision) =>
+          status === "approved" && asked === version ? agreement.handle : null;
+        if (before && before.status !== "delayed")
+          return { ...before, disposition: "deduplicated", handle: handleFor(before) };
+        let decision = evaluateDeliveryPolicy(
+          {
+            policyVersion: "delivery-policy-v1",
+            reason: { kind: "subscription", id: eventId },
+            consentVersion: asked,
+            urgency: "normal",
+            quietHoursBehavior: "delay",
+          },
+          version ? newsConsent(agreement, kind, version, used) : undefined,
+          new Date(time),
+        );
+        if (decision.status !== "rejected" && !before && used >= agreement.limit)
+          decision = { ...decision, status: "rejected", reason: "budget_exhausted" };
+        if (before || decision.status !== "rejected")
+          keepSignal(id, viewer, eventId, asked, JSON.stringify(decision));
+        return { ...decision, disposition: "recorded", handle: handleFor(decision) };
       });
     },
     complete(

@@ -3,6 +3,7 @@ import {
   type ConversationParticipant,
   citedSummaryContent,
   type DocumentCandidate,
+  estimateTokens,
   type MemoryCandidate,
   memoryKey,
   operationRefusal,
@@ -802,9 +803,9 @@ export class PostgreSqlActorDocuments {
         };
       };
       // Recalled episode text may hold more than the indexed one, so every budget check
-      // (overflow, menu, restored selection, admission) costs an episode by its recalled text.
+      // (overflow, menu, restored selection, admission) costs an episode by its recalled text: the
+      // whole one, or its cut one when only that fits the context.
       const recalled = new Map<string, string>();
-      const encoder = new TextEncoder();
       const estimate = async (
         entries: readonly RankedMemoryCandidate[],
       ): Promise<RankedMemoryCandidate[]> => {
@@ -813,14 +814,20 @@ export class PostgreSqlActorDocuments {
         );
         if (episodes.length) {
           await bound();
-          for (const [key, text] of await this.memories(tenantId, sessionId, episodes))
-            recalled.set(key, text);
+          const renderings = await this.memoryRenderings(tenantId, sessionId, episodes);
+          for (const item of episodes) {
+            const texts = renderings.get(memoryKey(item));
+            if (texts === undefined) continue;
+            const fits = (text: string) =>
+              admit([{ ...item, tokens: estimateTokens(text) }]).length > 0;
+            // Only an episode that also has a cut rendering leaves a choice.
+            const text = texts.length > 1 ? texts.find(fits) : undefined;
+            recalled.set(memoryKey(item), text ?? texts[0]);
+          }
         }
         return entries.map((item) => {
           const text = item.withheldBy === undefined ? recalled.get(memoryKey(item)) : undefined;
-          return text === undefined
-            ? item
-            : { ...item, tokens: tokensOfBytes(encoder.encode(text).length) };
+          return text === undefined ? item : { ...item, tokens: estimateTokens(text) };
         });
       };
       // Recheck current authorization, disclosure, revision and hash. The old menu
@@ -1113,6 +1120,7 @@ export class PostgreSqlActorDocuments {
   /**
    * The cited memories' texts in one read, keyed by `memoryKey`: each by its key within the
    * session's scope (`actor_memory_scope`, the turn's own), as RLS admits it. A hidden one is absent.
+   * An episode with a cut rendering reads as the one its recorded cost names, else as the whole.
    */
   async memories(
     tenantId: string,
@@ -1120,6 +1128,23 @@ export class PostgreSqlActorDocuments {
     cited: readonly MemoryCandidate[],
     historical = false,
   ): Promise<ReadonlyMap<string, string>> {
+    const costs = new Map(cited.map((memory) => [memoryKey(memory), memory.tokens]));
+    const renderings = await this.memoryRenderings(tenantId, sessionId, cited, historical);
+    return new Map(
+      [...renderings].map(([key, texts]) => [
+        key,
+        texts.find((text) => estimateTokens(text) === costs.get(key)) ?? texts[0],
+      ]),
+    );
+  }
+
+  /** Each cited memory's text; an episode quoting overlong brought words also has a cut one after it. */
+  private async memoryRenderings(
+    tenantId: string,
+    sessionId: string,
+    cited: readonly MemoryCandidate[],
+    historical = false,
+  ): Promise<ReadonlyMap<string, readonly [string, ...string[]]>> {
     if (cited.length === 0) return new Map();
     const found = await this.client.query(
       `SELECT item.source_kind, item.source_id, item.revision, item.content, NULL::integer AS chunk_ordinal
@@ -1176,6 +1201,8 @@ export class PostgreSqlActorDocuments {
         const content = String(row.content);
         const recall =
           row.source_kind === "episode" ? recalled.get(String(row.source_id)) : undefined;
+        const whole = recall === undefined ? content : recalledEpisodeText(content, recall);
+        const cut = recall === undefined ? content : recalledEpisodeText(content, recall, true);
         return [
           memoryKey({
             kind: row.source_kind as MemoryCandidate["kind"],
@@ -1183,7 +1210,7 @@ export class PostgreSqlActorDocuments {
             revision: Number(row.revision),
             ...(row.chunk_ordinal == null ? {} : { chunkOrdinal: Number(row.chunk_ordinal) }),
           }),
-          recall === undefined ? content : recalledEpisodeText(content, recall),
+          whole === cut ? [whole] : [whole, cut],
         ];
       }),
     );

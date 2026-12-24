@@ -7,23 +7,31 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
 import deskWorker, { MediaDesk } from "../../apps/media-desk/cloudflare/desk-worker.mjs";
+import { readySet } from "../../apps/media-desk/src/radio/set.ts";
 import {
   mediaDeskConfig,
   mediaDeskFetch,
   mediaDeskSigner,
 } from "../../apps/runtime/src/media-desk.ts";
-import { MediaDeskPictures, MediaDeskSounds } from "../../packages/client/src/index.ts";
+import {
+  MediaDeskPictures,
+  MediaDeskRadio,
+  MediaDeskSounds,
+} from "../../packages/client/src/index.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 import {
   mediaDeskDeployment,
   mediaDeskPlan,
   mediaDeskPreflight,
+  mediaDeskWorldFiles,
+  withMediaDeskFiles,
 } from "../../scripts/ci/media-desk-deploy.mjs";
 import { readWorld, readWorldEnvironment } from "../../scripts/world/repository.mjs";
 import * as scratch from "../cloud/scratch-worlds.mjs";
@@ -36,6 +44,14 @@ const making = {
   painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 50_000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 50_000 },
   reader: { maxMicrousd: 5_000 },
+  speech: { maxMicrousd: 5_000 },
+  check: { maxMicrousd: 1_000 },
+};
+const radio = {
+  narrator: "fable",
+  inhabitant: "echo",
+  visitor: "nova",
+  places: { "Cave mouth": { ambience: "drip" } },
 };
 const deskSecrets = [
   "MEDIA_DESK_OWNER_TOKEN",
@@ -89,6 +105,16 @@ async function worldWithDesk() {
   const secrets = JSON.parse(await readFile(file(".secrets"), "utf8"));
   secrets.secrets.push(...deskSecrets.map((secret) => ({ name: secret, consumer: "media-desk" })));
   await writeFile(file(".secrets"), JSON.stringify(secrets));
+  // Its look file, with the voices of its radio play, and its own sound set.
+  const picture = path.join(directory, "picture");
+  await cp(path.join(root, "apps/media-desk/test/fixtures/pictures/ink/picture"), picture, {
+    recursive: true,
+  });
+  const look = JSON.parse(await readFile(path.join(picture, "look.json"), "utf8"));
+  await writeFile(path.join(picture, "look.json"), JSON.stringify({ ...look, radio }));
+  await mkdir(path.join(directory, "sounds"));
+  await writeFile(path.join(directory, "sounds/drip.wav"), readySet().get("water")!.bytes);
+  await writeFile(path.join(directory, "sounds/set.json"), JSON.stringify({ drip: "drip.wav" }));
   return directory;
 }
 
@@ -186,14 +212,23 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
   ]);
   expect(mediaDeskPreflight(config, secrets, env)).toEqual([]);
 
+  // The world's look file and sound set, read as the desk will read them.
+  const files = await mediaDeskWorldFiles(config, world.directory);
+  expect(files).toEqual({
+    picture: path.join(world.directory, "picture"),
+    sounds: path.join(world.directory, "sounds"),
+  });
+
   // Its dry run: what the one deploy would create, and where.
-  expect(mediaDeskPlan(config, world, environment)).toEqual({
+  expect(mediaDeskPlan(config, world, environment, files)).toEqual({
     parts: ["pictures", "making"],
     url: `https://${scratch.harbour.host}/media-desk`,
     worker: name("media-desk"),
     container: { name: name("media-desk"), region: "WNAM", instanceType: "standard-1" },
     durableObjectLocationHint: "wnam",
     bucket: { name: name("media"), locationHint: "wnam" },
+    look: "picture/look.json",
+    soundSet: "sounds/set.json",
     keys: "the world's and the desk's Ed25519 keys, made by OpenTofu",
     world: ["MEDIA_DESK", "MEDIA_DESK_SIGNING_JWK"],
     secrets: deskSecrets,
@@ -205,8 +240,24 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
     world: randomBytes(32).toString("base64"),
     desk: randomBytes(32).toString("base64"),
   };
-  const deployment = mediaDeskDeployment({ config, world, environment, seeds, env, root });
+  const deployment = mediaDeskDeployment({ config, world, environment, seeds, env, root, files });
   const deskEnv = JSON.parse(deployment.secrets.MEDIA_DESK_CONTAINER_ENV);
+
+  // The image's build finds the world's files where the desk's settings say, and nothing of an
+  // earlier world; none is left in the checkout after it. A copy stands in for the image.
+  const checkout = await mkdtemp(path.join(tmpdir(), "desk-image-"));
+  const image = await mkdtemp(path.join(tmpdir(), "desk-image-"));
+  await mkdir(path.join(checkout, "apps/media-desk/world/other"), { recursive: true });
+  await withMediaDeskFiles(checkout, files, () => cp(checkout, image, { recursive: true }));
+  expect(await readdir(path.join(checkout, "apps/media-desk"))).toEqual([]);
+  expect((await readdir(path.join(image, "apps/media-desk/world"))).sort()).toEqual([
+    "picture",
+    "sounds",
+  ]);
+  for (const setting of ["MEDIA_DESK_LOOK_DIR", "MEDIA_DESK_SOUND_SET"]) {
+    expect(deskEnv[setting]).toMatch(/^\/clockgrove\/apps\/media-desk\/world\//u);
+    deskEnv[setting] = deskEnv[setting].replace("/clockgrove", image);
+  }
 
   // The desk, started as its image starts it, with that environment; its bucket's endpoint is the
   // stand-in's.
@@ -279,7 +330,21 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
     const sounds = new MediaDeskSounds(options);
     sounds.useSettings(settings);
     await sounds.clip(answers.ada[1]);
-    expect(asked).toEqual([`${worldConfig.url}/pictures`, `${worldConfig.url}/sounds`]);
+    // The place's own sound, by the world's look file and from its own set: no model is called.
+    const play = new MediaDeskRadio(options);
+    play.useSettings(settings);
+    play.sound(true);
+    const place = await play.place({
+      ...answers.ada[1],
+      look: { ...answers.ada[1].look, name: "Cave mouth" },
+    });
+    expect(place, stderr).toMatchObject({
+      type: "audio/mpeg",
+      transcript: [{ name: "Cave mouth: drip." }],
+    });
+    expect(asked).toEqual(
+      ["pictures", "sounds", "ambience"].map((route) => `${worldConfig.url}/${route}`),
+    );
 
     // Uploads are off on this desk, and say so.
     const upload = await deskFetch(`${worldConfig.url}/upload/intake`, { method: "POST" });
@@ -291,3 +356,26 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
     if (desk.exitCode === null) await once(desk, "exit");
   }
 }, 120_000);
+
+it("stops before anything is applied at a look file or sound set the desk would refuse, or a radio play with no voices", async () => {
+  const world = await readWorld(await worldWithDesk());
+  const { config } = await readWorldEnvironment(world, environment);
+  const check = () => mediaDeskWorldFiles(config, world.directory);
+  const look = path.join(world.directory, "picture/look.json");
+  const whole = JSON.parse(await readFile(look, "utf8"));
+  await writeFile(
+    look,
+    JSON.stringify({ ...whole, radio: { ...radio, narrator: "Morgan Freeman" } }),
+  );
+  await expect(check()).rejects.toThrow(
+    "media desk not ready: picture/look.json: look.json radio.narrator: must be one of the voice styles",
+  );
+  await writeFile(look, JSON.stringify({ ...whole, radio: undefined }));
+  await expect(check()).rejects.toThrow("mediaDesk.making.speech: a radio play needs its voices");
+  await writeFile(look, JSON.stringify(whole));
+  await writeFile(path.join(world.directory, "sounds/set.json"), '{ "drip": "gone.wav" }');
+  await expect(check()).rejects.toThrow("media desk not ready: sounds/set.json: ");
+  await rm(path.join(world.directory, "sounds"), { recursive: true });
+  await symlink("/etc/hostname", path.join(world.directory, "picture/extra.png"));
+  await expect(check()).rejects.toThrow("picture/extra.png is a symbolic link");
+});

@@ -278,8 +278,8 @@
   },
   "test/clock-boundaries.postgres.test.ts": {
     "tier": 0,
-    "seconds": 1.8,
-    "claim": "Finishes an immutable accepted continuation after cap reduction without admitting its target again"
+    "seconds": 3.2,
+    "claim": "Finishes an accepted continuation after cap reduction without admitting its target again, and answers acts on a running clock in a world with a water holder"
   },
   "test/clock-schedule-boundaries.postgres.test.ts": {
     "tier": 0,
@@ -1018,7 +1018,7 @@
   },
   "test/schema-upgrade.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 10,
+    "seconds": 17,
     "claim": "A signed-in player resumes private games and reads the same journal and personal cursor after a deploy upgrades a populated database."
   },
   "test/proactive-delivery.journey.postgres.test.ts": {
@@ -1368,7 +1368,7 @@
   "test/know-how-act.journey.test.ts": {
     "tier": 0,
     "seconds": 0.3,
-    "claim": "A visitor reads, works out, teaches, learns and rests through the client contract and the act route, and the hosted answer carries their know-how with its cause and their tiredness"
+    "claim": "A visitor reads, works out, teaches, learns and rests through the client contract and the act route, and the hosted answer carries their know-how with its cause and their tiredness; they shove and hush a character there as the look offers"
   },
   "test/guest-words.journey.test.ts": {
     "tier": 0,

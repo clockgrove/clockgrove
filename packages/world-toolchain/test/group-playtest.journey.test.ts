@@ -354,7 +354,8 @@ it("runs Claude Code players at once in a shared and a private world and checks 
       text,
       status: "refused",
       code: "referee-off",
-      reply: "That isn't something this world can work out. Try one of the actions look lists.",
+      reply:
+        "Free-form words are switched off in this world. Named actions still work; try one of the actions look lists.",
       ruled: false,
     })),
   );

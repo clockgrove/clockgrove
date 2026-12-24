@@ -168,9 +168,32 @@ export function validateSpatialCollections(
     }
 }
 
-/** Validates the movement record of an entity against the state's frames, regions and pose. */
-export function validateEntityMovement(state: WorldState, entity: WorldEntity, path: string): void {
+interface CheckedMovement {
+  readonly frame: object;
+  readonly regions: readonly SpatialRegion[] | undefined;
+  readonly record: MovementRecord;
+  /** Where the record puts the entity; its pose must have these coordinates. */
+  readonly where: readonly bigint[];
+}
+
+// Owned movement records whose parse and crossings passed against an owned frame and regions.
+const checkedMovements = new WeakMap<object, CheckedMovement>();
+
+/**
+ * Validates the movement record of an entity against the state's frames, regions and pose.
+ * `owned`, when given, tells deep-frozen values the caller owns: an owned record already checked
+ * against the same owned frame and regions is not parsed or traced again, only matched to the pose
+ * and the state time.
+ */
+export function validateEntityMovement(
+  state: WorldState,
+  entity: WorldEntity,
+  path: string,
+  owned?: (value: object) => boolean,
+): void {
   const movement = entity.movement;
+  // One read: the regions remembered below are the regions checked, even for a caller's Proxy.
+  const regions = state.spatialRegions;
   if (entity.settledDwells !== undefined) {
     const key = `${path}.settledDwells`;
     if (
@@ -178,12 +201,12 @@ export function validateEntityMovement(state: WorldState, entity: WorldEntity, p
       !entity.physics?.movable ||
       !Array.isArray(entity.settledDwells) ||
       !entity.settledDwells.length ||
-      entity.settledDwells.length > (state.spatialRegions?.length ?? 0)
+      entity.settledDwells.length > (regions?.length ?? 0)
     )
       fail(key, "expected bounded dwell evidence for a settled object");
     const inside = new Set(
       regionsContaining(
-        (state.spatialRegions ?? []).filter((region) => region.dwell),
+        (regions ?? []).filter((region) => region.dwell),
         entity.pose.frameId,
         entity.pose.frameVersion,
         entity.pose.coordinates,
@@ -203,6 +226,21 @@ export function validateEntityMovement(state: WorldState, entity: WorldEntity, p
   if (movement === undefined) return;
   const frame = state.spatialFrames.find((candidate) => candidate.frameId === entity.pose.frameId);
   if (frame === undefined) fail(`${path}.pose.frameId`, "does not reference a declared frame");
+  const checked = owned === undefined ? undefined : checkedMovements.get(movement);
+  if (
+    checked !== undefined &&
+    checked.frame === frame &&
+    checked.regions === regions &&
+    checked.record.frameId === entity.pose.frameId &&
+    checked.record.frameVersion === entity.pose.frameVersion &&
+    sameCoordinates(entity.pose.coordinates, checked.where)
+  ) {
+    if (checked.record.segment.startTime > state.simulationTime)
+      fail(`${path}.movement.segment.startTime`, "must not exceed the state simulation time");
+    if (checked.record.endedAt !== undefined && checked.record.endedAt > state.simulationTime)
+      fail(`${path}.movement.endedAt`, "must not exceed the state simulation time");
+    return;
+  }
   const record = parseMovementRecord(movement, frame.dimensions, `${path}.movement`);
   if (record.frameId !== entity.pose.frameId || record.frameVersion !== entity.pose.frameVersion)
     fail(`${path}.movement.frameId`, "must match the entity pose frame");
@@ -210,7 +248,7 @@ export function validateEntityMovement(state: WorldState, entity: WorldEntity, p
     fail(`${path}.movement.segment.startTime`, "must not exceed the state simulation time");
   if (record.endedAt !== undefined && record.endedAt > state.simulationTime)
     fail(`${path}.movement.endedAt`, "must not exceed the state simulation time");
-  const expected = expectedCrossings(record, state.spatialRegions ?? []);
+  const expected = expectedCrossings(record, regions ?? []);
   const limit =
     record.status === "completed"
       ? record.endedAt!
@@ -233,6 +271,8 @@ export function validateEntityMovement(state: WorldState, entity: WorldEntity, p
       : positionAt(record.segment, record.endedAt!);
   if (!sameCoordinates(pose, where))
     fail(`${path}.pose.coordinates`, "must match the movement record");
+  if (owned?.(movement) && owned(frame) && (regions === undefined || owned(regions)))
+    checkedMovements.set(movement, { frame, regions, record, where });
 }
 
 function requireEntity(state: WorldState, objectId: string): WorldEntity {

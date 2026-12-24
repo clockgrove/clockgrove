@@ -23,14 +23,12 @@ export function exploreShared(
   hermitRoom: string,
   limit = Infinity,
 ) {
-  const queue = new Map<string, ReturnType<typeof canonical>>();
+  const queue = new Map<number | string, ReturnType<typeof canonical>>();
   let complete = true;
-  function visit(state: CaveState) {
-    const position = canonical(state);
-    const key = game.position(position.board);
+  function visit(key: number | string, next: () => CaveState) {
     if (queue.has(key)) return;
     if (queue.size >= limit) complete = false;
-    else queue.set(key, position);
+    else queue.set(key, canonical(next()));
   }
 
   const uses = new Map<number, Set<string>>();
@@ -41,10 +39,11 @@ export function exploreShared(
       if ("toolId" in guard && guard.toolId === id) places.add(guard.from);
     if (places.size) uses.set(index, places);
   });
-  const recoveries = new Map<string, CaveState>();
+  const recoveries = new Map<number | string, CaveState>();
   let simultaneous = 0;
   let simultaneousExchanges = 0;
-  visit(game.initial());
+  const initial = game.initial();
+  visit(game.key(initial, true), () => initial);
   for (const { board, holders } of queue.values()) {
     if (!complete) break;
     if (holders > 1) simultaneous++;
@@ -54,7 +53,7 @@ export function exploreShared(
     // Closing passages is conservative: replace a redundant use by a wait.
     if (holders === 0 && board.phase === 0) {
       const state: CaveState = { ...board, opened: [] };
-      recoveries.set(game.position(state), state);
+      recoveries.set(game.key(state), state);
     }
 
     // Only the actor's place affects a turn. Overapproximate every visitor's
@@ -75,11 +74,10 @@ export function exploreShared(
         const start = { ...board, visitors: [{ actor, place }] };
         // Lighting is location-independent. A new visitor can make any recall at home.
         const projection = { wait: i === 0 && place === home, recall: i === holders };
-        for (const { state } of game.transitions(start, actor, projection)) {
-          if (holders > 1 && state.collected.length > board.collected.length)
-            simultaneousExchanges++;
-          visit(state);
-        }
+        game.sharedTransitions(start, actor, projection, (key, traded, next) => {
+          if (holders > 1 && traded) simultaneousExchanges++;
+          visit(key, next);
+        });
       }
     }
   }

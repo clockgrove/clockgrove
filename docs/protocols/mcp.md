@@ -101,16 +101,20 @@ A **storyteller** is the AI between a player and a world.
 [Hosted](private-games.md#hosted) and `pnpm dev:world` support both stateless versions.
 Bearerless `POST /mcp` skips challenges (otherwise 405 without credentials). Verify bearer/owner requests and origin. Charge one IP-budget unit/request.
 
-Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-only twins
-(`_meta.ui.visibility=["app"]`) from models. Game credentials apply.
+Later tools take `{gameId,token}`. Reads preserve turn/journal. Hide app-only twins
+(`_meta.ui.visibility=["app"]`) from models.
 
 - `start_game {name?}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
   ([answer](private-games.md#play), policy-dependent opening/goal).
 - `resume_game {gameId}`: [programs](private-games.md#programs-that-play-for-guests) only.
 - `join_game {invitation,name?}` likewise. [Leaders](private-games.md#leaving-and-removal) `invite`,
   `withdraw_invitation`, `remove_visitor`; anyone `leave_game`.
+- `make_pass {token,gameId?}`, then [elsewhere](private-games.md#carry-on-in-another-app)
+  `use_pass {pass,endOld?}`, like `join_game` or `shared_join`.
+- `news {on?,kinds?,timeZone?,quietHours?,limit?,handle?}` sets the player's
+  [news agreement](private-games.md#news-while-away).
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](private-games.md#characters) from `after`
-  (initially 0). `waitMs` 0–30000 (default 0). Timeout returns `{perceptions:[]}`.
+  (default 0). `waitMs`: 0–30000 (default 0). Timeout: `{perceptions:[]}`.
 - `view_perceptions`: app-only `wait_for_perceptions`.
 - `look` extends `GET .../{gameId}/look` with `{answer,place,exits,things,people,actions}`.
   Place/exits have `{id,name,description}` (move by exit id), other people `{id,name,kind}`
@@ -118,7 +122,7 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
 - `view_state`: app-only `look`.
 - `act {action,key?}` returns world text or `refusal:{code,reason}`. Unlisted thing ids
   (including hints, excluding gifts) trigger pre-dispatch `unknown-id`.
-  Actions: `deposit`, `talk {characterId,topic?}`, `say {text}`, `give {characterId,objectId}`,
+  Actions: `deposit`, `talk {characterId,topic?}`/`shove`/`hush`, `say {text}`, `give {characterId,objectId}`,
   `wait` and [fastening](private-games.md) acts. Engine refusals cover talk/gifts (`unknown-character`, `not-held`).
   Send unlisted actions verbatim via `{kind:"attempt",text,toolId?,targetId?}`. No direct `referee`.
   Repeating `key?` replays its answer; another action: 409 `key-reused`.
@@ -141,14 +145,14 @@ Turn-free puzzle reads add only `observation` from unchanged answers.
 Even in darkness, `status`/`inventory` target `you` (`characterId=answer.guestId`) in `people`.
 `examine` answers any id `look` names.
 
-Secret single-game tokens expire after 14 idle days (other games unknown).
+Secret tokens; games expire after 14 idle days.
 Errors return `{ok:false,status,error,reason?}` ([`sensitive-text`](sensitive-text.md) adds `category`). Winning `look`/`act` append `You have won.`
 
 Add connector `RUNTIME_ORIGIN/mcp` (no OAuth) in Claude (also mobile) Settings → Connectors.
 Start/join return the pack's [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator)
-or `null`. Follow instructed default voice. Add no facts. Quote speech exactly,
-never invent/paraphrase it or mock terse input. Only player input supplies fields.
-JSON answers use text and `structuredContent`. Even unchanged rulings disclose AI
+or `null`. Follow instructed default voice. Quote speech exactly, adding no facts.
+Never invent/paraphrase player speech or mock terse input. Only player input supplies fields.
+Answers use text and `structuredContent`. All rulings disclose AI
 (`ruling`, shared `outcome.ruling`).
 
 ## Guest shared play
@@ -165,7 +169,7 @@ Otherwise `guests-not-shared`.
 - `shared_whisper {personId,text,key?}` (confirms listener name).
 - `shared_wait {placeId?}`.
 - `shared_commons {kind,...}` [builds/makes/votes/farms/trades](../../packages/kernel/docs/commons.md#on-a-live-world).
-- `shared_bring {item,key?}` [brings](media-desk.md#bringing-it-into-the-world) a passed file.
+- `shared_bring {item,key?}`/`shared_play {target,key?}` [bring/play media](media-desk.md#bringing-it-into-the-world).
 - `shared_media`/`shared_media_page`/`shared_media_bring`: [media desk](media-desk.md#the-upload-page) notice, tickets, page link, passed file; never files.
 - `shared_plot {plotId?,since?}` reads [your plot](../../packages/kernel/docs/commons.md#visitor-plots) or open plots.
 - `shared_retry {retry}` accepts that guest’s exact command within five minutes (else `invalid-retry`).
@@ -173,7 +177,7 @@ Otherwise `guests-not-shared`.
   `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
   Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
 
-`shared_go`–`shared_commons` return `{outcome,look,perceived,speech,items}`. Outcomes include
+`shared_go`–`shared_play` return `{outcome,look,perceived,speech,items}`. Outcomes include
 `committed` (journaled text), `refused` (code/reason; [`sensitive-text`](sensitive-text.md) adds `category`) and `pending` (signed retry after three 5xxs).
 
 People match private play. Calls deliver unread [descriptions](scene-protocol.md) (`perceived`)
@@ -195,18 +199,18 @@ Supply `shared_join`’s `{token}`, `start_game`’s `{token,gameId}` or bearer 
 
 - `visitor.speech` — `{speakerId,kind,text}` for audible `say`, visible `emote` or recipient-only `whisper`.
 - `visitor.arrived`/`visitor.left` — `{personId}` entering/leaving view.
-- `visitor.place` — `{placeId}`. Look for changed conditions/exits.
+- `visitor.place` — `{placeId}`. Changed conditions/exits.
 - `visitor.outcome` — private `{outcome}`, `won` or `ended` (turn limit).
 
 Private events require player credentials.
 One-second `poll` (`events/poll`) or `push` (SSE `events/stream`) checks reauthorize
 within [budgets](#input-and-principal-limits) until game/visitor end without refreshing inactivity.
 Start live or resume independently of `perceived`. Signed shared cursors cover 128 scene positions.
-Snapshots can coalesce. Look after gaps.
+Snapshots coalesce. Look after gaps.
 
 Signed visitors alone get `webhook` to verified HTTPS `CLIENT_ORIGINS`
-(five-second timeout, no redirects/retries). Renew via `events/subscribe` within
-25 seconds or cancel via `events/unsubscribe`. Resubscribe after isolate eviction.
+(five-second timeout, no redirects/retries). Renew (`events/subscribe`) within
+25 seconds or cancel (`events/unsubscribe`). Resubscribe after isolate eviction.
 
 Fallbacks: `shared_wait`, private `act {kind:"wait"}`, `wait_for_perceptions`.
 
@@ -214,7 +218,7 @@ Fallbacks: `shared_wait`, private `act {kind:"wait"}`, `wait_for_perceptions`.
 
 `/mcp` and `/v1/*` verify `Authorization: Bearer <token>` issuer, audience, expiry and signature
 through `apps/runtime/src/trusted-issuers.ts`. Issuer and subject require an existing identity
-link to a principal. MCP never enrolls, links or grants. Invalid tokens or missing credentials outside
+link to a principal. MCP never enrolls, links or grants. Invalid or missing credentials outside
 [guest play](#guest-play) return 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
 
@@ -223,8 +227,8 @@ RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp` and
 `authorization_servers`, excluding shared-key and test issuers. Authorization uses
 the mapped principal without OAuth scopes.
 
-Tokens never persist. Issuers can halt issuance. Every exchange checks issuer availability
-and principal, membership and link revocation. Browsers require runtime origin or
+Tokens never persist. Issuers can halt issuance. Exchanges check issuer availability,
+principal, membership and link revocation. Browsers require runtime origin or
 `CLIENT_ORIGINS` membership. Native clients without `Origin` authenticate by token.
 
 ### Real path and attacks

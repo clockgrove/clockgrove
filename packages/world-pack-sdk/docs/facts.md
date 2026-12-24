@@ -19,6 +19,7 @@ Things, bodies and places carry plain facts. The vocabulary names no genre, crea
 | | `holds` | `water`, `oil`, `grain`; needs `capacity` |
 | | `amount` | integer measures, 0 to `capacity`; needs `holds` |
 | | `mends` | unique material kinds the body knows how to mend, kept in `MATERIAL_KINDS` order; may be empty |
+| | `height` | `short`, `ordinary`, `tall`: what a witness sees of the doer of a deed |
 | Place: a visitor-policy `spaces[].id` | `light` | `dark`, `dim`, `bright` |
 | | `grip` | `slick`, `loose`, `firm`: how well the ground holds a thing set on it |
 | | `weather`, `ground`, `passages` | a phrase |

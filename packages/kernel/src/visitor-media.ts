@@ -12,12 +12,14 @@ import type { VisitorMap } from "./visitors.js";
 type Here = Parameters<typeof resolveVisitorTarget>[2];
 type Media = NonNullable<VisitorMap["entities"][number]["media"]>;
 
-export interface VisitorMediaFact {
+/** What was played: the pack's own words, or a brought thing's desk item and never its words. */
+export type VisitorMediaFact = {
   readonly objectId: ObjectId;
   readonly kind: Media["kind"];
-  readonly text: string;
-  readonly assetId?: string;
-}
+} & (
+  | { readonly text: string; readonly assetId?: string; readonly mediaId?: undefined }
+  | { readonly mediaId: string; readonly text?: undefined; readonly assetId?: undefined }
+);
 
 /** The sense a found medium reaches bystanders through. */
 export function mediaModality(kind: Media["kind"]): "sound" | "sight" {
@@ -47,18 +49,27 @@ export function decideVisitorMedia(
   };
   if (!works(objectId))
     return { ok: false, code: "unplayable", reason: "It no longer works." } as const;
-  if (media.playerId !== undefined) {
-    const player = policy.entities.find((item) => item.id === media.playerId);
-    const reached =
-      player && resolveVisitorTarget(policy, current, visitor, visitorHandle(policy, player));
-    if (!reached?.ok || reached.objectId !== media.playerId || !works(media.playerId)) {
+  if (media.playerId !== undefined || media.needsPlayer) {
+    const playerIds = new Set(
+      media.playerId !== undefined
+        ? [media.playerId]
+        : policy.entities.flatMap((item) => item.media?.playerId ?? []),
+    );
+    const players = policy.entities.filter((item) => playerIds.has(item.id));
+    const playable = players.some((player) => {
+      const reached = resolveVisitorTarget(policy, current, visitor, visitorHandle(policy, player));
+      return reached.ok && reached.objectId === player.id && works(player.id);
+    });
+    if (!playable) {
       // Name the player only as this visitor's senses show it: never an undiscovered private name.
       const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
-      const shown = player && visitorItem(policy, visitor, player, lit)?.name;
+      const [player] = players;
+      const shown =
+        media.playerId !== undefined && player && visitorItem(policy, visitor, player, lit)?.name;
       return {
         ok: false,
         code: "no-player",
-        reason: `You need a working ${shown ?? "player"} within reach.`,
+        reason: `You need a working ${shown || "player"} within reach.`,
       } as const;
     }
   }
@@ -67,11 +78,14 @@ export function decideVisitorMedia(
     visitorDark(policy, visitor.spaceId, current.state, visitor.senses)
   )
     return { ok: false, code: "too-dark", reason: "It is too dark to make it out." } as const;
-  const fact: VisitorMediaFact = {
-    objectId,
-    kind: media.kind,
-    text: media.transcript ?? media.description ?? "",
-    ...(media.assetId === undefined ? {} : { assetId: media.assetId }),
-  };
+  const fact: VisitorMediaFact =
+    media.mediaId !== undefined
+      ? { objectId, kind: media.kind, mediaId: media.mediaId }
+      : {
+          objectId,
+          kind: media.kind,
+          text: media.transcript ?? media.description ?? "",
+          ...(media.assetId === undefined ? {} : { assetId: media.assetId }),
+        };
   return { ok: true, media: fact } as const;
 }

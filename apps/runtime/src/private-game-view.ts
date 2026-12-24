@@ -15,8 +15,10 @@ const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
 
 /** What a player reads for an action the world could not rule on; operators keep the engine's reason. */
 const refereeWords: Readonly<Record<string, string>> = {
-  "referee-off": "That isn't something this world can work out. Try one of the actions look lists.",
-  "referee-budget": "That can't be tried right now. Try one of the actions look lists.",
+  "referee-off":
+    "Free-form words are switched off in this world. Named actions still work; try one of the actions look lists.",
+  "referee-budget":
+    "This world has spent what it allows for free-form words for now. Named actions still work; try one of the actions look lists.",
   "referee-unavailable":
     "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
 };
@@ -31,6 +33,7 @@ type PlayerAnswer = {
   [K in Exclude<
     keyof GameAnswer,
     | "look"
+    | "moves"
     | "speech"
     | "lightLeft"
     | "ruling"
@@ -39,12 +42,15 @@ type PlayerAnswer = {
     | "tiredness"
     | "hurt"
     | "fastenings"
+    | "traces"
     | "load"
     | "skill"
     | "together"
     | "holding"
+    | "heardSince"
   >]: GameAnswer[K];
 } & {
+  moves?: number;
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
   speech?: NonNullable<GameAnswer["speech"]>;
   facts?: NonNullable<GameAnswer["facts"]>;
@@ -52,11 +58,14 @@ type PlayerAnswer = {
   tiredness?: NonNullable<GameAnswer["tiredness"]>;
   hurt?: NonNullable<GameAnswer["hurt"]>;
   fastenings?: NonNullable<GameAnswer["fastenings"]>;
+  traces?: NonNullable<GameAnswer["traces"]>;
   load?: NonNullable<GameAnswer["load"]>;
   skill?: NonNullable<GameAnswer["skill"]>;
   together?: NonNullable<GameAnswer["together"]>;
   /** The player's own pieces, and what the pack lets them tell of the others'. */
   holding?: NonNullable<GameAnswer["holding"]>;
+  /** The sound changes they heard since their own last action, by others' doing. */
+  heardSince?: NonNullable<GameAnswer["heardSince"]>;
   narrator?: Narrator;
   ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
   look:
@@ -139,11 +148,14 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     gameId: answer.gameId,
     guestId: answer.guestId,
     turn: answer.turn,
+    ...(answer.moves === undefined ? {} : { moves: answer.moves }),
     ...playerScore(answer),
     outcome: answer.outcome,
     inventory: answer.inventory.map(named),
     sounds: answer.sounds,
+    heard: answer.heard,
     changes: answer.changes,
+    ...(answer.heardSince === undefined ? {} : { heardSince: answer.heardSince }),
     found: answer.found,
     explanations: answer.explanations,
     ...(answer.lightLeft === undefined ? {} : { lightLeft: answer.lightLeft }),
@@ -156,6 +168,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     ...(answer.tiredness === undefined ? {} : { tiredness: answer.tiredness }),
     ...(answer.hurt === undefined ? {} : { hurt: answer.hurt }),
     ...(answer.fastenings === undefined ? {} : { fastenings: answer.fastenings }),
+    ...(answer.traces === undefined ? {} : { traces: answer.traces }),
     ...(answer.load === undefined ? {} : { load: answer.load }),
     ...(answer.skill === undefined ? {} : { skill: answer.skill }),
     ...(answer.together === undefined ? {} : { together: answer.together }),
@@ -201,7 +214,7 @@ export function redactPerception(perception: PrivateGameFeedPerception) {
 
 export function redactJournal(journal: readonly GameEvent[]): GameEvent[] {
   return journal.map((entry) =>
-    entry.kind === "action"
+    entry.kind === "action" || entry.kind === "warned"
       ? { ...entry, action: redactAction(entry.action) }
       : entry.kind === "perception"
         ? { ...entry, perception: redactPerception(entry.perception) }
@@ -227,6 +240,9 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
         const { ruling: _proposal, ...described } = action;
         return { kind, action: described, ruling: { ...entry.ruling, disclosure }, place };
       }
+      // The act the visitor was warned would bring parts down.
+      case "warned":
+        return { kind, action: entry.action, place };
       case "hearing":
         return { kind, cause: entry.cause, text: entry.hearing.text, change: entry.hearing.kind };
       case "perception":
