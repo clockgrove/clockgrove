@@ -307,7 +307,7 @@ An item is kept when its `items/<id>` entry and its kept key are present and its
 
 ### Telling the world
 
-A kept item carries its world and sender, so `DELETE /owner/items/<id>` can say whose it was. The desk erases the item first. Then it posts a gone message to `/v1/runtime/media/gone` at the address the world's `iss` names, or at `MEDIA_DESK_WORLD_URL`: one attempt, at most 10 s, no redirect followed. `told` is false when the world didn't take it, or for an item kept before items carried their world. That world finds the item missing when it next compares its ids with the desk's ([the world's side](../../../docs/protocols/media-desk.md#when-the-desk-deletes-it)).
+A kept item carries its world and sender, so `DELETE /owner/items/<id>` can say whose it was. The desk erases a page upload's kept answer, then the item. Then it posts a gone message to `/v1/runtime/media/gone` at the address the world's `iss` names, or at `MEDIA_DESK_WORLD_URL`: one attempt, at most 10 s, no redirect followed. `told` is false when the world didn't take it, or for an item kept before items carried their world. That world finds the item missing when it next compares its ids with the desk's ([the world's side](../../../docs/protocols/media-desk.md#when-the-desk-deletes-it)).
 
 ### What the stores record
 
@@ -340,7 +340,7 @@ The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-sepa
 | `MEDIA_DESK_WORLD_PUBLIC_JWK`, `MEDIA_DESK_PRIVATE_JWK` | all | The world's public Ed25519 key, and the desk's private one. |
 | `MEDIA_DESK_OWNER_TOKEN` | all | The owner's bearer token, at least 16 characters. |
 | `MEDIA_DESK_PORT`, optional | all | The port; 8080 when unset. |
-| `MEDIA_DESK_WORLD_URL`, optional | `uploads` | Where to [tell the world](#telling-the-world) of a deleted item, for a world whose tickets don't name its address: `pnpm dev:world` without `RUNTIME_ORIGIN`. https, or http on this machine. |
+| `MEDIA_DESK_WORLD_URL`, optional | `uploads` | Where to [tell the world](#telling-the-world) of a deleted item, for a world whose tickets don't name its address: `pnpm dev:world`. https, or http on this machine. |
 | `MEDIA_DESK_LOOK_DIR`, optional | `pictures`, `making` | The world's `picture/` directory, holding its look file; a world's deploy sets it when the world has one. Unset, there is no radio play and every picture is the plain map; set, the desk refuses to start unless the look file there is whole. |
 | `MEDIA_DESK_KEEP_URI` | `uploads`, `making` | The kept store, as a GroveStore `s3://` URI (AWS S3, or Cloudflare R2 with `endpoint`). |
 | `MEDIA_DESK_STORE_ACCESS_KEY_ID`, `MEDIA_DESK_STORE_SECRET_ACCESS_KEY` | `uploads`, `making` | The key GroveStore signs the bucket's requests and links with, apart from Rekognition's. |

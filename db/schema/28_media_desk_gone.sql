@@ -117,7 +117,8 @@ REVOKE ALL ON FUNCTION clockgrove.forget_gone_media(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.forget_gone_media(text,text,text) TO clockgrove_runtime;
 
 -- Where the thing a queued item became still stands: the places it was brought to, in timelines still
--- running. A branch shows nothing its parent has withdrawn.
+-- running. An archived one takes no command: its reads leave the thing out (forgotten_on_archive). A
+-- branch shows nothing its parent has withdrawn.
 CREATE FUNCTION clockgrove.gone_media_places(t text, w text, item text)
 RETURNS TABLE(thing text, timeline_id text, space_id text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -158,3 +159,14 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.desk_withdraws(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.desk_withdraws(text,text,text) TO clockgrove_runtime;
+
+-- The forgotten things an archived branch never records as withdrawn: it takes no more commands, yet its
+-- history can still be read. Nothing for any other timeline, whose own withdrawals say what left it.
+CREATE FUNCTION clockgrove.forgotten_on_archive(t text, w text, tl text) RETURNS SETOF text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT f.object_id FROM clockgrove.media_forgettings AS f
+    JOIN clockgrove.timelines AS line ON (line.tenant_id, line.world_id, line.timeline_id) = (t, w, tl)
+   WHERE clockgrove.has_runtime_context(t) AND f.tenant_id = t AND f.world_id = w AND line.state = 'archived'
+$$;
+REVOKE ALL ON FUNCTION clockgrove.forgotten_on_archive(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.forgotten_on_archive(text,text,text) TO clockgrove_runtime;

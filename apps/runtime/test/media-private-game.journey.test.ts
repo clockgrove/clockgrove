@@ -508,10 +508,13 @@ it("erases a game's files and words when it expires, and an upload nobody collec
     const superseded = new PrivateGameHost({ storage }, settings);
     offset = 16 * DAY;
     desk.state.down = true;
+    // The desk had said the item is gone, and the game expires before that could be finished.
+    storage.db.exec(`INSERT INTO media_desk_jobs (kind,subject,game_id,viewer,tenant_id,world_id,attempts,next_at)
+      SELECT 'gone',item,game_id,viewer,tenant_id,world_id,0,0 FROM game_media WHERE item='${item}'`);
     await superseded.alarm();
     const words = () => storage.db.prepare("SELECT count(*) AS n FROM game_media").get()?.n;
     const left = () => storage.db.prepare("SELECT count(*) AS n FROM media_desk_jobs").get()?.n;
-    expect([words(), left(), desk.files.size]).toEqual([0, 1, 1]);
+    expect([words(), left(), desk.files.size]).toEqual([0, 2, 1]);
     // The object asks to be woken within the minute; its alarm is set on the platform's clock.
     const wait = (await storage.getAlarm())! - Date.now();
     expect(wait).toBeGreaterThan(0);

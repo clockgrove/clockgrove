@@ -790,6 +790,7 @@ export async function runLocalWorld(
                 ...(options.mediaDesk && {
                   MEDIA_DESK: JSON.stringify(options.mediaDesk.desk),
                   MEDIA_DESK_SIGNING_JWK: JSON.stringify(options.mediaDesk.signingKey),
+                  MEDIA_DESK_ISSUER: "clockgrove-local",
                 }),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
                 // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET

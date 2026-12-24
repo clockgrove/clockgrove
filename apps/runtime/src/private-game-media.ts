@@ -241,9 +241,11 @@ async function settled(
   if (job.kind === "gone") {
     if (!(await deskErase(desk, world, sender, subject))) return false;
     if (forget) return forget(job);
-    // Without the game's definition its words go now, and what it became when that can be read.
     const held = store.media.holder(gameId, subject);
-    if (held) store.eraseMedia(gameId, held, world, () => undefined);
+    // The game went, and its media with it.
+    if (!held) return true;
+    // Without the game's definition its words go now, and what it became when that can be read.
+    store.eraseMedia(gameId, held, world, () => undefined);
     return false;
   }
   const answer = await deskPageAnswer(desk, world, sender, subject);

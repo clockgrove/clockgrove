@@ -1321,8 +1321,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     async removeItem(id) {
       const origin = await keeper.origin(id);
       if (origin === undefined) return undefined;
-      await keeper.erase(id);
+      // The answer, whose receipt holds the words, goes while the kept entry still names the item, so a
+      // failure here is tried again. What a failed erase of the file leaves, `tidy` finishes.
       await pageAnswers.erase(id);
+      await keeper.erase(id);
       if (origin === "unknown" || deps.tellWorld === undefined) return { told: false };
       const token = await tickets.signGone({ ...origin, item: id });
       return { told: await deps.tellWorld(origin.world, token).catch(() => false) };

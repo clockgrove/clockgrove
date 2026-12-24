@@ -146,14 +146,19 @@ const heldObject = "coalesce(events.payload#>>'{action,objectId}',events.payload
 
 /**
  * Nothing withdrawn from this timeline, or from the one it branched from, is held or shown, at any
- * moment asked for: a deleted thing is gone from its past too.
+ * moment asked for: a deleted thing is gone from its past too. An archived branch, which can record no
+ * withdrawal, shows nothing the world forgot.
  */
 const notWithdrawn = (object: string) => ` AND NOT EXISTS (
    SELECT 1 FROM clockgrove.events AS gone WHERE gone.tenant_id=$1 AND gone.world_id=$2
       AND gone.timeline_id IN ($3,$6) AND gone.event_type='visitor.withdrawn'
-      AND gone.payload->>'objectId'=${object})`;
+      AND gone.payload->>'objectId'=${object})
+   AND coalesce(${object},'')<>ALL(ARRAY(SELECT clockgrove.forgotten_on_archive($1,$2,$3)))`;
 
-/** The things withdrawn from this timeline, or from the one it branched from, so no past shows them. */
+/**
+ * The things withdrawn from this timeline, or from the one it branched from, and those an archived
+ * branch can no longer withdraw, so no past shows them.
+ */
 export async function withdrawnThings(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -164,7 +169,8 @@ export async function withdrawnThings(
       `SELECT payload->>'objectId' AS id FROM clockgrove.events
         WHERE tenant_id=$1 AND world_id=$2 AND event_type='visitor.withdrawn'
           AND (timeline_id=$3 OR timeline_id=(SELECT parent_timeline_id FROM clockgrove.timelines
-            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3))`,
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3))
+       UNION SELECT clockgrove.forgotten_on_archive($1,$2,$3)`,
       [scope.tenantId, scope.worldId, scope.timelineId],
     ),
   );

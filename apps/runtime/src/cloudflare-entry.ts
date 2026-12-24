@@ -488,6 +488,13 @@ function personalDetailsPort<
 }
 
 /**
+ * As whom the world signs to its media desk, on every path: its runtime origin, which every deploy sets.
+ * A local world names itself instead, as its port changes and only its `/mcp` route is told it.
+ */
+const deskIssuer = (env: RuntimeEnvironment) =>
+  env.MEDIA_DESK_ISSUER ?? env.RUNTIME_ORIGIN ?? "clockgrove-local";
+
+/**
  * The world's media desk, when `MEDIA_DESK` turns it on: its mode is the world's own reading of its
  * space, the one the personal-details check uses, and its items live in the world's PostgreSQL.
  */
@@ -500,9 +507,8 @@ function mediaDeskPort(
   if (config === undefined || config === "invalid") return config;
   return {
     url: config.url,
-    // Every deploy sets RUNTIME_ORIGIN; a local world without one signs as the local world. Each
-    // world is named apart within it (worldIssuer).
-    signer: mediaDeskSigner(config, env.RUNTIME_ORIGIN ?? "clockgrove-local"),
+    // Each world is named apart within its issuer (worldIssuer).
+    signer: mediaDeskSigner(config, deskIssuer(env)),
     bringing,
     mode: async (scope, context) =>
       (
@@ -564,7 +570,7 @@ function mediaGonePorts(env: RuntimeEnvironment): MediaGonePorts | undefined {
   return {
     desk: {
       url: config.url,
-      signer: mediaDeskSigner(config, env.RUNTIME_ORIGIN ?? "clockgrove-local"),
+      signer: mediaDeskSigner(config, deskIssuer(env)),
       fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
     },
     sql,
@@ -2146,6 +2152,8 @@ export interface RuntimeEnvironment {
   readonly MEDIA_DESK_SERVICE?: MediaDeskService;
   /** The world's private Ed25519 JWK, with which it signs what it asks of the media desk. */
   readonly MEDIA_DESK_SIGNING_JWK?: string;
+  /** The local world's fixed name to its desk; a deployed world signs as its `RUNTIME_ORIGIN`. */
+  readonly MEDIA_DESK_ISSUER?: string;
   /**
    * The Cloudflare location hint new Durable Objects are created at: the database's region, so an
    * owner's many sequential statements stay in that region.
