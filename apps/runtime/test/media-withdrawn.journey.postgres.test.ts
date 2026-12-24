@@ -9,16 +9,20 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { broughtObjectId, type RuntimeAuthorizationContext } from "@clockgrove/application";
-import type { ContextInspection, RunWalk, TalkReceipt } from "@clockgrove/contracts";
+import type { ContextInspection, PrincipalId, RunWalk, TalkReceipt } from "@clockgrove/contracts";
 import { PostgreSqlActorDocuments, withClientTransaction } from "@clockgrove/persistence";
-import { exportJWK, generateKeyPair, type JWK, jwtVerify } from "jose";
+import { decodeJwt, type JWK } from "jose";
 import { expect, it, onTestFinished } from "vitest";
+import { fixture as deskFile, smallPhoto, startDesk } from "../../media-desk/test/recorded.js";
+import { mediaDeskSigner, PostgreSqlMediaItems } from "../src/media-desk.js";
 import { advanceCommand } from "./world-fixture.js";
 import { forkAsFixtureMember } from "./world-owner/fork.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 const SIGN = "A shop sign reads PLANTED-SIGN-4417";
 const TAPE = "PLANTED-TAPE-9023, a voice counts the stairs";
+// The runtime origin the harness gives the world, as which it signs to the desk.
+const ORIGIN = "https://runtime.example.test";
 const OTHER = "outsider-session-token";
 const ed = ({ kty, crv, x, d }: JWK) => ({ kty, crv, x, ...(d && { d }) });
 
@@ -40,28 +44,33 @@ const holding = async (sql: Sql, needle: string) => {
 };
 
 it("deletes a brought thing for its bringer and for the world's owner, and characters forget it", async () => {
-  const [world, desk] = await Promise.all(
-    [0, 1].map(async () => {
-      const pair = await generateKeyPair("EdDSA", { extractable: true });
-      return {
-        publicKey: pair.publicKey,
-        publicJwk: ed(await exportJWK(pair.publicKey)),
-        privateJwk: ed(await exportJWK(pair.privateKey)),
-      };
-    }),
-  );
-  // The stand-in desk checks the world's erase request as the desk does, and may be down.
-  const erased: { item: unknown; sub: unknown }[] = [];
+  // The real desk, behind a loopback that passes on the world's requests and may be down.
+  const desk = await startDesk("clear", {
+    describer: {
+      maxCostMicrousd: () => 0,
+      describe: async () => ({ text: SIGN, costMicrousd: 0 }),
+    },
+    transcriber: {
+      maxCostMicrousd: () => 0,
+      transcribe: async () => ({ text: TAPE, costMicrousd: 0 }),
+    },
+  });
+  onTestFinished(() => desk.close());
+  const config = { worldKey: desk.worldSigningKey, deskKey: desk.tickets.deskPublicKey };
+  const signer = mediaDeskSigner({ url: desk.url, ...config }, ORIGIN);
+  const erased: unknown[] = [];
   let down = false;
   const server = createServer(async (request, response) => {
-    const { payload } = await jwtVerify(
-      request.headers.authorization!.replace(/^Bearer /u, ""),
-      world!.publicKey,
-      { typ: "media-erase+jwt", audience: "clockgrove-media-desk" },
-    );
-    if (!down) erased.push({ item: payload.item, sub: payload.sub });
-    response.writeHead(down ? 503 : 200, { "content-type": "application/json" });
-    response.end(JSON.stringify(down ? { error: "store" } : { erased: true }));
+    const { authorization } = request.headers;
+    const answer = down
+      ? Response.json({ error: "store" }, { status: 503 })
+      : await fetch(`${desk.url}${request.url}`, {
+          method: "POST",
+          headers: { authorization: authorization! },
+        });
+    if (answer.status === 200) erased.push(decodeJwt(authorization!.slice(7)));
+    response.writeHead(answer.status, { "content-type": "application/json" });
+    response.end(await answer.text());
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
@@ -71,6 +80,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
     "fixture+recordings",
     async (owner) => {
       const { sql } = owner;
+      const { tenantId, worldId, timelineId } = owner.scope;
       const ceiling =
         '{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}';
       // The bringer holds no right of the owner's; the other member is given it only later on.
@@ -132,13 +142,37 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
 
       await submit("join", "visitor.join");
       await submit("north", "visitor.move", { exit: "north" });
-      const passed = async (kind: "photo" | "sound", text: string) => {
-        const item = randomUUID();
-        await sql(`INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,state,words)
-          SELECT tenant_id,world_id,'${item}','principal-runtime','${kind}','words','${text}' FROM clockgrove.worlds`);
-        return item;
+      // Sent through the desk's own intake, which keeps the file and signs the receipt.
+      const passed = async (kind: "photo" | "sound", file: Uint8Array) => {
+        const sender = "principal-runtime" as PrincipalId;
+        const filters = { violence: false, hate: false, words: null };
+        const world = { tenantId, worldId };
+        const ticket = await signer.ticket(
+          ...([world, sender, kind, "invited", "file", filters, randomUUID()] as const),
+        );
+        const sent = await fetch(`${desk.url}/intake`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${ticket}` },
+          body: new Uint8Array(file),
+        });
+        const { receipt: signed } = (await sent.json()) as { receipt: string };
+        const receipt = await signer.receipt(world, signed, sender);
+        const authorization = {
+          tenantId,
+          principalId: sender,
+          privacyCeiling: JSON.parse(ceiling),
+        } as unknown as RuntimeAuthorizationContext;
+        const scope = owner.scope as unknown as Parameters<PostgreSqlMediaItems["keep"]>[1];
+        await owner.withSqlClient((client) =>
+          new PostgreSqlMediaItems(client).keep(authorization, scope, receipt, "kept"),
+        );
+        expect(desk.items.has(receipt.item)).toBe(true);
+        return receipt.item;
       };
-      const [photo, sound] = [await passed("photo", SIGN), await passed("sound", TAPE)];
+      const [photo, sound] = [
+        await passed("photo", await smallPhoto()),
+        await passed("sound", deskFile("voice-memo.m4a")),
+      ];
       const [print, cassette] = [broughtObjectId(photo), broughtObjectId(sound)];
       await submit("bring-photo", "visitor.bring", { item: photo });
       await submit("bring-sound", "visitor.bring", { item: sound });
@@ -178,7 +212,6 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(keeper.reply).toContain(SIGN);
       // The keeper's turn wrote the words into notes it had, and into new ones of its own.
       const notes = `sessions/${keeper.sessionId}/summary.md`;
-      const { tenantId, worldId, timelineId } = owner.scope;
       const write = async (changeSetId: string, proposer: object, operations: object[]) => {
         const change = {
           ...{ tenantId, worldId, timelineId, changeSetId, proposer, operations },
@@ -283,7 +316,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         status: 502,
         body: { error: "media_desk_unreachable" },
       });
-      expect(await words(photo)).toBe(`words|${SIGN}`);
+      expect(await words(photo)).toBe(`kept|${SIGN}`);
       expect(await withdrawals()).toEqual([]);
       down = false;
 
@@ -304,7 +337,8 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         status: 200,
         body: { erased: true, thing: "withdrawn" },
       });
-      expect(erased).toEqual([{ item: photo, sub: "principal-runtime" }]);
+      expect(erased).toMatchObject([{ item: photo, sub: "principal-runtime" }]);
+      expect([desk.items.has(photo), desk.items.has(sound)]).toEqual([false, true]);
       expect(await words(photo)).toBe("erased|-");
       const first = {
         thing: print,
@@ -361,7 +395,8 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         status: 200,
         body: { erased: true, thing: "withdrawn" },
       });
-      expect(erased.slice(1)).toEqual([{ item: sound, sub: "principal-runtime" }]);
+      expect(erased.slice(1)).toMatchObject([{ item: sound, sub: "principal-runtime" }]);
+      expect(desk.items.has(sound)).toBe(false);
       expect(await words(sound)).toBe("erased|-");
       expect((await withdrawals())[1]).toMatchObject({
         thing: cassette,
@@ -370,7 +405,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       });
 
       // A file and words erased whose withdrawal was lost: deleting again only takes the thing out.
-      const lost = await passed("photo", "A plain wall.");
+      const lost = await passed("photo", await smallPhoto());
       await submit("bring-lost", "visitor.bring", { item: lost });
       await sql(
         `UPDATE clockgrove.media_desk_items SET state='erased', words=NULL WHERE item_id='${lost}'`,
@@ -395,8 +430,8 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
     {
       referenceModel: true,
       mediaDesk: {
-        desk: { url: `http://127.0.0.1:${port}`, publicKey: desk!.publicJwk },
-        signingKey: world!.privateJwk,
+        desk: { url: `http://127.0.0.1:${port}`, publicKey: ed(config.deskKey) },
+        signingKey: ed(config.worldKey),
       },
     },
   );
