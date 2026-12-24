@@ -16,6 +16,7 @@ import {
 import { checkBrowserTests } from "./check-browser-tests.mjs";
 import { checkDeterminism } from "./check-determinism.mjs";
 import { checkDocumentationLinks, documentationLinkProblems } from "./check-doc-links.mjs";
+import { checkDocumentationPages, documentationPageProblems } from "./check-doc-pages.mjs";
 import {
   checkEnvironmentExamples,
   environmentExampleProblems,
@@ -1073,6 +1074,31 @@ function assertDocumentationLinkFixturesAreRejected() {
   );
 }
 
+function assertDocumentationPageFixturesAreRejected() {
+  const problemsWith = (...list) => {
+    const documents = new Map([
+      ["docs/game.md", ["# Game", "", "See [news](game/news.md).", "", ...list].join("\n")],
+      ["docs/game/acts.md", "# Acts"],
+      ["docs/game/news.md", "# News while away"],
+      ["docs/other.md", "# Other"],
+    ]);
+    return documentationPageProblems(new Set(documents.keys()), (file) => documents.get(file));
+  };
+  const acts = "- [Acts](game/acts.md)";
+  const news = "- [News while away](game/news.md)";
+  assert.deepEqual(problemsWith(acts, news), [], "a complete, sorted page list must pass");
+  const refused = [`docs/game.md: its list of pages must be exactly\n${acts}\n${news}`];
+  for (const [fault, ...list] of [
+    ["a missing page", acts],
+    ["a page that is gone", acts, "- [Gone](game/gone.md)", news],
+    ["a page listed twice", acts, acts, news],
+    ["an unsorted list", news, acts],
+    ["another title", acts, "- [News](game/news.md)"],
+    ["two pages on a line", `${acts} ${news}`],
+  ])
+    assert.deepEqual(problemsWith(...list), refused, `the page list check must refuse ${fault}`);
+}
+
 function assertEnvironmentExampleFixturesAreRejected() {
   const expected = environmentExamples(
     { TOOL_ALPHA: "tools/alpha", WORKER_BRAVO: "runtime/bravo", WORKER_CHARLIE: "runtime/charlie" },
@@ -1219,6 +1245,8 @@ await checkWorldBoundaries(repositoryRoot);
 await checkRepositorySecrets(repositoryRoot);
 assertDocumentationLinkFixturesAreRejected();
 checkDocumentationLinks(repositoryRoot);
+assertDocumentationPageFixturesAreRejected();
+checkDocumentationPages(repositoryRoot);
 assertEnvironmentExampleFixturesAreRejected();
 checkEnvironmentExamples(repositoryRoot);
 assertProvenanceInventoryFixturesAreRejected();
