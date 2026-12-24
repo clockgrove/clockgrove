@@ -42,6 +42,7 @@ import {
   type WorldBehaviorPack,
   type WorldState,
   wellbeingDisagreement,
+  workDisagreement,
   worldProcessDisagreement,
 } from "@clockgrove/domain";
 import {
@@ -544,6 +545,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
     plotDisagreement(policy, next) ??
     plotOwnerDisagreement(policy, next) ??
     tradeDisagreement(policy, next) ??
+    workDisagreement(policy, next) ??
     wellbeingDisagreement(policy, next) ??
     lifecycleDisagreement(policy, next) ??
     confrontationDisagreement(policy, next);

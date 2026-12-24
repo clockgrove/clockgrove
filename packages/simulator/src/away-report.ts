@@ -118,6 +118,14 @@ function sentence(event: AwayReportEvent, match: string, name: (id: unknown) => 
     }
     case "trade.settled":
       return `${name(field(p, "actorId"))} traded with ${name(field(p, "offererActorId") ?? field(p, "offererPersonaId"))}.`;
+    case "trade.offered": {
+      const side = (key: "give" | "want") =>
+        `${count(field(field(p, key), "quantity")) ?? "some"} ${String(field(field(p, key), "kind") ?? "food")}`;
+      const to = name(field(p, "toActorId") ?? field(p, "toPersonaId"));
+      return `${name(field(p, "actorId"))} offered ${to} ${side("give")} for ${side("want")}.`;
+    }
+    case "trade.declined":
+      return `${name(field(p, "actorId"))} declined a trade offered by ${name(field(p, "offererActorId") ?? field(p, "offererPersonaId"))}.`;
     case "resource.boundary-paid":
       return `${name(field(p, "actorId"))} was paid ${count(field(p, "quantity")) ?? "some"} ${kind} at ${String(field(p, "boundaryName"))}.`;
     case "resource.weather-integrated":

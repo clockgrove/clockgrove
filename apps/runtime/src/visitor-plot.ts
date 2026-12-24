@@ -75,7 +75,9 @@ type FactPayload = {
 };
 
 type Offer = {
+  /** The visitor who made it, or the grower (`actorId`) who did. */
   readonly personaId?: unknown;
+  readonly actorId?: unknown;
   readonly give?: {
     readonly objectId?: unknown;
     readonly kind?: unknown;
@@ -110,7 +112,7 @@ function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): A
           simulationTime,
           payload: {
             actorId,
-            granteeActorId: fact.helperPersonaId,
+            granteeActorId: fact.helperPersonaId ?? fact.helperActorId,
             plotId: fact.plotId,
             uses: fact.uses,
           },
@@ -174,7 +176,9 @@ function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): A
           payload: {
             tradeId: fact.tradeId,
             actorId,
-            offererPersonaId: offer.personaId,
+            ...(offer.personaId === undefined
+              ? { offererActorId: offer.actorId }
+              : { offererPersonaId: offer.personaId }),
             receiveObjectId: fact.receiveObjectId,
             offererReceiveObjectId: offer.receiveObjectId,
           },
@@ -187,7 +191,13 @@ function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): A
 }
 
 /** The payload fields the away report names a party by, and those it names a holder by. */
-const PARTY_FIELDS = ["actorId", "granteeActorId", "offererActorId", "offererPersonaId"];
+const PARTY_FIELDS = [
+  "actorId",
+  "granteeActorId",
+  "offererActorId",
+  "offererPersonaId",
+  "toPersonaId",
+];
 const HOLDER_FIELDS = [
   "objectId",
   "plantId",
@@ -317,15 +327,16 @@ export async function readVisitorPlot(
   const stages = policy?.ecology?.plants.find((entry) => entry.objectId === plot.plantId)?.stages;
   const person = (id: string) => ({ id, name: read.personaName(id) });
   // The open offers the caller made or was made; a grower is named as the visitor policy names it.
-  const offers = (state.trades ?? []).filter(isVisitorTradeOffer).flatMap((offer) => {
-    const to = "toPersonaId" in offer ? person(offer.toPersonaId) : undefined;
-    if (offer.personaId !== personaId && to?.id !== personaId) return [];
-    const toActorId = "toActorId" in offer ? offer.toActorId : undefined;
+  const grower = (id: string) => ({ id, name: publicName(id) ?? "Someone" });
+  const offers = (state.trades ?? []).flatMap((offer) => {
+    const from = isVisitorTradeOffer(offer) ? person(offer.personaId) : grower(offer.actorId);
+    const to = "toPersonaId" in offer ? person(offer.toPersonaId) : grower(offer.toActorId);
+    if (from.id !== personaId && to.id !== personaId) return [];
     return [
       {
         id: offer.tradeId,
-        from: person(offer.personaId),
-        to: to ?? { id: toActorId!, name: publicName(toActorId!) ?? "Someone" },
+        from,
+        to,
         give: { kind: offer.give.kind, quantity: offer.give.quantity },
         want: { kind: offer.want.kind, quantity: offer.want.quantity },
       },
@@ -382,7 +393,7 @@ export async function readVisitorPlot(
           ? row.fact.fact?.action === "trade-accept"
             ? row.fact.fact.tradeId
             : undefined
-          : row.kernel.type === "trade.settled" &&
+          : (row.kernel.type === "trade.settled" || row.kernel.type === "trade.declined") &&
               typeof (row.kernel.payload as Record<string, unknown>).offererPersonaId === "string"
             ? (row.kernel.payload as Record<string, unknown>).tradeId
             : undefined;
@@ -400,14 +411,30 @@ export async function readVisitorPlot(
               [tenantId, worldId, timelineId, partitionId, head, settled],
             )
           ).rows;
+    // An offer a grower made is a kernel event, which names its trade as a quoted string.
+    const byGrower =
+      settled.length === 0
+        ? []
+        : (
+            await client.query(
+              `SELECT payload->'kernelEvent' AS event FROM clockgrove.events
+                  WHERE ${scoped} AND event_type='trade.offered' AND EXISTS (
+                    SELECT 1 FROM unnest($6::text[]) AS id
+                      WHERE position(to_json(id)::text IN payload::text)>0)`,
+              [tenantId, worldId, timelineId, partitionId, head, settled],
+            )
+          ).rows.map((row) => ({
+            offer: (
+              plainValue(decodeCanonicalNode((row as { event: unknown }).event)) as AwayReportEvent
+            ).payload,
+          }));
     return {
       from,
       rows: decoded,
       offers: new Map(
-        (offered as { offer: Offer & { tradeId?: unknown } }[]).map(({ offer }) => [
-          String(offer.tradeId),
-          offer,
-        ]),
+        ([...offered, ...byGrower] as { offer: Offer & { tradeId?: unknown } }[]).map(
+          ({ offer }) => [String(offer.tradeId), offer],
+        ),
       ),
     };
   });
@@ -441,9 +468,11 @@ export async function readVisitorPlot(
     const payload = kernel.payload as Record<string, unknown> | null;
     const offerer = payload?.offererPersonaId;
     if (typeof offerer === "string") personas.add(offerer);
-    // A grower's settlement of a visitor's offer also names the holder the visitor received into.
+    if (typeof payload?.toPersonaId === "string") personas.add(payload.toPersonaId);
+    // A grower's answer to a visitor's offer also names the holder the visitor received into.
     const offer =
-      kernel.type === "trade.settled" && typeof offerer === "string"
+      (kernel.type === "trade.settled" || kernel.type === "trade.declined") &&
+      typeof offerer === "string"
         ? offerFacts.get(String(payload?.tradeId))
         : undefined;
     events.push({
@@ -492,7 +521,10 @@ export async function readVisitorPlot(
       id: plot.id,
       name: plot.name,
       holder: person(cursor.holderPersonaId),
-      helpers: (cursor.helpers ?? []).map(({ personaId: id, uses }) => ({ ...person(id), uses })),
+      helpers: [
+        ...(cursor.helpers ?? []).map(({ personaId: id, uses }) => ({ ...person(id), uses })),
+        ...cursor.grants.map(({ actorId: id, uses }) => ({ ...grower(id), uses })),
+      ],
       crop: {
         id: plot.plantId,
         stage: growth === undefined ? null : (stages?.[growth.stage]?.name ?? null),

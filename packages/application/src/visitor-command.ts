@@ -357,12 +357,24 @@ function plotFact(record: Record<string, unknown>): VisitorPlotFact | undefined 
   return undefined;
 }
 
+/** A grower asked to help on an open plot, named by its actor id. */
+function helperFact(record: Record<string, unknown>): VisitorPlotFact | undefined {
+  return record.action === "plot-allow" &&
+    Object.keys(record).length === 5 &&
+    typeof record.personaId === "string" &&
+    plotField("plotId", record.plotId) &&
+    plotField("helperActorId", record.helperActorId) &&
+    plotField("uses", record.uses)
+    ? (record as unknown as VisitorPlotFact)
+    : undefined;
+}
+
 function commonsFact(value: unknown): CommonsFact | VisitorPlotFact | VisitorTradeFact {
   const trade = parseVisitorTradeFact(value);
   if (trade) return trade;
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
-    const plot = plotFact(record);
+    const plot = plotFact(record) ?? helperFact(record);
     if (plot) return plot;
     const action = record.action;
     const fields =

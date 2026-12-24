@@ -1,3 +1,4 @@
+import type { ObjectId } from "@clockgrove/contracts";
 import {
   type ContainmentPayload,
   createWorldState,
@@ -16,6 +17,7 @@ import {
   type WorldEntity,
   type WorldEvent,
   type WorldState,
+  workResident,
 } from "@clockgrove/domain";
 import {
   transferAvailablePath,
@@ -31,6 +33,7 @@ export type VisitorPlotAction =
   | {
       readonly kind: "plot-allow";
       readonly plotId: string;
+      /** The helper: another visitor's persona id or a grower's actor id. */
       readonly personaId: string;
       readonly uses: readonly string[];
     }
@@ -60,6 +63,7 @@ export type VisitorPlotRefusalCode =
   | "invalid-helper"
   | "invalid-uses"
   | "helpers-full"
+  | "unwilling"
   | "not-allowed"
   | "invalid-quantity"
   | "short"
@@ -135,11 +139,28 @@ function decide(
           "invalid-uses",
           "A helper may clear, harvest, plant or water, and nothing else.",
         );
-      const helpers = cursor.helpers ?? [];
+      const asked = entityOf(state, action.personaId);
+      if (asked?.needs !== undefined) {
+        const helps: readonly string[] = workResident(policy, action.personaId)?.helps ?? [];
+        // A grower helps only where it lives and only as it is willing to.
+        if (uses.length > 0 && (!active(asked) || asked.spaceId !== crop.spaceId))
+          return refuse("invalid-helper", `No such grower lives where ${plot.name} grows.`);
+        if (!uses.every((use) => helps.includes(use)))
+          return refuse(
+            "unwilling",
+            helps.length === 0
+              ? "They have enough to do on their own plot."
+              : `They will help you only to ${helps.join(", ")}.`,
+          );
+      }
+      const helpers = [
+        ...(cursor.helpers ?? []).map((entry) => entry.personaId),
+        ...cursor.grants.map((entry) => entry.actorId),
+      ];
       if (
         uses.length > 0 &&
         helpers.length >= PLOT_MAX_HELPERS &&
-        !helpers.some((entry) => entry.personaId === action.personaId)
+        !helpers.some((id) => id === action.personaId)
       )
         return refuse(
           "helpers-full",
@@ -149,7 +170,9 @@ function decide(
         action: "plot-allow",
         personaId,
         plotId: plot.id,
-        helperPersonaId: action.personaId,
+        ...(asked?.needs === undefined
+          ? { helperPersonaId: action.personaId }
+          : { helperActorId: action.personaId }),
         uses: uses as PlotUse[],
       };
     }
@@ -445,6 +468,19 @@ export function applyVisitorPlotFact(state: WorldState, fact: VisitorPlotFact): 
       return withPlot({ ...cursor, holderPersonaId: fact.personaId });
     case "plot-allow": {
       if (cursor.holderPersonaId !== fact.personaId) fail("personaId", "not the holder");
+      if ("helperActorId" in fact) {
+        if (entityOf(state, fact.helperActorId)?.needs === undefined)
+          fail("helperActorId", "not a grower");
+        const actorId = fact.helperActorId as ObjectId;
+        const grants = cursor.grants.filter((entry) => entry.actorId !== actorId);
+        if (fact.uses.length > 0) grants.push({ actorId, uses: fact.uses });
+        grants.sort((left, right) => (left.actorId < right.actorId ? -1 : 1));
+        try {
+          return withPlot({ ...cursor, grants });
+        } catch {
+          return fail("uses", "invalid uses");
+        }
+      }
       const helpers: PlotHelper[] = (cursor.helpers ?? []).filter(
         (entry) => entry.personaId !== fact.helperPersonaId,
       );

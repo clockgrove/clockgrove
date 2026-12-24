@@ -79,6 +79,7 @@ import {
   type InstalledSuccessorPolicy,
   isRegionCrossing,
   isVisitorTradeOffer,
+  isWorkAction,
   type LearnedCognition,
   LIFECYCLE_MAX_ENTRIES,
   LIFECYCLE_MAX_LINEAGE,
@@ -93,7 +94,9 @@ import {
   movementCompletionTime,
   type NamedRandomState,
   nextProcessTime,
+  openPlotHolderInPlace,
   type PlotClearPayload,
+  type PlotDeclaration,
   type PlotGrantPayload,
   type PlotHarvestPayload,
   type PlotUse,
@@ -139,6 +142,7 @@ import {
   surfaceRainHold,
   THRESHOLD_QUANTITIES,
   type TradeAcceptPayload,
+  type TradeDeclinePayload,
   type TradeOffer,
   type TradeOfferPayload,
   tradeDisagreement,
@@ -150,6 +154,7 @@ import {
   type WaterDrawPayload,
   WORLD_COMMAND_DEFINITIONS,
   WORLD_MAX_THINGS,
+  type WorkActionKind,
   type WorldBehaviorPack,
   type WorldBehaviorPolicy,
   type WorldCommandType,
@@ -159,6 +164,7 @@ import {
   type WorldPromise,
   type WorldState,
   wellbeingDisagreement,
+  workResident,
   worldEventVersion,
   worldProcessDisagreement,
 } from "@clockgrove/domain";
@@ -281,6 +287,7 @@ import {
   utilityAnswerAt,
 } from "./systems/utility/live.js";
 import { coversWalk, isProtectiveFamilyRefuge, rainProtectionOf } from "./systems/utility/score.js";
+import type { WorkCommand } from "./systems/utility/work.js";
 import {
   createWellbeingSystem,
   wellbeingSnapshotOf,
@@ -1261,20 +1268,75 @@ export function transferBatchPath(
     ? "payload.toObjectId"
     : undefined;
 }
-function processTransferRefusal(
+/**
+ * The first object of `kind`, by id, that `actorId` carries, at any depth; never a plant. A
+ * grower's can and basket.
+ */
+export function carriedHolder(
+  state: WorldState,
+  actorId: string,
+  kind: "food" | "water",
+): string | undefined {
+  const byId = new Map<string, WorldEntity>(state.entities.map((entry) => [entry.objectId, entry]));
+  const plants = new Set<string>(state.ecology?.plants.map((entry) => entry.objectId));
+  const carried = (entry: WorldEntity): boolean => {
+    const seen = new Set<string>();
+    let at: WorldEntity | undefined = entry;
+    while (at !== undefined && active(at) && !seen.has(at.objectId)) {
+      seen.add(at.objectId);
+      const container: string | undefined = at.containment?.containerId;
+      if (container === actorId) return true;
+      at = byId.get(container ?? "");
+    }
+    return false;
+  };
+  return state.entities
+    .filter(
+      (entry) => entry.resource?.kind === kind && !plants.has(entry.objectId) && carried(entry),
+    )
+    .map((entry) => entry.objectId as string)
+    .sort()[0];
+}
+/**
+ * The first plot, water, trade or transfer check an actor's own command fails. The scorer asks it
+ * of each task; the act itself passes every precondition of its command (`commandRefusal`).
+ */
+export function ordinaryRefusal(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  type: string,
+  payload: unknown,
+  actorId: string,
+): string | undefined {
+  const refused =
+    plotRefusal(state, policy, type, payload, actorId) ??
+    waterRefusal(state, policy, type, payload, actorId) ??
+    tradeRefusal(state, policy, type, payload, actorId);
+  if (refused !== undefined || type !== "resource.transfer") return refused?.path;
+  const transfer = payload as ContainmentPayload<"resource.transfer">;
+  return (
+    transferReferencePath(state, transfer) ??
+    transferBatchPath(state, transfer) ??
+    transferAvailablePath(state, transfer)
+  );
+}
+/** The first precondition a command inside the world's own time fails, if any. */
+function commandRefusal(
   policy: WorldBehaviorPolicy,
   before: WorldState,
-  transfer: Extract<WorldSemanticEvent, { type: "resource.transferred" }>,
+  type: ContainmentCommandType,
+  payload: unknown,
+  attribution?: { readonly effectiveActorId: string },
 ): Refusal | undefined {
-  const payload = { schemaVersion: 1 as const, ...transfer.payload };
   if (!WORLD_KERNEL.ok) return WORLD_KERNEL.error;
   // The outer command already validates the pack archetypes; replay retains its physical state.
   const input = {
     pack: { pack: { policy, archetypes: before.entities.map((entity) => entity.archetypeId) } },
+    attribution,
   } as unknown as WorldKernelInput;
-  const command = { type: "resource.transfer", payload } as unknown as ContainmentCommand;
+  const command = { type, payload } as unknown as ContainmentCommand;
   const subject = { state: before, input, command, payload, versions: {} } as WorldPrecondition;
-  for (const check of WORLD_KERNEL.kernel.definition.preconditions.ordered("resource.transfer")) {
+  for (const check of WORLD_KERNEL.kernel.definition.preconditions.ordered(type)) {
     const name = `${check.name}@${check.version}`;
     try {
       const path = check.check(subject);
@@ -1283,6 +1345,16 @@ function processTransferRefusal(
       return refusal("check-error", "precondition", name);
     }
   }
+  return undefined;
+}
+function processTransferRefusal(
+  policy: WorldBehaviorPolicy,
+  before: WorldState,
+  transfer: Extract<WorldSemanticEvent, { type: "resource.transferred" }>,
+): Refusal | undefined {
+  const payload = { schemaVersion: 1 as const, ...transfer.payload };
+  const refused = commandRefusal(policy, before, "resource.transfer", payload);
+  if (refused !== undefined) return refused;
   try {
     const after = reduceWorldEvent(before, transfer);
     return checkWorldInvariants(before, after, [transfer], "resource.transfer", policy);
@@ -1314,6 +1386,46 @@ function isProcessCommandEvent(events: readonly WorldEvent[], index: number): bo
     previous.payload.refusal === null &&
     previous.simulationTime === event.simulationTime
   );
+}
+/** The ordinary events each kind of work may journal, after its `routine.selected`. */
+const WORK_EVENT_TYPES: Readonly<Record<WorkActionKind, readonly string[]>> = Object.freeze({
+  "clear-plot": ["growth.integrated", "plot.cleared"],
+  "draw-water": ["resource.transferred"],
+  "harvest-plot": ["resource.transferred", "plot.seeds-gathered"],
+  "plant-plot": ["growth.integrated", "plot.planted"],
+  "store-food": ["resource.transferred"],
+  trade: [
+    "resource.transferred",
+    "trade.settled",
+    "trade.declined",
+    "trade.offered",
+    "trade.withdrawn",
+  ],
+  "water-plot": ["growth.integrated", "plot.watered"],
+});
+/** The most events one act of work journals: a settled trade's two transfers and its settlement. */
+const MAX_WORK_EVENTS = 3;
+/**
+ * Whether an event is an act of the work its actor has just selected, at the same instant: of a
+ * type that work journals, and from the thing the action names (a crop or a well) or into it (a
+ * store).
+ */
+function isWorkEvent(events: readonly WorldEvent[], index: number): boolean {
+  const event = events[index]!;
+  let at = index - 1;
+  while (at >= 0 && events[at]!.type !== "routine.selected") at -= 1;
+  const chosen = events[at];
+  if (
+    chosen?.type !== "routine.selected" ||
+    chosen.simulationTime !== event.simulationTime ||
+    chosen.payload.objectId !== event.attribution.effectiveActorId
+  )
+    return false;
+  const { kind, targetObjectId } = chosen.payload.action;
+  if (!isWorkAction(kind) || !WORK_EVENT_TYPES[kind].includes(event.type)) return false;
+  if (event.type !== "resource.transferred" || kind === "trade") return true;
+  const { fromObjectId, toObjectId } = event.payload;
+  return (kind === "store-food" ? toObjectId : fromObjectId) === targetObjectId;
 }
 function processJournalDisagreement(
   policy: WorldBehaviorPolicy,
@@ -1989,6 +2101,7 @@ function runWorld(
     const resource = target.resource;
     if (
       !ROUTINE_REPERTOIRE_KINDS.some((kind) => kind === selectedKind) &&
+      !isWorkAction(selectedKind) &&
       resource !== undefined &&
       (resource.kind === "food" || resource.kind === "water")
     ) {
@@ -2378,6 +2491,34 @@ function runWorld(
             : 1),
       0,
     );
+  /**
+   * A resident's act: the ordinary command, from the state its decision left, under every
+   * precondition a caller's command meets, caused by the decision. False when one refuses it.
+   */
+  function performWork(actorId: ObjectId, command: WorkCommand, commandId: string): boolean {
+    const state = current();
+    const caused = {
+      ...(attribution.principalId === undefined ? {} : { principalId: attribution.principalId }),
+      effectiveActorId: actorId,
+      causalRootActionId: attribution.causalRootActionId,
+      immediateCauseId: commandId,
+      authorityDecisionId: attribution.authorityDecisionId,
+    };
+    if (commandRefusal(policy, state, command.type, command.payload, caused) !== undefined)
+      return false;
+    runContainmentCommand(
+      {
+        ...context,
+        state,
+        input: { ...input, attribution: caused, schedules: [] } as unknown as WorldKernelInput,
+        workingState: current,
+        emit,
+      },
+      command.type,
+      command.payload as unknown as ContainmentPayload,
+    );
+    return true;
+  }
   function executePlan(objectId: string, plan: DecisionPlan, t: SimTimeMs): void {
     const planId = `plan:${objectId}@${t}`;
     for (const step of plan.steps) {
@@ -3425,6 +3566,7 @@ function runWorld(
         (entity) => entity.objectId === item.payload.objectId,
       );
       if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
+      const resident = workResident(policy, dueActor.objectId) !== undefined;
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
       let scoringState = view;
@@ -3460,12 +3602,13 @@ function runWorld(
           view,
           viewActor,
           trial.trace.selectedAction,
-          trial.target,
+          trial.work?.inPlace ? undefined : trial.target,
           viewActor.selectedAction,
           item.dueAt,
           commandId,
         );
         if (
+          trial.work?.inPlace !== true &&
           stepEvents(trialPlan.steps) === 0 &&
           sameAction(trial.trace.selectedAction, viewActor.selectedAction)
         )
@@ -3475,9 +3618,10 @@ function runWorld(
           });
         decisionSize =
           integrationEvents(dueActor, item.dueAt) +
-          pendingPlants(item.dueAt).length +
+          (resident ? 0 : pendingPlants(item.dueAt).length) +
           pendingWater(item.dueAt).length +
           1 +
+          (trial.work?.inPlace ? MAX_WORK_EVENTS : 0) +
           stepEvents(trialPlan.steps);
         for (const step of trialPlan.steps) {
           if (step.kind === "start" || step.kind === "replan")
@@ -3549,7 +3693,9 @@ function runWorld(
         );
       } else {
         integrateActor(actor, item.dueAt);
-        integratePlants(item.dueAt);
+        // A resident decides many times a day, and an act of its work settles its own plant.
+        if (resident) integrateWaters(item.dueAt);
+        else integratePlants(item.dueAt);
         const currentActor = currentActorOf(actor.objectId);
         const commandId = (drain.dispatched as ScheduledKernelInput).commandId;
         scoringState = current();
@@ -3576,17 +3722,23 @@ function runWorld(
           current(),
           currentActor,
           scoring.trace.selectedAction,
-          scoring.target,
+          scoring.work?.inPlace ? undefined : scoring.target,
           currentActor.selectedAction,
           item.dueAt,
           commandId,
         );
         executePlan(actor.objectId, plan, item.dueAt);
+        const worked =
+          scoring.work?.inPlace === true &&
+          performWork(actor.objectId, scoring.work.command, commandId);
         decision = Object.freeze({
           ...scoring.trace,
-          outcomeLinks: Object.freeze([...plan.links]),
+          outcomeLinks: Object.freeze([
+            ...plan.links,
+            ...(worked ? [`work:${scoring.work!.command.type}:${commandId}`] : []),
+          ]),
         });
-        if (shelterChanged) {
+        if (shelterChanged || worked) {
           engine = run = buildRun();
           shelterChanged = false;
         } else refreshRun(engine, [actor.objectId]);
@@ -4081,6 +4233,8 @@ function registerWorldChecks(
         for (const [index, event] of events.entries()) {
           const before = held;
           if (held !== undefined) held = reduceWorldEvent(held, event);
+          // A plot planted again within the same command grows from its first stage.
+          if (event.type === "plot.planted") stages.set(event.payload.plantId, 0);
           if (event.type !== "growth.stage-changed") continue;
           const plant = activePolicy.ecology?.plants.find(
             (candidate) => candidate.objectId === event.payload.objectId,
@@ -7199,12 +7353,16 @@ function runContainmentCommand(
         payload: {
           tradeId: p.tradeId,
           actorId: p.actorId,
-          ...(isVisitorTradeOffer(open)
-            ? { offererPersonaId: open.personaId }
-            : { offererActorId: open.actorId as ObjectId }),
+          ...offererOf(open),
           receiveObjectId: p.receiveObjectId,
         },
       });
+      break;
+    }
+    case "trade.decline": {
+      const { tradeId, actorId } = payload as TradeDeclinePayload;
+      const open = state.trades!.find((entry) => entry.tradeId === tradeId)!;
+      emit({ type: "trade.declined", payload: { tradeId, actorId, ...offererOf(open) } });
       break;
     }
     case "object.give":
@@ -7478,6 +7636,7 @@ function movingEventAuthority(
   const mover = (subject.payload as { readonly objectId?: string }).objectId;
   const { events } = subject;
   const index = events.findIndex((event, at) => {
+    if (isWorkEvent(events, at)) return false;
     if (!WORLD_TIME_TYPES.includes(event.type)) return true;
     if (
       (event.type === "resource.transferred" || event.type === "process.command-attempted") &&
@@ -7635,6 +7794,11 @@ function registerMovementChecks(
               released.set(id, set);
             }
           }
+          if (event.type === "plot.watered")
+            released.set(
+              event.payload.fromObjectId,
+              (released.get(event.payload.fromObjectId) ?? new Set<string>()).add("resource"),
+            );
           const objectId = objectOf(event);
           const fields = MOVING_ENTITY_FIELDS[event.type];
           if (objectId === undefined || fields === undefined) continue;
@@ -8046,8 +8210,23 @@ function harvestTransfer(policy: WorldBehaviorPolicy, payload: PlotHarvestPayloa
     quantity: payload.quantity,
   };
 }
+/** The open plot's own can or basket when `objectId` names it and it is in place. */
+function openHolder(
+  state: WorldState,
+  plot: PlotDeclaration,
+  key: "waterObjectId" | "foodObjectId",
+  objectId: string,
+): WorldEntity | undefined {
+  return plot[key] === objectId && openPlotHolderInPlace(state, plot, key)
+    ? state.entities.find((entry) => entry.objectId === objectId && active(entry))
+    : undefined;
+}
 /** The holder `objectId` when it is `actorId` itself or carried, through containment, by it. */
-function heldBy(state: WorldState, objectId: string, actorId: string): WorldEntity | undefined {
+export function heldBy(
+  state: WorldState,
+  objectId: string,
+  actorId: string,
+): WorldEntity | undefined {
   const holder = state.entities.find((entry) => entry.objectId === objectId);
   let ancestor: WorldEntity | undefined = holder;
   const seen = new Set<string>();
@@ -8080,9 +8259,13 @@ function plotRefusal(
     if (policy.plots?.entries.some((entry) => entry.plantId === to) === true)
       return { path: "payload.toObjectId", check: "plot.crop@1" };
     const plot = policy.plots?.entries.find((entry) => entry.plantId === from);
-    return plot === undefined || plotAllows(policy, state, plot.id, effectiveActorId, "harvest")
-      ? undefined
-      : { path: "uses.harvest", check: "plot.permission@1" };
+    if (plot === undefined) return undefined;
+    if (!plotAllows(policy, state, plot.id, effectiveActorId, "harvest"))
+      return { path: "uses.harvest", check: "plot.permission@1" };
+    // What a helper picks on a visitor's plot is the visitor's.
+    return plot.ownerActorId === undefined && to !== plot.foodObjectId
+      ? { path: "payload.toObjectId", check: "plot.holder@1" }
+      : undefined;
   }
   if (
     type !== "plot.grant" &&
@@ -8133,7 +8316,11 @@ function plotRefusal(
     return (cursor.seeds ?? 0) < 1 ? { path: "payload.plotId", check: "plot.seed@1" } : undefined;
   }
   const key = type === "plot.water" ? "fromObjectId" : "toObjectId";
-  const holder = heldBy(state, p[key], actor.objectId);
+  // A helper on an open plot uses that plot's own can and basket, where they stand.
+  const holder =
+    plot.ownerActorId === undefined
+      ? openHolder(state, plot, use === "water" ? "waterObjectId" : "foodObjectId", p[key])
+      : heldBy(state, p[key], actor.objectId);
   if (holder?.resource?.kind !== (use === "water" ? "water" : "food"))
     return { path: `payload.${key}`, check: "plot.holder@1" };
   if (type === "plot.water")
@@ -8221,6 +8408,12 @@ function plotJournalDisagreement(
       if (plantPlot(event.payload.toObjectId) !== undefined) problem = "payload.toObjectId";
       else if (plot !== undefined && !plotAllows(policy, state, plot.id, actor, "harvest"))
         problem = "attribution.effectiveActorId";
+      else if (
+        plot !== undefined &&
+        plot.ownerActorId === undefined &&
+        event.payload.toObjectId !== plot.foodObjectId
+      )
+        problem = "payload.toObjectId";
     }
     if (problem !== undefined) return `events[${index}].${problem}`;
     state = reduceWorldEvent(state, event);
@@ -8230,6 +8423,11 @@ function plotJournalDisagreement(
     : "state.plots";
 }
 
+function offererOf(open: TradeOffer) {
+  return isVisitorTradeOffer(open)
+    ? { offererPersonaId: open.personaId }
+    : { offererActorId: open.actorId as ObjectId };
+}
 /** The two ordinary transfers that settle `open` when its counterpart receives into `receiveObjectId`. */
 function tradeTransfers(
   open: TradeOffer,
@@ -8288,7 +8486,12 @@ function tradeRefusal(
   payload: unknown,
   effectiveActorId: string | undefined,
 ): { readonly path: string; readonly check: string } | undefined {
-  if (type !== "trade.offer" && type !== "trade.accept" && type !== "trade.withdraw")
+  if (
+    type !== "trade.offer" &&
+    type !== "trade.accept" &&
+    type !== "trade.withdraw" &&
+    type !== "trade.decline"
+  )
     return undefined;
   const refuse = (path: string, check: string) => ({ path, check: `trade.${check}@1` });
   if (policy.trading === undefined || state.trades === undefined)
@@ -8302,7 +8505,8 @@ function tradeRefusal(
   const holds = (objectId: string, ownerId: string, kind: string) =>
     !state.ecology?.plants.some((plant) => plant.objectId === objectId) &&
     heldBy(state, objectId, ownerId)?.resource?.kind === kind;
-  const p = payload as TradeOfferPayload & TradeAcceptPayload;
+  const p = payload as TradeOfferPayload &
+    TradeAcceptPayload & { readonly toActorId?: string; readonly toPersonaId?: string };
   const actor = trader(p.actorId);
   if (actor === undefined) return refuse("payload.actorId", "actor");
   if (effectiveActorId !== p.actorId) return refuse("attribution.effectiveActorId", "actor");
@@ -8310,14 +8514,25 @@ function tradeRefusal(
     if (state.trades.some((entry) => entry.tradeId === p.tradeId))
       return refuse("payload.tradeId", "offer");
     if (state.trades.length >= MAX_OPEN_TRADES) return refuse("state.trades", "offer");
-    const counterpart = state.entities.find((entry) => entry.objectId === p.toActorId);
-    if (p.toActorId === p.actorId || counterpart?.needs === undefined || !active(counterpart))
+    const { toActorId, toPersonaId } = p;
+    const counterpart = state.entities.find((entry) => entry.objectId === toActorId);
+    const theirs =
+      toPersonaId === undefined
+        ? undefined
+        : visitorTradeHolder(policy, state, toPersonaId, p.want.kind);
+    if (toPersonaId !== undefined) {
+      if (theirs === undefined) return refuse("payload.toPersonaId", "actor");
+    } else if (toActorId === p.actorId || counterpart?.needs === undefined || !active(counterpart))
       return refuse("payload.toActorId", "actor");
     if (!holds(p.give.objectId, p.actorId, p.give.kind))
       return refuse("payload.give.objectId", "holder");
     if (!holds(p.receiveObjectId, p.actorId, p.want.kind))
       return refuse("payload.receiveObjectId", "holder");
-    if (!holds(p.want.objectId, p.toActorId, p.want.kind))
+    if (
+      theirs === undefined
+        ? !holds(p.want.objectId, toActorId!, p.want.kind)
+        : theirs.objectId !== p.want.objectId
+    )
       return refuse("payload.want.objectId", "holder");
     return heldBy(state, p.give.objectId, p.actorId)!.resource!.quantity < p.give.quantity
       ? refuse("payload.give.quantity", "quantity")
@@ -8333,6 +8548,7 @@ function tradeRefusal(
   const at = `state.trades[${index}]`;
   if (!("toActorId" in open) || open.toActorId !== p.actorId)
     return refuse("payload.actorId", "actor");
+  if (type === "trade.decline") return undefined;
   if (isVisitorTradeOffer(open)) {
     // A visitor's goods are its plot's can and basket, still in place, where its plot grows.
     const give = visitorTradeHolder(policy, state, open.personaId, open.give.kind);
@@ -8400,6 +8616,13 @@ function tradeJournalDisagreement(
       const type = event.type === "trade.offered" ? "trade.offer" : "trade.withdraw";
       const command = { schemaVersion: 1, ...event.payload };
       problem = tradeRefusal(state, policy, type, command, actor)?.path;
+    } else if (event.type === "trade.declined") {
+      const { tradeId, actorId, ...offerer } = event.payload;
+      const open = state.trades?.find((entry) => entry.tradeId === tradeId);
+      const command = { schemaVersion: 1, tradeId, actorId };
+      problem = tradeRefusal(state, policy, "trade.decline", command, actor)?.path;
+      if (open === undefined || canonicalSerialize(offererOf(open)) !== canonicalSerialize(offerer))
+        problem ??= "payload.tradeId";
     } else if (event.type === "trade.settled") {
       const start = states[index - 2];
       const open = start?.trades?.find((entry) => entry.tradeId === event.payload.tradeId);
@@ -8559,6 +8782,12 @@ function boundaryJournalDisagreement(
   }
   const mismatch = boundaryExchangeDisagreement(activePolicy, final);
   if (mismatch !== undefined) return mismatch;
+  // Only a crossing changes the ledger, so a day without one needs no replay.
+  if (!events.some(crossing))
+    return canonicalSerialize(initial.boundaryExchanges ?? null) ===
+      canonicalSerialize(final.boundaryExchanges ?? null)
+      ? undefined
+      : "state.boundaryExchanges";
   const command = commandPayload as { boundaryId?: string; paymentObjectId?: string } | null;
   if (
     command?.boundaryId !== undefined &&
@@ -8704,6 +8933,7 @@ function registerContainmentChecks(
     "trade.offer": ["trade.offered"],
     "trade.accept": ["resource.transferred", "trade.settled"],
     "trade.withdraw": ["trade.withdrawn"],
+    "trade.decline": ["trade.declined"],
   };
   const authorityChecks = [
     ...CONTAINMENT_COMMAND_TYPES,
@@ -8724,7 +8954,7 @@ function registerContainmentChecks(
             !(
               type !== "world.weather.set" &&
               !(type in authority) &&
-              isProcessCommandEvent(events, index)
+              (isProcessCommandEvent(events, index) || isWorkEvent(events, index))
             ),
         );
         return index < 0 ? undefined : `events[${index}].type`;
