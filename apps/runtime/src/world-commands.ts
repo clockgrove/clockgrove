@@ -1113,11 +1113,12 @@ export class PostgreSqlCommandOwner {
     act: (run: ClockRun | undefined) => Promise<T>,
   ): Promise<T> {
     const apart = <R>(work: () => Promise<R>) => (place ? place.journal.exclusive(work) : work());
-    const budget = newCatchUpBudget();
+    const budget = newCatchUpBudget(place?.journal.staleBatches);
     let settledAt: bigint | undefined;
     const wallTime = () => settledAt ?? trustedWallTime();
     for (;;) {
       const remembered = place && (await this.earnedInPlace(place, scope, wallTime, budget));
+      if (place !== undefined && remembered === undefined) this.movedOn(place, scope, budget);
       const run =
         remembered ??
         (await apart(() =>
@@ -1131,6 +1132,7 @@ export class PostgreSqlCommandOwner {
         // The act's own attempt is no catch-up work: on the place's memory, the time it took was
         // spent waiting for the database (a lone try that met a boundary and rolled back).
         if (remembered !== undefined) budget.uncountedMs += performance.now() - attempted;
+        if (place !== undefined) this.movedOn(place, scope, budget);
         if (error instanceof WorldTimeWorkPendingError) {
           if (run.earned === undefined) throw error;
           // The boundaries ran as their own step; the command's transaction runs again after them.
@@ -1769,6 +1771,8 @@ export class PostgreSqlCommandOwner {
    * As `catchUpToEarned`, on the place's memory (issue 1968, decision of 2026-12-23): each due step
    * is stepped into the memory and queued for the next batch, and the act that found it due steps
    * on top of it, without waiting for its write. If that write fails, the act's write fails with it.
+   * A refusal does wait: it is an answer, so the steps it stands on are written first, and if the
+   * place had moved on without this memory the act decides again (`movedOn`).
    * `undefined` once the memory cannot say (a step ran alone and the memory was thrown away), so the
    * caller catches up through PostgreSQL.
    */
@@ -1778,6 +1782,7 @@ export class PostgreSqlCommandOwner {
     wallTime: () => bigint,
     budget: CatchUpBudget,
   ): Promise<ClockRun | undefined> {
+    let stepped: Promise<unknown> | undefined;
     for (;;) {
       const facts = place.journal.clockFacts(scope);
       if (facts === undefined) {
@@ -1791,11 +1796,41 @@ export class PostgreSqlCommandOwner {
       }
       const run = this.earnedInMemory(place.journal, scope, wallTime());
       if (run !== undefined) return run;
-      if (spent(budget)) throw new WorldCatchingUpError();
-      await timedInMemory(budget, () =>
+      if (spent(budget)) {
+        // Later acts step meanwhile and go into the next batch.
+        place.stepped?.();
+        try {
+          await stepped;
+        } catch (error) {
+          if (
+            !(
+              error instanceof JournalRevisionConflictError &&
+              (error.kind === "partition" || error.kind === "clock-policy")
+            )
+          )
+            throw error;
+        }
+        if (!this.movedOn(place, scope, budget)) throw new WorldCatchingUpError();
+        continue;
+      }
+      const { answer } = await timedInMemory(budget, () =>
         this.dueWorkInPlace(place, scope, facts, nextThrough(facts), false, false),
       );
+      stepped = answer;
     }
+  }
+
+  /**
+   * Whether the place had moved on without the memory this act stepped on: a batch since the act
+   * began was refused as stale. Its steps were then not work the place owed, so its budget starts
+   * afresh, once.
+   */
+  private movedOn(place: OwnedPlace, scope: RuntimeScope, budget: CatchUpBudget): boolean {
+    const { staleBatches } = place.journal;
+    if (budget.redecided || staleBatches === budget.staleBatches) return false;
+    Object.assign(budget, newCatchUpBudget(staleBatches), { redecided: true });
+    this.retried(scope);
+    return true;
   }
 
   /**
@@ -2851,13 +2886,18 @@ interface CatchUpBudget {
   slowestMs: number;
   /** Time since `startedAt` that does not count: waiting for the database while work steps in memory. */
   uncountedMs: number;
+  /** The place's `staleBatches` as the act began, and whether it has begun afresh since (`movedOn`). */
+  staleBatches: number;
+  redecided: boolean;
 }
 
-const newCatchUpBudget = (): CatchUpBudget => ({
+const newCatchUpBudget = (staleBatches = 0): CatchUpBudget => ({
   used: 0,
   startedAt: performance.now(),
   slowestMs: 0,
   uncountedMs: 0,
+  staleBatches,
+  redecided: false,
 });
 
 /** Counts a step about to start and tells whether the step count or latency budget is spent. */

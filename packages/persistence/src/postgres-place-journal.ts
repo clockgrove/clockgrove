@@ -338,6 +338,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
   actsWritten = 0;
   /** How many times this journal read the place from PostgreSQL. */
   loads = 0;
+  /** How many batches were refused because the place had moved on without this memory (CG040). */
+  staleBatches = 0;
 
   executeWorldCommand(
     request: JournalExecuteRequest,
@@ -1145,6 +1147,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       // Nothing of this batch committed: throw the memory away, and with it every act stepped on it.
       this.forget();
       if ((error as { code?: unknown } | null)?.code === UNDEFINED_FUNCTION) this.#unbatched = true;
+      if ((error as { code?: unknown } | null)?.code === "CG040") this.staleBatches += 1;
       const failure = placeFailure(error, first);
       for (const act of [...live, ...this.#queue.splice(0)]) act.reject(failure);
       return;
