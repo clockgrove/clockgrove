@@ -167,9 +167,9 @@ const next = await games.act(answer.gameId, token, { kind: "move", exit: "north"
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
 
-[Hosted guests](../../docs/protocols/private-games.md#hosted-guests): `startHosted(hostCredential)` starts one; store only `answer.gameId`. After a restart, `resume(gameId, hostCredential)` returns a fresh `token` for `act`. Refusals: `untrusted-host`, `not-host`, `game-finished`.
+[Hosted guests](../../docs/protocols/private-games.md#hosted-guests): `startHosted(hostCredential)` starts one; store only `answer.gameId`. Later, `resume(gameId, hostCredential)` returns a fresh `token`. Refusals: `untrusted-host`, `not-host`, `game-finished`.
 
-Trusted visitors: `start(token)`. Leaders `invite`/`withdrawInvitation`/`remove`; anyone `leave`s; `join(invitation, {name})` mirrors `start`.
+Trusted visitors: `start(token)`. Leaders `invite`/`withdrawInvitation`/`remove`; anyone `leave`s; `join(invitation, {name})` mirrors `start`. [Another app](../../docs/protocols/private-games.md#carry-on-in-another-app): `pass(gameId, token)`, `carryOn(pass)`.
 
 [Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent`/`whyRefusal` take one-based positions. Newer codes set `unknownCode: true`; HTTP errors throw `ApiRefusal`.
 

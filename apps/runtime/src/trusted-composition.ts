@@ -17,6 +17,7 @@ import {
 } from "@clockgrove/contracts/trusted";
 
 import type { CallerAuthorityMemory, RememberedAuthority } from "./caller-authority.js";
+import { isGuestPrincipal } from "./guest-shared.js";
 import type { IssuedToken, TokenVerifierPort } from "./trusted-issuers.js";
 import type { RuntimeRequestAuthenticator } from "./worker.js";
 
@@ -103,7 +104,8 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
   /**
    * `identify` for a world act: the token's identity and principal are remembered (issue 1970) for
    * at most `CALLER_AUTHORITY_TTL_MS` and never past the token's expiry, so a repeated act from the
-   * same token verifies and maps nothing. Pass the act's membership stamp to `authorize`.
+   * same token verifies and maps nothing; a guest's is verified each time. Pass the act's
+   * membership stamp to `authorize`.
    */
   async identifyAct(request: Request): Promise<IdentifiedRuntimeRequest> {
     const memory = this.dependencies.memory;
@@ -112,10 +114,12 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     const known = memory.identity(caller);
     if (known === undefined) {
       const identified = await this.identify(request);
-      memory.rememberIdentity(caller, {
-        identity: identified.identity,
-        principalId: identified.principalId,
-      });
+      // A guest can end a token (issue 2087), which only its issuer knows: ask it every time.
+      if (!isGuestPrincipal(identified.principalId))
+        memory.rememberIdentity(caller, {
+          identity: identified.identity,
+          principalId: identified.principalId,
+        });
       return { ...identified, caller };
     }
     const { scope, commandId } = scopeOf(await request.clone().json());

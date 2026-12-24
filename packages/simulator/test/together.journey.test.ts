@@ -812,6 +812,75 @@ it("the search for a win takes the help of a character there", async () => {
   ]);
 });
 
+it("the search lets a turn pass to meet a helper on its rounds", async () => {
+  const character = {
+    id: pilot,
+    placeId: "beacon.gallery",
+    persona: "The harbour pilot, on their rounds.",
+    speech: "Short and gruff.",
+    unavailable: "The Pilot only grunts.",
+    // In the hall on odd turns only, where walking east and back never finds them.
+    rounds: [
+      { placeId: "beacon.gallery", turns: 1 },
+      { placeId: "beacon.hall", turns: 1 },
+    ],
+  };
+  // Nothing moves and nothing is used, so nothing else takes a turn. `hidden`: a thing in the hall
+  // that refuses a listen, or a touch as well.
+  const route = async (hidden?: readonly string[], others: readonly object[] = []) => {
+    const { world, issuer, policy } = await lighthouse(
+      { "beacon.hall north": { steady: true } },
+      [character, ...others],
+      {
+        edit: (policy) =>
+          ({
+            ...policy,
+            entities: policy.entities.map(
+              ({ toolUses: _tool, visitorUses: _use, discoverBy: _by, ...item }) =>
+                hidden && item.id === "beacon.hammer" ? { ...item, discoverBy: "listen" } : item,
+            ),
+            ...(hidden && {
+              stateConditions: [
+                { entityId: "beacon.hammer", state: "found", actions: hidden, reason: "Not so." },
+              ],
+            }),
+            mobility: {
+              ...policy.mobility!,
+              bindings: policy.mobility!.bindings!.map((binding) => ({
+                ...binding,
+                rules: { ...binding.rules, pickup: "deny" },
+              })),
+            },
+            game: {
+              ...policy.game!,
+              points: [{ id: "in", when: { kind: "moved", spaceId: "beacon.gallery" } }],
+              win: { points: ["in"] },
+            } as never,
+          }) as never,
+      },
+    );
+    return explore(policy, () => world.start(issuer), "first-win").winning[0]?.route;
+  };
+  const meet = [
+    { kind: "steady", exit: "north", personId: pilot },
+    { kind: "move", exit: "north" },
+  ];
+  expect(await route()).toEqual([{ kind: "listen" }, ...meet]);
+  expect(await route(["touch"])).toEqual([{ kind: "touch" }, ...meet]);
+  // One already there declines, and the hidden thing refuses both senses.
+  const { rounds: _, ...stander } = character;
+  const master = {
+    ...stander,
+    id: "beacon.master",
+    placeId: "beacon.hall",
+    declines: { help: ["steady"], line: "Not I." },
+  };
+  expect(await route(["referee"], [master])).toEqual([
+    { kind: "hush", characterId: "beacon.master" },
+    ...meet,
+  ]);
+});
+
 it("the search tells two helpers who share a name apart", async () => {
   const master = "beacon.master";
   const keeper = (id: string) => ({
@@ -986,4 +1055,75 @@ it("help with a way in the dark is asked and given only for a way one can find",
     for (const kind of ["steady", "leg-up"] as const)
       expect(ada.act({ kind, exit, personId: BO }).refusal, `${kind} ${exit}`).toEqual(tooDark);
   expect(bo.look().together).toBeUndefined();
+});
+
+it("a character whose day would move it stays while it helps, then goes on", async () => {
+  const words = { persona: "p", speech: "s", unavailable: "u" };
+  const { ada, bo, world } = await lighthouse({}, [
+    {
+      ...words,
+      id: pilot,
+      placeId: "beacon.gallery",
+      rounds: [
+        { placeId: "beacon.gallery", turns: 3 },
+        { placeId: "beacon.hall", turns: 9 },
+      ],
+    },
+  ]);
+  const inhabitants = (who: typeof ada) =>
+    who
+      .look()
+      .people.filter(({ kind }) => kind === "inhabitant")
+      .map(({ id }) => id);
+  ada.act({ kind: "pickup", objectId: hammer });
+  ada.act({ kind: "move", exit: "north" });
+  // Turn 3 would send the pilot down to the hall.
+  expect(ada.act({ kind: "hold", objectId: hammer, personId: pilot }).refusal).toBeUndefined();
+  bo.act({ kind: "say", text: "Anyone?" });
+  expect([inhabitants(ada), inhabitants(bo)]).toEqual([[pilot], []]);
+  // It gives the Hammer back where Ada stands, and only then goes.
+  expect(ada.act({ kind: "let-go" }).refusal).toBeUndefined();
+  expect(ada.holds()).toEqual(["Hammer"]);
+  expect([inhabitants(ada), inhabitants(bo)]).toEqual([[], [pilot]]);
+  expect(world.replay(ada.session.snapshot().journal)).toStrictEqual(ada.session.snapshot());
+});
+
+it("a thing lifted with another is taken before its owner, put back, and guarded all the same", async () => {
+  const keeper = "beacon.master";
+  const { ada, bo } = await lighthouse({}, [
+    {
+      id: keeper,
+      placeId: "beacon.hall",
+      persona: "p",
+      speech: "s",
+      unavailable: "u",
+      owns: [chest],
+    },
+  ]);
+  const known = () =>
+    ada.session.beliefsOf!(keeper)!.beliefs.map(({ kind, thing, about }) => [
+      kind,
+      thing,
+      about.face,
+    ]);
+  const ask = { kind: "lift", objectId: chest, personId: BO } as const;
+  const yes = { kind: "accept", personId: ADA, help: "lift", objectId: chest } as const;
+  // An ask takes nothing; the yes does, and the one who asked is the taker.
+  ada.act(ask);
+  expect(known()).toEqual([]);
+  expect(bo.act(yes).refusal).toBeUndefined();
+  expect(known()).toEqual([["took", "the Chest", ADA]]);
+  expect(bo.act({ kind: "let-go" }).refusal).toBeUndefined();
+  expect(known()).toEqual([
+    ["took", "the Chest", ADA],
+    ["returned", "the Chest", BO],
+  ]);
+  // Asked before the keeper guards it, the lift is refused at the yes, and any later ask at once.
+  ada.act(ask);
+  ada.act({ kind: "talk", characterId: keeper, answer: { text: "[guard] Mine." } });
+  for (const refusal of [bo.act(yes).refusal, ada.act(ask).refusal])
+    expect(refusal).toMatchObject({
+      code: "guarded",
+      reason: expect.stringMatching(/^The Keeper guards the Chest and will not let you take it\./u),
+    });
 });
