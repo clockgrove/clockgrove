@@ -156,9 +156,20 @@ export type VisitorPlotFact =
       plantId: string;
       toObjectId: string;
       quantity: number;
+      /** The seed added to the plot's store; absent when the plot yields none. */
+      seeds?: number;
     }>
   | Readonly<{
-      action: "plot-plant";
+      action: "plot-fill";
+      personaId: string;
+      plotId: string;
+      fromObjectId: string;
+      /** The plot's can. */
+      toObjectId: string;
+      quantity: number;
+    }>
+  | Readonly<{
+      action: "plot-clear" | "plot-plant";
       personaId: string;
       plotId: string;
       plantId: string;
@@ -461,4 +472,17 @@ export function describeWaterRefusal(
     default:
       return undefined;
   }
+}
+
+/** The plain reason a refused `plot.*` or `water.draw` command records; undefined for any other. */
+export function describeTendingRefusal(
+  policy: WorldBehaviorPolicy,
+  command: Readonly<{ type: string; payload: unknown }>,
+  refusal: Readonly<{ path: string; check?: string }>,
+): string | undefined {
+  if (command.type.startsWith("plot."))
+    return describePlotRefusal(policy, command.payload as { plotId: string }, refusal);
+  return command.type === "water.draw"
+    ? describeWaterRefusal(command.payload as WaterDrawPayload, refusal)
+    : undefined;
 }

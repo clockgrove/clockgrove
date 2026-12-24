@@ -10,7 +10,8 @@ import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js"
 import { HAWTHORN, HOUR, STILE, serving, wickerfold } from "./wickerfold-world.js";
 
 // Wickerfold with the Stile and Hawthorn beds' crop, can and basket, and Bettany, left out of the
-// visitor policy's entities: visitors are shown none of them, so nothing they read may name one.
+// visitor policy's entities: visitors are shown none of them, so nothing they read may name one. The
+// well is hidden until a visitor feels for it.
 const UNLISTED = [
   "wick.crop-green-1",
   "wick.can-green-1",
@@ -30,7 +31,11 @@ async function unlistedPack(directory: string) {
   const policy = JSON.parse(await readFile(file, "utf8"));
   const bytes = JSON.stringify({
     ...policy,
-    entities: policy.entities.filter((entry: { id: string }) => !UNLISTED.includes(entry.id)),
+    entities: policy.entities
+      .filter((entry: { id: string }) => !UNLISTED.includes(entry.id))
+      .map((entry: { id: string }) =>
+        entry.id === "wick.well" ? { ...entry, discoverBy: "touch" } : entry,
+      ),
   });
   await writeFile(file, bytes);
   const manifestFile = path.join(pack, "manifest.json");
@@ -90,6 +95,7 @@ it("never names an id to Wickerfold guests trading things the visitor policy doe
         reads.push(value);
         return value as {
           plot: { water: number; food: number };
+          sources: { id: string }[];
           offers: { id: string; to: { name: string } }[];
           report: { lines: string[] };
         };
@@ -106,6 +112,22 @@ it("never names an id to Wickerfold guests trading things the visitor policy doe
           done,
         );
       }
+      // The hidden well is neither listed nor drawn from by its private id; a barrel is known, and dry.
+      expect((await read(a.token)).sources.map((source) => source.id).sort()).toEqual([
+        "wick.barrel-lane",
+        "wick.barrel-row",
+      ]);
+      const fill = { kind: "plot-fill", plotId: STILE };
+      expect(await commons(a.token, { ...fill, sourceObjectId: "wick.well" })).toEqual({
+        status: "refused",
+        code: "not-source",
+        reason: "That is not a well or barrel you can draw from.",
+      });
+      expect(await commons(a.token, { ...fill, sourceObjectId: "wick.barrel-lane" })).toMatchObject(
+        {
+          code: "empty",
+        },
+      );
       await advance(6 * HOUR);
       for (const [guest, plotId] of guests)
         expect(await commons(guest.token, { kind: "plot-water", plotId, quantity: 4 })).toEqual(

@@ -36,10 +36,10 @@
       "reason": "The bundled snowball-stemmers@0.6.0 npm tarball omits its upstream license file; retain authentic copyright and redistribution terms in the standalone toolchain."
     },
     {
-      "path": "packages/create-clockgrove/release/notices/ai-sdk-provider-utils-5.0.86.LICENSE",
-      "source": "https://raw.githubusercontent.com/vercel/ai/2c6308e770ace7cbce9d83e953e123571b5119ba/LICENSE",
+      "path": "packages/create-clockgrove/release/notices/ai-sdk-provider-utils-5.0.97.LICENSE",
+      "source": "https://raw.githubusercontent.com/vercel/ai/f97890ae8107dd40dc5f5c5131c7ce76431cfcaf/LICENSE",
       "license": "Apache-2.0",
-      "reason": "The bundled @ai-sdk/provider-utils@5.0.86 npm tarball omits a standalone license file; retain authentic upstream licensing and attribution for redistribution."
+      "reason": "The bundled @ai-sdk/provider-utils@5.0.97 npm tarball omits a standalone license file; retain authentic upstream licensing and attribution for redistribution."
     },
     {
       "path": "packages/create-clockgrove/release/notices/nodable-entities-3.1.0.LICENSE",
@@ -82,6 +82,12 @@
       "source": "https://raw.githubusercontent.com/kemitchell/spdx-exceptions.json/3aa64bec339abc6a3eca00c3436aaa7e154b8799/README.md",
       "license": "CC-BY-3.0",
       "reason": "The bundled spdx-exceptions@2.5.0 npm tarball omits a standalone license file; retain authentic upstream licensing and attribution for redistribution."
+    },
+    {
+      "path": "packages/create-clockgrove/release/notices/wasm-audio-decoders-mpg123-1.0.3.NOTICE",
+      "source": "https://raw.githubusercontent.com/eshaz/wasm-audio-decoders/8f2428c1cd96b54dab74836c8471ff75fe35cbee/README.md",
+      "license": "MIT",
+      "reason": "The bundled mpg123-decoder@1.0.3 and @wasm-audio-decoders/common@9.0.7 npm tarballs omit a standalone license file, and so does their repository; retain its upstream licensing statement for redistribution."
     },
     {
       "path": "packages/create-clockgrove/release/notices/audio-resample-polyphase-1.1.1.LICENSE",

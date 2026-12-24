@@ -1,12 +1,19 @@
 import path from "node:path";
 import { recordedVisitorFact, replayCommons } from "@clockgrove/application";
 import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
-import { decideVisitorPlot, sha256Hex } from "@clockgrove/kernel";
+import {
+  decideVisitorPlot,
+  emptyVisitorSenses,
+  resolveVisitorSource,
+  sha256Hex,
+} from "@clockgrove/kernel";
 import { createSimulatorPackPorts, runScenario } from "@clockgrove/simulator";
 import { buildWorldPack, decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
-import { discoverableOpenPlots } from "../src/visitor-plot.js";
+import { describeScene } from "../src/actor-model.js";
+import { livingSceneOf } from "../src/observation.js";
+import { discoverableOpenPlots, visiblePlotSources } from "../src/visitor-plot.js";
 
 // Wickerfold's open plots as the runtime reads them back: what a guest may discover, and a plot
 // fact replayed from the journal at the time it was decided.
@@ -115,4 +122,99 @@ it("replays a harvest at the time it was decided, after the live clock moved on"
   });
   expect(basket(replayed)).toEqual(basket(live.state));
   expect({ ...replayed, revision: live.state.revision }).toEqual(live.state);
+});
+
+it("tells a grower the ids and state its own tending commands need, and a stranger none", async () => {
+  const state = await stateAt(12n * 86_400_000n);
+  const scope = {
+    tenantId: state.tenantId,
+    worldId: state.worldId,
+    timelineId: state.timelineId,
+    spaceId: "wick.village",
+  } as Parameters<typeof livingSceneOf>[0];
+  const scene = livingSceneOf(scope, state);
+  const digest = (actorId: string, told?: WorldBehaviorPolicy, view = scene) =>
+    describeScene(view, state, {
+      actorId,
+      ...(told !== undefined && { policy: told }),
+    }).digest.split("\n");
+  const bettany = digest("wick.bettany", policy);
+  expect(bettany).toEqual(
+    expect.arrayContaining([
+      "Plot wick.plot-bettany (yours): spent, ready to clear; 1 seed in its store.",
+      "You carry wick.basket-bettany, holding 0 food.",
+      "You carry wick.can-bettany, holding 10 water.",
+      "Water is drawn, standing beside it, from wick.barrel-lane, wick.barrel-row, wick.well.",
+    ]),
+  );
+  expect(bettany.filter((line) => line.startsWith("Plot "))).toHaveLength(1);
+  // Neither someone with no plot nor a world whose policy is not given hears of any.
+  for (const lines of [digest("wick.weathervane", policy), digest("wick.bettany")])
+    expect(lines.filter((line) => /^(Plot|You carry|Water is) /u.test(line))).toEqual([]);
+  // What the authorized scene leaves out is not told: the crop, the basket and the well.
+  const kept = ["wick.crop-bettany", "wick.basket-bettany", "wick.well"];
+  const veiled = {
+    ...scene,
+    entities: scene.entities.filter((entity) => !kept.includes(entity.objectId)),
+  };
+  expect(
+    digest("wick.bettany", policy, veiled).filter((line) => /^(Plot|You carry|Water)/u.test(line)),
+  ).toEqual([
+    "You carry wick.can-bettany, holding 10 water.",
+    "Water is drawn, standing beside it, from wick.barrel-lane, wick.barrel-row.",
+  ]);
+});
+
+it("lists and resolves a well only as the visitor's own senses show it", async () => {
+  const state = await stateAt(200_000n);
+  type Sight = Parameters<typeof visiblePlotSources>[3];
+  const personaId = a.personaId as Sight["observer"]["personaId"];
+  const village = a.spaceId as NonNullable<Sight["anchor"]>;
+  const well = "wick.well" as Sight["observer"]["senses"]["burning"][number];
+  const told = (change: Rec, discovered = false, anchor: Sight["anchor"] = village) => {
+    const map = parseVisitorPolicy({
+      ...visitors,
+      entities: (visitors.entities as Rec[]).map((entity) =>
+        entity.id === well ? { ...entity, ...change } : entity,
+      ),
+    });
+    const discoveries = discovered
+      ? [{ kind: "discovered" as const, personaId, objectId: well }]
+      : [];
+    const observer = { personaId, senses: { ...emptyVisitorSenses, discoveries } };
+    const sight = { policy: map, anchor, possessions: [], observer };
+    return {
+      listed: visiblePlotSources(policy, state, a.spaceId, sight).filter(
+        (source) => !source.id.startsWith("wick.barrel-"),
+      ),
+      resolve: (operand: string) =>
+        resolveVisitorSource(
+          map,
+          { state, possessions: [] },
+          { ...observer, spaceId: village },
+          operand,
+        ),
+    };
+  };
+  const water = state.entities.find((entity) => entity.objectId === well)!.resource!.quantity;
+  const open = told({});
+  expect(open.listed).toEqual([{ id: well, name: "village well", water }]);
+  expect(open.resolve(well)).toBe(well);
+
+  const hidden = told({ discoverBy: "touch" });
+  expect(hidden.listed).toEqual([]);
+  expect(hidden.resolve(well)).toBeUndefined();
+  // Found, it goes by its public handle and never its private id.
+  const found = told({ discoverBy: "touch" }, true);
+  expect(found.listed).toEqual([
+    { id: expect.stringMatching(/^visitor-object-\d+$/u), name: "village well", water },
+  ]);
+  expect(found.resolve(found.listed[0]!.id)).toBe(well);
+  expect(found.resolve(well)).toBeUndefined();
+
+  const grouped = told({ group: "stonework" });
+  expect(grouped.listed).toEqual([]);
+  expect(grouped.resolve(well)).toBeUndefined();
+  // Nor does a visitor who is nowhere see any.
+  expect(told({}, false, null).listed).toEqual([]);
 });

@@ -1,0 +1,100 @@
+// test-tier: 0
+// test-seconds: 20
+// test-claim: Over /mcp a Wickerfold guest and the helper they allow clear, replant from seed and refill
+//  an open plot's can, and the holder reads who did it, the same after a restart
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { visitor } from "./guest-shared-world.js";
+import { type Call, HOUR, STILE, serving, wickerfold } from "./wickerfold-world.js";
+
+type Plot = {
+  plot: { water: number; food: number; seeds: number; fallow: boolean; crop: { stage: string } };
+  sources: { id: string; water: number }[];
+  report: { lines: string[] };
+};
+
+it("lets Wickerfold guests clear, replant from seed and refill in a live world, the same after a restart", {
+  timeout: 300_000,
+}, async ({ onTestFinished }) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "wickerfold-replant-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const workerScript = bundleLocalWorker(directory);
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const serve = serving(fixture, workerScript, wickerfold, path.join(directory, "games"));
+    const done = { status: "committed", placeId: "wick.village", text: "Done." };
+    const commons = async (call: Call, token: string, args: Record<string, unknown>) =>
+      (await call("shared_commons", { token, plotId: STILE, ...args })).value.outcome;
+    const read = async (call: Call, token: string) =>
+      (await call("shared_plot", { token, plotId: STILE })).value as Plot;
+    const holds = ({ sources }: Plot, id: string) =>
+      sources.find((source) => source.id === id)!.water;
+
+    const before = await serve("provision", async (world, call) => {
+      const advance = async (throughMs: number) => {
+        const response = await fetch(world.clock.advance, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${world.owner.credential}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ ...world.scope, throughMs }),
+        });
+        expect(await response.json()).toMatchObject({ complete: true });
+      };
+      const a = (await call("shared_join")).value;
+      const b = (await call("shared_join")).value;
+      const act = (guest: { token: string }, kind: string, args = {}) =>
+        commons(call, guest.token, { kind, ...args });
+      expect(await act(a, "plot-claim")).toEqual(done);
+
+      // The can starts full; watered down, it fills from the well by what it lacks.
+      const fill = { sourceObjectId: "wick.well" };
+      expect(await act(a, "plot-fill", fill)).toEqual({
+        status: "refused",
+        code: "full",
+        reason:
+          "The watering can at The Stile bed, an open quickcress plot on the green is already full.",
+      });
+      expect(await act(a, "plot-water", { quantity: 4 })).toEqual(done);
+      const poured = await read(call, a.token);
+      expect(await act(b, "plot-fill", fill)).toMatchObject({ code: "not-allowed" });
+      expect(await act(a, "plot-fill", fill)).toEqual(done);
+      const filled = await read(call, a.token);
+      expect([poured.plot.water, filled.plot.water]).toEqual([6, 10]);
+      expect(holds(filled, "wick.well")).toBe(holds(poured, "wick.well") - 4);
+
+      // A allows B to clear and plant, then goes quiet. B waits for the crop to be picked.
+      const uses = ["clear", "plant"];
+      expect(await act(a, "plot-allow", { personaId: b.personaId, uses })).toEqual(done);
+      await advance(6 * HOUR);
+      expect(await act(a, "plot-water", { quantity: 4 })).toEqual(done);
+      expect(await act(b, "plot-clear")).toMatchObject({ code: "growing" });
+      await advance(13 * HOUR);
+      expect(await act(a, "plot-harvest", { quantity: 3 })).toEqual(done);
+      // One seed it started with, and one for each food.
+      expect((await read(call, a.token)).plot).toMatchObject({ food: 3, seeds: 4 });
+      expect(await act(b, "plot-plant")).toMatchObject({ code: "occupied" });
+      expect(await act(b, "plot-clear")).toEqual(done);
+      expect((await read(call, a.token)).plot).toMatchObject({ seeds: 4, fallow: true });
+      expect(await act(b, "plot-plant")).toEqual(done);
+      const back = await read(call, a.token);
+      expect(back.plot).toMatchObject({ seeds: 3, fallow: false, crop: { stage: "seed" } });
+      const guestB = visitor(b.personaId).name;
+      expect(back.report.lines.slice(-2)).toEqual([
+        `Day 1 13:00 ${guestB} cleared the Stile bed.`,
+        `Day 1 13:00 ${guestB} planted the Stile bed again.`,
+      ]);
+
+      return { token: a.token as string, plot: await read(call, a.token) };
+    });
+
+    // Rebuilt from its journal, the world holds the same plot, seed and well.
+    const after = await serve("resume", async (_world, call) => read(call, before.token));
+    expect(after).toEqual(before.plot);
+  });
+});
