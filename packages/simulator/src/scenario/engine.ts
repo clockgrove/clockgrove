@@ -62,13 +62,13 @@ import {
   serializeNamedRandomState,
   type WorldCommand,
   type WorldKernelInput,
-  worldStateFingerprint,
   type WorldKernelOutcome,
   type WorldKernelResult,
   type WorldPerceptionPolicy,
   type WorldScheduledPayload,
   worldLearnedCognition,
   worldRegistryIdentity,
+  worldStateFingerprint,
 } from "@clockgrove/kernel";
 import { checkCapabilityCommand, type ValidatedWorldPack } from "@clockgrove/world-pack-sdk";
 import { decodeCanonicalBytes } from "../canonical-decode.js";
