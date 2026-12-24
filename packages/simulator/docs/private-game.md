@@ -287,6 +287,9 @@ and another player's place is out of sight. This
 holds on every answer, the one that wins the game included.
 Every answer has `light`: `daylight` in a room not marked dark, `lantern` when a
 light the player senses makes a dark room visible, and `dark` otherwise.
+A private game's answer (not a cave's or an expedition's) has `moves`, how many times the player has changed place over the turns up
+to the one read. A dark room's look is named "Darkness" whichever room it is, so two answers with
+the same `moves` tell a light lit or put out from a move without saying which room it is.
 Keep canonical object ids in host rules and snapshots private.
 
 With standing sounds, `sounds` lists the descriptions audible now. A turn that stops
