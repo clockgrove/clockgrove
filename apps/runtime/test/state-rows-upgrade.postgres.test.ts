@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 20
-// test-claim: release 23 splits a stored world into the rows the application writes, and refuses a document its hash does not match
+// test-claim: release 25 splits a stored world into the rows the application writes, and refuses a document its hash does not match
 import { readFile } from "node:fs/promises";
 import {
   decodePartitionState,
@@ -50,13 +50,13 @@ const text = (value: unknown) =>
   `'${(typeof value === "string" ? value : JSON.stringify(value)).replaceAll("'", "''")}'`;
 
 it("splits each stored world as the application does, and stops at a changed document", async () => {
-  const upgrade = await readFile(new URL("../../../db/migrations/23.sql", import.meta.url), "utf8");
+  const upgrade = await readFile(new URL("../../../db/migrations/25.sql", import.meta.url), "utf8");
   const documents = [
     document("ascending", [WIDE, PRIVATE_USE]),
     document("ordered", [PRIVATE_USE, WIDE]),
   ];
   await database.withDisposableDatabase(async ({ tools, environment }: DatabaseFixture) => {
-    await installReleasedSchema(tools, environment, 22);
+    await installReleasedSchema(tools, environment, 24);
     const query = (sql: string): Promise<string> =>
       database.psqlQuery(tools, environment, sql, { viaStdin: true });
     // The states stand alone, without the world, timeline and partition rows their keys refer to.

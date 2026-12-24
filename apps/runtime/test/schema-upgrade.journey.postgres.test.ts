@@ -54,15 +54,15 @@ async function snapshot(world: LocalWorldReady, ids: string[]) {
   };
 }
 
-/** What release 23 split into rows (issue 1964): each state's document, hashes and rows. */
+/** What release 25 split into rows (issue 1964): each state's document, hashes and rows. */
 const STORED = `SELECT jsonb_agg(jsonb_build_array(partition_id, ${storedState()}, document_version,
   document_hash, state_hash) ORDER BY partition_id) FROM clockgrove.partition_states`;
 
 /**
- * Every row of a provisioned database, with its states as release 22 stored them. The current Worker
+ * Every row of a provisioned database, with its states as release 24 stored them. The current Worker
  * keeps a world in rows, so it cannot itself play on the schema before them.
  */
-async function rowsOfRelease22({ tools, environment }: LocalDatabaseFixture): Promise<string> {
+async function rowsOfRelease24({ tools, environment }: LocalDatabaseFixture): Promise<string> {
   const query = (sql: string) => database.psqlQuery(tools, environment, sql, { viaStdin: true });
   await query(`ALTER TABLE clockgrove.partition_states
     DROP CONSTRAINT partition_states_document_version_check`);
@@ -176,13 +176,13 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
   let earlier:
     | { played: Awaited<ReturnType<typeof provision>>; stored: string; rows: string }
     | undefined;
-  if (current === 23)
+  if (current === 25)
     await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
       const { tools, environment } = fixture;
       await database.applyMigrations(tools, environment);
       const played = await provision(fixture);
       const stored = await database.psqlQuery(tools, environment, STORED);
-      earlier = { played, stored, rows: await rowsOfRelease22(fixture) };
+      earlier = { played, stored, rows: await rowsOfRelease24(fixture) };
     });
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const { tools, environment } = fixture;
