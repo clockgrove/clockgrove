@@ -962,18 +962,19 @@ BEGIN
            (act.expected->>'partitionRevision')::bigint <> act.basis AS revision_moved, act.basis,
            (act.expected->>'routingEpoch')::integer <> v_epoch AS epoch_moved
       FROM (
-        SELECT entry.*,
-               coalesce(max(entry.revision) OVER earlier, v_state.revision) AS basis,
-               coalesce(sum(jsonb_array_length(entry.events)) OVER earlier, 0) AS before
-          FROM ROWS FROM (jsonb_to_recordset(p_acts) AS ("commandId" text, "commandBytes" text,
-                 by integer, target jsonb, route jsonb, expected jsonb, attribution jsonb, "correlationId" text,
-                 decision jsonb, outcome text, "visitorDenial" text, visitor jsonb,
-                 "basisRevision" bigint, revision bigint, events jsonb, "stableResult" jsonb,
-                 "projectionDelta" jsonb))
-               WITH ORDINALITY AS entry("commandId", "commandBytes", by, target, route, expected, attribution,
-                 "correlationId", decision, outcome, "visitorDenial", visitor, "basisRevision",
-                 revision, events, "stableResult", "projectionDelta", n)
-        WINDOW earlier AS (ORDER BY entry.n ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+        SELECT entry.*, item.n,
+               coalesce(max(entry.revision) OVER (
+                 ORDER BY item.n ROWS UNBOUNDED PRECEDING EXCLUDE CURRENT ROW
+               ), v_state.revision) AS basis,
+               coalesce(sum(jsonb_array_length(entry.events)) OVER (
+                 ORDER BY item.n ROWS UNBOUNDED PRECEDING EXCLUDE CURRENT ROW
+               ), 0) AS before
+          FROM jsonb_array_elements(p_acts) WITH ORDINALITY AS item(act, n)
+          CROSS JOIN LATERAL jsonb_to_recordset(jsonb_build_array(item.act)) AS entry(
+                 "commandId" text, "commandBytes" text, by integer, target jsonb, route jsonb,
+                 expected jsonb, attribution jsonb, "correlationId" text, decision jsonb, outcome text,
+                 "visitorDenial" text, visitor jsonb, "basisRevision" bigint, revision bigint,
+                 events jsonb, "stableResult" jsonb, "projectionDelta" jsonb)
       ) AS act
   ) AS checked
    WHERE outside OR malformed OR stale OR stream_moved OR revision_moved OR epoch_moved
@@ -1243,17 +1244,17 @@ BEGIN
      WHERE state.tenant_id = v_tenant AND state.timeline_id = v_timeline
        AND state.partition_id = v_partition;
     -- Each changed world row leaves, and a changed or new one returns as the batch left it. A row the
-    -- batch both made and took away (`dropped`) may never have been stored.
-    DELETE FROM clockgrove.partition_state_rows AS held
-     USING jsonb_array_elements(v_new->'rows'->'removed') AS entry
-     WHERE held.tenant_id = v_tenant AND held.timeline_id = v_timeline
-       AND held.partition_id = v_partition
-       AND held.collection = entry->>0 AND held.row_key = entry->>1;
-    GET DIAGNOSTICS v_matched = ROW_COUNT;
-    IF v_matched <> jsonb_array_length(v_new->'rows'->'removed') THEN
-      RAISE EXCEPTION 'partition state change removes a row it does not hold' USING ERRCODE = '22023';
-    END IF;
-    -- One key lookup each, since a join with the changes may scan every row the table holds.
+    -- batch both made and took away (`dropped`) may never have been stored. One key lookup each, since
+    -- a join with the changes may scan every row the table holds.
+    FOR v_act IN SELECT entry FROM jsonb_array_elements(v_new->'rows'->'removed') AS entry LOOP
+      DELETE FROM clockgrove.partition_state_rows AS held
+       WHERE held.tenant_id = v_tenant AND held.timeline_id = v_timeline
+         AND held.partition_id = v_partition
+         AND held.collection = v_act->>0 AND held.row_key = v_act->>1;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'partition state change removes a row it does not hold' USING ERRCODE = '22023';
+      END IF;
+    END LOOP;
     FOR v_act IN SELECT entry FROM jsonb_array_elements((v_new->'rows'->'dropped') || (v_new->'rows'->'put')) AS entry LOOP
       DELETE FROM clockgrove.partition_state_rows AS held
        WHERE held.tenant_id = v_tenant AND held.timeline_id = v_timeline
