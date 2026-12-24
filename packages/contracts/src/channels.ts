@@ -3,8 +3,15 @@ import type { ConversationSessionParticipant } from "./conversations.js";
 import type { PrincipalId } from "./ids.js";
 import { ContractDecodeError, exactKeys, literal, record, string } from "./validation.js";
 
-export const CONVERSATION_CHANNELS = ["browser", "cli", "fake"] as const;
-export type ConversationChannel = (typeof CONVERSATION_CHANNELS)[number];
+/**
+ * Where a client carries a conversation: an opaque handle the client chooses. The engine stores and
+ * compares it and never reads a meaning, an app or an address into it.
+ */
+export type ConversationChannel = string;
+/** The handle of a conversation whose client names none. */
+export const DEFAULT_CHANNEL: ConversationChannel = "default";
+/** Room for any e-mail address (254 octets, RFC 5321), small enough to index beside a thread ID. */
+export const MAX_CHANNEL_OCTETS = 256;
 
 /** A first-party assertion is resolved against the authenticated credential, never a provider claim. */
 export interface SourceIdentityAssertion {
@@ -46,6 +53,13 @@ export function decodeChannelId(value: unknown, path: string): string {
   if (id.trim() !== id || new TextEncoder().encode(id).length > 1024)
     throw new ContractDecodeError(path, "ID length out of range");
   return id;
+}
+
+export function decodeConversationChannel(value: unknown, path: string): ConversationChannel {
+  const channel = decodeChannelId(value, path);
+  if (new TextEncoder().encode(channel).length > MAX_CHANNEL_OCTETS)
+    throw new ContractDecodeError(path, "channel length out of range");
+  return channel;
 }
 
 export function decodeChannelIngressMetadata(value: unknown): ChannelIngressMetadata {

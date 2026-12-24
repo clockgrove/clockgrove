@@ -2356,11 +2356,9 @@
       },
       "ConversationChannel": {
         "type": "string",
-        "enum": [
-          "browser",
-          "cli",
-          "fake"
-        ]
+        "minLength": 1,
+        "maxLength": 256,
+        "description": "An opaque handle the client chooses, at most 256 UTF-8 bytes; the engine reads no meaning into it. Omitted, it is \"default\"."
       },
       "ChannelIngressMetadata": {
         "type": "object",
