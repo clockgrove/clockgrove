@@ -826,6 +826,46 @@ export async function readScenePerceptions(
       }
       continue;
     }
+    if (kernelEvent?.type === "claim.lapsed") {
+      // Seen by whoever is there: at the plot, or in the room itself, as a visitor would be.
+      const { payload } = kernelEvent;
+      const plant =
+        payload.place === "plot"
+          ? at.entities.find(({ objectId }) => objectId === payload.objectId)
+          : undefined;
+      const place = payload.place === "plot" ? plant?.spaceId : payload.spaceId;
+      if (
+        dark ||
+        place !== spaceId ||
+        (policy &&
+          !hasFullDetail(
+            senseSubject(at, policy, anchor, plant, event.eventId, "sight"),
+            observerId,
+          ))
+      )
+        continue;
+      const thing = visitors?.entities.find((entity) => entity.id === plant?.objectId);
+      const name =
+        thing === undefined
+          ? "this place"
+          : thing.article === undefined
+            ? thing.name
+            : `${thing.article} ${thing.name}`;
+      emit(event.partitionSequence, event, "lapse", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "claim-lapse@1",
+        reasonCode: "space-contents",
+        modality: "sight",
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description: `Nobody tended ${name}, and the claim on it has lapsed.`,
+        ...(plant === undefined ? {} : { targetId: plant.objectId }),
+      });
+      continue;
+    }
     if (!policy) continue;
     const source = kernelEvent
       ? { eventId: event.eventId, commandId: event.commandId, kernelEvent }

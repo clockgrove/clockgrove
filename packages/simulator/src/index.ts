@@ -1,6 +1,7 @@
 export type { GameFact } from "@clockgrove/world-pack-sdk";
 export {
   type AwayReportEvent,
+  lapseNotice,
   type PlotAwayReport,
   type PlotAwayReportInput,
   plotAwayReport,

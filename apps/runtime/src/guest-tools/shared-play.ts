@@ -264,6 +264,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       ...(Array.isArray(seen.made) && {
         made: list(seen.made).map(({ id, name, description }) => ({ id, name, description })),
       }),
+      ...(Array.isArray(seen.claims) && {
+        claims: list(seen.claims).map(({ spaceId, name, lapsesAt, notice }) => ({
+          spaceId,
+          name,
+          lapsesAt,
+          ...(notice !== undefined && { notice }),
+        })),
+      }),
       ...(Array.isArray(seen.proposals) && {
         proposals: list(seen.proposals).map(({ id, settingId, optionId, yes, no }) => ({
           id,

@@ -80,6 +80,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   CONTAINMENT_COMMAND_TYPES,
+  commonsClaimsOf,
   MOVEMENT_COMMAND_TYPES,
   materialWorldEvent,
   PORTAL_COMMAND_TYPES,
@@ -130,6 +131,7 @@ import {
   withClientTransaction,
   worldMode,
 } from "@clockgrove/persistence";
+import { lapseNotice } from "@clockgrove/simulator";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import type { UtilityDriver } from "./decision-shadow.js";
@@ -842,8 +844,21 @@ export class PostgreSqlCommandOwner {
           no: no.length,
         }))
       : [];
+    // The visitor's own claims here that lapse untended, each with its notice once it is due.
+    const now = state.document.state.simulationTime;
+    const claims = commonsClaimsOf(state.document.state, personaId).map((claim) => {
+      const name = policy.spaces.find(({ id }) => id === claim.id)?.name ?? "your place";
+      const notice = lapseNotice(claim, name, now);
+      return {
+        spaceId: claim.id,
+        name,
+        lapsesAt: claim.deadline.toString(),
+        ...(notice && { notice }),
+      };
+    });
     return {
       ...view,
+      ...(claims.length > 0 && { claims }),
       ...(people.length > 0 && { people: people.map(publicVisitor) }),
       ...(enterable && { enterable }),
       ...(made.length > 0 && { made }),

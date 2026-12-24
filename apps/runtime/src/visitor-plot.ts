@@ -5,7 +5,13 @@ import {
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 import { ContractDecodeError } from "@clockgrove/contracts";
-import { isVisitorTradeOffer, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
+import {
+  claimOn,
+  isVisitorTradeOffer,
+  plotHolder,
+  type WorldBehaviorPolicy,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   knownVisitorItem,
   lookAsVisitor,
@@ -103,6 +109,14 @@ function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): A
   switch (fact?.action) {
     case "plot-claim":
       return [{ type: "plot.claimed", simulationTime, payload: { actorId, plotId: fact.plotId } }];
+    case "plot-release":
+      return [
+        {
+          type: "plot.released",
+          simulationTime,
+          payload: { actorId, plotId: fact.plotId, standing: fact.standing },
+        },
+      ];
     case "plot-allow":
       return [
         {
@@ -208,7 +222,7 @@ export function discoverableOpenPlots(
   state: WorldState,
   installed: InstalledVisitorPolicy,
 ) {
-  const holders = new Map(state.plots?.map((entry) => [entry.plotId, entry.holderPersonaId]));
+  const known = new Set(state.plots?.map((entry) => entry.plotId));
   const spaces = new Set(installed.policy.spaces.map((space) => space.id));
   const entities = new Set(installed.policy.entities.map((entity) => entity.id));
   const placeOf = (id: string) => state.entities.find((value) => value.objectId === id)?.spaceId;
@@ -216,15 +230,14 @@ export function discoverableOpenPlots(
     const placeId = placeOf(entry.plantId);
     const visible =
       entry.ownerActorId === undefined &&
-      holders.has(entry.id) &&
+      known.has(entry.id) &&
       placeId !== undefined &&
       spaces.has(placeId) &&
       [entry.plantId, entry.waterObjectId, entry.foodObjectId].every(
         (id) => id !== undefined && entities.has(id),
       );
-    return visible
-      ? [{ id: entry.id, name: entry.name, placeId, free: holders.get(entry.id) === undefined }]
-      : [];
+    const free = policy !== undefined && plotHolder(policy, state, entry.id) === undefined;
+    return visible ? [{ id: entry.id, name: entry.name, placeId, free }] : [];
   });
 }
 
@@ -478,6 +491,7 @@ export async function readVisitorPlot(
         const id = (event.payload as Record<string, unknown> | null)?.[key];
         if (typeof id === "string" && !names.has(id)) names.set(id, publicName(id) ?? unseen(id));
       }
+  const claim = claimOn(state, "plot", plot.id);
   const report = plotAwayReport({
     events,
     objectIds: [plot.id, ...objects],
@@ -485,6 +499,7 @@ export async function readVisitorPlot(
     until: state.simulationTime,
     reader: personaId,
     names: Object.fromEntries(names),
+    claim,
   });
   return {
     ok: true as const,
@@ -503,6 +518,13 @@ export async function readVisitorPlot(
       food: quantity(plot.foodObjectId!),
       seeds: cursor.seeds ?? 0,
       fallow: cursor.fallow === true,
+      // When the claim ends unless one of these acts tends it first.
+      ...(claim && {
+        claim: {
+          lapsesAt: claim.deadline.toString(),
+          tending: policy?.plots?.claims?.lapse?.tending ?? [],
+        },
+      }),
     },
     sources,
     report: { since: from, lines: report.lines.slice(-PLOT_REPORT_MAX_LINES) },

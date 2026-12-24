@@ -2075,7 +2075,7 @@
         },
         {
           "name": "shared_look",
-          "description": "Everything you can act on in the shared space now: the place, exits, things and the people here (id, name, kind), the typed actions accepted now, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Everything you can act on in the shared space now: the place, exits, things and the people here (id, name, kind), the typed actions accepted now, your `claims` that lapse when left untended, descriptions in `perceived` and quoted `speech` since your last call.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2412,7 +2412,7 @@
         },
         {
           "name": "shared_commons",
-          "description": "Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot (`shared_plot` lists their ids while you hold none): claim it, water it from its can, harvest into its basket (which also yields seed), clear it once its crop is spent, plant it again from its seed, fill its can from a well or barrel (`sourceObjectId`, listed by `shared_plot`), and allow a neighbour (`personaId`) to clear, harvest, plant or water it; or trade your plot's water and food: offer a grower or a neighbour holding a plot (`to`) some `give` for some `want`, and accept, decline or withdraw an offer (`tradeId`, listed by `shared_plot`). Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Change the town's commons: claim a plot or a room no one owns, tend the claim you stand in (`keep`), give one up (`release`), build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot (`shared_plot` lists their ids while you hold none): claim it, give it up (`plot-release`), water it from its can, harvest into its basket (which also yields seed), clear it once its crop is spent, plant it again from its seed, fill its can from a well or barrel (`sourceObjectId`, listed by `shared_plot`), and allow a neighbour (`personaId`) to clear, harvest, plant or water it; or trade your plot's water and food: offer a grower or a neighbour holding a plot (`to`) some `give` for some `want`, and accept, decline or withdraw an offer (`tradeId`, listed by `shared_plot`). Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2424,6 +2424,8 @@
                 "type": "string",
                 "enum": [
                   "claim",
+                  "keep",
+                  "release",
                   "build",
                   "describe",
                   "share",
@@ -2433,6 +2435,7 @@
                   "propose",
                   "vote",
                   "plot-claim",
+                  "plot-release",
                   "plot-allow",
                   "plot-water",
                   "plot-harvest",
@@ -2444,6 +2447,10 @@
                   "trade-decline",
                   "trade-withdraw"
                 ]
+              },
+              "spaceId": {
+                "type": "string",
+                "minLength": 1
               },
               "exit": {
                 "type": "string",
@@ -2458,10 +2465,6 @@
                 "minLength": 1
               },
               "description": {
-                "type": "string",
-                "minLength": 1
-              },
-              "spaceId": {
                 "type": "string",
                 "minLength": 1
               },
@@ -2582,7 +2585,7 @@
         },
         {
           "name": "shared_plot",
-          "description": "Your open plot: the one you hold, or with `plotId` one you hold or help on. Holding none and naming none, returns `plot: null` and `open`: each open plot's `id`, `name`, `placeId` and whether it is `free` to claim. Returns its holder and helpers, the crop's stage, food and wetness, the water in its can, the food in its basket, the `seeds` in its store and whether it is `fallow` (cleared, ready to plant), and `report.lines`: what happened to it after `since` (simulation milliseconds; by default since you claimed it), latest 64, `sources`: the wells and barrels you see while you are where it grows, each with its `water`, to fill its can from, and `offers`: the open trades you made or were offered.",
+          "description": "Your open plot: the one you hold, or with `plotId` one you hold or help on. Holding none and naming none, returns `plot: null` and `open`: each open plot's `id`, `name`, `placeId` and whether it is `free` to claim. Returns its holder and helpers, the crop's stage, food and wetness, the water in its can, the food in its basket, the `seeds` in its store and whether it is `fallow` (cleared, ready to plant), its `claim` when one left untended lapses: when (`lapsesAt`) and the acts that count as `tending`, and `report.lines`: what happened to it after `since` (simulation milliseconds; by default since you claimed it), latest 64, `sources`: the wells and barrels you see while you are where it grows, each with its `water`, to fill its can from, and `offers`: the open trades you made or were offered.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -5100,7 +5103,7 @@
         },
         {
           "name": "shared_look",
-          "description": "Everything you can act on in the shared space now: the place, exits, things and the people here (id, name, kind), the typed actions accepted now, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Everything you can act on in the shared space now: the place, exits, things and the people here (id, name, kind), the typed actions accepted now, your `claims` that lapse when left untended, descriptions in `perceived` and quoted `speech` since your last call.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -5437,7 +5440,7 @@
         },
         {
           "name": "shared_commons",
-          "description": "Change the town's commons: claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot (`shared_plot` lists their ids while you hold none): claim it, water it from its can, harvest into its basket (which also yields seed), clear it once its crop is spent, plant it again from its seed, fill its can from a well or barrel (`sourceObjectId`, listed by `shared_plot`), and allow a neighbour (`personaId`) to clear, harvest, plant or water it; or trade your plot's water and food: offer a grower or a neighbour holding a plot (`to`) some `give` for some `want`, and accept, decline or withdraw an offer (`tradeId`, listed by `shared_plot`). Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+          "description": "Change the town's commons: claim a plot or a room no one owns, tend the claim you stand in (`keep`), give one up (`release`), build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours, or farm an open plot (`shared_plot` lists their ids while you hold none): claim it, give it up (`plot-release`), water it from its can, harvest into its basket (which also yields seed), clear it once its crop is spent, plant it again from its seed, fill its can from a well or barrel (`sourceObjectId`, listed by `shared_plot`), and allow a neighbour (`personaId`) to clear, harvest, plant or water it; or trade your plot's water and food: offer a grower or a neighbour holding a plot (`to`) some `give` for some `want`, and accept, decline or withdraw an offer (`tradeId`, listed by `shared_plot`). Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -5449,6 +5452,8 @@
                 "type": "string",
                 "enum": [
                   "claim",
+                  "keep",
+                  "release",
                   "build",
                   "describe",
                   "share",
@@ -5458,6 +5463,7 @@
                   "propose",
                   "vote",
                   "plot-claim",
+                  "plot-release",
                   "plot-allow",
                   "plot-water",
                   "plot-harvest",
@@ -5469,6 +5475,10 @@
                   "trade-decline",
                   "trade-withdraw"
                 ]
+              },
+              "spaceId": {
+                "type": "string",
+                "minLength": 1
               },
               "exit": {
                 "type": "string",
@@ -5483,10 +5493,6 @@
                 "minLength": 1
               },
               "description": {
-                "type": "string",
-                "minLength": 1
-              },
-              "spaceId": {
                 "type": "string",
                 "minLength": 1
               },
@@ -5607,7 +5613,7 @@
         },
         {
           "name": "shared_plot",
-          "description": "Your open plot: the one you hold, or with `plotId` one you hold or help on. Holding none and naming none, returns `plot: null` and `open`: each open plot's `id`, `name`, `placeId` and whether it is `free` to claim. Returns its holder and helpers, the crop's stage, food and wetness, the water in its can, the food in its basket, the `seeds` in its store and whether it is `fallow` (cleared, ready to plant), and `report.lines`: what happened to it after `since` (simulation milliseconds; by default since you claimed it), latest 64, `sources`: the wells and barrels you see while you are where it grows, each with its `water`, to fill its can from, and `offers`: the open trades you made or were offered.",
+          "description": "Your open plot: the one you hold, or with `plotId` one you hold or help on. Holding none and naming none, returns `plot: null` and `open`: each open plot's `id`, `name`, `placeId` and whether it is `free` to claim. Returns its holder and helpers, the crop's stage, food and wetness, the water in its can, the food in its basket, the `seeds` in its store and whether it is `fallow` (cleared, ready to plant), its `claim` when one left untended lapses: when (`lapsesAt`) and the acts that count as `tending`, and `report.lines`: what happened to it after `since` (simulation milliseconds; by default since you claimed it), latest 64, `sources`: the wells and barrels you see while you are where it grows, each with its `water`, to fill its can from, and `offers`: the open trades you made or were offered.",
           "inputSchema": {
             "type": "object",
             "properties": {

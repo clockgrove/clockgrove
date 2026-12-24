@@ -1,6 +1,6 @@
 # Plot away report
 
-`plotAwayReport({ events, objectIds, since, until, names? })` tells a returning player what
+`plotAwayReport({ events, objectIds, since, until, names?, claim? })` tells a returning player what
 happened to their plot while they were away. It is pure: no clock, locale or I/O.
 
 - `events` are committed journal events in journal order; each needs `type`, `payload` and
@@ -13,6 +13,9 @@ happened to their plot while they were away. It is pure: no clock, locale or I/O
 - `names` maps ids to public names; an id without one is written as itself.
 - `reader`, when given, is the id of the player reading: it is written `you`, and `You` when it
   starts a sentence.
+- `claim`, when given, is the plot's [claim](../../domain/docs/claims.md). Once `until` reaches its
+  `warnAt`, a last line outside `eventCount` says `The claim on X lapses at Day 36 00:00 unless it is
+  tended.` (`lapseNotice`).
 
 The result is frozen: `{ lines, eventCount }`, one line per reported event. Each line starts with
 `Day D HH:MM`, where day 1 begins at simulation time 0 and a day is 86,400,000 ms. Sentences:
@@ -22,6 +25,9 @@ The result is frozen: `{ lines, eventCount }`, one line per reported event. Each
 | `growth.stage-changed` | `X reached sprout.`, `X ripened, yielding 6 food.` or `X spoiled; 6 food was lost.` |
 | `plot.watered` | `A watered X with 2 water.` |
 | `plot.claimed` | `A claimed X.` |
+| `plot.released` | `A gave up X.`, then `Its crop began again.` when it did |
+| `claim.lapsed` | `The claim on X lapsed; it was last tended on Day 1 00:00.`, then `Its crop began again, and 3 food was lost.` |
+| `claim.tended` | none: the act has its own line |
 | `plot.cleared` | `A cleared X.` |
 | `plot.planted` | `A planted X again.` |
 | `plot.seeds-gathered` | `A gathered 3 seed from X.` |
@@ -30,9 +36,9 @@ The result is frozen: `{ lines, eventCount }`, one line per reported event. Each
 | `resource.weather-integrated` | `X collected N water from rain.` |
 | any other | `<type> touched X.` |
 
-A grower's `plot.cleared`, `plot.planted` and `plot.seeds-gathered` are journal events. `plot.claimed`
-is none: a caller may report a visitor's claim, clearing or planting under `plot.claimed`,
-`plot.cleared` and `plot.planted`, with `actorId` and `plotId`, as it may report other visitor plot
+A grower's plot events are journal events. A visitor's acts are not: a caller may report a visitor's
+claim, release, clearing or planting under `plot.claimed`, `plot.released`, `plot.cleared` and
+`plot.planted`, with `actorId` and `plotId`, as it may report other visitor plot
 facts under the types above.
 
 Missing payload fields degrade to neutral words rather than failing.
