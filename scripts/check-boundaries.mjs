@@ -152,20 +152,53 @@ async function assertNoFactoryDependencies() {
   }
 }
 
-async function assertForbiddenFixtureIsRejected() {
-  const result = await cruise(
-    [fixture],
+const positive = "packages/domain/test/negative-boundaries/allowed-zod.ts";
+const external = "packages/domain/test/negative-boundaries/forbidden-schema-imports.ts";
+const kernelZod = "packages/kernel/test/negative-boundaries/forbidden-zod.ts";
+let fixturesCruised;
+/** One cruise of every boundary fixture; each check below reads only its own files' edges. */
+function fixtureCruise() {
+  fixturesCruised ??= cruise(
+    [
+      fixture,
+      applicationFixture,
+      persistenceFixture,
+      positive,
+      external,
+      kernelZod,
+      domainFixture,
+      kernelFixture,
+      worldPackSdkFixture,
+      simulatorFixture,
+      cliFixture,
+    ],
     {
       validate: true,
       ruleSet: { forbidden },
+      doNotFollow: { path: "node_modules" },
       tsConfig: { fileName: "tsconfig.base.json" },
     },
     undefined,
     undefined,
   );
+  return fixturesCruised;
+}
+
+/** The rules broken by an import these files themselves make. */
+function rulesRefusing(result, files) {
+  return new Set(
+    result.output.summary.violations
+      .filter((violation) => files.includes(violation.from))
+      .map((violation) => violation.rule.name),
+  );
+}
+
+async function assertForbiddenFixtureIsRejected() {
+  const result = await fixtureCruise();
   const violations = result.output.summary.violations;
   const expected = violations.some(
-    (violation) => violation.rule.name === "no-production-to-testkit",
+    (violation) =>
+      violation.from === fixture && violation.rule.name === "no-production-to-testkit",
   );
   if (!expected) {
     throw new Error(`${fixture} was not rejected by the no-production-to-testkit rule`);
@@ -173,19 +206,8 @@ async function assertForbiddenFixtureIsRejected() {
 }
 
 async function assertPurePackageNegativeFixturesAreRejected() {
-  const result = await cruise(
-    [domainFixture, kernelFixture],
-    {
-      validate: true,
-      ruleSet: { forbidden },
-      tsConfig: { fileName: "tsconfig.base.json" },
-    },
-    undefined,
-    undefined,
-  );
-  const ruleNames = new Set(
-    result.output.summary.violations.map((violation) => violation.rule.name),
-  );
+  const result = await fixtureCruise();
+  const ruleNames = rulesRefusing(result, [domainFixture, kernelFixture]);
   for (const expected of [
     "no-production-to-testkit",
     "domain-depends-only-inward",
@@ -199,20 +221,7 @@ async function assertPurePackageNegativeFixturesAreRejected() {
 }
 
 async function assertDomainZodExceptionIsNarrow() {
-  const positive = "packages/domain/test/negative-boundaries/allowed-zod.ts";
-  const external = "packages/domain/test/negative-boundaries/forbidden-schema-imports.ts";
-  const kernelZod = "packages/kernel/test/negative-boundaries/forbidden-zod.ts";
-  const result = await cruise(
-    [positive, external, kernelZod, domainFixture, kernelFixture],
-    {
-      validate: true,
-      ruleSet: { forbidden },
-      doNotFollow: { path: "node_modules" },
-      tsConfig: { fileName: "tsconfig.base.json" },
-    },
-    undefined,
-    undefined,
-  );
+  const result = await fixtureCruise();
   const violations = result.output.summary.violations;
   const allowed = result.output.modules.find((module) => module.source === positive);
   assert.equal(allowed?.dependencies.length, 2, "both Zod imports must be inspected");
@@ -249,17 +258,7 @@ async function assertDomainZodExceptionIsNarrow() {
 }
 
 async function assertWorldPackSdkBoundaryIsNarrow() {
-  const result = await cruise(
-    [worldPackSdkFixture],
-    {
-      validate: true,
-      ruleSet: { forbidden },
-      doNotFollow: { path: "node_modules" },
-      tsConfig: { fileName: "tsconfig.base.json" },
-    },
-    undefined,
-    undefined,
-  );
+  const result = await fixtureCruise();
   const violations = result.output.summary.violations;
   for (const [target, rule] of [
     [/^packages\/kernel\/src\//u, "world-pack-sdk-depends-only-inward"],
@@ -280,17 +279,7 @@ async function assertWorldPackSdkBoundaryIsNarrow() {
 }
 
 async function assertSimulatorBoundaryIsNarrow() {
-  const result = await cruise(
-    [simulatorFixture],
-    {
-      validate: true,
-      ruleSet: { forbidden },
-      doNotFollow: { path: "node_modules" },
-      tsConfig: { fileName: "tsconfig.base.json" },
-    },
-    undefined,
-    undefined,
-  );
+  const result = await fixtureCruise();
   const violations = result.output.summary.violations;
   for (const [target, rule] of [
     [/^packages\/application\/src\//u, "simulator-depends-only-inward"],
@@ -310,17 +299,7 @@ async function assertSimulatorBoundaryIsNarrow() {
 }
 
 async function assertCliBoundaryIsNarrow() {
-  const result = await cruise(
-    [cliFixture],
-    {
-      validate: true,
-      ruleSet: { forbidden },
-      doNotFollow: { path: "node_modules" },
-      tsConfig: { fileName: "tsconfig.base.json" },
-    },
-    undefined,
-    undefined,
-  );
+  const result = await fixtureCruise();
   const violations = result.output.summary.violations;
   for (const target of [
     /^packages\/testkit\/src\//u,
@@ -435,19 +414,8 @@ async function assertContractsAreProviderNeutral() {
 }
 
 async function assertAdapterDirectionNegativeFixturesAreRejected() {
-  const result = await cruise(
-    [applicationFixture, persistenceFixture],
-    {
-      validate: true,
-      ruleSet: { forbidden },
-      tsConfig: { fileName: "tsconfig.base.json" },
-    },
-    undefined,
-    undefined,
-  );
-  const ruleNames = new Set(
-    result.output.summary.violations.map((violation) => violation.rule.name),
-  );
+  const result = await fixtureCruise();
+  const ruleNames = rulesRefusing(result, [applicationFixture, persistenceFixture]);
   for (const expected of [
     "application-defines-persistence-ports",
     "application-depends-only-inward",
