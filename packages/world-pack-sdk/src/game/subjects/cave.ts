@@ -1,6 +1,9 @@
-import { fail } from "./errors.js";
-import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
-import type { VisitorPolicy } from "./visitor-policy.js";
+import { fail } from "../../errors.js";
+import { exact, isRecord, nonNegativeInteger, text } from "../../validation/shape.js";
+import type { VisitorPolicy } from "../../visitor-policy.js";
+import { code } from "../parsing.js";
+import type { GameSubject } from "../subject.js";
+import { refusePlayedCharacters } from "./characters.js";
 
 type Item = {
   readonly id: string;
@@ -42,7 +45,11 @@ export interface CaveRules {
   };
 }
 
-const code = "INVALID_POLICY";
+declare module "../subject.js" {
+  interface PrivateGameRules {
+    readonly cave?: CaveRules;
+  }
+}
 
 function list(value: unknown, path: string): unknown[] {
   if (!Array.isArray(value)) fail(code, path, "expected an array");
@@ -217,3 +224,14 @@ export function parseCave(
     },
   };
 }
+
+export const cave: GameSubject<"cave"> = {
+  kinds: ["cave"],
+  whole: true,
+  order: 0,
+  parse: (value, path, { visitor }) => parseCave(value, path, visitor),
+  settle: {
+    order: 1,
+    check: (parsed, _, game) => refusePlayedCharacters({ cave: parsed }, game),
+  },
+};

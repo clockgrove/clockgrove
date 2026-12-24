@@ -1,6 +1,8 @@
-import { fail } from "./errors.js";
-import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
-import type { VisitorPolicy } from "./visitor-policy.js";
+import { fail } from "../../errors.js";
+import { exact, isRecord, nonNegativeInteger, text } from "../../validation/shape.js";
+import type { VisitorPolicy } from "../../visitor-policy.js";
+import { code } from "../parsing.js";
+import type { GameSubject } from "../subject.js";
 
 /** What holds a door, a passage, a container's lid, or a thing to another thing. */
 export const FASTENING_KINDS = ["lock", "latch", "bar", "wedge", "chain", "nail"] as const;
@@ -29,7 +31,12 @@ export interface Fastening {
   readonly sealed?: true;
 }
 
-const code = "INVALID_POLICY";
+declare module "../subject.js" {
+  interface PrivateGameRules {
+    readonly fastenings?: readonly Fastening[];
+  }
+}
+
 // A word is spoken in one breath: one short line.
 const WORD_LIMIT = 64;
 
@@ -154,3 +161,8 @@ export function returnExit(
     return returns[0]!.name;
   return undefined;
 }
+
+export const fastenings: GameSubject<"fastenings"> = {
+  order: 140,
+  parse: (value, path, { visitor }) => parseFastenings(value, path, visitor),
+};
