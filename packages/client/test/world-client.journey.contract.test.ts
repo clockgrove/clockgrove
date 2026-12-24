@@ -577,6 +577,12 @@ it("reads a talk's journaled reply, which no submitted action may carry", () => 
   });
   expect(read.journal[0]).toEqual({ kind: "action", action: talk });
   expect(() => decodePrivateGameAction(talk)).toThrow(ContractDecodeError);
+  // One where the character acted on what it believes keeps the act, and whom it fetched.
+  const fetch = { ...talk, reply: { ...reply, act: "fetch", fetched: "beacon.master" } };
+  expect(
+    decodePrivateGameJournal({ journal: [{ kind: "action", action: fetch }], refusals: [] })
+      .journal[0],
+  ).toEqual({ kind: "action", action: fetch });
   expect(() =>
     decodePrivateGameJournal({
       journal: [{ kind: "action", action: { ...talk, reply: { text: "Aye.", source: "oracle" } } }],
@@ -613,6 +619,20 @@ it("decodes how each name reads: proper, with an article, or undeclared", () => 
     expect(() =>
       decodePrivateGameAnswer(people({ id: "marta", name: "Marta", kind: "inhabitant", ...wrong })),
     ).toThrow(ContractDecodeError);
+});
+
+it("decodes the traces an ordinary game's lit place shows", () => {
+  const look = { ok: true, name: "Hall", description: "Soft floor.", exits: [], entities: [] };
+  const base = { gameId: "game", guestId: "guest", score: 0, turn: 2, outcome: "playing", look };
+  const traces = [
+    { kind: "forced", text: "Someone forced the Chest: it is broken, the marks fresh." },
+    { kind: "prints", text: "Prints cross the soft ground here, of someone tall." },
+  ];
+  const answer = { ...base, light: "daylight", inventory: [], people: [] };
+  expect(decodePrivateGameAnswer({ ...answer, traces }).traces).toEqual(traces);
+  expect(() =>
+    decodePrivateGameAnswer({ ...answer, traces: [{ kind: "blood", text: "Red." }] }),
+  ).toThrow(ContractDecodeError);
 });
 
 it("decodes a cave's deposit and recall and an assisted game's perception feed", () => {

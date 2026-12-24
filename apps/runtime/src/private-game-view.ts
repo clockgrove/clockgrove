@@ -41,6 +41,7 @@ type PlayerAnswer = {
     | "tiredness"
     | "hurt"
     | "fastenings"
+    | "traces"
     | "load"
     | "skill"
     | "together"
@@ -54,6 +55,7 @@ type PlayerAnswer = {
   tiredness?: NonNullable<GameAnswer["tiredness"]>;
   hurt?: NonNullable<GameAnswer["hurt"]>;
   fastenings?: NonNullable<GameAnswer["fastenings"]>;
+  traces?: NonNullable<GameAnswer["traces"]>;
   load?: NonNullable<GameAnswer["load"]>;
   skill?: NonNullable<GameAnswer["skill"]>;
   together?: NonNullable<GameAnswer["together"]>;
@@ -158,6 +160,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     ...(answer.tiredness === undefined ? {} : { tiredness: answer.tiredness }),
     ...(answer.hurt === undefined ? {} : { hurt: answer.hurt }),
     ...(answer.fastenings === undefined ? {} : { fastenings: answer.fastenings }),
+    ...(answer.traces === undefined ? {} : { traces: answer.traces }),
     ...(answer.load === undefined ? {} : { load: answer.load }),
     ...(answer.skill === undefined ? {} : { skill: answer.skill }),
     ...(answer.together === undefined ? {} : { together: answer.together }),
