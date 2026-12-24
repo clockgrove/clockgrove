@@ -39,7 +39,8 @@ function decisionUsage(record: DecisionCallRecord): TalkUsage {
 /**
  * A hosted world's referee picks one offer through the world's gateway, each call usage-admitted
  * first. A refused admission is `referee-budget`; one that cannot be asked, or a failed call, is
- * `referee-unavailable`. Without the gateway's key, models are off: no port (`referee-off`).
+ * `referee-unavailable`, as is a menu too large to ask about. Without the gateway's key, models
+ * are off: no port (`referee-off`).
  */
 export function hostedReferee(options: HostedRefereeOptions): RefereePort | undefined {
   const { key, name, credentials } = options.gateway;
@@ -57,13 +58,15 @@ export function hostedReferee(options: HostedRefereeOptions): RefereePort | unde
     accounting: options.accounting,
   });
   return async (menu: RefereeMenu): Promise<RefereeRuling> => {
+    // A menu too large to ask about even by ids and names is refused before anything is admitted.
+    const decision = visitorRefereeDecision(menu);
+    if (!decision) return { refused: "referee-unavailable" };
     const callId = crypto.randomUUID();
     const admission = await options.admit(callId).catch(() => undefined);
     // A refusal may follow the database's hold, so it is released with no usage.
     if (admission === undefined || !admission.admitted) options.settle(callId, NO_CALL);
     if (admission === undefined) return { refused: "referee-unavailable" };
     if (!admission.admitted) return { refused: "referee-budget" };
-    const decision = visitorRefereeDecision(menu);
     const result = await gateway
       .decide({
         alias: alias.alias,

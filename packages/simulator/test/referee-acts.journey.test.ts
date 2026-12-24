@@ -4,10 +4,12 @@
 //  guards allow, a refused act, no act or an unlisted act spends no turn, and the journal keeps
 //  the named acts for replay without a model.
 import { join } from "node:path";
+import { decodeRefereeRuling } from "@clockgrove/client";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
   decodeResource,
+  type PlainFactRecord,
   parseVisitorPolicy,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
@@ -35,7 +37,8 @@ async function bellwater() {
   if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-  const issuer = { issue: () => ({ gameId: "bellwater", guestId: "guest" }) };
+  let serial = 0;
+  const issuer = { issue: () => ({ gameId: "bellwater", guestId: `guest-${++serial}` }) };
   const world = createPrivateGameWorld(
     {
       state: seeded.value.bundle.state,
@@ -94,6 +97,18 @@ it("plays Bellwater's gate and wax latch from free text as the guards allow, and
     ),
   );
 
+  // The locked way is told by the lock the player sees and that it asks for its key, not by where
+  // the key lies, which only the guard's refusal tells.
+  expect(menu.request.scene.exits).toEqual([
+    { name: "hut", description: "The way hut." },
+    { name: "seep", description: "The way seep." },
+    {
+      name: "stairs",
+      description:
+        "A lock holds the way stairs shut. It asks for its key: going through with the key unlocks it.",
+    },
+  ]);
+
   // Without the key the guard's own words answer, and no turn is spent.
   const locked = ruled(unlock, { kind: "act", act: stairs });
   expect(locked.answer.refusal?.reason).toBe(
@@ -142,7 +157,13 @@ it("plays Bellwater's gate and wax latch from free text as the guards allow, and
     { kind: "light", target: id("bellwater.lantern") },
     ...["kiln", "well"].map((exit): GameAction => ({ kind: "move", exit })),
   );
+  const vault = () => {
+    const seen = game.referee({ action: melt });
+    return seen.ok && seen.request.scene.exits.find(({ name }) => name === "vault")?.description;
+  };
+  expect(vault()).toBe("The wax latch holds the way vault shut.");
   const melted = ruled(melt, { kind: "act", act: opens });
+  expect(vault()).toBe("The way vault.");
   expect([melted.answer.refusal, melted.spent]).toEqual([undefined, 1]);
   named({ kind: "move", exit: "vault" });
 
@@ -153,7 +174,26 @@ it("plays Bellwater's gate and wax latch from free text as the guards allow, and
   expect(world.resume(issuer, journal).read()).toEqual(game.read());
 });
 
-async function sharedLighthouse() {
+it("lets a visitor of a shared cave call back what another holds, in their own words", async () => {
+  const { world, issuer } = await bellwater();
+  const ada = world.start(issuer, { name: "Ada" });
+  const joined = world.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  const key = id("bellwater.key");
+  expect(ada.act({ kind: "pickup", objectId: key }).refusal).toBeUndefined();
+  expect(ada.act({ kind: "move", exit: "mouth" }).refusal).toBeUndefined();
+  const menu = bo.referee({ action: "call the key back" });
+  if (!menu.ok) throw new Error(JSON.stringify(menu.refusal));
+  const recall: GameAction = { kind: "recall", objectId: key };
+  expect(menu.request.offers).toContainEqual({ kind: "act", act: recall });
+  expect(menu.request.scene.others).toEqual([{ id: "bellwater.key", name: "key" }]);
+  const ruling: RefereeRuling = { kind: "act", act: recall };
+  expect(bo.act({ kind: "referee", action: "call the key back", ruling }).refusal).toBeUndefined();
+  expect(ada.read().inventory).toEqual([]);
+});
+
+async function sharedLighthouse(game: object = {}, facts: readonly object[] = []) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
     // A desk whose strike needs confirmation; the glass breaks under the hammer.
@@ -173,6 +213,7 @@ async function sharedLighthouse() {
           unavailable: "The Pilot only grunts.",
         },
       ],
+      ...game,
     },
   }));
   const ports = { sha256: sha256Hex };
@@ -190,7 +231,12 @@ async function sharedLighthouse() {
   const world = createPrivateGameWorld(
     {
       state: seeded.value.bundle.state,
-      policy: { ...policy, spaceDefinitions: validated.value.spaces },
+      randomState: seeded.value.bundle.randomState,
+      policy: {
+        ...policy,
+        spaceDefinitions: validated.value.spaces,
+        ...(facts.length && { facts: facts as PlainFactRecord[] }),
+      },
     },
     issuer,
   );
@@ -262,4 +308,134 @@ it("offers a shared game's gifts, recalls, other visitors and talks, records eac
   });
   expect(talked.speech?.map(({ text }) => text)).toEqual(["Fog by dawn."]);
   expect(talked.ruling?.act).toEqual(talk);
+});
+
+it("offers a game's fastenings, blows, claims, help, know-how, holdings and rest by the handles each takes", async () => {
+  const fact = (subject: string, name: string, value: number | string) => ({
+    subject,
+    fact: name,
+    status: "confirmed",
+    value,
+  });
+  const { world, issuer } = await sharedLighthouse(
+    {
+      fastenings: [
+        {
+          id: "beacon.blue-door",
+          kind: "lock",
+          on: { spaceId: "beacon.hall", exit: "north" },
+          keyId: "beacon.hammer",
+          withstands: 60,
+        },
+      ],
+      tiredness: { limit: 6 },
+      knowHow: [
+        {
+          id: "knots",
+          name: "tying a sheet bend",
+          opens: [{ use: "open", targetId: "beacon.desk" }],
+          readIn: ["beacon.chair"],
+        },
+      ],
+      characters: [
+        {
+          id: "beacon.pilot",
+          placeId: "beacon.gallery",
+          persona: "The harbour pilot.",
+          speech: "Short.",
+          unavailable: "The Pilot nods.",
+          knows: [{ knowHow: "knots", cause: "worked-out" }],
+        },
+      ],
+      holdings: {
+        stream: "weather",
+        outside: "count",
+        pieces: [
+          { id: "beacon.sun", name: "Sun card" },
+          { id: "beacon.moon", name: "Moon card" },
+        ],
+        deal: 1,
+      },
+    },
+    [
+      fact("beacon.hammer", "mass", 1000),
+      fact("beacon.hammer", "material", "iron"),
+      fact("beacon.chair", "mass", 4000),
+      fact("beacon.chair", "material", "wood"),
+    ],
+  );
+  const ada = world.start(issuer, { name: "Ada" });
+  const joined = world.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  const [hammer, chair] = [id("beacon.hammer"), id("beacon.chair")];
+  expect(ada.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();
+  const person = (game: typeof ada, name: string) =>
+    game.read().people.find((each) => each.name === name)!.id;
+  const [boId, adaId] = [person(ada, "Bo"), person(bo, "Ada")];
+  const menuOf = (game: typeof ada) => {
+    const menu = game.referee({ action: "unlock the blue door with the hammer" });
+    if (!menu.ok) throw new Error(JSON.stringify(menu.refusal));
+    return menu.request;
+  };
+  const actsOf = (game: typeof ada) =>
+    menuOf(game).offers.flatMap((offer) => (offer.kind === "act" ? [offer.act] : []));
+  const piece = ada.read().holding!.pieces[0]!;
+  expect(actsOf(ada)).toEqual(
+    expect.arrayContaining([
+      { kind: "unfasten", target: "north" },
+      { kind: "force", target: "north" },
+      { kind: "brace", objectId: hammer, exit: "north" },
+      { kind: "hit", toolId: hammer, targetId: chair },
+      { kind: "claim", objectId: chair },
+      { kind: "lift", objectId: chair, personId: boId },
+      { kind: "hold", objectId: hammer, personId: boId },
+      { kind: "leg-up", exit: "north", personId: boId },
+      { kind: "steady", exit: "north", personId: boId },
+      { kind: "read", objectId: chair },
+      { kind: "rest" },
+      { kind: "show", pieceId: piece.id, personId: boId },
+      { kind: "pass", pieceId: piece.id, personId: boId },
+      { kind: "play", pieceId: piece.id },
+    ]),
+  );
+  const { scene } = menuOf(ada);
+  expect(scene.others).toContainEqual({ id: piece.id, name: piece.name });
+  expect(scene.exits.find(({ name }) => name === "north")?.description).toContain(
+    "A lock holds the way north shut.",
+  );
+
+  // A player's app reads every offered act as the named act it is.
+  const disclosure = { voiceMode: "interpreted", text: "AI decision" };
+  for (const act of actsOf(ada))
+    expect(
+      decodeRefereeRuling({ changed: true, reason: "Played.", disclosure, act }, "ruling").act,
+    ).toEqual(act);
+
+  // A chosen one is played as the named act, and what it opens can then be answered.
+  const ruled = (game: typeof ada, act: GameAction) =>
+    game.act({ kind: "referee", action: "as I say", ruling: { kind: "act", act } });
+  expect(ruled(ada, { kind: "unfasten", target: "north" }).refusal).toBeUndefined();
+  expect(ada.read().fastenings).toMatchObject([{ target: "north", condition: "open" }]);
+  expect(ruled(ada, { kind: "claim", objectId: chair }).refusal).toBeUndefined();
+  expect(actsOf(ada)).toContainEqual({ kind: "allow", objectId: chair, personId: boId });
+  expect(ruled(ada, { kind: "give", objectId: hammer, characterId: boId }).refusal).toBeUndefined();
+  expect(actsOf(ada)).toContainEqual({ kind: "let-go" });
+  const yes: GameAction = {
+    kind: "accept",
+    personId: adaId,
+    help: "give",
+    objectId: hammer,
+  };
+  expect(actsOf(bo)).toEqual(expect.arrayContaining([yes, { kind: "decline", personId: adaId }]));
+  expect(ruled(bo, yes).refusal).toBeUndefined();
+  expect(bo.read().inventory.map(({ name }) => name)).toEqual(["Hammer"]);
+
+  // The pilot's know-how can be asked for by the name the menu gives it, then taught on.
+  expect(ada.act({ kind: "move", exit: "north" }).refusal).toBeUndefined();
+  const learn: GameAction = { kind: "learn", knowHow: "knots", from: "beacon.pilot" };
+  expect(actsOf(ada)).toContainEqual(learn);
+  expect(menuOf(ada).scene.others).toContainEqual({ id: "knots", name: "tying a sheet bend" });
+  expect(ruled(ada, learn).refusal).toBeUndefined();
+  expect(actsOf(ada)).toContainEqual({ kind: "teach", knowHow: "knots", to: "beacon.pilot" });
 });

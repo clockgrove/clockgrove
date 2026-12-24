@@ -207,8 +207,9 @@ Kernel checks `value.proposal` against pack policy. Destroy/kill require visitor
 Explain refusals. Retain failure receipts/nullable costs.
 
 `visitorRefereeDecision(menu)`: one Choice per private-game menu, a plain-words label per offer
-plus `none`; `proposal(label)` maps back (else `undefined`). Player text stays in `state`. Alias:
-`privateRefereeAlias()`.
+plus `none`; `proposal(label)` maps back (else `undefined`). Player text stays in `state`.
+Oversize: descriptions shorten, then go, then `undefined` (refuse uncalled). Alias:
+`privateRefereeAlias()`; `PPLX_DECIDER_PRICE_CEILING` bounds measured cost, not tariff.
 
 `planVisitorRefereeCall(gateway,alias,request)` returns `undefined` on missing primary, alias mismatch
 or oversize. Before one `send(signal?)`, commit primary

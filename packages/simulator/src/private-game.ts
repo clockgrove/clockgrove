@@ -549,6 +549,10 @@ export interface RefereeScene {
     readonly carried: boolean;
   }[];
   readonly people: readonly { readonly id: string; readonly name: string }[];
+  /** Each way out by the name `move` takes: where it is known to lead, and what is seen to shut it. */
+  readonly exits: readonly { readonly name: string; readonly description: string }[];
+  /** What else an act names by id: held pieces, know-how, visitors and things elsewhere. */
+  readonly others?: readonly { readonly id: string; readonly name: string }[];
 }
 
 type RefereeInput = Pick<
@@ -1016,6 +1020,14 @@ export interface PrivateGameSession {
   /** Whether a cave or an expedition would take `action` now; an ordinary game answers its own. */
   accepts?(action: GameAction): boolean;
   /**
+   * In a cave, what a referee's menu tells beyond the look: what is seen to shut each way, by its
+   * name, and the things the visitor can call back from where they stand.
+   */
+  refereeView?(): {
+    readonly ways: ReadonlyMap<string, string>;
+    readonly recalls: readonly { readonly id: string; readonly name: string }[];
+  };
+  /**
    * Whether another visitor's turn since this visitor's last made `action` impossible, so that its
    * refusal names that change; only a shared ordinary game answers, and it changes nothing. Each
    * operand must be an id one of this visitor's own recorded answers contained, or one in view now.
@@ -1268,6 +1280,7 @@ function caveSession(
             : { code: "turn-limit", reason: "Undo or start over to continue." },
       } as const;
     const scene = playedScene(cave, placeId);
+    const { ways, recalls = [] } = cave.refereeView?.() ?? {};
     const view: RefereeScene = {
       ...(scene.place && {
         place: { name: scene.place.name, description: scene.place.description },
@@ -1279,8 +1292,13 @@ function caveSession(
         carried,
       })),
       people: scene.people ?? [],
+      exits: scene.exits.map(({ name, description }) => ({
+        name,
+        description: ways?.get(name) ?? description,
+      })),
+      ...(recalls.length && { others: recalls }),
     };
-    const acts = scene.place
+    const acts: GameAction[] = scene.place
       ? caveCandidates(
           { name: scene.place.name, exits: scene.exits },
           scene.things,
@@ -1288,6 +1306,8 @@ function caveSession(
           fastenings,
         )
       : [];
+    for (const { id } of recalls)
+      acts.push({ kind: "recall", objectId: decodeOpaqueId(id, "ObjectId") });
     const request: RefereeMenu = {
       action: input.action,
       conditions: [],
@@ -3885,6 +3905,10 @@ export function createPrivateGameWorld(
       // Private games have no confirmation step: an irreversible use, or one that would break
       // its target, is never offered, as no irreversible strike is offered as a mark.
       const confirmed = (act: GameAction) => {
+        if (act.kind === "hit") {
+          const blow = decide(act);
+          return blow.ok && blow.changed.some(({ step }) => step === "broken");
+        }
         if (act.kind !== "use") return false;
         const tool = resolve(act.toolId);
         const target = resolve(act.targetId);
@@ -3900,7 +3924,8 @@ export function createPrivateGameWorld(
           entities.find(({ objectId }) => objectId === target.objectId)?.useCondition?.broken;
         return result.ok && !broken(before.state.entities) && !!broken(result.state.entities);
       };
-      const acts = actions.filter((act) => !confirmed(act));
+      const further = furtherActs(answer, [...exits], things);
+      const acts = [...actions, ...further.acts].filter((act) => !confirmed(act));
       acts.push({ kind: "wait" });
       for (const person of answer.people) {
         if (person.kind === "inhabitant") {
@@ -3916,15 +3941,19 @@ export function createPrivateGameWorld(
               characterId: person.id,
             });
       }
-      // At the entry, a thing another visitor here holds can be called back, by its name.
+      // At the entry, a thing another visitor holds, or one who left last carried, can be called
+      // back by its name; one this visitor never found is not on the list.
       if (together() && before.spaceId === firstPlace) {
-        const held = new Set(
-          members.filter((member) => member.guestId !== guestId).map(({ personaId }) => personaId),
-        );
-        for (const { objectId, holder } of before.possessions) {
-          if (holder.kind !== "persona" || !held.has(holder.personaId)) continue;
-          const item = policy.entities.find(({ id }) => id === objectId);
-          if (item) acts.push({ kind: "recall", objectId: decodeOpaqueId(item.name, "ObjectId") });
+        const away = [
+          ...before.possessions.map(({ objectId }) => objectId),
+          ...(before.carried?.keys() ?? []),
+        ];
+        for (const objectId of new Set(away)) {
+          const item = entityOf(objectId);
+          if (!item) continue;
+          const act = { kind: "recall", objectId: decodeOpaqueId(item.name, "ObjectId") } as const;
+          const called = decide(act);
+          if (called.ok || called.code !== "not-held") acts.push(act);
         }
       }
       const { look } = answer;
@@ -3938,9 +3967,184 @@ export function createPrivateGameWorld(
             carried,
           })),
           people,
+          exits: waysOut(answer, exits).map(({ name, description }) => ({
+            name,
+            description: [
+              description,
+              ...(answer.fastenings ?? []).flatMap(({ target, words }) =>
+                target === name ? [words] : [],
+              ),
+            ].join(" "),
+          })),
+          ...(further.others.length && { others: further.others }),
         },
         acts,
       };
+    }
+    /** Each exit here by the name `move` takes, and where it leads if the visitor can tell. */
+    function waysOut(answer: GameAnswer, exits: ReadonlySet<string>) {
+      const { spaceId } = current();
+      const { look, light } = answer;
+      return [...exits].map((name) => {
+        // In the dark, only a place the visitor has been is named.
+        const seen =
+          light !== "dark" && look.ok
+            ? look.exits.find((exit) => exit.name === name)?.destination
+            : undefined;
+        const to = seen ?? rooms.leadsTo(spaceId, name);
+        return {
+          id: name,
+          name,
+          description: to === undefined ? "You have not been this way yet." : `It leads to ${to}.`,
+        };
+      });
+    }
+    /**
+     * The acts the scene's own list leaves out, each by the handles it takes: fastenings, blows and
+     * mending, claims, elements, help, know-how, holdings and rest, each kind only where this game
+     * has what it acts on. Words an act carries (a spoken password, a topic) are the player's own to
+     * send, so none is offered with them.
+     */
+    function furtherActs(
+      answer: GameAnswer,
+      exits: readonly string[],
+      things: readonly { readonly id: string; readonly carried: boolean }[],
+    ) {
+      const before = current();
+      const { book } = before;
+      const resolve = resolverOf(before);
+      const acts: GameAction[] = [];
+      const others: { id: string; name: string }[] = [];
+      const items = things.flatMap(({ id, carried }) => {
+        const objectId = decodeOpaqueId(id, "ObjectId");
+        const target = resolve(objectId);
+        return target.ok
+          ? [{ objectId, id: target.objectId, carried, matter: matterOf(book, target.objectId) }]
+          : [];
+      });
+      const held = items.filter(({ carried }) => carried);
+      const visitors = answer.people.filter(({ kind }) => kind !== "inhabitant");
+      const inhabitants = answer.people.filter(({ kind }) => kind === "inhabitant");
+      for (const target of new Set((answer.fastenings ?? []).map(({ target }) => target))) {
+        acts.push({ kind: "unfasten", target }, { kind: "fasten", target });
+        acts.push({ kind: "force", target });
+        for (const { objectId, id } of held)
+          if (entityOf(id)?.toolUses?.includes("pry"))
+            acts.push({ kind: "force", target, toolId: objectId });
+      }
+      for (const { objectId } of held)
+        for (const exit of exits) acts.push({ kind: "brace", objectId, exit });
+      for (const tool of held) {
+        if (!tool.matter) continue;
+        for (const target of items)
+          if (target.matter && target.id !== tool.id)
+            acts.push({ kind: "hit", toolId: tool.objectId, targetId: target.objectId });
+        if (policy.game?.harm)
+          for (const { id } of visitors)
+            acts.push({ kind: "hit", toolId: tool.objectId, targetId: id });
+      }
+      for (const target of items) {
+        if (!target.matter || liveOf(book, target.id, target.matter).step === "whole") continue;
+        for (const material of items)
+          for (const tool of held)
+            if (
+              material.matter &&
+              tool.matter &&
+              new Set([target.id, material.id, tool.id]).size === 3
+            )
+              acts.push({
+                kind: "mend",
+                targetId: target.objectId,
+                materialId: material.objectId,
+                toolId: tool.objectId,
+              });
+      }
+      for (const board of items) {
+        const size = factOf(board.id, "size")?.value;
+        if (
+          !board.matter ||
+          !canBar({ ...board.matter, ...(typeof size === "string" && { size }) })
+        )
+          continue;
+        for (const target of items)
+          if (target.id !== board.id && opensUp(before.state, target.id))
+            acts.push({ kind: "bar", objectId: board.objectId, targetId: target.objectId });
+      }
+      // A claim and the leave it gives matter only between visitors.
+      const company = members.filter((member) => member.guestId !== guestId).map(personOf);
+      if (together())
+        for (const { objectId, id } of items) {
+          const claimer = book.claims.get(id);
+          if (!claimer) acts.push({ kind: "claim", objectId });
+          else if (claimer === guestId)
+            for (const person of company)
+              acts.push({ kind: "allow", objectId, personId: person.id });
+        }
+      if (book.claims.size) others.push(...company.map(({ id, name }) => ({ id, name })));
+      if (journal[0]?.kind === "started" && journal[0].guestId === guestId)
+        for (const id of book.wrecks.keys()) {
+          acts.push({ kind: "restore", objectId: id });
+          others.push({ id, name: entityOf(id)?.name ?? id });
+        }
+      if (elementsOf)
+        for (const { objectId } of held) {
+          acts.push({ kind: "pour", objectId });
+          for (const other of items)
+            if (other.objectId !== objectId)
+              acts.push(
+                { kind: "pour", objectId, into: other.objectId },
+                { kind: "hold", objectId, targetId: other.objectId },
+              );
+        }
+      for (const { id: personId } of answer.people) {
+        for (const { objectId, carried } of items)
+          acts.push({ kind: carried ? "hold" : "lift", objectId, personId });
+        for (const exit of exits)
+          acts.push({ kind: "leg-up", exit, personId }, { kind: "steady", exit, personId });
+      }
+      for (const { kind, person, help, objectId, exit } of answer.together ?? [])
+        if (kind === "asked")
+          acts.push(
+            {
+              kind: "accept",
+              personId: person.id,
+              help,
+              ...(objectId !== undefined && { objectId: decodeOpaqueId(objectId, "ObjectId") }),
+              ...(exit !== undefined && { exit }),
+            },
+            { kind: "decline", personId: person.id },
+          );
+      if (answer.together?.some(({ kind }) => kind !== "asked")) acts.push({ kind: "let-go" });
+      for (const { id, name } of answer.knowHow ?? []) {
+        for (const { id: to } of answer.people) acts.push({ kind: "teach", knowHow: id, to });
+        others.push({ id, name });
+      }
+      for (const { id: from } of inhabitants)
+        for (const { id, name } of before.knows.get(holderOf({ characterId: from })) ?? []) {
+          acts.push({ kind: "learn", knowHow: id, from });
+          others.push({ id, name });
+        }
+      if (knowHow.some(({ readIn }) => readIn?.length))
+        for (const { objectId } of items) acts.push({ kind: "read", objectId });
+      if (tiredness) acts.push({ kind: "rest" });
+      for (const { id: pieceId, name } of answer.holding?.pieces ?? []) {
+        acts.push({ kind: "play", pieceId });
+        for (const { id: personId } of visitors)
+          acts.push({ kind: "show", pieceId, personId }, { kind: "pass", pieceId, personId });
+        others.push({ id: pieceId, name });
+      }
+      return { acts, others: [...new Map(others.map((other) => [other.id, other])).values()] };
+    }
+    /** Whether `objectId` opens, so that a bar can shut it. */
+    function opensUp(state: WorldState, objectId: string) {
+      const entity = state.entities.find((item) => item.objectId === objectId);
+      return (
+        entityOf(objectId)?.targetUses?.includes("open") ||
+        policy.mobility?.archetypes.some(
+          ({ id, container }) => container && id === entity?.archetypeId.split("@")[0],
+        ) ||
+        false
+      );
     }
     /** An act, examine or none ruling: the named act played as itself, or no turn at all. */
     function refereeAct(input: Extract<GameAction, { kind: "referee" }>) {
@@ -4966,14 +5170,7 @@ export function createPrivateGameWorld(
               reason: `${capitalized(theThing(board.objectId))} is too small or too soft to bar anything.`,
             } as const;
           const entity = state.entities.find(({ objectId }) => objectId === target.objectId)!;
-          const opens =
-            policy.entities
-              .find(({ id }) => id === target.objectId)
-              ?.targetUses?.includes("open") ||
-            policy.mobility?.archetypes.some(
-              ({ id, container }) => container && id === entity.archetypeId.split("@")[0],
-            );
-          if (!opens || entity.containment?.containerId)
+          if (!opensUp(state, target.objectId) || entity.containment?.containerId)
             return {
               ok: false,
               code: "nothing-to-bar",
@@ -6966,21 +7163,7 @@ export function createPrivateGameWorld(
         return {
           ...(place && { place }),
           ...(people.length && { people }),
-          exits: [...exits].map((name) => {
-            // In the dark, only a place the visitor has been is named.
-            const to =
-              answer.light === "dark"
-                ? rooms.leadsTo(spaceId, name)
-                : ((look.ok
-                    ? look.exits.find((exit) => exit.name === name)?.destination
-                    : undefined) ?? rooms.leadsTo(spaceId, name));
-            return {
-              id: name,
-              name,
-              description:
-                to === undefined ? "You have not been this way yet." : `It leads to ${to}.`,
-            };
-          }),
+          exits: waysOut(answer, exits),
           things,
           actions,
         };

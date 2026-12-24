@@ -18,6 +18,7 @@ import {
   type PlayerScope,
   tell,
 } from "./cave-session.js";
+import { conditionWords, sealedLock } from "./fastenings.js";
 import type {
   EarnedPoint,
   GameAction,
@@ -215,6 +216,34 @@ export function caveSessions(
       // As the cave's own view decides it: a dark room is lit only by the actor's own lit lantern.
       light: (!room.dark ? "daylight" : burning ? "lantern" : "dark") as PrivateGameLight,
     };
+  }
+
+  /** What `actor` sees shut each way out of a lit room, and what they can call back from home. */
+  function refereeView(s: CaveState, actor: string) {
+    const { look, light } = scene(s, actor);
+    const ways = new Map<string, string>();
+    if (light !== "dark")
+      guards.forEach((guard, i) => {
+        if (guard.from !== look.spaceId) return;
+        const way = `the way ${guard.exit}`;
+        if ("keyId" in guard) {
+          const lock = sealedLock(`${guard.from}\n${guard.exit}`, guard.keyId);
+          ways.set(
+            guard.exit,
+            `${conditionWords(lock, "fastened", way)} It asks for its key: going through with the key unlocks it.`,
+          );
+        } else if ("targetId" in guard && !s.opened.includes(i))
+          ways.set(guard.exit, `${The(guard.targetId)} holds ${way} shut.`);
+      });
+    const recalls =
+      look.spaceId === home
+        ? items.flatMap(({ id }, i) => {
+            const at = s.locations[i];
+            const taken = typeof at === "object" && "holder" in at && at.holder !== actor;
+            return taken || s.left?.includes(id) ? [{ id, name: entities.get(id)!.name }] : [];
+          })
+        : [];
+    return { ways, recalls };
   }
 
   function plan(input: GameAction, s: CaveState, actor: string): Plan | Refusal {
@@ -1042,6 +1071,7 @@ export function caveSessions(
       read: () => read(),
       act,
       accepts,
+      refereeView: () => refereeView(current().state, actor),
       decide,
       characterTalk,
       explanations: (position: number, view: ReasonView = "player") => {

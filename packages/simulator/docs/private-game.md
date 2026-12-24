@@ -729,13 +729,21 @@ when no further hint is available.
 A player can describe an action in free text, in any language. `game.referee({ action, toolId?,
 targetId? })` returns the menu without a turn: `{ ok: true, request: { action, tool?, target?,
 conditions, scene, offers } }`. `scene` names the place, the things in view or carried and the
-people there, by the handles the offers use. With words alone, the offers are, in ordinary games,
+people there, by the handles the offers use, and in `others` what else an act names by id (a held
+piece, know-how, a visitor or thing elsewhere). `scene.exits` describes each way by what the
+visitor sees of it: where it leads if they can tell, and in the light what shuts it. A cave's
+key guard is a lock that asks for its key and its tool guard is the thing that holds the way; which
+key, where it lies and a load limit stay the guard's refusal to tell. With words alone, the offers are, in ordinary games,
 caves and expeditions alike:
 
 - `{ kind: "act", act }` for every act the player could name there before the rules decide it
   (`move`, `pickup`, `drop`, `put`, `use`, `light`, `extinguish`, `listen`, `touch`, `wait`, `talk`,
-  `give`, and in a cave or an expedition `deposit` and `refill`), each naming its operands by the
-  handle that act takes;
+  `give`, `recall`, and in a cave or an expedition `deposit` and `refill`), each naming its operands
+  by the handle that act takes. An ordinary game also offers, where it has what they act on,
+  `unfasten`, `fasten`, `force`, `brace`, `hit`, `mend`, `bar`, `claim`, `allow`, `restore`, `pour`,
+  `hold`, `lift`, `leg-up`, `steady`, `accept`, `decline`, `let-go`, `teach`, `learn`, `read`,
+  `rest`, `show`, `pass` and `play`. Acts that carry the visitor's words (`say`, `whisper`, a
+  fastening's `word`, a talk's `topic`) and the app's `try` stay named actions;
 - `{ kind: "examine", sense, objectId? }` for `look`, `touch`, `smell` and `listen` at the place,
   each thing and each person;
 - in an ordinary game, discoveries and legal marks using things the player sees or carries, plus
@@ -744,10 +752,10 @@ caves and expeditions alike:
   `targetId` and their `tool` and `target` descriptions. With both handles, the descriptions appear
   on the request and each mark needs only its grade.
 
-Private games exclude strikes requiring confirmation. Validate action text first, since blank,
+Private games exclude strikes requiring confirmation and a use or hit that would break its target. Validate action text first, since blank,
 malformed, NUL-containing or over-512-unit UTF-16 text throws. A menu with handles and no mark
 refuses with `no-effect`. `won` and `turn-limit` refuse first, then a supplied pair resolves as for
-`use`. A shared cave board offers no menu and refuses referee actions `referee-off`.
+`use`.
 
 The caller sends `{ kind: "referee", action, toolId?, targetId?, ruling }` with
 `{ kind: "none" }` or one offer, omitting descriptions. The game rebuilds the menu and

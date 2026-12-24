@@ -5,7 +5,8 @@ import {
   decisionAlias,
   hintSpoilerDecision,
   InMemoryModelBudget,
-  OPUS_5_5_PRICE,
+  PPLX_DECIDER_MODEL,
+  PPLX_DECIDER_PRICE_CEILING,
   privateRefereeAlias,
   visitorRefereeDecision,
 } from "@clockgrove/model-gateway";
@@ -67,7 +68,7 @@ export function refereeDecisions(
 
 /**
  * Asks `gateway` for one label of the menu's closed choice and maps it back to the offer it names;
- * a label the menu never offered, or a failed call, is `referee-unavailable`.
+ * a label the menu never offered, a menu too large to ask about, or a failed call, is `referee-unavailable`.
  */
 export function gatewayReferee(
   gateway: Pick<ReturnType<typeof createModelGateway>, "decide">,
@@ -76,6 +77,8 @@ export function gatewayReferee(
 ): (menu: RefereeMenu) => Promise<RefereeRuling> {
   return async (menu) => {
     const decision = visitorRefereeDecision(menu);
+    // A menu too large to ask about even by ids and names is refused without a model call.
+    if (!decision) return { refused: "referee-unavailable" };
     const result = await gateway.decide({
       alias,
       callId: randomUUID(),
@@ -111,8 +114,8 @@ export function hintDecisions(
 ): (screen: HintScreen) => Promise<boolean | undefined> {
   const alias = decisionAlias({
     alias: "private.hint",
-    model: "anthropic/claude-opus-5.5",
-    priceUsdPerMTok: OPUS_5_5_PRICE,
+    model: PPLX_DECIDER_MODEL,
+    priceUsdPerMTok: PPLX_DECIDER_PRICE_CEILING,
   });
   const gateway = createModelGateway({
     aliases: [],

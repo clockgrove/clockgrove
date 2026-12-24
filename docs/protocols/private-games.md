@@ -565,9 +565,11 @@ With words alone, the referee gets one closed list of what the player could do w
 in ordinary games, caves and expeditions alike:
 
 - `{kind: "act", act}`: every act the player could name there, before the rules decide it:
-  `move`, `pickup`, `drop`, `put`, `use`, `light`, `extinguish`, `listen`, `touch`, `wait`, `talk`
-  and `give`, and in a cave or an expedition `deposit` and `refill`. Each names its tool, target,
-  thing, container, person or exit by the public ID that act takes.
+  every kind in the table above that the game has something for, except `referee` itself and
+  `say`, `whisper`, a fastening's `word` and a talk's `topic`, whose words are the player's own to
+  send. Each names its tool, target, thing, container, person or exit by the public ID that act
+  takes. A way out is described by what the player sees of it, its lock included, and never by
+  what they have not found.
 - `{kind: "examine", sense, objectId?}`: looking closely (`look`), touching, smelling or listening
   to the place, each thing in view or carried, and each person.
 - In an ordinary game, discoveries and legal marks as before. The menu also includes objects the
@@ -578,8 +580,7 @@ The menu's `scene` names the place, things and people the offers name. Supply `t
 empty menu refuses `no-effect` without a model call. Private games exclude destruction, killing
 and uses or strikes that require confirmation, as marks and as acts. Gifts go to other visitors
 here, talk to inhabitants, and at the entry a thing another visitor holds can be recalled by
-name; said and whispered words are never chosen for the player. A shared cave board still refuses referee actions
-`referee-off`.
+name; said and whispered words are never chosen for the player.
 
 The model picks one label of that list, or `none`. It sees the player's text only as data inside
 the decision's state, and the runtime maps its label back to the offer; a label outside the list
@@ -592,8 +593,9 @@ act takes one, as the named act does, and a mark or discovery takes one even whe
 The answer carries `ruling: {changed, reason, act?, examined?, mark?, toolId?, targetId?,
 disclosure}`: an act's ruling names the `act` played; an examination's `examined` names its
 `sense` and `objectId` (none for the place), and its `reason` is what the sense told. A chosen
-`talk` asks the character as the named talk does. Long descriptions are shortened in the model's
-decision until it fits, never the acts it lists. An inferred
+`talk` asks the character as the named talk does. Long descriptions are shortened, then left out,
+in the model's decision until it fits, never the acts it lists. A place so full that ids and names
+alone are too many refuses `referee-unavailable` with no model call and no turn. An inferred
 mark records both public IDs. The `disclosure` is `{voiceMode: "interpreted", text: "AI decision"}`.
 The journal entry and `/why?event=N` show the named act, or for a mark or discovery the original
 action and its ruling. Undo, replay and copies reuse what was recorded without a model.
