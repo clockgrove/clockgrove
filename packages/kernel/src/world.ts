@@ -7957,7 +7957,7 @@ function plotGrowthAt(state: WorldState, policy: WorldBehaviorPolicy, plantId: s
   return growth === undefined ? undefined : { ...growth, integratedAt: state.simulationTime };
 }
 /** A vessel's draw capacity: its declared one, or less when it is also a smaller ecology water holder. */
-function vesselCapacity(policy: WorldBehaviorPolicy, vesselObjectId: string): number {
+export function vesselCapacity(policy: WorldBehaviorPolicy, vesselObjectId: string): number {
   const declared = policy.plots!.water!.vessels.find(
     (vessel) => vessel.objectId === vesselObjectId,
   )!.capacity;
