@@ -691,9 +691,8 @@ Full frames, including patches and frames beyond 2^53, are in the fixture and in
 Validate against the [generated scene schema](scene-connection.schema.json) and apply the
 [semantic rules and conformance examples](scene-semantic-validation.md). `$defs` stand alone.
 
-Regenerate with `node scripts/scene-connection-schema.mjs --generate` and refresh the
-[contract inventory](../../scripts/contracts.generated.json) with
-`node scripts/contract-drift.mjs . --generate`. `pnpm check` verifies both.
+Regenerate with `node scripts/scene-connection-schema.mjs --generate`. `pnpm check` verifies it and
+refuses a changed [pinned source](../../scripts/contract-drift.mjs) without a change here.
 SDK decoders accept bigint feed times and Influence revisions; wire validators require decimal strings.
 
 

@@ -128,6 +128,7 @@ export const BECAME: Readonly<Record<string, string>> = {
   marked: "was marked",
   cracked: "cracked",
   broken: "broke",
+  fallen: "fell",
 };
 
 /** What `observer` perceives of `act`: what it could see or hear, then any change to its light. */

@@ -153,6 +153,8 @@ export {
   type RoundOrderKind,
   type RoundRules,
 } from "./rounds.js";
+export type { PartKind, StructurePart } from "./structures.js";
+export { PART_KINDS, parseStructure, STRUCTURE_PARTS } from "./structures.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {
