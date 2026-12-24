@@ -236,28 +236,31 @@ export function portalSides(
  * `.endpoints[j].anchorId` or `.endpoints[j].regionId`.
  */
 export function validatePortals(state: WorldState): void {
-  for (const [index, entity] of state.entities.entries()) {
-    if (entity.portal === undefined) continue;
-    const path = `state.entities[${index}].portal`;
-    const portal = portalSchema.parse(entity.portal);
-    const issues: DomainIssue[] = portalScopeIssues(portal, state, path);
-    portal.endpoints.forEach((endpoint, at) => {
-      const known =
-        endpoint.kind === "anchor"
-          ? findAnchor(state.anchorGraphs ?? [], endpoint.anchorId) !== undefined
-          : (state.spatialRegions ?? []).some((region) => region.regionId === endpoint.regionId);
-      if (!known)
-        issues.push({
-          code: "unknown-endpoint",
-          path: `${path}.endpoints[${at}].${endpoint.kind === "anchor" ? "anchorId" : "regionId"}`,
-          message: "does not reference a declared anchor or region of the partition",
-        });
-    });
-    const first = issues.sort(
-      (left, right) => compareText(left.path, right.path) || compareText(left.code, right.code),
-    )[0];
-    if (first !== undefined) throw new CompositionError(first.code, first.path, first.message);
-  }
+  for (const [index, entity] of state.entities.entries()) validatePortal(state, entity, index);
+}
+
+/** The same for one entity, at `index` of the state's entities; one without a portal passes. */
+export function validatePortal(state: WorldState, entity: WorldEntity, index: number): void {
+  if (entity.portal === undefined) return;
+  const path = `state.entities[${index}].portal`;
+  const portal = portalSchema.parse(entity.portal);
+  const issues: DomainIssue[] = portalScopeIssues(portal, state, path);
+  portal.endpoints.forEach((endpoint, at) => {
+    const known =
+      endpoint.kind === "anchor"
+        ? findAnchor(state.anchorGraphs ?? [], endpoint.anchorId) !== undefined
+        : (state.spatialRegions ?? []).some((region) => region.regionId === endpoint.regionId);
+    if (!known)
+      issues.push({
+        code: "unknown-endpoint",
+        path: `${path}.endpoints[${at}].${endpoint.kind === "anchor" ? "anchorId" : "regionId"}`,
+        message: "does not reference a declared anchor or region of the partition",
+      });
+  });
+  const first = issues.sort(
+    (left, right) => compareText(left.path, right.path) || compareText(left.code, right.code),
+  )[0];
+  if (first !== undefined) throw new CompositionError(first.code, first.path, first.message);
 }
 
 /** The open portal edge joining two anchors through `portalId`, or undefined. */

@@ -713,6 +713,14 @@ type CompactableState = Readonly<{
   lifecycle?: LifecycleState;
 }>;
 
+/** What a world holds outside the part of it a state is; nothing, for a whole state. */
+export interface Elsewhere {
+  readonly things: number;
+  /** Whether a record outside the part names this id anywhere in it. */
+  readonly names: (objectId: string) => boolean;
+}
+export const NOTHING_ELSEWHERE: Elsewhere = Object.freeze({ things: 0, names: () => false });
+
 function collectStrings(value: unknown, into: Set<string>): void {
   if (typeof value === "string") into.add(value);
   else if (Array.isArray(value)) for (const item of value) collectStrings(item, into);
@@ -723,9 +731,13 @@ function collectStrings(value: unknown, into: Set<string>): void {
 /**
  * The dead that can leave the counted state: a needs actor with a death record and Lifecycle
  * status `dead` whose object id no other part of the state names (outside its own entity, its
- * wellbeing entry and the lifecycle record). One walk over the state; sorted by object id.
+ * wellbeing entry and the lifecycle record). One walk over the state, and one question of
+ * `elsewhere` for each; sorted by object id.
  */
-export function removableLifecycleDead<S extends CompactableState>(state: S): readonly ObjectId[] {
+export function removableLifecycleDead<S extends CompactableState>(
+  state: S,
+  elsewhere: Elsewhere = NOTHING_ELSEWHERE,
+): readonly ObjectId[] {
   const lifecycle = state.lifecycle;
   if (lifecycle === undefined) return [];
   const dead = new Set<string>();
@@ -745,7 +757,7 @@ export function removableLifecycleDead<S extends CompactableState>(state: S): re
         if (!dead.has(entry.objectId)) collectStrings(entry, named);
     } else collectStrings(value, named);
   }
-  return [...dead].filter((id) => !named.has(id)).sort() as ObjectId[];
+  return [...dead].filter((id) => !named.has(id) && !elsewhere.names(id)).sort() as ObjectId[];
 }
 
 /**
@@ -755,9 +767,12 @@ export function removableLifecycleDead<S extends CompactableState>(state: S): re
  * then object id) that no remaining entry names as a parent or gestating co-parent. Returns the state unchanged when
  * nothing can move. Pure and deterministic.
  */
-export function moveDeadToLineage<S extends CompactableState>(state: S): S {
+export function moveDeadToLineage<S extends CompactableState>(
+  state: S,
+  elsewhere: Elsewhere = NOTHING_ELSEWHERE,
+): S {
   const lifecycle = state.lifecycle;
-  const removable = new Set<string>(removableLifecycleDead(state));
+  const removable = new Set<string>(removableLifecycleDead(state, elsewhere));
   if (lifecycle === undefined || removable.size === 0) return state;
   const archetypes = new Map(state.entities.map((entity) => [entity.objectId, entity.archetypeId]));
   const entries = lifecycle.entries.filter((entry) => !removable.has(entry.objectId));

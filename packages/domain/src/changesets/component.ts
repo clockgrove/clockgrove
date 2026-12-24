@@ -44,21 +44,49 @@ export function componentInstances(entity: WorldEntity): readonly ComponentInsta
     }));
 }
 
-export function validateComponentIdentities(state: WorldState): void {
+/**
+ * Component ids are unique in the state. With `changed`, the rest was checked before: only a
+ * changed entity can miss a declared component or hold an id another entity holds.
+ */
+export function validateComponentIdentities(
+  state: WorldState,
+  changed?: ReadonlySet<WorldEntity>,
+): void {
   if (!state.entities.some((e) => e.authoredComponentIds)) return;
   const ids = new Set<string>();
-  for (const entity of state.entities) {
-    for (const [type, id] of Object.entries(entity.authoredComponentIds ?? {})) {
-      if (!Object.hasOwn(fields, type) || entity[fields[type as EditableComponent]] === undefined)
-        return fail("entity.authoredComponentIds", "declared component instance is missing");
-      text(id, "entity.authoredComponentIds");
-    }
+  const claim = (entity: WorldEntity) => {
     for (const instance of componentInstances(entity)) {
       if (ids.has(instance.id))
         return fail("entity.authoredComponentIds", "duplicate component identity");
       ids.add(instance.id);
     }
+  };
+  for (const entity of changed ?? state.entities) {
+    for (const [type, id] of Object.entries(entity.authoredComponentIds ?? {})) {
+      if (!Object.hasOwn(fields, type) || entity[fields[type as EditableComponent]] === undefined)
+        return fail("entity.authoredComponentIds", "declared component instance is missing");
+      text(id, "entity.authoredComponentIds");
+    }
+    claim(entity);
   }
+  if (changed === undefined) return;
+  for (const entity of state.entities)
+    if (!changed.has(entity) && componentInstances(entity).some(({ id }) => ids.has(id)))
+      return fail("entity.authoredComponentIds", "duplicate component identity");
+}
+
+/** Whether a change leaves an entity's component ids as they were. */
+export function sameComponentIdentities(
+  previous: WorldEntity | undefined,
+  next: WorldEntity,
+): boolean {
+  return (
+    previous !== undefined &&
+    previous.authoredComponentIds === next.authoredComponentIds &&
+    types.every(
+      (type) => (previous[fields[type]] === undefined) === (next[fields[type]] === undefined),
+    )
+  );
 }
 
 /** Restore previously authored instance values after an archetype change. */
