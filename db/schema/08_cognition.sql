@@ -1149,7 +1149,8 @@ $$;
 -- Where each node of a world stands as timeline `tl` sees it: its latest `located-in`, followed
 -- through the nodes that hold it to a space node. Each link is the timeline's own; else the nearest
 -- fork ancestor's as it stood at that fork's cut (the manifest's partition heads), so a parent's
--- later moves never re-place a node on a branch.
+-- later moves never re-place a node on a branch. A birth graph nobody has asked for yet is read from
+-- the pack's shared copy: no act has moved anyone since, or the act would have written it.
 CREATE FUNCTION clockgrove.space_placements(t text, w text, tl text) RETURNS TABLE(actor_id text, space_id text)
     LANGUAGE sql STABLE SECURITY DEFINER ROWS 256
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -1170,7 +1171,16 @@ CREATE FUNCTION clockgrove.space_placements(t text, w text, tl text) RETURNS TAB
          = (t, w, lineage.via, lineage.ancestor_id)
       CROSS JOIN LATERAL jsonb_array_elements(manifest.manifest->'partitionHeads') AS head
   ),
+  pending AS MATERIALIZED (
+    SELECT lineage.depth, birth.graph FROM clockgrove.pending_birth_graph(t, w) AS birth
+      JOIN lineage ON lineage.ancestor_id = birth.timeline_id
+  ),
   seen AS (
+    SELECT pending.depth, op->>'from' AS from_node, op->>'to' AS to_node, (op->>'validFrom')::bigint AS valid_from,
+           op->>'edgeId' AS edge_id, true AS open
+      FROM pending CROSS JOIN LATERAL jsonb_array_elements(pending.graph->'ops') AS op
+     WHERE op->>'type' = 'located-in'
+    UNION ALL
     SELECT lineage.depth, edge.from_node, edge.to_node, edge.valid_from, edge.edge_id,
            CASE WHEN lineage.depth = 0 THEN edge.valid_to IS NULL ELSE NOT EXISTS (
              SELECT 1 FROM clockgrove.events AS ended JOIN cut ON cut.depth = lineage.depth
@@ -1191,6 +1201,9 @@ CREATE FUNCTION clockgrove.space_placements(t text, w text, tl text) RETURNS TAB
     SELECT DISTINCT node.node_id FROM lineage JOIN clockgrove.graph_nodes AS node
         ON (node.tenant_id, node.world_id, node.timeline_id) = (t, w, lineage.ancestor_id)
      WHERE node.node_kind = 'space'
+    UNION
+    SELECT node->>'nodeId' FROM pending CROSS JOIN LATERAL jsonb_array_elements(pending.graph->'nodes') AS node
+     WHERE node->>'kind' = 'space'
   ),
   chain(origin, node_id, hops) AS (
     SELECT located.from_node, located.to_node, 1 FROM located
@@ -2341,6 +2354,7 @@ BEGIN
           AND b.timeline_id = retire_timeline AND b.actor_id = retire_actor) THEN
     RAISE EXCEPTION 'policy binding not found' USING ERRCODE = 'P0002';
   END IF;
+  PERFORM clockgrove.ensure_world_graph(tenant, retire_world);
   -- A live location edge is authoritative; conversation-only actors use their session's space,
   -- as actor mute does. Neither path accepts a client-supplied actor location.
   IF NOT EXISTS (

@@ -257,7 +257,11 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove_birth', 'birth_space_state', 'append_only'),
   ('clockgrove_birth', 'birth_schedules', 'append_only'),
   ('clockgrove_birth', 'birth_random_streams', 'append_only'),
-  ('clockgrove_birth', 'birth_cognitive_seed_refs', 'append_only');
+  ('clockgrove_birth', 'birth_cognitive_seed_refs', 'append_only'),
+  ('clockgrove_birth', 'pack_births', 'append_only'),
+  ('clockgrove_birth', 'world_start_rules', 'none'),
+  ('clockgrove_birth', 'kept_worlds', 'none'),
+  ('clockgrove_birth', 'expired_objects', 'none');
 
 -- Completeness: every RLS-enabled table of the suite's schemas must be in the exercised set above.
 DO $$

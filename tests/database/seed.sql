@@ -423,6 +423,22 @@ INSERT INTO clockgrove_birth.birth_cognitive_seed_refs (
   FROM (VALUES ('tenant-a', 'world-a', 'timeline-a'), ('tenant-b', 'world-b', 'timeline-b'))
     AS seeded (tenant_id, world_id, timeline_id);
 
+INSERT INTO clockgrove_birth.pack_births (
+  tenant_id, pack_id, pack_version, birth, graph, genesis_event_id
+) VALUES
+  ('tenant-a', 'pack', '1', '{}', '{}', 'birth-a'),
+  ('tenant-b', 'pack', '1', '{}', '{}', 'birth-b');
+
+INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person) VALUES
+  ('tenant-a', 1), ('tenant-b', 2);
+
+INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest) VALUES
+  ('tenant-a', 'world-a', 'person-a', false),
+  ('tenant-b', 'world-b', 'person-b', true);
+
+INSERT INTO clockgrove_birth.expired_objects (tenant_id, storage_key) VALUES
+  ('tenant-a', 'object-a'), ('tenant-b', 'object-b');
+
 -- The live partition state of each seeded world (one row per tenant). hostile-fixture.sql adds one
 -- for each hostile tenant.
 INSERT INTO clockgrove.partition_states (
