@@ -31,6 +31,7 @@ type VisitorVariant =
   | "sound"
   | "sensory-targets"
   | "dark"
+  | "carried-hum"
   | "dark-carrying"
   | "media"
   | "pebble-day"
@@ -57,6 +58,10 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const bytes = encodeResource({
       ...visitors,
+      // A photo here needs no light: it can be seen in the dark gallery.
+      spaces: visitors.spaces.map((space) =>
+        space.id === "beacon.gallery" ? { ...space, dark: true } : space,
+      ),
       bringing: {
         level: "words",
         photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 9 },
@@ -66,7 +71,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     source.resources[path] = bytes;
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
       await sha256Hex(bytes);
-  } else if (variant === "sensory-targets" || dark || pebble) {
+  } else if (variant === "sensory-targets" || variant === "carried-hum" || dark || pebble) {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const bytes = encodeResource({
@@ -99,6 +104,19 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
           stopped: index ? `Tone ${index} stops.` : "The hum stops.",
           returned: index ? `Tone ${index} returns.` : "The hum returns.",
         })),
+      }),
+      ...(variant === "carried-hum" && {
+        standingSounds: [
+          {
+            id: "hum",
+            entityId: "beacon.axe-01",
+            radius: 2,
+            silentWhenBurningIn: ["beacon.hall"],
+            description: "A low hum.",
+            stopped: "The hum stops.",
+            returned: "The hum returns.",
+          },
+        ],
       }),
       ...(pebble && {
         standingSounds: [
@@ -134,6 +152,8 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
               }
             : item;
         }
+        if (variant === "carried-hum")
+          return item.id === "beacon.hammer" ? { ...item, light: true } : item;
         if (dark && item.id === "beacon.hammer") return { ...item, light: true };
         // The asset is deliberately absent from the manifest: the engine never reads the file.
         if (variant === "media" && item.id === "beacon.chest") {

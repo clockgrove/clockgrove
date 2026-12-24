@@ -187,6 +187,25 @@ export async function readBringingItem(
   return row && { item, kind: row.kind, wordsSha256: row.wordsSha256 };
 }
 
+/**
+ * The words of the brought photo or recording a `visitor.media` event showed, read from their own
+ * erasable row for a caller who stood in the room where it was played; undefined once they were erased.
+ */
+export function broughtMediaWords(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  eventId: string,
+): Promise<string | undefined> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      "SELECT clockgrove.brought_media_words($1,$2,$3,$4) AS words",
+      [scope.tenantId, scope.worldId, scope.timelineId, eventId],
+    );
+    return (rows[0] as { words: string | null } | undefined)?.words ?? undefined;
+  });
+}
+
 /** Restrict the temporary evidence ceiling to a trusted query in the visitor transaction. */
 export async function withVisitorEvidence<T>(
   client: PostgreSqlClient,
@@ -213,6 +232,10 @@ type HearingChange = (
   simulationTime: bigint,
   change: ReturnType<typeof visitorSoundChanges>[number],
   spaceId: SpaceId,
+  /** The pack's own id of the sound, which no player is shown. */
+  soundId: string,
+  /** The exit it was heard through then, where the journal recorded one. */
+  exit: string | undefined,
 ) => void;
 type SenseRow = Parameters<typeof replayVisitorSenses>[1][number] & {
   sequence: string;
@@ -258,11 +281,11 @@ async function readSenses(
         .filter((row) => personal.has(row.eventId))
         .map((row) => [row.eventId, row]),
     );
-    for (const { eventId, spaceId } of replay.hearings) {
+    for (const { eventId, spaceId, soundId, exit } of replay.hearings) {
       const change = personal.get(eventId);
       const row = positions.get(eventId);
       if (change && row)
-        onHearing(BigInt(row.sequence), BigInt(row.simulationTime), change, spaceId);
+        onHearing(BigInt(row.sequence), BigInt(row.simulationTime), change, spaceId, soundId, exit);
     }
   }
   return { senses: replay.senses, soundChanges };

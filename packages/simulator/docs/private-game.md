@@ -292,8 +292,15 @@ to the one read. A dark room's look is named "Darkness" whichever room it is, so
 the same `moves` tell a light lit or put out from a move without saying which room it is.
 Keep canonical object ids in host rules and snapshots private.
 
-With standing sounds, `sounds` lists the descriptions audible now. A turn that stops
-or restores a sound includes `changes`. Call `whySounds()` for all active changes.
+With standing sounds, `sounds` lists the descriptions audible now. `heard` gives
+each one's description (`sound`, never its id), its `text` and, when it comes from another
+room, the `exit` it is heard through. A turn that stops
+or restores a sound includes `changes`; each change names its sound by its description in `sound`
+and, from another room, the `exit` it was heard through. Call `whySounds()` for all active changes.
+`heardSince` lists, in the same shape, the changes others' actions made this visitor hear since their
+own action before this answer's; it is absent when there are none. A caller tells new ones from those an
+earlier answer gave by `position`. In a game played in rounds it goes back as many of the visitor's
+actions as a round takes orders and has their own changes too, because a settled round is read, not answered.
 Each identifies the causing act by kind and journal position (`cause`) and the guest's
 hearing by its own `position`. A point with
 `when: { kind: "sound-stopped", soundId: "hum" }` cites that hearing in `why()`.
@@ -534,7 +541,7 @@ Each visitor reads only what is theirs. `history()` lists their own entries: the
 join, actions, hint requests and hints, hearings, credited points and perceptions. They are
 numbered from 1 in their own order, with every `cause` in those positions. A cause that was
 another visitor's action becomes the entry's own position. `why()` lists only
-their credited points. `whySounds()`, `hintCosts()` and the answer's `changes` list only their own.
+their credited points. `whySounds()`, `hintCosts()` and the answer's `changes` and `heardSince` list only their own.
 A hearing that another visitor's action caused leaves out `act`: the listener knows only the sound.
 `turn` counts only their own accepted actions. `snapshot().journal` stays the whole shared
 record for the host to store; never show it to a visitor. Before anyone joins, the visitor's

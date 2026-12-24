@@ -333,3 +333,60 @@ it("does not let proxy reads poison validation of owned spatial collections", ()
   expect(() => validateWorldState(invalid)).toThrow("does not reference a declared frame");
   expect(() => createWorldState(invalid)).toThrow("does not reference a declared frame");
 });
+
+it("does not let proxy reads poison validation of an owned movement's crossings", () => {
+  const regions = createWorldState({ ...world, entities: [] }).spatialRegions!;
+  const elder = world.entities.find((entity) => entity.objectId === "elder-1")!;
+  // A completed walk through the meadow that reports no crossing: true only where no region is.
+  const walked = () =>
+    createWorldState({
+      ...world,
+      spatialRegions: [],
+      entities: [
+        {
+          ...elder,
+          pose: { ...elder.pose, coordinates: [200n, 50n] },
+          movement: {
+            movementId: "walk-1",
+            status: "completed",
+            frameId: elder.pose.frameId,
+            frameVersion: elder.pose.frameVersion,
+            destination: { kind: "pose", pose: { ...elder.pose, coordinates: [200n, 50n] } },
+            anchorPath: [],
+            segment: {
+              waypoints: [
+                [-100n, 50n],
+                [200n, 50n],
+              ],
+              startTime: 0n,
+              speed: { kind: "constant-units-per-second", unitsPerSecond: 100n },
+            },
+            initialInside: [],
+            exitedAtStart: [],
+            emitted: [],
+            endedAt: 3000n,
+          },
+        },
+      ],
+    } as never);
+  // The proxy hides the regions for its first `hidden` reads, wherever validation makes them.
+  let reads = 0;
+  for (let hidden = 0; hidden === 0 || reads >= hidden; hidden += 1) {
+    const plain = { ...walked(), spatialRegions: regions };
+    reads = 0;
+    const disguised = new Proxy(plain, {
+      get: (target, key, receiver) => {
+        if (key !== "spatialRegions") return Reflect.get(target, key, receiver);
+        reads += 1;
+        return reads > hidden ? regions : [];
+      },
+    });
+    try {
+      validateWorldState(disguised);
+    } catch (error) {
+      expect(error).toBeInstanceOf(DomainValidationError);
+    }
+    expect(() => createWorldState(plain)).toThrow("must match the crossings implied by the route");
+  }
+  expect(reads).toBeGreaterThan(1);
+});
