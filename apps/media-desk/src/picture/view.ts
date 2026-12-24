@@ -74,15 +74,28 @@ export function decodeAnswer(value: unknown): PrivateGameAnswer {
   return decodePrivateGameAnswer(value, "answer");
 }
 
+/**
+ * A hidden or grouped thing goes by its own handle once found, and in the light by its group's, two
+ * prefixes the pack format reserves (packages/world-pack-sdk/docs/visitors.md). No answer says which
+ * group a thing is of, so a handle of one form may stand for a thing known by the other.
+ */
+const FORMS = ["visitor-object-", "visitor-group-"] as const;
+function mayBeAmong(ids: Iterable<string>): (entry: { id: string }) => boolean {
+  const all = new Set(ids);
+  const [own, group] = FORMS.map((form) => [...all].some((id) => id.startsWith(form)));
+  return ({ id }) =>
+    all.has(id) || (id.startsWith(FORMS[0]) && !!group) || (id.startsWith(FORMS[1]) && !!own);
+}
+
 function thing(
   entry: { id: string; name: string; lit?: boolean },
-  known: ReadonlySet<string> | undefined,
+  isNew: (entry: { id: string }) => boolean,
 ): SeenThing {
   return {
     id: entry.id,
     name: entry.name,
     ...(entry.lit === undefined ? {} : { lit: entry.lit }),
-    ...(known === undefined || known.has(entry.id) ? {} : { new: true as const }),
+    ...(isNew(entry) ? { new: true as const } : {}),
   };
 }
 
@@ -109,12 +122,34 @@ function now(answer: PrivateGameAnswer): Now | undefined {
   };
 }
 
-const named = ({ id, name }: { id: string; name: string }) => ({ id, name });
+interface Named {
+  readonly id: string;
+  readonly name: string;
+}
+const named = ({ id, name }: Named) => ({ id, name });
+
+/** `entries` less one for each of `others` with the same id: a group's things share a handle. */
+function without<T extends Named>(entries: readonly T[], others: readonly Named[]): T[] {
+  const left = others.map(({ id }) => id);
+  return entries.filter(({ id }) => {
+    const at = left.indexOf(id);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
+
+/** Each handle once, burning when anything shown under it burns; things that are no light omitted. */
+function burning(entries: Now["things"]): Map<string, { name: string; lit: boolean }> {
+  const lights = new Map<string, { name: string; lit: boolean }>();
+  for (const { id, name, lit } of entries)
+    if (lit !== undefined) lights.set(id, { name, lit: lit || lights.get(id)?.lit === true });
+  return lights;
+}
 
 /**
  * Builds the record from this visitor's answer now and, when there is one, their answer before and
  * `seen`, the ids of the things and people all their earlier answers showed: a thing or person is
- * new only when none of those holds it. Without `seen` the history is unknown, so nothing is marked
+ * new only when none of those holds it, or may hold it by its other handle. Without `seen` the history is unknown, so nothing is marked
  * new. Undefined when the answer shows no place (the look failed).
  */
 export function buildView(
@@ -129,8 +164,9 @@ export function buildView(
   const last = before === undefined ? undefined : now(before);
   const known =
     before === undefined || seen === undefined
-      ? undefined
-      : new Set([...seen, ...idsShown(before)]);
+      ? () => true
+      : mayBeAmong([...seen, ...idsShown(before)]);
+  const isNew = (entry: { id: string }) => !known(entry);
   const look = answer.look as Extract<PrivateGameAnswer["look"], { ok: true }>;
   const view: View = {
     place: current.place,
@@ -139,30 +175,22 @@ export function buildView(
       exit: exit.name,
       ...(exit.destination === undefined ? {} : { to: exit.destination }),
     })),
-    things: current.things.map((entry) => thing(entry, known)),
-    carried: current.carried.map((entry) => thing(entry, known)),
+    things: current.things.map((entry) => thing(entry, isNew)),
+    carried: current.carried.map((entry) => thing(entry, isNew)),
     people: current.people.map((person) => ({
       id: person.id,
       name: person.name,
       kind: person.kind,
-      ...(known === undefined || known.has(person.id) ? {} : { new: true as const }),
+      ...(isNew(person) ? { new: true as const } : {}),
     })),
   };
   if (last === undefined) return view;
-  const held = new Set([...current.things, ...current.carried].map(({ id }) => id));
-  const gone = new Map<string, string>();
-  for (const entry of [...last.things, ...last.carried])
-    if (!held.has(entry.id)) gone.set(entry.id, entry.name);
   const present = new Set(current.people.map(({ id }) => id));
-  const litBefore = new Map(
-    [...last.things, ...last.carried].flatMap(({ id, lit }) =>
-      lit === undefined ? [] : [[id, lit]],
-    ),
+  const litBefore = burning([...last.things, ...last.carried]);
+  const relit = [...burning([...current.things, ...current.carried])].flatMap(
+    ([id, { name, lit }]) =>
+      litBefore.has(id) && litBefore.get(id)?.lit !== lit ? [{ id, name, lit }] : [],
   );
-  const relit = [...current.things, ...current.carried].flatMap(({ id, name, lit }) =>
-    lit === undefined || !litBefore.has(id) || litBefore.get(id) === lit ? [] : [{ id, name, lit }],
-  );
-  const reachable = [...last.things, ...(before?.found ?? [])];
   const among = (entries: readonly { id: string }[]) => {
     const ids = new Set(entries.map(({ id }) => id));
     return ({ id }: { id: string }) => ids.has(id);
@@ -173,6 +201,26 @@ export function buildView(
     last.moves !== undefined && current.moves !== undefined
       ? last.moves !== current.moves
       : last.place !== current.place;
+  // Only a move or the light changes which handle a thing goes by; the line then says that change,
+  // and what may be the same thing under its other handle is not said to have come or gone.
+  const same = (entries: readonly Named[]) =>
+    moved || (last.light === "dark") !== (current.light === "dark")
+      ? mayBeAmong(entries.map(({ id }) => id))
+      : among(entries);
+  // What the hands hold more or fewer of than before.
+  const more = without(current.carried, last.carried);
+  const fewer = without(last.carried, current.carried);
+  const came = more.filter(not(same(fewer)));
+  const reachable = among([...last.things, ...(before?.found ?? [])]);
+  const wentDown = among(fewer);
+  const shownBefore = same([...last.things, ...last.carried]);
+  const shownNow = same([...current.things, ...current.carried]);
+  const gone = new Map(
+    [
+      ...last.things.filter(not(shownNow)),
+      ...fewer.filter(not(same([...current.things, ...more]))),
+    ].map(({ id, name }) => [id, name]),
+  );
   return {
     ...view,
     since: {
@@ -180,12 +228,10 @@ export function buildView(
       ...(moved && last.light !== "dark" ? { from: last.place } : {}),
       ...(last.light === current.light ? {} : { light: last.light }),
       relit,
-      taken: current.carried.filter(among(reachable)).map(named),
-      dropped: current.things.filter(among(last.carried)).map(named),
-      gained: current.carried.filter(not(among([...reachable, ...last.carried]))).map(named),
-      appeared: moved
-        ? []
-        : current.things.filter(not(among([...last.things, ...last.carried]))).map(named),
+      taken: came.filter(reachable).map(named),
+      dropped: current.things.filter(wentDown).map(named),
+      gained: came.filter(not(reachable)).map(named),
+      appeared: moved ? [] : current.things.filter(not(shownBefore)).map(named),
       gone: [...gone].map(([id, name]) => ({ id, name })),
       left: last.people.filter(({ id }) => !present.has(id)).map(named),
       joined: moved ? [] : current.people.filter(not(among(last.people))).map(named),

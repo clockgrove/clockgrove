@@ -8,7 +8,7 @@
 // runtime's player answer and sent by the client SDK to a real desk, which pictures every turn.
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { decodePrivateGameAnswer, MediaDeskPictures } from "@clockgrove/client";
+import { AnswerHistory, decodePrivateGameAnswer, MediaDeskPictures } from "@clockgrove/client";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
@@ -25,14 +25,14 @@ import {
 } from "../../../packages/simulator/src/index.js";
 import { hummingCaveSource } from "../../../packages/simulator/test/fixtures/humming-cave.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { playerAnswer } from "../../runtime/src/private-game-view.js";
 import { createDesk } from "../src/desk.js";
 import { createPaintings, createPictures } from "../src/picture/index.js";
 import { createDeskServer } from "../src/server.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
-async function cave() {
-  const source = await hummingCaveSource();
+async function worldOf(source: Awaited<ReturnType<typeof hummingCaveSource>>) {
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const built = await buildWorldPack(source, packPorts);
@@ -46,8 +46,14 @@ async function cave() {
     state: seeded.value.bundle.state,
     policy: { ...policy, spaceDefinitions: validated.value.spaces },
   } as const;
-  const issuer = { issue: () => ({ gameId: "game-1", guestId: "guest-1" }) };
-  return createPrivateGameWorld(definition, issuer).start(issuer);
+  let guests = 0;
+  const issuer = { issue: () => ({ gameId: "game-1", guestId: `guest-${++guests}` }) };
+  return { world: createPrivateGameWorld(definition, issuer), issuer };
+}
+
+async function cave() {
+  const { world, issuer } = await worldOf(await hummingCaveSource());
+  return world.start(issuer);
 }
 
 const lantern = decodeOpaqueId("cave.lantern", "ObjectId");
@@ -232,4 +238,89 @@ it("marks nothing new that was found by touch, shown in an earlier panel or seen
   } as Parameters<MediaDeskPictures["useSettings"]>[0]);
   await late.turn(back as (typeof answers)[0], mouth).picture;
   expect(requests.at(-1)).toEqual({ answer: back, before: mouth });
+});
+
+const HAMMER = decodeOpaqueId("beacon.hammer", "ObjectId");
+const CHEST = decodeOpaqueId("beacon.chest", "ObjectId");
+
+/** The alt text of each answer after the first, as an app that kept every answer asks for it. */
+function altsOf(answers: ReturnType<typeof told>[]): string[] {
+  const pictures = createPictures(undefined);
+  const history = new AnswerHistory();
+  return answers.flatMap((answer, index) => {
+    const before = answers[index - 1];
+    const seen = history.add(answer, before);
+    if (before === undefined) return [];
+    const made = pictures.picture(answer, before, seen);
+    if (typeof made === "string") throw new Error(made);
+    return [made.alt];
+  });
+}
+
+it("calls held things neither new nor gained when the light groups them under another handle", async () => {
+  const { world, issuer } = await worldOf(
+    await lighthouseSource((policy) => ({
+      ...policy,
+      spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+      entities: policy.entities.map((item) =>
+        item.id === HAMMER || item.id === "beacon.axe-01"
+          ? { ...item, group: "tools", discoverBy: "touch" as const }
+          : { ...item, light: item.id === CHEST },
+      ),
+    })),
+  );
+  const game = world.start(issuer);
+  const [hammer, axe] = ["visitor-object-5", "visitor-object-9"].map((handle) =>
+    decodeOpaqueId(handle, "ObjectId"),
+  );
+  const answers = [told(game.read())];
+  for (const action of [
+    { kind: "touch" },
+    { kind: "pickup", objectId: hammer! },
+    { kind: "pickup", objectId: axe! },
+    { kind: "light", target: CHEST },
+    { kind: "extinguish", target: CHEST },
+    { kind: "drop", objectId: axe! },
+    { kind: "light", target: CHEST },
+    { kind: "listen" },
+  ] as const) {
+    const answer = told(game.act(action));
+    expect(answer.refusal).toBeUndefined();
+    answers.push(answer);
+  }
+  const alts = altsOf(answers);
+  const [, , tookAxe, lit, out, , litAgain, listened] = alts;
+  expect(tookAxe).toMatch(/You carry: Axe, Hammer\..*Since your last look: you now have Axe\.$/u);
+  expect(lit).toContain("You carry: tools, tools.");
+  expect(lit).not.toMatch(/tools \(new|you now have|you took|no longer in view/u);
+  expect(out).toContain("You carry: Axe, Hammer.");
+  expect(out).not.toMatch(/new\)|you now have|you took|no longer in view: [^.]*tools/u);
+  // One is held and one lies here under the one handle; looking again changes neither.
+  expect(litAgain).toMatch(/Here: [^.]*tools.*You carry: tools\./u);
+  expect(litAgain).not.toMatch(/tools \(new|you now have|you took|you put down/u);
+  expect(listened).toMatch(/Since your last look: nothing changed\.$/u);
+});
+
+it("calls a thing named in an offer no news once it is accepted", async () => {
+  const { world, issuer } = await worldOf(
+    await lighthouseSource((policy) => ({ ...policy, game: { visitors: { maximum: 2 } } })),
+  );
+  const ada = world.start(issuer, { name: "Ada" });
+  expect(ada.act({ kind: "pickup", objectId: HAMMER }).refusal).toBeUndefined();
+  const joined = world.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  const first = told(bo.read());
+  const [me] = first.people;
+  expect(first.look.ok && first.look.entities.map(({ id }) => id)).not.toContain(HAMMER);
+  const give = { kind: "give", objectId: HAMMER, characterId: "visitor-person-2" } as const;
+  expect(ada.act(give).refusal).toBeUndefined();
+  const offered = told(bo.read());
+  expect(offered.together).toMatchObject([{ help: "give", objectId: HAMMER }]);
+  const yes = { kind: "accept", personId: me!.id, help: "give", objectId: HAMMER } as const;
+  const accepted = told(bo.act(yes));
+  expect(accepted.refusal).toBeUndefined();
+  expect(altsOf([first, offered, accepted])[1]).toMatch(
+    /You carry: Hammer\. .*Since your last look: you now have Hammer\.$/u,
+  );
 });

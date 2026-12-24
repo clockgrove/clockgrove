@@ -1,12 +1,23 @@
 import type { PrivateGameAnswer } from "./private-games.js";
 
-/** The ids of the things and people an answer showed its visitor, one found by touch included. */
+/**
+ * The ids of the things and people an answer told its visitor of, wherever it names them: in view,
+ * carried, present, speaking, found by touch, in an ask or offer, or in a fact about them.
+ */
 export function idsShown(answer: PrivateGameAnswer): string[] {
   return [
     ...(answer.look.ok ? answer.look.entities : []),
     ...answer.inventory,
     ...answer.people,
     ...(answer.found ?? []),
+    ...(answer.speech ?? []).map(({ speaker }) => speaker),
+    ...(answer.together ?? []).flatMap(({ person, objectId }) => [
+      person,
+      ...(objectId === undefined ? [] : [{ id: objectId }]),
+    ]),
+    ...(answer.lightLeft === undefined ? [] : [answer.lightLeft]),
+    ...(answer.facts ?? []).map(({ subject }) => ({ id: subject })),
+    ...(answer.fastenings ?? []).map(({ target }) => ({ id: target })),
   ].map(({ id }) => id);
 }
 
