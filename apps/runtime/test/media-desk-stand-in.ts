@@ -11,8 +11,8 @@ const pair = async () => {
 /**
  * A loopback media desk as a world sees it (docs/protocols/media-desk.md): it takes one upload on a
  * ticket the world signed, passes it with `words`, answers for a page's only to that world and
- * sender, names the item a ticket gives, and erases a file only for the sender whose file it is. The desk's own checks are proved
- * in apps/media-desk/test.
+ * sender, names the item a ticket gives, erases a file only for the sender whose file it is, and links to a file it still has
+ * (`links` keeps what the world asked with). The desk's own checks are proved in apps/media-desk/test.
  */
 export async function standInDesk(words: () => string) {
   const [world, desk] = await Promise.all([pair(), pair()]);
@@ -25,6 +25,7 @@ export async function standInDesk(words: () => string) {
       .digest("hex")
       .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/u, "$1-$2-$3-$4-$5");
   const erased: string[] = [];
+  const links: Record<string, unknown>[] = [];
   const state = {
     down: false,
     /** What happens elsewhere while the desk is asked to erase. */
@@ -47,6 +48,11 @@ export async function standInDesk(words: () => string) {
       return { ...payload, owner: `${payload.iss} ${payload.sub}` };
     };
     if (state.down) return answer(503, { error: "down" });
+    if (request.method === "GET") {
+      const file = files.get(request.url!.slice("/file/".length));
+      response.writeHead(file ? 200 : 404);
+      return response.end(file?.bytes);
+    }
     try {
       if (request.url === "/upload/answer") {
         const { owner, ticket } = (await signed("media-answer+jwt")) as Record<string, unknown>;
@@ -56,6 +62,15 @@ export async function standInDesk(words: () => string) {
           200,
           receipt === undefined ? { item, status: "waiting" } : { item, status: "passed", receipt },
         );
+      }
+      if (request.url === "/links") {
+        const asked = (await signed("media-link+jwt")) as Record<string, unknown>;
+        links.push(asked);
+        if (!files.has(String(asked.item))) return answer(401, { error: "invalid-request" });
+        return answer(200, {
+          url: `http://${request.headers.host}/file/${asked.item}`,
+          expiresInS: 300,
+        });
       }
       if (request.url === "/erase") {
         const { owner, item } = (await signed("media-erase+jwt")) as Record<string, unknown>;
@@ -96,6 +111,7 @@ export async function standInDesk(words: () => string) {
     files,
     answers,
     erased,
+    links,
     settings: {
       MEDIA_DESK: JSON.stringify({ url, publicKey: desk.publicJwk }),
       MEDIA_DESK_SIGNING_JWK: JSON.stringify(world.privateJwk),

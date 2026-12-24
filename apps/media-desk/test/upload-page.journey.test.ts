@@ -89,7 +89,7 @@ describe("the upload page works once for one player, says what happens and holds
       "Your photo goes only to this world's media desk, which the world's owner runs. The desk checks it, makes a clean copy without hidden details such as where or when it was made, and keeps that copy in the owner's own storage.",
     );
     expect(photo.who).toBe(
-      "You and the world's owner can see your photo. Nobody else in this world can open it.",
+      "You and the world's owner can see your photo. Nobody else can open it unless you bring it into the world.",
     );
     expect(photo.checks).toMatch(/^To check it, the desk sends it to Amazon Rekognition \(AWS\)/);
     expect([photo.choose, photo.make, photo.accept]).toEqual([

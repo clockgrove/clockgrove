@@ -244,6 +244,8 @@ it("brings, plays, gives and deletes a photo over /mcp and HTTP in a deployed wo
     medium: "photograph",
     mediaId: item,
     words: WORDS,
+    // This pack allows no media kinds, so the words are all there is.
+    reason: "This world doesn't offer this kind of media, so it comes to you in words.",
   });
   const { perceptions } = decodePrivateGamePerceptions(await call(`${id}/perceptions`, bo));
   expect(perceptions.map(({ perception }) => perception)).toContainEqual(
