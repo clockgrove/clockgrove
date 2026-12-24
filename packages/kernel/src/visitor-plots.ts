@@ -43,6 +43,11 @@ export type VisitorPlotAction =
 export interface PlotVisitor {
   readonly personaId: string;
   readonly spaceId: string;
+  /**
+   * The canonical id of the water source this visitor names, undefined when they know none by it.
+   * Without it, a `sourceObjectId` is canonical.
+   */
+  readonly sourceOf?: (operand: string) => string | undefined;
 }
 
 export type VisitorPlotRefusalCode =
@@ -165,7 +170,15 @@ function decide(
       if (action.kind === "plot-clear") return clear(policy, state, plot, cursor, personaId);
       if (action.kind === "plot-plant") return plant(policy, state, plot, cursor, personaId);
       if (action.kind === "plot-fill")
-        return fill(policy, state, plot, personaId, action.sourceObjectId);
+        return fill(
+          policy,
+          state,
+          plot,
+          personaId,
+          visitor.sourceOf === undefined
+            ? action.sourceObjectId
+            : visitor.sourceOf(action.sourceObjectId),
+        );
       const { quantity } = action;
       if (!Number.isSafeInteger(quantity) || quantity <= 0)
         return refuse("invalid-quantity", "Give a whole number of at least one.");
@@ -259,12 +272,13 @@ function fill(
   state: WorldState,
   plot: PlotDeclaration,
   personaId: string,
-  sourceObjectId: string,
+  sourceObjectId: string | undefined,
 ): VisitorPlotFact | Refusal {
   const declared = policy.plots?.water;
-  const source = entityOf(state, sourceObjectId);
+  const source = sourceObjectId === undefined ? undefined : entityOf(state, sourceObjectId);
   if (
     declared === undefined ||
+    sourceObjectId === undefined ||
     !declared.sources.includes(sourceObjectId) ||
     !active(source) ||
     source.resource?.kind !== "water"

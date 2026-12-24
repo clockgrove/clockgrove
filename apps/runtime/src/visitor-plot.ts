@@ -7,6 +7,12 @@ import {
 import { ContractDecodeError } from "@clockgrove/contracts";
 import { isVisitorTradeOffer, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
 import {
+  knownVisitorItem,
+  lookAsVisitor,
+  type VisitorObserver,
+  visitorItemsOf,
+} from "@clockgrove/kernel";
+import {
   type InstalledWorldResources,
   type PostgreSqlClient,
   withClientTransaction,
@@ -23,6 +29,14 @@ export interface VisitorPlotQuery {
   readonly since?: unknown;
 }
 
+/** What the reader's own look is made from: where they are, what they carry and what they found. */
+export interface VisitorSight {
+  readonly policy: Parameters<typeof lookAsVisitor>[0];
+  readonly anchor: Parameters<typeof lookAsVisitor>[1];
+  readonly possessions: Parameters<typeof lookAsVisitor>[3];
+  readonly observer: VisitorObserver;
+}
+
 export interface VisitorPlotRead {
   readonly authorization: RuntimeAuthorizationContext;
   readonly scope: {
@@ -36,6 +50,7 @@ export interface VisitorPlotRead {
   readonly resources: InstalledWorldResources;
   readonly installed: InstalledVisitorPolicy;
   readonly personaId: string;
+  readonly sight: VisitorSight;
   /** A persona's public name, as a look shows it. */
   readonly personaName: (personaId: string) => string;
 }
@@ -213,6 +228,37 @@ export function discoverableOpenPlots(
   });
 }
 
+function named({ name, article }: { readonly name: string; readonly article?: string }): string {
+  return article === undefined ? name : `${article} ${name}`;
+}
+
+/**
+ * The declared wells and barrels the visitor sees where they stand in `placeId`, each by the public
+ * handle `plot-fill` takes. One their look hides, or shows only as one of a group, is left out.
+ */
+export function visiblePlotSources(
+  policy: WorldBehaviorPolicy | undefined,
+  state: WorldState,
+  placeId: string | undefined,
+  { policy: map, anchor, possessions, observer }: VisitorSight,
+) {
+  const view =
+    anchor === placeId
+      ? lookAsVisitor(map, anchor ?? null, state, possessions, observer)
+      : undefined;
+  if (view?.ok !== true) return [];
+  const shown = new Set(view.entities.map((entity) => entity.id));
+  return (policy?.plots?.water?.sources ?? []).flatMap((id) =>
+    visitorItemsOf(map, [id]).flatMap((item) => {
+      const known = knownVisitorItem(map, observer, item);
+      const source = state.entities.find((entity) => entity.objectId === id);
+      return known !== undefined && shown.has(known.id)
+        ? [{ id: known.id, name: named(known), water: source?.resource?.quantity ?? 0 }]
+        : [];
+    }),
+  );
+}
+
 /**
  * A visitor's open plot, as its holder or a helper reads it: the plot, its crop, can and basket at
  * the partition head, and what happened to them in `(since, now]`. `since` defaults to the time of
@@ -257,14 +303,12 @@ export async function readVisitorPlot(
     };
   }
   const entities = new Map(read.installed.policy.entities.map((entry) => [entry.id, entry]));
-  // A name only for a thing the visitor policy lists; never an id. Each caller says something
-  // neutral for anything else.
+  // A name only for a thing the visitor policy lists and this visitor can tell apart; never an id.
+  // Each caller says something neutral for anything else.
   const publicName = (id: string): string | undefined => {
     const entity = entities.get(id);
-    if (entity === undefined) return undefined;
-    return "article" in entity && typeof entity.article === "string"
-      ? `${entity.article} ${entity.name}`
-      : entity.name;
+    const known = entity && knownVisitorItem(read.installed.policy, read.sight.observer, entity);
+    return known && named(known);
   };
   const objects = [plot.plantId, plot.waterObjectId!, plot.foodObjectId!];
   const quantity = (id: string) =>
@@ -288,15 +332,9 @@ export async function readVisitorPlot(
     ];
   });
 
-  // The wells and barrels in the plot's place that the visitor policy shows, to fill the can from.
+  // The wells and barrels the visitor sees beside the plot, to fill the can from.
   const placeId = state.entities.find((entity) => entity.objectId === plot.plantId)?.spaceId;
-  const sources = (policy?.plots?.water?.sources ?? []).flatMap((id) => {
-    const source = state.entities.find((entity) => entity.objectId === id);
-    const name = publicName(id);
-    return name === undefined || source === undefined || source.spaceId !== placeId
-      ? []
-      : [{ id, name, water: quantity(id) }];
-  });
+  const sources = visiblePlotSources(policy, state, placeId, read.sight);
 
   const { tenantId, worldId, timelineId, partitionId } = read.scope;
   const scoped = `tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4

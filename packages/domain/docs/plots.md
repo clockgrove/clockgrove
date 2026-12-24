@@ -76,7 +76,8 @@ that is not walking.
 
 An AI grower proposes these through its Talk when the pack's actor-command policy lists them
 ([capabilities](../../../docs/protocols/capabilities.md)). Its scene then names each plot it owns or
-helps on with the crop's state and seed, what it carries, and the water sources it perceives.
+helps on with the crop's state and seed, what it carries, and the water sources, each only when it
+perceives that crop, thing or source in the scene.
 
 ## Refusals
 
@@ -100,7 +101,9 @@ Refusals are returned `precondition-failed` values with a distinct check:
 `describePlotRefusal(policy, context, refusal)` turns a `plot.*` refusal into one English sentence
 naming the plot, its owner and what is missing, for example "Plot Hazel Row belongs to actor.x, who
 has not allowed you to harvest it." `context` is the command payload: its `plotId`, or a
-transfer's `fromObjectId`. Other refusals give `undefined`.
+transfer's `fromObjectId`. Other refusals give `undefined`. A live world records a refused `plot.*`
+or `water.draw` command's sentence as the refusal's `reason` (`describeTendingRefusal`), and a
+Talk's command summary says it, cut to 256 octets.
 
 ## Drawing water
 

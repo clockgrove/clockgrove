@@ -130,8 +130,10 @@ open plot as `{id, name, placeId, free}`, so a guest learns the ids to claim. It
 whose crop grows in a space of the installed visitor policy and whose crop, can and basket are its
 entities (`discoverableOpenPlots`). Otherwise it returns
 `{plot: {id, name, holder, helpers, crop: {id, stage, food, wetness}, water, food, seeds, fallow}, sources, report: {since, lines}}`.
-`sources` lists, as `{id, name, water}`, the declared wells and barrels in the plot's space that the
-visitor policy shows: the `sourceObjectId`s `plot-fill` takes.
+`sources` lists, as `{id, name, water}`, the declared wells and barrels the visitor sees while in the
+plot's space, by [public handle](visitor-senses.md): the `sourceObjectId`s `plot-fill` takes. A
+source the visitor has not found, or sees only as one of a group, is not listed, and filling from
+it is refused as from a thing that is no source. The report names such a thing neutrally too.
 `report.lines` is the [away report](../../simulator/docs/away-report.md) of the plot's events after
 `since` (simulation milliseconds; default the claim), a settled trade as its two transfers and who
 traded. No name is ever an id: a thing or grower the visitor policy does not list is named

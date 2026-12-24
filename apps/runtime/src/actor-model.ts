@@ -336,8 +336,9 @@ export async function describeReferredScene(
 }
 
 /**
- * What an actor that owns or helps on a plot knows of its tending, with the ids its commands name:
- * each such plot, what it carries, and the wells and barrels it perceives. Empty for anyone else.
+ * What an actor that owns or helps on a plot perceives of its tending, with the ids its commands
+ * name: each such plot whose crop it perceives, what it perceives itself carrying, and the wells and
+ * barrels it perceives. `perceived` bounds every line, so none tells what the scene leaves out.
  */
 function tendingLines(
   state: WorldState,
@@ -346,9 +347,14 @@ function tendingLines(
 ): string[] {
   if (actorId === undefined || policy?.plots === undefined) return [];
   const entities = new Map(state.entities.map((entity) => [String(entity.objectId), entity]));
-  const plots = policy.plots.entries.flatMap((plot) => {
+  const seen = new Set(perceived.map((entity) => String(entity.objectId)));
+  const tended = policy.plots.entries.flatMap((plot) => {
     const uses = PLOT_USES.filter((use) => plotAllows(policy, state, plot.id, actorId, use));
-    if (uses.length === 0) return [];
+    return uses.length === 0 ? [] : [{ plot, uses }];
+  });
+  if (tended.length === 0) return [];
+  const plots = tended.flatMap(({ plot, uses }) => {
+    if (!seen.has(plot.plantId)) return [];
     const cursor = state.plots?.find((entry) => entry.plotId === plot.id);
     const food = entities.get(plot.plantId)?.resource?.quantity ?? 0;
     const crop =
@@ -362,24 +368,22 @@ function tendingLines(
     const whose = plot.ownerActorId === actorId ? "yours" : `where you may ${uses.join(" and ")}`;
     return [`\nPlot ${plot.id} (${whose}): ${crop}; ${cursor?.seeds ?? 0} seed in its store.`];
   });
-  if (plots.length === 0) return [];
   const carriedByActor = (entity: WorldState["entities"][number]) => {
-    const seen = new Set<string>();
+    const passed = new Set<string>();
     let at = entity.containment?.containerId;
-    while (at !== undefined && at !== actorId && !seen.has(at)) {
-      seen.add(at);
+    while (at !== undefined && at !== actorId && !passed.has(at)) {
+      passed.add(at);
       at = entities.get(at)?.containment?.containerId;
     }
     return at === actorId;
   };
   const carried = state.entities.flatMap((entity) =>
-    entity.resource !== undefined && carriedByActor(entity)
+    entity.resource !== undefined && seen.has(entity.objectId) && carriedByActor(entity)
       ? [
           `\nYou carry ${entity.objectId}, holding ${entity.resource.quantity} ${entity.resource.kind}.`,
         ]
       : [],
   );
-  const seen = new Set(perceived.map((entity) => String(entity.objectId)));
   const sources = (policy.plots.water?.sources ?? []).filter((id) => seen.has(id));
   return [
     ...plots,

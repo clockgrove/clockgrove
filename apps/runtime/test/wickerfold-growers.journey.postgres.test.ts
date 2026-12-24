@@ -47,7 +47,9 @@ function talking(world: LocalWorldReady) {
         text: `fixture:use world.command ${JSON.stringify({ type, actorId, ...fields })}`,
       }),
     );
-    return `${key} ${command?.status}${command?.code ? ` ${command.code}` : ""}`;
+    return command?.status === "refused"
+      ? `${key} ${command.code}: ${command.summary}`
+      : `${key} ${command?.status}`;
   };
 }
 
@@ -92,9 +94,9 @@ it("lets Wickerfold's AI growers clear, replant and refill through their own Tal
         await talk("wick.bettany", "clear", "plot.clear", bed),
         await talk("wick.corwin", "plant", "plot.plant", bed),
       ]).toEqual([
-        "not-yet refused precondition_failed",
+        "not-yet precondition_failed: World command refused: Plot Bettany's quickcress plot on Lantern Lane belongs to wick.bettany, who has not allowed you to plant it.",
         "allow committed",
-        "occupied refused precondition_failed",
+        "occupied precondition_failed: World command refused: Plot Bettany's quickcress plot on Lantern Lane belongs to wick.bettany; it already has a crop, so clear it before planting.",
         "clear committed",
         "plant committed",
       ]);
@@ -107,7 +109,11 @@ it("lets Wickerfold's AI growers clear, replant and refill through their own Tal
         await talk("wick.merrow", "full", "water.draw", draw),
         await talk("wick.merrow", "water", "plot.water", merrow),
         await talk("wick.merrow", "draw", "water.draw", draw),
-      ]).toEqual(["full refused precondition_failed", "water committed", "draw committed"]);
+      ]).toEqual([
+        "full precondition_failed: World command refused: wick.can-merrow is already full.",
+        "water committed",
+        "draw committed",
+      ]);
       expect(await laneWater()).toBe(lane - 1);
     });
   });
