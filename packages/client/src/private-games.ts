@@ -41,6 +41,7 @@ const actions = [
   "whisper",
   "give",
   "wait",
+  "pour",
   "recall",
   "deposit",
   "unfasten",
@@ -65,6 +66,9 @@ const actions = [
   "accept",
   "decline",
   "let-go",
+  "show",
+  "pass",
+  "play",
 ] as const;
 
 function text(value: unknown, path: string) {
@@ -95,13 +99,16 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), exit: string })(value, path);
     case "pickup":
     case "drop":
-    // On a shared cave board, from home: call back a thing another member carries.
+    // In a game someone joined, from the entry: call back a thing another visitor holds.
     case "recall":
     // In a cave, at home: bank a carried treasure; drop only sets a thing down.
     case "deposit":
       return fields({ kind: choice(kind), objectId: string })(value, path);
     case "put":
       return fields({ kind: choice(kind), objectId: string, containerId: string })(value, path);
+    // Pour a carried holder into another holder or onto a thing; without `into`, onto the ground.
+    case "pour":
+      return fields({ kind: choice(kind), objectId: string }, { into: string })(value, path);
     case "use":
       return fields({ kind: choice(kind), targetId: string, toolId: string, use })(value, path);
     case "light":
@@ -163,10 +170,14 @@ function normalizedAction(value: unknown, path: string) {
     // The game's starter puts a broken thing back, by its pack id or name.
     case "restore":
       return fields({ kind: choice(kind), objectId: text })(value, path);
-    // Ask a person here to lift or hold a thing with you, or for a leg up or a steadied way.
+    // Ask a person here to lift a thing with you, or for a leg up or a steadied way.
     case "lift":
-    case "hold":
       return fields({ kind: choice(kind), objectId: string, personId: string })(value, path);
+    // Ask a person here to hold a thing, or hold a carried thing, a lit light say, to another.
+    case "hold":
+      return "targetId" in record(value, path)
+        ? fields({ kind: choice(kind), objectId: string, targetId: string })(value, path)
+        : fields({ kind: choice(kind), objectId: string, personId: string })(value, path);
     case "leg-up":
     case "steady":
       return fields({ kind: choice(kind), exit: string, personId: string })(value, path);
@@ -185,6 +196,12 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), personId: string })(value, path);
     case "let-go":
       return fields({ kind: choice(kind) })(value, path);
+    // A piece the visitor holds, to one visitor here, or played for everyone here.
+    case "show":
+    case "pass":
+      return fields({ kind: choice(kind), pieceId: text, personId: text })(value, path);
+    case "play":
+      return fields({ kind: choice(kind), pieceId: text })(value, path);
   }
 }
 
@@ -350,6 +367,12 @@ const refusalCodes = [
   "not-asked",
   "not-together",
   "stays",
+  "needs-piece",
+  "not-carried",
+  "not-a-holder",
+  "empty",
+  "mixed",
+  "burned-away",
   ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;
@@ -436,7 +459,13 @@ function look(value: unknown, path: string) {
       entities: list(
         fields(
           { id: string, name: string, description: string },
-          { damageEventId: string, lit: boolean, ...reading },
+          {
+            damageEventId: string,
+            lit: boolean,
+            ...reading,
+            // A thing in an open container: what holds it, as look shows that holder.
+            container: fields({ id: string, name: string }, reading),
+          },
         ),
       ),
     },
@@ -460,7 +489,17 @@ export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson
 export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
 export function decodePrivateGamePerception(value: unknown, path = "perception") {
-  const kinds = ["speech", "arrived", "left", "act", "heard", "won", "light", "recalled"] as const;
+  const kinds = [
+    "speech",
+    "arrived",
+    "left",
+    "act",
+    "heard",
+    "won",
+    "light",
+    "fire",
+    "recalled",
+  ] as const;
   const kind = literal(record(value, path).kind, kinds, path);
   switch (kind) {
     case "heard":
@@ -474,6 +513,13 @@ export function decodePrivateGamePerception(value: unknown, path = "perception")
         { kind: choice(kind), speaker: decodePrivateGamePerson, text: string },
         { private: yes },
       )(value, path);
+    // A fire's light, smoke or sound reached the visitor.
+    case "fire":
+      return fields({
+        kind: choice(kind),
+        sense: choice("sight", "smell", "hearing"),
+        text: string,
+      })(value, path);
     // The light in the visitor's place changed.
     case "light":
       return fields({ kind: choice(kind), light, text: string })(value, path);
@@ -565,12 +611,6 @@ export const decodePrivateGameAnswer = fields(
     found: list(fields({ id: string, name: string }, reading)),
     /** The recorded character choices behind the turn, live or with models off. */
     explanations: list(string),
-    /** `shared` on a cave's one board for signed-in members. */
-    mode: choice("private", "shared"),
-    /** On a shared board, the treasures this member deposited; `score` is the board's. */
-    credit: nonNegativeInteger,
-    /** On a shared board under per-visitor renewal, the members whose own lanterns burn. */
-    burningLanterns: list(string),
     /** In a game with limited light: the light and how much of its capacity is left. */
     lightLeft: fields({
       id: string,
@@ -605,6 +645,11 @@ export const decodePrivateGameAnswer = fields(
         },
         { objectId: string, exit: string },
       ),
+    ),
+    /** In a game with holdings: the visitor's own pieces, and how many others here hold if told. */
+    holding: fields(
+      { pieces: list(fields({ id: string, name: string }, { description: string })) },
+      { others: list(fields({ id: string, name: string, count: nonNegativeInteger })) },
     ),
     /** Only on an examination sent to act: what that look, touch, smell or listen told. */
     observation: string,
@@ -788,11 +833,11 @@ const thingChange = fields(
     thing: string,
     cause: positiveInteger,
     act: string,
-    by: string,
-    how: choice("blow", "fall", "load", "wear", "mend", "restore"),
+    how: choice("blow", "fall", "load", "wear", "mend", "restore", "fire"),
     to: string,
   },
-  { from: string, pieces: list(string), spilled: list(string), used: string },
+  // `by` is missing only for a fire no visitor set.
+  { by: string, from: string, pieces: list(string), spilled: list(string), used: string },
 );
 /** What the reader may know of a thing's changes, and the condition it shows them now. */
 export const decodePrivateGameThingHistory = fields(
@@ -800,6 +845,33 @@ export const decodePrivateGameThingHistory = fields(
   { ...assisted, shows: string },
 );
 export type PrivateGameThingHistory = ReturnType<typeof decodePrivateGameThingHistory>;
+
+/** One step behind a thing, as the reader perceived it; `missed` tells nothing of the step. */
+function whyStep(value: unknown, path: string) {
+  const kind = literal(record(value, path).kind, ["missed", "change", "now"], path);
+  switch (kind) {
+    case "missed":
+      return fields({ kind: choice(kind) })(value, path);
+    case "change":
+      return fields({
+        kind: choice(kind),
+        before: string,
+        act: string,
+        outcome: string,
+        thing: string,
+        things: list(string),
+        people: list(string),
+      })(value, path);
+    case "now":
+      return fields({ kind: choice(kind), text: string, thing: string })(value, path);
+  }
+}
+/** The recorded causes behind a thing, oldest first; draw it with `whyPanels`. */
+export const decodePrivateGameWhyChain = fields(
+  { gameId: string, guestId: string, thing: string, steps: list(whyStep) },
+  assisted,
+);
+export type PrivateGameWhyChain = ReturnType<typeof decodePrivateGameWhyChain>;
 
 export const decodePrivateGameInvitation = fields({ invitation: string, expiresAt: string });
 export type PrivateGameInvitation = ReturnType<typeof decodePrivateGameInvitation>;
@@ -1382,6 +1454,23 @@ export class PrivateGameClient {
       `${gamePath(gameId)}/why?event=${nonNegativeInteger(position, "position")}`,
       token,
       decodePrivateGameEventWhy,
+    );
+  }
+  /**
+   * The causes behind `thing`, an id the caller's answer shows or the pack id of a thing they saw
+   * change. A step they did not perceive is `missed`, whoever told them of it.
+   */
+  whyChain(
+    gameId: string,
+    token: string,
+    thing: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameWhyChain> {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/why?${new URLSearchParams({ chain: text(thing, "thing") })}`,
+      token,
+      decodePrivateGameWhyChain,
     );
   }
   /** Why the characters acted as they did for the action at `cause`, a perception's cause. */

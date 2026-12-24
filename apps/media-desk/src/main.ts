@@ -16,6 +16,7 @@ import {
 import {
   createPaintings,
   createSounds,
+  createWhyStrips,
   loadPictures,
   type Pictures,
   type Sounds,
@@ -98,8 +99,11 @@ export interface MakingConfig {
 
 export class ConfigError extends Error {}
 
-/** From Assetgrove's `checkSpeech`: its gateway route reserves $0.01 for every line it checks. */
-export const MIN_CHECK_MICROUSD = 10_000;
+/**
+ * What Assetgrove's `checkSpeech` reserves for the longest line it checks: $0.000256 and $0.0000096
+ * for each of 30 seconds. A lower most would refuse a long line's check, and so its whole play.
+ */
+export const MIN_CHECK_MICROUSD = 544;
 
 function json(text: string, name: string): unknown {
   try {
@@ -176,10 +180,9 @@ function readMaking(text: string): MakingConfig {
       throw new ConfigError(
         `MEDIA_DESK_MAKING ${part} states maxMicrousd, a whole positive number of µUSD`,
       );
-    // Assetgrove's `checkSpeech` refuses a cap under its own ceiling of $0.01 a line.
     if (part === "check" && (maxMicrousd as number) < MIN_CHECK_MICROUSD)
       throw new ConfigError(
-        `MEDIA_DESK_MAKING check states maxMicrousd of at least ${MIN_CHECK_MICROUSD}: Assetgrove's line check reserves that much`,
+        `MEDIA_DESK_MAKING check states maxMicrousd of at least ${MIN_CHECK_MICROUSD}: Assetgrove's line check reserves that much for a 30-second line`,
       );
     return { maxCostMicrousd: maxMicrousd as number };
   };
@@ -563,16 +566,21 @@ export async function startDesk(
     ...(maker === undefined ? {} : { maker }),
   });
   const radio = await loadRadio(config, desk, look, kept);
-  // Paintings only with making on; without it `/paintings` and `/strips` are not routes.
+  // Paintings only with making on; without it `/paintings`, `/strips` and `/why-strips` are not routes.
   const paintings =
     maker === undefined
       ? undefined
       : createPaintings({ desk, look: pictures?.look, shelf: groveShelf(kept) });
+  const whyStrips =
+    maker === undefined
+      ? undefined
+      : createWhyStrips({ desk, look: pictures?.look, shelf: groveShelf(kept, "strips") });
   const server = createDeskServer(desk, {
     ownerToken: config.ownerToken,
     parts: config.parts,
     ...(pictures === undefined ? {} : { pictures }),
     ...(paintings === undefined ? {} : { paintings }),
+    ...(whyStrips === undefined ? {} : { whyStrips }),
     ...(sounds === undefined ? {} : { sounds }),
     ...(radio === undefined ? {} : { radio }),
   });

@@ -121,6 +121,10 @@ const project = (
       "test/**/*.long-run.test.ts",
       ...(namesFiles ? [] : leftToDatabase),
       ...outsideTier(import.meta.dirname),
+      // Quality runs these in the runtime package's own `test` (scripts/ci/change-checks.mjs).
+      ...(process.env.CLOCKGROVE_RUNTIME_FILES === "postgres"
+        ? ["test/**/!(*.postgres).test.ts"]
+        : []),
       ...(include === alone ? [] : alone),
       ...exclude,
     ],

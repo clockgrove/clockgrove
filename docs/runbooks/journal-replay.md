@@ -24,7 +24,7 @@ Event payloads are immutable. Stream sequence orders one stream, partition seque
 
 `executeWorldCommand` (application) runs a kernel command through `PostgreSqlWorldCommandJournal` in one transaction: `begin_command` with `aggregate: true`, one synchronous `executeWorldKernel` call, `append_command`, COMMIT. No I/O runs while locks are held. Pack behavior is read beforehand and must match the installed pack (`WorldBehaviorMismatchError`).
 
-- **Live state:** one hashed document per partition (`clockgrove.partition_states`) plus its pending `clockgrove.partition_schedules` rows. A reader verifies the document hash, the state hash (`sha256(canonicalBytes(physicalWorldState(state)))`), the revision, each row's item hash and the queue hash, else `PartitionStateIntegrityError`.
+- **Live state:** one hashed document per partition (`clockgrove.partition_states`) plus its pending `clockgrove.partition_schedules` rows. A reader verifies the document hash, the state hash (`worldStateHashMatches`), the revision, each row's item hash and the queue hash, else `PartitionStateIntegrityError`.
 - **Private cognition** is never in the document or its hash; see [private cognition records](database.md#private-cognition-records). The world command reads it as the world owner.
 - **Revision:** `expected.partitionRevision` is checked against the locked state's kernel revision. The journal `head_sequence` stays internal.
 - **Events:** each kernel event becomes one `public_scene` journal event of the same type, ID `<commandId>:event:<index>`, payload `{kernelEvent: <canonical node>}`.
@@ -171,7 +171,8 @@ Partition replay (`packages/application/src/partition-replay.ts`) decodes `event
 
 - `replayBirth` calls `readBirth` and `reconstructBirthState`, requiring the stored `seedProjectionHash` or throwing `ReplayIntegrityError("birth")`.
 - `replayPartition` pages through subsequent events (2,000/page), skipping provisioning and folding kernel events with `replayWorldEvents`. Domain refusal raises `ReplayIntegrityError("replay-threw")`, premature end `ReplayIntegrityError("truncated")`. Range-read errors propagate.
-- Partition replay, rule recovery and scene history apply public `visitor.referee` effects (`{effect, outcome}`) without model calls. Null transitions silently restore simulation time at unchanged revision. Changed marks use `visitor.use` sound under normal visibility rules, retaining the referee event ID and `visitor.referee` cue reference.
+- Partition replay, rule recovery and scene history apply `visitor.referee` effects (`{effect, outcome}`) without model calls. Null transitions restore simulation time at unchanged revision. Changed marks use `visitor.use` sound under visibility rules, retaining the referee event ID and `visitor.referee` cue reference.
+- Replay adds [brought things](../protocols/media-desk.md#bringing-it-into-the-world).
 
 `verifyPartitionReplay(authorization, scope, mode, ports)` reads the committed target once and replays from birth and the latest snapshot. During full replay, `diagnostic` also checks each snapshot’s `state_hash`. Differences yield `verified: false` and `mismatches` (`full-vs-live`, `snapshot-vs-live`, `checkpoint:<snapshotId>`). Corrupt births, events or snapshots raise typed errors.
 

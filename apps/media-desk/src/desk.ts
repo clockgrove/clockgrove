@@ -210,7 +210,7 @@ export interface Desk {
    */
   mayMake(
     passToken: string,
-    kind: "picture" | "ambient_sound" | "voice",
+    kind: "picture" | "ambient_sound" | "comic_strip" | "voice",
   ): Promise<PassHolder | "not-allowed" | "budget-spent">;
   /** The painter and reader when making is on, and whether it speaks. */
   makers():

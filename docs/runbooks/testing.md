@@ -31,13 +31,13 @@ Vitest timeouts are at least 30 s: its 5 s test and 1 s `expect.poll` defaults t
 
 ## Test tiers
 
-Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runs up to 3× slower). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. An over-limit file is cut, never split, sharded or given a longer deadline; tests for new behaviour go in their own file within the same limit. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
+Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runs up to 3× slower). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. A slow test never blocks a change (owner decision, 2026-12-23): the slowest are cut as their own work, never split, sharded or given a longer deadline; tests for new behaviour go in their own file within the same limit. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
 
 - A new test opens with `// test-tier: 0`, `// test-seconds: 1.2`, `// test-claim: …` and, above tier 0, `// test-reason: …`; `//` plus two spaces continues a line. `test-tiers.json` lists hold only older files.
-- Every config loads `scripts/test-file-limit.mjs`, which fails an undescribed file and, on GitHub's runners (`GITHUB_ACTIONS=true`), one over 110% of its tier's budget (`scripts/test-file-limit.json`). Config timeouts get that 10%, a test's own none. Elsewhere overruns warn and config timeouts run 4×. A file past half its budget prints its measured time. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
-- `pnpm check` refuses undescribed, twice-described or missing files and absent claims or reasons; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
+- Every config loads `scripts/test-file-limit.mjs`, which fails an undescribed file and reports one over its tier's budget (`scripts/test-file-limit.json`) in the log and GitHub's step summary. Config timeouts run 4× as hang guards; a test's own stays exact. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
+- `pnpm check` refuses undescribed, twice-described or missing files and absent claims or reasons; it reports recorded seconds over budget.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
-- Quality's `runtime` share, beside `tests`, runs `test:runtime` files Vitest relates to the change (`change-checks.mjs runtime-files <base>`) plus edited tier 1 files; `runtime.yml` runs all post-merge.
+- Quality's three `runtime` shares run `test:runtime`'s database files related to the change (`change-checks.mjs runtime-files <base>`) plus edited tier 1 files; the package's `test` runs the rest; `runtime.yml` runs all post-merge.
 - Red runs open P0 issues ([evidence](red-tier-evidence.md)).
 
 ### Timing artifacts
@@ -89,7 +89,7 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 - The edge goes on the reader's `check`, not its `transit`, to avoid cycles. For example `domain`, `kernel` and `world-pack-sdk` declare `application` on their `check`.
 - `globalDependencies` holds only inputs of every result. Root directories package code reads are `check` and `test` inputs; paths no task reads (workflows, skills, wave plans) are unhashed.
 - Never cached: `@clockgrove/testkit#test` (its secret scan reads the whole checkout), `test:db`, `test:runtime`, `test:long-run`, `test:replay`, and any failed task.
-- In CI, a pull request restores the cache main's last Quality run saved and only reads it (`TURBO_CACHE=local:r`). Only a main push saves it, after running its `check` and `test` tasks.
+- In CI, a pull request's `checks` share only reads the cache main's last push saved (`TURBO_CACHE=local:r`). Test shares use none: `affectedTests` (`scripts/ci/affected.mjs`) picks their packages.
 
 `scripts/check-task-inputs.mjs`, run by `pnpm check`, holds the rule. It refuses:
 

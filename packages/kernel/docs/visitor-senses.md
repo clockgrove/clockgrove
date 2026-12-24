@@ -38,6 +38,8 @@ objects. A fixed sound uses its `spaceId`. For a distant sound, append the pack'
 `fromByExit` phrase for the first exit on a shortest open route from listener to
 source. Ties follow exit order. Without a route or matching phrase, or at the
 source, use the description alone.
+`standingSoundHeard` gives one sound's description as a listener in a place hears it by
+that rule, whether or not it sounds now, or undefined beyond its radius.
 `heardStandingSounds` gives the same sounds with each one's description (`sound`, never its id), its `text`,
 and, for a source in another room with a route, the first `exit` towards it.
 

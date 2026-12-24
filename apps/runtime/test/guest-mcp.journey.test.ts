@@ -260,6 +260,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       "remove_visitor",
       ...[
         "attempt",
+        "bring",
         "commons",
         "emote",
         "go",

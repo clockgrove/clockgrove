@@ -46,7 +46,6 @@
         }
       ],
       "people": [],
-      "mode": "private",
       "lightLeft": {
         "id": "lamp",
         "name": "Lantern",
@@ -100,7 +99,6 @@
         }
       ],
       "people": [],
-      "mode": "private",
       "lightLeft": {
         "id": "lamp",
         "name": "Lantern",
@@ -149,7 +147,6 @@
         }
       ],
       "people": [],
-      "mode": "private",
       "lightLeft": {
         "id": "lamp",
         "name": "Lantern",
@@ -180,8 +177,7 @@
           "lit": false
         }
       ],
-      "people": [],
-      "mode": "private"
+      "people": []
     },
     {
       "gameId": "cave-1",
@@ -206,8 +202,7 @@
           "lit": false
         }
       ],
-      "people": [],
-      "mode": "private"
+      "people": []
     }
   ],
   "shared": [
@@ -245,8 +240,7 @@
           "name": "Bo",
           "kind": "visitor"
         }
-      ],
-      "mode": "shared"
+      ]
     }
   ],
   "painting": {
@@ -258,6 +252,7 @@
     }
   },
   "readings": {
+    "board": "{\"light\": \"lantern\", \"pieces\": [{\"kind\": \"place\", \"words\": \"Long cave\"}, {\"kind\": \"way\", \"words\": \"Bat hall\"}, {\"kind\": \"thing\", \"words\": \"Coin\", \"number\": 2}, {\"kind\": \"thing\", \"words\": \"Rope\"}, {\"kind\": \"thing\", \"words\": \"Chest\"}, {\"kind\": \"thing\", \"words\": \"Key\", \"holder\": \"Chest\"}, {\"kind\": \"carried\", \"words\": \"Lantern\", \"lit\": true}, {\"kind\": \"gauge\", \"words\": \"Lantern\", \"number\": 7}]}",
     "cave": "{\"light\": \"lantern\", \"pieces\": [{\"kind\": \"place\", \"words\": \"Long cave\"}, {\"kind\": \"way\", \"words\": \"Bat hall\"}, {\"kind\": \"thing\", \"words\": \"Coin\", \"number\": 2}, {\"kind\": \"thing\", \"words\": \"Rope\"}, {\"kind\": \"carried\", \"words\": \"Lantern\", \"lit\": true}, {\"kind\": \"gauge\", \"words\": \"Lantern\", \"number\": 7}]}",
     "caveMisread": "{\"light\": \"lantern\", \"pieces\": [{\"kind\": \"place\", \"words\": \"Long cave\"}, {\"kind\": \"way\", \"words\": \"Bat hall\"}, {\"kind\": \"thing\", \"words\": \"Coin\", \"number\": 3}, {\"kind\": \"thing\", \"words\": \"Rope\"}, {\"kind\": \"carried\", \"words\": \"Lantern\", \"lit\": true}, {\"kind\": \"gauge\", \"words\": \"Lantern\", \"number\": 7}]}",
     "caveCantTell": "{\"light\": \"lantern\", \"pieces\": [{\"kind\": \"place\", \"words\": \"Long cave\"}, {\"kind\": \"way\", \"words\": \"cant-tell\"}, {\"kind\": \"thing\", \"words\": \"Coin\", \"number\": 2}, {\"kind\": \"thing\", \"words\": \"Rope\"}, {\"kind\": \"carried\", \"words\": \"Lantern\", \"lit\": true}, {\"kind\": \"gauge\", \"words\": \"Lantern\", \"number\": 7}]}",

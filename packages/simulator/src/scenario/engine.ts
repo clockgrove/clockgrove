@@ -19,7 +19,6 @@ import {
   LEARNED_REF_PREFIX,
   type LearnedCognition,
   type NamedRandomState,
-  physicalWorldState,
   positionAt,
   type RuleDefinition,
   replayWorldEvents,
@@ -69,6 +68,7 @@ import {
   type WorldScheduledPayload,
   worldLearnedCognition,
   worldRegistryIdentity,
+  worldStateFingerprint,
 } from "@clockgrove/kernel";
 import { checkCapabilityCommand, type ValidatedWorldPack } from "@clockgrove/world-pack-sdk";
 import { decodeCanonicalBytes } from "../canonical-decode.js";
@@ -438,6 +438,13 @@ export function createPlanExecution(
     }
     lineage.add(state);
     return live;
+  }
+  /**
+   * The state hash of `value`: the live world's running fingerprint when it holds `value`, else the
+   * same fingerprint from scratch.
+   */
+  function stateHashOf(value: WorldState): string {
+    return live !== undefined && live.holds(value) ? live.stateHash : worldStateFingerprint(value);
   }
   function executeLive(
     input: WorldKernelInput,
@@ -1970,9 +1977,7 @@ export function createPlanExecution(
         if (refused) break;
       }
     } else {
-      const hashOf = async (value: WorldState): Promise<string> =>
-        sha256(canonicalBytes(physicalWorldState(value)));
-      const hashBefore = await hashOf(state);
+      const hashBefore = stateHashOf(state);
       const randomBefore2 = serializeNamedRandomState(random);
       const snapshot = canonicalBytes({
         kind: "clockgrove.scenario-restart",
@@ -2021,7 +2026,7 @@ export function createPlanExecution(
       // decision queue, before it is reported restored; `WholeWorldRefused` ends the run.
       live = undefined;
       liveAtState();
-      const hashAfter = await hashOf(state);
+      const hashAfter = stateHashOf(state);
       entry(step, "restart", 0, null, null, null, null, null, {
         status: "restored",
         byteLength: snapshot.length,
@@ -2036,7 +2041,7 @@ export function createPlanExecution(
 
   async function finishRun(): Promise<ScenarioRun> {
     // State hashes cover the physical state only, as the runtime's live state hash does (issue 483).
-    const finalStateHash = await sha256(canonicalBytes(physicalWorldState(state)));
+    const finalStateHash = stateHashOf(state);
     let replayed: WorldState | undefined = replayState;
     if (!summarised) {
       try {
@@ -2047,8 +2052,7 @@ export function createPlanExecution(
         replayFailure = "replay-threw";
       }
     }
-    const replayedHash =
-      replayed === undefined ? null : await sha256(canonicalBytes(physicalWorldState(replayed)));
+    const replayedHash = replayed === undefined ? null : worldStateFingerprint(replayed);
 
     // The event stream closes first: its last batch feeds the event blocks.
     const events = await finish(eventRecords);
@@ -2206,7 +2210,7 @@ export function createPlanExecution(
       try {
         return clonePlain({
           state,
-          stateHash: await sha256(canonicalBytes(physicalWorldState(state))),
+          stateHash: stateHashOf(state),
           events: stepEvents,
         });
       } finally {

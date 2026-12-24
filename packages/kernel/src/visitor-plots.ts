@@ -36,6 +36,11 @@ export type VisitorPlotAction =
   | { readonly kind: "plot-harvest"; readonly plotId: string; readonly quantity: number }
   | { readonly kind: "plot-plant"; readonly plotId: string };
 
+/** What a holder may let a visitor helper do: `PLOT_USES` without the growers' clear and plant. */
+const VISITOR_USES: readonly PlotUse[] = PLOT_USES.filter(
+  (use) => use === "harvest" || use === "water",
+);
+
 export interface PlotVisitor {
   readonly personaId: string;
   readonly spaceId: string;
@@ -114,7 +119,7 @@ function decide(
       if (!isName(action.personaId) || action.personaId === personaId)
         return refuse("invalid-helper", "Name someone else to help you.");
       const uses = [...new Set(action.uses)].sort();
-      if (!uses.every((use) => (PLOT_USES as readonly string[]).includes(use)))
+      if (!uses.every((use) => (VISITOR_USES as readonly string[]).includes(use)))
         return refuse("invalid-uses", "A helper may water, harvest or both.");
       const helpers = cursor.helpers ?? [];
       if (

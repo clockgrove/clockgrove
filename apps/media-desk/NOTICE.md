@@ -13,7 +13,7 @@ scan takes it as a recorded exception for exactly `libheif-js@1.23.7` (`correcte
 
 ## Sound from Assetgrove's library
 
-`@clockgrove/assetgrove-make` 1.3.0, the library the desk makes pictures and sound through, brings two
+`@clockgrove/assetgrove-make` 1.4.0, the library the desk makes pictures and sound through, brings two
 packages with LGPL parts. Each stays its own unmodified package in the desk's `node_modules`, loaded as
 a module and replaceable, never bundled into Clockgrove's code. Only this optional app depends on them:
 the engine, the world and the game clients don't.
@@ -34,9 +34,6 @@ The supply-chain scan allows `LGPL-2.0-or-later` for this (owner decision on #20
 
 ## The radio play
 
-The radio play checks each spoken line with `checkSpeech` of
-[`@clockgrove/assetgrove`](https://github.com/clockgrove/assetgrove) 1.3.0 (MIT), loaded only when a
-line is checked, and writes its ready-made sounds as WAV with
-[`wavefile`](https://github.com/rochars/wavefile) 11.0.0 (MIT). Both stay their own unmodified packages
-in the desk's `node_modules`. `@clockgrove/assetgrove` brings `libheif-js` 1.23.7, the same version and
-recorded exception as above.
+The radio play writes its ready-made sounds as WAV with
+[`wavefile`](https://github.com/rochars/wavefile) 11.0.0 (MIT), its own unmodified package in the
+desk's `node_modules`.

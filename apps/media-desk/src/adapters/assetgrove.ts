@@ -1,10 +1,10 @@
-// The Maker and the Mixer over Assetgrove's published libraries. They supply the model routes,
+// The Maker and the Mixer over Assetgrove's published library. It supplies the model routes,
 // reference labelling, the per-call spending cap, the speech, the line check, the mixing and the AI
 // marks; the desk adds up what calls spend together.
-import type { SpeechCheck } from "@clockgrove/assetgrove/speech-check";
 import {
   type Context,
   type Cost,
+  checkSpeech,
   make,
   mixScene,
   type Route,
@@ -17,7 +17,7 @@ import wavefile from "wavefile";
 // wavefile is CommonJS: Node gives its exports as the default.
 const { WaveFile } = wavefile;
 
-import { DEFAULT_READER, type LineCheck, type MakeCost, type Maker, type Mixer } from "../ports.js";
+import { DEFAULT_READER, type MakeCost, type Maker, type Mixer } from "../ports.js";
 import { SPEECH_MODEL } from "../radio/voices.js";
 
 /**
@@ -55,7 +55,6 @@ export function assetgroveMixer(): Mixer {
           );
           break;
         } catch (error) {
-          console.error("DEBUG", target, String(error));
           if (target === -24 || !String(error).includes("true peak")) throw error;
         }
       if (mixed === undefined) throw new Error("The mix gave no clip");
@@ -129,14 +128,8 @@ export interface AssetgroveMakerConfig {
   readonly reader: Omit<AssetgroveRoute, "model"> & { readonly model?: string };
   /** The most one spoken line may cost. Without it, and `check`, the desk speaks nothing. */
   readonly speech?: Omit<AssetgroveRoute, "model">;
-  /** The most one line's check may cost, through Assetgrove's own gateway settings. */
+  /** The most one line's check may cost. */
   readonly check?: Omit<AssetgroveRoute, "model">;
-  /** Checks a line; Assetgrove's `checkSpeech` unless a test answers instead. */
-  readonly checkSpeech?: (input: SpeechCheck) => Promise<{
-    readonly status: LineCheck;
-    readonly costUsd: number;
-    readonly estimated: boolean;
-  }>;
   /** The Vercel AI Gateway key. Not needed when `provider` answers instead. */
   readonly apiKey?: string;
   /** The library's own replaceable provider; tests pass recorded answers. */
@@ -178,10 +171,6 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
   });
   const speech = config.speech;
   const check = config.check;
-  const checkLine =
-    config.checkSpeech ??
-    (async (input: SpeechCheck) =>
-      (await import("@clockgrove/assetgrove/speech-check")).checkSpeech(input));
   return {
     painter,
     reader,
@@ -251,20 +240,14 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
     },
     async checkLine(line, { signal }) {
       if (check === undefined) return { ok: false, error: "invalid", costMicrousd: 0 };
-      signal.throwIfAborted();
-      try {
-        const heard = await checkLine({
-          wav: line.bytes,
-          script: line.words,
-          route: "gateway",
-          maxCostUsd: check.maxCostMicrousd / 1e6,
-        });
-        const cost = heard.estimated ? "unknown" : micro(heard.costUsd);
-        if (signal.aborted) return { ok: false, error: "aborted", costMicrousd: cost };
-        return { ok: true, value: heard.status, costMicrousd: cost };
-      } catch {
-        return { ok: false, error: "provider", costMicrousd: "unknown" };
-      }
+      const result = await checkSpeech(
+        { wav: line.bytes, script: line.words },
+        context(check.maxCostMicrousd, signal),
+      );
+      if (!result.ok)
+        return { ok: false, error: result.error, costMicrousd: micro(result.costUsd) };
+      // What was heard stays here: only the verdict leaves the adapter.
+      return { ok: true, value: result.value.status, costMicrousd: micro(result.costUsd) };
     },
   };
 }

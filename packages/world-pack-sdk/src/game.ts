@@ -131,6 +131,8 @@ export interface PrivateGameRules {
   readonly win?: GameFact | { readonly points: readonly string[] };
   readonly visitors?: { readonly maximum: number };
   readonly characters?: readonly PrivateGameCharacter[];
+  /** Fire catches, spreads and burns only when the author turns it on. */
+  readonly fire?: true;
   readonly skillTests?: readonly SkillTest[];
   /** Secret orders settled together, round by round; an ordinary game only. */
   readonly rounds?: RoundRules;
@@ -139,7 +141,36 @@ export interface PrivateGameRules {
   readonly fastenings?: readonly Fastening[];
   readonly knowHow?: readonly KnowHowRule[];
   readonly tiredness?: TirednessRule;
+  readonly holdings?: PrivateGameHoldings;
 }
+
+/** One piece a visitor can hold unseen: a card, a role, a sealed bid. */
+export interface HoldingPiece {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+}
+
+/**
+ * What each visitor holds that only they and the rules know: `pieces` shuffled from the named
+ * random `stream`, `deal` of them to each visitor, `outside` what the others can tell of a holding,
+ * and `needs` the acts that a visitor without a piece is refused.
+ */
+export interface PrivateGameHoldings {
+  readonly stream: string;
+  readonly pieces: readonly HoldingPiece[];
+  readonly deal: number;
+  readonly outside: "count" | "nothing";
+  readonly needs?: readonly {
+    readonly when: Exclude<GameFact, { kind: "sound-stopped" | "sound-returned" }>;
+    readonly piece: string;
+    readonly refusal: string;
+  }[];
+}
+
+// A shuffle draws once per piece; a hand stays small enough to read in one answer.
+export const HOLDING_PIECES_CEILING = 64;
+const PIECE_NAME_LIMIT = 64;
 
 const code = "INVALID_POLICY";
 
@@ -401,12 +432,18 @@ export function parseGame(
       knowHow,
     );
   if (isRecord(value) && Object.hasOwn(value, "cave")) {
-    exact(value, ["cave"], ["characters"], path, code);
+    // A cave may seat several visitors, as any private game may.
+    exact(value, ["cave"], ["characters", "visitors"], path, code);
     const cave = parseCave(value.cave, `${path}.cave`, visitor);
-    if (!Object.hasOwn(value, "characters")) return { cave };
-    const parsed = characters(value.characters);
-    playedCharacters({ cave }, parsed, visitor.entities, `${path}.characters`);
-    return { cave, characters: parsed };
+    const parsed = Object.hasOwn(value, "characters") ? characters(value.characters) : undefined;
+    if (parsed) playedCharacters({ cave }, parsed, visitor.entities, `${path}.characters`);
+    return {
+      cave,
+      ...(parsed && { characters: parsed }),
+      ...(Object.hasOwn(value, "visitors") && {
+        visitors: parseVisitors(value.visitors, `${path}.visitors`),
+      }),
+    };
   }
   if (isRecord(value) && Object.hasOwn(value, "expedition")) {
     exact(value, ["expedition"], ["characters"], path, code);
@@ -473,10 +510,14 @@ export function parseGame(
       "fastenings",
       "knowHow",
       "tiredness",
+      "holdings",
+      "fire",
     ],
     path,
     code,
   );
+  if (Object.hasOwn(game, "fire") && game.fire !== true)
+    fail(code, `${path}.fire`, "expected true; omit fire to leave it off");
   function fact(raw: unknown, at: string): GameFact {
     if (!isRecord(raw)) fail(code, at, "expected a game event");
     const kind = raw.kind;
@@ -680,6 +721,7 @@ export function parseGame(
       fail(code, `${path}.win`, "the win cannot wait on a good or poor try");
   }
   return {
+    ...(game.fire === true && { fire: true as const }),
     ...(Object.hasOwn(game, "hints") && { hints: parseHints(game.hints, `${path}.hints`, ids) }),
     ...(points && { points }),
     ...(maximumScore !== undefined && { maximumScore }),
@@ -699,5 +741,58 @@ export function parseGame(
     }),
     ...(knowHow && { knowHow }),
     ...(tiredness && { tiredness }),
+    ...(Object.hasOwn(game, "holdings") && {
+      holdings: parseHoldings(game.holdings, `${path}.holdings`, fact),
+    }),
   };
+}
+
+type ActFact = NonNullable<PrivateGameHoldings["needs"]>[number]["when"];
+const isAct = (fact: GameFact): fact is ActFact =>
+  fact.kind !== "sound-stopped" && fact.kind !== "sound-returned";
+
+function parseHoldings(
+  value: unknown,
+  path: string,
+  fact: (raw: unknown, at: string) => GameFact,
+): PrivateGameHoldings {
+  const raw = exact(value, ["stream", "pieces", "deal", "outside"], ["needs"], path, code);
+  const stream = text(raw.stream, `${path}.stream`, code);
+  const ids = new Set<string>();
+  const pieces = list(raw.pieces, `${path}.pieces`).map((entry, i) => {
+    const at = `${path}.pieces[${i}]`;
+    const piece = exact(entry, ["id", "name"], ["description"], at, code);
+    const id = text(piece.id, `${at}.id`, code);
+    if (ids.has(id)) fail(code, `${at}.id`, "duplicate piece");
+    ids.add(id);
+    return {
+      id,
+      name: bounded(piece.name, `${at}.name`, PIECE_NAME_LIMIT),
+      ...(Object.hasOwn(piece, "description") && {
+        description: bounded(piece.description, `${at}.description`, LINE_LIMIT),
+      }),
+    };
+  });
+  if (!pieces.length || pieces.length > HOLDING_PIECES_CEILING)
+    fail(code, `${path}.pieces`, `expected 1 to ${HOLDING_PIECES_CEILING} pieces`);
+  const deal = positive(raw.deal, `${path}.deal`);
+  if (deal > pieces.length) fail(code, `${path}.deal`, "expected at most the number of pieces");
+  const outside = raw.outside;
+  if (outside !== "count" && outside !== "nothing")
+    fail(code, `${path}.outside`, 'expected "count" or "nothing"');
+  const needs = Object.hasOwn(raw, "needs")
+    ? list(raw.needs, `${path}.needs`).map((entry, i) => {
+        const at = `${path}.needs[${i}]`;
+        const need = exact(entry, ["when", "piece", "refusal"], [], at, code);
+        const when = fact(need.when, `${at}.when`);
+        // A sound changes after an act; only the act itself can be refused.
+        if (!isAct(when)) return fail(code, `${at}.when.kind`, "expected an act a visitor takes");
+        return {
+          when,
+          piece: reference(need.piece, `${at}.piece`, ids),
+          refusal: bounded(need.refusal, `${at}.refusal`, LINE_LIMIT),
+        };
+      })
+    : undefined;
+  return { stream, pieces, deal, outside, ...(needs && { needs }) };
 }

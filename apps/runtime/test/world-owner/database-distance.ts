@@ -1,0 +1,60 @@
+import type { AddressInfo } from "node:net";
+import { connect, createServer, type Socket } from "node:net";
+
+/**
+ * A loopback TCP proxy to the PostgreSQL server on `port` that holds every chunk `delay.delayMs`,
+ * read as it arrives, in each direction, in order: a database that far away from its owner (issue
+ * 1968, decision of 2026-12-23 21:00, which measured staging's owner at 46 to 75 ms a round trip).
+ */
+export async function distantDatabase(
+  port: number,
+  delay: { readonly delayMs: number },
+): Promise<{ readonly port: number; close(): Promise<void> }> {
+  const sockets = new Set<Socket>();
+  const server = createServer((client) => {
+    const upstream = connect(port, "127.0.0.1");
+    for (const socket of [client, upstream]) {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+      socket.on("error", () => {
+        client.destroy();
+        upstream.destroy();
+      });
+    }
+    // Each direction sends its chunks in the order they arrived, each once its delay has passed.
+    const relay = (from: Socket, to: Socket) => {
+      const queue: { at: number; send: () => void }[] = [];
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const flush = () => {
+        timer = undefined;
+        while (queue.length > 0 && (queue[0]?.at ?? 0) <= performance.now()) queue.shift()?.send();
+        const next = queue[0];
+        if (next !== undefined) timer = setTimeout(flush, next.at - performance.now());
+      };
+      const later = (send: () => void) => {
+        const at = Math.max(queue.at(-1)?.at ?? 0, performance.now() + delay.delayMs);
+        queue.push({ at, send });
+        timer ??= setTimeout(flush, at - performance.now());
+      };
+      from.on("data", (chunk) =>
+        later(() => {
+          if (!to.destroyed) to.write(chunk);
+        }),
+      );
+      from.on("end", () => later(() => to.end()));
+    };
+    relay(client, upstream);
+    relay(upstream, client);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  return {
+    port: (server.address() as AddressInfo).port,
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}

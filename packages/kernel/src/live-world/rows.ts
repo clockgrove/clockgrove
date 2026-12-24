@@ -136,6 +136,19 @@ export class RowStore {
     return fingerprintHex(this.#sum);
   }
 
+  /**
+   * The fingerprint the store would have if the row at `table`/`key` held `change(value)`: hashes
+   * that one row (a counted step) and changes nothing. The row must exist.
+   */
+  fingerprintWith(table: string, key: string, change: (value: unknown) => unknown): string {
+    const row = this.#tables.get(table)?.get(key);
+    if (row === undefined) throw new RowStoreError(`no row ${table}/${key}`);
+    const next = change(row.value);
+    if (next === row.value) return this.fingerprint;
+    const replaced = this.#row(table, key, next).digest;
+    return fingerprintHex(this.#sum - row.digest + replaced + FINGERPRINT_MODULUS);
+  }
+
   /** Number of rows in every table. */
   get size(): number {
     let size = 0;

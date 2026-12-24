@@ -75,6 +75,7 @@ export * from "./snapshots.js";
 export * from "./timeline-branches.js";
 export * from "./timeline-clock.js";
 export * from "./timeline-forks.js";
+export * from "./visitor-bring.js";
 export * from "./visitor-command.js";
 export {
   publicVisitorInventory,

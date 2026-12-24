@@ -1,5 +1,5 @@
 // Issue 1800: a turn heard as a radio play, and the place's sound alone. Speech, the line check and
-// made sounds answer from recorded answers through Assetgrove's own replaceable seams, offline.
+// made sounds answer from recorded answers through Assetgrove's own replaceable provider, offline.
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -14,6 +14,7 @@ import { WaveFile } from "wavefile";
 import { assetgroveMaker, assetgroveMixer } from "../src/adapters/assetgrove.js";
 import { createDesk } from "../src/desk.js";
 import { groveShelf } from "../src/keep.js";
+import { MIN_CHECK_MICROUSD } from "../src/main.js";
 import { LookError, readLook } from "../src/picture/look.js";
 import type { Mixer, MixPart } from "../src/ports.js";
 import { createRadio } from "../src/radio/play.js";
@@ -69,26 +70,34 @@ const MARA = { speaker: { id: "mara", name: "Mara", kind: "inhabitant" }, text: 
 
 /** A desk speaking through the library on recorded answers; `heard` says how each line comes back. */
 async function radioDesk(
-  options: { budget?: number; heard?: Record<string, string>; set?: string; kept?: string } = {},
+  options: {
+    budget?: number;
+    heard?: Record<string, { clear: boolean; transcript: string }>;
+    set?: string;
+    kept?: string;
+  } = {},
 ) {
   const calls: PreparedCall[] = [];
+  // The recogniser is never given the script, so the lines are heard back in the order spoken.
+  const said: string[] = [];
   const maker = assetgroveMaker({
     painter: { model: "openai/gpt-image-2", maxCostMicrousd: 60_000 },
     sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxCostMicrousd: 20_000 },
     reader: { maxCostMicrousd: 5_000 },
     speech: { maxCostMicrousd: 5_000 },
-    check: { maxCostMicrousd: 10_000 },
+    check: { maxCostMicrousd: MIN_CHECK_MICROUSD },
     provider: async (call) => {
       calls.push(call);
+      if (call.kind === "transcribe") {
+        const line = said.shift() as string;
+        const text = JSON.stringify(options.heard?.[line] ?? { clear: true, transcript: line });
+        return { requestId: `r${calls.length}`, costUsd: 0.0002, text };
+      }
+      if (call.kind === "speech") said.push(call.prompt);
       const seconds = call.kind === "speech" ? 0.6 + call.prompt.length / 40 : 1.5;
       const media = { mediaType: "audio/wav", bytes: tone(seconds, 300 + calls.length * 50) };
       return { requestId: `r${calls.length}`, costUsd: 0.001, media };
     },
-    checkSpeech: async ({ script }) => ({
-      status: (options.heard?.[script] ?? "pass") as "pass",
-      costUsd: 0.0005,
-      estimated: false,
-    }),
   });
   const set = await recordedDeps("clear", {
     maker,
@@ -188,17 +197,56 @@ it("plays a turn as a radio play: the look file's voices, every line checked, so
   );
 });
 
-it("sends no clip whose line fails its check, and the words stand alone", async () => {
-  const { post, client } = await radioDesk({ heard: { "Mind the drop.": "mismatch" } });
+it.each([
+  ["as other words", { clear: true, transcript: "Mind the shop." }],
+  ["unclearly", { clear: false, transcript: "" }],
+])("sends no clip with a line heard %s, and the words stand alone", async (_, heard) => {
+  const { post, client, calls } = await radioDesk({ heard: { "Mind the drop.": heard } });
   const now = answer(1, "Cave mouth", { speech: [MARA] });
   expect((await post("/radio", { answer: now })).body).toEqual({
     sent: false,
     why: "check",
     words: ["Cave mouth: wet stone.", "Mind the drop."],
   });
+  const checks = calls.filter((call) => call.kind === "transcribe");
+  expect(checks).toHaveLength(2);
+  expect(JSON.stringify(checks.map(({ prompt }) => prompt))).not.toContain("Mind the drop");
   client.sound(true);
   const turn = client.turn(now as never);
   expect([turn.answer, await turn.play]).toEqual([now, null]);
+});
+
+it("checks a line of up to 30 seconds within the least the owner may set, and no longer one", async () => {
+  let calls = 0;
+  const route = { model: "elevenlabs/eleven-text-to-sound-v3", maxCostMicrousd: 20_000 };
+  const maker = assetgroveMaker({
+    painter: { ...route, model: "openai/gpt-image-2" },
+    sound: route,
+    reader: { maxCostMicrousd: 5_000 },
+    speech: { maxCostMicrousd: 5_000 },
+    check: { maxCostMicrousd: MIN_CHECK_MICROUSD },
+    provider: async () => {
+      calls += 1;
+      const text = JSON.stringify({ clear: true, transcript: "Mind the drop." });
+      return { requestId: "r", costUsd: 0.0005, text };
+    },
+  });
+  const line = (seconds: number) => ({
+    bytes: tone(seconds, 300),
+    mediaType: "audio/wav",
+    speaker: "Mara",
+    words: "Mind the drop.",
+    offset: 0,
+    durationS: seconds,
+  });
+  const signal = AbortSignal.timeout(30_000);
+  expect(await maker.checkLine(line(30), { signal })).toEqual({
+    ok: true,
+    value: "pass",
+    costMicrousd: 500,
+  });
+  expect(await maker.checkLine(line(31), { signal })).toMatchObject({ ok: false, costMicrousd: 0 });
+  expect(calls).toBe(1);
 });
 
 it("keeps a clip for its moment, and asking again or replaying returns the kept one", async () => {
@@ -271,7 +319,8 @@ it("a dropped thing sounds of its material and floor; only a sound the set lacks
   expect(own.mixes[0]!.files).toContain(sha(tone(1, 500)));
 });
 
-it("a shared game's hum stops where the lantern is lit, at the line that tells it", async () => {
+const BO = { id: "bo", name: "Bo", kind: "visitor" };
+it("the hum of a game played with others stops where the lantern is lit, at the line that tells it", async () => {
   const { post, mixes } = await radioDesk();
   const stop = {
     kind: "sound-stopped",
@@ -281,8 +330,8 @@ it("a shared game's hum stops where the lantern is lit, at the line that tells i
     position: 3,
     sound: "A low hum",
   };
-  const before = answer(1, "Cave mouth", { mode: "shared", heard: [HUM], sounds: [HUM.text] });
-  const now = answer(2, "Cave mouth", { mode: "shared", heard: [], sounds: [], changes: [stop] });
+  const before = answer(1, "Cave mouth", { people: [BO], heard: [HUM], sounds: [HUM.text] });
+  const now = answer(2, "Cave mouth", { people: [BO], heard: [], sounds: [], changes: [stop] });
   const { body } = await post("/radio", { answer: now, before });
   expect(body.words).toEqual(["The hum breaks off."]);
   const line = body.transcript.find((l: { words?: string }) => l.words === stop.text);
