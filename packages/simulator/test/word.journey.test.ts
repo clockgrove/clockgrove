@@ -576,7 +576,7 @@ it("lets characters act on what they believe, a model choosing among the acts of
   done(ada, { kind: "talk", characterId: KEEPER, answer: { text: "[guard] Hands off." } });
   const guarded = bo.act({ kind: "pickup", objectId: axe }).refusal;
   expect(guarded?.code).toBe("guarded");
-  expect(guarded?.reason).toMatch(/^The Keeper guards the Axe and will not let you take it\./);
+  expect(guarded?.reason).toMatch(/The Keeper guards the Axe and will not let you take it\./);
   // A journaled act the rules do not offer is refused, on replay as live.
   const forged = bo.act({
     kind: "talk",

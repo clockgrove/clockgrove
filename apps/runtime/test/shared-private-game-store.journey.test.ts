@@ -288,7 +288,7 @@ it("tells a visitor who another visitor took a thing from, through a contested a
   expect((await call(`${id}/act`, bo.token, pickup)).body.refusal).toBeUndefined();
   const strike = { kind: "use", toolId: "beacon.hammer", targetId: "beacon.desk", use: "strike" };
   const contested = await call(`${id}/act?contested=1`, ada.token, strike);
-  expect(contested.body.refusal.reason).toMatch(/ Since you last looked, Bo took the Hammer\.$/u);
+  expect(contested.body.refusal.reason).toMatch(/^Since you last looked, Bo took the Hammer\./u);
   // A thing nobody took from her is unknown, and asking records nothing.
   const after = store.inspectJournal(gameId)!.length;
   for (const objectId of ["beacon.desk", "beacon.nothing"])
@@ -351,7 +351,7 @@ it("lets a contested act name an id that was in the visitor's view after another
   const use = { kind: "use", toolId: "beacon.hammer", targetId: "beacon.desk", use: "strike" };
   const struck = await call(`${id}/act?contested=1`, ada.token, use);
   expect(struck.status).toBe(200);
-  expect(struck.body.refusal.reason).toMatch(/ Since you last looked, Bo took the Hammer\.$/u);
+  expect(struck.body.refusal.reason).toMatch(/^Since you last looked, Bo took the Hammer\./u);
 });
 
 it("keeps a visitor's words once in the game's row, however many hear them", async ({

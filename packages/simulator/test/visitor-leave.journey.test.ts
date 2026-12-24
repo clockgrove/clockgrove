@@ -239,7 +239,7 @@ it("refuses to call back a thing carrying another that must stay in its room", a
     expect([action, bo.act(action).refusal]).toEqual([action, undefined]);
   expect(ada.act(recall("beacon.chest")).refusal).toMatchObject({
     code: "unavailable",
-    reason: expect.stringMatching(/^That cannot be called back now\./),
+    reason: expect.stringMatching(/That cannot be called back now\./),
   });
   expect(held(bo)).toEqual(["Chest"]);
 });

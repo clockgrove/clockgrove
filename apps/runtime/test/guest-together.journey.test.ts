@@ -361,7 +361,7 @@ it("a guest's act on a thing another guest took is refused naming who took it, o
     use: "strike",
   };
   const taken = await act(ada, strike);
-  expect(taken.refusal.reason).toMatch(/ Since you last looked, Bo took the Hammer\.$/u);
+  expect(taken.refusal.reason).toMatch(/^Since you last looked, Bo took the Hammer\./u);
   // Its name is not an id she was shown: unknown, naming nobody.
   const named = await act(ada, { ...strike, toolId: "Hammer" });
   expect(named).toMatchObject({ ok: false, error: "unknown-id" });
