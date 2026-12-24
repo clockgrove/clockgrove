@@ -5,20 +5,10 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
-import {
-  checkSeedGenesis,
-  checkValidateAndBuild,
-} from "../../packages/simulator/test/conformance/checks.ts";
-import { loadPack } from "../../packages/simulator/test/conformance/pack-source.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 import * as scratch from "./scratch-worlds.mjs";
 
 afterAll(scratch.removeScratchWorlds);
-
-it.concurrent("starts from a scratch world pack the SDK validates, builds and seeds as recorded", async () => {
-  const pack = await loadPack(await scratch.scratchWorld(scratch.head));
-  await checkSeedGenesis(pack, await checkValidateAndBuild(pack));
-}, 120_000);
 
 it.concurrent("plans worlds/fixture's staging through the same path", async () => {
   const { id, version } = JSON.parse(

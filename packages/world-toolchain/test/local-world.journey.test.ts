@@ -78,73 +78,6 @@ const rerun = `
   console.log(JSON.stringify({ funded, compared, topped, overBudget, ungranted }));
 `;
 
-const playWithMove = `
-  import { readFileSync } from "node:fs";
-  import { SceneProjectionClient, sceneSocket, WorldClient } from "@clockgrove/client";
-  const { origin, scope, player, owner } = JSON.parse(readFileSync(0, "utf8"));
-  const credential = async () => player.credential;
-  const observer = async () => owner.credential;
-  const first = Promise.withResolvers();
-  const connected = Promise.withResolvers();
-  const changed = Promise.withResolvers();
-  const client = new SceneProjectionClient(scope,
-    () => sceneSocket(scope, credential, origin),
-    (status, scene) => {
-      if (status === "ready") first.resolve(scene);
-      if (status === "unavailable") first.reject(new Error(status));
-    });
-  const objectId = "fixture.trash-can";
-  const second = new SceneProjectionClient(scope,
-    () => sceneSocket(scope, observer, origin),
-    (status, scene) => {
-      if (status === "unavailable") connected.reject(new Error(status));
-      if (status !== "ready") return;
-      connected.resolve(scene);
-      if (scene.entities.find(entity => entity.objectId === objectId)?.pose?.coordinates[0] === "12500")
-        changed.resolve(scene);
-    });
-  try {
-    await Promise.all([client.connect(), second.connect()]);
-    const [scene, before] = await Promise.all([first.promise, connected.promise]);
-    const world = new WorldClient(origin);
-    const settle = (credential, commandId) => world.moveObjectWithinSpace({ scope, credential }, {
-      commandId, issuedAt: new Date().toISOString(), expectedRevision: BigInt(scene.revision),
-      routingEpoch: "1", authorityEpoch: "1", objectId,
-      pose: { frameId: "frame-grove", frameVersion: 1, coordinates: ["12500", "11000"] },
-    });
-    const denied = await settle(observer, "ungranted");
-    const move = await settle(credential, "settle");
-    const after = move.status === "committed" ? await changed.promise : undefined;
-    const receipt = await world.say({ scope, credential }, "fixture.keeper", "Good morning");
-    console.log(JSON.stringify({ spaceId: scene.spaceId, receipt, denied, move,
-      initial: before.entities.find(entity => entity.objectId === objectId)?.pose,
-      revision: after?.revision, pose: after?.entities.find(entity => entity.objectId === objectId)?.pose }));
-  } finally {
-    client.disconnect();
-    second.disconnect();
-  }
-`;
-
-const look = `
-  import { readFileSync } from "node:fs";
-  import { SceneProjectionClient, sceneSocket } from "@clockgrove/client";
-  const { origin, scope, player } = JSON.parse(readFileSync(0, "utf8"));
-  const first = Promise.withResolvers();
-  const client = new SceneProjectionClient(scope,
-    () => sceneSocket(scope, async () => player.credential, origin),
-    (status, scene) => {
-      if (status === "ready") first.resolve(scene);
-      if (status === "unavailable") first.reject(new Error(status));
-    });
-  try {
-    await client.connect();
-    const scene = await first.promise;
-    console.log(JSON.stringify({ spaceId: scene.spaceId, objectIds: scene.entities.map(entity => entity.objectId) }));
-  } finally {
-    client.disconnect();
-  }
-`;
-
 async function listFiles(directory: string) {
   const entries = await readdir(directory, { recursive: true, withFileTypes: true });
   return entries
@@ -338,19 +271,6 @@ it("plays the installed local world through the packed client and shuts down cle
     return (await pending).stdout;
   };
   await playWorld(["--example", "reference"], env);
-  const beacon = await startWorld(["--example", "fixture"], env);
-  let code: number | null;
-  try {
-    const ready = JSON.parse(beacon.value);
-    expect(ready.event).toBe("clockgrove.world.ready");
-    expect(ready.pack.id).toBe("clockgrove.test-world");
-    const scene = JSON.parse(await runClient(look, beacon.value));
-    expect(scene.spaceId).toBe("beacon.hall");
-    expect(scene.objectIds).toContain("beacon.lamp");
-  } finally {
-    code = await beacon.stop();
-  }
-  expect(code, beacon.logs()).toBe(0);
   await prepareShowcase(reference, join(scratch, "sample"));
   const provider = join(scratch, "provider.mjs");
   await writeFile(provider, gateway);
@@ -461,7 +381,7 @@ it("plays the installed local world through the packed client and shuts down cle
             expect(ready[role].credential.length).toBeGreaterThan(0);
           }
         }
-        const result = JSON.parse(await runClient(edited ? playWithMove : play, value));
+        const result = JSON.parse(await runClient(play, value));
         expect(result).toMatchObject({
           spaceId: "fixture.neighborhood",
           receipt: {

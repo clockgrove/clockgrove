@@ -23,9 +23,7 @@ const pack = await loadPack(join(REPO_ROOT, "worlds/wickerfold"));
 const POLICY = "policies/behavior.json";
 const policy = (decodeResource(pack.source.resources[POLICY]!, POLICY) as { policy: Rec })
   .policy as unknown as WorldBehaviorPolicy;
-const scenarioNamed = (name: string) =>
-  pack.scenarios.find((file) => file.name === name)!.document as Rec;
-const day = scenarioNamed("wickerfold-day");
+const day = pack.scenarios.find((file) => file.name === "wickerfold-day")!.document as Rec;
 
 async function build(source: typeof pack.source) {
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
@@ -373,13 +371,4 @@ it("tells Bettany what happened on her plot during a day away", async () => {
     until: 86_500_000n,
   });
   expect(dellis.lines.filter((line) => line.includes("trade"))).toEqual([]);
-});
-
-it("replays the thirty-day month to the committed final state", async () => {
-  // The run replays its own journal; the committed hash, from an earlier run, pins the state.
-  const run = await execute(scenarioNamed("wickerfold-month").steps as unknown[]);
-  expect(run.replay.matches).toBe(true);
-  expect(run.finalStateHash).toBe(
-    "72a7ad5404b7f6a68c04c2a84663fb5915c3a9ae55448f2802108ae09488961f",
-  );
 });

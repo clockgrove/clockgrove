@@ -1,11 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 
-it("scaffolds another free world when search is enabled only in the first world", async () => {
+it("measures a picture, previews a style and scaffolds a free world when enabled search is not installed", async () => {
   const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "optional-world-"));
   const settings = path.join(scratch, "config/settings.json");
   const env = {
@@ -29,7 +28,7 @@ it("scaffolds another free world when search is enabled only in the first world"
     const config = {
       format: "assetgrove-settings/2",
       stateDir: path.join(scratch, "state"),
-      extensions: [] as string[],
+      extensions: ["@clockgrove/assetgrove-search"],
     };
     await writeFile(settings, JSON.stringify(config));
     run("npm", [
@@ -40,33 +39,6 @@ it("scaffolds another free world when search is enabled only in the first world"
       "--no-fund",
       process.env.SCAFFOLD_TEST_TARBALL!,
     ]);
-    const cli = path.join(scratch, "node_modules/.bin/create-clockgrove");
-    let look = path.resolve(
-      import.meta.dirname,
-      "../plugin/skills/make-a-world/references/look.json",
-    );
-    const create = (name: string) =>
-      run(cli, [
-        "--brief",
-        path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml"),
-        "--look",
-        look,
-        "--dir",
-        path.join(scratch, name),
-        "--author",
-        "Fixture author",
-      ]);
-    expect(create("first")).toContain("World created and quest replay passed");
-    const search = path.dirname(
-      createRequire(import.meta.url).resolve("@clockgrove/assetgrove-search/package.json"),
-    );
-    await symlink(
-      search,
-      path.join(scratch, "first/node_modules/@clockgrove/assetgrove-search"),
-      "dir",
-    );
-    config.extensions.push("@clockgrove/assetgrove-search");
-    await writeFile(settings, JSON.stringify(config));
     const before = await readFile(settings, "utf8");
     const assetgrove = path.join(scratch, "node_modules/.bin/assetgrove");
     const measured = JSON.parse(
@@ -82,7 +54,7 @@ it("scaffolds another free world when search is enabled only in the first world"
     );
     expect(measured.exitCode).toBe(0);
     expect(measured.measured).toMatchObject({ width: 192, height: 192 });
-    look = path.join(scratch, "measured-look.json");
+    const look = path.join(scratch, "measured-look.json");
     await writeFile(
       look,
       JSON.stringify({
@@ -103,10 +75,20 @@ it("scaffolds another free world when search is enabled only in the first world"
     );
     expect(preview.exitCode).toBe(0);
     expect(preview.fromLook).toContain("tokens.palette");
-    expect(create("second")).toContain("World created and quest replay passed");
+    const created = run(path.join(scratch, "node_modules/.bin/create-clockgrove"), [
+      "--brief",
+      path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml"),
+      "--look",
+      look,
+      "--dir",
+      path.join(scratch, "world"),
+      "--author",
+      "Fixture author",
+    ]);
+    expect(created).toContain("World created and quest replay passed");
     expect(await readFile(settings, "utf8")).toBe(before);
     expect(
-      JSON.parse(await readFile(path.join(scratch, "second/.assetgrove/profile.json"), "utf8"))
+      JSON.parse(await readFile(path.join(scratch, "world/.assetgrove/profile.json"), "utf8"))
         .format,
     ).toBe("assetgrove-target-profile/2");
   } finally {

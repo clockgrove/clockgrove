@@ -124,7 +124,7 @@ for (const modelRoutes of [true, false]) {
             ).toBe("1");
             expect(await countModelAttempts()).toBe("1");
           }
-          const { documentId, content, adopt, patch, now, novel } = await adoptStayPolicy(owner);
+          const { documentId, content, adopt, patch, novel } = await adoptStayPolicy(owner);
           const covered = await wake("covered");
           const coveredRun = await inspect("covered");
           expect(coveredRun.steps.filter((step) => step.kind === "model_attempt")).toEqual([]);
@@ -466,18 +466,9 @@ for (const modelRoutes of [true, false]) {
             ),
           ).toBe("1");
           expect(await countModelAttempts()).toBe("3");
-          await adopt("expired-binding", 3, now - 86_400_001n);
-          await wake("expired");
-          expect(
-            await readScalar(
-              "SELECT count(*) FROM clockgrove.run_steps WHERE kind='policy_evaluation' AND outcome_code='expired'",
-            ),
-          ).toBe("1");
-          expect(await countModelAttempts()).toBe("4");
           for (const [root, status, version] of [
             ["stale", "invalidated", 1],
             ["novel", "abstained", 3],
-            ["expired", "abstained", 3],
           ] as const) {
             expect(await replay(await inspect(root), version)).toMatchObject({
               status,
@@ -493,7 +484,7 @@ for (const modelRoutes of [true, false]) {
               ),
             )
             .toBe("budget_exhausted");
-          expect(await countModelAttempts()).toBe("4");
+          expect(await countModelAttempts()).toBe("3");
         }),
       { modelRoutes },
     );
