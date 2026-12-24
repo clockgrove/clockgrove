@@ -40,6 +40,8 @@ import {
   type BoundaryExchange,
   type BoundaryExchangePayload,
   boundaryExchangeDisagreement,
+  type ClaimLapsedPayload,
+  type ClaimStanding,
   CONFRONTATION_COMMAND_DEFINITIONS,
   CONTAINMENT_COMMAND_TYPES,
   CONTAINMENT_PAYLOAD_SCHEMAS,
@@ -48,8 +50,11 @@ import {
   type ContainmentCommandType,
   type ContainmentPayload,
   type CrossingRecord,
+  claimOn,
+  claimTerm,
   classifyRainChange,
   closedWorldRefusal,
+  commonsStanding,
   confrontationDisagreement,
   confrontationRefusal,
   coverIntervals,
@@ -93,9 +98,11 @@ import {
   movementCompletionTime,
   type NamedRandomState,
   nextProcessTime,
+  type PlotClaimPayload,
   type PlotClearPayload,
   type PlotGrantPayload,
   type PlotHarvestPayload,
+  type PlotReleasePayload,
   type PlotUse,
   type PlotWaterPayload,
   PORTAL_COMMAND_TYPES,
@@ -115,6 +122,8 @@ import {
   plantStageIndex,
   plotAllows,
   plotDisagreement,
+  plotHeldBy,
+  plotHolder,
   portalIsOpen,
   positionAt,
   prepareEcologyPolicy,
@@ -135,6 +144,7 @@ import {
   scriptedCognitionDisagreement,
   shelterMatches,
   shelterReflexThreshold,
+  spaceOccupied,
   surfaceDisagreement,
   surfaceRainHold,
   THRESHOLD_QUANTITIES,
@@ -152,6 +162,7 @@ import {
   WORLD_MAX_THINGS,
   type WorldBehaviorPack,
   type WorldBehaviorPolicy,
+  type WorldClaim,
   type WorldCommandType,
   type WorldEntity,
   type WorldEvent,
@@ -423,6 +434,7 @@ const WETNESS_SCALE = 100_000_000n;
  */
 const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
   "social.promise-expired",
+  "claim.lapsed",
   "environment.phase-changed",
   "weather.transitioned",
   "exposure.threshold-crossed",
@@ -462,6 +474,7 @@ const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
 // Enforced by the resource event-authority invariant. Weather has no process-event exception.
 const WORLD_COMMAND_AUTHORITY_EVENTS: readonly string[] = Object.freeze([
   "social.promise-expired",
+  "claim.lapsed",
   "weather.changed",
   "needs.changed",
   "routine.selected",
@@ -523,6 +536,7 @@ const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof WorldEntity)
     "needs.changed": ["needs"],
     "needs.relieved": ["needs"],
     "resource.spoiled": ["resource"],
+    "claim.lapsed": ["resource"],
     "resource.appeared": ["resource"],
     "resource.weather-integrated": ["resource"],
     "growth.stage-changed": ["resource"],
@@ -1673,6 +1687,21 @@ function runWorld(
       if (promise.deadline > at) continue;
       if (context.eventCount() >= payload.maxEvents) return false;
       emit(event("social.promise-expired", promise.deadline, promise));
+    }
+    return true;
+  }
+  /** Ends the claims nobody tended in time; a crop that restarts is settled first. */
+  function fireClaims(at: SimTimeMs): boolean {
+    for (const claim of current().claims ?? []) {
+      if (claim.deadline > at) continue;
+      if (context.eventCount() + 2 > payload.maxEvents) {
+        if (context.eventCount() === 0) invalid("payload.maxEvents");
+        return false;
+      }
+      const lapsed = claimLapse(current(), policy, claim);
+      if (lapsed.place === "plot" && lapsed.standing === "restarts")
+        integratePlant(lapsed.objectId, at);
+      emit(event("claim.lapsed", at, lapsed));
     }
     return true;
   }
@@ -3224,13 +3253,11 @@ function runWorld(
             : earliest,
         undefined,
       );
-      const promiseTime = current().promises?.reduce<SimTimeMs | undefined>(
-        (earliest, promise) =>
-          promise.deadline <= target && (earliest === undefined || promise.deadline < earliest)
-            ? promise.deadline
-            : earliest,
-        undefined,
-      );
+      // Promises expire and untended claims lapse at their own deadlines.
+      let deadlineTime: SimTimeMs | undefined;
+      for (const { deadline } of [...(current().promises ?? []), ...(current().claims ?? [])])
+        if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
+          deadlineTime = deadline;
       const surfaceDue =
         policy.surfaces === undefined || current().surfaces === undefined
           ? null
@@ -3243,9 +3270,9 @@ function runWorld(
           ? surfaceTime
           : processTime;
       const heldTime =
-        promiseTime !== undefined &&
-        (physicalHeldTime === undefined || promiseTime < physicalHeldTime)
-          ? promiseTime
+        deadlineTime !== undefined &&
+        (physicalHeldTime === undefined || deadlineTime < physicalHeldTime)
+          ? deadlineTime
           : physicalHeldTime;
       const nextBarrier =
         heldTime !== undefined && (lifeTime === undefined || heldTime < lifeTime)
@@ -3378,8 +3405,15 @@ function runWorld(
           ? undefined
           : schedules.find((candidate) => candidate.id === drain.dispatched?.scheduleId);
       if (item === undefined) {
-        if (promiseTime !== undefined && drain.time === promiseTime) {
-          if (!firePromises(promiseTime)) {
+        if (deadlineTime !== undefined && drain.time === deadlineTime) {
+          const held = current().claims;
+          const fired = firePromises(deadlineTime) && fireClaims(deadlineTime);
+          if (current().claims !== held) {
+            // A crop may have restarted: its growth, and what others chose of its food, changed.
+            redecideImpossible(deadlineTime);
+            engine = run = buildRun();
+          }
+          if (!fired) {
             complete = false;
             break;
           }
@@ -4081,6 +4115,13 @@ function registerWorldChecks(
         for (const [index, event] of events.entries()) {
           const before = held;
           if (held !== undefined) held = reduceWorldEvent(held, event);
+          // A crop whose claim lapsed grows again from its first stage.
+          if (
+            event.type === "claim.lapsed" &&
+            event.payload.place === "plot" &&
+            event.payload.standing === "restarts"
+          )
+            stages.set(event.payload.objectId as ObjectId, 0);
           if (event.type !== "growth.stage-changed") continue;
           const plant = activePolicy.ecology?.plants.find(
             (candidate) => candidate.objectId === event.payload.objectId,
@@ -6653,6 +6694,15 @@ export function addResourceQuantityChanges(
         changes.totals.water! -= BigInt(event.payload.quantity);
         change(event.payload.fromObjectId, "water", -BigInt(event.payload.quantity));
         break;
+      case "plot.released":
+      case "claim.lapsed": {
+        const lost = "lost" in event.payload ? (event.payload.lost?.quantity ?? 0) : 0;
+        if (lost > 0 && "objectId" in event.payload) {
+          changes.totals.food! -= BigInt(lost);
+          change(event.payload.objectId as ObjectId, "food", -BigInt(lost));
+        }
+        break;
+      }
       case "resource.purchase-granted":
       case "resource.purchase-refunded": {
         const delta =
@@ -7270,6 +7320,29 @@ function runContainmentCommand(
       });
       break;
     }
+    case "plot.claim": {
+      const p = payload as PlotClaimPayload;
+      const { plantId } = plotNamed(input.pack.pack.policy, p.plotId)!;
+      emit({
+        type: "plot.claimed",
+        payload: {
+          plotId: p.plotId,
+          actorId: p.actorId as ObjectId,
+          objectId: plantId as ObjectId,
+        },
+      });
+      break;
+    }
+    case "plot.release": {
+      const p = payload as PlotReleasePayload;
+      const policy = input.pack.pack.policy;
+      const ended = plotEnd(state, policy, p.plotId, policy.plots?.claims?.standing);
+      const growth =
+        ended.standing === "restarts" ? plotGrowthAt(state, policy, ended.objectId) : undefined;
+      if (growth !== undefined) emit({ type: "growth.integrated", payload: growth });
+      emit({ type: "plot.released", payload: { ...ended, actorId: p.actorId as ObjectId } });
+      break;
+    }
     case "water.draw":
       emit({
         type: "resource.transferred",
@@ -7294,6 +7367,16 @@ function runContainmentCommand(
       break;
     }
   }
+  // An act on a plot that the pack counts as tending starts its claim's clock again.
+  const act = TENDING_ACTS[type as keyof typeof TENDING_ACTS];
+  const term = act === undefined ? undefined : claimTerm(input.pack.pack.policy.plots?.claims, act);
+  if (act !== undefined && term !== undefined) {
+    const { plotId, actorId } = payload as PlotClaimPayload;
+    emit({
+      type: "claim.tended",
+      payload: { plotId, actorId: actorId as ObjectId, act, ...term },
+    });
+  }
   const final = context.workingState();
   let schedules = createScheduleQueue(input.schedules);
   const mutations =
@@ -7316,6 +7399,7 @@ function runContainmentCommand(
     type === "object.give" ||
     type === "plot.harvest" ||
     type === "plot.water" ||
+    type === "plot.release" ||
     type === "water.draw" ||
     type === "trade.accept"
   ) {
@@ -7948,6 +8032,65 @@ function surfaceJournalDisagreement(
 function plotNamed(policy: WorldBehaviorPolicy, plotId: string) {
   return policy.plots?.entries.find((entry) => entry.id === plotId);
 }
+/** The plot commands that may count as tending, and the act a pack names each by. */
+const TENDING_ACTS = {
+  "plot.claim": "claim",
+  "plot.grant": "allow",
+  "plot.water": "water",
+  "plot.harvest": "harvest",
+  "plot.clear": "clear",
+  "plot.plant": "plant",
+} as const;
+/** The events each tending act journals just before its `claim.tended`. */
+const TENDED_AFTER: Readonly<Record<string, readonly string[]>> = {
+  claim: ["plot.claimed"],
+  allow: ["plot.granted"],
+  water: ["plot.watered"],
+  harvest: ["resource.transferred", "plot.seeds-gathered"],
+  clear: ["plot.cleared"],
+  plant: ["plot.planted"],
+};
+/**
+ * What becomes of a plot when its claim ends under `standing`: a crop restarts only while its plant
+ * is active, and loses the food it holds.
+ */
+export function plotEnd(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  plotId: string,
+  standing: ClaimStanding = "stays",
+) {
+  const objectId = plotNamed(policy, plotId)!.plantId as ObjectId;
+  const plant = state.entities.find((entry) => entry.objectId === objectId);
+  if (standing !== "restarts" || plant === undefined || !active(plant))
+    return { plotId, objectId, standing: "stays" as const };
+  const quantity = plant.resource?.quantity ?? 0;
+  return {
+    plotId,
+    objectId,
+    standing: "restarts" as const,
+    ...(quantity === 0 ? {} : { lost: { quantity } }),
+  };
+}
+/** The `claim.lapsed` payload of a claim nobody tended: who held it, its last tending, its end. */
+function claimLapse(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  { place, id, tendedAt, tendedBy, act, standing }: WorldClaim,
+): ClaimLapsedPayload {
+  const cause = { tendedAt, tendedBy, act };
+  if (place === "plot") {
+    const holder = plotHolder(policy, state, id);
+    const holders = holder === undefined ? [] : Object.values(holder);
+    return { place, holders, ...cause, ...plotEnd(state, policy, id, standing) };
+  }
+  const holders = state.commons?.owners.find((entry) => entry.spaceId === id)?.personaIds ?? [];
+  const ends =
+    state.commons === undefined || standing !== "clears"
+      ? "stays"
+      : commonsStanding(state.commons, id, standing, spaceOccupied(state, id));
+  return { place, spaceId: id, holders: [...holders], ...cause, standing: ends };
+}
 /** The plant's wetness after watering, capped at the ceiling of the needs/wetness arithmetic. */
 export function wateredWetness(
   policy: WorldBehaviorPolicy,
@@ -8089,7 +8232,9 @@ function plotRefusal(
     type !== "plot.water" &&
     type !== "plot.harvest" &&
     type !== "plot.clear" &&
-    type !== "plot.plant"
+    type !== "plot.plant" &&
+    type !== "plot.claim" &&
+    type !== "plot.release"
   )
     return undefined;
   const p = payload as PlotGrantPayload & PlotWaterPayload & PlotHarvestPayload;
@@ -8107,8 +8252,23 @@ function plotRefusal(
     return { path: "payload.actorId", check: "plot.actor@1" };
   if (effectiveActorId !== p.actorId)
     return { path: "attribution.effectiveActorId", check: "plot.actor@1" };
+  const holder = plotHolder(policy, state, plot.id);
+  const holds = holder !== undefined && "actorId" in holder && holder.actorId === p.actorId;
+  // A holder may give up a claim from anywhere.
+  if (type === "plot.release")
+    return holds ? undefined : { path: "payload.actorId", check: "plot.release@1" };
+  const away =
+    actor.containment?.containerId !== undefined || actor.spaceId !== plant.spaceId
+      ? { path: "payload.actorId", check: "plot.reach@1" }
+      : undefined;
+  if (type === "plot.claim") {
+    if (holder !== undefined) return { path: "payload.plotId", check: "plot.held@1" };
+    if (plotHeldBy(policy, state, p.actorId) !== undefined)
+      return { path: "payload.actorId", check: "plot.holding@1" };
+    return away;
+  }
   if (type === "plot.grant") {
-    if (plot.ownerActorId !== p.actorId) return { path: "payload.actorId", check: "plot.owner@1" };
+    if (!holds) return { path: "payload.actorId", check: "plot.owner@1" };
     const grantee = state.entities.find((entry) => entry.objectId === p.granteeActorId);
     return grantee?.needs === undefined || p.granteeActorId === p.actorId
       ? { path: "payload.granteeActorId", check: "plot.actor@1" }
@@ -8117,8 +8277,7 @@ function plotRefusal(
   const use = type.slice("plot.".length) as PlotUse;
   if (!plotAllows(policy, state, plot.id, p.actorId, use))
     return { path: `uses.${use}`, check: "plot.permission@1" };
-  if (actor.containment?.containerId !== undefined || actor.spaceId !== plant.spaceId)
-    return { path: "payload.actorId", check: "plot.reach@1" };
+  if (away !== undefined) return away;
   const cursor = state.plots?.find((entry) => entry.plotId === plot.id);
   if (type === "plot.harvest" && cursor?.fallow === true)
     return { path: "payload.plotId", check: "plot.fallow@1" };
@@ -8133,11 +8292,11 @@ function plotRefusal(
     return (cursor.seeds ?? 0) < 1 ? { path: "payload.plotId", check: "plot.seed@1" } : undefined;
   }
   const key = type === "plot.water" ? "fromObjectId" : "toObjectId";
-  const holder = heldBy(state, p[key], actor.objectId);
-  if (holder?.resource?.kind !== (use === "water" ? "water" : "food"))
+  const store = heldBy(state, p[key], actor.objectId);
+  if (store?.resource?.kind !== (use === "water" ? "water" : "food"))
     return { path: `payload.${key}`, check: "plot.holder@1" };
   if (type === "plot.water")
-    return holder.resource.quantity < p.quantity
+    return store.resource.quantity < p.quantity
       ? { path: "payload.quantity", check: "plot.quantity@1" }
       : undefined;
   const transfer = { schemaVersion: 1 as const, ...harvestTransfer(policy, p) };
@@ -8151,7 +8310,16 @@ function plotRefusal(
     ? undefined
     : { path: "payload.quantity", check: "plot.quantity@1" };
 }
-/** `plots.journaled@1`: every plot event and every transfer out of a plot's plant was allowed. */
+/** Whether two states hold the same plots and the same claims. */
+function samePlots(left: WorldState, right: WorldState): boolean {
+  const same = (a: unknown, b: unknown) =>
+    a === b || canonicalSerialize(a ?? null) === canonicalSerialize(b ?? null);
+  return same(left.plots, right.plots) && same(left.claims, right.claims);
+}
+/**
+ * `plots.journaled@1`: every plot event and every transfer out of a plot's plant was allowed, and a
+ * claim was tended or lapsed only as its rule says.
+ */
 function plotJournalDisagreement(
   initial: WorldState,
   final: WorldState,
@@ -8166,6 +8334,10 @@ function plotJournalDisagreement(
       event.type === "plot.cleared" ||
       event.type === "plot.planted" ||
       event.type === "plot.seeds-gathered" ||
+      event.type === "plot.claimed" ||
+      event.type === "plot.released" ||
+      event.type === "claim.tended" ||
+      event.type === "claim.lapsed" ||
       (event.type === "resource.transferred" &&
         (plantPlot(event.payload.fromObjectId) !== undefined ||
           plantPlot(event.payload.toObjectId) !== undefined)),
@@ -8173,7 +8345,7 @@ function plotJournalDisagreement(
   if (policy === undefined || !relevant)
     return relevant
       ? "events"
-      : canonicalSerialize(initial.plots ?? null) === canonicalSerialize(final.plots ?? null)
+      : samePlots(initial, final)
         ? policy === undefined
           ? undefined
           : plotDisagreement(policy, final)
@@ -8201,6 +8373,41 @@ function plotJournalDisagreement(
       const command = event.type === "plot.cleared" ? "plot.clear" : "plot.plant";
       problem = plotRefusal(state, policy, command, ordinary, actor)?.path;
       if (plotNamed(policy, ordinary.plotId)?.plantId !== plantId) problem ??= "payload.plantId";
+    } else if (event.type === "plot.claimed") {
+      const { objectId, ...ordinary } = event.payload;
+      problem = plotRefusal(state, policy, "plot.claim", ordinary, actor)?.path;
+      if (plotNamed(policy, ordinary.plotId)?.plantId !== objectId) problem ??= "payload.objectId";
+    } else if (event.type === "plot.released") {
+      const { actorId, ...ended } = event.payload;
+      const { plotId } = ended;
+      problem = plotRefusal(state, policy, "plot.release", { plotId, actorId }, actor)?.path;
+      const standing = policy.plots?.claims?.standing;
+      if (
+        problem === undefined &&
+        canonicalSerialize(ended) !== canonicalSerialize(plotEnd(state, policy, plotId, standing))
+      )
+        problem = "payload.standing";
+    } else if (event.type === "claim.tended") {
+      const { plotId, actorId, act, ...term } = event.payload;
+      const before = events[index - 1];
+      if (before === undefined || TENDED_AFTER[act]?.includes(before.type) !== true)
+        problem = "type";
+      else if (actorId !== actor || before.attribution.effectiveActorId !== actor)
+        problem = "payload.actorId";
+      else if ("plotId" in before.payload && before.payload.plotId !== plotId)
+        problem = "payload.plotId";
+      else if (
+        canonicalSerialize(term) !==
+        canonicalSerialize(claimTerm(policy.plots?.claims, act) ?? null)
+      )
+        problem = "payload.afterMs";
+    } else if (event.type === "claim.lapsed") {
+      const { payload } = event;
+      const id = payload.place === "plot" ? payload.plotId : payload.spaceId;
+      const claim = claimOn(state, payload.place, id);
+      if (claim?.deadline !== event.simulationTime) problem = "simulationTime";
+      else if (canonicalSerialize(payload) !== canonicalSerialize(claimLapse(state, policy, claim)))
+        problem = "payload";
     } else if (event.type === "plot.seeds-gathered") {
       // Seed follows, in the same command, the harvest transfer it was gathered from.
       const harvest = events[index - 1];
@@ -8225,9 +8432,7 @@ function plotJournalDisagreement(
     if (problem !== undefined) return `events[${index}].${problem}`;
     state = reduceWorldEvent(state, event);
   }
-  return canonicalSerialize(state.plots ?? null) === canonicalSerialize(final.plots ?? null)
-    ? undefined
-    : "state.plots";
+  return samePlots(state, final) ? undefined : "state.plots";
 }
 
 /** The two ordinary transfers that settle `open` when its counterpart receives into `receiveObjectId`. */
@@ -8379,7 +8584,10 @@ function tradeJournalDisagreement(
   events: readonly WorldSemanticEvent[],
 ): string | undefined {
   const policy = activePolicy;
-  const relevant = events.some((event) => event.type.startsWith("trade."));
+  // A lapse drops the offers over the plot it ends.
+  const relevant = events.some(
+    (event) => event.type.startsWith("trade.") || event.type === "claim.lapsed",
+  );
   if (policy === undefined || !relevant)
     return relevant
       ? "events"
@@ -8695,11 +8903,13 @@ function registerContainmentChecks(
     "resource.consume": ["resource.consumed"],
     "object.give": ["resource.transferred"],
     "resource.transfer": ["resource.transferred"],
-    "plot.grant": ["plot.granted"],
-    "plot.water": ["growth.integrated", "plot.watered"],
-    "plot.harvest": ["resource.transferred", "plot.seeds-gathered"],
-    "plot.clear": ["growth.integrated", "plot.cleared"],
-    "plot.plant": ["growth.integrated", "plot.planted"],
+    "plot.grant": ["plot.granted", "claim.tended"],
+    "plot.water": ["growth.integrated", "plot.watered", "claim.tended"],
+    "plot.harvest": ["resource.transferred", "plot.seeds-gathered", "claim.tended"],
+    "plot.clear": ["growth.integrated", "plot.cleared", "claim.tended"],
+    "plot.plant": ["growth.integrated", "plot.planted", "claim.tended"],
+    "plot.claim": ["plot.claimed", "claim.tended"],
+    "plot.release": ["growth.integrated", "plot.released"],
     "water.draw": ["resource.transferred"],
     "trade.offer": ["trade.offered"],
     "trade.accept": ["resource.transferred", "trade.settled"],
@@ -8786,6 +8996,9 @@ function registerContainmentChecks(
       "plot.occupied",
       "plot.seed",
       "plot.crop",
+      "plot.held",
+      "plot.holding",
+      "plot.release",
     ].map((name) =>
       registerPre(name, ({ state, payload, input, command }) => {
         const refused = plotRefusal(

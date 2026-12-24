@@ -8,10 +8,11 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
-  applyCommonsFact,
+  applyWorldCommonsFact,
   type CommonsFact,
   createWorldState,
   DomainValidationError,
+  isClaimTerm,
   parseVisitorTradeFact,
   type VisitorPlotFact,
   type VisitorTradeFact,
@@ -147,6 +148,8 @@ function decodeSense(value: unknown): Parameters<typeof decideVisitorSense>[3] {
 
 const COMMONS_ACTION_FIELDS: Readonly<Record<CommonsAction["kind"], readonly string[]>> = {
   claim: [],
+  keep: [],
+  release: ["spaceId"],
   build: ["exit", "returnExit", "name", "description"],
   describe: ["spaceId", "name", "description"],
   share: ["spaceId", "personaId"],
@@ -163,6 +166,7 @@ function isStringArray(value: unknown): value is string[] {
 
 const PLOT_ACTION_FIELDS: Readonly<Record<VisitorPlotAction["kind"], readonly string[]>> = {
   "plot-claim": ["plotId"],
+  "plot-release": ["plotId"],
   "plot-allow": ["plotId", "personaId", "uses"],
   "plot-water": ["plotId", "quantity"],
   "plot-harvest": ["plotId", "quantity"],
@@ -276,6 +280,8 @@ function decodeCommons(value: unknown): VisitorCommonsAction {
 
 const COMMONS_FACT_FIELDS: Readonly<Record<CommonsFact["action"], readonly string[]>> = {
   claim: ["spaceId"],
+  keep: ["spaceId"],
+  release: ["spaceId", "standing"],
   build: ["spaceId", "fromSpaceId", "exit", "returnExit", "name", "description"],
   describe: ["spaceId", "name", "description"],
   share: ["spaceId", "sharedWith"],
@@ -288,9 +294,14 @@ const COMMONS_FACT_FIELDS: Readonly<Record<CommonsFact["action"], readonly strin
 
 const COMMONS_CHOICES: readonly unknown[] = ["yes", "no"];
 const COMMONS_OUTCOMES: readonly unknown[] = ["open", "passed", "failed"];
+const COMMONS_STANDINGS: readonly unknown[] = ["stays", "clears"];
+const PLOT_STANDINGS: readonly unknown[] = ["stays", "restarts"];
+/** Whether a fact's optional claim `term` is absent or well formed. */
+const termed = (record: Record<string, unknown>) => !("term" in record) || isClaimTerm(record.term);
 
 const PLOT_FACT_FIELDS: Readonly<Record<VisitorPlotFact["action"], readonly string[]>> = {
   "plot-claim": ["plotId"],
+  "plot-release": ["plotId", "plantId", "standing", "growth"],
   "plot-allow": ["plotId", "helperPersonaId", "uses"],
   "plot-water": ["plotId", "plantId", "fromObjectId", "quantity", "wetness", "growth"],
   "plot-harvest": ["plotId", "plantId", "toObjectId", "quantity"],
@@ -304,7 +315,7 @@ const GROWTH_BIGINTS = ["growingMs", "wetnessRemainder", "integratedAt"] as cons
 
 /**
  * A visitor fact as its `visitor.commons` payload records it: journal payloads hold no bigint, so a
- * watering's, clearing's or planting's `growth` carries its bigint fields as decimal strings. `replayCommons`
+ * watering's, clearing's, planting's or release's `growth` carries its bigint fields as decimal strings. `replayCommons`
  * restores them.
  */
 export function recordedVisitorFact(
@@ -337,7 +348,8 @@ function plotFact(record: Record<string, unknown>): VisitorPlotFact | undefined 
   if (
     fields &&
     typeof record.personaId === "string" &&
-    Object.keys(record).length === fields.length + (seeds ? 3 : 2) &&
+    Object.keys(record).length === fields.length + (seeds ? 3 : 2) + ("term" in record ? 1 : 0) &&
+    termed(record) &&
     (!seeds || Number.isSafeInteger(record.seeds)) &&
     fields.every((field) =>
       field === "growth"
@@ -347,7 +359,9 @@ function plotFact(record: Record<string, unknown>): VisitorPlotFact | undefined 
             Object.getPrototypeOf(record.growth) === Object.prototype)
         : field === "wetness"
           ? Number.isSafeInteger(record.wetness)
-          : plotField(field, record[field]),
+          : field === "standing"
+            ? PLOT_STANDINGS.includes(record.standing)
+            : plotField(field, record[field]),
     )
   ) {
     if (!fields.includes("growth") || record.growth === null) return record as VisitorPlotFact;
@@ -369,10 +383,14 @@ function commonsFact(value: unknown): CommonsFact | VisitorPlotFact | VisitorTra
       typeof action === "string" && Object.hasOwn(COMMONS_FACT_FIELDS, action)
         ? COMMONS_FACT_FIELDS[action as CommonsFact["action"]]
         : undefined;
+    const tends = action === "build" && "tends" in record;
     if (
       fields &&
       typeof record.personaId === "string" &&
-      Object.keys(record).length === fields.length + 2 &&
+      Object.keys(record).length ===
+        fields.length + 2 + ("term" in record ? 1 : 0) + (tends ? 1 : 0) &&
+      termed(record) &&
+      (!tends || record.tends === true) &&
       fields.every((field) =>
         field === "admitted"
           ? isStringArray(record[field])
@@ -387,6 +405,7 @@ function commonsFact(value: unknown): CommonsFact | VisitorPlotFact | VisitorTra
                   Number.isSafeInteger((entry as { quantity?: unknown }).quantity),
               )
             : typeof record[field] === "string" &&
+              (field !== "standing" || COMMONS_STANDINGS.includes(record[field])) &&
               (field !== "choice" || COMMONS_CHOICES.includes(record[field])) &&
               (field !== "outcome" || COMMONS_OUTCOMES.includes(record[field])),
       )
@@ -413,7 +432,7 @@ export function replayCommons(state: WorldState, payload: unknown): WorldState {
   const fact = commonsFact(event.fact);
   const simulationTime = BigInt(event.simulationTime) as WorldState["simulationTime"];
   try {
-    // A plot fact applies at its recorded time, as it was decided: the live clock may have moved
+    // A fact applies at its recorded time, as it was decided: the live clock may have moved
     // past the last journaled event without one of its own.
     const applied = Object.hasOwn(PLOT_FACT_FIELDS, fact.action)
       ? applyVisitorPlotFact(
@@ -425,7 +444,7 @@ export function replayCommons(state: WorldState, payload: unknown): WorldState {
             createWorldState({ ...state, simulationTime }),
             fact as VisitorTradeFact,
           )
-        : { ...state, commons: applyCommonsFact(state.commons, fact as CommonsFact) };
+        : applyWorldCommonsFact({ ...state, simulationTime }, fact as CommonsFact);
     return createWorldState({
       ...applied,
       revision: state.revision + 1n,

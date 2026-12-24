@@ -1,8 +1,10 @@
 import {
   type ContainmentPayload,
+  claimTerm,
   createWorldState,
   cropSpent,
   DomainValidationError,
+  endPlotClaim,
   openPlotHolderInPlace,
   PLOT_MAX_HELPERS,
   PLOT_USES,
@@ -10,7 +12,9 @@ import {
   type PlotHelper,
   type PlotState,
   type PlotUse,
+  plotHolder,
   reduceWorldEvent,
+  tendedClaims,
   type VisitorPlotFact,
   type WorldBehaviorPolicy,
   type WorldEntity,
@@ -18,6 +22,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  plotEnd,
   transferAvailablePath,
   transferBatchPath,
   vesselCapacity,
@@ -28,6 +33,7 @@ import {
 /** What a visitor asks of an open plot ([plots](../../domain/docs/plots.md#open-plots-and-visitors)). */
 export type VisitorPlotAction =
   | { readonly kind: "plot-claim"; readonly plotId: string }
+  | { readonly kind: "plot-release"; readonly plotId: string }
   | {
       readonly kind: "plot-allow";
       readonly plotId: string;
@@ -112,18 +118,37 @@ function decide(
   if (plot === undefined || cursor === undefined || !active(crop))
     return refuse("unknown-plot", "There is no such plot.");
   if (plot.ownerActorId !== undefined)
-    return refuse("not-open", `${plot.name} belongs to a grower.`);
+    return refuse(
+      "not-open",
+      cursor.vacated === true
+        ? `${plot.name} is a grower's plot, and only a grower may claim it.`
+        : `${plot.name} belongs to a grower.`,
+    );
   const { personaId } = visitor;
+  const holder = plotHolder(policy, state, plot.id);
   const here = visitor.spaceId === crop.spaceId;
   const notHere = refuse("not-here", `You must be where ${plot.name} grows.`);
   switch (action.kind) {
     case "plot-claim":
-      if (cursor.holderPersonaId !== undefined)
-        return refuse("held", `${plot.name} already has a holder.`);
+      if (holder !== undefined) return refuse("held", `${plot.name} already has a holder.`);
       if (state.plots!.some((entry) => entry.holderPersonaId === personaId))
         return refuse("has-plot", "You already hold a plot.");
       if (!here) return notHere;
       return { action: "plot-claim", personaId, plotId: plot.id };
+    case "plot-release": {
+      // A holder may give up a claim from anywhere.
+      if (cursor.holderPersonaId !== personaId)
+        return refuse("not-holder", `You do not hold ${plot.name}.`);
+      const { standing } = plotEnd(state, policy, plot.id, policy.plots?.claims?.standing);
+      return {
+        action: "plot-release",
+        personaId,
+        plotId: plot.id,
+        plantId: plot.plantId,
+        standing,
+        growth: standing === "restarts" ? settledGrowth(policy, state, plot.plantId) : null,
+      };
+    }
     case "plot-allow": {
       if (cursor.holderPersonaId !== personaId)
         return refuse("not-holder", `You do not hold ${plot.name}.`);
@@ -159,7 +184,7 @@ function decide(
     case "plot-plant":
     case "plot-fill": {
       const use = USES[action.kind];
-      if (cursor.holderPersonaId === undefined)
+      if (holder === undefined)
         return refuse("not-allowed", `${plot.name} has no holder; claim it first.`);
       if (!allowed(cursor, personaId, use))
         return refuse(
@@ -391,8 +416,10 @@ export function decideVisitorPlot(
   visitor: PlotVisitor,
   action: VisitorPlotAction,
 ): VisitorPlotDecision {
-  const decided = decide(policy, state, visitor, action);
-  if ("ok" in decided) return decided;
+  const settled = decide(policy, state, visitor, action);
+  if ("ok" in settled) return settled;
+  const term = claimTerm(policy.plots?.claims, settled.action.slice("plot-".length));
+  const decided = term === undefined ? settled : { ...settled, term };
   return { ok: true, fact: decided, state: applyVisitorPlotFact(state, decided) };
 }
 
@@ -430,6 +457,20 @@ function reduce(
  * the fact is not a journal event. Throws `DomainValidationError` at `fact...` when it cannot apply.
  */
 export function applyVisitorPlotFact(state: WorldState, fact: VisitorPlotFact): WorldState {
+  const next = applyAct(state, fact);
+  if (fact.term === undefined) return next;
+  if (fact.action === "plot-release") fail("term", "giving up a plot does not tend it");
+  const tended = {
+    place: "plot",
+    id: fact.plotId,
+    tendedAt: state.simulationTime,
+    tendedBy: fact.personaId,
+    act: fact.action.slice("plot-".length),
+  } as const;
+  return createWorldState({ ...next, claims: tendedClaims(state.claims, tended, fact.term) });
+}
+
+function applyAct(state: WorldState, fact: VisitorPlotFact): WorldState {
   const cursor = state.plots?.find((entry) => entry.plotId === fact.plotId);
   if (cursor === undefined) fail("plotId", "unknown plot");
   const withPlot = (next: PlotState) =>
@@ -439,10 +480,32 @@ export function applyVisitorPlotFact(state: WorldState, fact: VisitorPlotFact): 
     });
   switch (fact.action) {
     case "plot-claim":
-      if (cursor.holderPersonaId !== undefined) fail("plotId", "the plot already has a holder");
+      if (cursor.holderPersonaId !== undefined || cursor.holderActorId !== undefined)
+        fail("plotId", "the plot already has a holder");
       if (state.plots!.some((entry) => entry.holderPersonaId === fact.personaId))
         fail("personaId", "already holds a plot");
       return withPlot({ ...cursor, holderPersonaId: fact.personaId });
+    case "plot-release": {
+      if (cursor.holderPersonaId !== fact.personaId) fail("personaId", "not the holder");
+      if (fact.growth !== null && fact.growth.objectId !== fact.plantId)
+        fail("growth", "growth of another plant");
+      try {
+        const settled =
+          fact.growth === null
+            ? state
+            : reduce(state, fact.personaId, fact.growth.integratedAt, {
+                type: "growth.integrated",
+                payload: fact.growth,
+              } as Pick<WorldEvent, "type" | "payload">);
+        return createWorldState({
+          ...endPlotClaim(settled, fact.plotId, fact.plantId, fact.standing),
+          revision: state.revision,
+          simulationTime: state.simulationTime,
+        });
+      } catch (error) {
+        return fail("standing", error instanceof Error ? error.message : "cannot end the claim");
+      }
+    }
     case "plot-allow": {
       if (cursor.holderPersonaId !== fact.personaId) fail("personaId", "not the holder");
       const helpers: PlotHelper[] = (cursor.helpers ?? []).filter(

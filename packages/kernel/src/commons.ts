@@ -5,11 +5,15 @@ import {
   type CommonsFact,
   type CommonsPolicy,
   type CommonsState,
+  claimTerm,
+  commonsStanding,
 } from "@clockgrove/domain";
 import type { VisitorMap } from "./visitors.js";
 
 export type CommonsAction =
   | { readonly kind: "claim" }
+  | { readonly kind: "keep" }
+  | { readonly kind: "release"; readonly spaceId: string }
   | {
       readonly kind: "build";
       readonly exit: string;
@@ -91,7 +95,15 @@ const empty: CommonsState = {
   proposed: 0,
 };
 
-const BUILDER_ACTIONS = new Set(["claim", "build", "describe", "share", "access"]);
+const BUILDER_ACTIONS = new Set([
+  "claim",
+  "keep",
+  "release",
+  "build",
+  "describe",
+  "share",
+  "access",
+]);
 const invalidText = "Give a name of at most 64 characters and a description of at most 512.";
 
 function refuse(code: CommonsRefusalCode, reason: string): Refusal {
@@ -144,6 +156,7 @@ function decide(
   commons: CommonsState,
   actor: CommonsActor,
   action: CommonsAction,
+  occupied: (spaceId: string) => boolean,
 ): CommonsFact | Refusal {
   const { personaId } = actor;
   const named = (spaceId: string) => capitalized(spaceName(policy, commons, spaceId));
@@ -151,12 +164,29 @@ function decide(
   switch (action.kind) {
     case "claim": {
       const spaceId = actor.spaceId;
-      if (!rules.claimable.includes(spaceId))
+      const plot = rules.claimable.includes(spaceId);
+      if (!plot && !commons.rooms.some((room) => room.spaceId === spaceId))
         return refuse("not-claimable", `${named(spaceId)} cannot be claimed.`);
       if (ownersOf(commons, spaceId).length > 0)
         return refuse("owned", `${named(spaceId)} already has an owner.`);
-      if (rules.claimable.some(owns)) return refuse("has-claim", "You already hold a plot.");
+      if (plot && rules.claimable.some(owns))
+        return refuse("has-claim", "You already hold a plot.");
       return { action: "claim", personaId, spaceId };
+    }
+    case "keep": {
+      const { spaceId } = actor;
+      if (!owns(spaceId)) return notOwner(policy, commons, spaceId);
+      return { action: "keep", personaId, spaceId };
+    }
+    case "release": {
+      // An owner may give up a claim from anywhere; what stood there ends with its last owner.
+      const { spaceId } = action;
+      const owners = ownersOf(commons, spaceId);
+      if (owners.length === 0) return refuse("unknown-space", "That is not a place you own.");
+      if (!owners.includes(personaId)) return notOwner(policy, commons, spaceId);
+      const rule = owners.length > 1 ? "stays" : (rules.claims?.standing ?? "stays");
+      const standing = commonsStanding(commons, spaceId, rule, occupied(spaceId));
+      return { action: "release", personaId, spaceId, standing };
     }
     case "build": {
       const fromSpaceId = actor.spaceId;
@@ -309,12 +339,34 @@ function decide(
   }
 }
 
-/** Decide one commons action; on success return the fact and the state after applying it. */
+/** `fact` with the term it records when the pack counts it as tending a space its actor owns. */
+function withTerm(rules: CommonsPolicy, commons: CommonsState, fact: CommonsFact): CommonsFact {
+  if (fact.action === "build") {
+    // The new room is a claim of its own, whether or not building tends the space built from.
+    const term = claimTerm(rules.claims, "claim");
+    if (term === undefined) return fact;
+    const tends = claimTerm(rules.claims, "build") !== undefined;
+    return { ...fact, term, ...(tends && { tends: true as const }) };
+  }
+  if (
+    fact.action === "make" &&
+    !ownersOf(commons, fact.spaceId).some((owner) => owner === fact.personaId)
+  )
+    return fact;
+  const term = claimTerm(rules.claims, fact.action);
+  return term === undefined ? fact : { ...fact, term };
+}
+
+/**
+ * Decide one commons action; on success return the fact and the state after applying it. `occupied`
+ * says whether anything physical lies in a space, so a room given up there does not clear.
+ */
 export function decideCommons(
   policy: VisitorMap,
   commons: CommonsState | undefined,
   actor: CommonsActor,
   action: CommonsAction,
+  occupied: (spaceId: string) => boolean = () => false,
 ): CommonsDecision {
   const rules = policy.commons;
   if (!rules) return refuse("no-commons", "This world has no commons.");
@@ -323,8 +375,9 @@ export function decideCommons(
       return refuse("not-builder", "Only builders may change places here.");
   } else if (!actor.roles.some((role) => rules.residentRoles.includes(role)))
     return refuse("not-resident", "Only residents may do that here.");
-  const decided = decide(policy, rules, commons ?? empty, actor, action);
-  if ("ok" in decided) return decided;
+  const settled = decide(policy, rules, commons ?? empty, actor, action, occupied);
+  if ("ok" in settled) return settled;
+  const decided = withTerm(rules, commons ?? empty, settled);
   return { ok: true, fact: decided, commons: applyCommonsFact(commons, decided) };
 }
 
@@ -332,7 +385,8 @@ export function decideCommons(
  * The visitor map moves read for one persona: built rooms, their exits, entry and opening hours.
  * Closures govern entry only. Given the persona's `anchor`, neither the space they stand in nor,
  * when that is a built room, the space it was built from is closed to them, so a change of access
- * or hours never strands anyone: the return exits always lead back toward the declared map.
+ * or hours never strands anyone: the return exits always lead back toward the declared map. A room
+ * that cleared under them is bare ground they may stand on, with one way out, to the entry space.
  */
 export function commonsVisitorMap<P extends VisitorMap>(
   policy: P,
@@ -382,6 +436,10 @@ export function commonsVisitorMap<P extends VisitorMap>(
               denyEntry: `${room.name} is open only to those its owners invite.`,
             }),
         };
+      }
+      if (!room && space.id === anchor && rules.lots.includes(space.id)) {
+        const { denyEntry: _denied, ...bare } = next;
+        next = { ...bare, exits: [{ name: "out", to: policy.entrySpaceId }] };
       }
       const reason = closed.get(space.id);
       return reason === undefined || way.has(space.id) ? next : { ...next, denyEntry: reason };

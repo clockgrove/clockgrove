@@ -23,6 +23,7 @@ import {
   PERCEPTION_EVENT_VERSION,
   perceptionStateAtEvent,
   resolveAudience,
+  resolveVisitorSpeechAudience,
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
 import { formEpisode } from "./episodes.js";
@@ -266,6 +267,24 @@ export function perceiveWorldEvent(
 } {
   const perceptions: RecordedPerception[] = [];
   const formed: RecordedPerception[] = [];
+  const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
+  if (lapsed?.type === "claim.lapsed" && lapsed.payload.place === "space") {
+    // A lapsed room is no object: whoever is in it with full sight of its origin perceives it.
+    const { spaceId } = lapsed.payload;
+    const observers = [
+      ...resolveVisitorSpeechAudience(state, spaceId, "claim", "sight", policy.policy),
+    ].map((observerId) => ({
+      observerId,
+      modality: "sight" as const,
+      reasonCode: "space-contents" as const,
+    }));
+    return perceiveRecorded(
+      state,
+      { eventId: source.eventId, commandId: source.commandId, spaceId, observers },
+      policy,
+      { type: lapsed.type, resolverVersion: "claim-lapse@1" },
+    );
+  }
   const input =
     "kernelEvent" in source
       ? worldPerceptionInput(state, source, policy)
@@ -359,6 +378,18 @@ export function perceiveRecordedSpeech(
   state: WorldState,
   source: SpeechSource,
   policy: WorldPerceptionPolicy,
+) {
+  return perceiveRecorded(state, source, policy, {
+    type: VISITOR_SPEECH_EVENT_TYPE,
+    resolverVersion: VISITOR_SPEECH_RESOLVER_VERSION,
+  });
+}
+
+function perceiveRecorded(
+  state: WorldState,
+  source: SpeechSource,
+  policy: WorldPerceptionPolicy,
+  by: { readonly type: string; readonly resolverVersion: string },
 ): { readonly perceptions: RecordedPerception[]; readonly episodes: RecordedPerception[] } {
   const declared = new Set(policy.actors);
   const perceptions: RecordedPerception[] = [];
@@ -370,12 +401,12 @@ export function perceiveRecordedSpeech(
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
-        type: VISITOR_SPEECH_EVENT_TYPE,
+        type: by.type,
         simulationTime: state.simulationTime,
       },
       reason: { observerId, code: reasonCode, detailLevel: "full" },
       modality,
-      resolverVersion: VISITOR_SPEECH_RESOLVER_VERSION,
+      resolverVersion: by.resolverVersion,
       revision: state.revision,
       policyVersion: policy.policyVersion,
       perceived: { spaceId: source.spaceId, regionIds: [], actorId: null, targetId: null },

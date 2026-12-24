@@ -30,9 +30,11 @@ import type {
   WorldState,
 } from "@clockgrove/domain";
 import {
+  applyWorldCommonsFact,
   createWorldState,
   describeTendingRefusal,
   MAX_SCRIPTED_ENTRIES,
+  spaceOccupied,
   validateWorldBehaviorPack,
   withResourcePerception,
 } from "@clockgrove/domain";
@@ -1798,11 +1800,12 @@ function runKernel(
               state.commons,
               { personaId, roles: authorityDecision.inputs.roles.map(String), spaceId },
               result.commons,
+              (id) => spaceOccupied(state, id),
             );
       // The journal records a commons refusal as a policy denial; the caller gets its own code.
       if (!decision.ok) return { ...visitorRefusal(decision), visitorDenial: "policy-denied" };
       const next = createWorldState({
-        ...("state" in decision ? decision.state : { ...state, commons: decision.commons }),
+        ...("state" in decision ? decision.state : applyWorldCommonsFact(state, decision.fact)),
         revision: state.revision + 1n,
       });
       return appendControl(
@@ -2127,10 +2130,12 @@ function runKernel(
       : run(committedInput);
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
-    const reason = describeTendingRefusal(behavior.policy, kernelCommand, {
-      path: String(path),
-      ...(check === undefined ? {} : { check: String(check) }),
-    });
+    const reason = describeTendingRefusal(
+      behavior.policy,
+      kernelCommand,
+      { path: String(path), ...(check === undefined ? {} : { check: String(check) }) },
+      state,
+    );
     return {
       outcome: "rejected",
       events: [],
