@@ -185,7 +185,14 @@ async function movingClock(
     client: PostgreSqlClient;
     fixture: DatabaseFixture;
     journal: PostgreSqlPlaceJournal;
-    submit: (id: string, inPlace: boolean, type?: string) => Promise<WorldCommandResult["value"]>;
+    submit: (
+      id: string,
+      inPlace: boolean,
+      type?: string,
+      expected?: bigint,
+    ) => Promise<WorldCommandResult["value"]>;
+    /** The committed partition revision, as a client would name it. */
+    revision: () => Promise<bigint>;
     /** One act straight to `journal`, at the stored time. */
     act: (journal: WorldCommandJournal, id: string) => Promise<WorldCommandResult>;
     owner: PostgreSqlCommandOwner;
@@ -221,11 +228,12 @@ async function movingClock(
         elapse: (ms) => {
           wall += ms;
         },
-        submit: async (id, inPlace, type = "world.weather.set") => {
+        revision: () => owner.reader.revision(authorization, scope),
+        submit: async (id, inPlace, type = "world.weather.set", expected) => {
           const payload = type === "ResumeWorld" ? { schemaVersion: 1 } : rain(id);
           const input = {
             scope,
-            command: { ...advanceCommand(world, id, 0n, null), type, payload },
+            command: { ...advanceCommand(world, id, 0n, expected ?? null), type, payload },
             epochs: { routingEpoch: 0n, authorityEpoch: 0n },
             ...(type === "ResumeWorld" ? { clockCommand: { type, schemaVersion: 1 } } : {}),
           } as WorldCommandInput;
@@ -462,7 +470,7 @@ it("does not charge an act for held due steps dropped because a boundary did not
 it("writes the held due steps before a refusal for time, and answers a retry from its receipt instead", async () => {
   await movingClock(
     {},
-    async ({ fixture, submit, elapse }) => {
+    async ({ fixture, submit, elapse, revision }) => {
       await submit("resume", false, "ResumeWorld");
       const first = await submit("answered", true);
       elapse(10n * SEVEN_STEPS_MS);
@@ -473,6 +481,15 @@ it("writes the held due steps before a refusal for time, and answers a retry fro
         else expect(answer).toMatchObject({ message: "world is catching up" });
         expect((await dueSteps(fixture)) - before).toBe(8);
       }
+      // The steps written for it move the place past the revision a fresh act names: still a refusal
+      // for time, not a conflict.
+      const current = await revision();
+      const before = await dueSteps(fixture);
+      await expect(submit("current", true, undefined, current)).rejects.toThrow(
+        "world is catching up",
+      );
+      expect((await dueSteps(fixture)) - before).toBe(8);
+      expect(await revision()).toBeGreaterThan(current);
     },
     "fixture",
   );

@@ -50,7 +50,7 @@ const written = (sql: (query: string) => Promise<string>) =>
       ORDER BY partition_id, partition_sequence, event_id) FROM clockgrove.events e),
     'reads', (SELECT jsonb_agg(to_jsonb(c) - ARRAY['recorded_at','created_at'] ORDER BY command_id, draft_index)
       FROM clockgrove.decision_cognition_reads c),
-    'schedules', (SELECT jsonb_agg(to_jsonb(s) - ARRAY['created_at','updated_at'] ORDER BY schedule_id)
+    'schedules', (SELECT jsonb_agg(to_jsonb(s) - ARRAY['created_at','updated_at'] ORDER BY schedule_id, due_at)
       FROM clockgrove.partition_schedules s),
     'state', (SELECT jsonb_agg(jsonb_build_array(state_hash, document_hash, covered_head_sequence, clock_policy))
       FROM clockgrove.partition_states))::text`);

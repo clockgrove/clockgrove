@@ -476,11 +476,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     clockPolicyVersion?: bigint,
   ): Promise<JournalExecuteResult> {
     const { basis, group } = act;
-    const runAlone = (step: WorldCommandStep, basis?: number) => {
+    const runAlone = (step: WorldCommandStep, basis?: number, sent = request) => {
       own.alone = true;
       return this.#runAlone(
         act,
-        request,
+        sent,
         step,
         learning,
         changesetId,
@@ -491,10 +491,16 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       );
     };
     // A lone run finds a decided receipt before it steps: the first answer, or no act at all.
+    // The look names no expected revision: due steps may have moved the place past it, and a conflict
+    // would hide that there is no receipt.
     const receiptOnly = () =>
-      runAlone(() => {
-        throw new PlaceTimeStaleError(true);
-      });
+      runAlone(
+        () => {
+          throw new PlaceTimeStaleError(true);
+        },
+        undefined,
+        { ...request, command: { ...request.command, expected: {} } },
+      );
     if (act.receiptOnly) return receiptOnly();
     const alone = () => {
       if (group?.speculative) {
