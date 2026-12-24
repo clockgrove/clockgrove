@@ -12,11 +12,11 @@ name: Quality
 # 726): the change checks run tier 0, and before a merge also the tier 1 files the change itself
 # edits, by name; the runtime, database and replay suites only when
 # scripts/ci/affected.mjs says the change can affect them; test-runtime then runs only the tier 0
-# files Vitest's module graph relates to the change (issue 1142), in its own runtime share beside
-# the tests share (issue 1146). runtime.yml runs every tier 0
-# runtime file after each push to main, and tier1.yml runs tier 1; a red run of either opens a P0
+# files Vitest's module graph relates to the change (issue 1142), over three runtime shares beside
+# the package tests' shares (issue 1146), which run side by side and only the packages the change
+# can affect. runtime.yml runs every tier 0 runtime file on the newest main, and tier1.yml runs tier 1; a red run of either opens a P0
 # issue there. Tier 2 is qualification.yml. The merge queue moves main to the commit it tested, so
-# that push's runtime and database shares run nothing ("Look for the merge queue's Quality run").
+# that push's test shares run nothing ("Look for the merge queue's Quality run").
 on:
   pull_request:
   # The merge queue checks each queued change on its commit atop the queue's base, as a pull
@@ -53,7 +53,7 @@ jobs:
         # The immutable candidate build runs once, in its own share, and only for a cut candidate.
         # test:runtime runs in its own share beside `tests`, not after it (issue 1146); a cut
         # candidate leaves it to Qualification, so it has no runtime share.
-        share: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["checks","tests","database","build"]' || '["checks","tests","runtime","database"]') }}
+        share: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["checks","tests","database","build"]' || '["checks","tests","tests-simulator","tests-toolchain","runtime","runtime-2","runtime-3","database"]') }}
     steps:
       - name: Record runner facts
         env:
@@ -66,17 +66,17 @@ jobs:
         run: printf 'CI_EVIDENCE_DIR=%s/quality-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       # The merge queue moves main to the very commit its merge_group run tested, so the push that
-      # follows would repeat that run's runtime and database shares: the same commit against the
-      # same base. Those two shares then run nothing and pass. They run as before unless both hold:
+      # follows would repeat that run's test shares: the same commit against the same base. Those
+      # shares then run nothing and pass. They run as before unless both hold:
       # a successful merge_group Quality run exists for this commit, and the push moved main from
       # this commit's first parent, the base that run measured the change against (a push of
       # several queued commits has an older base). A direct push has no such run. A failed read
-      # counts as no run. The checks and tests shares always run: they alone can save the Turbo
-      # cache pull requests restore, since a cache saved on a merge queue ref is out of a pull
-      # request's reach, and they run every task uncached.
+      # counts as no run. The checks share always runs: it alone can save the Turbo cache pull
+      # requests restore, since a cache saved on a merge queue ref is out of a pull request's
+      # reach, and it runs every task uncached.
       - name: Look for the merge queue's Quality run of this commit
         id: queued
-        if: ${{ github.event_name == 'push' && (matrix.share == 'runtime' || matrix.share == 'database') }}
+        if: ${{ github.event_name == 'push' && matrix.share != 'checks' }}
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ github.sha }}
@@ -163,7 +163,7 @@ jobs:
       # results for whatever its change cannot affect and nothing it runs is ever stored. A main push
       # restores nothing, runs every task and saves the cache under its commit.
       - name: Restore main's Turbo cache
-        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (matrix.share == 'checks' || matrix.share == 'tests') }}
+        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && matrix.share == 'checks' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
@@ -197,10 +197,10 @@ jobs:
       # actual references the conformance suite kept, all git-ignored, attached to the run for review
       # and never committed. Decision: 14 days, long enough to review a pull request.
       - name: Retain scenario outputs of a reference miss
-        if: ${{ failure() && matrix.share == 'tests' }}
+        if: ${{ failure() && startsWith(matrix.share, 'tests') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: scenario-outputs
+          name: scenario-outputs-${{ matrix.share }}
           path: |
             .scenario-outputs/
             worlds/**/goldens/*.actual.json
@@ -210,7 +210,7 @@ jobs:
 
       # Turbo stores only tasks that passed, so a failed share still saves its passing results.
       - name: Save the Turbo cache for pull requests
-        if: ${{ !cancelled() && github.event_name == 'push' && (matrix.share == 'checks' || matrix.share == 'tests') }}
+        if: ${{ !cancelled() && github.event_name == 'push' && matrix.share == 'checks' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache

@@ -1,9 +1,11 @@
 import {
   createWorldState,
+  physicalWorldState,
   reduceWorldEvent,
   type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
+import { fingerprintOfRows } from "./fingerprint.js";
 import { type IndexSteps, PlaceIndexes, type PlaceIndexName } from "./indexes.js";
 import {
   type RowAccessReport,
@@ -214,6 +216,27 @@ export function* worldRows(state: WorldState): Generator<Row> {
   yield [WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header];
   for (const [table, items] of collections)
     for (const [key, item] of items) yield [table, key, item];
+}
+
+/** The members of a state's header that are private cognition, outside its state hash. */
+const PRIVATE_MEMBERS = ["scriptedCognition", "confrontationMemories"] as const;
+
+/** A header row's value without the private members `physicalWorldState` leaves out. */
+function physicalHeader(value: unknown): unknown {
+  if (!isRecord(value) || !isRecord(value.state)) return value;
+  const state = value.state;
+  if (!PRIVATE_MEMBERS.some((member) => Object.hasOwn(state, member))) return value;
+  const physical: Record<string, unknown> = { ...state };
+  for (const member of PRIVATE_MEMBERS) delete physical[member];
+  return { ...value, state: physical };
+}
+
+/**
+ * A state's hash, from scratch: the fingerprint of the rows of its physical part (without private
+ * cognition). Whole-state; a live world keeps the same value running as `LiveWorld.stateHash`.
+ */
+export function worldStateFingerprint(state: WorldState): string {
+  return fingerprintOfRows(worldRows(physicalWorldState(state)));
 }
 
 /**
@@ -572,6 +595,14 @@ export class LiveWorld implements LiveRows<WorldState> {
   /** The running fingerprint of the world's rows. */
   get fingerprint(): string {
     return this.#rows.fingerprint;
+  }
+
+  /**
+   * The state hash of the live state, `worldStateFingerprint(state)`, kept running: the
+   * fingerprint with the header row's private cognition left out, which hashes the header once.
+   */
+  get stateHash(): string {
+    return this.#rows.fingerprintWith(WORLD_HEADER_TABLE, WORLD_HEADER_KEY, physicalHeader);
   }
 
   /** The work counted since the world was built. */

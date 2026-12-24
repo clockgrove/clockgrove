@@ -22,6 +22,7 @@ import {
   type VisitorMap,
   type WorldKernelInput,
   worldRows,
+  worldStateFingerprint,
 } from "../src/index.js";
 import { containmentFixture, containmentInput } from "./containment.scenario.js";
 import { SCRIPTED_SPEC, utilityWorld } from "./decisions.scenario.js";
@@ -315,6 +316,7 @@ it("acts on a place agree with the whole world over a long random run", async ()
   expect(kept).toBeGreaterThan(40);
   expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(live.state)));
   expect(LiveWorld.from(live.state).fingerprint).toBe(live.fingerprint);
+  expect(live.stateHash).toBe(worldStateFingerprint(live.state));
   // The place indexes still find exactly each space's things, with every actor.
   for (const space of [
     "zone",
@@ -647,6 +649,9 @@ it("an act on a place reads the things the scripted record names, and agrees wit
   expect(live.steps().materialized).toBe(0);
   const { access: _access, ...kept } = onLive.result;
   same(kept, whole.result);
+  // The running state hash leaves the private record out, as the hash from scratch does.
+  expect(live.stateHash).toBe(worldStateFingerprint(whole.result.state));
+  expect(live.stateHash).not.toBe(live.fingerprint);
 });
 
 it("an unrelated move takes the same steps with 128 and 50,000 records a policy orders elsewhere", async () => {
