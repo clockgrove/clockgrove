@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import { deskRequest, MediaDesk } from "../../apps/media-desk/cloudflare/desk-worker.mjs";
 import { declaredSecrets, readJson } from "../../infra/check-configuration.mjs";
 import { secretSchema, worldEnvironmentSchema } from "../../infra/environment-schema.ts";
-import { workerVariables } from "../../scripts/ci/deploy.mjs";
 import {
   mediaDeskAddresses,
   mediaDeskVars,
@@ -365,18 +364,12 @@ describe("turning the desk off removes the running service, never the kept files
 });
 
 describe("a world without a desk deploys exactly what it does now", () => {
-  it("adds no resource, var, secret or OpenTofu variable for it", async () => {
+  it("adds no desk resource, OpenTofu variable or plan for it", async () => {
     const config = schema.parse(await fixture());
     expect(config.mediaDesk).toBeUndefined();
     expect(mediaDeskPlan(config, world, "development")).toBeUndefined();
     expect(mediaDeskPreflight(config, declared, {})).toEqual([]);
-    expect(Object.keys(declaredSecrets(config)).some((name) => name.startsWith("MEDIA_DESK"))).toBe(
-      false,
-    );
-    // Off, the vars name no desk, and an earlier one goes: Wrangler deletes every var it isn't given.
-    expect(workerVariables(config, { MEDIA_DESK: "old" })).not.toHaveProperty("MEDIA_DESK");
-    // Only a file that keeps earlier vars gets it blanked, which the runtime reads as off.
-    expect(workerVariables(config, { MEDIA_DESK: "old" }, true).MEDIA_DESK).toBe("");
+    // Its variables and secrets: tests/infra/media-desk-off.journey.test.ts.
     // A state that never held a desk keeps both of its OpenTofu variables at their defaults.
     expect(mediaDeskVars([{ address: "neon_project.world[0]" }])).toEqual([
       "-var=media_desk_keys=false",
