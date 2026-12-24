@@ -383,7 +383,7 @@ export function openGameStore(db: GameSql, now: () => number) {
   `);
   const addMember = statement("INSERT INTO game_members VALUES (?, ?, ?, ?)");
   const addHost = statement("INSERT INTO game_hosts VALUES (?, ?, ?)");
-  const hostedGame = first(`
+  const programGame = first(`
     SELECT game_hosts.subject, games.status FROM game_hosts JOIN games ON games.id = game_hosts.game_id
     WHERE game_id = ? AND host = ?
   `);
@@ -657,8 +657,8 @@ export function openGameStore(db: GameSql, now: () => number) {
     },
     /**
      * Stores a new game that `owner` started (its starter and first member, named `name`), unless
-     * the world already holds its capacity of games. A trusted `host` that started it for the guest
-     * `subject` is kept so the host can resume it as that guest.
+     * the world already holds its capacity of games. The trusted program `host` that started it for
+     * the guest `subject` is kept so it can resume the game as that guest.
      */
     create(
       answer: GameAnswer,
@@ -695,10 +695,10 @@ export function openGameStore(db: GameSql, now: () => number) {
         return log(id, owner, call, response);
       });
     },
-    /** The guest subject and status of game `id` when `host` started it; undefined otherwise. */
-    hosted(id: string, host: string): { subject: string; status: string } | undefined {
+    /** The guest subject and status of game `id` when the program `host` started it; undefined otherwise. */
+    startedBy(id: string, host: string): { subject: string; status: string } | undefined {
       return access(() => {
-        const row = hostedGame(id, host);
+        const row = programGame(id, host);
         if (!row) return undefined;
         return { subject: String(row.subject), status: String(row.status) };
       });

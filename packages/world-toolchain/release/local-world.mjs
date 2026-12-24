@@ -5,7 +5,7 @@ import path from "node:path";
 import { build } from "esbuild";
 
 export async function stageLocalWorld(root, scratch, stage, inputs) {
-  // database/lib.mjs resolves db/schema two levels above its module.
+  // database/lib.mjs resolves db/schema and db/migrations two levels above its module.
   const local = path.join(stage, "bin/local");
   const host = await build({
     absWorkingDir: root,
@@ -22,7 +22,8 @@ export async function stageLocalWorld(root, scratch, stage, inputs) {
       js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
     },
   });
-  await cp(path.join(root, "db/schema"), path.join(stage, "db/schema"), { recursive: true });
+  for (const directory of ["db/schema", "db/migrations"])
+    await cp(path.join(root, directory), path.join(stage, directory), { recursive: true });
   const config = path.join(scratch, "wrangler.json");
   const output = path.join(scratch, "worker");
   const meta = path.join(scratch, "worker.json");

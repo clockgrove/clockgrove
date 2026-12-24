@@ -39,7 +39,7 @@ const journalTriggers = [
   ["event_dispatches", "event_dispatches_preview_effect_policy"],
 ];
 
-await withDisposableDatabase(async ({ tools, environment }) => {
+const verify = async ({ tools, environment }) => {
   const started = performance.now();
   await applyMigrations(tools, environment);
   const elapsed = Math.round(performance.now() - started);
@@ -62,7 +62,9 @@ await withDisposableDatabase(async ({ tools, environment }) => {
     `SELECT count(*) FROM clockgrove.events WHERE event_id = 'event-fixture'`,
   );
   if (representative.trim() !== "1") throw new Error("representative fixture was not loaded");
-});
+};
+// Decision: 15 minutes, a hang guard: each upgrade on main adds a database to replay, about a second.
+await withDisposableDatabase(verify, { deadlineMs: 15 * 60_000 });
 
 console.log("database schema verified on empty and representative baseline databases");
 

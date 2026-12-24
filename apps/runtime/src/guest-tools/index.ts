@@ -1,5 +1,6 @@
 // Each line registers one guest tool; their order here is the order tools/list shows them in.
 import "./start-game.js";
+import "./resume-game.js";
 import "./join-game.js";
 import "./invite.js";
 import "./leave.js";

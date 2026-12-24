@@ -161,10 +161,10 @@ The scope and socket factory are fixed when each client is constructed.
 credential for a ticket and opens `webSocketTransport` with the required subprotocols. Use the
 hosted world's scope and credential, as shown in the [client connection guide](../../client/README.md#connect),
 and call `connect()` on the new client. The client's projection handling stays the same; this switch
-does not transfer the local world's state to a server. Runtime HTTP commands and Talk require the hosted runtime; loopback supplies scene
+does not transfer the local world's state to a server. Runtime HTTP commands and Talk require the runtime; loopback supplies scene
 observation, while local mutations go through `host.step`.
 
-A hosted runtime supplies persistence, participant authorization and per-player privacy enforcement.
+The runtime supplies persistence, participant authorization and per-player privacy enforcement.
 The in-page host trusts its one local owner with the entire state, even though loopback emits public
 scene fields. Do not use it as a boundary between mutually untrusted players.
 
@@ -219,7 +219,7 @@ retained in bounded `state.confrontationMemories`, linked to the encounter and r
 private cognition and is omitted from physical hashes and public scene projections. The episode
 cites the resolved event, which records that same text and outcome. Event replay and re-execution
 of accepted inputs reproduce placement and memory. These commands are local simulator capabilities;
-they grant no hosted runtime permission.
+they grant no runtime permission.
 
 ### Confrontation returns
 
