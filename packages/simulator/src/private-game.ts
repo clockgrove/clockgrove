@@ -111,6 +111,7 @@ import {
   type ElementRefusal,
   type Elements,
   type ElementWorld,
+  elementRefusalReason,
   elementRules,
   fireCues,
   stepElements,
@@ -1093,6 +1094,13 @@ export interface PrivateGameSession {
         readonly recalls: readonly { readonly id: string; readonly name: string }[];
       };
   /**
+   * In a cave or an expedition whose pack sorts what things are made of, the burned things the
+   * visitor can put back from where they stand; undefined where no pour or hold does anything.
+   */
+  refereeElements?():
+    | { readonly burned: readonly { readonly id: string; readonly name: string }[] }
+    | undefined;
+  /**
    * Whether another visitor's turn since this visitor's last made `action` impossible, so that its
    * refusal names that change; only a shared ordinary game answers, and it changes nothing. Each
    * operand must be an id one of this visitor's own recorded answers contained, or one in view now.
@@ -1351,6 +1359,8 @@ function caveSession(
     // A visitor who left is offered nothing: the cave went on without them.
     if (seen?.refusal) return { ok: false, refusal: seen.refusal } as const;
     const { ways, recalls = [] } = seen ?? {};
+    const elements = cave.refereeElements?.();
+    const others = [...recalls, ...(elements?.burned ?? [])];
     const { turn, outcome, fastenings, people } = cave.read();
     if (finishedGame(turn, outcome))
       return {
@@ -1377,7 +1387,9 @@ function caveSession(
         name,
         description: ways?.get(name) ?? description,
       })),
-      ...(recalls.length && { others: recalls }),
+      ...(others.length && {
+        others: [...new Map(others.map((other) => [other.id, other])).values()],
+      }),
     };
     const acts: GameAction[] = scene.place
       ? caveCandidates(
@@ -1389,6 +1401,15 @@ function caveSession(
       : [];
     for (const { id } of recalls)
       acts.push({ kind: "recall", objectId: decodeOpaqueId(id, "ObjectId") });
+    if (elements) {
+      for (const { id } of elements.burned) acts.push({ kind: "restore", objectId: id });
+      const items = scene.things.map(({ id, carried }) => ({
+        objectId: decodeOpaqueId(id, "ObjectId"),
+        carried,
+      }));
+      for (const { objectId } of items.filter(({ carried }) => carried))
+        acts.push({ kind: "pour", objectId }, ...elementActs(objectId, items));
+    }
     const request: RefereeMenu = {
       action: input.action,
       conditions: [],
@@ -1602,6 +1623,21 @@ function caveCandidates(
   return candidates;
 }
 
+/** Pouring the carried `objectId` over, and holding it to, each other thing in reach. */
+function elementActs(
+  objectId: ObjectId,
+  items: readonly { readonly objectId: ObjectId }[],
+): GameAction[] {
+  return items.flatMap((other) =>
+    other.objectId === objectId
+      ? []
+      : [
+          { kind: "pour", objectId, into: other.objectId },
+          { kind: "hold", objectId, targetId: other.objectId },
+        ],
+  );
+}
+
 /** Narrow a snapshot to an ordinary game's; walkthroughs explore only ordinary games. */
 export function ordinarySnapshot(snapshot: PrivateGameSnapshot): GameSnapshot {
   if (!snapshot.state || !snapshot.possessions || !snapshot.senses || !snapshot.spaceId)
@@ -1729,7 +1765,9 @@ export function createPrivateGameWorld(
   // Each thing with a mass and a material holds the pieces it could break into from the start.
   // A character is a body, never a thing to break: it has no pieces and takes no damage.
   const bodies = new Set((authored.game?.characters ?? []).map(({ id }) => id as string));
-  const derived = derivePieces(authored.entities, authored.facts ?? [], bodies);
+  // Nothing breaks in a cave or an expedition, so there no thing has pieces.
+  const breaks = !authored.game?.cave && !authored.game?.expedition;
+  const derived = derivePieces(authored.entities, (breaks && authored.facts) || [], bodies);
   const policy: typeof authored = derived.added.length
     ? {
         ...authored,
@@ -2688,8 +2726,35 @@ export function createPrivateGameWorld(
       shared: false,
       charges: 0,
     };
+    // A table opened at given turns only looks ahead or back; a new one begins.
+    if (!turns) greet(table, guestId, 1);
     session(table, guestId, name, 1);
     return table;
+  }
+
+  /** Whoever comes to a place a fire already reaches takes in its light, smoke and sound. */
+  function greet(
+    { turns, journal }: Pick<Table, "turns" | "journal">,
+    guestId: string,
+    cause: number,
+  ) {
+    const top = turns.at(-1)!;
+    if (!elementsOf || !top.elements) return;
+    const at = top.places.get(guestId)!;
+    for (const cue of fireCues(
+      elementsOf,
+      top.elements,
+      whereabouts(top),
+      policy.spaces,
+      at,
+      bodySensed,
+    ))
+      journal.push({
+        kind: "perception",
+        cause,
+        for: guestId,
+        perception: { kind: "fire", ...cue },
+      });
   }
 
   /** The table's active turns (its first is the origin) and whether the game is finished. */
@@ -2773,6 +2838,7 @@ export function createPrivateGameWorld(
             for: member.guestId,
             perception: { kind: "arrived", person },
           });
+    greet(table, guestId, position);
     return session(table, guestId, name, position);
   }
 
@@ -2787,20 +2853,14 @@ export function createPrivateGameWorld(
   }
   /** A pour or hold the elements turn down, in words naming the things by their names. */
   function elementRefusal(code: Exclude<ElementRefusal, "upholds">, act: ElementAct) {
-    const first = reading(entityOf(act.objectId)!);
     const other = act.kind === "pour" ? act.into : act.targetId;
-    const second = other === undefined ? "the ground" : reading(entityOf(other)!);
-    const Upper = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
-    if (code === "no-effect" && act.kind === "pour") code = "not-a-holder";
-    const reason = {
-      "no-effect": `Holding ${first} to ${second} changes nothing.`,
-      "not-a-holder": `${Upper(first)} holds nothing to pour.`,
-      empty: `${Upper(first)} is empty.`,
-      mixed: `${Upper(second)} holds something else; they would mix.`,
-      "invalid-action": "A thing cannot be poured into or held to itself.",
-      sealed: "What it holds stays as it is.",
-    }[code];
-    return { ok: false, code, reason } as const;
+    const refusal = elementRefusalReason(
+      code,
+      act.kind,
+      reading(entityOf(act.objectId)!),
+      other === undefined ? undefined : reading(entityOf(other)!),
+    );
+    return { ok: false, ...refusal } as const;
   }
 
   /**
@@ -4722,13 +4782,7 @@ export function createPrivateGameWorld(
         }
       if (elementsOf)
         for (const { objectId } of held) {
-          acts.push({ kind: "pour", objectId });
-          for (const other of items)
-            if (other.objectId !== objectId)
-              acts.push(
-                { kind: "pour", objectId, into: other.objectId },
-                { kind: "hold", objectId, targetId: other.objectId },
-              );
+          acts.push({ kind: "pour", objectId }, ...elementActs(objectId, items));
         }
       for (const { id: personId } of answer.people) {
         for (const { objectId, carried } of items)
@@ -7776,8 +7830,9 @@ export function createPrivateGameWorld(
       route = undefined;
       turns.length = 1;
       lastSeen = 0;
-      journal.push({ kind: "start-over" });
-      return remember(journal.length, read());
+      const position = journal.push({ kind: "start-over" });
+      greet(table, guestId, position);
+      return remember(position, read());
     }
     /**
      * What the scene works from: the state without other visitors' holdings, which look leaves

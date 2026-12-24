@@ -4,7 +4,8 @@ In an ordinary private game, a thing whose pack declares both a `mass` and a `ma
 [plain fact](../../world-pack-sdk/docs/facts.md) wears, cracks and breaks. Its pieces stay in the
 world. Packs without both facts play exactly as before. A game's characters are bodies, never things:
 they have no pieces, and a `hit` on one is refused `no-harm`. Caves and expeditions take none of
-these acts.
+these acts, except that a cave's `restore` puts back
+[what burned](private-game.md#elements-in-caves-and-expeditions).
 
 A pack's own `use` (or a referee's mark) that changes a thing's mark or breaks it is damage too,
 a stronger mark on a marked thing included (`marked` to `marked`). It is guarded like a blow and on
