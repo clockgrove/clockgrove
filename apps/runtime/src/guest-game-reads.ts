@@ -69,6 +69,8 @@ function doing(fact: GameFact) {
     case "sound-stopped":
     case "sound-returned":
       return "changing what you hear";
+    case "skill":
+      return "trying your hand";
   }
 }
 

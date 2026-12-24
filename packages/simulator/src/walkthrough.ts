@@ -20,6 +20,7 @@ import {
   type PlayableGameSession,
   type PrivateGameDefinition,
   type PrivateGameSession,
+  type SkillTry,
 } from "./private-game.js";
 import { type Helping, helpKey } from "./private-game-together.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
@@ -53,9 +54,11 @@ export function* actions(
   }
   if (fastenings.length)
     for (const { name } of room.exits) yield* past(name, { spaceId: snapshot.spaceId, exit: name });
-  const { points = [], win } = policy.game ?? {};
+  const { points = [], win, skillTests = [] } = policy.game ?? {};
   const facts = points.map(({ when }) => when);
   if (win && "kind" in win) facts.push(win);
+  // A tested act yields a skill fact a point or the win may name, so the act is worth trying.
+  facts.push(...skillTests.map(({ act }) => act));
   // An act that works out know-how is worth trying as much as one that scores.
   for (const { workedOutBy } of policy.game?.knowHow ?? [])
     if (workedOutBy) facts.push(workedOutBy);
@@ -266,6 +269,24 @@ export function refereeFinds(game: Partial<Pick<PlayableGameSession, "referee">>
   );
 }
 
+/**
+ * With tests of skill, every act may also be claimed a good or a poor try; the game refuses a
+ * claim on an act no test covers. Without tests, the actions as they are.
+ */
+function* withTries(
+  policy: PrivateGameDefinition["policy"],
+  plain: readonly GameAction[],
+): Generator<GameAction> {
+  const tests = !!policy.game?.skillTests?.length;
+  for (const action of plain) {
+    yield action;
+    if (!tests || action.kind === "referee" || action.kind === "try") continue;
+    for (const result of ["good", "poor"] as const)
+      yield { kind: "try", result, action: action as SkillTry["action"] };
+  }
+}
+
+/** The fair play's shortest win: what a player without an app that runs tests of skill can do. */
 export function shortestWalkthrough(
   policy: PrivateGameDefinition["policy"],
   fork: Fork,
@@ -279,6 +300,8 @@ export function explore(
   fork: Fork,
   mode: "first-win" | "complete",
   limit = Infinity,
+  /** Also claim each good and poor try, as an app that runs tests of skill may. */
+  tries = false,
 ) {
   const positions = new Map<string, Position>();
   const reached = new Set<string>();
@@ -357,10 +380,8 @@ export function explore(
       continue;
     const game = fork();
     for (const action of position.route) game.act(action);
-    for (const action of [
-      ...actions(policy, ordinarySnapshot(game.snapshot())),
-      ...refereeFinds(game),
-    ]) {
+    const plain = [...actions(policy, ordinarySnapshot(game.snapshot())), ...refereeFinds(game)];
+    for (const action of tries ? withTries(policy, plain) : plain) {
       if (game.act(action).refusal) continue;
       const target = visit(ordinarySnapshot(game.snapshot()), game.helping?.(), [
         ...position.route,
