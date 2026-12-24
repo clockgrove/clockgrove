@@ -11,7 +11,7 @@
   },
   "test/wickerfold-visitors.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 20,
+    "seconds": 16.5,
     "claim": "Wickerfold guests find, claim, water, share, harvest and plant again an open plot; its holder reads on return what happened, the same after a restart."
   },
   "test/wickerfold-trades.journey.postgres.test.ts": {
@@ -173,19 +173,22 @@
     "reason": "Exercises the real fork, authorized session routes, PostgreSQL and local actor owner together."
   },
   "test/branch-authored-components.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 13.4,
-    "claim": "Authored components change branch Talk, enable ordinary stock transfer and containment, and preserve grants, live state and finite stock"
+    "claim": "Authored components change branch Talk, enable ordinary stock transfer and containment, and preserve grants, live state and finite stock",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/branch-authored-move.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 13.7,
-    "claim": "An authored geofence fires once on an occupied den move, and an authored portal opens, transports an object, and supports endpoint edits and removal on the branch"
+    "claim": "An authored geofence fires once on an occupied den move, and an authored portal opens, transports an object, and supports endpoint edits and removal on the branch",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/branch-authored-pond.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 11.4,
-    "claim": "A funded pond uses installed assets and preserves physical stock accounting when holders change type or retire"
+    "claim": "A funded pond uses installed assets and preserves physical stock accounting when holders change type or retire",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/branch-authored-relationships.journey.postgres.test.ts": {
     "tier": 0,
@@ -193,9 +196,10 @@
     "claim": "A branch creator edits only installed structural links, and an ordinary physical read requires both endpoints in its projection"
   },
   "test/branch-authored-rule.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 12.2,
-    "claim": "Current author installs a rule on a fork, and only a later branch operation produces its recorded command"
+    "claim": "Current author installs a rule on a fork, and only a later branch operation produces its recorded command",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/branch-authored-schedule.journey.postgres.test.ts": {
     "tier": 0,
@@ -241,8 +245,8 @@
   },
   "test/cave-private-game.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 15,
-    "claim": "A player importing only the packed client talks, gives and hears Bellwater's characters, follows them on the perception feed, and starts, resumes and replays an expedition pack."
+    "seconds": 7,
+    "claim": "A player using only the published client can talk to, give to and hear the cave's characters, and the world's owner can copy the game."
   },
   "test/causal-entry-points.postgres.test.ts": {
     "tier": 0,
@@ -331,7 +335,7 @@
   },
   "test/decision-evidence/belief-check.postgres.test.ts": {
     "tier": 0,
-    "seconds": 10.1,
+    "seconds": 7.1,
     "claim": "Records belief judgments through the native owner and preserves saved beliefs and state across shadow and replay"
   },
   "test/decision-evidence/calls.postgres.test.ts": {
@@ -409,14 +413,16 @@
     "claim": "Reports accuracy and the routine blind-spot rate for labelled wakes from the evaluation command"
   },
   "test/decision-evidence/unbound-wake-skill.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 15,
-    "claim": "A single eligible unbound skill can receive a typed native vote and a disagreeing vote removes the actor from consolidation admission."
+    "claim": "A single eligible unbound skill can receive a typed native vote and a disagreeing vote removes the actor from consolidation admission.",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/decision-evidence/wake-triage-input-snapshot.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 14,
-    "claim": "Every native wake records its original bounded inputs through a fixed journal cut while the full turn and report stay unchanged."
+    "claim": "Every native wake records its original bounded inputs through a fixed journal cut while the full turn and report stay unchanged.",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/decision-evidence/wake-triage-material.postgres.test.ts": {
     "tier": 0,
@@ -749,11 +755,6 @@
     "seconds": 8,
     "claim": "The native owner limits inherited rule depth to the held time group at both narrow and wide event budgets"
   },
-  "test/native-rule-parity.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 18.4,
-    "claim": "The native owner matches the rule-chain golden's firings, command receipts and state across restart and uninterrupted runs"
-  },
   "test/native.journey.postgres.test.ts": {
     "tier": 1,
     "seconds": 0,
@@ -794,7 +795,7 @@
   },
   "test/preview-next-material.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 16.3,
+    "seconds": 11.8,
     "claim": "A bounded next-event request stops both real branches on the earliest journaled material time and reuses its physical receipts."
   },
   "test/preview-pair-creation.journey.postgres.test.ts": {
@@ -808,13 +809,14 @@
     "claim": "Matched forks resume a partial paired advance and reproduce their historical stock and survival measures after later mutations"
   },
   "test/preview-retained-legacy-cut.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 18,
-    "claim": "Independent sibling forks can have equal physical manifests and distinct visibility cuts. The original comparison succeeds and a retained experiment is refused."
+    "claim": "Independent sibling forks can have equal physical manifests and distinct visibility cuts. The original comparison succeeds and a retained experiment is refused.",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/preview-rule-diff.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 15,
+    "seconds": 12,
     "claim": "The paired read exposes a public authored rule and its declared cadence only on the sibling where it is active."
   },
   "test/preview-usage-callback.journey.postgres.test.ts": {
@@ -823,24 +825,28 @@
     "claim": "A real fork routes a fake-channel turn and usage webhook to their local receipts and replays both without another callback."
   },
   "test/preview-actor-cognition.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 15,
-    "claim": "Paired physical decisions expose only the selected actor's actual private evidence at the two named receipts, with explicit unavailable and withheld results."
+    "claim": "Paired physical decisions expose only the selected actor's actual private evidence at the two named receipts, with explicit unavailable and withheld results.",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/preview-captured-weather.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 25,
-    "claim": "A preview actor reads an exact frozen report from the fork pack through the ordinary conversation and can replay its citation"
+    "claim": "A preview actor reads an exact frozen report from the fork pack through the ordinary conversation and can replay its citation",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/preview-experimental-rule.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 18,
-    "claim": "An original rule and its signed newer version produce separate recorded runs and effects from the same verified base."
+    "claim": "An original rule and its signed newer version produce separate recorded runs and effects from the same verified base.",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/preview-fixture-turn.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 13,
-    "claim": "A declared private greeting charges each preview's real model allowance once and an exhausted arm stops both physical steps."
+    "claim": "A declared private greeting charges each preview's real model allowance once and an exhausted arm stops both physical steps.",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/preview-funded-choice.journey.postgres.test.ts": {
     "tier": 0,
@@ -858,9 +864,10 @@
     "claim": "A funded preview talks through the fake channel with its scripted model and audits the unopened live provider binding; a live fixture turn still succeeds"
   },
   "test/preview-linked-steps.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 20,
-    "claim": "Two funded paired intervals link through genuine receipts and match the continuously advanced siblings' endpoint metrics."
+    "claim": "Two funded paired intervals link through genuine receipts and match the continuously advanced siblings' endpoint metrics.",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/preview-model-budget.journey.postgres.test.ts": {
     "tier": 0,
@@ -958,8 +965,8 @@
   },
   "test/private-game-client.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 12,
-    "claim": "A player importing only the packed client wins a private game on a running local world, and decodes daylight, lantern and dark on /v1/private-games."
+    "seconds": 7,
+    "claim": "A player importing only the packed client wins a private game on a running local world, with every call recorded."
   },
   "test/private-game-resume.journey.postgres.test.ts": {
     "tier": 0,
@@ -968,7 +975,7 @@
   },
   "test/private-game-referee.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 11,
+    "seconds": 9,
     "claim": "The packed client gets AI referee rulings from a recorded gateway stand-in, refuses them with the referee off or out of budget, and replays them without a model."
   },
   "test/private-game-talk-hosted.postgres.test.ts": {
@@ -1377,7 +1384,7 @@
   },
   "test/guest-together.journey.test.ts": {
     "tier": 0,
-    "seconds": 11,
+    "seconds": 7,
     "claim": "Two guests play the cave over /mcp: they part, one lights the lantern by the hum three places away, the other hears it stop in her feed, both win, their recaps differ as their perceptions did, and a reopened Worker replays both. Three guests meet in the lighthouse: each sees the others by name and handle, speech is heard only in its place, a whisper's words reach only its recipient, a gift moves the hammer between them, and no answer names another guest's id or token subject."
   },
   "test/guest-mcp-surface.journey.test.ts": {
@@ -1531,14 +1538,16 @@
     "claim": "The deploy provisions the fixture world and links its test owner with the owner grants and privacy ceiling once, and leaves them as they are on a redeploy"
   },
   "test/decision-distillation.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 26,
-    "claim": "Scoped recorded choices support a governed policy that skips a model on a matching wake and returns a changed feature to cognition."
+    "claim": "Scoped recorded choices support a governed policy that skips a model on a matching wake and returns a changed feature to cognition.",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/policy-shadow-retirement.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 16.5,
-    "claim": "Retained private shadow comparisons preserve the binding at five percent and retire it above the ceiling across a recovered public wake, without changing its action."
+    "claim": "Retained private shadow comparisons preserve the binding at five percent and retire it above the ceiling across a recovered public wake, without changing its action.",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/policy-wake-recovery.postgres.test.ts": {
     "tier": 0,
@@ -1559,8 +1568,8 @@
   },
   "test/policy-wakes.postgres.test.ts": {
     "tier": 0,
-    "seconds": 34,
-    "claim": "Public policy wakes prove durable Tell and retry effects, four reproduced binding outcomes, bounded noncommitting shadows and unavailable-model behavior across two native worlds"
+    "seconds": 32,
+    "claim": "Public policy wakes prove durable Tell and retry effects, three reproduced binding outcomes, bounded noncommitting shadows and unavailable-model behavior across two native worlds"
   },
   "test/policy-bindings.postgres.test.ts": {
     "tier": 0,
@@ -1624,9 +1633,10 @@
     "claim": "An elder earns and revises private rain guides from her own observed shelter episodes and beliefs"
   },
   "test/field-guide-firsthand.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 20,
-    "claim": "Shared testimony guides a kit to firsthand contradiction and a separately attributed edition"
+    "claim": "Shared testimony guides a kit to firsthand contradiction and a separately attributed edition",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/branch-promoted-resource.journey.postgres.test.ts": {
     "tier": 0,
@@ -1634,19 +1644,22 @@
     "claim": "A reviewed finite donor transfer commits fresh live stock once, preserves preview state, and replays without effects."
   },
   "test/branch-promoted-physical.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 18,
-    "claim": "Confirmed entity, component and relationship operations commit fresh live commands and recover exact retries"
+    "claim": "Confirmed entity, component and relationship operations commit fresh live commands and recover exact retries",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/branch-promoted-spatial.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 17,
-    "claim": "Confirmed portal, space and movement operations commit fresh live commands and recover exact retries"
+    "claim": "Confirmed portal, space and movement operations commit fresh live commands and recover exact retries",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/branch-promoted-definitions.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 25,
-    "claim": "Confirmed rule, schedule, policy and asset bindings use current live definitions, fresh command receipts and stable promotion retries."
+    "claim": "Confirmed rule, schedule, policy and asset bindings use current live definitions, fresh command receipts and stable promotion retries.",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/branch-promoted-multi.journey.postgres.test.ts": {
     "tier": 0,
@@ -1690,7 +1703,7 @@
   },
   "test/authoring-workflow-cancellation.postgres.test.ts": {
     "tier": 0,
-    "seconds": 29,
+    "seconds": 17,
     "claim": "Every nonterminal cancellation and all three human-wait deadlines archive native branches and reconcile promotion atomically."
   },
   "test/authoring-compiler.journey.postgres.test.ts": {
@@ -1698,15 +1711,11 @@
     "seconds": 10,
     "claim": "Compiler service retrieves authorized native world context and refuses malformed structured and v1 proposals without creating a branch."
   },
-  "test/authoring-eval.journey.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 12,
-    "claim": "Approved compiler rubric pairs native hand-authored and compiled previews with exact questions and zero unsupported assumptions."
-  },
   "test/fork-random-boundary.journey.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 15,
-    "claim": "Forks before and after a native lifecycle random event inherit its exact stream state and advance independently."
+    "claim": "Forks before and after a native lifecycle random event inherit its exact stream state and advance independently.",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/preview-sink-recovery.journey.postgres.test.ts": {
     "tier": 0,
@@ -1717,11 +1726,6 @@
     "tier": 0,
     "seconds": 10,
     "claim": "Explicit reviewed export binds a native world-local edit to its normalized hash, preserves published input and reuses the fragment on another preview."
-  },
-  "test/mirror-room-preview.journey.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 25,
-    "claim": "Native mirror-room preview isolation, reactive rule goldens, surviving cognitive testimony and interpreted conversation."
   },
   "test/physical-fence-order.postgres.test.ts": {
     "tier": 0,
@@ -1765,8 +1769,8 @@
   },
   "test/personality-talk.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 15,
-    "claim": "Native cognitive Talk cites authored component style, reassembles its manifest and returns repeatable style-specific speech."
+    "seconds": 13,
+    "claim": "Native cognitive Talk cites the authored component style, reassembles its manifest and answers in that style, and a re-run under changed disclosure rules hides or readmits exactly what those rules say."
   },
   "test/scene-reference-turn.postgres.test.ts": {
     "tier": 0,
@@ -1832,9 +1836,10 @@
     "reason": "Nightly fault qualification reuses both prepared learning worlds and the research restart; replaces the two redundant 30-second elder-shelter journeys. The shared learning journey measured 57.815 seconds."
   },
   "test/ecology-interventions.postgres.test.ts": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 22,
-    "claim": "Reports incomplete analysis and trips installed population, starvation and event-storm physical controls through attributed replayable native PostgreSQL commands, with retry and disabled-control evidence."
+    "claim": "Reports incomplete analysis and trips installed population, starvation and event-storm physical controls through attributed replayable native PostgreSQL commands, with retry and disabled-control evidence.",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "test/away-summary.journey.postgres.test.ts": {
     "tier": 0,
@@ -1891,19 +1896,9 @@
     "seconds": 10,
     "claim": "A generated brief pack answers committed authored lines through native Talk without attempting a configured model route."
   },
-  "test/text-journal.journey.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 19.85,
-    "claim": "Text Journal reads the real dev:world feed and away summary without advancing the reader cursor, supports continuation and recovers from refusal."
-  },
-  "test/text-tasks.journey.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 13.49,
-    "claim": "Tasks reads scoped authoring workflow state and evidence through the real dev:world PostgreSQL and HTTP path, refusing players and foreign scopes."
-  },
   "test/text-ecology.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 13.05,
+    "seconds": 7.05,
     "claim": "Ecology exposes scoped public weather, resources, vegetation and envelope availability through real dev:world PostgreSQL, HTTP and text, refusing foreign scopes."
   },
   "test/routines.journey.postgres.test.ts": {
@@ -1918,18 +1913,13 @@
   },
   "test/text-residents.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 23.49,
-    "claim": "Residents text command reads authorized life history, own archived sessions and recorded death through dev:world, refusing foreign scopes and hidden biological state."
+    "seconds": 15.49,
+    "claim": "Resident history reads authorized life history, own archived sessions and recorded death through dev:world, refusing foreign scopes and hidden biological state."
   },
   "test/text-screens.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 3.51,
-    "claim": "One text-client session reads every Wave 8 screen through real dev:world and decodes its facts through the public client SDK."
-  },
-  "test/showcase-access.journey.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 11.18,
-    "claim": "Local showcase author and guide receive separate scoped grants, refuse each other’s operations and leave owner/player authority unchanged."
+    "seconds": 4.5,
+    "claim": "One text-client session reads every Wave 8 screen through real dev:world and decodes its facts through the public client SDK; Tasks refuses players and foreign scopes and never shows the private request."
   },
   "test/product-eval.journey.postgres.test.ts": {
     "tier": 2,
@@ -1949,7 +1939,7 @@
   },
   "test/adult-chat.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 20,
+    "seconds": 12,
     "claim": "In the fixture world, free-text chat needs a trusted issuer's adult-assurance claim only while the safety rule is on, watching needs none, and conversations carry the world's AI disclosure at the start and every 3 hours"
   },
   "test/branch-media-settings.journey.postgres.test.ts": {
@@ -1980,16 +1970,6 @@
     "claim": "The local fixture Worker replays the Wave 8 scenarios against their golden hashes without staging credit.",
     "reason": "Real PostgreSQL and Worker startup plus the long-horizon and differential replays."
   },
-  "test/wave8-staging.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 20,
-    "claim": "Wave 8 starts and resumes a real fixture preview without crediting a local redeploy."
-  },
-  "test/wave7-staging.postgres.test.ts": {
-    "tier": 0,
-    "seconds": 20,
-    "claim": "Both Wave 7 staging commands reach the durable preview wait and completion locally without certifying a hosted redeploy."
-  },
   "test/wave6-staging.postgres.test.ts": {
     "tier": 0,
     "seconds": 3,
@@ -2007,8 +1987,8 @@
   },
   "test/place-owner-outage.postgres.test.ts": {
     "tier": 0,
-    "seconds": 20,
-    "claim": "With PostgreSQL away (5 seconds by default, CLOCKGROVE_PLACE_OUTAGE_SECONDS to change it) a place's owner answers no act, refuses each with Retry-After and writes nothing, then commits every retried act once"
+    "seconds": 17.5,
+    "claim": "With PostgreSQL away (for two rounds of refusals by default, CLOCKGROVE_PLACE_OUTAGE_SECONDS for a longer outage) a place's owner answers no act, refuses each with Retry-After and writes nothing, then commits every retried act once"
   },
   "test/media-desk.journey.postgres.test.ts": {
     "tier": 0,

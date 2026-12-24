@@ -1,3 +1,6 @@
+// test-tier: 0
+// test-seconds: 0.5
+// test-claim: An omitted policy action stays out of a learned habit's retirement count, and the fresh answer is kept.
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { LearnedCognition } from "@clockgrove/domain";
 import { scoreUtility } from "@clockgrove/kernel";

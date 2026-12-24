@@ -1,3 +1,6 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: Perception checks name unseen things and know a private guest as itself, and goal scoring credits a pending action only at the retry that settles it.
 import { expect, it } from "vitest";
 
 it("checks names at a sentence's end and knows a private guest as itself", async () => {

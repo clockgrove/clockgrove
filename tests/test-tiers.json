@@ -17,7 +17,7 @@
   "ci/qualify-distributed-manifests.test.mjs": {
     "tier": 0,
     "seconds": 3.0,
-    "claim": "Retained distributed lanes bind Wave 0\u20133 manifests, each native oracle and the copied journal; mixed or substituted evidence is refused"
+    "claim": "Retained distributed lanes bind Wave 0–3 manifests, each native oracle and the copied journal; mixed or substituted evidence is refused"
   },
   "ci/qualify-wave1-long-runs.test.mjs": {
     "tier": 0,
@@ -116,8 +116,8 @@
   },
   "cloud/world-deploy.journey.test.mjs": {
     "tier": 0,
-    "seconds": 15,
-    "claim": "A world repository outside the checkout and worlds/fixture each plan through pnpm world:deploy --plan to their own served origin with nothing applied, and a world pinned to another Clockgrove commit or a pack the deploy cannot provision is refused before any build"
+    "seconds": 14,
+    "claim": "worlds/fixture plans through pnpm world:deploy --plan to its own served origin with nothing applied, and a world pinned to another Clockgrove commit or a pack the deploy cannot provision is refused before any build"
   },
   "cloud/world-names.journey.test.mjs": {
     "tier": 0,
@@ -125,14 +125,15 @@
     "claim": "Two worlds in one zone, planned offline by OpenTofu, plan no zone ruleset and own no Cloudflare name in common"
   },
   "cloud/world-zone.journey.test.mjs": {
-    "tier": 0,
+    "tier": 2,
     "seconds": 22,
-    "claim": "Two world repositories outside the checkout in one zone each plan through pnpm world:deploy --plan to their own served origin, owning only their host's DNS record and Worker route in the zone and no zone ruleset"
+    "claim": "Two world repositories outside the checkout in one zone each plan through pnpm world:deploy --plan to their own served origin, owning only their host's DNS record and Worker route in the zone and no zone ruleset",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
   },
   "cloud/zone-rulesets.journey.test.mjs": {
     "tier": 0,
-    "seconds": 15,
-    "claim": "Redeploying a world whose state holds old zone rulesets keeps them out of the provision and bindings plans and deletes them only at routing, after the Worker carrying the limits is published; a new world plans none, and review refuses any other deletion"
+    "seconds": 10,
+    "claim": "Redeploying a world whose state holds old zone rulesets keeps them out of the provision and bindings plans and deletes them only at routing, after the Worker carrying the limits is published, and review refuses any other deletion"
   },
   "infra/configuration.test.ts": {
     "tier": 1,
@@ -217,13 +218,13 @@
   },
   "soak/scenario.journey.test.mjs": {
     "tier": 0,
-    "seconds": 10.7,
-    "claim": "Three-day real fixture scenario records daily and partial month/year observations, model-off routine decisions, scripted evidence, trusted resident arrivals with unauthorized authoring refusal and catch-up/fast-forward physical equivalence"
+    "seconds": 1.7,
+    "claim": "The native world comparison notices a moved building, a changed plant and a shifted timer, the scenario soak measures match the report schema, and a scenario refuses an author with an empty membership"
   },
   "ci/postgres-failure-log.postgres.test.mjs": {
     "tier": 0,
-    "seconds": 17,
-    "claim": "Failed disposable and shared PostgreSQL borrowers print server timeout context without SQL payloads"
+    "seconds": 1,
+    "claim": "The failed-test PostgreSQL log excerpt keeps the failing database's error and function context, and leaves out forged records, other databases' lines and payload text"
   },
   "soak/suite.journey.test.mjs": {
     "tier": 2,

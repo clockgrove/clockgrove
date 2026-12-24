@@ -148,6 +148,13 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
             },
           });
           expect(reportNativeParity(runs)).toEqual([]);
+          if (scenario === "rule-chain") {
+            // One run replaces the owner midway, the other does not.
+            expect(runs.map(({ run, restarts }) => [run, restarts])).toEqual([
+              ["main", 1],
+              ["uninterrupted", 0],
+            ]);
+          }
           if (plans) {
             for (const name of plans) {
               const run = runs.find((candidate) => candidate.run === name);

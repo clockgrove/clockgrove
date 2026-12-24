@@ -1013,7 +1013,7 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 | Inspector request | 503 `inspector_unavailable`, no audit row | served and audited once |
 | Alarm and catch-up step | refused, no canonical change | the alarm resumes; the cron reconciler restarts the exhausted Workflow; state, events and dispatches match an uninterrupted run |
 
-`place-owner-outage.postgres.test.ts`: 5 s away (`CLOCKGROVE_PLACE_OUTAGE_SECONDS=30` for 30 s), place acts get 503 with `Retry-After: 1`.
+`place-owner-outage.postgres.test.ts`: away for two rounds of refusals (`CLOCKGROVE_PLACE_OUTAGE_SECONDS=30` for 30 s), place acts get 503 with `Retry-After: 1`.
 
 ## Actor model route
 
