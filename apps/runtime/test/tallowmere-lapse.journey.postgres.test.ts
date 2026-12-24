@@ -55,7 +55,7 @@ it("frees a Tallowmere lot whose room nobody tended, and strands no one in it", 
       path.join(directory, "games"),
     );
     await serve("provision", async (world, call) => {
-      const post = async (url: string, body: object) =>
+      const post = async (url: string, body: object): Promise<any> =>
         (
           await fetch(url, {
             method: "POST",
