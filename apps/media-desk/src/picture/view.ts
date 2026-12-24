@@ -11,6 +11,8 @@ export interface SeenThing {
   readonly lit?: boolean;
   /** Not in the visitor's previous answer. */
   readonly new?: true;
+  /** Only for a thing in or on another: what holds it, as the look names it. */
+  readonly holder?: { readonly id: string; readonly name: string };
 }
 
 export interface SeenPerson {
@@ -57,23 +59,25 @@ export function decodeAnswer(value: unknown): PrivateGameAnswer {
   return decodePrivateGameAnswer(value, "answer");
 }
 
-function thing(
-  entry: { id: string; name: string; lit?: boolean },
-  known: ReadonlySet<string> | undefined,
-): SeenThing {
+type Entry = { id: string; name: string; lit?: boolean; container?: { id: string; name: string } };
+
+function thing(entry: Entry, known: ReadonlySet<string> | undefined): SeenThing {
   return {
     id: entry.id,
     name: entry.name,
     ...(entry.lit === undefined ? {} : { lit: entry.lit }),
     ...(known === undefined || known.has(entry.id) ? {} : { new: true as const }),
+    ...(entry.container === undefined
+      ? {}
+      : { holder: { id: entry.container.id, name: entry.container.name } }),
   };
 }
 
 interface Now {
   place: string;
   light: Light;
-  things: { id: string; name: string; lit?: boolean }[];
-  carried: { id: string; name: string; lit?: boolean }[];
+  things: Entry[];
+  carried: Entry[];
   people: PrivateGameAnswer["people"];
 }
 

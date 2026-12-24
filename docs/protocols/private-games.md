@@ -428,8 +428,16 @@ same entry it would have in `look.entities` in the same light. In the light, eac
 member of a group gives its own entry, reading as the group's entry. A light source's entry in
 `look.entities`, `inventory` and look's `things` carries `lit`, true while it burns for this
 player, a group's entry while any of its lights burns, and a light in an open container is
-listed with its `lit` though `look.entities` lists only loose things; in a cave or an
-expedition, only the game's own light can burn. Other entries have no `lit`. Lighting or putting out a light shows in the same answer,
+listed with its `lit`; in a cave or an
+expedition, only the game's own light can burn. Other entries have no `lit`.
+A thing put in or on an open container (one that shows what it holds) is in `look.entities`
+after the loose things, with `container: {id, name}` and the holder's `proper` or `article`,
+naming what holds it as look shows that holder, for every player who sees that place, on the
+answer that wins too. A shut container's contents, the dark and another place keep it out of
+the look as they keep out anything else. A group's handle can repeat: one entry for its loose
+members and one, with its `container`, for each holder of others. Taken back, it is in
+`inventory` and gone from `look.entities`. The client SDK's `decodePrivateGameAnswer` and `/mcp` carry `container` as
+they are. Lighting or putting out a light shows in the same answer,
 in daylight too. Action entries show the submitted action with a normalized
 kind. Hearing entries contain the change, text and cause. The host keeps raw sensory facts,
 resolved targets and world state private. Reads never advance play. A control or an accepted

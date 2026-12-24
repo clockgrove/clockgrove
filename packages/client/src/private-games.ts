@@ -459,7 +459,13 @@ function look(value: unknown, path: string) {
       entities: list(
         fields(
           { id: string, name: string, description: string },
-          { damageEventId: string, lit: boolean, ...reading },
+          {
+            damageEventId: string,
+            lit: boolean,
+            ...reading,
+            // A thing in an open container: what holds it, as look shows that holder.
+            container: fields({ id: string, name: string }, reading),
+          },
         ),
       ),
     },
