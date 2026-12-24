@@ -872,6 +872,8 @@ export function openPrivateGames(options: {
       .setIssuer(guest.issuer)
       .setAudience(guest.audience)
       .setSubject(subject)
+      // Times are whole seconds, so the id keeps two tokens for one guest apart.
+      .setJti(crypto.randomUUID())
       .setIssuedAt()
       .setExpirationTime("365d")
       .sign(base64url.decode(store.key));

@@ -59,6 +59,10 @@ const after = `${common}
 const host = await connect(HOST);
 const resumed = await host.call("resume_game", { gameId: GAME });
 const { token } = resumed;
+// Three at once share a second, and each token is still a fresh one for the same guest.
+const again = await Promise.all(
+  [1, 2, 3].map(async () => (await host.call("resume_game", { gameId: GAME })).token)
+);
 const why = async (program, gameId) => {
   const { ok, status, error, reason } = await program.call("resume_game", { gameId });
   return ok === false ? [status, error, reason] : "accepted";
@@ -78,6 +82,8 @@ console.log(JSON.stringify({
   resumed: [
     resumed.gameId, resumed.answer.guestId, subject(token), resumed.answer.turn, resumed.assists
   ],
+  fresh: new Set([token, ...again]).size,
+  sameGuest: again.every((each) => subject(each) === subject(token)),
   won: [won.turn, won.outcome],
   journal,
   ended: await why(host, GAME),
@@ -169,6 +175,8 @@ it("resumes a program's guest over /mcp in a new process and refuses everyone el
     const notHost = [403, "not-host", "Only the program that started this game can resume it."];
     expect(resumed).toEqual({
       resumed: [started.gameId, started.guestId, started.subject, 2, true],
+      fresh: 4,
+      sameGuest: true,
       won: [3, "won"],
       ended: [409, "game-finished", "This game has ended."],
       otherProgram: notHost,
