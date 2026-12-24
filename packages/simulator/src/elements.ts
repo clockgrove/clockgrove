@@ -407,7 +407,7 @@ export function stepElements(
   // Pieces start as wet, as hot and as far burned as the thing was.
   for (const [piece, whole] of world.pieces) {
     const { holds: _, amount: __, ...state } = draft[whole] ?? {};
-    if (draft[piece]) draft[piece] = { ...draft[piece], ...state };
+    if (draft[piece]) draft[piece] = { ...rules.start.things[piece]!, ...state };
   }
   if (world.restored !== undefined && draft[world.restored]) {
     const thing = draft[world.restored]!;

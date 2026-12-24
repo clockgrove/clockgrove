@@ -202,5 +202,10 @@ it("the pieces of a burning, wet or hot thing start as it was", async () => {
     "beacon.chair.piece-2",
     "beacon.chair.heap",
   ]);
+  // Put back and broken again, the stool leaves boards, not the ash of the first ones.
+  act({ kind: "restore", objectId: decodeOpaqueId("beacon.chair", "ObjectId") });
+  const again = act({ kind: "hit", toolId: lantern, targetId: stool });
+  expect(again.facts?.some(({ subject }) => subject === board("chair"))).toBe(true);
+  expect(states(again, board("chair"))).toEqual([]);
   expect(world.replay(session.snapshot().journal)).toEqual(session.snapshot());
 });
