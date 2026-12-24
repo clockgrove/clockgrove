@@ -4,7 +4,11 @@ import { readFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { decodePrivateGameAnswer, MediaDeskPictures } from "@clockgrove/client";
+import {
+  decodePrivateGameAnswer,
+  MediaDeskPictures,
+  type PrivateGameAnswer,
+} from "@clockgrove/client";
 import {
   type ClientPresents,
   decodeOpaqueId,
@@ -44,8 +48,8 @@ export const answers = JSON.parse(
 ) as {
   ada: unknown[];
 };
-export const before = decodePrivateGameAnswer(answers.ada[0]);
-export const answer = decodePrivateGameAnswer(answers.ada[1]);
+const before = decodePrivateGameAnswer(answers.ada[0]);
+export const answer: PrivateGameAnswer = decodePrivateGameAnswer(answers.ada[1]);
 
 /** The visitor fixture pack, its visitor policy allowing these media kinds. */
 async function pack(allowedMedia: readonly string[]): Promise<FixtureSource> {
