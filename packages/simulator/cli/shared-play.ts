@@ -7,6 +7,7 @@ import {
   SCENARIO_LIMITS,
 } from "../src/index.js";
 import { holderOf } from "../src/private-game.js";
+import { helpKey } from "../src/private-game-together.js";
 import { actions, sensesKey } from "../src/walkthrough.js";
 import { failed, succeed } from "./envelope.js";
 
@@ -109,6 +110,8 @@ export function checkSharedPlay(
       carried.flatMap(([objectId, by]) => (guests.includes(by) ? [] : [objectId])).sort(),
       visitors.sort(),
       taught,
+      // Asks and help in force: who lifts with whom, holds or steadies for whom.
+      helpKey(turn.helping),
     ]);
   };
 
@@ -410,6 +413,8 @@ function told(policy: PrivateGameDefinition["policy"], step: Step) {
         return `recalls ${name(action.objectId)}`;
       case "give":
         return `gives ${name(action.objectId)} to ${action.characterId}`;
+      case "accept":
+        return `says yes to ${action.personId}`;
       case "put":
         return `puts ${name(action.objectId)} in ${name(action.containerId)}`;
       case "use":

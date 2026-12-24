@@ -26,7 +26,6 @@ import {
   lifecycleDisagreement,
   lifecycleForKind,
   type NamedRandomState,
-  physicalWorldState,
   plantStageIndex,
   plotDisagreement,
   plotOwnerDisagreement,
@@ -47,6 +46,7 @@ import {
 } from "@clockgrove/domain";
 import {
   canonicalBytes,
+  checkWholeWorld,
   createDeterministicIdSource,
   createWorldSchedules,
   executeWorldKernel,
@@ -55,6 +55,7 @@ import {
   type WorldCommand,
   type WorldKernelInput,
   worldRegistryIdentity,
+  worldStateFingerprint,
 } from "@clockgrove/kernel";
 import {
   type ActorDefinitionDocument,
@@ -156,9 +157,14 @@ export function behaviorPackOf(
     packId: pack.id,
     packVersion: pack.version,
     contentHash: artifact.contentHash,
-    archetypes: pack.archetypes.map((entry) => `${entry.id}@${entry.version}`),
+    archetypes: pinnedArchetypes(pack),
     policy,
   };
+}
+
+/** The pack's pinned archetypes, `id@version`, as the kernel names them. */
+export function pinnedArchetypes(pack: ValidatedWorldPack): readonly string[] {
+  return pack.archetypes.map((entry) => `${entry.id}@${entry.version}`);
 }
 
 class Refusal extends Error {
@@ -863,6 +869,20 @@ async function execute(
     decisionTraces.push(...outcome.result.decisionDrafts);
   }
 
+  // Acts check only their place, so the seeded world, which a born world starts from, passes every
+  // state check over the whole of it here. A world with no behaviour policy runs no acts; it passes
+  // the checks that read no policy.
+  const refused =
+    behaviorPack === null
+      ? checkWholeWorld(state, { archetypes: pinnedArchetypes(pack) })
+      : checkWholeWorld(state, behaviorPack, schedules as readonly unknown[]);
+  if (refused !== undefined)
+    refuse(
+      "INVALID_INITIAL_STATE",
+      "manifest",
+      `the seeded world fails ${refused.check ?? refused.code} at ${refused.path}`,
+    );
+
   const serializedRandom = serializeNamedRandomState(randomState);
   const projection = await ports.sha256(
     canonicalBytes({
@@ -966,10 +986,10 @@ export async function seedGenesis(
       },
       state: run.state,
       // State hashes cover the physical state only, without private cognition (issue 483).
-      initialStateHash: await hash(physicalWorldState(run.initial)),
+      initialStateHash: worldStateFingerprint(run.initial),
       seedProjection: { expected: pack.expectedSeedProjectionHash, actual: run.projection },
       randomState: run.randomState,
-      finalStateHash: await hash(physicalWorldState(run.state)),
+      finalStateHash: worldStateFingerprint(run.state),
     };
     // Frozen before it is hashed, so the encoder keeps each part's text for the bundle's bytes below.
     const withoutHash = deepFreeze(fields);

@@ -327,17 +327,24 @@ it("remembers a gift it saw by the recipient's name, and each visitor's name as 
   ana.act({ kind: "pickup", objectId: axe });
   const bo = ana.read().people.find(({ name }) => name === "Bo")!;
   expect(ana.act({ kind: "give", objectId: axe, characterId: bo.id }).refusal).toBeUndefined();
+  const yes = {
+    kind: "accept",
+    personId: "visitor-person-1",
+    help: "give",
+    objectId: axe,
+  } as const;
+  expect(joined.session.act(yes).refusal).toBeUndefined();
   const asked = joined.session.characterTalk({ characterId: "beacon.master" });
   if (!asked.ok) throw new Error(asked.refusal.reason);
   const ana1 = '"Ana - I saw a lantern. - Ana"';
   expect(asked.request.memories.slice(-2)).toEqual([
     `I saw ${ana1} take the Axe.`,
-    `I saw ${ana1} give the Axe to "Bo".`,
+    `I saw "Bo" take the Axe from ${ana1}.`,
   ]);
   const { prompt } = characterTalkPrompt(asked.request);
   expect(prompt.split("\n").some((line) => line.startsWith("- I saw a lantern"))).toBe(false);
   // The model is sent each visitor as an alias, never the name they chose.
-  expect(prompt).toContain("- I saw visitor 1 give the Axe to visitor 2.");
+  expect(prompt).toContain("- I saw visitor 2 take the Axe from visitor 1.");
   expect(prompt).not.toContain("Ana");
   expect(prompt).not.toContain('"Bo"');
 });

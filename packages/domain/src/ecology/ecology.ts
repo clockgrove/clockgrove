@@ -508,53 +508,202 @@ export function ecologyDisagreement(
   )
     return "state.ecology.waterHolders";
   for (const [index, holder] of (declared.waterHolders ?? []).entries()) {
-    const entry = record.waterHolders![index]!;
-    const at = `state.ecology.waterHolders[${index}]`;
-    const entity = state.entities.find((candidate) => candidate.objectId === holder.objectId);
-    if (entry.objectId !== holder.objectId || entity?.resource?.kind !== "water")
-      return `${at}.objectId`;
-    if (entity.resource.quantity > holder.capacity)
-      return `policy.ecology.waterHolders[${index}].capacity`;
-    if (entry.integratedAt !== state.simulationTime) return `${at}.integratedAt`;
+    const problem = waterDisagreement(holder, index, record.waterHolders![index]!, state);
+    if (problem !== undefined) return problem;
   }
-  const find = (id: string): WorldEntity | undefined =>
-    state.entities.find((entity) => entity.objectId === id);
   if (record.perishables.length !== declared.perishables.length) return "state.ecology.perishables";
   if (record.plants.length !== declared.plants.length) return "state.ecology.plants";
   for (const [index, holder] of declared.perishables.entries()) {
-    const entry = record.perishables[index]!;
-    const at = `state.ecology.perishables[${index}]`;
-    if (entry.objectId !== holder.objectId) return `${at}.objectId`;
-    const entity = find(holder.objectId);
-    if (entity === undefined) return `${at}.objectId`;
-    if (entity.resource?.kind !== "food") return `${at}.objectId`;
-    const holds = entity.resource.quantity > 0;
-    if (!holds && entry.arrivedAt !== null) return `${at}.arrivedAt`;
-    if (holds && entry.arrivedAt === null) return `${at}.arrivedAt`;
-    if (entry.arrivedAt !== null) {
-      if (entry.arrivedAt > state.simulationTime) return `${at}.arrivedAt`;
-      if (entry.arrivedAt + holder.shelfLifeMs <= state.simulationTime && entityIsActive(entity))
-        return `${at}.arrivedAt`;
-    }
+    const problem = perishableDisagreement(holder, index, record.perishables[index]!, state);
+    if (problem !== undefined) return problem;
   }
   for (const [index, plant] of declared.plants.entries()) {
-    const entry = record.plants[index]!;
-    const at = `state.ecology.plants[${index}]`;
-    if (entry.objectId !== plant.objectId) return `${at}.objectId`;
-    const entity = find(plant.objectId);
-    if (entity === undefined) return `${at}.objectId`;
-    if (plant.stages.some((stage) => stage.yield !== undefined)) {
-      if (entity.resource?.kind !== "food") return `policy.ecology.plants[${index}].objectId`;
-      const remaining = plant.stages.reduce(
-        (sum, stage, stageIndex) =>
-          sum + (stageIndex > entry.stage ? BigInt(stage.yield?.quantity ?? 0) : 0n),
-        0n,
-      );
-      if (BigInt(entity.resource.quantity) + remaining > BigInt(Number.MAX_SAFE_INTEGER))
-        return `${at}.stage`;
-    }
-    if (entry.integratedAt > state.simulationTime) return `${at}.integratedAt`;
-    if (entry.stage !== plantStageIndex(plant, entry.growingMs)) return `${at}.stage`;
+    const problem = plantDisagreement(plant, index, record.plants[index]!, state);
+    if (problem !== undefined) return problem;
   }
+  return undefined;
+}
+
+type Declarations = Readonly<{
+  waterHolders: ReadonlyMap<string, number>;
+  perishables: ReadonlyMap<string, number>;
+  plants: ReadonlyMap<string, number>;
+  /** Whether a declared plant has a stage that spoils. */
+  spoiling: boolean;
+}>;
+
+const declarationIndexes = new WeakMap<EcologyPolicy, Declarations>();
+
+/**
+ * Each declared object id's index in its list, and whether any plant spoils, built once per
+ * policy. `prepareEcologyPolicy` builds them when a world is born or opened, so no act pays for it.
+ */
+function declarationsOf(declared: EcologyPolicy): Declarations {
+  let found = declarationIndexes.get(declared);
+  if (found === undefined) {
+    const indexOf = (items: readonly { readonly objectId: string }[] | undefined) =>
+      new Map((items ?? []).map((item, index) => [item.objectId as string, index]));
+    found = Object.freeze({
+      waterHolders: indexOf(declared.waterHolders),
+      perishables: indexOf(declared.perishables),
+      plants: indexOf(declared.plants),
+      spoiling: declared.plants.some((plant) =>
+        plant.stages.some((stage) => stage.spoils === true),
+      ),
+    });
+    declarationIndexes.set(declared, found);
+  }
+  return found;
+}
+
+/**
+ * Prepares what an act on a place reads of an ecology policy (its declarations by id, whether a
+ * plant spoils) once, from the whole policy, so an act never traverses the declarations (#1964).
+ * The policy is immutable once validated.
+ */
+export function prepareEcologyPolicy(declared: EcologyPolicy | undefined): void {
+  if (declared !== undefined) declarationsOf(declared);
+}
+
+/**
+ * The declared plants among `ids`, in declared order, found through the prepared policy's index:
+ * the cost is that of `ids`, never of the declarations (#1964).
+ */
+export function declaredPlantsAmong(
+  declared: EcologyPolicy,
+  ids: Iterable<string>,
+): readonly EcologyPolicy["plants"][number][] {
+  const index = declarationsOf(declared).plants;
+  const at: number[] = [];
+  for (const id of ids) {
+    const found = index.get(id);
+    if (found !== undefined) at.push(found);
+  }
+  return at.sort((left, right) => left - right).map((found) => declared.plants[found]!);
+}
+
+/** Whether a declared plant has a stage that spoils, from the prepared policy. */
+export function ecologySpoils(declared: EcologyPolicy | undefined): boolean {
+  return declared === undefined ? false : declarationsOf(declared).spoiling;
+}
+
+/**
+ * `ecologyDisagreement` for part of a world (#1964): the records `state` holds are compared with
+ * their declarations, in declared order, and every declared thing `state` holds must have its record.
+ * Declarations whose things `state` does not hold are not read, so the cost is the part's, not the
+ * world's. A path names the declared index, which is the record's index in the whole state. Over a
+ * whole state it agrees with `ecologyDisagreement` except that it does not ask every declared thing
+ * to be there; that is asked whole when a world is born or restarted.
+ */
+export function ecologyPlaceDisagreement(
+  policy: EcologyPolicyHost,
+  state: EcologyStateHost,
+): string | undefined {
+  const declared = policy.ecology;
+  const record = state.ecology;
+  if (declared === undefined) return record === undefined ? undefined : "state.ecology";
+  if (record === undefined) return "state.ecology";
+  if ((declared.waterHolders === undefined) !== (record.waterHolders === undefined))
+    return "state.ecology.waterHolders";
+  const indexes = declarationsOf(declared);
+  const lists = [
+    ["waterHolders", declared.waterHolders ?? [], record.waterHolders ?? [], waterDisagreement],
+    ["perishables", declared.perishables, record.perishables, perishableDisagreement],
+    ["plants", declared.plants, record.plants, plantDisagreement],
+  ] as const;
+  for (const [name, items, entries, disagreement] of lists) {
+    const index = indexes[name];
+    let previous = -1;
+    for (const [position, entry] of entries.entries()) {
+      const at = index.get(entry.objectId);
+      if (at === undefined || at <= previous)
+        return `state.ecology.${name}[${at ?? position}].objectId`;
+      previous = at;
+      const problem = (
+        disagreement as (
+          item: (typeof items)[number],
+          at: number,
+          entry: (typeof entries)[number],
+          state: EcologyStateHost,
+        ) => string | undefined
+      )(items[at]!, at, entry, state);
+      if (problem !== undefined) return problem;
+    }
+  }
+  // Every declared thing the part holds keeps its record.
+  for (const entity of state.entities)
+    for (const [name, , entries] of lists) {
+      const at = indexes[name].get(entity.objectId);
+      if (
+        at !== undefined &&
+        !(entries as readonly { readonly objectId: string }[]).some(
+          (entry) => entry.objectId === entity.objectId,
+        )
+      )
+        return `state.ecology.${name}[${at}].objectId`;
+    }
+  return undefined;
+}
+
+function waterDisagreement(
+  holder: NonNullable<EcologyPolicy["waterHolders"]>[number],
+  index: number,
+  entry: NonNullable<EcologyState["waterHolders"]>[number],
+  state: EcologyStateHost,
+): string | undefined {
+  const at = `state.ecology.waterHolders[${index}]`;
+  const entity = state.entities.find((candidate) => candidate.objectId === holder.objectId);
+  if (entry.objectId !== holder.objectId || entity?.resource?.kind !== "water")
+    return `${at}.objectId`;
+  if (entity.resource.quantity > holder.capacity)
+    return `policy.ecology.waterHolders[${index}].capacity`;
+  if (entry.integratedAt !== state.simulationTime) return `${at}.integratedAt`;
+  return undefined;
+}
+
+function perishableDisagreement(
+  holder: EcologyPolicy["perishables"][number],
+  index: number,
+  entry: EcologyState["perishables"][number],
+  state: EcologyStateHost,
+): string | undefined {
+  const at = `state.ecology.perishables[${index}]`;
+  if (entry.objectId !== holder.objectId) return `${at}.objectId`;
+  const entity = state.entities.find((candidate) => candidate.objectId === holder.objectId);
+  if (entity === undefined) return `${at}.objectId`;
+  if (entity.resource?.kind !== "food") return `${at}.objectId`;
+  const holds = entity.resource.quantity > 0;
+  if (!holds && entry.arrivedAt !== null) return `${at}.arrivedAt`;
+  if (holds && entry.arrivedAt === null) return `${at}.arrivedAt`;
+  if (entry.arrivedAt !== null) {
+    if (entry.arrivedAt > state.simulationTime) return `${at}.arrivedAt`;
+    if (entry.arrivedAt + holder.shelfLifeMs <= state.simulationTime && entityIsActive(entity))
+      return `${at}.arrivedAt`;
+  }
+  return undefined;
+}
+
+function plantDisagreement(
+  plant: EcologyPolicy["plants"][number],
+  index: number,
+  entry: EcologyState["plants"][number],
+  state: EcologyStateHost,
+): string | undefined {
+  const at = `state.ecology.plants[${index}]`;
+  if (entry.objectId !== plant.objectId) return `${at}.objectId`;
+  const entity = state.entities.find((candidate) => candidate.objectId === plant.objectId);
+  if (entity === undefined) return `${at}.objectId`;
+  if (plant.stages.some((stage) => stage.yield !== undefined)) {
+    if (entity.resource?.kind !== "food") return `policy.ecology.plants[${index}].objectId`;
+    const remaining = plant.stages.reduce(
+      (sum, stage, stageIndex) =>
+        sum + (stageIndex > entry.stage ? BigInt(stage.yield?.quantity ?? 0) : 0n),
+      0n,
+    );
+    if (BigInt(entity.resource.quantity) + remaining > BigInt(Number.MAX_SAFE_INTEGER))
+      return `${at}.stage`;
+  }
+  if (entry.integratedAt > state.simulationTime) return `${at}.integratedAt`;
+  if (entry.stage !== plantStageIndex(plant, entry.growingMs)) return `${at}.stage`;
   return undefined;
 }

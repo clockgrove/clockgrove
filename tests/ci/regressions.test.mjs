@@ -12,13 +12,17 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
 import { overBudget } from "../../scripts/check-doc-budgets.mjs";
+import { affectedTests, testPackages } from "../../scripts/ci/affected.mjs";
 import { assertCommitOnMain } from "../../scripts/ci/candidate-on-main.mjs";
 import { canonicalCommands } from "../../scripts/ci/canonical-commands.mjs";
 import {
   changeScope,
   commandEnvironment,
   editedTierFiles,
+  packageTests,
+  RUNTIME_SHARES,
   shareCommands,
+  TEST_SHARES,
   unrunNotice,
 } from "../../scripts/ci/change-checks.mjs";
 import { checklist, validateExitChecklist } from "../../scripts/ci/checklist.mjs";
@@ -644,11 +648,42 @@ it("a change runs the runtime, database and replay suites only when it affects t
   // Issue 1142: with a known base, only the runtime files related to the change run.
   const base = "a".repeat(40);
   expect(shareCommands("runtime", changeScope([]), runtime, base)[0]).toEqual([
-    "test-runtime",
-    ["pnpm", "run", "test:runtime", "--changed", base],
+    "test-runtime-changed",
+    ["pnpm", "run", "test:runtime", "--changed", base, "--shard=1/3"],
   ]);
+  // The runtime files are spread over three shares; fewer files than shares stay in the first.
+  const share = (name, count) =>
+    shareCommands(name, changeScope([]), runtime, base, {}, undefined, count).map(([, argv]) =>
+      argv.at(-1),
+    );
+  expect(RUNTIME_SHARES.map((name) => share(name, 3))).toEqual([
+    ["--shard=1/3"],
+    ["--shard=2/3"],
+    ["--shard=3/3"],
+  ]);
+  expect(RUNTIME_SHARES.map((name) => share(name, 2))).toEqual([[base], [], []]);
   expect(names("database", runtime)).toEqual(["test-db", "db-verify"]);
   expect(names("database", { ...none, replay: true })).toEqual(["test-replay"]);
+});
+it("each package's tests run in exactly one share, and only those a change can affect", () => {
+  const all = testPackages();
+  const filters = (packages) =>
+    Object.keys(TEST_SHARES).flatMap((share) =>
+      packageTests(share, packages).flatMap(([, argv]) =>
+        argv.flatMap((argument) => argument.split("--filter=")[1] ?? []),
+      ),
+    );
+  expect(filters(all).sort()).toEqual([...all].sort());
+  // With no known base, the tests share runs every package the others do not name.
+  const [named, others] = [false, true].map((not) =>
+    filters(undefined).filter((name) => name.startsWith("!") === not),
+  );
+  expect(others.map((name) => name.slice(1)).sort()).toEqual(named.sort());
+  // testkit's tests read the whole checkout; a scripts change can reach every package's tests.
+  expect(affectedTests([], ["docs/README.md"])).toEqual(["@clockgrove/testkit"]);
+  expect(affectedTests([], ["scripts/test-tiers.mjs"])).toEqual(all);
+  // domain's check reads kernel, which it does not depend on (turbo.json).
+  expect(affectedTests(["@clockgrove/kernel"], [])).toContain("@clockgrove/domain");
 });
 // Pull request 1260 rewrote a tier 1 runtime test that first ran on main: tier1.yml runs tier 1
 // only after the merge. A change now runs the tier 1 files it edits, and only those, before it.
@@ -686,7 +721,10 @@ it("a change runs the tier 1 files it edits before the merge and names the tier 
     const base = "a".repeat(40);
     const suites = { runtime: true, database: false, replay: false };
     const commands = (share, tier1) => shareCommands(share, changeScope([]), suites, base, tier1);
-    const tier0 = ["test-runtime", ["pnpm", "run", "test:runtime", "--changed", base]];
+    const tier0 = [
+      "test-runtime-changed",
+      ["pnpm", "run", "test:runtime", "--changed", base, "--shard=1/3"],
+    ];
 
     // An edited tier 1 runtime file is named to test:runtime, after the unchanged tier 0 selection.
     const journey = "apps/runtime/test/journey.postgres.test.ts";

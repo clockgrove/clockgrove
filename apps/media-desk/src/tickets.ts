@@ -10,6 +10,7 @@ const DESK = "clockgrove-media-desk";
 const ALG = "EdDSA";
 const UPLOAD_TYPE = "media-ticket+jwt";
 const REQUEST_TYPES = { link: "media-link+jwt", erase: "media-erase+jwt" } as const;
+const ANSWER_TYPE = "media-answer+jwt";
 const PASS_TYPE = "media-pass+jwt";
 const BUDGET_TYPE = "media-budget+jwt";
 const RECEIPT_TYPE = "media-receipt+jwt";
@@ -40,6 +41,13 @@ export interface WorldRequest {
   readonly item: string;
   readonly jti: string;
   readonly exp: number;
+}
+/** The world asks, for its sender, what the desk answered an upload through the page. */
+export interface AnswerRequest {
+  readonly world: string;
+  readonly sender: string;
+  /** The upload ticket's `jti`. */
+  readonly ticket: string;
 }
 export interface AppealClaims {
   readonly world: string;
@@ -72,14 +80,22 @@ export function memoryUsedTokens(): UsedTokens {
   };
 }
 
+/** A world's media pass: the world (`iss`), its holder (`sub`) and the kinds it allows. */
+export interface MediaPass {
+  readonly world: string;
+  readonly holder: string;
+  readonly media: readonly string[];
+}
+
 export interface TicketBook {
   verifyUpload(token: string): Promise<UploadTicket>;
   verifyWorldRequest(token: string, purpose: "link" | "erase"): Promise<WorldRequest>;
+  verifyAnswerRequest(token: string): Promise<AnswerRequest>;
   /**
    * The media kinds a world's Settings read allowed its sender. Reused for every picture while it
    * lives, so it is not accepted once only.
    */
-  verifyPass(token: string): Promise<readonly string[]>;
+  verifyPass(token: string): Promise<MediaPass>;
   /** The world asking whether the budget is spent; it learns one boolean, so it may come again. */
   verifyBudgetRequest(token: string): Promise<void>;
   signReceipt(receipt: {
@@ -246,6 +262,22 @@ export function createTicketBook(options: {
       return request;
     },
 
+    async verifyAnswerRequest(token) {
+      const { payload, jti, exp, at } = await verifyWorldSigned(
+        token,
+        ANSWER_TYPE,
+        REQUEST_LIFETIME_S,
+        ["iss", "aud", "sub", "ticket", "iat", "exp", "jti"],
+      );
+      const request: AnswerRequest = {
+        world: text(payload.iss, "iss"),
+        sender: text(payload.sub, "sub"),
+        ticket: text(payload.ticket, "ticket"),
+      };
+      await useOnce(jti, exp, at);
+      return request;
+    },
+
     async verifyPass(token) {
       const { payload } = await verifyWorldSigned(token, PASS_TYPE, UPLOAD_LIFETIME_S, [
         "iss",
@@ -256,7 +288,11 @@ export function createTicketBook(options: {
         "exp",
         "jti",
       ]);
-      return text(payload.media, "media").split(" ");
+      return {
+        world: text(payload.iss, "iss"),
+        holder: text(payload.sub, "sub"),
+        media: text(payload.media, "media").split(" "),
+      };
     },
 
     async verifyBudgetRequest(token) {

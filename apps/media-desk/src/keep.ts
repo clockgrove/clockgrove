@@ -9,8 +9,10 @@ import type {
   Ledger,
   LedgerState,
   MediaKind,
+  PaintingShelf,
 } from "./ports.js";
 import type { UsedTokens } from "./tickets.js";
+import type { PageAnswer, PageAnswers } from "./upload.js";
 
 /** A link to a kept item lasts 5 minutes: enough to start a download. */
 export const LINK_EXPIRES_IN_S = 300;
@@ -403,7 +405,21 @@ function parseLedger(bytes: Uint8Array): { state: LedgerState; retiring: string[
         typeof appeal?.id === "string" &&
         ["open", "upheld", "overturned"].includes(appeal.status) &&
         typeof appeal.category === "string",
-    );
+    ) &&
+    (state.playerMedia === undefined ||
+      (Array.isArray(state.playerMedia) &&
+        state.playerMedia.every(
+          (hash) => typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash),
+        ))) &&
+    (state.paintings === undefined ||
+      (Array.isArray(state.paintings) &&
+        state.paintings.every(
+          (count) =>
+            typeof count?.world === "string" &&
+            typeof count.model === "string" &&
+            isCount(count.passed) &&
+            isCount(count.failed),
+        )));
   if (!ok) throw new Error("The stored ledger is not a desk ledger");
   const ids = Array.isArray(retiring) ? retiring : [];
   return { state, retiring: ids.filter((id): id is string => typeof id === "string") };
@@ -543,6 +559,72 @@ export function groveUsedTokens(
       for await (const entry of files.find({ prefix: "used/" }, limit()))
         if (entry.expiresAt !== undefined && entry.expiresAt.getTime() <= atMs)
           await sweepHash(files, entry.hash);
+    },
+  };
+}
+
+/**
+ * Answers of page uploads, shared by every desk on the store and kept across restarts until each
+ * expires. An answer names its own ticket, so no two answers share a blob, and an expired one is
+ * dropped by a sweep of its own hash, as used token claims are.
+ */
+export function grovePageAnswers(
+  store: BlobStore,
+): PageAnswers & { sweep(atMs: number): Promise<void> } {
+  const files = openFiles(store);
+  const name = (ticket: string) => `answers/${sha256(encoder.encode(ticket))}`;
+  return {
+    async record(answer, untilMs) {
+      await files.put(JSON.stringify(answer), {
+        name: name(answer.ticket),
+        contentType: "application/json",
+        expiresAt: new Date(untilMs),
+        ...limit(),
+      });
+    },
+
+    async read(ticket, atMs) {
+      const entry = await files.latest(name(ticket), limit());
+      if (entry === undefined || (entry.expiresAt?.getTime() ?? 0) <= atMs) return undefined;
+      const answer = JSON.parse(
+        new TextDecoder().decode(await readAll(await files.read(entry, limit()))),
+      ) as PageAnswer;
+      return answer.ticket === ticket ? answer : undefined;
+    },
+
+    async sweep(atMs) {
+      for await (const entry of files.find({ prefix: "answers/" }, limit()))
+        if (entry.expiresAt !== undefined && entry.expiresAt.getTime() <= atMs)
+          await sweepHash(files, entry.hash);
+    },
+  };
+}
+
+const MOMENT = /^[0-9a-f]{64}$/;
+
+/**
+ * Paintings that passed their check, in the owner's kept store as `paintings/<moment>`: asking
+ * again for a moment reads its painting back instead of painting it again.
+ */
+export function groveShelf(store: BlobStore): PaintingShelf {
+  const files = openFiles(store);
+  const name = (moment: string) => {
+    if (!MOMENT.test(moment)) throw new Error("A moment is a SHA-256 in hex");
+    return `paintings/${moment}`;
+  };
+  return {
+    async read(moment) {
+      const entry = await files.latest(name(moment), limit());
+      if (entry === undefined) return undefined;
+      const bytes = await readAll(await files.read(entry, limit()));
+      return { bytes, mediaType: entry.contentType ?? "application/octet-stream" };
+    },
+    async put(moment, painting) {
+      await files.put(painting.bytes, {
+        name: name(moment),
+        contentType: painting.mediaType,
+        ...limit(),
+      });
     },
   };
 }

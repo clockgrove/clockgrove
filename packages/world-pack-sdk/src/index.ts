@@ -57,6 +57,10 @@ export type {
   KnowHowRule,
   PrivateGameCharacter,
   PrivateGameRules,
+  SkillAct,
+  SkillOutcome,
+  SkillResult,
+  SkillTest,
   TirednessRule,
 } from "./game.js";
 export {
@@ -65,6 +69,7 @@ export {
   PRIVATE_GAME_VISITORS_CEILING,
   playedCharacter,
   playedCharacterMessage,
+  SKILL_RESULTS,
 } from "./game.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";
@@ -120,6 +125,14 @@ export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";
 export type { MobilityPolicyBinding, VisitorMobility } from "./mobility-policy.js";
 export { describePerception, type PerceptionDescriptionInput } from "./perception-description.js";
+export {
+  parseRounds,
+  ROUND_ORDER_KINDS,
+  ROUND_ORDERS_CEILING,
+  ROUND_WAIT_CEILING_MINUTES,
+  type RoundOrderKind,
+  type RoundRules,
+} from "./rounds.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {
