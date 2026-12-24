@@ -19,7 +19,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
-import { sha256Hex } from "@clockgrove/kernel";
+import { CONSOLIDATION_PAGE, sha256Hex } from "@clockgrove/kernel";
 import {
   PostgreSqlManagementReaders,
   PostgreSqlWorldAuthorizationReader,
@@ -88,12 +88,19 @@ const EXTERNAL_EFFECTS_QUEUE = "local-external-effects";
  */
 const EXTERNAL_EFFECTS_RETRIES = 30;
 
+/**
+ * Decision: four consolidation pages. A village whose residents all remember one event starts a whole
+ * page of workflows at once, a connection each, and a bridge at its default of 16 cuts off the
+ * requests beside them, which the world then refuses as unauthenticated. Below PostgreSQL's own 100.
+ */
+const WORLD_CONNECTIONS = 4 * CONSOLIDATION_PAGE;
+
 export interface LocalDatabaseFixture {
   tools: { psql: string };
   environment: Record<string, string>;
   withLoopbackTransport<T>(
     operation: (port: number) => Promise<T>,
-    options?: { readonly reuseSessions?: boolean },
+    options?: { readonly connections?: number; readonly reuseSessions?: boolean },
   ): Promise<T>;
 }
 
@@ -783,6 +790,7 @@ export async function runLocalWorld(
                 ...(options.mediaDesk && {
                   MEDIA_DESK: JSON.stringify(options.mediaDesk.desk),
                   MEDIA_DESK_SIGNING_JWK: JSON.stringify(options.mediaDesk.signingKey),
+                  MEDIA_DESK_ISSUER: "clockgrove-local",
                 }),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
                 // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
@@ -888,6 +896,16 @@ export async function runLocalWorld(
                   }),
               mcp: mcpFixtureEndpoints(),
             });
+            // A running local world looks once a minute, as its private games do.
+            let syncing = Promise.resolve();
+            const catchUp = setInterval(() => {
+              syncing = syncing
+                .then(async () => {
+                  await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
+                })
+                .catch(() => undefined);
+            }, 60_000);
+            if (!options.mediaDesk) clearInterval(catchUp);
             let bound: NodeJS.Timeout | undefined;
             await Promise.race([
               stop,
@@ -896,11 +914,14 @@ export async function runLocalWorld(
               }),
             ]);
             clearTimeout(bound);
+            clearInterval(catchUp);
+            await syncing;
           } finally {
             await Promise.all([runtime.dispose(), ...clients.map((client) => client.close())]);
           }
         };
         await fixture.withLoopbackTransport(serve, {
+          connections: WORLD_CONNECTIONS,
           reuseSessions:
             options.reuseSessions ?? (!provided && !!process.env[sharedServerVariable]),
         });

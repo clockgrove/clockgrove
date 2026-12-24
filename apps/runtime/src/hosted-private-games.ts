@@ -9,6 +9,7 @@ import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
 import {
+  type ForgetGone,
   type MediaDeskSettings,
   type PrivateGameDesk,
   privateGameDesk,
@@ -97,6 +98,7 @@ type Served = {
   readonly digest: string;
   readonly fetch: (request: Request) => Promise<Response>;
   readonly verify: CallerVerifier;
+  readonly forgetGone: ForgetGone;
 };
 
 /**
@@ -168,11 +170,19 @@ export class PrivateGameHost {
 
   /**
    * The object's alarm: retire what expired, do the desk work that is due, and wait for the next. It
-   * needs only the settings and the store, so a superseded definition's object still erases.
+   * needs only the settings and the store, so a superseded definition's object still erases; taking a
+   * thing out of a saved game needs the definition too, which waits if it can't be read.
    */
   async alarm(): Promise<void> {
     this.store.expiry();
-    if (this.desk) await sweepMediaDesk(this.store, this.desk);
+    if (this.desk) {
+      const digest = this.store.media.served();
+      if (digest !== undefined) this.served ??= this.open(digest);
+      const served = await this.served?.catch(() => undefined);
+      if (served === undefined || served instanceof Response) this.served = undefined;
+      const forget = served instanceof Response ? undefined : served?.forgetGone;
+      await sweepMediaDesk(this.store, this.desk, forget);
+    }
     const next = this.due();
     if (next !== undefined) await this.state.storage.setAlarm(toPlatform(next));
   }
@@ -218,7 +228,8 @@ export class PrivateGameHost {
       undefined,
       this.talk?.(definition),
     );
-    return { digest, fetch, verify: verifyToken };
+    this.store.media.served(digest);
+    return { digest, fetch, verify: verifyToken, forgetGone: games.forgetGone };
   }
 
   async fetch(request: Request): Promise<Response> {

@@ -108,6 +108,7 @@ describe("the desk's configuration is checked before it starts", () => {
     ["MEDIA_DESK_KEEP_URI", "s3://owner-bucket/media-desk/hold/kept?region=eu-west-1"],
     ["MEDIA_DESK_KEEP_URI", "s3://owner-bucket/media-desk?region=eu-west-1"],
     ["MEDIA_DESK_OWNER_TOKEN", "short"],
+    ["MEDIA_DESK_WORLD_URL", "http://world.example"],
     [
       "MEDIA_DESK_DESCRIBE_PRICE",
       JSON.stringify({ inputMicrousdPerToken: 1, outputMicrousdPerToken: 5, client: "x" }),

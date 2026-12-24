@@ -947,7 +947,27 @@ export function resolveVisitorSpeechAudience(
   modality: "sound" | "sight",
   policy: Readonly<Record<string, unknown>>,
 ): ReadonlySet<string> {
-  const actorId = `scene:${speakerPersonaId}`;
+  return speechAudience(state, spaceId, `scene:${speakerPersonaId}`, modality, policy, true);
+}
+
+/** Who hears a resident in full when it says something aloud from where it stands. */
+export function resolveResidentSpeechAudience(
+  state: WorldState,
+  spaceId: string,
+  speakerActorId: string,
+  policy: Readonly<Record<string, unknown>>,
+): ReadonlySet<string> {
+  return speechAudience(state, spaceId, speakerActorId, "sound", policy, false);
+}
+
+function speechAudience(
+  state: WorldState,
+  spaceId: string,
+  actorId: string,
+  modality: "sound" | "sight",
+  policy: Readonly<Record<string, unknown>>,
+  anchored: boolean,
+): ReadonlySet<string> {
   const event = {
     type: "visitor.speech",
     eventId: "visitor.speech",
@@ -959,9 +979,12 @@ export function resolveVisitorSpeechAudience(
     regionIds: [],
   };
   try {
-    const audience = resolve(event, perceptionStateAtEvent(state, event.type), policy, {
-      anchor: { observerId: actorId, spaceId },
-    });
+    const audience = resolve(
+      event,
+      perceptionStateAtEvent(state, event.type),
+      policy,
+      anchored ? { anchor: { observerId: actorId, spaceId } } : {},
+    );
     return new Set(
       audience.perceptions
         .filter((item) => item.observerId !== actorId && item.detailLevel === "full")

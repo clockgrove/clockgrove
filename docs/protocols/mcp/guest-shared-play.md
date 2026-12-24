@@ -7,15 +7,16 @@ Otherwise `guests-not-shared`.
   Pass `token` thereafter. Suggestions include `placeId`.
 - `shared_look {placeId?}` lists place, exits, things, people, actions by id.
 - `shared_go {exit,key?}`.
-- `shared_attempt {text,key?}` (referee, verbatim input).
+- `shared_attempt {text,key?}` (referee; verbatim).
 - `shared_say`/`shared_emote {text,key?}` (aloud/attributed).
 - `shared_whisper {personId,text,key?}` (confirms listener name).
+- [`shared_talk {personId,text,talkId?}`](../guest-talk.md).
 - `shared_wait {placeId?}`.
 - `shared_commons {kind,...}` [builds/makes/votes/farms/trades](../../../packages/kernel/docs/commons.md#on-a-live-world).
 - `shared_bring {item,key?}`/`shared_play {target,key?}` [bring/play media](../media-desk.md#bringing-it-into-the-world).
 - `shared_media`/`shared_media_page`/`shared_media_bring`: [desk](../media-desk.md#the-upload-page) notice, tickets, link, file. [`shared_media_delete {thingId?,item?}`](../media-desk.md#deleting-it).
 - `shared_plot {plotId?,since?}` reads [your plot](../../../packages/kernel/docs/commons.md#visitor-plots) or open plots.
-- `shared_retry {retry}` accepts that [guest’s](../../world-and-play.md#player) exact command within five minutes (else `invalid-retry`).
+- `shared_retry {retry}` resends that [guest’s](../../world-and-play.md#player) command within five minutes (else `invalid-retry`).
 - `shared_open {eventIds,day?}` returns perceived `events` as
   `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
   Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
@@ -26,7 +27,7 @@ Otherwise `guests-not-shared`.
 People match private play. Calls deliver unread [descriptions](../scene-protocol.md) (`perceived`)
 and `speech` (`kind`: `say`, `emote`, `whisper`). Pending/refused consume neither.
 `items` preserves engine order (`{category,text|speech,eventIds}`; joins/moves add
-`personId`,`placeId`; text names). Rejoining storytellers cite eventIds, prioritizing player interests; no engine ranking/model calls.
+`personId`,`placeId`; text names). Rejoining storytellers cite eventIds, prioritizing player interests; no ranking/model calls.
 
 [Guest tokens](../private-games/hosted.md) identify distinct journal/Why principals
 (`guest:<sha256>`) and personas (`persona-guest-…`) via `clockgrove_guest_admission` only,

@@ -10,6 +10,7 @@ import {
   type ContextInputs,
   type ContextSource,
   type ConversationParticipant,
+  type ConversationRefusalCode,
   ConversationRefusedError,
   type ConversationResponse,
   type ConversationStore,
@@ -647,6 +648,28 @@ export class PostgreSqlConversationStore implements ConversationStore {
         throw new ConversationRefusedError("conversation_not_found");
       throw error;
     }
+  }
+
+  async turnModeration(
+    participant: ConversationParticipant,
+    scope: BrowserScope,
+    actorId: ObjectId,
+    sessionId: string | null,
+    messageId: string,
+  ): Promise<ConversationRefusalCode | undefined> {
+    return this.transaction(participant, async () => {
+      const sanction = await principalTurnSanction(
+        this.client,
+        scope,
+        sessionId ?? "",
+        messageId,
+        this.conveysWarnings,
+      );
+      if (sanction !== null) return `principal_${sanction}` as const;
+      return (await actorMuted(this.client, scope, actorId, sessionId))
+        ? "conversation_muted"
+        : undefined;
+    });
   }
 
   async acceptTurn(

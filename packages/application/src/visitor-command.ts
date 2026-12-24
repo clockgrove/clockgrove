@@ -33,6 +33,7 @@ import {
   commonsVisitorMap,
   decideVisitorAction,
   replayVisitorTransition,
+  resolveResidentSpeechAudience,
   resolveVisitorSpeechAudience,
   type VisitorMap,
   type VisitorTransition,
@@ -40,6 +41,7 @@ import {
 } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
 import {
+  VISITOR_ANSWER,
   VISITOR_BRING,
   VISITOR_COMMONS,
   VISITOR_PLAY,
@@ -68,7 +70,7 @@ export interface InstalledVisitorPolicy {
 }
 
 function speechKind(type: string) {
-  if (type === "visitor.say") return "say";
+  if (type === "visitor.say" || type === VISITOR_ANSWER) return "say";
   if (type === "visitor.emote") return "emote";
   if (type === "visitor.whisper") return "whisper";
   return undefined;
@@ -79,6 +81,8 @@ interface Speech {
   readonly text: string;
   readonly recipientPersonaId?: WorldPersonaId;
   readonly recipientActorId?: ObjectId;
+  /** The resident who says it, answering the visitor whose command this is. */
+  readonly speakerActorId?: ObjectId;
 }
 
 /** Visitor speech the runtime accepts: 1 to 512 well-formed characters, not only spaces, no NUL. */
@@ -527,7 +531,8 @@ export function visitorAction(
       kind &&
       "text" in payload &&
       validSpeechText(payload.text) &&
-      Object.keys(payload).length === (kind === "whisper" ? 3 : 2)
+      Object.keys(payload).length ===
+        (kind === "whisper" || command.type === VISITOR_ANSWER ? 3 : 2)
     ) {
       const speech: Speech = {
         kind,
@@ -535,6 +540,12 @@ export function visitorAction(
         ...(kind === "whisper"
           ? speechRecipient("recipient" in payload ? payload.recipient : undefined)
           : {}),
+        ...(command.type === VISITOR_ANSWER && {
+          speakerActorId: decodeOpaqueId(
+            "actorId" in payload ? payload.actorId : undefined,
+            "ObjectId",
+          ),
+        }),
       };
       return (anchor) =>
         anchor === null
@@ -722,19 +733,24 @@ export function witnessedSpeech(
   speaker: WorldPersonaId,
   policy: WorldPerceptionPolicy | undefined,
 ): VisitorSpeech {
-  const { recipientActorId } = speech;
+  const { recipientActorId, speakerActorId } = speech;
   if (speech.kind === "whisper" && recipientActorId === undefined)
     return { ...speech, spaceId, witnesses: [] };
   // Onlookers of a whisper to a character see it happen, as they would see an emote.
-  const local = visitorWitnesses(state, spaceId).arrivals.filter((id) => id !== recipientActorId);
-  if (!policy) return { ...speech, spaceId, witnesses: local };
-  const audience = resolveVisitorSpeechAudience(
-    state,
-    spaceId,
-    speaker,
-    speech.kind === "say" ? "sound" : "sight",
-    policy.policy,
+  const local = visitorWitnesses(state, spaceId).arrivals.filter(
+    (id) => id !== recipientActorId && id !== speakerActorId,
   );
+  if (!policy) return { ...speech, spaceId, witnesses: local };
+  const audience =
+    speakerActorId === undefined
+      ? resolveVisitorSpeechAudience(
+          state,
+          spaceId,
+          speaker,
+          speech.kind === "say" ? "sound" : "sight",
+          policy.policy,
+        )
+      : resolveResidentSpeechAudience(state, spaceId, speakerActorId, policy.policy);
   const declared = new Set(policy.actors);
   const witnesses = local.filter((id) => declared.has(id) && audience.has(id));
   // A recipient the installed policy keeps from hearing in full (occluded, denied or reduced) catches no
@@ -771,6 +787,14 @@ export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
   const { kind, text } = payload;
   if ((kind === "say" || kind === "emote") && Object.keys(payload).length === 4)
     return { kind, text, spaceId, witnesses };
+  if (kind === "say" && "speakerActorId" in payload && Object.keys(payload).length === 5)
+    return {
+      kind,
+      text,
+      spaceId,
+      witnesses,
+      speakerActorId: decodeOpaqueId(payload.speakerActorId, "ObjectId"),
+    };
   const unheard = "recipientUnheard" in payload;
   if (
     kind === "whisper" &&

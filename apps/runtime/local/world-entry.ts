@@ -33,6 +33,7 @@ import worker, {
   IngestionWorkflow as ProductionIngestionWorkflow,
   McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
+  syncMediaDesk,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
 import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
@@ -266,6 +267,8 @@ const ledgerReads = new Set([
 
 export default {
   ...worker,
+  /** Nothing fires a cron here: `world.ts` runs this to catch up with the world's media desk. */
+  scheduled: (_controller: unknown, env: LocalEnvironment) => syncMediaDesk(env),
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
     const { pathname, searchParams } = new URL(request.url);
     const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;

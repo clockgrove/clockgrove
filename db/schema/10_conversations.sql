@@ -965,7 +965,8 @@ CREATE FUNCTION clockgrove.runtime_delivery_authorized(t text, w text, tl text, 
     WHERE cs.tenant_id=t AND cs.world_id=w AND cs.timeline_id=tl AND (s IS NULL OR cs.space_id=s)
       AND cs.actor_id=a AND cp.principal_id=p AND cs.state<>'deleted'
       AND clockgrove.membership_in_force(m) AND 'runtime:world-observe'=ANY(m.grants)
-      AND m.privacy_ceiling->'allowedCategories' ? 'conversation')
+      -- A shared guest holds no conversation category: only its talk aloud opens a session (issue 2192).
+      AND (m.privacy_ceiling->'allowedCategories' ? 'conversation' OR 'world-guest'=ANY(m.roles)))
 $$;
 
 -- The conversation protocol's AI disclosure item, worded by the world's installed pack policy
