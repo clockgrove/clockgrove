@@ -32,8 +32,8 @@ import {
 } from "./world-owner/native-harness.js";
 
 // pnpm run qualify:wave3:load-curves only (scripts/ci/qualify-wave3-load-curves.mjs), alone on the
-// host: the Wave 3 §19 hot-space, busy-place and catch-up-storm curves through the native workerd/PostgreSQL
-// owner path. Every value is read from the §20 metrics the owners record and the `*_answered`
+// host: the Wave 3 §19 hot-space, busy-place and catch-up-storm curves through the native
+// workerd/PostgreSQL owner path. Every value is read from the §20 metrics the owners record and the `*_answered`
 // records the Worker writes; the curves and budget trips are assembled by that script.
 
 const FILE = "apps/runtime/test/load-curves.long-run.test.ts";
@@ -43,7 +43,8 @@ const HOT_SPACE_COMMANDS = 32;
 /**
  * The busy place: closed-loop clients on one place whose clock runs and whose keeper reacts to each
  * act, for this long at each level, with the owner's database next door and then this far away each
- * way (issue 1968, decision of 2026-12-23 21:00).
+ * way (issue 1968, decision of 2026-12-23 21:00). Decision: 4 s a level, so all twelve take under a
+ * minute.
  */
 const BUSY_PLACE_CLIENTS = [1, 8, 32];
 const BUSY_PLACE_MS = 4_000;

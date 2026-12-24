@@ -649,9 +649,9 @@
   },
   "test/load-curves.long-run.test.ts": {
     "tier": 2,
-    "seconds": 207.8,
-    "claim": "Hot-space, inline catch-up and catch-up-storm load curves stay measurable through the native owner",
-    "reason": "The Wave 3 load curves: nightly. Complete pnpm run qualify:wave3:load-curves on clean candidate c862d613 measured 207.706 s, rounded up; the independently calibrated 600-second base deadline in scripts/ci/qualify-wave3-load-curves.mjs is unchanged."
+    "seconds": 367.1,
+    "claim": "Hot-space, busy-place, inline catch-up and catch-up-storm load curves stay measurable through the native owner",
+    "reason": "The Wave 3 load curves: nightly. pnpm run qualify:wave3:load-curves with the busy place took 311.7 and 367.0 s on a shared host, the slower rounded up; the independently calibrated 600-second base deadline in scripts/ci/qualify-wave3-load-curves.mjs is unchanged."
   },
   "test/material-scene.journey.contract.test.ts": {
     "tier": 0,

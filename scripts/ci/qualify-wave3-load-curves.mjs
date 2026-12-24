@@ -29,15 +29,14 @@ export const LOAD_CURVES_FILE = "wave3-load-curves.json";
 /** The directory the fixture writes its result to; set by this command. */
 export const LOAD_CURVES_DIRECTORY = "CLOCKGROVE_WAVE3_LOAD_CURVES";
 /**
- * Decision: a base of 10 minutes, about four times the slowest local run with the keepers sweep
- * (143.2 s; five times the 120.7 s before it; listed in docs/runbooks/runtime.md "Runtime budgets
- * and load curves"). The fixture runs its points one after another, so a host with slower cores (the
+ * Decision: a base of 10 minutes, 1.6 times the slowest local run with the busy place (367 s; listed
+ * in docs/runbooks/runtime.md "Runtime budgets and load curves"). The fixture runs its points one after another, so a host with slower cores (the
  * QUALITY_RUNNER class) stretches it; `hostWallTimeBound` scales the base for such a host. The first
  * run of Qualification's wave3-load-curves job re-sources it.
  */
 export const WALL_TIME_BOUND_MS = 600_000;
 export const WALL_TIME_BOUND_SOURCE =
-  "decision: about 4x the slowest local run with the keepers sweep, 143.2 s, scaled by the host's calibration against the reference host (docs/runbooks/runtime.md#runtime-budgets-and-load-curves), until the first run of Qualification's wave3-load-curves job re-sources it";
+  "decision: 10 minutes, 1.6x the slowest local run with the busy place, 367 s, scaled by the host's calibration against the reference host (docs/runbooks/runtime.md#runtime-budgets-and-load-curves), until the first run of Qualification's wave3-load-curves job re-sources it";
 
 export { CALIBRATION_REFERENCE_MS, calibrate };
 
