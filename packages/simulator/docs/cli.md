@@ -105,6 +105,8 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
 - [`pack winnability --pack <dir> [--max-positions <n>]`](private-game.md#check-winnability), covering shared play when a pack declares several visitors, [expeditions](private-game.md#expedition-winnability)
   and [caves played together](private-game.md#cave-turns). Use [`pack winnability-worst-case --pack <dir> [--max-positions <n>]`](private-game.md#cave-turns)
   to check solo play against every legal cave decision.
+- [`pack make --pack <dir> (--seed <n> | --record <file>) --out <dir>`](made-worlds.md) makes a
+  checked world from a generator pack and a seed, with no model, or replays a made world's record.
 - `pack validate --pack <dir>`: runs `validateWorldPack` and `lintWorldPack`. `result` is
   `{ packId, version, findings }`; lint `findings` are advisory and never change the exit code. An SDK
   refusal (for example `HASH_MISMATCH` with its manifest path) exits 1. A directory without a readable

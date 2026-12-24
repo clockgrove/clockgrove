@@ -194,7 +194,7 @@ export interface Desk {
    */
   mayMake(
     passToken: string,
-    kind: "picture" | "ambient_sound",
+    kind: "picture" | "ambient_sound" | "comic_strip",
   ): Promise<PassHolder | "not-allowed" | "budget-spent">;
   /** The painter and reader when making is on. */
   makers(): { readonly painter: string; readonly reader: string } | undefined;

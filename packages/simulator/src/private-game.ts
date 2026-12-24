@@ -152,6 +152,7 @@ import {
 } from "./private-game-characters.js";
 import {
   type Alongside,
+  BECAME,
   type FeedObserver,
   placeLight,
   THING_MARK,
@@ -781,6 +782,36 @@ export interface ThingHistory {
   readonly shows?: string;
 }
 
+/**
+ * One step of the chain behind a thing, as its reader perceived it. `missed` holds nothing else: a
+ * step they did not perceive is never described, whoever told them of it.
+ */
+export type WhyStep =
+  | { readonly kind: "missed" }
+  | {
+      readonly kind: "change";
+      /** How the thing was before: "The Chair was whole." */
+      readonly before: string;
+      /** What was done, by "You" or another's name: "Bo hit the Chair with the Hammer." */
+      readonly act: string;
+      /** What it did to the thing: "The Chair cracked." */
+      readonly outcome: string;
+      /** The changed thing's name. */
+      readonly thing: string;
+      /** The names of every thing `act` names, and of the changed one. */
+      readonly things: readonly string[];
+      /** The name of the visitor who acted, unless the reader did. */
+      readonly people: readonly string[];
+    }
+  /** The thing as the reader perceives it now, always last. */
+  | { readonly kind: "now"; readonly text: string; readonly thing: string };
+
+/** The chain of causes behind a thing, oldest step first. */
+export interface WhyChain {
+  readonly thing: string;
+  readonly steps: readonly WhyStep[];
+}
+
 /** What a game's visitors share: the world, its journal, its score and its turns. */
 interface Table {
   readonly gameId: string;
@@ -863,9 +894,16 @@ export interface GameAnswer extends Guest {
   readonly outcome: Turn["outcome"];
   readonly look:
     | Exclude<VisitorLook, { ok: true }>
-    | (SeenLook & {
+    | (Omit<SeenLook, "entities"> & {
         readonly entities: readonly (SeenLook["entities"][number] & {
           readonly lit?: boolean;
+          /** A thing in an open container: what holds it, as look shows that holder. */
+          readonly container?: {
+            readonly id: ObjectId;
+            readonly name: string;
+            readonly proper?: true;
+            readonly article?: string;
+          };
         })[];
       });
   readonly light: PrivateGameLight;
@@ -1055,6 +1093,12 @@ export interface PlayableGameSession extends PrivateGameSession {
    * visitor gets those their own acts made or their feed perceived, and what the thing shows.
    */
   thingHistory?(objectId?: string): ThingHistory;
+  /**
+   * The recorded causes behind the thing `thing`: the id this visitor's answer shows it under, or
+   * the pack id of one they saw change. Only what this visitor perceived is in words, the game's
+   * starter and the thing's claimer included. Undefined for a thing they perceive nothing of.
+   */
+  whyChain?(thing: string): WhyChain | undefined;
   /** What `observer`, a visitor or a character, would have perceived of every active turn. */
   feedFor?(observer: FeedObserver): PrivateGameFeedPerception[];
   /**
@@ -2734,9 +2778,12 @@ export function createPrivateGameWorld(
           .map((point) => ({ ...point, cause: at(point.cause)! })),
       );
     }
-    // Each light source in view says whether it burns, one in an open container too, under the
-    // handle look shows it by; in the dark, the exits the visitor can still take.
+    // Each light source in view says whether it burns, under the handle look shows it by; a thing
+    // in an open container is in view too and says what holds it; in the dark, the exits the
+    // visitor can still take.
     function seenLook(
+      // The turn's own policy, as its fastenings leave each lid.
+      policy: ReturnType<typeof seenPolicy>,
       look: VisitorLook,
       spaceId: SpaceId,
       state: WorldState,
@@ -2745,6 +2792,7 @@ export function createPrivateGameWorld(
     ): GameAnswer["look"] {
       if (!look.ok) return look;
       const visitor = { personaId, senses };
+      const dark = visitorDark(policy, spaceId, state, senses);
       const here = new Map(
         state.entities
           .filter(
@@ -2757,7 +2805,6 @@ export function createPrivateGameWorld(
       );
       // A group's handle burns when any of its lights here does.
       const lights = new Map<string, boolean>();
-      const contained: Extract<GameAnswer["look"], { ok: true }>["entities"][number][] = [];
       for (const item of policy.entities) {
         const entity = here.get(item.id);
         if (!item.light || !entity) continue;
@@ -2765,27 +2812,47 @@ export function createPrivateGameWorld(
         if (!view) continue;
         const burns = senses.burning.some((id) => id === item.id);
         lights.set(view.id, (lights.get(view.id) ?? false) || burns);
-        if (!entity.containment?.containerId || item.group) continue;
-        // lookAsVisitor lists only loose things; a light in an open container is in view too.
-        const reached = resolveVisitorTarget(
-          policy,
-          { state, possessions },
-          { ...visitor, spaceId },
-          view.id,
-        );
-        if (reached.ok && reached.objectId === item.id)
-          contained.push({
-            ...view,
-            description: view.description + describeUseCondition(entity.useCondition),
-          });
       }
-      const entities = [
-        ...look.entities,
-        ...contained.filter(({ id }) => !look.entities.some((entity) => entity.id === id)),
-      ].map((entity) =>
+      // lookAsVisitor lists only loose things. One in an open container is in view by the rule
+      // reach uses, once for each holder: a group's members elsewhere never hide where one lies.
+      type Entry = Extract<GameAnswer["look"], { ok: true }>["entities"][number];
+      const placed = (id: string, holderId?: string) => JSON.stringify([id, holderId]);
+      const shown = new Set<string>(look.entities.map(({ id }) => placed(id)));
+      const contained: Entry[] = [];
+      const inView = visitorInView(policy, { state, possessions }, { personaId }, spaceId);
+      const items = new Map(policy.entities.map((item) => [item.id as string, item]));
+      // How this answer names a thing in view. The dark leaves only what the visitor carries and
+      // an ungrouped light in an open container.
+      const nameOf = (item: (typeof policy.entities)[number]) => {
+        const seen = inView?.get(item.id);
+        if (!seen || (dark && !seen.held && (seen.loose || !item.light || item.group))) return;
+        return visitorItem(policy, visitor, item, !dark);
+      };
+      for (const item of policy.entities) {
+        const seen = inView?.get(item.id);
+        if (!seen || seen.loose || seen.held) continue;
+        const view = nameOf(item);
+        if (!view) continue;
+        const parent = seen.entity.containment?.containerId;
+        const holder = parent && items.get(parent);
+        const shows = holder ? nameOf(holder) : undefined;
+        if (shown.has(placed(view.id, shows?.id))) continue;
+        shown.add(placed(view.id, shows?.id));
+        // Its name as the pack reads it: the holder's own, or none for a group's.
+        const reading = shows?.name === holder?.name ? nameReading(holder!) : {};
+        contained.push({
+          ...view,
+          // A group reads as its group, as look's own entries do.
+          ...(!item.group && {
+            description: view.description + describeUseCondition(seen.entity.useCondition),
+          }),
+          ...(shows && { container: { id: shows.id, name: shows.name, ...reading } }),
+        });
+      }
+      const entities = [...look.entities, ...contained].map((entity) =>
         lights.has(entity.id) ? { ...entity, lit: lights.get(entity.id)! } : entity,
       );
-      if (!visitorDark(policy, spaceId, state, senses)) return { ...look, entities };
+      if (!dark) return { ...look, entities };
       const room = policy.spaces.find(({ id }) => id === spaceId)!;
       const exits = room.exits
         .filter(
@@ -2865,6 +2932,7 @@ export function createPrivateGameWorld(
         ...(rank && { rank }),
         outcome,
         look: seenLook(
+          policy,
           lookAsVisitor(policy, spaceId, state, possessions, {
             personaId,
             senses,
@@ -6409,19 +6477,99 @@ export function createPrivateGameWorld(
       const { happens, words } = tried.outcome;
       return remember(cause, { ...answer, skill: { ...skill, happens, words } });
     }
+    /** A thing and what it came from: a piece came from the thing whose break left it, and so on. */
+    function lineage(book: Book, objectId: string): ReadonlySet<string> {
+      const chain = new Set([objectId]);
+      for (let at: string | undefined = objectId; at; ) {
+        const piece: string = at;
+        at = book.changes.find((change) => change.pieces?.includes(piece))?.thing;
+        if (at) chain.add(at);
+      }
+      return chain;
+    }
+    /** One change as this visitor perceived it when it happened, by the feed's own rule. */
+    function whyStep(change: Book["changes"][number]): WhyStep {
+      const missed = { kind: "missed" } as const;
+      const index = turns.findIndex((turn) => turn.action === change.cause);
+      const turn = turns[index];
+      const before = turns[index - 1];
+      const spaceId = before?.places.get(guestId);
+      if (!turn?.witnessed || !before || spaceId === undefined) return missed;
+      const { witnessed } = turn;
+      const own = turn.actor === guestId;
+      const person = own ? { ...witnessed.person, name: "You" } : witnessed.person;
+      const saw = (changed: typeof witnessed.changed) => {
+        const acts = witnessNamed(
+          policy,
+          { personaId, spaceId, id: self.id },
+          { ...witnessed, person, changed: changed ?? [], before, after: turn },
+        );
+        for (const { perception, named } of acts)
+          if (perception.kind === "act" && named) return { text: perception.text, named };
+        return undefined;
+      };
+      const item = entityOf(change.thing);
+      const view = item && visitorItem(policy, { personaId, senses: turn.senses }, item, true);
+      if (!view) return missed;
+      const name = capitalized(called(view));
+      let act = saw([]);
+      if (own) {
+        // An act the feed has no words for is still the visitor's own, where they could see it.
+        const lit =
+          placeLight(policy, spaceId, before) !== "dark" ||
+          placeLight(policy, spaceId, turn) !== "dark";
+        if (!act && lit && witnessed.deed.kind === "other")
+          act = { text: `You did something to ${called(view)}.`, named: [] };
+      } else if (!saw(witnessed.changed)?.named.includes(change.thing)) return missed;
+      if (!act) return missed;
+      const things = act.named.flatMap((id) => entityOf(id)?.name ?? []);
+      const became =
+        change.how === "mend" || change.how === "restore"
+          ? `was ${change.to} again`
+          : (BECAME[change.to] ?? `was ${change.to}`);
+      return {
+        kind: "change",
+        before: `${name} was ${change.from}.`,
+        act: act.text,
+        outcome: `${name} ${became}.`,
+        thing: view.name,
+        things: [...new Set([...things, view.name])].sort(),
+        people: own ? [] : [person.name],
+      };
+    }
+    function whyChain(thing: string): WhyChain | undefined {
+      const { book } = current();
+      const answer = read();
+      const shown = shownThings(answer).find((entry) => entry.shown === thing);
+      const chain = lineage(book, shown?.entity ?? thing);
+      const changes = book.changes.filter((change) => chain.has(change.thing));
+      const steps = changes.map(whyStep);
+      // A thing their answer doesn't show must be one they saw change. A step further up its chain
+      // is no proof they know of it: they may have seen the crack and not the pieces.
+      if (!shown && !steps.some((step, i) => step.kind !== "missed" && changes[i]!.thing === thing))
+        return undefined;
+      if (shown) {
+        const condition = answer.facts?.find(
+          (fact) => fact.subject === shown.shown && fact.fact === "condition",
+        )?.words;
+        const here = shown.held
+          ? `You carry ${called(shown.view)}.`
+          : `${capitalized(called(shown.view))} is here.`;
+        steps.push({
+          kind: "now",
+          text: condition === undefined ? here : `${here} ${condition}`,
+          thing: shown.view.name,
+        });
+      }
+      // With the thing out of view the chain ends at the last step they perceived: that anything
+      // happened to it since is not theirs to know.
+      const last = steps.findLastIndex((step) => step.kind !== "missed");
+      return clonePlain({ thing, steps: steps.slice(0, last + 1) });
+    }
     function thingHistory(objectId?: string): ThingHistory {
       const { book } = current();
       const owner = journal[0]?.kind === "started" && journal[0].guestId === guestId;
-      let chain: Set<string> | undefined;
-      if (objectId !== undefined) {
-        chain = new Set([objectId]);
-        // A piece came from the thing whose break left it, and that from its own whole.
-        for (let at: string | undefined = objectId; at; ) {
-          const piece: string = at;
-          at = book.changes.find((change) => change.pieces?.includes(piece))?.thing;
-          if (at) chain.add(at);
-        }
-      }
+      const chain = objectId === undefined ? undefined : lineage(book, objectId);
       // The claimer keeps their claim on a thing while it lies broken, and so its whole record.
       const claimed = objectId !== undefined && claimerOf(book, objectId) === guestId;
       const whole = owner || claimed;
@@ -6593,7 +6741,7 @@ export function createPrivateGameWorld(
         state,
         visitor,
         issued,
-      ).map(({ item, id }) => ({ entity: item.id, shown: id }));
+      ).map(({ item, id, held, view }) => ({ entity: item.id, shown: id, held, view }));
     }
     function scene() {
       const before = current();
@@ -6736,6 +6884,7 @@ export function createPrivateGameWorld(
     const game: PlayableGameSession = {
       read: () => read(),
       thingHistory,
+      whyChain,
       standing: () => standing(table),
       act(action) {
         const ruled = action.kind === "referee" ? refereeAct(action) : undefined;

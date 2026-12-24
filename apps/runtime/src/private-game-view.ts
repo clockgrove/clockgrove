@@ -102,6 +102,8 @@ type Named = {
   article?: string;
   description: string;
   lit?: boolean;
+  /** A thing in an open container: what holds it. */
+  container?: { id: string; name: string; proper?: true; article?: string };
 };
 
 const named = <T extends Omit<Named, "lit">>(entry: T): Named & Pick<T, "id"> => ({
@@ -110,6 +112,13 @@ const named = <T extends Omit<Named, "lit">>(entry: T): Named & Pick<T, "id"> =>
   ...nameReading(entry),
   description: entry.description,
   ...("lit" in entry && typeof entry.lit === "boolean" && { lit: entry.lit }),
+  ...(entry.container && {
+    container: {
+      id: entry.container.id,
+      name: entry.container.name,
+      ...nameReading(entry.container),
+    },
+  }),
 });
 
 type KnowHowRecord = NonNullable<GameAnswer["knowHow"]>[number];

@@ -2156,6 +2156,16 @@ export function openPrivateGames(options: {
           case "why": {
             if (!searchParams.size)
               return result({ refusal: saved.refusal && explain(saved.refusal, inspect) });
+            // The causes behind a thing, in words only where this visitor perceived them.
+            const about = searchParams.get("chain");
+            if (about !== null) {
+              if (searchParams.size !== 1 || !about || about.length > 512)
+                return result({ error: "invalid-query" }, 400, "invalid-query");
+              const chain = game.whyChain?.(about);
+              if (!chain) return result({ error: "unknown-thing" }, 404, "unknown-thing");
+              const { gameId, guestId } = game.read();
+              return result({ gameId, guestId, ...chain });
+            }
             const index =
               searchParams.get("event") ??
               searchParams.get("refusal") ??
