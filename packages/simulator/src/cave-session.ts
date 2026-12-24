@@ -9,6 +9,7 @@ import {
 import { bytesEqual } from "./canonical-decode.js";
 import type { bindCave, CaveEvent, CaveRenewal, CaveState, CaveTurn } from "./cave.js";
 import { normalize } from "./cave-commands.js";
+import type { ElementChange } from "./elements.js";
 import type { GameIssuer } from "./private-game.js";
 
 type Guest = ReturnType<GameIssuer["issue"]>;
@@ -25,6 +26,8 @@ export interface CaveRecord {
   readonly message: string;
   readonly events: readonly CaveEvent[];
   readonly decisions?: readonly LiveDecisionRecord[];
+  /** What caught, went out, burned away, poured or spilled on this turn. */
+  readonly matter?: readonly ElementChange[];
 }
 
 /** Each recorded choice and visible routine behind one turn's events, in order. */
@@ -201,6 +204,7 @@ export function caveGames(cave: ReturnType<typeof bindCave>, issuer: GameIssuer)
           message: result.ok ? result.message : result.reason,
           events: renewal && renewal.turn === turn ? [renewal, ...events] : events,
           ...(decisions.length && { decisions }),
+          ...(result.ok && result.matter && { matter: result.matter }),
         };
         records.push(record);
         if (!result.ok) return result;

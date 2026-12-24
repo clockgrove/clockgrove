@@ -10,7 +10,16 @@ import {
   refusal,
   yours,
 } from "./cave-commands.js";
-import type { PrivateGameDefinition } from "./private-game.js";
+import type { ElementChange, Elements, FireCue, Where } from "./elements.js";
+import {
+  inertRefusal,
+  type PlayedAct,
+  type PlayedReach,
+  playedAct,
+  playedElements,
+  playedKey,
+} from "./played-elements.js";
+import type { PrivateGameDefinition, Refusal } from "./private-game.js";
 
 type Location = { room: string } | { holder: string } | { credit: string } | "hermit" | "tinker";
 
@@ -24,6 +33,11 @@ export interface CaveState {
   readonly homeDrops?: number;
   readonly collected: readonly string[];
   readonly won: boolean;
+  /**
+   * What the things are made of now, when the pack sorts any material. It moves no item and closes
+   * no way, so the searches carry none and no position tells two apart by it.
+   */
+  readonly elements?: Elements;
 }
 
 export interface CaveRenewal {
@@ -65,10 +79,18 @@ type Move = {
   open?: number;
   drop?: boolean;
   event?: CaveEvent;
+  element?: PlayedAct;
 };
 
 export type CaveTurn =
-  | { ok: true; state: CaveState; events: readonly CaveEvent[]; message: string }
+  | {
+      ok: true;
+      state: CaveState;
+      events: readonly CaveEvent[];
+      message: string;
+      /** What caught, went out, burned away, poured or spilled on this turn. */
+      matter?: readonly ElementChange[];
+    }
   | { ok: false; reason: string };
 
 /** Bind only a seeded, validated cave. The host supplies identities, never command text. */
@@ -156,6 +178,26 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   const darkness = `Light ${yours(lamp)} before entering the dark.`;
   const cornering = `corner ${normalize(name(tinker.actorId))}`;
   const floor = (id: string): Location => ({ room: origin.get(id)! });
+  const elementsOf = playedElements(
+    { policy, state: seed },
+    {
+      played: [
+        lightId,
+        hermit.forkId,
+        ...treasures,
+        ...tinker.trinkets,
+        ...guards.flatMap((g) =>
+          "keyId" in g ? [g.keyId] : "toolId" in g ? [g.toolId, g.targetId] : [],
+        ),
+      ],
+      bodies: new Set([
+        hermit.actorId,
+        tinker.actorId,
+        ...(policy.game?.characters ?? []).map(({ id }) => id),
+      ]),
+      called: reading.thing,
+    },
+  );
   function initial(): CaveState {
     return {
       visitors: [],
@@ -165,6 +207,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       phase: 0,
       collected: [],
       won: false,
+      ...(elementsOf && { elements: elementsOf.start }),
     };
   }
   const slot = (s: CaveState, id: string) => s.locations[index.get(id)!]!;
@@ -318,7 +361,9 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   const learnedAfter = 3; // Three visitor drops, per the cave learning rule (#1512).
   const sounding = items.flatMap((item, i) => (item.sound ? [{ item, i }] : []));
   const trinkets = tinker.trinkets.map((id) => ({ id, i: index.get(id)! }));
-  function* advance(s: CaveState, m: Move, observe = true) {
+  /** One turn of `m`; a search names no `actor`, and neither observes nor moves the elements. */
+  function* advance(s: CaveState, m: Move, actor?: string) {
+    const observe = actor !== undefined;
     const events: CaveEvent[] = m.event ? [m.event] : [];
     const visitors = m.move ? s.visitors.filter((v) => v.actor !== m.move!.actor) : s.visitors;
     const locations = m.item ? s.locations.with(m.item.index, m.item.to) : s.locations;
@@ -379,7 +424,94 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
         return typeof loc === "object" && "credit" in loc;
       }),
     };
-    return { state, events, message: m.message, ok: true } as const;
+    const turned =
+      observe &&
+      elementsOf &&
+      s.elements &&
+      elementsOf.turn(s.elements, {
+        was: whereabouts(s),
+        where: whereabouts(state),
+        actor,
+        reach: reachOf(s, actor),
+        ...(m.element && { act: m.element }),
+      });
+    return {
+      state: turned ? { ...state, elements: turned.elements } : state,
+      events,
+      message: m.message,
+      ok: true,
+      ...(turned && turned.matter.length && { matter: turned.matter }),
+    } as const;
+  }
+
+  const placeOf = (s: CaveState, actor: string) =>
+    s.visitors.find((v) => v.actor === actor)?.place ?? home;
+  /** Where each thing is: a banked treasure lies sheltered at home, out of the weather. */
+  function whereabouts(s: CaveState): ReadonlyMap<string, Where> {
+    return new Map(
+      policy.entities.map(({ id }): [string, Where] => {
+        const i = index.get(id);
+        if (i === undefined)
+          return [
+            id,
+            { spaceId: id === tinker.actorId ? tinker.route[s.phase]! : origin.get(id)! },
+          ];
+        const loc = s.locations[i]!;
+        if (loc === "hermit") return [id, { spaceId: hermitRoom, holder: hermit.actorId }];
+        if (loc === "tinker")
+          return [id, { spaceId: tinker.route[s.phase]!, holder: tinker.actorId }];
+        if ("room" in loc) return [id, { spaceId: loc.room }];
+        if ("holder" in loc) return [id, { spaceId: placeOf(s, loc.holder), holder: loc.holder }];
+        return [id, { spaceId: home, container: "" }];
+      }),
+    );
+  }
+  function reachOf(s: CaveState, actor: string): PlayedReach {
+    const spaceId = placeOf(s, actor);
+    const carried = items.flatMap(({ id }) => {
+      const loc = slot(s, id);
+      return typeof loc === "object" && "holder" in loc && loc.holder === actor ? [id] : [];
+    });
+    const near = policy.entities.flatMap(({ id }) =>
+      id !== hermit.actorId &&
+      id !== tinker.actorId &&
+      (index.has(id) ? loose(slot(s, id), spaceId) : origin.get(id) === spaceId)
+        ? [id]
+        : [],
+    );
+    return { spaceId, carried, near, ...(s.lit && carried.includes(lightId) && { lit: lightId }) };
+  }
+  /** Why `actor` cannot pour, hold or put back so now, or undefined when they can. */
+  function elementRefusal(s: CaveState, actor: string, act: PlayedAct): Refusal | undefined {
+    const reach = reachOf(s, actor);
+    if (act.kind === "restore") {
+      if (reach.spaceId !== home)
+        return { code: "policy-denied", reason: "You can put things back only from home." };
+      return s.elements?.things[act.objectId]?.ash
+        ? undefined
+        : { code: "not-broken", reason: "Nothing burned goes by that name." };
+    }
+    return elementsOf && s.elements
+      ? elementsOf.refusal(s.elements, whereabouts(s), reach, act)
+      : inertRefusal(reach, act, reading.thing);
+  }
+  /** The turn a pour, a hold or a putting back takes: the cave's own `wait`, with that act in it. */
+  function elementMove(s: CaveState, actor: string, act: PlayedAct): Move {
+    const thing = entities.has(act.objectId) ? reading.thing(act.objectId) : "";
+    const other = act.kind === "hold" ? act.targetId : act.kind === "pour" ? act.into : undefined;
+    const onto = other !== undefined && entities.has(other) ? reading.thing(other) : "";
+    const message =
+      act.kind === "hold"
+        ? `You hold ${thing} to ${onto}.`
+        : act.kind === "restore"
+          ? `${capitalized(thing)} is as it was before it burned.`
+          : other === undefined
+            ? `You pour out ${thing}.`
+            : elementsOf && s.elements && elementsOf.holds(s.elements, other)
+              ? `You pour ${thing} into ${onto}.`
+              : `You pour ${thing} out over ${onto}.`;
+    const reason = elementRefusal(s, actor, act)?.reason;
+    return { action: "wait", key: playedKey(act), element: act, message, reason };
   }
 
   function* steps(
@@ -389,6 +521,8 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (state.won) return { ok: false, reason: "All treasures are home." };
     const { visible, moves, place } = menu(state, actor);
+    const act = playedAct(text);
+    if (act) return yield* chosen(state, elementMove(state, actor, act), place, actor);
     const parsed = yield* parseCommand(text, visible, actor);
     if ("reason" in parsed) return { ok: false, reason: parsed.reason };
     return yield* chosen(
@@ -409,9 +543,10 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (state.won) return { ok: false, reason: "All treasures are home." };
     const { moves, place } = menu(state, actor);
+    const act = playedAct(key);
     return yield* chosen(
       state,
-      moves.find((m) => m.key === key),
+      act ? elementMove(state, actor, act) : moves.find((m) => m.key === key),
       place,
       actor,
     );
@@ -426,7 +561,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       return { ok: false, reason: move?.reason ?? "You cannot do that here." };
     if (move.key === "corner") {
       const event = yield* corner(tinker.actorId, place, collector, choir);
-      return yield* advance(state, { ...move, event, message: event.message });
+      return yield* advance(state, { ...move, event, message: event.message }, actor);
     }
     if (move.event?.kind === "speech") {
       const event = yield* converse(
@@ -434,9 +569,9 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
         actor,
         move.item?.to === "hermit" || slot(state, hermit.forkId) === "hermit",
       );
-      return yield* advance(state, { ...move, event, message: event.message });
+      return yield* advance(state, { ...move, event, message: event.message }, actor);
     }
-    return yield* advance(state, move);
+    return yield* advance(state, move, actor);
   }
   function turn(state: CaveState, text: string, actor = "solo"): CaveTurn {
     return fixed(steps(state, text, actor));
@@ -450,21 +585,21 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     const include = typeof filter === "function" ? filter : undefined;
     for (const m of menu(state, actor, shared).moves)
       if (!m.reason && (!include || include(m.action)))
-        yield { action: m.action, state: fixed(advance(state, m, false)).state };
+        yield { action: m.action, state: fixed(advance(state, m)).state };
   }
   // Explicit names avoid ambiguity. Speech and corner answers change only the
   // transcript, so only the collection choice branches the physical turn.
   function* responses(state: CaveState) {
     for (const move of menu(state, "solo").moves) {
       if (move.reason) continue;
-      const turn = advance(state, move, false);
+      const turn = advance(state, move);
       const first = turn.next();
       if (first.done) {
         yield { action: move.action, outcomes: [first.value.state] };
         continue;
       }
       const outcomes = first.value.options.map(({ key }, index) => {
-        const branch = index === 0 ? turn : advance(state, move, false);
+        const branch = index === 0 ? turn : advance(state, move);
         if (index !== 0) branch.next();
         const result = branch.next(key);
         if (!result.done) throw new Error("Unexpected second physical cave decision");
@@ -517,6 +652,23 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       actions: moves.filter((m) => !m.reason).map((m) => m.action),
     };
   }
+  /** What `actor`'s senses reach of the elements where they are: the place's and each thing's. */
+  function facts(s: CaveState, actor: string) {
+    if (!elementsOf || !s.elements) return [];
+    const { spaceId, carried, near, lit } = reachOf(s, actor);
+    const sees = !rooms.get(spaceId)!.dark || lit !== undefined;
+    return elementsOf.facts(s.elements, spaceId, sees, [...near, ...carried]);
+  }
+  /** The fire cues that begin for `actor` between two of their states. */
+  function cues(before: CaveState, after: CaveState, actor: string): FireCue[] {
+    if (!elementsOf || !before.elements || !after.elements) return [];
+    return elementsOf.cues(
+      { elements: before.elements, where: whereabouts(before) },
+      { elements: after.elements, where: whereabouts(after) },
+      placeOf(before, actor),
+      placeOf(after, actor),
+    );
+  }
   // A room number, a holder string and a one-element credit array cannot alias.
   const roomNumbers = new Map(policy.spaces.map((room, i) => [room.id, i]));
   function position(s: CaveState) {
@@ -549,5 +701,8 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     transitions,
     responses,
     position,
+    elementRefusal,
+    facts,
+    cues,
   };
 }

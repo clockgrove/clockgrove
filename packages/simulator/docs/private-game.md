@@ -294,8 +294,9 @@ When the pack declares plain facts, every answer of an ordinary game carries `fa
 entry per fact the visitor's senses reach from where they stand, with `subject` (a shown
 thing id, a person id, or `"here"` for the place), `fact`, the `senses` that reach it,
 `value` and plain `words`. The place comes first, then things in view, things carried,
-and other visitors. Packs without facts answer exactly as before; caves and expeditions
-carry none.
+and other visitors. Packs without facts answer exactly as before. Caves and expeditions
+carry only what [fire, water, heat and cold](#fire-water-heat-and-cold) move: a place's `sky` and
+`water`, and a thing's `wetness`, `heat`, `holds` and `amount`.
 
 | Subject | sight | touch | smell | hearing |
 | --- | --- | --- | --- | --- |
@@ -321,7 +322,8 @@ It returns undefined for a subject not in the answer and never tells a tried fac
 
 ## Fire, water, heat and cold
 
-In an ordinary game, every thing whose `material` fact has an
+In every private game, [caves and expeditions](#elements-in-caves-and-expeditions) included, every
+thing whose `material` fact has an
 [element class](../../world-pack-sdk/docs/facts.md#element-classes) (or that declares `capacity`,
 `wetness` or `heat`) has a wetness, `dry`, `damp` or `soaked`, and a heat, `frozen`, `cold`,
 `warm`, `hot`, `burning` or `charred`. Things start dry and cold unless the author declares
@@ -384,6 +386,32 @@ A visitor at a burning place gets `{ kind: "fire", sense, text }` in their feed 
 "A fire burns here.", "You smell smoke." and "You hear a fire crackle."; one exit away, the glow,
 smoke and crackle come through that exit ("Firelight flickers through the way to the south.").
 Only the senses the `visitor` body has.
+
+### Elements in caves and expeditions
+
+Caves (private or on a shared board) and expeditions play by the same rules without being asked, and
+fire is off there too until `game.fire` is `true` beside `cave` or `expedition`. The game's own rules
+for a thing win. A cave's light, treasures, fork, trinkets, keys, tools and their targets, and an
+expedition's light and treasure, get wet, warm and hot but never catch fire, so `pack winnability`
+gives the same answer with or without element facts. The contents of an expedition's light are what
+`lightLeft` counts, so pouring from it or into it is refused `sealed`.
+
+`pour`, and `hold` with a `targetId`, take a whole turn, as `wait` does: the collector walks, a lit
+expedition light burns one unit, and a fatal one is refused `confirm` first. They name what the
+player carries (else `not-carried`) and what is carried or in view (else `unknown-target`). `matter`,
+`facts` and the `fire` perceptions are as above. A `talk` to one of the pack's own characters leaves
+the elements still, as it leaves the cave and the light.
+
+In a cave, `{ kind: "restore", objectId }` at home puts back a thing that burned to ash, by its id or
+name: whole, dry and as warm as before it caught, where its ash lies. It takes a turn. On a shared
+board any member can, as nobody owns the board. It is refused `policy-denied` away from home and
+`not-broken` for a thing that has not burned. An expedition has undo and starting over only. A shared
+board's records carry each turn's `matter`. With per-visitor renewal, each member's own hunt has its
+own fires and water.
+
+The text sessions `world.cave` and `world.expedition` take these acts as `hold ["ID","TARGET"]`,
+`pour ["ID"]` or `pour ["ID","INTO"]` and, in a cave, `restore ["ID"]`: the pack ids as a JSON list.
+Nothing breaks in a cave or an expedition, so a thing's `mass` counts only for its ash.
 
 ## Fastenings
 
@@ -1080,8 +1108,9 @@ turn adds `speech` when someone spoke.
 
 The structured actions map onto cave commands: `move`, `pickup`, `drop` (sets
 a thing down, only at home), `deposit` (banks a carried treasure at home), `use`, `light`,
-`extinguish`, `listen`, `wait`, `say { text }`, `talk { characterId, topic? }` and
-`give { objectId, characterId }`. A `use` opens a guarded route only with
+`extinguish`, `listen`, `wait`, `say { text }`, `talk { characterId, topic? }`,
+`give { objectId, characterId }`, and `pour`, `hold` and `restore`
+([elements](#elements-in-caves-and-expeditions)). A `use` opens a guarded route only with
 `use: "open"`, the guard's own tool and its own target in the guard's room: an
 unknown or misplaced target is refused with `unknown-target`, any other tool or
 use with `target-unsupported`. Each accepted action adds the cave's own sentence

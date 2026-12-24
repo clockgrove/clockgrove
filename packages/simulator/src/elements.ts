@@ -224,6 +224,27 @@ export type ElementRefusal =
   | "invalid-action"
   | "sealed";
 
+/** A pour or hold the elements turn down, in words naming the thing and what it was aimed at. */
+export function elementRefusalReason(
+  code: ElementRefusal,
+  kind: ElementAct["kind"],
+  first: string,
+  other: string | undefined,
+) {
+  const second = other ?? "the ground";
+  const Upper = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
+  const refused = code === "no-effect" && kind === "pour" ? "not-a-holder" : code;
+  const reason = {
+    "no-effect": `Holding ${first} to ${second} changes nothing.`,
+    "not-a-holder": `${Upper(first)} holds nothing to pour.`,
+    empty: `${Upper(first)} is empty.`,
+    mixed: `${Upper(second)} holds something else; they would mix.`,
+    "invalid-action": "A thing cannot be poured into or held to itself.",
+    sealed: "What it holds stays as it is.",
+  }[refused];
+  return { code: refused, reason };
+}
+
 /** The world a turn's act left, as the elements find it. */
 export interface ElementWorld {
   /** Where each thing is now, and where it was before the act. */

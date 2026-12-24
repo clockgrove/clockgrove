@@ -15,7 +15,7 @@ A pack declaring `game.expedition` is played on the same routes too. `move` goes
 `pickup` takes the light or the treasure, `light` and `extinguish` tend the carried light,
 named as their `target` (another target is refused `unusable`), `refill` with the light as `target`
 and the source's place name as `from` fills it there (offered among `actions` at the source; `use`
-does not refill), and `wait` spends a turn. Every expedition answer carries `lightLeft`: the
+does not refill), and `wait` spends a turn, as `pour` and `hold` with a `targetId` do. Every expedition answer carries `lightLeft`: the
 light's `id` and `name`, the `left` and the `capacity`. When the light falls to a third of its
 capacity, rounded up, `sounds` say so once ("The lantern is burning low: 2 of 6 left."), and on the
 turn it burns its last, "The lantern goes out." Taking the treasure while the light is out is
@@ -36,7 +36,9 @@ choices.
 A cave's answer carries [`light`](#play) like any other: `daylight` in a room not marked dark,
 `lantern` in a dark room while the player holds the lit lantern, otherwise `dark`. Send
 `extinguish` with the held lantern as its `target` to put it out (another target is refused
-`unusable`, one not carried `not-held`). It is offered wherever `light` is: anywhere in a
+`unusable`, one not carried `not-held`). `pour`, and `hold` with a `targetId`, work as in
+[any game](../../packages/simulator/docs/private-game.md#elements-in-caves-and-expeditions), and
+`restore` at home puts back a thing that burned to ash. It is offered wherever `light` is: anywhere in a
 private copy, at home on the shared board.
 
 With live choices (a local world given a gateway key and `--spend-cap`), each character choice
@@ -123,7 +125,7 @@ nothing otherwise.
 After each accepted action the journal holds one `perception` entry, `{kind, cause, perception}`,
 for each thing the player noticed in their room: a character's speech (`speech`), act (`act`),
 the tinker's arrival or departure (`arrived`, `left`) and the player's own `say`, from a speaker named
-`you`. `cause` is the position of the action. In an ordinary game whose author turned fire on, a fire's light, smoke
+`you`. `cause` is the position of the action. In a game whose author turned fire on, a fire's light, smoke
 or sound reaching the player as it begins is `{kind: "fire", sense, text}`, `sense` being `sight`,
 `smell` or `hearing` ([fire, water, heat and cold](../../packages/simulator/docs/private-game.md#fire-water-heat-and-cold)).
 
@@ -519,7 +521,7 @@ Use public handles for objects. All operands are strings.
 | bar | objectId, targetId |
 | claim | objectId |
 | allow | objectId, personId (the visitor the claimer lets damage it) |
-| restore | objectId (a broken thing's pack id or name; the starter only) |
+| restore | objectId (a broken or burned thing's pack id or name; the starter only; in a cave, a burned thing, from home) |
 
 The last six play [breakage](../../packages/simulator/docs/breakage.md): their refusals are the
 simulator's codes and reasons. In a game that allows harm, an answer carries `hurt` (`bruised` or

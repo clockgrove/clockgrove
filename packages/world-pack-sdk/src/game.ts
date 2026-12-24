@@ -402,16 +402,19 @@ export function parseGame(
       visitor.entities,
       knowHow,
     );
+  if (isRecord(value) && Object.hasOwn(value, "fire") && value.fire !== true)
+    fail(code, `${path}.fire`, "expected true; omit fire to leave it off");
+  const fire = isRecord(value) && value.fire === true && { fire: true as const };
   if (isRecord(value) && Object.hasOwn(value, "cave")) {
-    exact(value, ["cave"], ["characters"], path, code);
+    exact(value, ["cave"], ["characters", "fire"], path, code);
     const cave = parseCave(value.cave, `${path}.cave`, visitor);
-    if (!Object.hasOwn(value, "characters")) return { cave };
+    if (!Object.hasOwn(value, "characters")) return { cave, ...fire };
     const parsed = characters(value.characters);
     playedCharacters({ cave }, parsed, visitor.entities, `${path}.characters`);
-    return { cave, characters: parsed };
+    return { cave, characters: parsed, ...fire };
   }
   if (isRecord(value) && Object.hasOwn(value, "expedition")) {
-    exact(value, ["expedition"], ["characters"], path, code);
+    exact(value, ["expedition"], ["characters", "fire"], path, code);
     const at = `${path}.expedition`;
     const rules = exact(
       value.expedition,
@@ -453,10 +456,10 @@ export function parseGame(
       retreat: text(rules.retreat, `${at}.retreat`, code),
       urgent: text(rules.urgent, `${at}.urgent`, code),
     };
-    if (!Object.hasOwn(value, "characters")) return { expedition };
+    if (!Object.hasOwn(value, "characters")) return { expedition, ...fire };
     const parsed = characters(value.characters);
     playedCharacters({ expedition }, parsed, visitor.entities, `${path}.characters`);
-    return { expedition, characters: parsed };
+    return { expedition, characters: parsed, ...fire };
   }
   const game = exact(
     value,
@@ -480,8 +483,6 @@ export function parseGame(
     path,
     code,
   );
-  if (Object.hasOwn(game, "fire") && game.fire !== true)
-    fail(code, `${path}.fire`, "expected true; omit fire to leave it off");
   function fact(raw: unknown, at: string): GameFact {
     if (!isRecord(raw)) fail(code, at, "expected a game event");
     const kind = raw.kind;
@@ -685,7 +686,7 @@ export function parseGame(
       fail(code, `${path}.win`, "the win cannot wait on a good or poor try");
   }
   return {
-    ...(game.fire === true && { fire: true as const }),
+    ...fire,
     ...(Object.hasOwn(game, "hints") && { hints: parseHints(game.hints, `${path}.hints`, ids) }),
     ...(points && { points }),
     ...(maximumScore !== undefined && { maximumScore }),

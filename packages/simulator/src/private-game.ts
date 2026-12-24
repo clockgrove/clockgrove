@@ -108,6 +108,7 @@ import {
   type ElementRefusal,
   type Elements,
   type ElementWorld,
+  elementRefusalReason,
   elementRules,
   fireCues,
   stepElements,
@@ -1307,7 +1308,9 @@ export function createPrivateGameWorld(
   // Each thing with a mass and a material holds the pieces it could break into from the start.
   // A character is a body, never a thing to break: it has no pieces and takes no damage.
   const bodies = new Set((authored.game?.characters ?? []).map(({ id }) => id as string));
-  const derived = derivePieces(authored.entities, authored.facts ?? [], bodies);
+  // Nothing breaks in a cave or an expedition, so there no thing has pieces.
+  const breaks = !authored.game?.cave && !authored.game?.expedition;
+  const derived = derivePieces(authored.entities, (breaks && authored.facts) || [], bodies);
   const policy: typeof authored = derived.added.length
     ? {
         ...authored,
@@ -1955,20 +1958,14 @@ export function createPrivateGameWorld(
   }
   /** A pour or hold the elements turn down, in words naming the things by their names. */
   function elementRefusal(code: ElementRefusal, act: ElementAct) {
-    const first = reading(entityOf(act.objectId)!);
     const other = act.kind === "pour" ? act.into : act.targetId;
-    const second = other === undefined ? "the ground" : reading(entityOf(other)!);
-    const Upper = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
-    if (code === "no-effect" && act.kind === "pour") code = "not-a-holder";
-    const reason = {
-      "no-effect": `Holding ${first} to ${second} changes nothing.`,
-      "not-a-holder": `${Upper(first)} holds nothing to pour.`,
-      empty: `${Upper(first)} is empty.`,
-      mixed: `${Upper(second)} holds something else; they would mix.`,
-      "invalid-action": "A thing cannot be poured into or held to itself.",
-      sealed: "What it holds stays as it is.",
-    }[code];
-    return { ok: false, code, reason } as const;
+    const refusal = elementRefusalReason(
+      code,
+      act.kind,
+      reading(entityOf(act.objectId)!),
+      other === undefined ? undefined : reading(entityOf(other)!),
+    );
+    return { ok: false, ...refusal } as const;
   }
 
   /**

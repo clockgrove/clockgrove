@@ -19,6 +19,7 @@ import {
   type PlayerScope,
   tell,
 } from "./cave-session.js";
+import { type PlayedAct, playedKey } from "./played-elements.js";
 import type {
   EarnedPoint,
   GameAction,
@@ -26,8 +27,8 @@ import type {
   GameEvent,
   Guest,
   PrivateGameDefinition,
+  PrivateGameFeedPerception,
   PrivateGameLight,
-  PrivateGamePerception,
   PrivateGamePerson,
   PrivateGameSession,
   Refusal,
@@ -182,6 +183,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       // lights here, so another declared light source is always out.
       ...((entity.id === lightId || entity.light) && { lit: entity.id === lightId && burning }),
     });
+    const facts = cave.facts(s, actor);
     return {
       look: {
         ok: true as const,
@@ -209,7 +211,20 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       people: present(s, where),
       // As the cave's own view decides it: a dark room is lit only by the actor's own lit lantern.
       light: (!room.dark ? "daylight" : burning ? "lantern" : "dark") as PrivateGameLight,
+      // The place's sky and water and each thing's wetness, heat and contents, as sensed here.
+      ...(facts.length && { facts }),
     };
+  }
+
+  /** A pour, a hold or a putting back: the turn it takes, or why the elements turn it down. */
+  function planElement(
+    s: CaveState,
+    actor: string,
+    act: PlayedAct,
+    { action, event }: Pick<Plan, "action" | "event">,
+  ): Plan | Refusal {
+    const key = playedKey(act);
+    return cave.elementRefusal(s, actor, act) ?? { action, event, command: key, key };
   }
 
   function plan(input: GameAction, s: CaveState, actor: string): Plan | Refusal {
@@ -401,14 +416,49 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           refused: (reason) => deny("unusable", reason),
         };
       }
+      case "pour": {
+        const { objectId, into } = input;
+        const act = { objectId, ...(into !== undefined && { into }) };
+        return planElement(
+          s,
+          actor,
+          { kind: "pour", ...act },
+          { action: { kind: "pour", ...act }, event: { kind: "poured", ...act } },
+        );
+      }
+      case "hold": {
+        // Asking a person to hold a thing is the ordinary game's, as are two together.
+        if (!("targetId" in input)) return policyDenied("This cave does not allow that.");
+        const { objectId, targetId } = input;
+        const act = { kind: "hold", objectId, targetId } as const;
+        return planElement(s, actor, act, {
+          action: act,
+          event: { kind: "held", objectId, targetId },
+        });
+      }
+      case "restore": {
+        const wanted = normalize(input.objectId);
+        const burned = policy.entities.filter(({ id }) => s.elements?.things[id]?.ash);
+        const objectId =
+          burned.find(({ id }) => id === input.objectId)?.id ??
+          burned.find((entity) => normalize(entity.name) === wanted)?.id ??
+          input.objectId;
+        return planElement(
+          s,
+          actor,
+          { kind: "restore", objectId },
+          {
+            action: { kind: "restore", objectId: input.objectId },
+            event: { kind: "restored", objectId },
+          },
+        );
+      }
       case "put":
       case "touch":
       case "refill":
       case "whisper":
-      // Pouring, holding and two together are the ordinary game's; a cave plays by its own rules.
-      case "pour":
+      // Two together are the ordinary game's; a cave plays by its own rules.
       case "lift":
-      case "hold":
       case "leg-up":
       case "steady":
       case "accept":
@@ -418,7 +468,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       case "referee":
         return deny("referee-off", "The referee is off for this game.");
       default:
-        throw new Error("Unknown game action");
+        return policyDenied("This cave does not allow that.");
     }
   }
 
@@ -431,7 +481,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
     said?: string,
   ) {
     const here = place(after, actor);
-    const seen: PrivateGamePerception[] = [];
+    const seen: PrivateGameFeedPerception[] = [];
     if (said !== undefined) seen.push({ kind: "speech", speaker, text: said });
     for (const event of events) {
       if (event.kind === "speech")
@@ -450,6 +500,8 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
           text: `${collector} takes ${the(event.itemId)} and leaves ${the(event.trinketId)}.`,
         });
     }
+    // A fire's light, smoke and sound reach the viewer as they begin.
+    for (const cue of cave.cues(before, after, actor)) seen.push({ kind: "fire", ...cue });
     return seen;
   }
 
@@ -499,7 +551,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
   const told = (planned: Plan, message: string) =>
     message && !["talk", "give", "say"].includes(planned.action.kind) ? { sounds: [message] } : {};
 
-  const spoken = (perceptions: readonly PrivateGamePerception[]) =>
+  const spoken = (perceptions: readonly PrivateGameFeedPerception[]) =>
     perceptions.flatMap((p) => (p.kind === "speech" ? [{ speaker: p.speaker, text: p.text }] : []));
 
   /** Ask `choose` for each choice a command meets in `s`. A failed call falls back. */
@@ -602,6 +654,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
         kind: "action",
         action: planned.action,
         event: planned.event,
+        ...(result.matter ? { matter: result.matter } : {}),
         ...(recorded ? { decisions: recorded } : {}),
       });
       const perceptions = perceive(
@@ -835,7 +888,7 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       position: number;
       cause: number;
       actor: string;
-      perception: PrivateGamePerception;
+      perception: PrivateGameFeedPerception;
     }[] = [];
     const reasons = new Map<number, Reasons>();
     // Each member's own view after the last turn projected for them.
