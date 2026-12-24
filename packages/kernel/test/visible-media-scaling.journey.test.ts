@@ -63,19 +63,19 @@ function world(n: number, rooms: number) {
 const sizes = [1_000, 10_000, 100_000];
 const STEPS: Record<string, { visited: number; lookups: number }[]> = {
   "one room": [
-    { visited: 4_157, lookups: 13_822 },
-    { visited: 41_507, lookups: 138_022 },
-    { visited: 415_007, lookups: 1_380_022 },
+    { visited: 4_157, lookups: 13_823 },
+    { visited: 41_507, lookups: 138_023 },
+    { visited: 415_007, lookups: 1_380_023 },
   ],
   "1,000 rooms, world": [
-    { visited: 10_152, lookups: 25_808 },
-    { visited: 47_502, lookups: 150_008 },
-    { visited: 421_002, lookups: 1_392_008 },
+    { visited: 10_152, lookups: 25_809 },
+    { visited: 47_502, lookups: 150_009 },
+    { visited: 421_002, lookups: 1_392_009 },
   ],
   "1,000 rooms, one room": [
-    { visited: 7_250, lookups: 13_766 },
-    { visited: 36_512, lookups: 74_586 },
-    { visited: 329_093, lookups: 682_720 },
+    { visited: 5_250, lookups: 5_766 },
+    { visited: 36_512, lookups: 74_587 },
+    { visited: 329_093, lookups: 682_721 },
   ],
 };
 const layouts = [
@@ -92,7 +92,7 @@ it("lists visible media in steps that grow with the number of items", () => {
       // are rebuilt and counted too.
       const list = () =>
         visibleVisitorMedia(
-          { ...policy },
+          { ...policy, entities: [...policy.entities], spaces: [...policy.spaces] },
           current,
           { personaId: ada, senses: { burning: [], discoveries: [...discoveries], crossings: [] } },
           scope === "world" ? "world" : { room: scope as SpaceId },

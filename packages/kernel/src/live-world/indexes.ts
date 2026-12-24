@@ -29,6 +29,11 @@ const PLACE_INDEXES = Object.freeze({
   plant: { table: "plant", field: () => "timed" },
   perishable: { table: "perishable", field: () => "timed" },
   water: { table: "water", field: () => "timed" },
+  /**
+   * The dead moved out of the world's things, under the one value `"dead"`: no thing leads to them,
+   * and the living name them as parents, so each place holds them. Their number has a cap of its own.
+   */
+  dead: { table: "lineage", field: () => "dead" },
   /** Asset bindings by the thing they bind. */
   subject: { table: "asset-binding", field: (item) => item.subjectId },
   /** Carried surface records by the thing carrying them. */

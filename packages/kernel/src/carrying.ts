@@ -1,5 +1,6 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { visitorItemById } from "./visitor-senses.js";
 import type { VisitorMap } from "./visitors.js";
 
 /** How laden a body is: it carries easily, it is heavily laden, or it would carry too much. */
@@ -110,8 +111,26 @@ export function ladenEffects(band: LoadBand): LadenEffects {
   return { noise: laden ? "loud" : "quiet", climb: !laden, squeeze: !laden };
 }
 
+/** The first value of each fact by subject, built once per list of facts. */
+const factIndexes = new WeakMap<
+  readonly CarryingFact[],
+  ReadonlyMap<string, ReadonlyMap<string, unknown>>
+>();
+
 function factOf(policy: CarryingMap, subject: string, fact: string) {
-  return policy.facts?.find((record) => record.subject === subject && record.fact === fact)?.value;
+  if (policy.facts === undefined) return undefined;
+  let index = factIndexes.get(policy.facts);
+  if (index === undefined) {
+    const built = new Map<string, Map<string, unknown>>();
+    for (const { subject: about, fact: name, value } of policy.facts) {
+      const known = built.get(about) ?? new Map<string, unknown>();
+      built.set(about, known);
+      if (!known.has(name)) known.set(name, value);
+    }
+    index = built;
+    factIndexes.set(policy.facts, index);
+  }
+  return index.get(subject)?.get(fact);
 }
 
 /** The body of a kind: two hands and ordinary strength unless its facts say otherwise. */
@@ -208,7 +227,7 @@ export function wayBears(way: { readonly bears?: number }, carried: number) {
 
 /** The pack's name for a thing, as a sentence reads it. */
 export function thingName(policy: VisitorMap, id: string) {
-  const entity = policy.entities.find((item) => item.id === id);
+  const entity = visitorItemById(policy, id);
   if (!entity) return "it";
   return entity.proper ? entity.name : `${entity.article ?? "the"} ${entity.name.toLowerCase()}`;
 }

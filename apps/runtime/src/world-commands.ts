@@ -100,6 +100,7 @@ import {
   lookAsVisitor,
   sha256Hex,
   standingSoundHeard,
+  usesVisitorSenses,
   visitorDark,
   worldContinuousAt,
 } from "@clockgrove/kernel";
@@ -160,13 +161,7 @@ import {
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
 import { readVisitorPlot, type VisitorPlotQuery } from "./visitor-plot.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
-import {
-  installedVisitors,
-  usesVisitorSenses,
-  VISITOR_DENIED,
-  visitorPlaces,
-  visitorPolicyOf,
-} from "./visitors.js";
+import { installedVisitors, VISITOR_DENIED, visitorPlaces, visitorPolicyOf } from "./visitors.js";
 
 export type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   readonly inventory?: readonly string[];
@@ -820,8 +815,10 @@ export class PostgreSqlCommandOwner {
         (glance.headSequence === head.headSequence && glance.revision !== head.revision)
       )
         return undefined;
+      // Asked even of a glance at PostgreSQL's own head: another writer's act may have taken the
+      // sequence and revision an act in memory expected, whose write will then fail.
+      if (!(await kept.committed(glance))) return undefined;
       if (glance.headSequence > through) {
-        if (!(await kept.committed(glance))) return undefined;
         through = glance.headSequence;
         standing = await at(through);
         if (standing.anchor !== anchor || standing.burning.join("\n") !== burning.join("\n"))

@@ -396,8 +396,19 @@ it("steps a visitor's hands, and what may not be taken from them, by the things 
     containment: { kind: "object", capacity: 1 },
     physics,
   };
-  const policy = {
-    entities: [{ id: "stone" }, { id: "bag" }],
+  /** A pack describing the stone, the bag and `far` things elsewhere, each reading of one counted. */
+  let inspected = 0;
+  const describing = (far: number) => ({
+    entities: [
+      { id: "stone" },
+      { id: "bag" },
+      ...Array.from({ length: far }, (_, index) => ({
+        get id() {
+          inspected += 1;
+          return `zz-${String(index).padStart(5, "0")}`;
+        },
+      })),
+    ],
     spaces: [{ id: den.spaceId, exits: [] }],
     mobility: {
       archetypes: [{ id: "reference.weather", ...loose, container: { open: true } }],
@@ -417,7 +428,7 @@ it("steps a visitor's hands, and what may not be taken from them, by the things 
         },
       ],
     },
-  };
+  });
   const hand = (kind: string, containerId?: string): Act => [
     "visitor.mobility",
     {
@@ -449,6 +460,7 @@ it("steps a visitor's hands, and what may not be taken from them, by the things 
       randomState: serializeNamedRandomState(base.randomState),
     };
     const live = new LivePartition(document);
+    const policy = describing(far);
     const steps: unknown[] = [];
     for (const [index, [act, possessions, outcome]] of (
       [
@@ -464,6 +476,7 @@ it("steps a visitor's hands, and what may not be taken from them, by the things 
       const facts = { holdings: { possessions, presentPersonas: [] } };
       const plain = await step(`hand-${index}`, act, document, undefined, { policy, facts });
       const before = live.steps();
+      inspected = 0;
       const { state, rowChanges, perceiverSpaces, ...rest } = await step(
         `hand-${index}`,
         act,
@@ -478,6 +491,8 @@ it("steps a visitor's hands, and what may not be taken from them, by the things 
       expect(`${index} ${rest.outcome}`).toBe(`${index} ${outcome}`);
       const after = live.steps()!;
       expect(after.materialized).toBe(0);
+      // The pack was indexed by the first act: no act reads what it says of the things elsewhere.
+      expect(inspected).toBe(0);
       if (before) steps.push([after.reads - before.reads, after.hashed - before.hashed]);
       if (decoded === undefined) continue;
       expect(state!.stateHash).toBe(decoded.stateHash);

@@ -4,6 +4,7 @@ export {
   compileSkillPolicy,
   distillDecisionChoices,
   evaluateCompiledPolicy,
+  usesVisitorSenses,
 } from "@clockgrove/kernel";
 export * from "./activations.js";
 export * from "./actor-reply-shadow.js";

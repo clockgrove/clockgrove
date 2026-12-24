@@ -13,6 +13,7 @@ import {
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { canonicalSerialize } from "../src/canonical.js";
+import { LiveWorld, worldStateFingerprint } from "../src/live-world/world-rows.js";
 import { executeWorldKernel, type WorldSemanticEvent } from "../src/world.js";
 import { containmentInput } from "./containment.scenario.js";
 import {
@@ -438,6 +439,17 @@ it("heals rain channels under the rain the world holds, not the schedule, throug
   expect(journal.reduce(reduceWorldEvent, world.state).surfaces).toEqual(
     aggregate.world.state.surfaces,
   );
+  // Replayed on a live world, a change of the rain settles the zones from the header row alone.
+  const live = LiveWorld.from(world.state);
+  for (const event of journal) {
+    const access = live.replay(event);
+    if (event.type === "weather.changed") {
+      expect(event.payload.surfaces).toBeDefined();
+      expect(access.writes).toEqual([["world", "header"]]);
+    }
+  }
+  expect(live.steps().materialized).toBe(0);
+  expect(live.stateHash).toBe(worldStateFingerprint(aggregate.world.state));
 });
 
 it("conserves carried mud across tread and wipe, and journals what a repair removes", async () => {

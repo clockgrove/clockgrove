@@ -18,6 +18,7 @@ import {
   visitorConditionDenial,
   visitorDiscoveryCandidates,
   visitorHandle,
+  visitorItemById,
 } from "./visitor-senses.js";
 import {
   replayVisitorUse,
@@ -126,7 +127,7 @@ function ruleStrike(
   if (destructive === "destroy" && (!limit.transition.condition.broken || target?.needs))
     return unchanged("The tool cannot break this object.");
   if (destructive === "kill") {
-    const rule = policy.entities.find((e) => e.id === targetId);
+    const rule = visitorItemById(policy, targetId);
     if (
       !(rule?.irreversible || rule?.irreversibleUses?.includes("strike")) ||
       !target?.needs ||

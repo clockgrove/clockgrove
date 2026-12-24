@@ -10,6 +10,7 @@ import type { MobilityState } from "./mobility.js";
 import {
   type VisitorSenses,
   visitorConditionDenial,
+  visitorItemById,
   visitorTargetDenial,
 } from "./visitor-senses.js";
 import type { VisitorMap } from "./visitors.js";
@@ -118,7 +119,7 @@ export function visitorUseLimit(
     (!entity.lifecycle || entity.lifecycle.status === "active");
   const tool = state.entities.find(({ objectId }) => objectId === toolId);
   const held = possessions.find(({ objectId }) => objectId === toolId)?.holder;
-  const toolPolicy = policy.entities.find(({ id }) => id === toolId);
+  const toolPolicy = visitorItemById(policy, toolId);
   if (
     !tool ||
     !toolPolicy ||
@@ -127,7 +128,7 @@ export function visitorUseLimit(
   )
     return refuse("tool-unreachable", "You need to carry the tool or have it within reach.");
   const target = state.entities.find(({ objectId }) => objectId === targetId);
-  const targetPolicy = policy.entities.find(({ id }) => id === targetId);
+  const targetPolicy = visitorItemById(policy, targetId);
   if (
     !target ||
     !targetPolicy ||

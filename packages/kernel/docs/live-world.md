@@ -183,7 +183,9 @@ of the things named), the things named without their spaces (`seeds.named`), eve
 portal, whatever holds, shelters or is held or sheltered by one of those or is an actor's chosen
 target, and their per-thing records. Every actor is there because the decision queue, wellbeing
 and lifecycle checks read all of them; every portal because the sides of a guarded anchor graph
-depend on all of them. Actors have a cap of their own, and portals belong to the map. `live.place(seeds)` reads it through the indexes in a transaction and returns it
+depend on all of them. The whole lineage of the dead is there too: no thing leads to it, and the
+living name their parents in it. Actors and the lineage have caps of their own, and portals belong
+to the map. `live.place(seeds)` reads it through the indexes in a transaction and returns it
 as a `WorldState` of its own, so building it costs the place's size, not the world's.
 
 - `place.stage(next)` writes the rows that differ between the place and `next`, and the header with
@@ -228,27 +230,32 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   whole state, and its access report keeps what the first try read. A pack with declared processes looks
   over the whole state.
 - `live.replay(event)` applies one journaled event. `time.advanced` reads and writes the header alone.
-  The events in `REPLAYED_ON_A_PLACE` (settling, moving, needs, wellbeing, growth, containment and
-  resources) run on the place of the things they name; any other event, or one the place cannot
-  take, runs on the whole state.
+  The events in `REPLAYED_ON_A_PLACE` read the header and the place of the things they name: every
+  event an act on a place emits, and most of what time does. A change of weather names no thing, and
+  the surface zones it settles are in the header. Any other event (a birth, say), or one the place
+  cannot take, runs on the whole state.
 - `live.within(objectIds)` lists those things and everything inside them, through the container index.
 - `lookAsVisitorOnLiveWorld(policy, anchor, live, holders)` answers a look from the anchor's place:
   the anchor and, when the pack makes it dark, the spaces whose flames light it (`lookSpaces`). It
   takes `holders`, a lookup from thing to holder (`HolderLookup`) that whoever owns the possessions
-  keeps, changing only the entries an act changed; the look reads only the holders of the things
-  in view. It finds the pack's items for the things in view through the pack's own indexes, built
-  once per pack (`indexVisitorMap`, when a host loads the pack). The ordinary `lookAsVisitor` keeps
-  taking the possessions list and indexes it once per list.
+  keeps, changing only the entries an act changed; the look reads only the holders of the things in
+  view. It finds the pack's items for the things in view through the pack's own indexes, built once
+  per pack (`indexVisitorMap`, when a host loads the pack). A visitor's act finds what the pack says
+  of a thing, and whether senses matter at all, through the same indexes. They are kept by the
+  pack's own lists, so a map made around those lists for one act finds them again. The ordinary
+  `lookAsVisitor` keeps taking the possessions list and indexes it once per list.
 - In the runtime, a visitor's look is answered by the owner of their space (`SpaceDO.lookAround`),
   without waiting for its turn among acts. It reads the place the owner's journal keeps for its acts
-  (`KeptLooks`), and waits for any act it shows to be written first. When no act has loaded the place,
-  the look reads it whole from PostgreSQL and keeps it for the looks after it. When another writer has
-  moved the place on, one look reads it whole, and the looks after it read what that look kept until an
-  act reloads the journal's memory. A look also reads it whole when its owner cannot be reached.
+  (`KeptLooks`), and waits for any act it shows to be written first, even when PostgreSQL already
+  stands at the same head: another writer may have taken it, and then the look reads the place
+  whole. When no act has loaded the place, the look reads it whole from PostgreSQL and keeps it for
+  the looks after it. When another writer has moved the place on, one look reads it whole, and the
+  looks after it read what that look kept until an act reloads the journal's memory. A look also
+  reads it whole when its owner cannot be reached.
 
-`test/act-steps.journey.test.ts` counts the steps of moving a thing and of putting one in another, an
-undo, one look for due work, replayed events (time passing among them) and one visitor's look at 128,
-1,280, 12,800 and 50,000 things, and they are the same at every size.
+`test/act-steps.journey.test.ts` counts the steps of moving a thing and of putting one in another,
+an undo, one look for due work, replayed events (time passing and weather among them) and one
+visitor's look at 128, 1,280, 12,800 and 50,000 things, and they are the same at every size.
 
 ## Whole-state checks
 

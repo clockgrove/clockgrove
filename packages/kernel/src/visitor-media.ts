@@ -6,6 +6,7 @@ import {
   visitorDark,
   visitorHandle,
   visitorItem,
+  visitorItemById,
 } from "./visitor-senses.js";
 import type { VisitorMap } from "./visitors.js";
 
@@ -36,7 +37,7 @@ export function decideVisitorMedia(
   const resolved = resolveVisitorTarget(policy, current, visitor, target);
   if (!resolved.ok) return resolved;
   const { objectId } = resolved;
-  const media = policy.entities.find((item) => item.id === objectId)?.media;
+  const media = visitorItemById(policy, objectId)?.media;
   if (!media)
     return {
       ok: false,

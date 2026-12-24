@@ -9,6 +9,7 @@ import {
   MEDIA_ITEM_ID,
   type RuntimeAuthorizationContext,
   replayVisitorSenses,
+  usesVisitorSenses,
   VISITOR_WITHDRAW,
   type VisitorHoldings,
   visitorCommandGrant,
@@ -664,15 +665,6 @@ export async function lockedPhysicalSounds(
   };
 }
 
-/** Whether a visitor act under `policy` reads flames, discoveries and doors used. */
-export function readsVisitorSenses(policy: InstalledVisitorPolicy["policy"] | undefined): boolean {
-  return Boolean(
-    policy?.standingSounds?.length ||
-      policy?.spaces.some((room) => room.dark) ||
-      policy?.entities.some((item) => item.light || item.discoverBy || item.group),
-  );
-}
-
 /** Whom a visitor act names, if it names a persona, and whether it gives them something. */
 export function namedPersona(
   payload: unknown,
@@ -746,7 +738,7 @@ export async function lockedVisitorAnchor(
     }
   }
   const sounds = policy?.standingSounds?.length;
-  const needsSenses = readsVisitorSenses(policy);
+  const needsSenses = policy !== undefined && usesVisitorSenses(policy);
   return {
     visitorAnchor,
     ...(brought.length ? { brought } : {}),

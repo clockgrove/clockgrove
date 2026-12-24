@@ -79,6 +79,7 @@ import {
   thingsOf,
   versionOf,
   visitorInventory,
+  visitorItemById,
   WholeWorldRefused,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
@@ -1287,10 +1288,13 @@ function exceedsMobilityCeiling(
   policy: InstalledVisitorPolicy["policy"],
 ) {
   if (!policy.mobility) return false;
-  const managed = new Set(policy.entities.map(({ id }) => id));
   const ceilings = new Map(policy.mobility.archetypes.map(({ id, mobility }) => [id, mobility]));
   for (const [entity, updated] of things)
-    if (managed.has(entity.objectId) && exceedsCeiling(entity, updated, ceilings)) return true;
+    if (
+      visitorItemById(policy, entity.objectId) !== undefined &&
+      exceedsCeiling(entity, updated, ceilings)
+    )
+      return true;
   return false;
 }
 
@@ -1996,7 +2000,7 @@ function runKernel(
         killed = false,
       ): WorldCommandAppend | undefined => {
         if (confirmed) return;
-        const target = context.policy.entities.find((item) => item.id === targetId)!;
+        const target = visitorItemById(context.policy, targetId)!;
         if (
           !killed &&
           !(result.referee && effect.broken) &&

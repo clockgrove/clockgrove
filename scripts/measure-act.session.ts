@@ -1,7 +1,7 @@
 import { writeSync } from "node:fs";
 import { availableParallelism, cpus } from "node:os";
 import { expect, it, vi } from "vitest";
-import { KeptLooks } from "../apps/runtime/src/kept-looks.js";
+import { KeptLooks, type LookedPack } from "../apps/runtime/src/kept-looks.js";
 import { PostgreSqlCommandOwner } from "../apps/runtime/src/world-commands.js";
 import { grownWorld, replaceStoredState, settleLamp } from "../apps/runtime/test/stored-state.js";
 import { testPlayerCaller } from "../apps/runtime/test/trusted-context.js";
@@ -132,7 +132,22 @@ async function withWorld(
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const visitors = await visitorFixture(fixture);
     const { provisioned, route, sql, submit } = visitors;
-    const { stored } = grownWorld(provisioned.world, size, (entities) => laidOut(entities, layout));
+    const { state, stored } = grownWorld(provisioned.world, size, (entities) =>
+      laidOut(entities, layout),
+    );
+    // The pack describes every thing, as an ordinary one does: the visitors' policy grows with the world.
+    const described = <P extends typeof visitors.policy>(policy: P): P => ({
+      ...policy,
+      entities: [
+        ...policy.entities,
+        ...state.entities.flatMap(({ objectId }) =>
+          objectId.startsWith("far.")
+            ? [{ id: objectId, name: "Lamp", description: "One lamp among many." }]
+            : [],
+        ),
+      ],
+    });
+    visitors.visitors.policy = described(visitors.policy);
     await sql(
       `SET session_replication_role = replica; ${replaceStoredState(route.partitionId, stored)}`,
     );
@@ -144,6 +159,15 @@ async function withWorld(
       const live = () => begun.mock.contexts.at(-1) as LivePartition;
       const owner = new PostgreSqlCommandOwner(timedClient(client));
       const looks = new KeptLooks(() => journal);
+      // A look reads the installed pack from PostgreSQL, once; it too describes every thing.
+      const read = looks.pack.bind(looks);
+      let grown: LookedPack | undefined;
+      vi.spyOn(looks, "pack").mockImplementation(async (...asked) => {
+        const pack = await read(...asked);
+        const { installed } = pack;
+        grown ??= { ...pack, installed: { ...installed, policy: described(installed.policy) } };
+        return grown;
+      });
       const { tenantId, worldId, timelineId } = visitors.target;
       const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
       const visitor = constructTrustedExecutionContext({

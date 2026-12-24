@@ -22,6 +22,7 @@ import {
   type VisitorSenses,
   type VisitorTransition,
   visitorItem,
+  visitorItemById,
 } from "@clockgrove/kernel";
 import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_TRANSITION } from "./event-registry.js";
 import type { JournalEventDraft } from "./journal.js";
@@ -145,7 +146,7 @@ function settle(input: Settlement | PhysicalSettlement) {
     const fact = action.discovery;
     senses = replayVisitorSense(senses, fact);
     append(VISITOR_SENSE, fact);
-    const item = policy.entities.find(({ id }) => id === fact.objectId)!;
+    const item = visitorItemById(policy, fact.objectId)!;
     const { id, name } = visitorItem(policy, { personaId: fact.personaId, senses }, item, false)!;
     found.push({ id, name });
   } else {

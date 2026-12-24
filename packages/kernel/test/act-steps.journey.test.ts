@@ -21,6 +21,7 @@ import {
   type Possession,
   RowStore,
   thingsOf,
+  usesVisitorSenses,
   type VisitorMap,
   type WorldKernelInput,
   worldRows,
@@ -219,6 +220,11 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
     // nothing indexes the possessions, before the look is counted.
     indexVisitorMap(policy);
     let possessions = possessionsOf(size);
+    // Whether visitors' senses matter is the pack's to say once, not each look's to ask of every item.
+    expect(countListingSteps(() => usesVisitorSenses({ ...policy })).steps).toEqual({
+      visited: 0,
+      lookups: 1,
+    });
     // The possessions' owner keeps who holds what as a lookup, built once.
     const holders = new Map(possessions.map((p) => [p.objectId as string, p.holder] as const));
     const initial = worldOf(base.partition.state, size);
@@ -362,7 +368,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
   for (const steps of counted) expect(steps).toEqual(expected);
 });
 
-it("putting a thing in another, and a replayed passing of time, take the same steps at every size", async () => {
+it("putting a thing in another, and a replayed passing of time or change of weather, take the same steps at every size", async () => {
   const base = await containmentFixture();
   const { object } = fixturePayload(base, "bowl");
   const thing = (objectId: string, spaceId: string) => ({
@@ -420,6 +426,16 @@ it("putting a thing in another, and a replayed passing of time, take the same st
     } as unknown as WorldEvent;
     const time = measure(again, () => again.replay(passed));
     expect(time.result).toEqual({ reads: [["world", "header"]], writes: [["world", "header"]] });
+    // So does a change of weather, which names no thing.
+    const rained = {
+      ...passed,
+      type: "weather.changed",
+      sourceRevision: revision + 1n,
+      revision: revision + 2n,
+      payload: { rainIntensity: 2_500 },
+    } as unknown as WorldEvent;
+    const rain = measure(again, () => again.replay(rained));
+    expect(rain.result).toEqual({ reads: [["world", "header"]], writes: [["world", "header"]] });
     if (size === SIZES[0]) {
       const whole = executeWorldKernel(
         { ...put, partition: { ...base.partition, state } },
@@ -427,14 +443,15 @@ it("putting a thing in another, and a replayed passing of time, take the same st
       );
       if (!whole.ok) throw new Error(whole.error.path);
       same({ ...act.result.result }, { ...whole.result, access: act.result.result.access });
-      same(again.state, reduceWorldEvent(whole.result.state, passed));
+      same(again.state, reduceWorldEvent(reduceWorldEvent(whole.result.state, passed), rained));
     }
-    counted.push({ act: act.steps, replay: replay.steps, time: time.steps });
+    counted.push({ act: act.steps, replay: replay.steps, time: time.steps, rain: rain.steps });
   }
   expect(counted[0]).toMatchObject({
     act: { reads: 3, writes: 2, materialized: 0 },
     replay: { reads: 3, writes: 2, materialized: 0 },
     time: { reads: 1, writes: 1, lookups: 0, materialized: 0 },
+    rain: { reads: 1, writes: 1, hashed: 1, materialized: 0 },
   });
   for (const steps of counted) expect(steps).toEqual(counted[0]);
 });
@@ -526,6 +543,7 @@ it("a look for due work reads only what time changes, and finds what the whole w
     lives: { ...life, template: { ...life.template, randomState: life.random } },
     walks: { ...snack, state: covered },
   };
+  const replayedWhole = new Set<string>();
   for (const [name, start] of Object.entries(worlds)) {
     const { archetypeId, pose } = start.state.entities[0]!;
     const far = Array.from({ length: 8 }, (_, index) => ({
@@ -540,6 +558,8 @@ it("a look for due work reads only what time changes, and finds what the whole w
         entities: [...start.state.entities, ...far],
       } as unknown as WorldState),
     );
+    // The events each look keeps, replayed one by one on a world of their own.
+    const again = live.fork();
     let { schedules } = start;
     let { randomState } = start.template;
     const looks = { nothing: 0, something: 0, walking: 0 };
@@ -577,6 +597,12 @@ it("a look for due work reads only what time changes, and finds what the whole w
         expect(look.result.events.map((event) => event.type)).toEqual(["time.advanced"]);
         expect(access!.reads.filter(([, key]) => key.startsWith("far-"))).toEqual([]);
       }
+      for (const event of look.result.events) {
+        const { materialized } = again.steps();
+        again.replay(event);
+        if (again.steps().materialized > materialized) replayedWhole.add(event.type);
+      }
+      expect(again.stateHash).toBe(live.stateHash);
       ({ schedules, updatedRandomState: randomState } = look.result);
     }
     if (name === "water") expect(looks.nothing).toBe(0);
@@ -585,6 +611,8 @@ it("a look for due work reads only what time changes, and finds what the whole w
     if (name === "walks") expect(looks.walking).toBeGreaterThan(10);
     expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(live.state)));
   }
+  // Only a birth, which may move the dead out of the world, is replayed on the whole state.
+  expect([...replayedWhole]).toEqual(["lifecycle.born"]);
 });
 
 it("an act on a place checks the whole decision queue, with its resident in another space", async () => {

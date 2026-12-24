@@ -9,6 +9,7 @@ import type {
 import {
   decodeVisitorTransition,
   replayVisitorSenses,
+  usesVisitorSenses,
   VISITOR_BROUGHT,
   VISITOR_HEARING,
   VISITOR_MOBILITY,
@@ -27,7 +28,6 @@ import {
   placeAnchors,
   placeLights,
   placeVisitor,
-  readsVisitorSenses,
 } from "./postgres-visitors.js";
 
 type Holdings = NonNullable<LockedPartitionState["holdings"]>;
@@ -112,7 +112,7 @@ export class PlaceVisitors {
     const everyone = Boolean(policy?.standingSounds?.length);
     return {
       caller,
-      senses: caller === undefined ? everyone : readsVisitorSenses(policy),
+      senses: caller === undefined ? everyone : policy !== undefined && usesVisitorSenses(policy),
       everyone,
       persona: caller === undefined ? undefined : namedPersona(request.command.payload)?.personaId,
     };

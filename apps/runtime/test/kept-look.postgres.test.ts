@@ -54,7 +54,7 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         },
       };
       let hold: Promise<void> | undefined;
-      const journal = new PostgreSqlPlaceJournal((work) => work(raw), {
+      const journal = new PostgreSqlPlaceJournal((work) => withClient(fixture.environment, work), {
         ownerGeneration: 0n,
         testHooks: { beforeWrite: async () => hold },
       });
@@ -206,6 +206,39 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       failing.reject(new Error("the write is lost"));
       expect(await lost).toMatchObject({ message: "the write is lost" });
       expect(await unshown).toMatchObject({ name: "Darkness" });
+
+      // Another writer commits first, taking the sequence and revision a held act expects: the look
+      // of who lost the axe waits for that act's write, which fails, and shows what was committed.
+      const pickUp = { kind: "pickup", objectId: axe };
+      await carry("alice-drops", { ...pickUp, kind: "drop" }, alice);
+      await act("south-for-axe", "south");
+      await act("hear-axe", sense("listen"), "visitor.sense");
+      const racing = Promise.withResolvers<void>();
+      hold = racing.promise;
+      const expected = await revision();
+      const reached = Promise.withResolvers<void>();
+      const losing = submit(
+        "lost-take",
+        pickUp,
+        expected,
+        identity,
+        undefined,
+        undefined,
+        journal.forAct({ stepped: () => reached.resolve() }),
+      ).catch((error: unknown) => error);
+      await reached.promise;
+      expect((await submit("won-take", pickUp, expected, alice)).outcome).toBe("committed");
+      let shown = false;
+      const loser = owner.look(scope, contextOf(identity), kept).finally(() => {
+        shown = true;
+      });
+      await sql("SELECT pg_sleep(0.3)");
+      expect(shown).toBe(false);
+      hold = undefined;
+      racing.resolve();
+      expect(await loser).toMatchObject({ inventory: [] });
+      await losing;
+      await looks();
 
       // Another writer moved the place on: the acts' memory is behind, and one look reads the place
       // whole. The looks after it read what that look kept.

@@ -27,6 +27,8 @@ export interface LookedPack {
 export class KeptLooks implements GlancedPlace {
   #pack: LookedPack | undefined;
   #looked: LookedPlace | undefined;
+  /** Which memory each glance was taken of, to ask whether what it shows is committed. */
+  readonly #sources = new WeakMap<PlaceGlance, GlancedPlace>();
 
   /** `acts` gives the journal that keeps the place for its acts, once this owner has one. */
   constructor(private readonly acts: () => GlancedPlace | undefined) {}
@@ -36,8 +38,13 @@ export class KeptLooks implements GlancedPlace {
     personaId: string,
     seeds: PlaceSeeds,
   ): PlaceGlance | undefined {
-    const stepped = this.acts()?.glance(scope, personaId, seeds);
-    const looked = this.#looked?.glance(scope, personaId, seeds);
+    const glanceOf = (place: GlancedPlace | undefined) => {
+      const glance = place?.glance(scope, personaId, seeds);
+      if (place !== undefined && glance !== undefined) this.#sources.set(glance, place);
+      return glance;
+    };
+    const stepped = glanceOf(this.acts());
+    const looked = glanceOf(this.#looked);
     if (stepped === undefined) return looked;
     // Another writer moved the place on: the acts' memory is behind until an act reloads it.
     if (looked !== undefined && isNewer(looked, stepped)) return looked;
@@ -46,7 +53,7 @@ export class KeptLooks implements GlancedPlace {
   }
 
   async committed(glance: PlaceGlance): Promise<boolean> {
-    return (await this.acts()?.committed(glance)) === true;
+    return (await this.#sources.get(glance)?.committed(glance)) === true;
   }
 
   /** Keeps the place a look read whole, until the acts' memory has caught up with it. */

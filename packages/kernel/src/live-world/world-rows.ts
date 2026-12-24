@@ -27,7 +27,10 @@ interface RowedCollection {
   readonly path: readonly [string] | readonly [string, string];
   /** The item's row key, or `undefined` when it has none. */
   readonly key: (item: Readonly<Record<string, unknown>>) => string | undefined;
-  /** How a thing's rows are found: keyed by the thing's id, or through a place index. */
+  /**
+   * How a thing's rows are found: keyed by the thing's id, or through a place index. Those of
+   * `"dead"` belong to no thing, and each place holds all of them.
+   */
   readonly of: "self" | "thing" | PlaceIndexName;
 }
 
@@ -59,7 +62,7 @@ export const WORLD_ROW_COLLECTIONS: readonly RowedCollection[] = Object.freeze([
   { table: "perishable", path: ["ecology", "perishables"], key: field("objectId"), of: "self" },
   { table: "water", path: ["ecology", "waterHolders"], key: field("objectId"), of: "self" },
   { table: "lifecycle", path: ["lifecycle", "entries"], key: field("objectId"), of: "self" },
-  { table: "lineage", path: ["lifecycle", "lineage"], key: field("objectId"), of: "self" },
+  { table: "lineage", path: ["lifecycle", "lineage"], key: field("objectId"), of: "dead" },
   { table: "asset-binding", path: ["assetBindings"], key: field("bindingId"), of: "subject" },
   { table: "surface-carried", path: ["surfaces", "carried"], key: carriedKey, of: "holder" },
 ] as const);
@@ -633,18 +636,47 @@ function placeChanges(
   return { header, changes };
 }
 
-/** Events whose reducer reads only the things they name and those things' place. */
+/**
+ * Events whose reducer reads only the things they name, those things' place and the header, which
+ * holds the clock, the weather, its environment and the surface zones the rain settles.
+ */
 const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "object.settled",
+  "object.retired",
   "location.changed",
   "needs.changed",
+  "needs.relieved",
+  "needs.threshold-crossed",
+  "routine.selected",
+  "exposure.threshold-crossed",
+  "comfort.changed",
+  "health.threshold-crossed",
   "wellbeing.integrated",
   "growth.integrated",
+  "growth.stage-changed",
+  "lifecycle.conceived",
+  "lifecycle.gestation-milestone",
+  "lifecycle.stage-changed",
+  "lifecycle.died",
+  "lifecycle.successor-intended",
+  "movement.started",
+  "movement.region-exited",
+  "movement.region-remained",
+  "movement.portal-crossed",
+  "movement.interrupted",
+  "movement.replanned",
+  "movement.completed",
   "containment.put",
   "containment.removed",
   "containment.transferred",
   "resource.consumed",
   "resource.transferred",
+  "resource.spoiled",
+  "resource.weather-integrated",
+  "environment.phase-changed",
+  "surface.band-crossed",
+  "weather.changed",
+  "weather.transitioned",
 ]);
 
 /** The payload fields in which those events name things. */
@@ -657,6 +689,8 @@ const REPLAYED_THINGS = [
   "fromObjectId",
   "toObjectId",
   "consumerId",
+  "sourceObjectId",
+  "childId",
 ] as const;
 
 /**
@@ -930,8 +964,8 @@ export class LiveWorld implements LiveRows<WorldState> {
 
   /**
    * Applies one journaled event. `time.advanced` reads and writes the header alone. One that changes
-   * only the things it names runs on their place and writes only its changed rows. Any other, or one
-   * the place cannot take, runs on the whole state.
+   * only the header and the things it names (`REPLAYED_ON_A_PLACE`) runs on their place and writes
+   * only its changed rows. Any other, or one the place cannot take, runs on the whole state.
    */
   replay(event: WorldEvent): RowAccessReport {
     if (event.type === "time.advanced")
@@ -939,9 +973,12 @@ export class LiveWorld implements LiveRows<WorldState> {
     if (!REPLAYED_ON_A_PLACE.has(event.type))
       return this.adopt(reduceWorldEvent(this.state, event));
     const payload = event.payload as Readonly<Record<string, unknown>>;
-    const things = REPLAYED_THINGS.map((name) => payload[name]).filter(
-      (id): id is string => typeof id === "string",
-    );
+    // A routine's choice names its target within the action chosen.
+    const { action } = payload;
+    const things = [
+      ...REPLAYED_THINGS.map((name) => payload[name]),
+      isRecord(action) ? action.targetObjectId : undefined,
+    ].filter((id): id is string => typeof id === "string");
     const transaction = this.#rows.begin();
     let view: PlaceView | undefined;
     let next: WorldState | undefined;
@@ -1061,6 +1098,9 @@ export class LiveWorld implements LiveRows<WorldState> {
       if (!header.rowed.includes(collection.table)) continue;
       const rows = new Map<string, unknown>();
       if (collection.of === "thing") for (const [id, thing] of things) rows.set(id, thing);
+      else if (collection.of === "dead")
+        for (const key of this.#indexes.keys("dead", "dead"))
+          rows.set(key, transaction.read(collection.table, key));
       else
         for (const id of things.keys())
           for (const key of collection.of === "self"
