@@ -21,3 +21,5 @@ a hash. Any changed resource byte, asset id, version or dependency does.
 `assetManifestHash`, `migrationSetHash`, `buildToolVersion`. `bytes` is a frozen record of canonical bytes:
 `artifact` (the reference itself) and the four hashed documents, `content`, `resourceManifest`,
 `assetManifest` and `migrationSet`. Typed arrays cannot be frozen; treat them as read-only. Inputs are never mutated.
+
+[word-budget]: # (240)

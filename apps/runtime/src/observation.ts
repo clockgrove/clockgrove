@@ -12,6 +12,7 @@ import {
   PartitionStateIntegrityError,
   type RuntimeAuthorizationContext,
   type StoredEvent,
+  shownWithout,
   VISITOR_REFEREE,
   VISITOR_USE,
   type WorldAuthorizationPort,
@@ -104,7 +105,8 @@ import { sceneSurfaces } from "./scene-surfaces.js";
 import { usesVisitorSenses, visitorPolicyOf } from "./visitors.js";
 import { assertWorldCommandContext, PostgreSqlCommandOwner } from "./world-commands.js";
 
-async function scenePolicy(
+/** The installed behavior policy of the scene's world. */
+export async function scenePolicy(
   reader: PostgreSqlWorldOwnerReader,
   authorization: RuntimeAuthorizationContext,
   scope: BrowserScope,
@@ -361,7 +363,12 @@ export class PostgreSqlLivingSceneReader {
     };
     if (!(await this.reader.isReady(authorization, scope)))
       throw new JournalRouteNotFoundError(scope.spaceId);
-    return { stored: await this.reader.hydrate(authorization, scope), authorization };
+    const stored = await this.reader.hydrate(authorization, scope);
+    // A branch keeps in its own state what was deleted from the live world since; nobody sees it.
+    if (!scope.timelineId.startsWith("branch:")) return { stored, authorization };
+    const withdrawn = await this.reader.withdrawnThings(authorization, scope);
+    const state = shownWithout(stored.document.state, withdrawn);
+    return { stored: { ...stored, document: { ...stored.document, state } }, authorization };
   }
 }
 

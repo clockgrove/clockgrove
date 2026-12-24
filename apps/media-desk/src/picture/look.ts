@@ -1,6 +1,14 @@
 // A world's look file: `picture/look.json` in the world's own directory, read only by the desk.
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, normalize, sep } from "node:path";
+import {
+  isVoiceStyle,
+  MAX_DELIVERY_CHARS,
+  SPEECH_MODEL,
+  STOCK_VOICES,
+  type StockVoice,
+  VOICE_STYLES,
+} from "../radio/voices.js";
 
 export type LookKind = "board" | "map" | "card";
 export type Point = readonly [number, number];
@@ -28,6 +36,34 @@ export interface LookSound {
   readonly bytes: Uint8Array;
 }
 
+/** A place as the radio play hears it: its own sound, and what its floor is made of. */
+export interface RadioPlace {
+  readonly ambience?: string;
+  readonly floor?: string;
+}
+
+/** A stock voice and how it delivers its lines, in plain words. */
+export interface LookVoice extends StockVoice {
+  readonly delivery?: string;
+  /** What a line spoken in the dark adds to the delivery. */
+  readonly dark?: string;
+}
+
+/** How a world sounds as a radio play. Voices are stock voices; sounds are set keys. */
+export interface LookRadio {
+  readonly narrator: LookVoice;
+  /** A character's voice by the name the answer gives them. */
+  readonly voices: ReadonlyMap<string, LookVoice>;
+  /** The voice of anyone else, by kind. */
+  readonly inhabitant: LookVoice;
+  readonly visitor: LookVoice;
+  readonly places: ReadonlyMap<string, RadioPlace>;
+  /** What each thing is made of, by its id. */
+  readonly things: ReadonlyMap<string, string>;
+  /** The sound key of each standing sound, by the words it is heard as; else made from them. */
+  readonly sounds: ReadonlyMap<string, string>;
+}
+
 export interface Look {
   readonly kind: LookKind;
   readonly style: string;
@@ -49,6 +85,8 @@ export interface Look {
   readonly pieces: ReadonlyMap<string, Piece>;
   /** Which sound stands for which fact; empty when the world sends no sound. */
   readonly sounds: ReadonlyMap<string, LookSound>;
+  /** How the world sounds as a radio play; absent when the look file gives no `radio`. */
+  readonly radio?: LookRadio;
 }
 
 /** The pieces every look file must give: the place by its light, a neighbour, and every token. */
@@ -175,6 +213,7 @@ export async function parseLook(
     "slots",
     "pieces",
     "sounds",
+    "radio",
   ]);
   const kind = root.kind;
   if (kind !== "board" && kind !== "map" && kind !== "card")
@@ -235,6 +274,8 @@ export async function parseLook(
   }
   if (places.size === 0) fail("places", "must name at least one place");
 
+  const radio = root.radio === undefined ? undefined : parseRadio(root.radio);
+
   const slotSource = object(root.slots, "slots");
   exact(slotSource, "slots", ["you", "things", "people", "carried"]);
   return {
@@ -254,5 +295,93 @@ export async function parseLook(
     },
     pieces,
     sounds,
+    ...(radio === undefined ? {} : { radio }),
+  };
+}
+
+const KEY = /^[a-z0-9][a-z0-9.:_-]{0,63}$/;
+
+/** A style's name, or a stock voice by its model with its delivery where the model takes one. */
+function voice(value: unknown, path: string): LookVoice {
+  if (isVoiceStyle(value)) return { model: SPEECH_MODEL, id: value };
+  if (typeof value !== "object")
+    fail(
+      path,
+      `must be one of the voice styles: ${Object.keys(VOICE_STYLES).join(", ")}; or a stock voice as { "model", "voice" }`,
+    );
+  const source = object(value, path);
+  exact(source, path, ["model", "voice", "delivery", "dark"]);
+  const model = text(source.model, `${path}.model`);
+  if (!Object.hasOwn(STOCK_VOICES, model))
+    fail(`${path}.model`, `must be one of: ${Object.keys(STOCK_VOICES).join(", ")}`);
+  const { voices, takesDelivery } = STOCK_VOICES[model] as (typeof STOCK_VOICES)[string];
+  const id = text(source.voice, `${path}.voice`);
+  if (!Object.hasOwn(voices, id))
+    fail(
+      `${path}.voice`,
+      `must be one of the stock voices of ${model}: ${Object.keys(voices).join(", ")}`,
+    );
+  const words = (field: "delivery" | "dark") => {
+    if (source[field] === undefined) return {};
+    if (!takesDelivery)
+      fail(
+        `${path}.${field}`,
+        `can't be given, because ${model} takes no delivery; ${Object.keys(STOCK_VOICES)
+          .filter((name) => STOCK_VOICES[name]?.takesDelivery)
+          .join(", ")} does`,
+      );
+    return { [field]: text(source[field], `${path}.${field}`, MAX_DELIVERY_CHARS).trim() };
+  };
+  return { model, id, ...words("delivery"), ...words("dark") };
+}
+
+function key(value: unknown, path: string): string {
+  if (typeof value !== "string" || !KEY.test(value))
+    fail(path, "must be a lowercase key of 1 to 64 letters, digits and . : _ -");
+  return value as string;
+}
+
+function entries<T>(
+  value: unknown,
+  path: string,
+  read: (entry: unknown, at: string) => T,
+): ReadonlyMap<string, T> {
+  const source = value === undefined ? {} : object(value, path);
+  return new Map(
+    Object.entries(source).map(([name, entry]) => {
+      text(name, `${path} key`, 256);
+      return [name, read(entry, `${path}.${name}`)];
+    }),
+  );
+}
+
+function parseRadio(value: unknown): LookRadio {
+  const radio = object(value, "radio");
+  exact(radio, "radio", [
+    "narrator",
+    "voices",
+    "inhabitant",
+    "visitor",
+    "places",
+    "things",
+    "sounds",
+  ]);
+  return {
+    narrator: voice(radio.narrator, "radio.narrator"),
+    voices: entries(radio.voices, "radio.voices", voice),
+    inhabitant: voice(radio.inhabitant, "radio.inhabitant"),
+    visitor: voice(radio.visitor, "radio.visitor"),
+    places: entries(radio.places, "radio.places", (entry, at) => {
+      const place = object(entry, at);
+      exact(place, at, ["ambience", "floor"]);
+      return {
+        ...(place.ambience === undefined
+          ? {}
+          : { ambience: key(place.ambience, `${at}.ambience`) }),
+        ...(place.floor === undefined ? {} : { floor: key(place.floor, `${at}.floor`) }),
+      };
+    }),
+    things: entries(radio.things, "radio.things", key),
+    sounds: entries(radio.sounds, "radio.sounds", key),
   };
 }

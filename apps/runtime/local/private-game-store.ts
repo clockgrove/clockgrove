@@ -11,7 +11,8 @@ import {
 /** The private-game store in `directory/games.sqlite`, shared by every local server process. */
 export function openGameStore(directory: string, now: () => number) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(join(directory, "games.sqlite"));
+  // Node gives up at once on a file another process is writing; wait for it to finish instead.
+  const db = new DatabaseSync(join(directory, "games.sqlite"), { timeout: 5_000 });
   const statements = new Map<string, StatementSync>();
   const sql: GameSql = {
     exec: (text) => db.exec(text),

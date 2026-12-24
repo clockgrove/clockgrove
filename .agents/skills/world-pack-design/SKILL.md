@@ -49,3 +49,5 @@ The shared conformance suite (`packages/simulator/test/conformance/`) runs under
 ## Reject
 
 Mutable "latest" installs, direct seed inserts, world-specific engine conditionals, magic resource sources, renderer IDs as domain state, live code upload, non-idempotent genesis, auto-exporting world history into pack source.
+
+[word-budget]: # (650)

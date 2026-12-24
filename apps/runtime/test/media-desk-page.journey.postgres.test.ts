@@ -75,6 +75,7 @@ it("gives a player a once-only page link that runs out, and lets only that playe
   const used = new Set<string>();
   const answers = new Map<string, { world: string; sender: string; answer: Body }>();
   const asked: Body[] = [];
+  const gone: unknown[] = [];
   let issuer = "";
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
@@ -103,6 +104,10 @@ it("gives a player a once-only page link that runs out, and lets only that playe
         const theirs =
           kept !== undefined && kept.world === payload.iss && kept.sender === payload.sub;
         return answer(200, theirs ? kept.answer : { status: "waiting" });
+      }
+      if (request.url === "/erase") {
+        gone.push((await signed("media-erase+jwt")).item);
+        return answer(200, { erased: true });
       }
       const payload = await signed("media-ticket+jwt");
       if (request.url !== "/upload/intake" || used.has(String(payload.jti)))
@@ -281,5 +286,13 @@ it("gives a player a once-only page link that runs out, and lets only that playe
         reason: NOT_CHECKED,
       },
     });
+
+    // The player brings the file's thing into the world, and really deletes it from the same app.
+    const { thingId } = (await tool("shared_bring", { token, item })).value.outcome as Body;
+    expect((await tool("shared_media_delete", { token, thingId })).value).toEqual({
+      erased: true,
+      thing: "withdrawn",
+    });
+    expect(gone).toEqual([item]);
   });
 });

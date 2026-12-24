@@ -20,7 +20,7 @@
 - the `ARTIFACTS_BUCKET` and `ASSETS_BUCKET` R2 bindings and the `METRICS` Analytics Engine dataset (created on first write);
 - crons, Worker observability and placement beside the database: `placement.region`, and `DURABLE_OBJECT_LOCATION_HINT` where new Durable Objects are created.
 
-OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, R2 buckets (artifacts, assets, backups, an optional media desk's; expiry under `ephemeral/`, the desk's `hold/` after a day), Hyperdrive, AI Gateway, Turnstile, an Access service token, the runtime hostname's DNS record and Worker route (no zone setting or ruleset), the Neon project, branch, database and migration role, and other roles' generated passwords.
+OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, R2 buckets (artifacts, assets, backups, an optional media desk's, placed beside the database; expiry under `ephemeral/`, the desk's `hold/` after a day), the media desk's key seeds and route, Hyperdrive, AI Gateway, Turnstile, an Access service token, the runtime hostname's DNS record and Worker route (no zone setting or ruleset), the Neon project, branch, database and migration role, and other roles' generated passwords.
 
 A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per verified token subject, else client IP, per Cloudflare location.
 
@@ -58,15 +58,15 @@ To serve [private games](../protocols/private-games.md#deploy-files), a world's 
 
 ### Database upgrades
 
-`pnpm check` freezes releases, pairing baseline changes with [numbered forward SQL and digests](database.md#schema-upgrades). `pnpm run db:verify` compares fresh and upgraded schemas, roles and grants.
+[Each baseline change adds one named upgrade file](database.md#schema-upgrades). `pnpm check` freezes those on `main`; `pnpm run db:verify` compares fresh and upgraded schemas, roles and grants.
 
-After grants, `clockgrove_migrator` installs missing schemas, skips matches or atomically applies ordered upgrades, recording files in `clockgrove_release.schema_upgrades` and updating stamps. Unknown, missing or newer stamps block isolation checks, provisioning and publication.
+After grants, `clockgrove_migrator` installs missing schemas, skips matches or atomically applies upgrades the database lacks, recording them in `clockgrove_release` and updating stamps. Unknown, missing or newer stamps block isolation checks, provisioning and publication.
 
 ### Disposable data
 
 Hosted pre-apply checks compare provisioning-case pack id, version and hash. Content changes require version bumps or disposable recreation. Offline `--plan` skips checks.
 
-Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` recreates mismatches, including known releases. Matching schemas retain cases. Recreation drops all `clockgrove` and `clockgrove_…` schemas (worlds, games, accounts, journals), preserves roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for persistent player data.
+Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` recreates mismatches, including known releases. Matching schemas retain cases and run data-only upgrades. Recreation drops all `clockgrove` and `clockgrove_…` schemas (worlds, games, accounts, journals), preserves roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for persistent player data.
 
 ## Secrets
 
@@ -104,7 +104,7 @@ A world's environment manifest may set `"modelGateway": "vercel"` or `"openroute
 
 A world may also set `"personalDetails"`: `"on"` (the default) or `"opt-out"`, published as `PERSONAL_DETAILS`, and a `moderationJudge` (`modelAlias`, `model`, optional `policyVersion`, `confidenceThreshold`, `maxCostMicrousd`), published as `MODERATION_SHADOW_CONFIG`. Without both `modelGateway` and `moderationJudge` the check's models are off, and the deploy refuses unless the world states `"opt-out"`; then passwords and government ids are caught only by the exact checks ([personal details](../protocols/personal-details.md)).
 
-`mediaDesk` (https `url`, the desk's public Ed25519 JWK `publicKey`) with bucket `resources.buckets.mediaDesk` turns on the [media desk](../../apps/media-desk/docs/media-desk.md), published as `MEDIA_DESK`. The world's private Ed25519 JWK, `MEDIA_DESK_SIGNING_JWK` (consumer `runtime/media-desk`), is declared, supplied and published like a gateway key.
+A `mediaDesk` block turns on the [media desk](../../apps/media-desk/docs/media-desk.md), which the world's deploy runs beside it ([owner's guide](media-desk-deploy.md)).
 
 ## Planning and cloud tests
 
@@ -209,7 +209,7 @@ The environment's required reviewer approves the waiting job; the deploy first v
 
 ### Runner
 
-The deploy runs on a fresh GitHub-hosted `ubuntu-26.04` VM: 45-minute timeout, no cache.
+The deploy runs on a fresh GitHub `ubuntu-26.04` VM: 45-minute timeout, no cache.
 
 ### OpenTofu state
 
@@ -282,7 +282,7 @@ After `stopped: no result within <n> s` at an OpenTofu call:
 Verify remote completion before redispatch.
 
 - **`reviewed database-role grants`** Verify session exit (`pg_stat_activity`, `pg_locks`) and roles against `deployment-grants.sql`.
-- **`database migrations`** After session exit, compare `SELECT obj_description(to_regnamespace('clockgrove'), 'pg_namespace');` against [releases](database.md#schema-upgrades). Inspect `clockgrove_release.schema_upgrades` if present. Commits survive publication failure. After correction, retry that candidate only at previous/target stamp.
+- **`database migrations`** After session exit, compare `SELECT obj_description(to_regnamespace('clockgrove'), 'pg_namespace');` with `clockgrove_release.named_upgrades`' latest [stamp](database.md#schema-upgrades). Commits survive publication failure. After correction, retry that candidate only at previous/target stamp.
 - **`Wrangler Worker publication`** Check whether Wrangler uploaded or activated the version with release secret bindings. Routing remains pending.
 
 Migration/apply/publication failures, including timeouts, yield `unknown`. Failed migrations preserve schemas. Read the first error.
@@ -331,3 +331,5 @@ Budget refusals report `failed` (reason `budget`), timeouts `unknown` (reason `t
 Nonzero exit marks both a state-changing phase (`mayChangeState` in `scripts/ci/evidence.mjs`) and deployment `unknown`.
 
 Support, backup, model, Turnstile, Access and observability secrets are declared but not yet consumed.
+
+[word-budget]: # (3868)

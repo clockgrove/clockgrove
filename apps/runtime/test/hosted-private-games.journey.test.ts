@@ -3,8 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { decodeJwt } from "jose";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { decodePrivateGameAnswer } from "../../../packages/client/src/index.js";
 import { createTestIssuer, TEST_ISSUER } from "../local/test-issuer.js";
 import { bundleLocalWorker } from "../local/world.js";
@@ -139,6 +140,37 @@ function client(world: World, origin: string) {
 }
 let lastSequence: string | null = null;
 
+/** One `/mcp` tool call by a program that plays for guests, on a connection of its own. */
+async function asProgram(
+  world: World,
+  origin: string,
+  credential: string,
+  tool: string,
+  args = {},
+) {
+  const mcp = new Client({ name: "program", version: "1.0.0" });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
+      requestInit: { headers: { "Clockgrove-Program": credential } },
+      fetch: async (url, init) => {
+        const request = new Request(url, init);
+        const response = await world.dispatchFetch(request.url, {
+          method: request.method,
+          headers: Object.fromEntries(request.headers),
+          ...(request.method === "POST" && { body: await request.text() }),
+        });
+        return new Response(response.body, {
+          status: response.status,
+          headers: Object.fromEntries(response.headers),
+        });
+      },
+    }),
+  );
+  const result = await mcp.callTool({ name: tool, arguments: args });
+  await mcp.close();
+  return JSON.parse((result.content as { text: string }[])[0]!.text);
+}
+
 it("serves a published private game to guests across restarts, and only on its own world", async () => {
   const [a, b] = ["https://world-a.example", "https://world-b.example"];
   let worldA = await start(a, "a");
@@ -259,11 +291,30 @@ it("serves a published private game to guests across restarts, and only on its o
     privateGamesNotServed("https://unbound.example", fetcher(unbound)),
   ]);
 
+  // A program of the world's trusted issuer, linked to no member, starts a guest's game.
+  const programs = await asProgram(worldA, a, await issuer.mint("program"), "start_game");
+
   // The game outlives the Worker: a new process over the same storage resumes it.
   const before = await call(`${id}/journal`, token);
   await stop(worldA);
   worldA = await start(a, "a", { publish: false });
   expect(await client(worldA, a)(`${id}/journal`, token)).toEqual(before);
+  const resume = async (subject: string) =>
+    asProgram(worldA, a, await issuer.mint(subject), "resume_game", { gameId: programs.gameId });
+  const resumed = await resume("program");
+  expect(resumed.answer).toEqual(programs.answer);
+  expect(decodeJwt(resumed.token)).toMatchObject({
+    iss: `${a}/private-games`,
+    sub: decodeJwt(programs.token).sub,
+  });
+  expect(await resume("another")).toMatchObject({ status: 403, error: "not-host" });
+  // The paths the MCP adapter uses inside the world are no routes of it.
+  const inside = await worldA.dispatchFetch(`${a}/internal/program-games`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${await issuer.mint("program")}` },
+    body: "{}",
+  });
+  expect(inside.ok).toBe(false);
 }, 60_000);
 
 it("retires a superseded definition's expired games at its alarm, with no request to it", async () => {
@@ -314,7 +365,9 @@ it("retires a superseded definition's expired games at its alarm, with no reques
 
 it("answers a feed wait whose wakes all come back empty by its arrival deadline", async () => {
   const origin = "https://deadline.example";
-  // The test's controlled clock: each storage statement costs `step` of it while `slow` is set.
+  // The test's controlled clock: each storage statement costs `step` of it while `slow` is set, and
+  // the machine's own speed costs nothing.
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   let offset = 0;
   let slow = false;
   const step = 5;
@@ -369,15 +422,21 @@ it("answers a feed wait whose wakes all come back empty by its arrival deadline"
       settled = true;
     });
     let wakes = 0;
+    let longest = 0;
     for (; wakes < 100 && !settled; wakes++) {
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      const began = clock();
+      await vi.advanceTimersByTimeAsync(30);
       if (!settled) await send("/act", { kind: "move", exit: "nowhere" });
+      longest = Math.max(longest, clock() - began);
     }
+    const ended = clock();
+    await vi.advanceTimersByTimeAsync(waitMs); // so that a wait still open ends, and fails below
     expect((await quiet).body).toEqual({ perceptions: [] });
     expect(wakes).toBeGreaterThan(1);
-    // No later than its deadline plus one retry's processing, with timer slack.
-    expect(clock() - before).toBeLessThanOrEqual(waitMs + processing + 100);
+    // No later than its deadline plus one retry's processing, and the step it ends in.
+    expect(ended - before).toBeLessThanOrEqual(waitMs + processing + longest);
   } finally {
+    vi.useRealTimers();
     installRuntimeClock(undefined);
   }
 });

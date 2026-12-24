@@ -78,7 +78,7 @@ Name the package and package-relative path: `pnpm --filter @clockgrove/runtime t
 
 The runtime config bundles the native Worker once per run (`@clockgrove/testkit/runtime`). Each test process keeps one Miniflare across files (the `native` project, `isolate: false`), and each test gets its own world on it: a database copy, its own Durable Object and Workflow storage, and a clock at zero. The parent test runs the file's child tests in its own process. `native-harness.ts` names the exceptions with reasons: `OWN_RUNTIME` (tests that restart the runtime get their own), `ONE_JOURNEY` (one journey written as steps that share one world by design, an owner-accepted exception) and `CHILD_RUN` (files still run in a second Vitest run). `node scripts/runtime-timings.mjs <report>` prints the median native file time and the five slowest files from a `test:runtime` JSON report.
 
-The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@cloudflare/vitest-plugin`). On issue 723 that integration (1.10.3, Vitest 5.1.2) hosted the bundled `WorldDO` and a `WorldReadinessWorkflow`, but refused `child_process.spawnSync` with `ERR_METHOD_NOT_IMPLEMENTED`: it runs test files inside workerd, while the native files and the shared database fixture need Node (`psql`, template copies).
+The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@cloudflare/vitest-plugin`). On issue 723 that integration (1.10.3, Vitest 5.1.2) ran the bundled `WorldDO` and a `WorldReadinessWorkflow`, but refused `child_process.spawnSync` with `ERR_METHOD_NOT_IMPLEMENTED`: it runs test files inside workerd, while the native files and the shared database fixture need Node (`psql`, template copies).
 
 ## Reused results
 
@@ -102,7 +102,7 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 
 `scripts/check-test-budget.mjs` compares the change with its base. The base is `CONTRACT_BASE_COMMIT` in CI (a pull request's merge-commit first parent, a push's previous `main`), else `PENDULUM_BASE_SHA`, else the merge base with `origin/main`. It counts code lines in `.ts`, `.tsx`, `.mjs`, `.js` and `.sql` files, uncommitted and untracked included.
 
-- Net test lines (added minus deleted) must not exceed added production lines, beyond `testLineAllowance` for test-only fixes. Aim for about half. A change shrinking the tests always passes.
+- Net test lines (added minus deleted) must not exceed half the added production lines, beyond `testLineAllowance` for test-only fixes. A change shrinking the tests always passes.
 - A new unit-test file outside `unitTestAreas` is refused.
 
 Exceeding the budget requires a recorded exception, never increased `testLineAllowance`. Each `scripts/test-budget.json` `testLineExceptions` entry names:
@@ -142,3 +142,5 @@ Prune unit tests outside `unitTestAreas` when integration tests cover their clai
 [Memory retrieval evaluation](../../tests/evals/retrieval/corpus/README.md) runs nightly: `pnpm eval:memory --suite retrieval`.
 
 See [fixture soak qualification](../../packages/testkit/docs/soak.md) and [`pnpm eval:product`](../../tests/evals/product/README.md).
+
+[word-budget]: # (1915)

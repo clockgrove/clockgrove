@@ -409,7 +409,15 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
   game.act(pickup);
   const light = { kind: "light", target: hammer } as const;
   const extinguish = { kind: "extinguish", target: hammer } as const;
-  const silence = { kind: "sound-stopped", text: "Silence.", cause: 3, act: "light", position: 4 };
+  const silence = {
+    kind: "sound-stopped",
+    text: "Silence.",
+    cause: 3,
+    act: "light",
+    position: 4,
+    sound: "A low hum.",
+    exit: "north",
+  };
   const lit = game.act(light);
   expect(lit).toMatchObject({
     look: { name: "Lighthouse hall" },
@@ -445,6 +453,8 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
     cause: 6,
     act: "extinguish",
     position: 7,
+    sound: "A low hum.",
+    exit: "north",
   };
   expect(game.act(extinguish).changes).toEqual([returns]);
   expect(game.why()[1]).toEqual({
@@ -513,14 +523,17 @@ it("follows a sounding object through carrying, daylight, dropping and placement
   expect(game.act(pickup).inventory.map(({ id }) => id)).toEqual([hammer]);
   expect(game.act(north).sounds).toEqual(["Ringing"]);
   expect(game.act({ kind: "drop", objectId: hammer }).inventory).toEqual([]);
-  expect(game.act(south).sounds).toEqual(["Ringing from the north."]);
+  expect(game.act(south)).toMatchObject({
+    sounds: ["Ringing from the north."],
+    heard: [{ sound: "Ringing", text: "Ringing from the north.", exit: "north" }],
+  });
   game.act(north);
   expect(game.act(up).sounds).toEqual(["Ringing from below."]);
   game.act(down);
   game.act(pickup);
   expect(game.act(up)).toMatchObject({
     sounds: [],
-    changes: [{ kind: "sound-stopped", text: "Quiet.", act: "move" }],
+    changes: [{ kind: "sound-stopped", text: "Quiet.", act: "move", sound: "Ringing" }],
   });
   expect(game.act(down)).toMatchObject({
     sounds: ["Ringing"],
@@ -1052,16 +1065,19 @@ it("offers only the personally discovered hammer and desk after touch in darknes
   }));
   const game = world.start(issuer);
   const action = "Scratch the desk with the hammer.";
-  expect(game.referee({ action })).toMatchObject({ ok: false, refusal: { code: "no-effect" } });
+  const marks = () => {
+    const menu = game.referee({ action });
+    if (!menu.ok) throw new Error(JSON.stringify(menu.refusal));
+    return menu.request.offers.filter((offer) => offer.kind === "mark");
+  };
+  expect(marks()).toEqual([]);
   const toolId = "visitor-object-5";
   const targetId = "visitor-object-6";
   expect(game.act({ kind: "touch" }).found).toEqual([
     { id: toolId, name: "Hammer" },
     { id: targetId, name: "Desk" },
   ]);
-  const menu = game.referee({ action });
-  if (!menu.ok) throw new Error(JSON.stringify(menu.refusal));
-  expect(menu.request.offers).toMatchObject(
+  expect(marks()).toMatchObject(
     [1, 2, 3].map((grade) => ({ kind: "mark", grade, toolId, targetId })),
   );
 });

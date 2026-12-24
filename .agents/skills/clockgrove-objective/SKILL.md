@@ -33,7 +33,7 @@ pnpm run verify:docs             # ADR and wave-plan metadata; needs python3
 - Unit tests are scaffolding: write them while building, delete them before handoff. New unit-test files are allowed only under `unitTestAreas` in `scripts/test-budget.json`.
 - Lasting tests: one integration test per acceptance claim through the real path (native owner, PostgreSQL, HTTP), asserting exact values. Name them `*.postgres.test.ts`, `*.long-run.test.ts` or `*.journey.*.test.ts`. Goldens and the `tests/database/` attack suite also stay.
 - Every Vitest timeout is at least 30,000 ms. Aim for its tier's budget in `scripts/test-file-limit.json`: 30 s for tier 0, which pull requests run, and 60 s for tiers 1 and 2. Going over is reported, not failed. Long runs (`*.long-run.test.*`) are exempt (docs/runbooks/testing.md, "Test tiers").
-- Budget: `node scripts/check-test-budget.mjs`, run by `pnpm check`. Net test lines (added minus deleted) may not exceed added production lines plus `testLineAllowance` (300). Aim for about half.
+- Budget: `node scripts/check-test-budget.mjs`, run by `pnpm check`. Net test lines (added minus deleted) may not exceed half the added production lines plus `testLineAllowance` (300).
 - Without `origin/main`, run it with `CONTRACT_BASE_COMMIT=<40-hex base commit>`.
 - Only the owner adds a `testLineExceptions` entry. Never add one, raise the allowance or edit `scripts/test-budget.json`. Over budget means smaller tests.
 
@@ -61,3 +61,5 @@ Answer all six in the plan comment before code, and in the PR body with `file:li
 - Never commit to `.github/`, `.agents/skills/` or `.claude/`. Add no tool-orchestration workflow, vendored tool code or secret.
 - Provider SDK types stay behind project-owned adapters. Cloudflare types stay in the runtime's Cloudflare entry and adapter modules.
 - PostgreSQL is the canonical durable history; nothing else becomes world-truth authority.
+
+[word-budget]: # (770)

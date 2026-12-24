@@ -22,6 +22,8 @@ DECLARE
   v_state jsonb := p_request->'state';
   v_schedules jsonb := p_request->'schedules';
   v_continuation jsonb;
+  v_rows jsonb;
+  v_row jsonb;
   committed_events jsonb := '[]'::jsonb;
   committed_result jsonb;
   recorded_at text;
@@ -81,7 +83,8 @@ BEGIN
       'invalid-input','invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent','group','unknown-target',
       'unknown-use','same-object','tool-unreachable','target-unreachable','tool-unsupported','target-unsupported',
       'missing-physics','unusable','already-opened','too-dark','not-light','state-condition',
-      'not-media','unplayable','no-player')
+      'not-media','unplayable','no-player',
+      'too-much','does-not-fit','too-laden','too-wide','no-footing','too-heavy-for-way','out-of-reach','unsteady')
   ) THEN
     RAISE EXCEPTION 'invalid visitor denial' USING ERRCODE = '22023';
   END IF;
@@ -370,9 +373,12 @@ BEGIN
   -- with the continuation of an incomplete kernel result (or none).
   IF v_state IS NOT NULL THEN
     v_continuation := v_state->'continuation';
+    v_rows := v_state->'rows';
     IF jsonb_typeof(v_state->'document') IS DISTINCT FROM 'array'
        OR v_state->>'revision' IS NULL OR v_state->>'simulationTime' IS NULL
        OR v_state->>'documentHash' IS NULL OR v_state->>'stateHash' IS NULL
+       OR jsonb_typeof(v_rows->'put') IS DISTINCT FROM 'array'
+       OR jsonb_typeof(v_rows->'removed') IS DISTINCT FROM 'array'
        OR (jsonb_typeof(v_continuation) IS DISTINCT FROM 'null'
          AND jsonb_typeof(v_continuation) IS DISTINCT FROM 'object') THEN
       RAISE EXCEPTION 'malformed partition state' USING ERRCODE = '22023';
@@ -383,7 +389,7 @@ BEGIN
     UPDATE clockgrove.partition_states AS state
        SET revision = (v_state->>'revision')::bigint,
            simulation_time = (v_state->>'simulationTime')::bigint,
-           document_version = 2,
+           document_version = 3,
            document = v_state->'document',
            document_hash = v_state->>'documentHash',
            state_hash = v_state->>'stateHash',
@@ -406,6 +412,21 @@ BEGIN
       RAISE EXCEPTION 'partition revision conflict' USING ERRCODE = 'CG003',
         DETAIL = (v_open->>'basisRevision') || ':' || coalesce(actual_revision::text, '0');
     END IF;
+    -- Only the world rows the act changed: each leaves, and a changed or new one returns. One key
+    -- lookup each, since a join with the changes may scan every row the table holds.
+    FOR v_row IN SELECT entry FROM jsonb_array_elements((v_rows->'removed') || (v_rows->'put')) AS entry LOOP
+      DELETE FROM clockgrove.partition_state_rows AS held
+       WHERE held.tenant_id = v_tenant AND held.timeline_id = v_timeline
+         AND held.partition_id = v_partition
+         AND held.collection = v_row->>0 AND held.row_key = v_row->>1;
+      IF NOT FOUND AND jsonb_array_length(v_row) = 2 THEN
+        RAISE EXCEPTION 'partition state change removes a row it does not hold' USING ERRCODE = '22023';
+      END IF;
+    END LOOP;
+    INSERT INTO clockgrove.partition_state_rows
+      (tenant_id, timeline_id, partition_id, collection, row_key, value)
+    SELECT v_tenant, v_timeline, v_partition, entry->>0, entry->>1, entry->2
+      FROM jsonb_array_elements(v_rows->'put') AS entry;
   END IF;
   IF p_failure_stage = 'after-state' THEN RAISE EXCEPTION 'injected failure after state'; END IF;
 
@@ -686,6 +707,9 @@ BEGIN
       'simulationTime', stored_state.simulation_time::text,
       'documentVersion', stored_state.document_version,
       'document', stored_state.document,
+      -- A place owner's batch steps from its own memory, so its acts leave the rows unread.
+      'rows', CASE WHEN p_request @> '{"withoutRows": true}'::jsonb THEN NULL
+        ELSE clockgrove.read_partition_rows(v_tenant, v_timeline, v_primary_partition) END,
       'documentHash', stored_state.document_hash,
       'stateHash', stored_state.state_hash,
       'packContentHash', content_hash
@@ -750,7 +774,10 @@ $$;
 -- its generation and the head it stepped from; any other head refuses the whole batch (CG040), and an
 -- act another owner already decided refuses it too (CG041). Each act then runs `begin_command` and
 -- `append_command` under its own caller's authorization, so it writes exactly the rows a lone command
--- writes.
+-- writes. What an act read that can change without the place is checked again here, between the two:
+-- a visitor's right to act and whom it reached, a policy proposal's evidence, a brought desk item (or
+-- that an item or a Lead's perception is still not there), and the version of the learned cognition the
+-- batch's decisions read.
 CREATE FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_failure_stage text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql
     AS $$
@@ -832,6 +859,27 @@ BEGIN
       DETAIL = jsonb_build_object('generation', v_state.clock_owner_generation::text,
         'revision', v_state.revision::text, 'headSequence', v_head::text)::text;
   END IF;
+  -- An actor's learned cognition changes only with one of these events, whose sequence only grows,
+  -- or when the world forgets a deleted thing, whose count only grows: so their sum tells either.
+  -- Read as the world's owner reads it; each act below installs its own caller again.
+  IF p_place ? 'learned' THEN
+    PERFORM set_config('app.privacy_ceiling', p_acts#>>'{0,authority,ownerCeiling}', true),
+            set_config('app.world_step', v_world, true),
+            set_config('app.world_step_timeline', v_timeline, true);
+    IF EXISTS (
+      SELECT 1 FROM jsonb_to_recordset(p_place->'learned') AS held(actor_id text, version text)
+       WHERE held.version IS DISTINCT FROM (
+         SELECT (coalesce(max(learned.actor_sequence), 0) + clockgrove.media_epoch(v_tenant, v_world))::text
+           FROM clockgrove.cognitive_events AS learned
+          WHERE learned.tenant_id = v_tenant AND learned.world_id = v_world
+            AND learned.timeline_id = v_timeline AND learned.actor_id = held.actor_id
+            AND learned.event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text,
+              'EpisodeAccessibilityChanged'::text, 'EpisodeRecorded'::text]))
+    ) THEN
+      RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
+        DETAIL = jsonb_build_object('revision', v_state.revision::text)::text;
+    END IF;
+  END IF;
   FOR v_act IN SELECT act FROM jsonb_array_elements(p_acts) AS acts(act) LOOP
     -- The fence above holds for this place only: every act must target it.
     IF v_act#>>'{begin,target,tenantId}' IS DISTINCT FROM v_tenant
@@ -850,7 +898,8 @@ BEGIN
       PERFORM set_config('application_name', v_act#>>'{authority,correlationId}', true);
     END IF;
     PERFORM set_config('app.trace_id', coalesce(v_act#>>'{authority,traceId}', ''), true);
-    v_begun := clockgrove.begin_command(decode(v_act->>'commandBytes', 'hex'), v_act->'begin');
+    v_begun := clockgrove.begin_command(decode(v_act->>'commandBytes', 'hex'),
+      (v_act->'begin') || '{"withoutRows": true}'::jsonb);
     IF v_begun->>'status' IS DISTINCT FROM 'begun' THEN
       RAISE EXCEPTION 'place act already decided' USING ERRCODE = 'CG041',
         DETAIL = v_act#>>'{begin,commandId}';
@@ -858,6 +907,92 @@ BEGIN
     IF v_begun#>>'{aggregate,revision}' IS DISTINCT FROM v_act->>'basisRevision' THEN
       RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
         DETAIL = jsonb_build_object('revision', v_begun#>>'{aggregate,revision}')::text;
+    END IF;
+    -- The memberships read here stay locked until the batch commits, as a lone visitor command's do.
+    IF v_act ? 'visitor' AND NOT clockgrove.visitor_authorized(v_tenant, v_world, v_timeline, v_partition,
+         v_act#>>'{begin,route,spaceId}', v_act#>>'{visitor,membershipId}', v_act#>>'{visitor,personaId}',
+         ARRAY(SELECT jsonb_array_elements_text(v_act#>'{visitor,roles}'))) THEN
+      RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
+        DETAIL = v_act#>>'{begin,commandId}';
+    END IF;
+    IF v_act ? 'reached' AND EXISTS (
+         SELECT 1 FROM jsonb_to_recordset(v_act->'reached') AS other(event_id text, authorized boolean)
+          WHERE other.authorized IS DISTINCT FROM clockgrove.visitor_authorized(v_tenant, v_world,
+            v_timeline, v_partition, v_act#>>'{begin,route,spaceId}', v_act#>>'{visitor,membershipId}',
+            v_act#>>'{visitor,personaId}', NULL, other.event_id)) THEN
+      RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
+        DETAIL = jsonb_build_object('revision', v_begun#>>'{aggregate,revision}')::text;
+    END IF;
+    -- An item is erased under this lock (`PostgreSqlMediaItems`), so it is brought first or not at all.
+    IF v_act ? 'bringing' THEN
+      PERFORM pg_advisory_xact_lock_shared(hashtextextended(
+        'media_desk_items/' || v_tenant || '/' || v_world || '/' || (v_act#>>'{bringing,item}'), 1926));
+    END IF;
+    IF v_act ? 'bringing' AND NOT EXISTS (
+         SELECT 1 FROM clockgrove.media_desk_items AS desk
+          WHERE desk.tenant_id = v_tenant AND desk.world_id = v_world
+            AND desk.item_id = v_act#>>'{bringing,item}' AND desk.kind = v_act#>>'{bringing,kind}'
+            AND desk.state IN ('kept', 'words') AND desk.principal_id = clockgrove.runtime_principal_id()
+            AND encode(sha256(convert_to(desk.words, 'UTF8')), 'hex') = v_act#>>'{bringing,wordsSha256}') THEN
+      RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
+        DETAIL = v_act#>>'{begin,commandId}';
+    END IF;
+    -- What an act named and its owner did not find is refused; one that has come since runs alone.
+    IF v_act#>'{absent,item}' IS NOT NULL AND EXISTS (
+         SELECT 1 FROM clockgrove.media_desk_items AS desk
+          WHERE desk.tenant_id = v_tenant AND desk.world_id = v_world
+            AND desk.item_id = v_act#>>'{absent,item}' AND desk.state IN ('kept', 'words')
+            AND desk.principal_id = clockgrove.runtime_principal_id()) THEN
+      RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
+        DETAIL = v_act#>>'{begin,commandId}';
+    END IF;
+    IF v_act#>'{absent,lead}' IS NOT NULL THEN
+      PERFORM set_config('app.privacy_ceiling', v_act#>>'{authority,ownerCeiling}', true),
+              set_config('app.world_step', v_world, true),
+              set_config('app.world_step_timeline', v_timeline, true);
+      -- As `readWitnessedLead` reads it.
+      IF EXISTS (
+           SELECT 1 FROM clockgrove.cognitive_events AS perceived
+             JOIN clockgrove.events AS offered ON offered.tenant_id = perceived.tenant_id
+              AND offered.event_id = perceived.payload->>'sourceEventId'
+            WHERE perceived.tenant_id = v_tenant AND perceived.world_id = v_world
+              AND perceived.timeline_id = v_timeline
+              AND perceived.actor_id = v_act#>>'{absent,lead,recipientId}'
+              AND perceived.event_id = v_act#>>'{absent,lead,perceptionId}'
+              AND perceived.event_type = 'PerceptionRecorded' AND perceived.schema_version = 2
+              AND perceived.payload->>'sourceEventType' = 'social.lead-offered'
+              AND perceived.payload->>'detailLevel' = 'full'
+              AND perceived.payload->'perceived'->>'actorId' = v_act#>>'{absent,lead,guideId}'
+              AND perceived.payload->'perceived'->>'targetId' = v_act#>>'{absent,lead,recipientId}'
+              AND offered.world_id = v_world AND offered.timeline_id = v_timeline
+              AND offered.partition_id = v_partition
+              AND offered.command_id = v_act#>>'{absent,lead,invitationId}'
+              AND offered.event_type = 'social.lead-offered') THEN
+        RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
+          DETAIL = v_act#>>'{begin,commandId}';
+      END IF;
+      PERFORM set_config('app.privacy_ceiling', v_act#>>'{authority,privacyCeiling}', true),
+              set_config('app.world_step', '', true), set_config('app.world_step_timeline', '', true);
+    END IF;
+    IF v_act ? 'proposal' THEN
+      PERFORM 1 FROM clockgrove.run_steps AS step
+        JOIN clockgrove.agent_runs AS run USING (tenant_id, run_id, session_id)
+        JOIN clockgrove.conversation_sessions AS session USING (tenant_id, session_id)
+       WHERE step.tenant_id = v_tenant AND step.evaluation_id = v_act#>>'{proposal,evaluationId}'
+         AND step.kind = 'policy_evaluation' AND step.outcome_code = 'evaluated'
+         AND step.status = 'succeeded' AND step.policy_proposal_hash = v_act#>>'{proposal,hash}'
+         AND run.world_id = v_world AND run.timeline_id = v_timeline AND run.partition_id = v_partition
+         AND run.actor_id = v_act#>>'{proposal,actorId}'
+         AND run.principal_id = clockgrove.runtime_principal_id()
+         AND session.actor_id = run.actor_id AND session.world_id = run.world_id
+         AND session.timeline_id = run.timeline_id AND session.state IN ('active', 'archived')
+         AND clockgrove.runtime_actor_memory_reader(session.tenant_id, session.world_id,
+           session.timeline_id, session.actor_id)
+         FOR NO KEY UPDATE OF session;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
+          DETAIL = v_act#>>'{begin,commandId}';
+      END IF;
     END IF;
     -- What the act's routine decisions read, under the world owner's ceiling, before its append.
     IF v_act ? 'cognition' THEN
@@ -884,7 +1019,15 @@ BEGIN
       PERFORM set_config('app.privacy_ceiling', v_act#>>'{authority,privacyCeiling}', true),
               set_config('app.world_step', '', true), set_config('app.world_step_timeline', '', true);
     END IF;
+    -- What a visitor sensed or heard is private evidence, appended under that ceiling alone.
+    IF v_act->'evidence' = 'true'::jsonb THEN
+      PERFORM set_config('app.privacy_ceiling',
+        '{"version":1,"allowedCategories":["public_scene","operator_evidence"]}', true);
+    END IF;
     v_results := v_results || jsonb_build_array(clockgrove.append_command(v_act->'append'));
+    IF v_act->'evidence' = 'true'::jsonb THEN
+      PERFORM set_config('app.privacy_ceiling', v_act#>>'{authority,privacyCeiling}', true);
+    END IF;
     -- A clock control's policy, in the transaction that appends its change, as a lone command writes it.
     IF v_act ? 'clockPolicy' THEN
       UPDATE clockgrove.partition_states SET clock_policy = v_act->'clockPolicy'
@@ -1719,6 +1862,9 @@ CREATE INDEX events_presence_idx ON clockgrove.events (tenant_id,timeline_id,par
 
 CREATE INDEX events_mobility_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(payload#>>'{action,objectId}'),partition_sequence DESC) WHERE event_type='visitor.mobility';
 
+-- Each visitor command reads the partition's brought things (issue 1930).
+CREATE INDEX events_brought_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,partition_sequence) WHERE event_type='visitor.brought';
+
 CREATE INDEX events_visitor_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE (event_type = 'VisitorTransition'::text);
 
 CREATE INDEX events_clock_policy_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, partition_sequence) WHERE (event_type = 'ClockPolicyChanged'::text);
@@ -1939,8 +2085,9 @@ GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.rule_pass_cursors TO clockgrove_r
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.streams TO clockgrove_runtime;
 
--- Lock the live membership even on a preview. The pinned facts cap both participants.
-CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text, expected_roles text[] DEFAULT NULL, recipient_event text DEFAULT NULL)
+-- Lock the live membership even on a preview. The pinned facts cap both participants. With no sender,
+-- a recipient is judged for an open physical command, or for the world's owner reading its listeners.
+CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text, expected_roles text[] DEFAULT NULL, recipient_event text DEFAULT NULL, sender_grant text DEFAULT 'runtime:world-command')
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH route AS MATERIALIZED (
     SELECT coalesce(l.parent_timeline_id,tl) AS live_id, f.physical_members->s AS members,
@@ -1968,14 +2115,17 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
     FROM route CROSS JOIN participants a JOIN clockgrove.world_memberships m
       USING (principal_id,membership_id,persona_id)
     CROSS JOIN LATERAL (SELECT route.members->m.principal_id AS facts, to_jsonb(expected_roles) AS roles_json,
-      clockgrove.branch_membership_revoked(t,w,tl,s,m.principal_id) AS revoked) pinned
+      clockgrove.branch_membership_revoked(t,w,tl,s,m.principal_id) AS revoked,
+      -- Taking one's own deleted thing out needs only the right to observe.
+      CASE WHEN a.is_sender AND sender_grant='runtime:world-observe' THEN sender_grant
+        ELSE 'runtime:world-command' END AS needed) pinned
     WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=route.live_id AND m.space_id=s
       AND m.principal_id NOT LIKE 'system:%' AND clockgrove.membership_in_force(m)
-      AND NOT ('actor'=ANY(m.roles)) AND 'runtime:world-command'=ANY(m.grants)
+      AND NOT ('actor'=ANY(m.roles)) AND pinned.needed=ANY(m.grants)
       AND (NOT a.is_sender OR expected_roles IS NULL OR (m.roles @> expected_roles AND m.roles <@ expected_roles))
       AND (tl=route.live_id OR (
         facts->>'membership'=m.membership_id AND facts->>'persona'=m.persona_id
-        AND facts->'grants' ? 'runtime:world-command' AND facts->'categories' ? 'public_scene'
+        AND facts->'grants' ? pinned.needed AND facts->'categories' ? 'public_scene'
         AND (NOT a.is_sender OR expected_roles IS NULL OR
           (facts->'roles' @> roles_json AND facts->'roles' <@ roles_json))
         AND NOT pinned.revoked))
@@ -1992,6 +2142,9 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
       AND privacy_ceiling->'allowedCategories' ? 'public_scene'
   )
   SELECT (EXISTS (SELECT 1 FROM valid WHERE is_sender)
+    OR (membership IS NULL AND persona IS NULL AND recipient_event IS NOT NULL
+      AND current_setting('app.world_step', true)=w
+      AND current_setting('app.world_step_timeline', true)=tl)
     OR (membership IS NULL AND persona IS NULL AND recipient_event IS NOT NULL AND EXISTS (
       SELECT 1 FROM (SELECT nullif(current_setting('app.journal_command', true), '')::jsonb AS cmd) opened
       JOIN clockgrove.authority_decisions d ON d.tenant_id=t AND d.world_id=w AND d.timeline_id=tl
@@ -2002,8 +2155,8 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
     )))
     AND (recipient_event IS NULL OR EXISTS (SELECT 1 FROM valid WHERE NOT is_sender))
 $$;
-REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text,text) TO clockgrove_runtime;
 
 -- The author acts from a current live membership. Preview membership grants no lifecycle authority.
 CREATE FUNCTION clockgrove.archive_physical_branch(p_tenant text, p_world text, p_live_timeline text, p_branch text, p_space text, p_membership text)
@@ -2135,10 +2288,12 @@ BEGIN
     CASE WHEN e.event_id IS NULL THEN NULL ELSE
       jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
       || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
+        'visitor.brought',
         'visitor.commons',
         'visitor.mobility',
         'visitor.referee',
         'visitor.use',
+        'visitor.withdrawn',
         'asset.bound',
         'asset.rebound',
         'asset.unbound',
@@ -2180,7 +2335,10 @@ BEGIN
         'object.created',
         'object.retired',
         'object.settled',
+        'plot.cleared',
         'plot.granted',
+        'plot.planted',
+        'plot.seeds-gathered',
         'plot.watered',
         'policy.successor-referenced',
         'policy.successor-unreferenced',

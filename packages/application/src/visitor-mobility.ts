@@ -82,6 +82,22 @@ export function visitorPossession(event: {
   payloadHash: string;
 }): Possession | null {
   const { payload } = event;
+  // A brought thing's first holder is its bringer; nothing else of its event says who holds it.
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "mediaId" in payload &&
+    "objectId" in payload &&
+    "personaId" in payload &&
+    !("action" in payload)
+  ) {
+    if (computePayloadHash(payload) !== event.payloadHash)
+      throw new PartitionStateIntegrityError("malformed-document");
+    return {
+      objectId: decodeOpaqueId(payload.objectId, "ObjectId"),
+      holder: { kind: "persona", personaId: decodeOpaqueId(payload.personaId, "WorldPersonaId") },
+    };
+  }
   if (
     !payload ||
     typeof payload !== "object" ||

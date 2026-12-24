@@ -54,6 +54,7 @@ import {
   type ConversationSession,
   type ConversationTranscript,
   type ConversationTurn,
+  DEFAULT_CHANNEL,
   DISCLOSURE_POLICY_TYPE,
   decodeAnswerGrounding,
   decodeConversationMessage,
@@ -127,8 +128,11 @@ const JSON_MEDIA_TYPE = "application/json";
 type TurnProposal = DocumentProposal & { readonly capabilities?: readonly string[] };
 
 /** A command proposal's artifact ID carries this infix; a document proposal's does not. */
-const COMMAND_ARTIFACT_INFIX = ":command:";
-const isCommandArtifact = (artifactId: string) => artifactId.includes(COMMAND_ARTIFACT_INFIX);
+const COMMAND_ARTIFACT_ROLE = "command";
+/** Names what a turn stores by its run, so an erase finds it even when nothing refers to it (issue 1930). */
+const turnArtifactId = (fiber: TurnFiber, role: string, id: string) =>
+  [fiber.sessionId, role, ...(fiber.runId === null ? [] : [fiber.runId]), id].join(":");
+const isCommandArtifact = (artifactId: string) => artifactId.includes(`:${COMMAND_ARTIFACT_ROLE}:`);
 const nullable = (value: unknown) => (value === null || value === undefined ? null : String(value));
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -210,12 +214,13 @@ export async function sessionActorDead(
 ): Promise<boolean> {
   // Heads before states, as begin_command: the caller's later inserts key-share the heads.
   await client.query(
-    `SELECT fenced.partition_id FROM clockgrove.conversation_sessions s
+    `SELECT fenced FROM clockgrove.conversation_sessions s
     CROSS JOIN LATERAL clockgrove.lock_partition_states(s.tenant_id,s.world_id,s.timeline_id,ARRAY(
       SELECT p.partition_id FROM clockgrove.partition_states p
       WHERE (p.tenant_id,p.world_id,p.timeline_id)=(s.tenant_id,s.world_id,s.timeline_id)
-        AND (p.partition_id=s.partition_id OR p.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',s.actor_id))))))))))))
-    ))) AS fenced
+        AND (p.partition_id=s.partition_id
+          OR p.partition_id IN (SELECT clockgrove.partitions_holding(s.tenant_id,s.world_id,s.timeline_id,s.actor_id)))
+    )) AS fenced
     WHERE s.tenant_id=$1 AND s.session_id=$2`,
     [tenantId, sessionId],
   );
@@ -352,7 +357,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
     input: OpenConversation,
   ): Promise<ConversationSession> {
     let sessionId = this.newSessionId();
-    const channel = input.channel ?? "browser";
+    const channel = input.channel ?? DEFAULT_CHANNEL;
+    // Also reaches a thread stored under an earlier default; its unique index refuses a second one.
+    const unnamed = channel === DEFAULT_CHANNEL;
     const threadId = input.threadId ?? sessionId;
     let created = false;
     const { tenantId, worldId, timelineId, spaceId } = input.scope;
@@ -373,8 +380,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
           `SELECT s.session_id, s.actor_id, s.state FROM clockgrove.channel_bindings b
              JOIN clockgrove.conversation_sessions s USING (tenant_id, world_id, timeline_id, session_id)
             WHERE b.tenant_id=$1 AND b.world_id=$2 AND b.timeline_id=$3 AND b.principal_id=$4
-              AND b.channel=$5 AND b.thread_id=$6`,
-          [tenantId, worldId, timelineId, participant.principalId, channel, threadId],
+              AND b.thread_id=$6 AND (b.channel=$5 OR ($7 AND b.unnamed))`,
+          [tenantId, worldId, timelineId, participant.principalId, channel, threadId, unnamed],
         );
         if (binding.rows[0] !== undefined) {
           const bound = binding.rows[0] as Row;
@@ -418,9 +425,18 @@ export class PostgreSqlConversationStore implements ConversationStore {
           throw new BranchRefusedError("branch_stopped");
         await this.client.query(
           `INSERT INTO clockgrove.channel_bindings
-            (tenant_id, world_id, timeline_id, principal_id, session_id, channel, thread_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-          [tenantId, worldId, timelineId, participant.principalId, sessionId, channel, threadId],
+            (tenant_id, world_id, timeline_id, principal_id, session_id, channel, thread_id, unnamed)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [
+            tenantId,
+            worldId,
+            timelineId,
+            participant.principalId,
+            sessionId,
+            channel,
+            threadId,
+            unnamed,
+          ],
         );
         created = true;
       } catch (error) {
@@ -858,6 +874,30 @@ export class PostgreSqlConversationStore implements ConversationStore {
       )
     )
       throw new ConversationRefusedError("conversation_muted");
+    // A photo or recording deleted while the context was read may be in it: it is read again.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const claimed = await this.claimPrepared(
+        participant,
+        fiber,
+        stored,
+        needsRun,
+        holder,
+        capabilityRevision,
+      );
+      if (claimed !== "outdated") return claimed;
+    }
+    throw new ConversationRefusedError("conversation_busy");
+  }
+
+  /** Prepares the turn's context and claims it with that; `outdated` when a deletion came between. */
+  private async claimPrepared(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    stored: StoredSession,
+    needsRun: boolean,
+    holder: string,
+    capabilityRevision: number,
+  ): Promise<TurnFiber | undefined | "outdated"> {
     let start: Awaited<ReturnType<PostgreSqlConversationStore["prepareRun"]>> | undefined;
     try {
       start = needsRun ? await this.prepareRun(participant, stored, fiber) : undefined;
@@ -877,6 +917,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
     try {
       return await this.transaction(participant, async () => {
+        // Before any row is locked: a deletion holds this lock while it locks sessions.
+        if (start !== undefined) {
+          const checked = await this.client.query(
+            "SELECT clockgrove.prompt_outdated($1,$2,$3,$4) AS outdated",
+            [
+              fiber.scope.tenantId,
+              fiber.scope.worldId,
+              start.mediaEpoch,
+              start.run.promptArtifactId,
+            ],
+          );
+          if ((checked.rows[0] as { outdated: boolean }).outdated) return "outdated";
+        }
         if (needsRun) await this.requireTurnSession(fiber.scope, fiber.sessionId);
         const current = await this.lockedFiber(fiber, start);
         if (current === undefined || TERMINAL_TURN_PHASES.includes(current.phase)) return undefined;
@@ -1106,14 +1159,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
     // The answer's keys are fresh: an orphaned answer never collides with a later one.
     const answer = crypto.randomUUID();
-    const replyArtifact = `${fiber.sessionId}:reply:${answer}`;
+    const replyArtifact = turnArtifactId(fiber, "reply", answer);
     await this.put(participant, stored, replyArtifact, response.text, "conversation_busy");
     // A proposal is checkpointed with the reply, so a recovered attempt commits the same one. It
     // holds actor document content, so it is the actor's private cognition (issue 17).
     let proposalArtifact: string | undefined;
     let guideProposal: StoredCommandProposal | undefined;
     if (response.proposal !== undefined) {
-      proposalArtifact = `${fiber.sessionId}:proposal:${answer}`;
+      proposalArtifact = turnArtifactId(fiber, "proposal", answer);
       await this.put(
         participant,
         stored,
@@ -1127,7 +1180,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     // A capability call is checkpointed the same way, its issue time fixed so a retry rebuilds the
     // same command bytes. A response carries one proposal kind: a document wins a tie.
     if (proposalArtifact === undefined && response.command !== undefined) {
-      proposalArtifact = `${fiber.sessionId}${COMMAND_ARTIFACT_INFIX}${answer}`;
+      proposalArtifact = turnArtifactId(fiber, COMMAND_ARTIFACT_ROLE, answer);
       guideProposal = { ...response.command, issuedAt: new Date().toISOString() };
       await this.put(
         participant,
@@ -1603,7 +1656,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const state = await this.researchState(participant, fiber);
     let promptArtifact: string | undefined;
     if (state.calls.length > 0) {
-      promptArtifact = `${fiber.sessionId}:research-prompt:${crypto.randomUUID()}`;
+      promptArtifact = turnArtifactId(fiber, "research-prompt", crypto.randomUUID());
       const input = await this.turnInput(participant, fiber);
       await this.put(
         participant,
@@ -1784,7 +1837,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     entry: TurnToolCall,
   ): Promise<TurnFiber | undefined> {
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
-    const artifactId = `${fiber.sessionId}:research:${crypto.randomUUID()}`;
+    const artifactId = turnArtifactId(fiber, "research", crypto.randomUUID());
     await this.put(
       participant,
       stored,
@@ -2169,16 +2222,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
              SELECT $8::boolean AND clockgrove.runtime_personality_scene_authorized($1,$2,$3,$5)
                AS authorized
            ) authority
-           CROSS JOIN LATERAL jsonb_array_elements(state.document->1) root(value)
-           CROSS JOIN LATERAL jsonb_array_elements(root.value->1->1) field(value)
-           CROSS JOIN LATERAL jsonb_array_elements(field.value->1->1) entity(value)
+           JOIN clockgrove.partition_state_rows entity
+             ON entity.tenant_id=state.tenant_id AND entity.timeline_id=state.timeline_id
+               AND entity.partition_id=state.partition_id AND entity.collection='thing'
+               AND entity.row_key=$6
            LEFT JOIN LATERAL jsonb_array_elements(entity.value->1) component(value)
              ON component.value->>0=ANY($7::text[])
           WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3
-            AND state.partition_id=$4 AND state.space_id=$5
-            AND root.value->>0='state' AND field.value->>0='entities'
-            AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
-              WHERE identity.value->>0='objectId' AND identity.value->1->>1=$6)`,
+            AND state.partition_id=$4 AND state.space_id=$5`,
       [
         scope.tenantId,
         scope.worldId,
@@ -2258,6 +2309,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
         count,
         this.historyWindow,
       );
+      // The chat keeps what the actor said from a memory of something since deleted; no prompt
+      // quotes it again.
+      const { rows: unsaid } = await this.client.query(
+        "SELECT clockgrove.media_forgotten_replies($1,$2) AS id",
+        [tenantId, request.sessionId],
+      );
+      const forgotten = new Set((unsaid as { id: string }[]).map(({ id }) => id));
       const disclosure =
         stored.row.voice_mode === "cognitive"
           ? await this.disclosure(tenantId, request.scope.worldId, String(stored.row.actor_id))
@@ -2271,11 +2329,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
           tokenBudget: this.contextTokenBudget,
           historyWindow: this.historyWindow,
           documents: await this.documents.candidates(tenantId, request.sessionId),
-          messages: messages.map((row) => ({
-            messageId: String(row.message_id),
-            sequence: Number(row.sequence),
-            role: row.role as "caretaker" | "actor",
-          })),
+          messages: messages
+            .filter((row) => !forgotten.has(String(row.message_id)))
+            .map((row) => ({
+              messageId: String(row.message_id),
+              sequence: Number(row.sequence),
+              role: row.role as "caretaker" | "actor",
+            })),
         },
         disclosure,
       );
@@ -2555,9 +2615,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     readonly manifest: ContextManifest;
     readonly selectionSucceeded: boolean;
     readonly grounding: string | null;
+    /** How many deleted photos and recordings the world had forgotten before any of this was read. */
+    readonly mediaEpoch: string;
   }> {
     // Keep these reads in one existing preparation transaction; never cache across claims.
-    const { revision, fields } = await this.transaction(participant, async () => {
+    const { revision, fields, mediaEpoch } = await this.transaction(participant, async () => {
       if (await this.runs.full(participant.tenantId, fiber.sessionId))
         throw new ConversationRefusedError("conversation_full");
       const fields = await this.actorPublicFields(
@@ -2570,15 +2632,16 @@ export class PostgreSqlConversationStore implements ConversationStore {
         fiber.previewFixtureRunKey === undefined,
       );
       const captured = await this.client.query(
-        `SELECT coalesce(s.revision,0) AS revision
+        `SELECT coalesce(s.revision,0) AS revision, clockgrove.media_epoch($1,$2)::text AS epoch
         FROM clockgrove.timeline_partitions p LEFT JOIN clockgrove.partition_states s
           USING (tenant_id,world_id,timeline_id,partition_id)
         WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.partition_id=$4`,
         [fiber.scope.tenantId, fiber.scope.worldId, fiber.scope.timelineId, stored.partitionId],
       );
-      const revision = (captured.rows[0] as Row | undefined)?.revision;
-      if (revision === undefined) throw new Error("conversation context revision unavailable");
-      return { revision, fields };
+      const read = captured.rows[0] as Row | undefined;
+      if (read?.revision === undefined)
+        throw new Error("conversation context revision unavailable");
+      return { revision: read.revision, fields, mediaEpoch: String(read.epoch) };
     });
     const count = Number(stored.row.message_count);
     const caretakerMessages = (count + 2) / 2;
@@ -2654,6 +2717,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const row = stored.row;
     return {
       selectionSucceeded,
+      mediaEpoch,
       grounding:
         stored.row.voice_mode === "canonical"
           ? null

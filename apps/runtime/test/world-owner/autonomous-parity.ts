@@ -5,6 +5,7 @@ import {
   canonicalBytes,
   decodeCanonicalNode,
   decodePartitionState,
+  decodeStateRows,
   encodeCanonicalNode,
   scheduleQueueHash,
   WORLD_KERNEL_EVENT_TYPES,
@@ -29,6 +30,7 @@ import { PostgreSqlCommandOwner } from "../../src/world-commands.js";
 import { scenarioDocument } from "../journal-parity.js";
 import { advanceCommand, connect } from "../world-fixture.js";
 import { canonicalResponse, type NativeWorldOwner, untilFact } from "./native-harness.js";
+import { ACTOR_PROPOSALS, actorProposal } from "./native-parity.js";
 
 export const AUTONOMOUS_MODES = [
   "headless",
@@ -156,6 +158,7 @@ type AuthoredAction = AuthoredCall | "restart";
 export class AutonomousScenarioDriver implements ScenarioKernelDriver {
   private wall = 1_000_000_000n;
   private readonly answered = new Set<string>();
+  private readonly actorSessions = new Map<string, string>();
   constructor(
     private readonly owner: NativeWorldOwner,
     private readonly mode: AutonomousMode,
@@ -335,7 +338,9 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
                 partitionRevision: liveRevision ? revision : revision + 1n,
               },
       };
-      let result = await this.owner.submit(submitted);
+      let result = ACTOR_PROPOSALS.has(command.type)
+        ? await this.propose(command)
+        : await this.owner.submit(submitted);
       // Catch-up (an environment boundary) changed the state under a live expectation: the client
       // re-reads the revision and sends the same command again.
       if (
@@ -364,6 +369,11 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
         throw new Error(`autonomous scenario continuation status ${resumed.status}`);
     }
     return true;
+  }
+  /** The answer to an actor's proposal, less its conversation's random ID, which its command ID holds. */
+  private async propose(command: WorldCommand) {
+    const { status, body } = await actorProposal(this.owner, this.actorSessions, command);
+    return { status, body: { ...(body as object), commandId: command.commandId } };
   }
   async restart(): Promise<void> {
     this.actions?.push("restart");
@@ -566,6 +576,7 @@ interface StoredRow {
   readonly document: CanonicalNode;
   readonly document_hash: string;
   readonly state_hash: string;
+  readonly rows: unknown;
 }
 
 /** The stored document, verified against its schedule rows, with the queue rebuilt from those rows. */
@@ -574,7 +585,8 @@ async function storedTerminal(owner: NativeWorldOwner): Promise<Terminal> {
     const [row] = (
       await client.query(
         `SELECT tenant_id, timeline_id, partition_id, revision::text, simulation_time::text,
-                document_version, document, document_hash, state_hash
+                document_version, document, document_hash, state_hash,
+                clockgrove.read_partition_rows(tenant_id, timeline_id, partition_id) AS rows
            FROM clockgrove.partition_states`,
       )
     ).rows as StoredRow[];
@@ -586,6 +598,7 @@ async function storedTerminal(owner: NativeWorldOwner): Promise<Terminal> {
       document: row.document,
       documentHash: row.document_hash,
       stateHash: row.state_hash,
+      rows: decodeStateRows(row.rows),
       schedules: await readPendingSchedules(client, {
         tenantId: row.tenant_id,
         timelineId: row.timeline_id,

@@ -50,6 +50,14 @@ in plain words.
 
 The containment `capacity` count still applies.
 
+## Brought things
+
+A photo or recording a player brought ([media desk](../../../docs/protocols/media-desk.md#bringing-it-into-the-world))
+has the engine's archetype `clockgrove.brought-photo@1` or `clockgrove.brought-sound@1` (`src/brought.ts`).
+With no mobility archetype of the pack's for it, its ceiling is `world`, not `anchored`: it goes
+wherever the world's mobility bindings let a thing go. It has no `mass` fact, so it weighs
+nothing.
+
 ## Ways
 
 An exit's `way` is `{width?, bears?, climb?}`; a missing `way` is ordinary width, bears anything
@@ -94,7 +102,7 @@ the put or the drop on everything it moves.
 
 ## Live worlds
 
-The hosted runtime keeps the pack's plain facts with its authoring declarations at birth.
+The runtime keeps the pack's plain facts with its authoring declarations at birth.
 For a carrying world, it passes them to the world command as the installed visitor policy's
 `facts`. A heavily laden crossing's `VisitorTransition` carries `laden: true`. A character who
 witnessed it then reads that the visitor moved noisily. A world born before its facts were kept

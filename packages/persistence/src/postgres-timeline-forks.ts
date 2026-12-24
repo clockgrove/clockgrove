@@ -35,10 +35,12 @@ import {
   scheduleQueueHash,
   snapshotCompatibility,
   type TimelineClockPolicy,
+  VISITOR_BROUGHT,
   VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_USE,
+  VISITOR_WITHDRAWN,
   verifyExperimentalForkBase,
   verifyPreviewControlCut,
   WORLD_KERNEL_EVENT_TYPES,
@@ -515,10 +517,12 @@ export class PostgreSqlTimelineForks {
           timelineId,
           [
             ...WORLD_KERNEL_EVENT_TYPES,
+            VISITOR_BROUGHT,
             VISITOR_COMMONS,
             VISITOR_MOBILITY,
             VISITOR_REFEREE,
             VISITOR_USE,
+            VISITOR_WITHDRAWN,
           ],
         ])
       ).rows[0] as { barrier: { cut: Cut; partitions: readonly PartitionRead[] } };

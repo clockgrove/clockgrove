@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -75,7 +76,10 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
     const runtimePackages = [
       "jsonc-parser",
-      "colorjs.io",
+      "@audio/encode-mp3",
+      "@clockgrove/grovestore",
+      "libheif-js",
+      "mpg123-decoder",
       "@jsquash/webp",
       "ktx2-encoder",
       "@contentauth/c2pa-wasm",
@@ -84,17 +88,48 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     ];
     expect(assetManifest.bundledDependencies.sort()).toEqual(runtimePackages.sort());
     expect(Object.keys(assetManifest.dependencies).sort()).toEqual(runtimePackages.sort());
+    // The packages with LGPL parts ship whole and unmodified (owner decision on #2110).
+    const upstream = await realpath(
+      path.resolve(import.meta.dirname, "../node_modules/@clockgrove/assetgrove"),
+    );
+    for (const name of ["@audio/encode-mp3", "libheif-js", "mpg123-decoder"]) {
+      const published = path.resolve(upstream, "../..", name);
+      const files = (await readdir(published, { recursive: true, withFileTypes: true }))
+        .filter((file) => file.isFile())
+        .map((file) => path.relative(published, path.join(file.parentPath, file.name)))
+        .filter((file) => !file.startsWith("node_modules"));
+      expect(files).toContain("README.md");
+      for (const file of files)
+        expect(
+          (await readFile(path.join(assetgrove, "node_modules", name, file))).equals(
+            await readFile(path.join(published, file)),
+          ),
+          `${name}/${file}`,
+        ).toBe(true);
+    }
+    const notices = await readFile(path.join(assetgrove, "THIRD_PARTY_NOTICES.txt"), "utf8");
+    for (const notice of [
+      "@audio/encode-mp3@",
+      "libheif-js@",
+      "mpg123-decoder@",
+      "LGPL-2.1-only\n",
+    ])
+      expect(notices).toContain(notice);
     const externalImports = JSON.parse(
       await readFile(path.join(assetgrove, "dist/cli/external-imports.json"), "utf8"),
     );
-    expect(externalImports).toEqual(expect.arrayContaining(["jsonc-parser"]));
+    expect(externalImports).toEqual([
+      "@audio/encode-mp3",
+      "jsonc-parser",
+      "libheif-js/wasm-bundle.js",
+      "mpg123-decoder",
+    ]);
     const runtimeImports = JSON.parse(
       await readFile(path.join(assetgrove, "dist/cli/runtime-imports.json"), "utf8"),
     );
     expect(runtimeImports).toEqual(
       expect.arrayContaining([
-        "colorjs.io/fn",
-        "colorjs.io/src/CATs.js",
+        "@clockgrove/grovestore",
         "@jsquash/webp/codec/dec/webp_dec.wasm",
         "ktx2-encoder",
         "@contentauth/c2pa-wasm/c2pa.wasm",
@@ -108,6 +143,29 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       `import {access} from "node:fs/promises"; import {fileURLToPath} from "node:url"; for (const specifier of ${JSON.stringify(externalImports)}) await import(specifier); for (const specifier of ${JSON.stringify(runtimeImports)}) await access(fileURLToPath(import.meta.resolve(specifier)));\n`,
     );
     run(process.execPath, [resolver]);
+    // Every Assetgrove command the skill names, with its options, is one the packaged version has.
+    const skill = path.join(installed, "plugin/skills/make-a-world");
+    const commands: string[] = JSON.parse(bin("assetgrove", ["--help", "--json"])).commands;
+    const named = new Set<string>();
+    for (const file of ["SKILL.md", "references/session.md", "references/text.md"])
+      for (const [, span] of (await readFile(path.join(skill, file), "utf8")).matchAll(
+        /`(?:npx )?assetgrove\s([^`]+)`/gu,
+      )) {
+        const words = span!.split(/\s+/u);
+        const command = [words.slice(0, 2).join(" "), words[0]!].find((name) =>
+          commands.includes(name),
+        );
+        expect(command, `assetgrove ${span}`).toBeDefined();
+        named.add(command!);
+        const usage = bin("assetgrove", [...command!.split(" "), "--help"]);
+        for (const option of words.filter((word) => word.startsWith("--")))
+          expect(usage, `assetgrove ${span}`).toContain(option);
+        const action = words[command!.split(" ").length];
+        if (/^[a-z]+$/u.test(action ?? "")) expect(usage, `assetgrove ${span}`).toContain(action);
+      }
+    expect([...named]).toEqual(
+      expect.arrayContaining(["bible", "look sample", "ls", "settings change", "confirm"]),
+    );
     const picture = path.join(scratch, "skill-picture.png");
     await copyFile(path.resolve(import.meta.dirname, "fixtures/skill-picture.png"), picture);
     const source = await readFile(picture);
@@ -156,6 +214,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     expect(webpSample.look.tokens.palette.ground.$value.hex).toBe("#ff0000");
     const prices = JSON.parse(bin("assetgrove-prices", ["--json"]));
     expect(prices.length).toBeGreaterThan(0);
+    expect(prices).toEqual(JSON.parse(bin("assetgrove", ["settings", "show", "--json"])).prices);
     expect(
       prices.every(
         (price: { usd: number; listedOn: string }) =>
@@ -196,13 +255,17 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       expect(await readFile(path.join(project, location, "SKILL.md"), "utf8")).toBe(original);
     }
 
-    const world = path.join(scratch, "search-world");
+    const world = path.join(scratch, "add-on-world");
     const settings = path.join(scratch, "config/settings.json");
     await mkdir(world);
     await writeFile(path.join(world, "package.json"), JSON.stringify({ private: true }));
     await mkdir(path.dirname(settings));
-    const env = {
-      ...gitEnvironment(),
+    // The real planner refuses inherited proxy variables even without a provider call.
+    const inherited = Object.entries(gitEnvironment()).filter(
+      ([name]) => !/^(?:NODE_USE_ENV_PROXY|(?:HTTPS?|ALL)_PROXY)$/iu.test(name),
+    );
+    const env: NodeJS.ProcessEnv & { TMPDIR: string } = {
+      ...Object.fromEntries(inherited),
       ASSETGROVE_CONFIG: settings,
       TMPDIR: path.join(scratch, "budget-temp"),
       NODE_DISABLE_COMPILE_CACHE: "1",
@@ -214,8 +277,6 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       format: "assetgrove-settings/2",
       stateDir: path.join(scratch, "state"),
       extensions: [] as string[],
-      // The real planner checks inherited proxy variables even without a provider call.
-      environment: { allow: ["NODE_USE_ENV_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] },
     };
     await writeFile(settings, JSON.stringify(config));
     const inWorld = (command: string, args: string[]) =>
@@ -236,7 +297,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       ]),
     );
     expect(initialized.exitCode).toBe(0);
-    config.extensions.push("@clockgrove/assetgrove-search");
+    config.extensions.push("@clockgrove/assetgrove-icons");
     await writeFile(settings, JSON.stringify(config));
     const before = await readFile(settings, "utf8");
     const document = (args: string[]) => {
@@ -273,8 +334,8 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       }),
     ];
     expect(document(estimate).error.code).toBe("extension_unavailable");
-    const search = path.dirname(
-      createRequire(import.meta.url).resolve("@clockgrove/assetgrove-search/package.json"),
+    const icons = path.dirname(
+      createRequire(import.meta.url).resolve("@clockgrove/assetgrove-icons/package.json"),
     );
     // Restore the actual package locally without setup, settings changes or a model download.
     inWorld("npm", [
@@ -284,12 +345,12 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       "--no-audit",
       "--no-fund",
       "--save-dev",
-      search,
+      icons,
     ]);
     expect(
       JSON.parse(
         await readFile(
-          path.join(world, "node_modules/@clockgrove/assetgrove-search/package.json"),
+          path.join(world, "node_modules/@clockgrove/assetgrove-icons/package.json"),
           "utf8",
         ),
       ).version,
@@ -303,7 +364,6 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     expect(forecast.exitCode).toBe(0);
     expect(forecast.forecastUsd).toBe(0.529392);
     expect(forecast.spend.limits[0].spentUsd).toBe(0);
-    expect(forecast.nearMatches).toMatchObject({ searched: false, reason: "library-empty" });
     expect(await readFile(settings, "utf8")).toBe(before);
     await expect(access(path.join(config.stateDir, "spend.jsonl"))).rejects.toThrow();
     expect(await readdir(env.TMPDIR)).toEqual([]);
@@ -313,14 +373,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       XDG_CONFIG_HOME: path.join(scratch, "fresh-config"),
       XDG_STATE_HOME: path.join(scratch, "fresh-state"),
     };
-    const freshVariables = new Set([
-      "ASSETGROVE_CONFIG",
-      "NODE_USE_ENV_PROXY",
-      "HTTP_PROXY",
-      "HTTPS_PROXY",
-      "ALL_PROXY",
-      "VERCEL_AI_GATEWAY_API_KEY",
-    ]);
+    const freshVariables = new Set(["ASSETGROVE_CONFIG", "VERCEL_AI_GATEWAY_API_KEY"]);
     for (const variable of Object.keys(freshEnv))
       if (freshVariables.has(variable.toUpperCase())) delete freshEnv[variable];
     const fresh = JSON.parse(

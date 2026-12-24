@@ -86,10 +86,12 @@ it.skipIf(parent)(
       expect(allowed).toEqual(
         [
           ...WORLD_KERNEL_EVENT_TYPES,
+          "visitor.brought",
           "visitor.commons",
           "visitor.mobility",
           "visitor.referee",
           "visitor.use",
+          "visitor.withdrawn",
         ].sort(),
       );
       const authorization = {

@@ -44,3 +44,5 @@ Import from `@clockgrove/kernel` (`src/index.ts`):
 - [Live rows](docs/live-world.md): rows and running fingerprint.
 
 New subsystem contracts go in `docs/`, linked here.
+
+[word-budget]: # (312)

@@ -1,6 +1,6 @@
 # Clockgrove documentation index
 
-Clockgrove is an engine: a library and toolchain that a world's developer embeds and runs in their own cloud account. It is not a hosted service. Its own test worlds are `worlds/fixture` and `worlds/playground`.
+Clockgrove is an engine: a library and toolchain that a world's developer embeds and runs in their own cloud account. It is not a service run for them. Its own test worlds are `worlds/fixture` and `worlds/playground`.
 
 ## Authority order
 
@@ -83,3 +83,5 @@ A decision change is complete when the same pull request updates:
 2. every protocol, package contract and runbook it affects;
 3. the affected wave plans;
 4. this index.
+
+[word-budget]: # (970)

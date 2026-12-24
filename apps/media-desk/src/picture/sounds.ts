@@ -3,7 +3,7 @@
 import type { MixedClip, Mixer, MixPart } from "../ports.js";
 import { LIGHT, person, seen } from "./alt.js";
 import { BED_SOUNDS, type Look, type LookSound } from "./look.js";
-import { buildView, decodeAnswer, type SeenThing, type View } from "./view.js";
+import { buildView, decodeAnswer, decodeSeen, type SeenThing, type View } from "./view.js";
 
 /** Decision (#1948): ten seconds tell a returning player how their world is. */
 export const CLIP_SECONDS = 10;
@@ -95,11 +95,15 @@ export function chooseSounds(view: View, sounds: ReadonlyMap<string, LookSound>)
 
 export interface Sounds {
   /**
-   * The clip for this visitor's answer, given their previous answer. `invalid` when either is not
-   * an answer a guest gets or they are two visitors'; `nothing` when the answer shows no place;
+   * The clip for this visitor's answer, given their previous answer and `seen` as a picture is.
+   * `invalid` when either is not an answer a guest gets or they are two visitors'; `nothing` when the answer shows no place;
    * `busy` while the desk is mixing as many as it may.
    */
-  clip(answer: unknown, before?: unknown): Promise<Clip | "invalid" | "nothing" | "busy">;
+  clip(
+    answer: unknown,
+    before?: unknown,
+    seen?: unknown,
+  ): Promise<Clip | "invalid" | "nothing" | "busy">;
 }
 
 /**
@@ -126,12 +130,13 @@ export async function createSounds(
   }
   let mixing = 0;
   return {
-    async clip(answer, before) {
+    async clip(answer, before, seen) {
       let view: View | undefined;
       try {
         view = buildView(
           decodeAnswer(answer),
           before === undefined ? undefined : decodeAnswer(before),
+          decodeSeen(seen),
         );
       } catch {
         return "invalid";
@@ -157,7 +162,11 @@ export async function createSounds(
         view,
         type: mixed.mediaType,
         bytes: mixed.bytes,
-        transcript: mixed.transcript.map(({ start, end, name }) => ({ start, end, words: name })),
+        transcript: mixed.transcript.map((line) => ({
+          start: line.start,
+          end: line.end,
+          words: "name" in line ? line.name : line.words,
+        })),
       };
     },
   };

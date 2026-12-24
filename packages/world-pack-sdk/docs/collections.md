@@ -40,7 +40,7 @@ definitions sorted by id then version; `ruleEntries` holds their resource entrie
 `lintWorldPack(validated)` returns advisory `{ code, path, message }` findings that never refuse a
 pack. `UNKNOWN_EVENT_VERSION` at `<resource path>#rule.trigger.eventVersion` flags an event trigger
 on a world event type at a version other than its one version, such as `routine.selected@1`. Such a
-rule never fires.
+rule never fires. `MATERIAL_UNSORTED`: [facts](facts.md#element-classes).
 
 ## Capabilities
 
@@ -251,3 +251,5 @@ thirst for water and `min(10000,wetness+rainIntensity)` for shelter. Zero need r
 
 See [routine declarations](../../domain/docs/utility.md#routine-repertoire), including
 `utility.familySafety`: stages, reunion distance, refuge and rain threshold.
+
+[word-budget]: # (1690)

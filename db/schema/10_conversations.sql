@@ -130,7 +130,9 @@ BEGIN
     PERFORM 1 FROM clockgrove.lock_partition_states(NEW.tenant_id, NEW.world_id, NEW.timeline_id, ARRAY(
       SELECT physical.partition_id FROM clockgrove.partition_states AS physical
       WHERE physical.tenant_id=NEW.tenant_id AND physical.world_id=NEW.world_id
-        AND physical.timeline_id=NEW.timeline_id AND (physical.partition_id=NEW.partition_id OR physical.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',NEW.actor_id)))))))))))) )));
+        AND physical.timeline_id=NEW.timeline_id AND (physical.partition_id=NEW.partition_id OR EXISTS (SELECT 1 FROM clockgrove.partition_state_rows AS held
+          WHERE (held.tenant_id,held.timeline_id,held.partition_id)=(physical.tenant_id,physical.timeline_id,physical.partition_id)
+            AND held.collection='thing' AND held.row_key=NEW.actor_id))));
     IF clockgrove.actor_death_recorded(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.actor_id) THEN
       RAISE EXCEPTION 'a dead actor cannot start a session' USING ERRCODE = 'CG023';
     END IF;
@@ -522,7 +524,7 @@ CREATE TABLE clockgrove.conversation_sessions (
     partition_id text NOT NULL,
     space_id text NOT NULL,
     actor_id text NOT NULL,
-    channel text DEFAULT 'browser'::text NOT NULL,
+    channel text DEFAULT 'default'::text NOT NULL,
     privacy_class text DEFAULT 'conversation'::text NOT NULL,
     voice_mode text NOT NULL,
     state text DEFAULT 'active'::text NOT NULL,
@@ -533,7 +535,7 @@ CREATE TABLE clockgrove.conversation_sessions (
     wake_of text,
     wake_generation integer,
     CONSTRAINT conversation_sessions_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
-    CONSTRAINT conversation_sessions_channel_check CHECK ((channel = ANY (ARRAY['browser'::text, 'cli'::text, 'fake'::text]))),
+    CONSTRAINT conversation_sessions_channel_check CHECK (((octet_length(channel) >= 1) AND (octet_length(channel) <= 256))),
     CONSTRAINT conversation_sessions_message_count_check CHECK (((message_count >= 0) AND (message_count <= 1000))),
     CONSTRAINT conversation_sessions_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
     CONSTRAINT conversation_sessions_session_id_check CHECK (((octet_length(session_id) >= 1) AND (octet_length(session_id) <= 1024))),
@@ -1250,7 +1252,8 @@ CREATE TABLE clockgrove.channel_bindings (
     channel text NOT NULL,
     thread_id text NOT NULL,
     privacy_class text DEFAULT 'conversation'::text NOT NULL,
-    CONSTRAINT channel_bindings_channel_check CHECK ((channel = ANY (ARRAY['browser'::text, 'cli'::text, 'fake'::text]))),
+    unnamed boolean DEFAULT false NOT NULL,
+    CONSTRAINT channel_bindings_channel_check CHECK (((octet_length(channel) >= 1) AND (octet_length(channel) <= 256))),
     CONSTRAINT channel_bindings_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
     CONSTRAINT channel_bindings_thread_id_check CHECK (((octet_length(thread_id) >= 1) AND (octet_length(thread_id) <= 1024)))
 );
@@ -1598,6 +1601,8 @@ ALTER TABLE ONLY clockgrove.world_offers
 CREATE INDEX actor_mute_changes_principal_changed_at ON clockgrove.actor_mute_changes USING btree (tenant_id, principal_id, changed_at);
 
 CREATE INDEX actor_mute_changes_tenant_changed_at ON clockgrove.actor_mute_changes USING btree (tenant_id, changed_at);
+
+CREATE UNIQUE INDEX channel_bindings_unnamed_thread ON clockgrove.channel_bindings USING btree (tenant_id, world_id, timeline_id, principal_id, thread_id) WHERE unnamed;
 
 CREATE INDEX conversation_participants_principal ON clockgrove.conversation_participants USING btree (tenant_id, principal_id, session_id);
 

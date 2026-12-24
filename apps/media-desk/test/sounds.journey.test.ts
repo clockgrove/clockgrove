@@ -59,6 +59,7 @@ const TONES: Record<string, Uint8Array> = {
   "light.daylight": tone(10, 220),
   "light.lantern": tone(10, 330),
   "light.dark": tone(10, 110),
+  new: tone(1, 880),
   "person.visitor": tone(1, 660),
   "person.inhabitant": tone(1, 990),
   // Only Bo ever perceives the axe: Ada must never hear it.
@@ -90,6 +91,7 @@ function watchedMixer() {
   const mixed: string[][] = [];
   const mixer: Mixer = {
     seconds: real.seconds,
+    cut: real.cut,
     mix(parts, files, options) {
       mixed.push(parts.map(({ file }) => sha(files.get(file) as Uint8Array)));
       return real.mix(parts, files, options);
@@ -181,6 +183,14 @@ it("mixes ten seconds from the picture's record and the look file's sounds alone
   // The same record gives the same clip.
   const again = await post(url, pass, { answer: ada1, before: ada0 });
   expect(again.body).toEqual(first.body);
+
+  // Something new is heard only when what the player saw before is known, and never when it was.
+  const ada2 = { ...(ada0 as object), turn: 1 };
+  const cue = async (seen?: string[]) => {
+    const heard = await post(url, pass, { answer: ada2, before: ada1, ...(seen && { seen }) });
+    return JSON.stringify(heard.body.transcript).includes("New since your last look: Hammer.");
+  };
+  expect([await cue([]), await cue(), await cue(["beacon.hammer"])]).toEqual([true, false, false]);
 
   // A look file with sounds gives every light a ten-second bed, and short effects.
   const noBed = { ...TONES };

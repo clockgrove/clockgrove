@@ -7,16 +7,18 @@ General Public License "version 3 of the License, or (at your option) any later 
 ([heif.h](https://github.com/strukturag/libheif/blob/master/libheif/heif.h)). Its licence text is in
 [licenses/libheif-js-LICENSE.txt](licenses/libheif-js-LICENSE.txt).
 
-Only this optional app depends on it. No package the engine publishes contains it. The supply-chain
-scan takes it as a recorded exception for exactly `libheif-js@1.23.7` (`correctedLicenses` in
+Besides this optional app, the published `create-clockgrove` starter ships it, unmodified and as its own
+replaceable package, in Assetgrove's `node_modules` (owner decision on #2110). No other package the
+engine publishes contains it. The supply-chain scan takes it as a recorded exception for exactly `libheif-js@1.23.7` (`correctedLicenses` in
 `scripts/supply-chain.mjs`); any other version fails the scan until someone reviews it again.
 
 ## Sound from Assetgrove's library
 
-`@clockgrove/assetgrove-make` 1.3.0, the library the desk makes pictures and sound through, brings two
+`@clockgrove/assetgrove-make` 1.4.0, the library the desk makes pictures and sound through, brings two
 packages with LGPL parts. Each stays its own unmodified package in the desk's `node_modules`, loaded as
-a module and replaceable, never bundled into Clockgrove's code. Only this optional app depends on them:
-the engine, the world and the game clients don't.
+a module and replaceable, never bundled into Clockgrove's code. The published
+`create-clockgrove` starter ships them the same way, in Assetgrove's `node_modules`, with their licence
+texts (owner decision on #2110). The engine and the game clients don't depend on them.
 
 - [`@audio/encode-mp3`](https://github.com/audiojs/encode/tree/main/packages/encode-mp3) 2.0.2
   declares `MIT AND LGPL-2.0-or-later AND Apache-2.0`. Its LGPL part is
@@ -29,5 +31,12 @@ the engine, the world and the game clients don't.
   whose source files say it is "free software under the terms of the LGPL 2.1" (the GNU Lesser General
   Public License, version 2.1). That text is in [licenses/mpg123-LICENSE.txt](licenses/mpg123-LICENSE.txt).
 
-The supply-chain scan allows `LGPL-2.0-or-later` for this (owner decision on #2064, in
-`scripts/supply-chain.mjs`); no other licence was added for it.
+The supply-chain scan allows `LGPL-2.0-or-later` for this (owner decisions on #2064 for the desk and
+#2110 for the starter, in `scripts/supply-chain.mjs`); no other licence was added for it. The starter's
+approval covers `@audio/encode-mp3`, `libheif-js` and `mpg123-decoder` only, not LGPL packages in general.
+
+## The radio play
+
+The radio play writes its ready-made sounds as WAV with
+[`wavefile`](https://github.com/rochars/wavefile) 11.0.0 (MIT), its own unmodified package in the
+desk's `node_modules`.

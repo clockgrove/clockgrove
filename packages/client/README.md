@@ -46,7 +46,7 @@ client.disconnect();
 
 Pass `() => loopbackTransport(host, scope)` to `SceneProjectionClient` for one trusted in-memory player. Like `webSocketTransport`, it implements `ProjectionSocket` with snapshots, resume/ack, bounded pending delivery and close cleanup. The structural `LoopbackSceneSource` port requires no simulator import, network, credentials, persistence or runtime HTTP commands. See [construction, commands and limits](../simulator/docs/in-page-host.md#scene-loopback).
 
-To switch worlds, disconnect and create a `SceneProjectionClient` with hosted scope, the same callback and a world-credential `sceneSocket` factory; `connect()` exchanges a ticket and opens `webSocketTransport`. Local state stays local.
+To switch worlds, disconnect and create a `SceneProjectionClient` with the hosted world's scope, the same callback and a world-credential `sceneSocket` factory; `connect()` exchanges a ticket and opens `webSocketTransport`. Local state stays local.
 
 ## Receive the feed
 
@@ -100,7 +100,7 @@ if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refu
 - **Commands** (`influence`, `say`, conversation calls) return typed receipts or `{ refused }` carrying server errors or `CLIENT_RESULT_CODES` values. These include `not_signed_in` (no access/token, nothing sent), `runtime_unavailable` (no answer) and `invalid_answer` (undecodable). Only transport failures and 5xx count as `failed` in `interaction_outcome`.
 - [Shared visitor commands](../../docs/protocols/visitor-anchors.md)
 - **`changeViewedSpace`** returns a `FollowDisposition` of `"changed"` on acceptance, `"denied"` for missing tokens or 401/403, otherwise `"failed"` (including transport failures and 401 `issuer-unavailable`). It never calls `unauthorized`.
-- **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`) take an `AbortSignal` and throw `ApiRefusal` with HTTP status and `reason` (fallback `error`). Transport/decoding failures and 401 `issuer-unavailable` map to 503, missing tokens to 401, mismatched scopes, entities, zones or journal entries to 403.
+- **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`, `readVisitorLook`, `readGuestPerceptions`) take an `AbortSignal` and throw `ApiRefusal` with status and `reason` (fallback `error`). Transport/decoding failures and 401 `issuer-unavailable` map to 503, missing tokens to 401, mismatched scopes, entities, zones or entries to 403.
 - **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas go to `onProvisional` for display only. If the stream ends without a receipt or refusal, the client reads durable turn status and retries up to 3 times with the same message id. A tool or approval wait polls that status each second for up to 180 s. `PendingTurnStore` keeps the pending turn in memory by default. Browser hosts can pass `sessionStorage` so `resumeTurn` settles it after reload.
 
 `tasks <applicationRunId>` reads existing authoring workflow state/deadline/evidence under `runtime:world-author`, without transitions. Quote opaque IDs containing whitespace/escapes with `JSON.stringify(runId)`; refusals allow subsequent commands. SDK exports: `decodeAuthoringWorkflowRequest`, `decodeAuthoringWorkflowView`, `decodeAuthoringWorkflowSnapshot`, `WorldClient.readAuthoringWorkflow`.
@@ -167,13 +167,13 @@ const next = await games.act(answer.gameId, token, { kind: "move", exit: "north"
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
 
-[Hosted guests](../../docs/protocols/private-games.md#hosted-guests): `startHosted(hostCredential)` starts one; store only `answer.gameId`. After a restart, `resume(gameId, hostCredential)` returns a fresh `token` for `act`. Refusals: `untrusted-host`, `not-host`, `game-finished`.
+A program that plays for guests starts and resumes games over [`/mcp`](../../docs/protocols/private-games.md#programs-that-play-for-guests), not through this client.
 
-Trusted visitors: `start(token)`. Leaders `invite`/`withdrawInvitation`/`remove`; anyone `leave`s; `join(invitation, {name})` mirrors `start`.
+Trusted visitors: `start(token)`. Leaders `invite`/`withdrawInvitation`/`remove`; anyone `leave`s; `join(invitation, {name})` mirrors `start`. [Another app](../../docs/protocols/private-games.md#carry-on-in-another-app): `pass(gameId, token)`, `carryOn(pass)`.
 
 [Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent`/`whyRefusal` take one-based positions. Newer codes set `unknownCode: true`; HTTP errors throw `ApiRefusal`.
 
-Answers add `people`, `speech`, `explanations` (`whyDecisions`), AI-disclosed `ruling` (`decodeRefereeRuling`). Actions: `talk`, `say`, `give`, `wait`, `deposit`, `referee`; `visitorRequest` builds `use`/`referee`. `perceptions` long-polls; shared caves: `mode`, `credit`, `burningLanterns`, `recall`.
+Answers add `people`, `speech`, `explanations` (`whyDecisions`), AI-disclosed `ruling` (`decodeRefereeRuling`). Actions: `talk`, `say`, `give`, `wait`, `deposit`, `referee`; `visitorRequest` builds `use`/`referee`. `perceptions` long-polls; a game someone joined: `recall`.
 
 [Client calls](../../docs/protocols/private-games.md#client-calls) cover `recordCall`, `completeCall`, owner-only `calls`. Responses expose `callSequence`.
 
@@ -214,3 +214,5 @@ Node tests: `pnpm --filter @clockgrove/client test`. Text parity: `pnpm test:a11
 | `test/package.journey.contract.test.ts` | The release's pack, verify and check commands. |
 
 The local-world journeys in `apps/runtime/test/` exercise this SDK against a running world ([development runbook](../../docs/runbooks/development.md#local-world)).
+
+[word-budget]: # (2230)

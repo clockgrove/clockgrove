@@ -54,3 +54,5 @@ Pack build and migrations belong to the world-pack SDK
 ([source and compatibility](../../world-pack-sdk/docs/source-and-compatibility.md)), genesis to the
 simulator ([genesis](../../simulator/docs/genesis.md)). Movement and lifecycle are kernel systems
 ([spatial movement](../../kernel/docs/spatial-movement.md), [lifecycle](../../kernel/docs/lifecycle.md)).
+
+[word-budget]: # (470)

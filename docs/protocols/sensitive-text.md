@@ -54,7 +54,7 @@ belongs to a puzzle works.
 
 ## No switch and no model
 
-The screen covers the private-game door, the shared cave board and the member doors. A
+The screen covers the private-game door and the member doors. A
 request's caller-sent ids that hold a hit are left out of its log record, and a shared command
 that holds a hit is never put in a retry token.
 

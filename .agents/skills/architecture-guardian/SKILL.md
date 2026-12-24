@@ -79,3 +79,5 @@ Write an ADR in `docs/adr/` (validated by `pnpm run verify:docs`) when a change 
 State the owning authority and documents, fact owners and durable IDs, state and evidence flow, failure and recovery behaviour, provider-specific versus semantic parts, scaling, simpler alternatives considered, documents that must change, and the evidence that would prove it. End with the smallest architecture that keeps the invariants.
 
 For a hostile pass over a finished proposal, use `adversarial-design-review`.
+
+[word-budget]: # (840)

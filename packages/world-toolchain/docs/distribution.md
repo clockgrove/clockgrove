@@ -9,7 +9,7 @@ in `clockgroveProtocolVersion`. The scene projection has a separate version.
 
 Consumers pin the version. Exported `./clockgrove` and `./web` resolve to executable files; callers
 launch them with their own Node executable rather than finding Clockgrove on PATH. Brief and pack
-commands retain the simulator CLI envelope and refusal paths. Hosted runtime commands stay out.
+commands retain the simulator CLI envelope and refusal paths. Runtime commands stay out.
 
 The installed `clockgrove` executable accepts `brief check --brief <file>` to validate a
 [world brief](../../simulator/docs/world-brief.md), `pack from-brief --brief <file> --out <directory>`
@@ -128,13 +128,14 @@ action such as `{"kind":"move","exit":"north"}` to `/v1/private-games/{gameId}/a
 The private store survives shutdown. Reuse the same pack path, contents and seed to resume.
 
 Applications use `@clockgrove/client` to call the private-games HTTP API on the local world.
-A program that hosts guests, such as an agent reached by text message, can
-[resume a guest's game after a restart](../../../docs/protocols/private-games.md#hosted-guests).
-The local world trusts the ready line's `owner.credential`, so pass it as the host credential:
-`startHosted(credential)` starts the game and the program keeps only `answer.gameId`. After a
-restart, `resume(gameId, credential)` returns the same guest with a fresh token to use in memory.
-No guest token is stored. A program without a trusted credential keeps using the guest token.
-The local world also serves [guest tools](../../../docs/protocols/mcp.md#guest-play) at `/mcp`.
+A storyteller, the AI between a player and a world, plays over the local world's
+[guest tools](../../../docs/protocols/mcp.md#guest-play) at `/mcp`. A program that plays for guests,
+such as a storyteller reached by text message, can
+[resume a guest's game after a restart](../../../docs/protocols/private-games.md#programs-that-play-for-guests).
+The local world trusts the ready line's `owner.credential`, so send it as the `Clockgrove-Program`
+header: `start_game` starts the game and the program keeps only `gameId`. After a restart,
+`resume_game` returns the same guest with a fresh token to use in memory. No guest token is stored.
+A program without a trusted credential keeps using the guest token.
 
 ### Agent playtests
 

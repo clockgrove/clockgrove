@@ -3,9 +3,11 @@ import {
   createModelGateway,
   InMemoryModelBudget,
   type ModelCallRecord,
+  privateRefereeAlias,
   proposeVisitorReferee,
   ScriptedModelProvider,
   type VisitorRefereeRequest,
+  visitorRefereeDecision,
 } from "../src/index.js";
 
 it("attributes local referee proposals, accounts invalid replies and refuses fallback and overspend", async () => {
@@ -140,4 +142,95 @@ it("attributes local referee proposals, accounts invalid replies and refuses fal
     status: "completed",
     value: { proposal: { kind: "found", thing: "local-1" } },
   });
+});
+
+it("fits a private referee decision to its alias by shortening descriptions, never the acts it lists", () => {
+  const long = "灯塔的石墙上刻满了旧时守塔人的记号。".repeat(84);
+  const things = Array.from({ length: 9 }, (_, index) => ({
+    id: `thing-${index}`,
+    name: `Thing ${index}`,
+    description: long,
+    carried: false,
+  }));
+  const offers = [
+    { kind: "act" as const, act: { kind: "move", exit: "north" } },
+    ...things.map(({ id }) => ({ kind: "examine" as const, sense: "look" as const, objectId: id })),
+  ];
+  const menu = {
+    action: "往北走",
+    conditions: [],
+    scene: { place: { name: "Hall", description: long }, things, people: [] },
+    offers,
+  };
+  const limit = privateRefereeAlias().maxInputBytes;
+  const bytes = (decision: { state: string; question: object }) =>
+    new TextEncoder().encode(decision.state + JSON.stringify(decision.question)).length;
+  const fitted = (asked: Parameters<typeof visitorRefereeDecision>[0]) => {
+    const decision = visitorRefereeDecision(asked);
+    if (!decision) throw new Error("The menu did not fit");
+    return decision;
+  };
+  // Unbounded, the scene alone is far past the alias's limit.
+  expect(bytes(visitorRefereeDecision(menu, Number.MAX_SAFE_INTEGER)!)).toBeGreaterThan(limit);
+  const decision = fitted(menu);
+  expect(bytes(decision)).toBeLessThanOrEqual(limit);
+  expect(Object.keys(decision.question.options)).toHaveLength(offers.length + 1);
+  expect(decision.proposal("act_0")).toEqual(offers[0]);
+  const { scene } = JSON.parse(decision.state);
+  expect(scene.things.map(({ id }: { id: string }) => id)).toEqual(things.map(({ id }) => id));
+
+  // Every sense of every thing and a pickup of each: 55 things fit with ids and names alone, no
+  // description left at all; a crowd too large even so is not asked about.
+  const crowd = (count: number) => {
+    const many = Array.from({ length: count }, (_, index) => ({
+      ...things[0]!,
+      id: `beacon.storehouse-crate-${index}`,
+      name: `Crate ${index}`,
+    }));
+    return {
+      ...menu,
+      scene: { ...menu.scene, things: many },
+      offers: many.flatMap(({ id }) => [
+        { kind: "act" as const, act: { kind: "pickup", objectId: id } },
+        ...(["look", "touch", "smell", "listen"] as const).map((sense) => ({
+          kind: "examine" as const,
+          sense,
+          objectId: id,
+        })),
+      ]),
+    };
+  };
+  const full = fitted(crowd(55));
+  expect(bytes(full)).toBeLessThanOrEqual(limit);
+  expect(Object.keys(full.question.options)).toHaveLength(55 * 5 + 1);
+  expect(JSON.parse(full.state).scene.things[54]).toEqual({
+    id: "beacon.storehouse-crate-54",
+    name: "Crate 54",
+    carried: false,
+  });
+  expect(full.state).not.toContain("description");
+  expect(visitorRefereeDecision(crowd(300))).toBeUndefined();
+
+  // Twenty carried things offer 380 ways to put one into another beside the rest: what each kind
+  // of act does is then said once, ids go by short refs, and every act stays on the list.
+  const pack = crowd(20);
+  const ids = pack.scene.things.map(({ id }) => id);
+  const puts = ids.flatMap((objectId) =>
+    ids.flatMap((containerId) =>
+      containerId === objectId
+        ? []
+        : [{ kind: "act" as const, act: { kind: "put", objectId, containerId } }],
+    ),
+  );
+  const wait = { kind: "act" as const, act: { kind: "wait" } };
+  const laden = fitted({ ...pack, offers: [...pack.offers, ...puts, wait] });
+  expect(bytes(laden)).toBeLessThanOrEqual(limit);
+  expect(Object.keys(laden.question.options)).toHaveLength(20 * 5 + 380 + 2);
+  expect(laden.question.options.act_100).toBe("put #1 #2");
+  expect(JSON.parse(laden.state).scene.things[1]).toMatchObject({ ref: "#2", id: ids[1] });
+  expect(laden.question.instructions).toContain(
+    '"put objectId containerId": Put a carried thing into a container',
+  );
+  expect(laden.proposal("act_100")).toEqual(puts[0]);
+  expect(laden.proposal("act_480")).toEqual(wait);
 });

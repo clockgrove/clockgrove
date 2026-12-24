@@ -49,3 +49,5 @@ Example paths include `manifest.actors[0].archetype` or
 At run time, an unbacked offer or a positive-inventory object creation is a kernel
 `precondition-failed` refusal with check `resource.closed-world@1`
 ([containment](../../kernel/docs/containment.md)).
+
+[word-budget]: # (360)

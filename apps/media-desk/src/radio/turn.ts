@@ -1,0 +1,197 @@
+// One turn as its visitor perceived it, from either of the two records a visitor is given: a private
+// game's answer, or the record the client SDK makes of a turn in the world's shared space.
+import type { HeardSound, PrivateGameAnswer, WorldTurnRecord } from "@clockgrove/client";
+import { decodeWorldTurnRecord } from "@clockgrove/client";
+import { buildView, decodeAnswer } from "../picture/view.js";
+
+/** Words the visitor was given: who said them, or the standing sound they tell stopping or starting. */
+export interface TurnLine {
+  readonly text: string;
+  readonly speaker?: { readonly name: string; readonly kind: "visitor" | "inhabitant" };
+  readonly change?: {
+    readonly sound?: string;
+    /** The exit it was heard through; absent when it is where the visitor is. */
+    readonly exit?: string;
+    readonly kind: "sound-stopped" | "sound-returned";
+  };
+}
+
+export interface HeardTurn {
+  /** What makes this turn's moment its own, besides what is said and heard in it. */
+  readonly moment: readonly unknown[];
+  readonly place: string;
+  /** The visitor is where it is too dark to see. */
+  readonly dark: boolean;
+  /** The turn's words in order. */
+  readonly lines: readonly TurnLine[];
+  readonly heard: readonly HeardSound[];
+  /** The standing sounds heard on the turn before. */
+  readonly earlier: readonly HeardSound[];
+  /** The visitor came here from another place this turn. */
+  readonly moved: boolean;
+  /** Something that fastens a way or a thing in view opened or shut this turn. */
+  readonly door: boolean;
+  /** Things put down this turn that lie on the floor in view now. */
+  readonly dropped: readonly { readonly id: string; readonly name: string }[];
+}
+
+/** The body of a radio or ambience request: `answer`, or `world` for the shared space. */
+export interface TurnBody {
+  readonly answer?: unknown;
+  readonly world?: unknown;
+  readonly before?: unknown;
+}
+
+/** The turn a request holds; `nothing` when it shows no place. */
+export function readTurn(body: TurnBody): HeardTurn | "invalid" | "nothing" {
+  if ((body.answer === undefined) === (body.world === undefined)) return "invalid";
+  try {
+    if (body.world !== undefined)
+      return worldTurn(
+        decodeWorldTurnRecord(body.world),
+        body.before === undefined ? undefined : decodeWorldTurnRecord(body.before),
+      );
+    return gameTurn(
+      decodeAnswer(body.answer),
+      body.before === undefined ? undefined : decodeAnswer(body.before),
+    );
+  } catch {
+    return "invalid";
+  }
+}
+
+/**
+ * The things put down: carried before, fewer carried now, and on the floor only now. A group's
+ * things share one handle, so carrying one and seeing another is no drop; nor can one put down
+ * beside another of its group be told from the one already lying there, so it makes no sound.
+ */
+function putDown(
+  floor: readonly { readonly id: string; readonly name: string }[],
+  floorBefore: readonly { readonly id: string }[],
+  carried: readonly string[],
+  carriedBefore: readonly string[],
+) {
+  const count = (ids: readonly string[], id: string) => ids.filter((held) => held === id).length;
+  return floor.filter(
+    ({ id }) =>
+      count(carriedBefore, id) > count(carried, id) &&
+      !floorBefore.some((thing) => thing.id === id),
+  );
+}
+
+/** The light of a place too dark to see, where the answer names every place `Darkness`. */
+const DARK = "dark";
+/** The place's words in a look at the dark of the shared space, which gives no light. */
+const DARK_PLACE = { name: "Darkness", description: "It is too dark to see." };
+
+type Heard = Pick<
+  NonNullable<PrivateGameAnswer["heardSince"]>[number],
+  "text" | "kind" | "sound" | "exit" | "position"
+>;
+
+/** Sound changes as lines, in the order they were heard. */
+const changeLines = (changes: readonly Heard[]): TurnLine[] =>
+  [...changes]
+    .sort((a, b) => a.position - b.position)
+    .map(({ text, kind, sound, exit }) => ({
+      text,
+      change: {
+        kind,
+        ...(sound === undefined ? {} : { sound }),
+        ...(exit === undefined ? {} : { exit }),
+      },
+    }));
+
+/** What others' actions made the visitor hear that neither the answer before nor `changes` told. */
+function heardSince(answer: PrivateGameAnswer, before: PrivateGameAnswer | undefined) {
+  const told = [...(before?.changes ?? []), ...(before?.heardSince ?? [])];
+  const last = Math.max(-1, ...told.map(({ position }) => position));
+  const own = new Set((answer.changes ?? []).map(({ position }) => position));
+  return (answer.heardSince ?? []).filter(({ position }) => position > last && !own.has(position));
+}
+
+/**
+ * A private game's turn: first what others' actions made the visitor hear since the answer before;
+ * then a refusal's reason alone; else the place's description when the visitor
+ * arrives or looks first, the observation, each speech line, each sound change, and the test of
+ * skill's words.
+ */
+function gameTurn(
+  answer: PrivateGameAnswer,
+  before: PrivateGameAnswer | undefined,
+): HeardTurn | "nothing" {
+  const view = buildView(answer, before);
+  if (view === undefined) return "nothing";
+  const { look } = answer;
+  const lines: TurnLine[] = changeLines(heardSince(answer, before));
+  if (answer.refusal !== undefined) lines.push({ text: answer.refusal.reason });
+  else {
+    const arrived =
+      before === undefined || !before.look.ok || !look.ok || before.look.name !== look.name;
+    if (look.ok && arrived) lines.push({ text: look.description });
+    if (answer.observation !== undefined) lines.push({ text: answer.observation });
+    for (const { speaker, text } of answer.speech ?? [])
+      lines.push({ text, speaker: { name: speaker.name, kind: speaker.kind } });
+    lines.push(...changeLines(answer.changes ?? []));
+    if (answer.skill !== undefined) lines.push({ text: answer.skill.words });
+  }
+  const stayed = view.since?.from === undefined;
+  const was = new Map((before?.fastenings ?? []).map((entry) => [entry.target, entry.condition]));
+  // A thing put in or on another did not fall on the floor.
+  const loose = view.things.filter(({ holder }) => holder === undefined);
+  const looseBefore = before?.look.ok
+    ? before.look.entities.filter(({ container }) => container === undefined)
+    : [];
+  return {
+    moment: ["game", answer.gameId, answer.guestId, answer.turn],
+    place: view.place,
+    dark: answer.light === DARK,
+    lines,
+    heard: answer.heard ?? [],
+    earlier: before?.heard ?? [],
+    // A light lit or put out changes the name a dark place is given, not where the visitor is.
+    moved: !stayed && answer.light !== DARK && before?.light !== DARK,
+    door:
+      stayed &&
+      (answer.fastenings ?? []).some(
+        ({ target, condition }) => was.has(target) && was.get(target) !== condition,
+      ),
+    dropped: stayed
+      ? putDown(
+          loose,
+          looseBefore,
+          answer.inventory.map(({ id }) => id),
+          (before?.inventory ?? []).map(({ id }) => id),
+        )
+      : [],
+  };
+}
+
+/** A turn in the shared space: the place's description when it is new to them, then its own lines. */
+function worldTurn(
+  turn: WorldTurnRecord,
+  before: WorldTurnRecord | undefined,
+): HeardTurn | "nothing" {
+  const { place } = turn;
+  if (place.name.trim() === "") return "nothing";
+  const moved = before !== undefined && before.place.id !== place.id;
+  return {
+    moment: ["world", turn, before],
+    place: place.name,
+    dark: place.name === DARK_PLACE.name && place.description === DARK_PLACE.description,
+    lines: [
+      ...(before === undefined || moved || before.place.name !== place.name
+        ? [{ text: place.description }]
+        : []),
+      ...turn.lines,
+    ],
+    heard: turn.heard,
+    earlier: before?.heard ?? [],
+    moved,
+    door: false,
+    dropped:
+      before === undefined || moved
+        ? []
+        : putDown(turn.things, before.things, turn.carried, before.carried),
+  };
+}

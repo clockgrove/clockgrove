@@ -8,6 +8,7 @@ import {
   spatialTransformSchema,
   weatherExposureSchema,
 } from "../components/catalog/index.js";
+import { PLOT_USES } from "../plots.js";
 import { TRADE_PAYLOAD_SCHEMAS } from "../trades.js";
 
 const objectId = z
@@ -149,8 +150,8 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
       granteeActorId: objectId,
       // Empty revokes the grantee's grant; the event lists the uses sorted.
       uses: z
-        .array(z.enum(["harvest", "water"]))
-        .max(2)
+        .array(z.enum(PLOT_USES))
+        .max(PLOT_USES.length)
         .refine((uses) => new Set(uses).size === uses.length),
     })
     .readonly(),
@@ -170,6 +171,20 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
       actorId: objectId,
       toObjectId: objectId,
       quantity: positive,
+    })
+    .readonly(),
+  "plot.clear": z
+    .strictObject({ schemaVersion: version, plotId: objectId, actorId: objectId })
+    .readonly(),
+  "plot.plant": z
+    .strictObject({ schemaVersion: version, plotId: objectId, actorId: objectId })
+    .readonly(),
+  "water.draw": z
+    .strictObject({
+      schemaVersion: version,
+      actorId: objectId,
+      sourceObjectId: objectId,
+      vesselObjectId: objectId,
     })
     .readonly(),
   ...TRADE_PAYLOAD_SCHEMAS,

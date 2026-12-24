@@ -4,7 +4,6 @@ import {
   type WorldCommandResult,
 } from "@clockgrove/application";
 import { type CommandEnvelope, decodeOpaqueId } from "@clockgrove/contracts";
-import { withClientTransaction } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
@@ -53,7 +52,8 @@ const hold = (name: string, seconds: number) =>
  * SQLSTATE 53300) and terminates every open one, the held transaction included (57P01). The
  * authentication and authorization readers use their own roles, so requests still reach the owners.
  */
-const OUTAGE = `ALTER ROLE clockgrove_runtime CONNECTION LIMIT 0; SELECT count(pg_terminate_backend(pid)) ${RUNTIME}`;
+const REFUSE = "ALTER ROLE clockgrove_runtime CONNECTION LIMIT 0";
+const OUTAGE = `${REFUSE}; SELECT count(pg_terminate_backend(pid)) ${RUNTIME}`;
 const RESTORE = "ALTER ROLE clockgrove_runtime CONNECTION LIMIT -1";
 /** A command while PostgreSQL is away: retryable, whatever its commit outcome. */
 const UNAVAILABLE = { status: 503, body: { error: "database_unavailable" } };
@@ -150,35 +150,24 @@ describe("canonical-database outage (Wave 3 §17)", () => {
         });
         expect(await commandCounts(sql, before.commandId)).toBe(first.counts);
 
-        // After commit: a place's owner answers from its batch's commit with no further read
-        // (issue 1968), so an outage that starts behind it, while other reads of the owner wait
-        // behind a lock, no longer fails the answer. The command committed once.
+        // After commit: a place's owner answers from its batch's commit and plans its next alarm from
+        // its memory (issue 1968), so an outage that starts at the commit fails neither the answer
+        // nor the alarm. The command committed once. New connections are refused while the write is
+        // still held, so any read after the commit fails; the write's own connection stays, since
+        // one lost before the owner releases it is answered 503 (hyperdrive.postgres.test.ts).
         const after = advanceCommand(world, "outage-after", 180_000n, null);
         const second = await expected(after);
         await sql(hold("outage_after", 2));
         const response = owner.submit(after);
         await waitForOwnerSql(sql, `SELECT count(*) ${RUNTIME} AND wait_event='PgSleep'`, "1");
-        await owner.withSqlClient((client) =>
-          withClientTransaction(client, {}, async () => {
-            const locked = client.query(
-              "LOCK TABLE clockgrove.partition_states IN ACCESS EXCLUSIVE MODE",
-            );
-            await waitForOwnerSql(
-              sql,
-              `SELECT count(*) ${RUNTIME} AND wait_event_type='Lock'`,
-              "1",
-              180_000,
-            );
-            expect(await commandCounts(sql, after.commandId)).toBe(second.counts);
-            await sql(OUTAGE);
-            await locked;
-          }),
-        );
+        await sql(REFUSE);
         const answered = await response;
         expect({ status: answered.status, value: value(answered) }).toEqual({
           status: 200,
           value: second.value,
         });
+        await sql(OUTAGE);
+        expect(await commandCounts(sql, after.commandId)).toBe(second.counts);
         const committed = await owner.durable();
         expect(await owner.submit(after)).toEqual(UNAVAILABLE);
         // Inspection while PostgreSQL is away: no view, no audit row (runtime.md, causal-chain inspector).
@@ -193,7 +182,8 @@ describe("canonical-database outage (Wave 3 §17)", () => {
         expect(await chain()).toEqual({ status: 503, body: { error: "inspector_unavailable" } });
         expect(await sql(audit)).toBe("0|");
         expect(await owner.durable()).toBe(committed);
-        await recoverByAlarm();
+        await expect.poll(alarms, { timeout: 30_000 }).toMatchObject({ set: false });
+        await sql(RESTORE);
         const stored = await owner.submit(after);
         expect({ status: stored.status, value: value(stored) }).toEqual({
           status: 200,

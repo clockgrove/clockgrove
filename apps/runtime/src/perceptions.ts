@@ -76,7 +76,8 @@ export function perceptionReplayPorts(
  * the gap for the next pass to replay and record. It resolves `continue: true` when the cursor still
  * trails the command's events after a pass that moved it, so the owner schedules one more pass, and
  * `recorded: true` only when the pass wrote a perception, so the owner hints the actors perceptions
- * wake; a pass over events nobody perceived hints no one.
+ * wake; a pass over events nobody perceived hints no one. `learned` names the actors whose episodes or
+ * beliefs it wrote, so the owner's memory reads theirs again.
  */
 export async function recordCommittedPerceptions(
   client: PostgreSqlClient,
@@ -87,6 +88,7 @@ export async function recordCommittedPerceptions(
 ): Promise<{
   readonly continue: boolean;
   readonly recorded: boolean;
+  readonly learned?: readonly string[];
   readonly beliefChecks?: readonly BeliefCheckSubject[];
   readonly salienceCandidates?: readonly SalienceScoringCandidate[];
 }> {
@@ -123,6 +125,7 @@ export async function recordCommittedPerceptions(
   return {
     continue: pass.trailing && pass.progressed,
     recorded: pass.recorded > 0,
+    ...(pass.learned === undefined ? {} : { learned: pass.learned }),
     ...(pass.beliefChecks === undefined ? {} : { beliefChecks: pass.beliefChecks }),
     ...(pass.salienceCandidates === undefined
       ? {}

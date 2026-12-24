@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
-import releases from "../../../db/migrations/releases.json" with { type: "json" };
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { deployDatabase, recordDeploymentPhase } from "../../../scripts/ci/deploy.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
@@ -12,7 +11,7 @@ import { restrictedRoleKeys } from "../../../scripts/database/deployment-roles.m
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { installReleasedSchema } from "../../../scripts/database/verify-releases.mjs";
+import * as releases from "../../../scripts/database/verify-releases.mjs";
 import {
   bundleLocalWorker,
   type LocalDatabaseFixture,
@@ -56,48 +55,43 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
   const directory = await mkdtemp(path.join(tmpdir(), "upgrade-world-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const workerScript = await bundleLocalWorker(directory);
-  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-    const { tools, environment } = fixture;
-    const current = releases.length - 1;
-    const pack = path.resolve(import.meta.dirname, "../../../worlds/fixture");
-    await installReleasedSchema(tools, environment, current - 1);
-    const query = async (sql: string) => (await database.psqlQuery(tools, environment, sql)).trim();
-    const stamp = () => query("SELECT obj_description('clockgrove'::regnamespace, 'pg_namespace')");
-    expect(await stamp()).toBe(`clockgrove baseline sha256:${releases.at(-2)?.baseline}`);
-    const serve = async <T>(
-      mode: "provision" | "resume",
-      play: (world: LocalWorldReady) => Promise<T>,
-    ) => {
-      const stop = Promise.withResolvers<void>();
-      const ready = Promise.withResolvers<LocalWorldReady>();
-      const running = runLocalWorld(
-        {
-          database: { fixture, mode },
-          workerScript,
-          pack,
-          privateGameDirectory: path.join(directory, "games"),
-          port: 0,
-          sessionMs: 5 * 60_000,
-        },
-        ready.resolve,
-        stop.promise,
-        "",
+  const pack = path.resolve(import.meta.dirname, "../../../worlds/fixture");
+  const serve = async <T>(
+    fixture: LocalDatabaseFixture,
+    mode: "provision" | "resume",
+    play: (world: LocalWorldReady) => Promise<T>,
+  ) => {
+    const stop = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<LocalWorldReady>();
+    const running = runLocalWorld(
+      {
+        database: { fixture, mode },
+        workerScript,
+        pack,
+        privateGameDirectory: path.join(directory, "games"),
+        port: 0,
+        sessionMs: 5 * 60_000,
+      },
+      ready.resolve,
+      stop.promise,
+      "",
+    );
+    try {
+      return await play(
+        await Promise.race([
+          ready.promise,
+          running.then(() => {
+            throw new Error("Stopped before ready");
+          }),
+        ]),
       );
-      try {
-        return await play(
-          await Promise.race([
-            ready.promise,
-            running.then(() => {
-              throw new Error("Stopped before ready");
-            }),
-          ]),
-        );
-      } finally {
-        stop.resolve();
-        await running;
-      }
-    };
-    const { ids, before } = await serve("provision", async (world) => {
+    } finally {
+      stop.resolve();
+      await running;
+    }
+  };
+  const provision = (fixture: LocalDatabaseFixture) =>
+    serve(fixture, "provision", async (world) => {
       const { scope, origin, player } = world;
       const start = async () => (await call(origin, "", player.credential, {})).answer.gameId;
       const ids = [await start(), await start()];
@@ -141,6 +135,14 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
       expect(before.games[0]?.current.turn).toBe(1);
       return { ids, before };
     });
+  const { stamp: current, upgrades } = await database.schemaBaseline();
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const { tools, environment } = fixture;
+    // The newest `main` that lacks an upgrade of this checkout.
+    await releases.installSchemaAt(tools, environment, releases.upgradeStarts()[0]);
+    const query = async (sql: string) => (await database.psqlQuery(tools, environment, sql)).trim();
+    const stamp = () => query("SELECT obj_description('clockgrove'::regnamespace, 'pg_namespace')");
+    const { ids, before } = await provision(fixture);
     const migrator = randomBytes(32).toString("hex");
     // The local cluster's admin created the roles that a hosted migrator administers.
     await database.psql(
@@ -188,12 +190,10 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
       });
       expect(outcome).toBe("present");
     });
-    expect(await stamp()).toBe(`clockgrove baseline sha256:${releases.at(-1)?.baseline}`);
-    expect(
-      await query(
-        "SELECT version, digest FROM clockgrove_release.schema_upgrades ORDER BY version",
-      ),
-    ).toBe(`${current}|${releases.at(-1)?.upgrade}`);
-    expect(await serve("resume", (world) => snapshot(world, ids))).toEqual(before);
+    expect(await stamp()).toBe(current);
+    expect(await query("SELECT name FROM clockgrove_release.named_upgrades ORDER BY name")).toBe(
+      upgrades.map(([name]: [string]) => name).join("\n"),
+    );
+    expect(await serve(fixture, "resume", (world) => snapshot(world, ids))).toEqual(before);
   });
 });

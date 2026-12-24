@@ -41,10 +41,12 @@ import {
   retainedPromotionSource,
   type SnapshotRef,
   scheduleQueueHash,
+  VISITOR_BROUGHT,
   VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_USE,
+  VISITOR_WITHDRAWN,
   verifyBranchReplay,
   verifyCognitiveEvents,
   verifyForkManifest,
@@ -81,7 +83,7 @@ import { PostgreSqlPerceptionStore } from "./postgres-perceptions.js";
 import { admitPreviewActivity } from "./postgres-preview-activity.js";
 import { PostgreSqlRuleFiringStore } from "./postgres-rule-firings.js";
 import { PostgreSqlRuleReplayReader } from "./postgres-rule-replay.js";
-import { insertInitialSchedules } from "./postgres-schedules.js";
+import { insertInitialSchedules, insertStateRows } from "./postgres-schedules.js";
 import { PostgreSqlSnapshotStore } from "./postgres-snapshots.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import {
@@ -452,10 +454,12 @@ export class PostgreSqlBranchTimelines {
                 head.toString(),
                 [
                   ...WORLD_KERNEL_EVENT_TYPES,
+                  VISITOR_BROUGHT,
                   VISITOR_COMMONS,
                   VISITOR_MOBILITY,
                   VISITOR_REFEREE,
                   VISITOR_USE,
+                  VISITOR_WITHDRAWN,
                 ],
                 COGNITIVE_READ_LIMIT,
               ],
@@ -1585,6 +1589,7 @@ export class PostgreSqlBranchTimelines {
         JSON.stringify(clockPolicy),
       ],
     );
+    await insertStateRows(this.client, { ...scope, partitionId: head.partitionId }, stored.rows);
     await insertInitialSchedules(this.client, { ...scope, spaceId: head.spaceId }, schedules);
     return {
       partitionId: head.partitionId,

@@ -2,7 +2,7 @@ import { decodeCanonicalNode } from "@clockgrove/contracts";
 import {
   createWorldState,
   replayWorldEvents,
-  WORLD_MAX_ENTITIES,
+  WORLD_MAX_THINGS,
   type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
@@ -11,9 +11,9 @@ import { canonicalSerialize } from "../src/canonical.js";
 import { executeWorldKernel, type WorldKernelInput } from "../src/world.js";
 import { containmentFixture, containmentInput, fixturePayload } from "./containment.scenario.js";
 
-it("a world fills to 10,128 objects made while playing, refuses the next, and replays and restarts to the same state", async () => {
+it("a world fills to 12,800 things made while playing, refuses the next, and replays and restarts to the same state", async () => {
   const base = await containmentFixture();
-  const entities = Array.from({ length: WORLD_MAX_ENTITIES - 10 }, (_, i) => {
+  const entities = Array.from({ length: WORLD_MAX_THINGS - 10 }, (_, i) => {
     const { spatial, ...object } = fixturePayload(base, `o-${String(i).padStart(6, "0")}`).object;
     return { ...object, ...spatial };
   });
@@ -34,8 +34,8 @@ it("a world fills to 10,128 objects made while playing, refuses the next, and re
     events.push(...(created.result.events as readonly WorldEvent[]));
     live = created.result.state;
   }
-  expect(WORLD_MAX_ENTITIES).toBe(10_128);
-  expect(live.entities.length).toBe(10_128);
+  expect(WORLD_MAX_THINGS).toBe(12_800);
+  expect(live.entities.length).toBe(12_800);
 
   const refused = executeWorldKernel(
     containmentInput(at(live), "object.create", fixturePayload(base, "one-more"), "create-full"),

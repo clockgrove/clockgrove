@@ -286,7 +286,7 @@ An operation has `op` and exactly its listed field:
 Reject unknown `op` values. Check every `set_compatibility` before patch shape.
 
 Patch a copy, setting `revision` to `toRevision`. Drop removed entities’ private cognition,
-movements, activities and hosted zones. Null their mark actor references. Omit emptied
+movements, activities and attached zones. Null their mark actor references. Omit emptied
 movement and activity lists. Validate the complete snapshot before display. Discard invalid copies and treat the stream as broken.
 
 ## Transient cue
@@ -307,8 +307,8 @@ The persona feed resolves live `visitor.use` sounds from target to listener anch
 of projection visibility, omitting participant IDs. Public `visitor.referee` events qualify only
 for changed marks, using their event IDs as sound sources.
 
-Display at most `expiresAt` minus `sentAt` from client arrival, regardless of skew.
-Ignore duplicates throughout that interval without extending it. Retain keys across reconnects
+Display at most `expiresAt` minus `sentAt` from client arrival, ignoring skew.
+Ignore duplicates throughout without extending it. Retain keys across reconnects
 until scene discard (final status or client disconnect).
 
 Pack [manifest](../../packages/world-pack-sdk/docs/source-and-compatibility.md)
@@ -341,6 +341,7 @@ their authorized view. Controls lack projection revisions.
 Returning acknowledges a perception. Any exception (including `SceneCompatibilityError`) resumes
 replay after the previous acknowledgement on reconnect. `describeSpace()` reports request
 transmission. Native delivery uses the [persona feed](perception-feed.md). Loopback lacks personas.
+HTTP: [`readVisitorLook`, `readGuestPerceptions`](visitor-anchors.md).
 
 ### Recovery and disconnect
 
@@ -533,7 +534,7 @@ Identical retries replay stored receipts.
 `POST /v1/runtime/say` makes an actor speak a scripted public line; it is not private Talk. Body:
 `version` `1`, the four scope IDs, `messageId` (1 to 1024 UTF-8 bytes, no outer whitespace, fresh),
 `actorId` (must declare a conversation mode), `text` (not blank, at most 1024 UTF-8 bytes), and
-optional `channel`, `threadId`, `ingress` (for channel adapters).
+optional `channel` (opaque), `threadId`, `ingress` (channel adapters).
 
 `200` answers `{type: "public_say", speech, attribution, audience?}`:
 
@@ -691,9 +692,8 @@ Full frames, including patches and frames beyond 2^53, are in the fixture and in
 Validate against the [generated scene schema](scene-connection.schema.json) and apply the
 [semantic rules and conformance examples](scene-semantic-validation.md). `$defs` stand alone.
 
-Regenerate with `node scripts/scene-connection-schema.mjs --generate` and refresh the
-[contract inventory](../../scripts/contracts.generated.json) with
-`node scripts/contract-drift.mjs . --generate`. `pnpm check` verifies both.
+Regenerate with `node scripts/scene-connection-schema.mjs --generate`. `pnpm check` verifies it and
+refuses a changed [pinned source](../../scripts/contract-drift.mjs) without a change here.
 SDK decoders accept bigint feed times and Influence revisions; wire validators require decimal strings.
 
 
@@ -703,4 +703,6 @@ SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAway
 
 [`readAuthoringWorkflow` decoders](authoring-workflow.md#client-workflow-read); [`startAuthoringWorkflow`](authoring-workflow.md#public-hand-authored-preview) creates applied previews, requiring existing scoped `runtime:world-author`, like `tasks <applicationRunId>`.
 
-[Ecology](ecology-observation.md); [Settings](settings.md) (`presents`).
+[Ecology](ecology-observation.md); [Settings](settings.md) (`presents`/`forms`).
+
+[word-budget]: # (4720)

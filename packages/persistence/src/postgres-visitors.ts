@@ -1,18 +1,24 @@
 import {
   AuthorizationRefusedError,
+  type BringingItem,
+  type BroughtThing,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   foldVisitorTransition,
   type InstalledVisitorPolicy,
+  MEDIA_ITEM_ID,
   type RuntimeAuthorizationContext,
   replayVisitorSenses,
+  VISITOR_WITHDRAW,
   type VisitorHoldings,
+  visitorCommandGrant,
   visitorPossession,
   visitorSoundChanges,
   type WorldPartitionScope,
 } from "@clockgrove/application";
 import {
   decodeOpaqueId,
+  type ObjectId,
   type SpaceId,
   type WorldMembershipId,
   type WorldPersonaId,
@@ -66,11 +72,16 @@ function historyValues(scope: VisitorScope, cut?: Cut) {
   return [...values.slice(0, 5), cut?.parent ?? null, cut?.sequence ?? null, ...values.slice(5)];
 }
 
-async function authorize(client: PostgreSqlClient, scope: VisitorScope, roles?: readonly string[]) {
+async function authorize(
+  client: PostgreSqlClient,
+  scope: VisitorScope,
+  roles?: readonly string[],
+  type = "visitor.join",
+) {
   const values = visitorValues(scope);
   const result = await client.query(
-    `SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [...values, roles ?? null],
+    `SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9)`,
+    [...values, roles ?? null, visitorCommandGrant(type)],
   );
   if (result.rows.length !== 1)
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
@@ -103,10 +114,12 @@ async function readPossessions(
   through?: bigint,
 ) {
   const { rows } = await client.query(
-    `SELECT DISTINCT ON (payload#>>'{action,objectId}') payload,payload_hash AS "payloadHash"
- ${lineage} AND event_type='visitor.mobility' AND payload->>'kind'<>'crossSpace'
- AND ($8::bigint IS NULL OR partition_sequence<=$8)
- ORDER BY payload#>>'{action,objectId}',partition_sequence DESC`,
+    // A brought thing starts in its bringer's hands; its later moves are mobility events.
+    `SELECT DISTINCT ON (${heldObject}) payload,payload_hash AS "payloadHash"
+ ${lineage} AND (event_type='visitor.mobility' AND payload->>'kind'<>'crossSpace'
+   OR event_type='visitor.brought')
+ AND ($8::bigint IS NULL OR partition_sequence<=$8)${notWithdrawn(heldObject)}
+ ORDER BY ${heldObject},partition_sequence DESC`,
     [
       scope.tenantId,
       scope.worldId,
@@ -120,7 +133,244 @@ async function readPossessions(
   );
   return (rows as { payload: unknown; payloadHash: string }[])
     .map(visitorPossession)
-    .filter((p) => p !== null);
+    .filter((p) => p !== null)
+    .sort((a, b) => compareIds(a.objectId, b.objectId));
+}
+
+/** ID order that no database collation changes, so a place's memory keeps the order its rows give. */
+export function compareIds(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+const heldObject = "coalesce(events.payload#>>'{action,objectId}',events.payload->>'objectId')";
+
+/**
+ * Nothing withdrawn from this timeline, or from the one it branched from, is held or shown, at any
+ * moment asked for: a deleted thing is gone from its past too.
+ */
+const notWithdrawn = (object: string) => ` AND NOT EXISTS (
+   SELECT 1 FROM clockgrove.events AS gone WHERE gone.tenant_id=$1 AND gone.world_id=$2
+      AND gone.timeline_id IN ($3,$6) AND gone.event_type='visitor.withdrawn'
+      AND gone.payload->>'objectId'=${object})`;
+
+/** The things withdrawn from this timeline, or from the one it branched from, so no past shows them. */
+export async function withdrawnThings(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+): Promise<ReadonlySet<string>> {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query(
+      `SELECT payload->>'objectId' AS id FROM clockgrove.events
+        WHERE tenant_id=$1 AND world_id=$2 AND event_type='visitor.withdrawn'
+          AND (timeline_id=$3 OR timeline_id=(SELECT parent_timeline_id FROM clockgrove.timelines
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3))`,
+      [scope.tenantId, scope.worldId, scope.timelineId],
+    ),
+  );
+  return new Set((rows as { id: string }[]).map(({ id }) => id));
+}
+
+/** The brought thing a withdrawal names, if it names one. */
+export function namedThing(payload: unknown): string | undefined {
+  const thing = (payload as { thing?: unknown } | null)?.thing;
+  return typeof thing === "string" ? thing : undefined;
+}
+
+/** The things brought into this partition's lineage: their ids and kinds, never their words. */
+async function readBrought(
+  client: PostgreSqlClient,
+  scope: Route,
+  cut: Cut | undefined,
+  through?: bigint,
+): Promise<BroughtThing[]> {
+  const { rows } = await client.query(
+    `SELECT payload->>'objectId' AS "objectId",payload->>'mediaId' AS "mediaId",
+       payload->>'mediaKind' AS "mediaKind",payload->>'personaId' AS "personaId"
+     ${lineage} AND event_type='visitor.brought' AND ($8::bigint IS NULL OR partition_sequence<=$8)
+       ${notWithdrawn("events.payload->>'objectId'")}
+     ORDER BY partition_sequence`,
+    [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.partitionId,
+      scope.spaceId,
+      cut?.parent ?? null,
+      cut?.sequence ?? null,
+      through?.toString() ?? null,
+    ],
+  );
+  return (
+    rows as { objectId: string; mediaId: string; mediaKind: string; personaId: string }[]
+  ).map((row) => ({
+    objectId: decodeOpaqueId(row.objectId, "ObjectId"),
+    personaId: decodeOpaqueId(row.personaId, "WorldPersonaId"),
+    mediaId: row.mediaId,
+    mediaKind: row.mediaKind === "sound" ? "sound" : "photo",
+  }));
+}
+
+/** The key a desk item's writes lock, of a tenant ($1), world ($2) and item ($3). */
+export const MEDIA_ITEM_LOCK =
+  "hashtextextended('media_desk_items' || '/' || $1 || '/' || $2 || '/' || $3, 1926)";
+
+/**
+ * The caller's own desk item a bring names, kept or reduced to its words: its kind and the SHA-256
+ * of its words, computed in the database so the words never reach the command. The table's policy
+ * shows each sender only their own items.
+ */
+export async function readBringingItem(
+  client: PostgreSqlClient,
+  scope: Pick<Route, "tenantId" | "worldId">,
+  item: string,
+): Promise<BringingItem | undefined> {
+  // An item is erased under this lock, so it is brought first or not at all.
+  await client.query(`SELECT pg_advisory_xact_lock_shared(${MEDIA_ITEM_LOCK})`, [
+    scope.tenantId,
+    scope.worldId,
+    item,
+  ]);
+  const { rows } = await client.query(
+    `SELECT kind,encode(sha256(convert_to(words,'UTF8')),'hex') AS "wordsSha256"
+       FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3
+       AND state IN ('kept','words') AND principal_id=clockgrove.runtime_principal_id()`,
+    [scope.tenantId, scope.worldId, item],
+  );
+  const row = rows[0] as { kind: "photo" | "sound"; wordsSha256: string } | undefined;
+  return row && { item, kind: row.kind, wordsSha256: row.wordsSha256 };
+}
+
+/**
+ * The words of the brought photo or recording a `visitor.media` event showed, read from their own
+ * erasable row for a caller who stood in the room where it was played; undefined once they were erased.
+ */
+export function broughtMediaWords(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  eventId: string,
+): Promise<string | undefined> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      "SELECT clockgrove.brought_media_words($1,$2,$3,$4) AS words",
+      [scope.tenantId, scope.worldId, scope.timelineId, eventId],
+    );
+    return (rows[0] as { words: string | null } | undefined)?.words ?? undefined;
+  });
+}
+
+/** A brought thing its caller may delete: they brought it, or own the world. */
+export interface DeletableMedia {
+  readonly item: string;
+  readonly thing: string;
+  /** Whose item it is, as the desk knows them. */
+  readonly sender: string;
+  /** Its file or words are still kept. */
+  readonly held: boolean;
+  /** It stands in the place asked about, not withdrawn. */
+  readonly here: boolean;
+  /** It still stands where it was brought, in another place or timeline. */
+  readonly elsewhere: boolean;
+  /** As whom the caller deletes it; null when they brought it but may no longer delete it. */
+  readonly deletesAs: "bringer" | "owner" | null;
+}
+
+/** Where a caller asks to delete a brought thing. */
+export type MediaDeletionScope = Pick<Route, "tenantId" | "worldId" | "timelineId" | "spaceId">;
+
+/** The brought thing `key` names, by its own id or its desk item's; undefined for anyone else. */
+export function deletableMedia(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  key: string,
+): Promise<DeletableMedia | undefined> {
+  return withClientTransaction(client, { authorization }, () =>
+    readDeletable(client, authorization, scope, key),
+  );
+}
+
+const deletionValues = (
+  { claimsOwner }: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  key: string,
+) => [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, key, claimsOwner === true];
+
+/** The one rule of who may delete a brought thing, for the lookup and the withdrawal's commit. */
+async function readDeletable(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  key: string,
+) {
+  const { rows } = await client.query(
+    `SELECT item, thing, sender, held, here, elsewhere, deletes_as AS "deletesAs"
+       FROM clockgrove.deletable_brought_media($1,$2,$3,$4,$5,$6)`,
+    deletionValues(authorization, scope, key),
+  );
+  return rows[0] as DeletableMedia | undefined;
+}
+
+/**
+ * Begins the deletion of `item`, before the desk is asked to erase it; false when its caller may not
+ * delete the thing it became. Once begun, its caller completes it, also if they may no longer delete.
+ */
+export function beginMediaDeletion(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  item: string,
+): Promise<boolean> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      "SELECT clockgrove.begin_media_deletion($1,$2,$3,$4,$5,$6) AS begun",
+      deletionValues(authorization, scope, item),
+    );
+    return (rows[0] as { begun: boolean }).begun;
+  });
+}
+
+/**
+ * Forgets an item whose deletion its caller has begun, in their open transaction, under the lock a
+ * bring of it shares, so the thing it became is found even if it was brought just now: the words,
+ * characters' memories of it and the prompts that quoted it. Answers with that thing, if there is
+ * one, and the storage keys of erased artifacts still in the bucket. Throws, forgetting nothing, when
+ * the item was brought and its caller never began to delete it.
+ */
+export async function forgetBroughtMedia(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: MediaDeletionScope,
+  item: string,
+): Promise<{ readonly brought?: DeletableMedia; readonly stored: readonly string[] }> {
+  const key = [scope.tenantId, scope.worldId, item];
+  await client.query(`SELECT pg_advisory_xact_lock(${MEDIA_ITEM_LOCK})`, key);
+  const { rows } = await client.query(
+    "SELECT storage_key AS key FROM clockgrove.forget_brought_media($1,$2,$3)",
+    key,
+  );
+  const brought = await readDeletable(client, authorization, scope, item);
+  return { ...(brought && { brought }), stored: (rows as { key: string }[]).map(({ key }) => key) };
+}
+
+/**
+ * The scheduled sweep of what a forgetting's running turns stored late, in any world. Answers with
+ * the storage keys of erased artifacts still in the bucket, at most 100.
+ */
+export async function sweepForgottenMedia(client: PostgreSqlClient): Promise<readonly string[]> {
+  const { rows } = await withClientTransaction(client, {}, () =>
+    client.query("SELECT storage_key AS key FROM clockgrove.sweep_forgotten_media()"),
+  );
+  return (rows as { key: string }[]).map(({ key }) => key);
+}
+
+/** Records that erased artifacts' objects are gone from the bucket, so no sweep asks for them again. */
+export async function erasedObjectsDeleted(
+  client: PostgreSqlClient,
+  keys: readonly string[],
+): Promise<void> {
+  await client.query("SELECT clockgrove.erased_objects_deleted($1)", [keys]);
 }
 
 /** Restrict the temporary evidence ceiling to a trusted query in the visitor transaction. */
@@ -149,11 +399,20 @@ type HearingChange = (
   simulationTime: bigint,
   change: ReturnType<typeof visitorSoundChanges>[number],
   spaceId: SpaceId,
+  /** The pack's own id of the sound, which no player is shown. */
+  soundId: string,
+  /** The exit it was heard through then, where the journal recorded one. */
+  exit: string | undefined,
 ) => void;
 type SenseRow = Parameters<typeof replayVisitorSenses>[1][number] & {
   sequence: string;
   simulationTime: string;
 };
+
+const senseRow = `SELECT partition_sequence::text AS sequence, simulation_time::text AS "simulationTime",
+              schema_version AS "schemaVersion", event_id AS "eventId", command_id AS "commandId",
+              event_type AS type, privacy_class AS "privacyClass", attribution, payload,
+              payload_hash AS "payloadHash"`;
 
 async function readSenses(
   client: PostgreSqlClient,
@@ -166,11 +425,7 @@ async function readSenses(
 ) {
   const { rows } = await withVisitorEvidence(client, authorization, () =>
     client.query(
-      `SELECT partition_sequence::text AS sequence, simulation_time::text AS "simulationTime", schema_version AS "schemaVersion",
-              event_id AS "eventId", command_id AS "commandId",
-              event_type AS type, privacy_class AS "privacyClass", attribution, payload,
-              payload_hash AS "payloadHash"
-       ${lineage} AND event_type IN ('VisitorTransition','visitor.sense','visitor.hearing')
+      `${senseRow} ${lineage} AND event_type IN ('VisitorTransition','visitor.sense','visitor.hearing')
        AND CASE WHEN $10::bigint IS NOT NULL THEN partition_sequence<=$10
                 ELSE (event_type='visitor.sense' AND payload->>'kind'='light-changed')
                   OR (event_type IN ('VisitorTransition','visitor.sense')
@@ -193,11 +448,11 @@ async function readSenses(
         .filter((row) => personal.has(row.eventId))
         .map((row) => [row.eventId, row]),
     );
-    for (const { eventId, spaceId } of replay.hearings) {
+    for (const { eventId, spaceId, soundId, exit } of replay.hearings) {
       const change = personal.get(eventId);
       const row = positions.get(eventId);
       if (change && row)
-        onHearing(BigInt(row.sequence), BigInt(row.simulationTime), change, spaceId);
+        onHearing(BigInt(row.sequence), BigInt(row.simulationTime), change, spaceId, soundId, exit);
     }
   }
   return { senses: replay.senses, soundChanges };
@@ -234,13 +489,152 @@ async function readListeners(
        ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,$10,event_id)`,
     [...values, roles],
   );
+  return rows.map(listenerOf).sort(compareListeners);
+}
+
+function listenerOf(row: unknown) {
+  const anchor = row as Record<string, unknown>;
+  return {
+    principalId: decodeOpaqueId(anchor.principal_id, "PrincipalId"),
+    worldMembershipId: decodeOpaqueId(anchor.membership_id, "WorldMembershipId"),
+    personaId: decodeOpaqueId(anchor.persona_id, "WorldPersonaId"),
+    spaceId: decodeVisitorTransition(row).spaceId,
+  };
+}
+
+type Listener = ReturnType<typeof listenerOf>;
+
+export function compareListeners(a: Listener, b: Listener): number {
+  return (
+    compareIds(a.principalId, b.principalId) ||
+    compareIds(a.worldMembershipId, b.worldMembershipId) ||
+    compareIds(a.personaId, b.personaId)
+  );
+}
+
+/** Where a visitor of a live place last went, and whether they may still visit it. */
+export type PlaceAnchor = Listener & {
+  readonly eventId: string;
+  readonly sequence: bigint;
+  readonly authorized: boolean;
+};
+
+const liveValues = (scope: Route) => [
+  scope.tenantId,
+  scope.worldId,
+  scope.timelineId,
+  scope.partitionId,
+  scope.spaceId,
+  null,
+  null,
+];
+
+/** The things brought into a live place, for its owner's memory. */
+export function placeBrought(client: PostgreSqlClient, scope: Route) {
+  return readBrought(client, scope, undefined);
+}
+
+/**
+ * The latest room of each visitor of a live place, or of each holder of one persona, for its owner's
+ * memory. Read in the world owner's step, which lets it ask who is still a visitor.
+ */
+export async function placeAnchors(
+  client: PostgreSqlClient,
+  scope: Route,
+  personaId?: string,
+): Promise<PlaceAnchor[]> {
+  const identity = "principal_id, attribution->>'worldMembershipId', attribution->>'personaId'";
+  const { rows } = await client.query(
+    `SELECT principal_id, attribution->>'worldMembershipId' AS membership_id,
+            attribution->>'personaId' AS persona_id, event_id, partition_sequence::text AS sequence,
+            payload, payload_hash AS "payloadHash",
+            clockgrove.visitor_authorized($1,$2,$3,$4,$5,NULL,NULL,NULL,event_id) AS authorized
+       FROM (
+         SELECT DISTINCT ON (${identity})
+                event_id,principal_id,attribution,partition_sequence,payload,payload_hash
+         ${lineage} AND event_type='VisitorTransition'
+         ${personaId === undefined ? "" : "AND attribution->>'personaId'=$8"}
+         ORDER BY ${identity}, partition_sequence DESC
+       ) latest`,
+    personaId === undefined ? liveValues(scope) : [...liveValues(scope), personaId],
+  );
   return rows.map((row) => {
-    const anchor = row as Record<string, unknown>;
+    const { event_id, sequence, authorized } = row as {
+      event_id: string;
+      sequence: string;
+      authorized: boolean;
+    };
+    return { ...listenerOf(row), eventId: event_id, sequence: BigInt(sequence), authorized };
+  });
+}
+
+/**
+ * The caller's own visit to a live place, for its owner's memory: their latest room and, when
+ * `senses` asks, what they discovered and which doors they used. Refuses a caller who may not visit.
+ */
+export async function placeVisitor(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  roles: readonly string[],
+  senses: boolean,
+): Promise<{ anchor: PlaceAnchor | undefined; senses: VisitorSensesRead | undefined }> {
+  const { values } = await authorize(client, scope, roles);
+  const latest = await client.query(
+    `SELECT event_id AS "eventId", latest.* FROM (
+       ${history.replace("SELECT ", "SELECT event_id, ")} ORDER BY partition_sequence DESC LIMIT 1
+     ) latest`,
+    values,
+  );
+  const row = latest.rows[0] as { eventId: string; sequence: string } | undefined;
+  const visitor = {
+    principalId: authorization.principalId,
+    worldMembershipId: scope.worldMembershipId,
+    personaId: scope.personaId,
+  };
+  const anchor = row && {
+    ...visitor,
+    spaceId: decodeVisitorTransition(row).spaceId,
+    eventId: row.eventId,
+    sequence: BigInt(row.sequence),
+    authorized: true,
+  };
+  if (!senses) return { anchor, senses: undefined };
+  const { rows } = await withVisitorEvidence(client, authorization, () =>
+    client.query(
+      `${senseRow} ${lineage} AND event_type IN ('VisitorTransition','visitor.sense')
+         AND principal_id=clockgrove.runtime_principal_id()
+         AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
+       ORDER BY partition_sequence`,
+      values,
+    ),
+  );
+  return { anchor, senses: replayVisitorSenses(visitor, rows as SenseRow[]).senses };
+}
+
+type VisitorSensesRead = ReturnType<typeof replayVisitorSenses>["senses"];
+
+/** Each flame of a live place as last lit or put out, for its owner's memory. */
+export async function placeLights(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Route,
+) {
+  const { rows } = await withVisitorEvidence(client, authorization, () =>
+    client.query(
+      `SELECT DISTINCT ON (payload->>'objectId') latest.* FROM (
+         ${senseRow} ${lineage} AND event_type='visitor.sense' AND payload->>'kind'='light-changed'
+       ) latest ORDER BY payload->>'objectId', sequence::bigint DESC`,
+      liveValues(scope),
+    ),
+  );
+  return (rows as SenseRow[]).map((row) => {
+    // Replayed alone, a lit flame is the one burning and any other row leaves none.
+    const [objectId] = replayVisitorSenses(undefined, [row]).senses.burning;
     return {
-      principalId: decodeOpaqueId(anchor.principal_id, "PrincipalId"),
-      worldMembershipId: decodeOpaqueId(anchor.membership_id, "WorldMembershipId"),
-      personaId: decodeOpaqueId(anchor.persona_id, "WorldPersonaId"),
-      spaceId: decodeVisitorTransition(row).spaceId,
+      objectId: (row.payload as { objectId: ObjectId }).objectId,
+      burning: objectId !== undefined,
+      sequence: BigInt(row.sequence),
     };
   });
 }
@@ -270,6 +664,33 @@ export async function lockedPhysicalSounds(
   };
 }
 
+/** Whether a visitor act under `policy` reads flames, discoveries and doors used. */
+export function readsVisitorSenses(policy: InstalledVisitorPolicy["policy"] | undefined): boolean {
+  return Boolean(
+    policy?.standingSounds?.length ||
+      policy?.spaces.some((room) => room.dark) ||
+      policy?.entities.some((item) => item.light || item.discoverBy || item.group),
+  );
+}
+
+/** Whom a visitor act names, if it names a persona, and whether it gives them something. */
+export function namedPersona(
+  payload: unknown,
+): { readonly personaId: string; readonly gift: boolean } | undefined {
+  type Targeted = { recipient?: { kind: string; personaId: string } };
+  const input = payload as (Targeted & { action?: Targeted }) | null;
+  const recipient = input?.action?.recipient ?? input?.recipient;
+  return recipient?.kind === "persona"
+    ? { personaId: recipient.personaId, gift: input?.action?.recipient !== undefined }
+    : undefined;
+}
+
+/** The desk item a bring names, if it names one. */
+export function namedDeskItem(payload: unknown): string | undefined {
+  const item = (payload as { item?: unknown } | null)?.item;
+  return typeof item === "string" && MEDIA_ITEM_ID.test(item) ? item : undefined;
+}
+
 /** Called before the owner switch, while begin_command holds the route lock. */
 export async function lockedVisitorAnchor(
   client: PostgreSqlClient,
@@ -279,19 +700,30 @@ export async function lockedVisitorAnchor(
   payload: unknown,
   policy?: InstalledVisitorPolicy["policy"],
 ) {
-  const { values, cut } = await authorize(client, scope, roles);
+  const thing = namedThing(payload);
+  const { values, cut } = await authorize(
+    client,
+    scope,
+    // Who may take a thing out is `withdrawal` below: their token may name a role no membership holds.
+    thing === undefined ? roles : undefined,
+    thing === undefined ? undefined : VISITOR_WITHDRAW,
+  );
   const { rows } = await client.query(
     `${history} ORDER BY partition_sequence DESC LIMIT 1`,
     values,
   );
   const visitorAnchor = rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
   const possessions = await readPossessions(client, scope, cut);
+  const brought = await readBrought(client, scope, cut);
+  const item = namedDeskItem(payload);
+  const bringing = item === undefined ? undefined : await readBringingItem(client, scope, item);
+  const deletable =
+    thing === undefined ? undefined : await readDeletable(client, authorization, scope, thing);
+  const withdrawal = deletable?.deletesAs && { held: deletable.held, by: deletable.deletesAs };
   let presentRecipient: VisitorHoldings["presentRecipient"];
-  type Targeted = { recipient?: { kind: string; personaId: string } };
-  const input = payload as (Targeted & { action?: Targeted }) | null;
-  const recipient = input?.action?.recipient ?? input?.recipient;
-  if (recipient?.kind === "persona") {
-    const gift = input?.action?.recipient !== undefined;
+  const recipient = namedPersona(payload);
+  if (recipient) {
+    const { gift } = recipient;
     const identity = "principal_id, attribution->>'worldMembershipId'";
     const presence = await client.query(
       `SELECT payload,payload_hash AS "payloadHash",principal_id,attribution->>'worldMembershipId' AS membership_id FROM (
@@ -314,12 +746,12 @@ export async function lockedVisitorAnchor(
     }
   }
   const sounds = policy?.standingSounds?.length;
-  const needsSenses =
-    sounds ||
-    policy?.spaces.some((room) => room.dark) ||
-    policy?.entities.some((item) => item.light || item.discoverBy || item.group);
+  const needsSenses = readsVisitorSenses(policy);
   return {
     visitorAnchor,
+    ...(brought.length ? { brought } : {}),
+    ...(bringing ? { bringing } : {}),
+    ...(withdrawal ? { withdrawal } : {}),
     ...(needsSenses
       ? { visitorSenses: (await readSenses(client, authorization, scope, values)).senses }
       : {}),
@@ -369,6 +801,7 @@ export function currentVisitorView(
     return {
       anchor: visit?.spaceId ?? null,
       possessions: visit ? await readPossessions(client, scope, cut, through) : [],
+      brought: visit ? await readBrought(client, scope, cut, through) : [],
     };
   });
 }

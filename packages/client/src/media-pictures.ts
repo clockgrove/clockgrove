@@ -1,5 +1,8 @@
 import type { SettingsView } from "@clockgrove/contracts/client";
-import type { PrivateGameAnswer } from "./private-games.js";
+import { AnswerHistory, deskRequest } from "./answer-history.js";
+import { mediaDeskRoute } from "./media-desk-url.js";
+import type { PrivateGameAnswer, PrivateGameWhyChain } from "./private-games.js";
+import { WHY_PANELS, whyPanels } from "./why-chain.js";
 
 /** A picture of what the visitor perceives, drawn by the world's media desk. */
 export interface MediaDeskPicture {
@@ -20,11 +23,21 @@ export interface MediaDeskPainting {
   readonly madeBy: "ai";
 }
 
+/** A Why strip the desk checked against its chain: one AI-made picture, labelled so. */
+export interface MediaDeskWhyStrip {
+  readonly type: string;
+  /** The strip's bytes in base64; the file carries the AI mark. */
+  readonly image: string;
+  /** Starts "Made by AI." and lists the captions in order. */
+  readonly alt: string;
+  readonly madeBy: "ai";
+}
+
 /** Why a turn's picture is asked for: a look around, or a return. A move asks for neither. */
 export type MediaDeskAsked = "look" | "return";
 
 export interface MediaDeskPicturesOptions {
-  /** The desk's address. Absent or empty, media is off and no request is ever made. */
+  /** The desk's address, with its path if it has one. Absent or empty, media is off and no request is ever made. */
   readonly deskUrl?: string | null | undefined;
   readonly fetch?: typeof globalThis.fetch;
   /** How long to wait for a picture before giving up on it; 5 s by default. */
@@ -54,22 +67,26 @@ function shown(value: unknown): Shown | null {
     : null;
 }
 
-/** What a Settings read says of media: each kind's entitlement and the world's pass for the desk. */
-export type MediaSettings = Pick<SettingsView, "media" | "mediaPass">;
+/**
+ * What a Settings read says of media: each kind's entitlement, the world's pass for the desk and
+ * the forms the app named.
+ */
+export type MediaSettings = Pick<SettingsView, "media" | "mediaPass" | "forms">;
 
 /**
  * Asks the media desk for a picture of each answer. The answer in words is handed back at once,
  * and the picture comes as its own promise, which resolves `null`, never rejects, when media is
  * off, pictures are not allowed by the latest Settings read (no request is made), the desk is
- * down, refuses or is slower than `waitMs`.
+ * down, refuses or is slower than `waitMs`. For an app whose Settings read named `descriptions`, a
+ * picture whose description is blank counts as none, so every picture it gets comes with one.
  */
 export class MediaDeskPictures {
-  readonly #url: URL | undefined;
   readonly #desk: string | undefined;
   readonly #fetch: typeof globalThis.fetch;
   readonly #waitMs: number;
   readonly #paintWaitMs: number;
   #settings: MediaSettings | undefined;
+  readonly #history = new AnswerHistory();
   // The painting under way, dropped when the visitor takes another turn.
   #painting: AbortController | undefined;
 
@@ -78,7 +95,8 @@ export class MediaDeskPictures {
       options.deskUrl === undefined || options.deskUrl === null || options.deskUrl.trim() === ""
         ? undefined
         : options.deskUrl;
-    this.#url = this.#desk === undefined ? undefined : new URL("/pictures", this.#desk);
+    // An address that is no URL is refused here, not at the first picture.
+    if (this.#desk !== undefined) mediaDeskRoute(this.#desk, "/pictures");
     this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.#waitMs = options.waitMs ?? MEDIA_DESK_PICTURE_WAIT_MS;
     this.#paintWaitMs = options.paintWaitMs ?? MEDIA_DESK_PAINTING_WAIT_MS;
@@ -97,6 +115,9 @@ export class MediaDeskPictures {
    * With `asked`, a look or a return, the desk is asked for a checked painting, and the drawn
    * picture comes instead when it can't give one. A later turn drops a painting not yet come: that
    * turn's picture is then `null`, so a turn gets one picture, never two.
+   * Hand it every answer, from the visitor's first: what each showed is remembered for this game
+   * and visitor, so nothing shown on an earlier turn is drawn as new. When turns are missing (the
+   * app was reloaded, say), nothing is.
    */
   turn(
     answer: PrivateGameAnswer,
@@ -114,18 +135,26 @@ export class MediaDeskPictures {
   ): { readonly answer: PrivateGameAnswer; readonly picture: Promise<Shown | null> } {
     this.#painting?.abort();
     this.#painting = undefined;
+    const seen = this.#history.add(answer, before);
     return {
       answer,
       picture:
-        asked === undefined ? this.picture(answer, before) : this.#paint(answer, before, asked),
+        asked === undefined
+          ? this.picture(answer, before, seen)
+          : this.#paint(answer, before, seen, asked),
     };
   }
 
+  /**
+   * The picture of `answer`, given the answer before and `seen`, the ids every earlier answer
+   * showed. Without `seen`, nothing is drawn as new.
+   */
   async picture(
     answer: PrivateGameAnswer,
     before?: PrivateGameAnswer,
+    seen?: readonly string[],
   ): Promise<MediaDeskPicture | null> {
-    const body = before === undefined ? { answer } : { answer, before };
+    const body = deskRequest(answer, before, seen);
     const picture = await this.#ask("/pictures", body, AbortSignal.timeout(this.#waitMs));
     return picture === null || !("svg" in picture) ? null : picture;
   }
@@ -147,34 +176,72 @@ export class MediaDeskPictures {
     if (typeof answer !== "object" || answer === null) return null;
     const list = (answer as Record<string, unknown>).panels;
     if (!Array.isArray(list)) return null;
-    const strip = list.map(shown);
+    const strip = list.map((panel) => this.#shown(panel));
     return strip.every((panel) => panel !== null) ? (strip as Shown[]) : null;
+  }
+
+  /**
+   * "Show me why": the chain's captions in order, at once, and the desk's comic strip of them. The
+   * strip is `null`, never rejects, and the captions stand alone, when nothing happened to the
+   * thing, media is off, comic strips are not allowed by the latest Settings read (in these no
+   * request is made), or the desk can't give a strip that passed its check.
+   */
+  showWhy(chain: PrivateGameWhyChain): {
+    readonly captions: readonly string[];
+    readonly strip: Promise<MediaDeskWhyStrip | null>;
+  } {
+    const captions = whyPanels(chain).map(({ caption }) => caption);
+    return {
+      captions,
+      strip: captions.length < WHY_PANELS.least ? Promise.resolve(null) : this.#whyStrip(chain),
+    };
+  }
+
+  async #whyStrip(chain: PrivateGameWhyChain): Promise<MediaDeskWhyStrip | null> {
+    const { gameId, guestId, thing, steps } = chain;
+    const signal = AbortSignal.timeout(this.#paintWaitMs);
+    const body = { chain: { gameId, guestId, thing, steps } };
+    const strip = this.#shown(await this.#post("/why-strips", body, signal, "comic_strip"));
+    return strip === null || !("madeBy" in strip) ? null : strip;
   }
 
   async #paint(
     answer: PrivateGameAnswer,
     before: PrivateGameAnswer | undefined,
+    seen: readonly string[] | undefined,
     asked: MediaDeskAsked,
   ): Promise<Shown | null> {
     const dropped = new AbortController();
     this.#painting = dropped;
-    const body = { answer, ...(before === undefined ? {} : { before }), asked };
+    const body = { ...deskRequest(answer, before, seen), asked };
     const signal = AbortSignal.any([dropped.signal, AbortSignal.timeout(this.#paintWaitMs)]);
     const painting = await this.#ask("/paintings", body, signal);
     if (this.#painting === dropped) this.#painting = undefined;
     if (dropped.signal.aborted) return null;
-    return painting ?? (await this.picture(answer, before));
+    return painting ?? (await this.picture(answer, before, seen));
   }
 
-  async #ask(path: string, body: object, signal: AbortSignal): Promise<Shown | null> {
-    return shown(await this.#post(path, body, signal));
+  /** What the desk sent, unless this app takes descriptions and it came without one. */
+  #shown(value: unknown): Shown | null {
+    const made = shown(value);
+    const described = this.#settings?.forms?.includes("descriptions") ?? false;
+    return described && made?.alt.trim() === "" ? null : made;
   }
 
-  async #post(path: string, body: object, signal: AbortSignal): Promise<unknown> {
-    const pass = this.#settings?.media.picture.allowed ? this.#settings.mediaPass : undefined;
-    if (this.#desk === undefined || this.#url === undefined || pass === undefined) return null;
+  async #ask(path: `/${string}`, body: object, signal: AbortSignal): Promise<Shown | null> {
+    return this.#shown(await this.#post(path, body, signal));
+  }
+
+  async #post(
+    path: `/${string}`,
+    body: object,
+    signal: AbortSignal,
+    kind: "picture" | "comic_strip" = "picture",
+  ): Promise<unknown> {
+    const pass = this.#settings?.media[kind].allowed ? this.#settings.mediaPass : undefined;
+    if (this.#desk === undefined || pass === undefined) return null;
     try {
-      const response = await this.#fetch(new URL(path, this.#desk), {
+      const response = await this.#fetch(mediaDeskRoute(this.#desk, path), {
         method: "POST",
         headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" },
         body: JSON.stringify(body),

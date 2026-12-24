@@ -70,6 +70,7 @@ COMMIT;
 --   journal_append  SELECT and INSERT (committed events, dispatch intent, authority decisions)
 --   journal_receipt SELECT, INSERT and UPDATE along the receipt state machine (command receipts)
 --   insert_delete   SELECT, INSERT and DELETE (clock admission receipts, retired when unreachable;
+--                   a partition's world rows, each replaced or removed by the act that changes it;
 --                   media desk items, consents and tickets, each row only of its player)
 --   participant     SELECT and INSERT, sessions also UPDATE of state, title and count, each row
 --                   only of a session the installed principal participates in (conversations,
@@ -158,6 +159,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'artifact_data_keys', 'key_rewrap'),
   ('clockgrove', 'snapshots', 'journal_append'),
   ('clockgrove', 'partition_states', 'insert_update'),
+  ('clockgrove', 'partition_state_rows', 'insert_delete'),
   ('clockgrove', 'clock_admissions', 'insert_delete'),
   ('clockgrove', 'media_desk_items', 'insert_delete'),
   ('clockgrove', 'media_desk_consents', 'insert_delete'),
@@ -190,6 +192,9 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'context_manifests', 'participant'),
   ('clockgrove', 'conversation_turn_fibers', 'participant'),
   ('clockgrove', 'turn_memory_selections', 'none'),
+  ('clockgrove', 'media_deletions', 'none'),
+  ('clockgrove', 'media_forgettings', 'none'),
+  ('clockgrove', 'media_forgotten_runs', 'none'),
   ('clockgrove', 'actor_activation_policies', 'participant'),
   ('clockgrove', 'actor_activations', 'participant'),
   ('clockgrove', 'pilot_world_budgets', 'none'),
@@ -712,6 +717,8 @@ BEGIN
     $q$UPDATE clockgrove.partition_schedules SET status = 'done', completed_by_command_id = 'x' WHERE tenant_id = 'tenant-b'$q$,
     $q$UPDATE clockgrove.tenants SET display_name = 'taken over' WHERE tenant_id <> 'tenant-a'$q$,
     $q$UPDATE clockgrove.artifact_data_keys SET kek_id = 'kek-forged' WHERE tenant_id = 'tenant-b'$q$,
+    $q$DELETE FROM clockgrove.partition_state_rows WHERE tenant_id = 'tenant-b'$q$,
+    $q$DELETE FROM clockgrove.partition_state_rows WHERE tenant_id <> 'tenant-a'$q$,
     $q$DELETE FROM clockgrove.clock_admissions WHERE tenant_id = 'tenant-b'$q$,
     $q$DELETE FROM clockgrove.clock_admissions WHERE tenant_id <> 'tenant-a'$q$,
     $q$DELETE FROM clockgrove.media_desk_items WHERE tenant_id = 'tenant-b'$q$,
@@ -743,6 +750,7 @@ BEGIN
     $q$UPDATE clockgrove.event_dispatches SET status = 'delivered' WHERE tenant_id = 'tenant-b'$q$,
     $q$UPDATE clockgrove.authority_decisions SET reason_code = 'forged' WHERE tenant_id = 'tenant-b'$q$,
     $q$DELETE FROM clockgrove.event_dispatches WHERE tenant_id <> 'tenant-a'$q$,
+    $q$UPDATE clockgrove.partition_state_rows SET value = '[]' WHERE tenant_id = 'tenant-a'$q$,
     $q$DELETE FROM clockgrove.events WHERE tenant_id = 'tenant-b'$q$,
     $q$DELETE FROM clockgrove.events WHERE event_id = 'event-b-public'$q$,
     $q$DELETE FROM clockgrove.command_receipts WHERE tenant_id = 'tenant-b'$q$,
@@ -773,6 +781,7 @@ BEGIN
     $q$UPDATE clockgrove.tenants SET tenant_id = 'tenant-b'$q$,
     $q$UPDATE clockgrove.artifact_data_keys SET tenant_id = 'tenant-b'$q$,
     $q$INSERT INTO clockgrove.authority_decisions SELECT (jsonb_populate_record(NULL::clockgrove.authority_decisions, to_jsonb(source) || '{"tenant_id":"tenant-b"}')).* FROM clockgrove.authority_decisions AS source$q$,
+    $q$INSERT INTO clockgrove.partition_state_rows SELECT 'tenant-b', 'timeline-b', 'partition-b', collection, 'forged', value FROM clockgrove.partition_state_rows$q$,
     $q$INSERT INTO clockgrove.artifact_data_keys SELECT (jsonb_populate_record(NULL::clockgrove.artifact_data_keys, to_jsonb(source) || '{"tenant_id":"tenant-b"}')).* FROM clockgrove.artifact_data_keys AS source$q$,
     $q$INSERT INTO clockgrove.artifact_references SELECT (jsonb_populate_record(NULL::clockgrove.artifact_references, to_jsonb(source) || '{"tenant_id":"tenant-b"}')).* FROM clockgrove.artifact_references AS source$q$
   ] LOOP

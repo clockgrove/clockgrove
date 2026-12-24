@@ -210,7 +210,7 @@ Each live admission the budgets pass is posted, signed per Standard Webhooks:
 
 `source` is `run_step`, `wake_triage`, `moderation_shadow`, `actor_reply_shadow`,
 `scene_reference` (a crowded turn's reference decision, reserved apart from replies; unreserved
-usage refused) or `personal_details`/`private_character` (`actorId`, `sessionId`, `runId` `null`). The hook answers
+usage refused) or `personal_details`/`private_character`/`private_referee` (`actorId`, `sessionId`, `runId` `null`). The hook answers
 2xx `{ "admit": true }` or `{ "admit": false, "reason": "subscription_lapsed" }` (1 to 64 of
 `a-z0-9_`). Anything else, or no answer within 2 s, refuses: silence never admits.
 
@@ -313,3 +313,5 @@ path never reads it.
 
 Event rows, webhook rows, budgets, tallies, hooks, offers and presentations are kept for the world's
 life (`db/retention.json`). Reservations go when captured. Modes are one row per space.
+
+[word-budget]: # (2400)

@@ -1,10 +1,11 @@
-import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 
-it("measures a picture, previews a style and scaffolds a free world when enabled search is not installed", async () => {
+it("scaffolds another free world when an add-on is installed only in the first world", async () => {
   const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "optional-world-"));
   const settings = path.join(scratch, "config/settings.json");
   const env = {
@@ -28,7 +29,7 @@ it("measures a picture, previews a style and scaffolds a free world when enabled
     const config = {
       format: "assetgrove-settings/2",
       stateDir: path.join(scratch, "state"),
-      extensions: ["@clockgrove/assetgrove-search"],
+      extensions: [] as string[],
     };
     await writeFile(settings, JSON.stringify(config));
     run("npm", [
@@ -39,10 +40,49 @@ it("measures a picture, previews a style and scaffolds a free world when enabled
       "--no-fund",
       process.env.SCAFFOLD_TEST_TARBALL!,
     ]);
+    const cli = path.join(scratch, "node_modules/.bin/create-clockgrove");
+    let look = path.resolve(
+      import.meta.dirname,
+      "../plugin/skills/make-a-world/references/look.json",
+    );
+    const create = (name: string) =>
+      run(cli, [
+        "--brief",
+        path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml"),
+        "--look",
+        look,
+        "--dir",
+        path.join(scratch, name),
+        "--author",
+        "Fixture author",
+      ]);
+    expect(create("first")).toContain("World created and quest replay passed");
+    config.extensions.push("@clockgrove/assetgrove-icons");
+    await writeFile(settings, JSON.stringify(config));
     const before = await readFile(settings, "utf8");
-    const assetgrove = path.join(scratch, "node_modules/.bin/assetgrove");
+    const world = path.join(scratch, "first");
+    // The first world's own Assetgrove, with an add-on in the settings that it lacks so far.
+    const inWorld = (...args: string[]) => {
+      const result = spawnSync(path.join(world, "node_modules/.bin/assetgrove"), args, {
+        cwd: world,
+        env,
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      expect(result.error).toBeUndefined();
+      return result.stdout;
+    };
+    const { dependencies } = JSON.parse(
+      await readFile(path.resolve(import.meta.dirname, "../package.json"), "utf8"),
+    );
+    expect(inWorld("--version").trim()).toBe(dependencies["@clockgrove/assetgrove"]);
+    expect(JSON.parse(inWorld("extensions", "--json")).error.code).toBe("extension_unavailable");
+    // The name is refused before the registry is read, once the add-on context has loaded.
+    expect(JSON.parse(inWorld("extensions", "add", "../outside", "--json")).error.code).toBe(
+      "invalid_input",
+    );
     const measured = JSON.parse(
-      run(assetgrove, [
+      inWorld(
         "look",
         "sample",
         "--image",
@@ -50,11 +90,11 @@ it("measures a picture, previews a style and scaffolds a free world when enabled
         "--segment",
         "none",
         "--json",
-      ]),
+      ),
     );
     expect(measured.exitCode).toBe(0);
     expect(measured.measured).toMatchObject({ width: 192, height: 192 });
-    const look = path.join(scratch, "measured-look.json");
+    look = path.join(scratch, "measured-look.json");
     await writeFile(
       look,
       JSON.stringify({
@@ -63,32 +103,22 @@ it("measures a picture, previews a style and scaffolds a free world when enabled
       }),
     );
     const preview = JSON.parse(
-      run(assetgrove, [
-        "bible",
-        "preview",
-        "--look",
-        look,
-        "--style-preset",
-        "cozy-storybook",
-        "--json",
-      ]),
+      inWorld("bible", "preview", "--look", look, "--style-preset", "cozy-storybook", "--json"),
     );
     expect(preview.exitCode).toBe(0);
     expect(preview.fromLook).toContain("tokens.palette");
-    const created = run(path.join(scratch, "node_modules/.bin/create-clockgrove"), [
-      "--brief",
-      path.resolve(import.meta.dirname, "../../../worlds/fixture/world-brief.yaml"),
-      "--look",
-      look,
-      "--dir",
-      path.join(scratch, "world"),
-      "--author",
-      "Fixture author",
-    ]);
-    expect(created).toContain("World created and quest replay passed");
+    const icons = path.dirname(
+      createRequire(import.meta.url).resolve("@clockgrove/assetgrove-icons/package.json"),
+    );
+    await symlink(
+      icons,
+      path.join(scratch, "first/node_modules/@clockgrove/assetgrove-icons"),
+      "dir",
+    );
+    expect(create("second")).toContain("World created and quest replay passed");
     expect(await readFile(settings, "utf8")).toBe(before);
     expect(
-      JSON.parse(await readFile(path.join(scratch, "world/.assetgrove/profile.json"), "utf8"))
+      JSON.parse(await readFile(path.join(scratch, "second/.assetgrove/profile.json"), "utf8"))
         .format,
     ).toBe("assetgrove-target-profile/2");
   } finally {

@@ -67,7 +67,24 @@ it("records the manifest of a turn assembled at every configured limit and refus
         messageId: "question",
         text: "Hello",
       });
+      // A brought photo is deleted just after the prompt was stored: the claim erases that prompt
+      // and reads the context again.
+      const put = artifacts.put.bind(artifacts);
+      const prompts: string[] = [];
+      artifacts.put = async (...input) => {
+        const stored = await put(...input);
+        const { artifactId } = input[1];
+        if (artifactId.includes(":prompt:") && prompts.push(artifactId) === 1)
+          await sql(`INSERT INTO clockgrove.media_forgettings (tenant_id, world_id, object_id)
+            VALUES ('tenant-a', 'world-a', 'brought.photo')`);
+        return stored;
+      };
       expect(await store.claimTurn(participant, accepted.fiber!, "owner-a", 1)).toBeDefined();
+      expect(prompts).toHaveLength(2);
+      expect(
+        await sql(`SELECT string_agg(artifact_id, ' ') FROM clockgrove.artifact_references
+          WHERE artifact_id LIKE '%:prompt:%' AND erased_at IS NULL`),
+      ).toBe(prompts[1]);
       for (const runId of ["run-max", "run-over"])
         await sql(
           `INSERT INTO clockgrove.agent_runs (tenant_id, run_id, world_id, timeline_id,

@@ -22,6 +22,7 @@ hostile data too, returns `{ ok: false, error: { code, path, message } }`.
 - [Ecology envelopes](docs/ecology-envelopes.md): pack bounds for the eight ecology measures.
 - [Visitor policy](docs/visitors.md)
 - [Plain facts](docs/facts.md): facts vocabulary, `manifest.facts`, build proposals.
+- [World generators](docs/world-generators.md): parts, joins and requirements a pack makes worlds from.
 - [Collections](docs/collections.md): spaces, rules, capabilities and seed commands.
 - [Migrations](docs/migrations.md): migration documents, chain rules and planning.
 - [Hashing and output](docs/hashing-and-output.md): hash inputs and the immutable build output.
@@ -35,3 +36,5 @@ This package does not install packs, create worlds or apply migrations. Genesis 
 `seedGenesis` in `@clockgrove/simulator`. Runtime provisioning builds the pack here, runs genesis
 and records the installation
 ([Durable world provisioning and readiness](../../docs/runbooks/runtime.md#durable-world-provisioning-and-readiness)).
+
+[word-budget]: # (225)

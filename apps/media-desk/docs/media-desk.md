@@ -8,7 +8,7 @@ The desk is a Node service, not a Worker: sharp is a native module, and the HEIC
 
 - **Part 1:** the desk library (`src/desk.ts`), the HTTP server (`src/server.ts`), tickets, cleaning, the words checks, the production adapters and an in-memory ledger. There is no `main.ts`, so part 1 cannot be deployed on its own.
 - **Part 2:** keeping through GroveStore 1.2.0 (`src/keep.ts`): the keeper, the durable ledger and the shared used-token store, plus `src/main.ts`, which composes and starts the desk. See [Keeping through GroveStore](#keeping-through-grovestore).
-- **Part 3:** the world side ([protocol](../../../docs/protocols/media-desk.md)). The world signs tickets and requests, accepts only a receipt the desk signed and deploys nothing for the desk unless it turns it on. Its infrastructure makes the desk's bucket, with a one-day expiry rule on `hold/`.
+- **Part 3:** the world side ([protocol](../../../docs/protocols/media-desk.md)). The world signs tickets and requests, accepts only a receipt the desk signed and deploys nothing for the desk unless it turns it on. Its infrastructure makes the desk's bucket, with a one-day expiry rule on `hold/`, and its deploy runs the desk beside the world ([running a world's desk](../../../docs/runbooks/media-desk-deploy.md)).
 
 `memoryLedger()` stays for tests; a deployed desk keeps counts, spend and appeals with `groveLedger`.
 
@@ -165,10 +165,11 @@ A sender posts the appeal token to `/appeals`. The desk records an `Appeal` with
 | `GET /upload`, `/upload/page.css`, `/upload/page.js`, `/upload/say.js` | none | none | the [upload page](#the-upload-page) and its own files |
 | `POST /upload/intake` | `Bearer <upload ticket>` | the raw file bytes | as `/intake`; the answer is also kept for the world |
 | `POST /upload/answer` | `Bearer <answer request>` | none | `200 { status: "waiting" }`, `200 { status: "passed", receipt }`, `200 { status: "refused", category, reason }`, or `401 { error: "invalid-request" }` |
-| `POST /pictures` | `Bearer <media pass>` | `{ "answer", "before"? }`, at most 256 KiB | `200 { type: "image/svg+xml", svg, alt, view }`, `400 { error: "invalid-answer" }` or `422 { error: "nothing-to-show" }`; before the body is read, `403 { error: "media-not-allowed" }` without a valid pass naming `picture`, or `402 { error: "media-budget-spent" }`; see [Pictures](#pictures) |
-| `POST /paintings` | `Bearer <media pass>` | `{ "answer", "before"?, "asked" }`, `asked` being `look` or `return`, at most 256 KiB | `200` a [painting](#paintings) or the drawn picture, `400 { error: "invalid-answer" }`, `422 { error: "nothing-to-show" }` or `409 { error: "superseded" }`; refused before the body as `/pictures` is; `503 { error: "media-part-off", part: "making" }` while making is off |
+| `POST /pictures` | `Bearer <media pass>` | `{ "answer", "before"?, "seen"? }`, at most 256 KiB | `200 { type: "image/svg+xml", svg, alt, view }`, `400 { error: "invalid-answer" }` or `422 { error: "nothing-to-show" }`; before the body is read, `403 { error: "media-not-allowed" }` without a valid pass naming `picture`, or `402 { error: "media-budget-spent" }`; see [Pictures](#pictures) |
+| `POST /paintings` | `Bearer <media pass>` | `{ "answer", "before"?, "seen"?, "asked" }`, `asked` being `look` or `return`, at most 256 KiB | `200` a [painting](#paintings) or the drawn picture, `400 { error: "invalid-answer" }`, `422 { error: "nothing-to-show" }` or `409 { error: "superseded" }`; refused before the body as `/pictures` is; `503 { error: "media-part-off", part: "making" }` while making is off |
 | `POST /strips` | `Bearer <media pass>` | `{ "panels": [answer, …], "before"? }`, 1 to 6 panels, at most 1 MiB | `200 { panels }`, each a painting or a drawn picture ([comic strips](#comic-strips)); otherwise as `/paintings` |
-| `POST /sounds` | `Bearer <media pass>` | `{ "answer", "before"? }`, at most 256 KiB | `200 { type: "audio/mpeg", audio, transcript, view }` (`audio` base64), `400 { error: "invalid-answer" }`, `422 { error: "nothing-to-show" }` or `429 { error: "busy" }`; `404 { error: "no-sounds" }` when the look file gives no sound; before the body is read, `403` or `402` as for `/pictures`, with a pass naming `ambient_sound`; see [Sounds](#sounds) |
+| `POST /why-strips` | `Bearer <media pass>` | `{ "chain" }`, at most 256 KiB | `200` a [Why strip](#why-strips) or the same chain in words, `400 { error: "invalid-chain" }` or `409 { error: "superseded" }`; before the body is read, `403` or `402` as for `/pictures`, with a pass naming `comic_strip`; `503` as for `/paintings` while making is off |
+| `POST /sounds` | `Bearer <media pass>` | `{ "answer", "before"?, "seen"? }`, at most 256 KiB | `200 { type: "audio/mpeg", audio, transcript, view }` (`audio` base64), `400 { error: "invalid-answer" }`, `422 { error: "nothing-to-show" }` or `429 { error: "busy" }`; `404 { error: "no-sounds" }` when the look file gives no sound; before the body is read, `403` or `402` as for `/pictures`, with a pass naming `ambient_sound`; see [Sounds](#sounds) |
 | `POST /budget` | `Bearer <budget request>` | none | `200 { spent }`, `spent` true once spent plus reserved has reached a set budget; or `401 { error: "invalid-request" }` |
 | `GET /owner/counts` | `Bearer <owner token>` | none | `200 { held, passed, matched, refused, spentMicrousd, budgetMicrousd, paintings }`, `paintings` being `[{ world, model, passed, failed }]` |
 | `GET /owner/appeals` | `Bearer <owner token>` | none | `200 { appeals: Appeal[] }` |
@@ -208,8 +209,8 @@ Every outside service sits behind a port in `src/ports.ts`; provider SDK types s
 | `Keeper` | `groveKeeper` (`src/keep.ts`, `@clockgrove/grovestore`) | `keep(id, kind, bytes)` into the holding place under the desk's id, `finish(id)` (a conditional commit: only a still-held item becomes kept), `list()` of the holding place with each write's time, `eraseHeld(id)` (erases only while still held, in one step), `link` (finished items only), `erase` (resolves only when the store confirms the id is gone from both places). `tidy(olderThanMs)`, optional: removes what no listed file accounts for, in the holding store and, at start and hourly, in the kept store. |
 | `Ledger` | `groveLedger` (`src/keep.ts`); `memoryLedger()` (`src/ledger.ts`) for tests | Epoch-fenced, below. |
 | `PaintingShelf` | `groveShelf` (`src/keep.ts`) | `read(moment)` and `put(moment, painting)`: each painting that passed, in the kept store as `paintings/<moment>`. |
-| `Mixer` | `assetgroveMixer` (`adapters/assetgrove.ts`, `mixScene` of `@clockgrove/assetgrove-make` 1.3.0) | Mixes the look file's sounds into one MP3, locally and free, at 24 kHz, −16 LUFS ±1 and −1 dBTP (`SOUND_PROFILE`; decisions: a third of CD rate's bytes, and the common loudness for speech and ambience on phones). The library encodes MP3 itself, so no FFmpeg is needed. `seconds` measures one file. Loaded only when the look file gives sounds. |
-| `Maker` | `assetgroveMaker` (`adapters/assetgrove.ts`, `@clockgrove/assetgrove-make` 1.3.0) | Makes a picture or a sound and reads a picture; see [Making](#making). Loaded only when making is turned on. |
+| `Mixer` | `assetgroveMixer` (`adapters/assetgrove.ts`, `mixScene` of `@clockgrove/assetgrove-make` 1.4.0) | Mixes the look file's sounds into one MP3, locally and free, at 24 kHz, −16 LUFS ±1 and −1 dBTP (`SOUND_PROFILE`; decisions: a third of CD rate's bytes, and the common loudness for speech and ambience on phones). The library encodes MP3 itself, so no FFmpeg is needed. `seconds` measures one file. Loaded only when the look file gives sounds. |
+| `Maker` | `assetgroveMaker` (`adapters/assetgrove.ts`, `@clockgrove/assetgrove-make` 1.4.0) | Makes a picture or a sound and reads a picture; see [Making](#making). Loaded only when making is turned on. |
 
 The Rekognition adapter reads findings this way:
 
@@ -281,7 +282,7 @@ They run only once every fixed check has passed (`src/filters.ts`), so a file a 
 
 `src/keep.ts` keeps over two GroveStore 1.2.0 stores in the owner's bucket. Blobs are content-addressed under one `sha256/` prefix per store, and a bucket's expiry rule can only target a prefix, so there are two stores:
 
-- The **holding store** (`MEDIA_DESK_HOLD_URI`) keeps each upload as the named file `held/<id>` under the random id the desk chose, with a GroveStore expiry a day out. The owner's bucket must carry an expiry rule of one day on this prefix, so its files go even if the desk never runs again. Part 3's infra writes that rule.
+- The **holding store** (`MEDIA_DESK_HOLD_URI`) keeps each upload as the named file `held/<id>` under the random id the desk chose, with a GroveStore expiry a day out. The owner's bucket must carry an expiry rule of one day on this prefix, so its files go even if the desk never runs again. A world's deploy puts the holding store under `hold/` in the desk's bucket, which carries that rule.
 - The **kept store** (`MEDIA_DESK_KEEP_URI`) keeps finished items as `items/<id>`. It must be able to share links, and `main.ts` refuses to start otherwise.
 
 GroveStore 1.2.0 has no conditional put. Its one atomic conditional step is `removeIf` on a blob, which S3 sends with `If-Match`. Each id therefore has up to two marker blobs in the kept store, whose bytes name the id and nothing else:
@@ -310,13 +311,13 @@ Every store call carries its own time limit (`STORE_CALL_MS`, 20 s). The holding
 
 ## Running the desk
 
-`pnpm --filter @clockgrove/media-desk start` runs `src/main.ts` through the repository's TypeScript loader hooks. The desk's container image (`Dockerfile`, built from the repository's root) runs the same command. It reads its configuration from the environment and checks it before it starts. A missing or empty setting is named with the parts that need it, never by value. No setting gives the desk a ready-made SDK client or a retry count.
+`pnpm --filter @clockgrove/media-desk start` runs `src/main.ts` through the repository's TypeScript loader hooks. The desk's container image (`Dockerfile`, built from the repository's root) runs the same command. A world's deploy builds it and sets every setting below from the world's environment ([running a world's desk](../../../docs/runbooks/media-desk-deploy.md)). It reads its configuration from the environment and checks it before it starts. A missing or empty setting is named with the parts that need it, never by value. No setting gives the desk a ready-made SDK client or a retry count.
 
 ### Parts
 
 The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-separated: `pictures` (drawn pictures), `uploads` (players' photos and recordings) and `making` (made pictures and sound). Each part asks only for what it uses, and the desk reads no setting of a part that is off.
 
-- **Off answers plainly.** A route of a part that is off answers `503 { "error": "media-part-off", "part" }` and reads nothing the sender sent. `POST /pictures` and `POST /sounds` belong to `pictures`, because a sound is mixed from the look file and costs nothing, as a drawn picture is. `POST /paintings` and `POST /strips` belong to `making`. The intake, upload page, appeal, link, erase and owner-appeal routes belong to `uploads`. `GET /owner/counts` and `POST /budget` belong to the whole desk. With `making` off, `Desk.make` and `Desk.read` answer `off`.
+- **Off answers plainly.** A route of a part that is off answers `503 { "error": "media-part-off", "part" }` and reads nothing the sender sent. `POST /pictures` and `POST /sounds` belong to `pictures`, because a sound is mixed from the look file and costs nothing, as a drawn picture is. `POST /paintings`, `POST /strips`, `POST /why-strips`, `POST /radio` and `POST /ambience` belong to `making`. The intake, upload page, appeal, link, erase and owner-appeal routes belong to `uploads`. `GET /owner/counts` and `POST /budget` belong to the whole desk. With `making` off, `Desk.make` and `Desk.read` answer `off`.
 - **Off loads nothing.** Each part's providers are loaded by a dynamic `import()` only when it is on: the upload checks (`src/checks.ts`: Rekognition, Anthropic, OpenAI and the gateway judge) and Assetgrove's library (`src/adapters/assetgrove.ts`). A desk with drawn pictures alone loads none of them.
 - **Uploads take every check.** Every upload check's settings are required, so no check can be turned off by leaving out its key: the desk does not start without all of them.
 - **A budget, never a default.** Uploads and making call paid services, so each needs `MEDIA_DESK_BUDGET_MICROUSD`. Drawn pictures cost nothing and take no budget; a desk with them alone has no budget to spend.
@@ -329,7 +330,7 @@ The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-sepa
 | `MEDIA_DESK_WORLD_PUBLIC_JWK`, `MEDIA_DESK_PRIVATE_JWK` | all | The world's public Ed25519 key, and the desk's private one. |
 | `MEDIA_DESK_OWNER_TOKEN` | all | The owner's bearer token, at least 16 characters. |
 | `MEDIA_DESK_PORT`, optional | all | The port; 8080 when unset. |
-| `MEDIA_DESK_LOOK_DIR`, optional | `pictures` | The world's `picture/` directory, holding its look file. Unset, every picture is the plain map; set, the desk refuses to start unless the look file there is whole. |
+| `MEDIA_DESK_LOOK_DIR`, optional | `pictures`, `making` | The world's `picture/` directory, holding its look file; a world's deploy sets it when the world has one. Unset, there is no radio play and every picture is the plain map; set, the desk refuses to start unless the look file there is whole. |
 | `MEDIA_DESK_KEEP_URI` | `uploads`, `making` | The kept store, as a GroveStore `s3://` URI (AWS S3, or Cloudflare R2 with `endpoint`). |
 | `MEDIA_DESK_STORE_ACCESS_KEY_ID`, `MEDIA_DESK_STORE_SECRET_ACCESS_KEY` | `uploads`, `making` | The key GroveStore signs the bucket's requests and links with, apart from Rekognition's. |
 | `MEDIA_DESK_BUDGET_MICROUSD` | `uploads`, `making` | The budget, a whole number of µUSD. |
@@ -339,16 +340,17 @@ The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-sepa
 | `ANTHROPIC_API_KEY`, `MEDIA_DESK_DESCRIBE_MODEL`, `MEDIA_DESK_DESCRIBE_PRICE` | `uploads` | The describer, with `{ "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `OPENAI_API_KEY`, `MEDIA_DESK_TRANSCRIBE_MODEL`, `MEDIA_DESK_TRANSCRIBE_BILLING` | `uploads` | The transcriber, with its declared billing: `{ "kind": "duration", "microusdPerMinute" }` or `{ "kind": "tokens", "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `MEDIA_DESK_JUDGE_MODEL`, `MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK` | `uploads` | The personal-details judge's route through Vercel AI Gateway, with `{ "input", "output" }`. |
-| `MEDIA_DESK_MAKING` | `making` | `{ "painter": { "model", "maxMicrousd" }, "sound": { "model", "maxMicrousd" }, "reader": { "model"?, "maxMicrousd" } }`, on `AI_GATEWAY_API_KEY`. The reader defaults to `google/gemini-3-flash`; the desk refuses to start when it is the painter. See [Making](#making). |
+| `MEDIA_DESK_MAKING` | `making` | `{ "painter": { "model", "maxMicrousd" }, "sound": { "model", "maxMicrousd" }, "reader": { "model"?, "maxMicrousd" }, "speech"?: { "maxMicrousd" }, "check"?: { "maxMicrousd" } }`, on `AI_GATEWAY_API_KEY`. The reader defaults to `google/gemini-3-flash`; the desk refuses to start when it is the painter. `speech` and `check` come together or not at all, each the most per line (`check` at least 544, what Assetgrove's `checkSpeech` reserves for the 30 seconds it takes at most); without them no radio play is spoken. `speech` covers the dearest voice the look file names: Assetgrove refuses a line of `openai/tts-1` that would cost more, but knows no price for `google/gemini-3.8-flash-tts` and reserves the whole amount. See [Making](#making). |
+| `MEDIA_DESK_SOUND_SET`, optional | `making` | The owner's own sound set, a directory with `set.json`, replacing the ready-made one; a world's deploy sets it when the world has `sounds/set.json`. See [Radio play](#radio-play). |
 
 The known-image matcher is `none` until an outside partner's adapter is approved, so a deployed desk refuses every photo with `photos-off`.
 
 ## Making
 
-The desk is the one way in for making pictures and sound. Painting, the radio play and comic strips call `Desk.make` and `Desk.read` and build no making route of their own. The `Maker` port (`src/ports.ts`) makes an `image`, `sound-effect`, `ambience` or `music`, and has a second model read a picture into a form through the caller's `decode`. Speech comes with #1800. The production adapter calls `make` and `readPicture` of Assetgrove's published library, `@clockgrove/assetgrove-make` 1.3.0. The library supplies the model routes, reference labelling, the per-call spending cap and the AI marks; the desk adds none of its own.
+The desk is the one way in for making pictures and sound. Painting, the radio play and comic strips call `Desk.make` and `Desk.read` and build no making route of their own. The `Maker` port (`src/ports.ts`) makes an `image`, `sound-effect`, `ambience` or `music`, has a second model read a picture into a form through the caller's `decode`, speaks a radio play's lines (`speak`) and checks a spoken line against its words (`checkLine`). The production adapter calls `make`, `readPicture`, `speakConversation` and `checkSpeech` of Assetgrove's published library, `@clockgrove/assetgrove-make` 1.4.0. The library supplies the model routes, reference labelling, the per-call spending cap and the AI marks; the desk adds none of its own.
 
 - **Off unless set.** Only `apps/media-desk` depends on the library. Only `startDesk` with the `making` part on loads it, by a dynamic `import()`. Otherwise every call answers `off`, as it does once the desk is closing. The engine, the world and the game clients never load it.
-- **One budget.** Each call reserves its route's `maxMicrousd` through the same reservation as the desk's checks, before it goes out, and is refused `budget` when spent plus reserved plus that maximum would pass the owner's budget. So calls running at once, uploads included, can't spend past it. The library caps the call at the same figure. It settles at the reported cost. A call whose cost is unknown (a timeout, a cancellation, a provider failure with no receipt) keeps its whole reservation. `close()` waits for every making call.
+- **One budget.** Each call reserves its route's `maxMicrousd` (speech: per line, for every line of the call) through the same reservation as the desk's checks, before it goes out, and is refused `budget` when spent plus reserved plus that maximum would pass the owner's budget. So calls running at once, uploads included, can't spend past it. The library caps the call at the same figure. It settles at the reported cost. A call whose cost is unknown (a timeout, a cancellation, a provider failure with no receipt) keeps its whole reservation. `close()` waits for every making call.
 - **Cancel.** The caller's `signal` bounds each call; the desk adds no deadline of its own, because painting can take longer than an upload's check. Once the signal aborts the answer is `cancelled`. A result that lands after that is zeroed and dropped, never returned or kept.
 - **No player media.** The desk keeps the SHA-256 of every file a player sent, its clean copy and its kept copy, for the life of the process. A reference or picture with one of them is refused `player-media` before any call. Callers take references from world art and from what the desk made.
 - **Nothing logged.** The desk and the adapter log nothing a call carries. The library's provenance holds the prompt, so it never leaves the adapter: an answer is bytes, media type and cost. The library's AI mark records only the source type.
@@ -361,9 +363,9 @@ After a move, a player can ask the desk for a picture of what they perceive. The
 
 ### One record
 
-`POST /pictures` takes `{ answer, before? }`: the `PrivateGameAnswer` the game gave this visitor now, and the one it gave them before, both checked with the client SDK's `decodePrivateGameAnswer`. `buildView` (`src/picture/view.ts`) makes one record from them and nothing else: the place, its light, its ways out and where they lead, the things in view (`look.entities`), the things carried (`inventory`), the people present other than the visitor, and, given `before`, what changed since: the place they came from, the light before, lights now burning or out, things no longer in view and people who left. A thing or person missing from `before` is marked new. Answers of two visitors are refused, so nothing another visitor perceived reaches the record. An answer whose look failed has no picture (`422`). The desk keeps nothing between requests.
+`POST /pictures` takes `{ answer, before?, seen? }`: the `PrivateGameAnswer` the game gave this visitor now, the one it gave them before, both checked with the client SDK's `decodePrivateGameAnswer`, and `seen`, the ids of the things and people all their earlier answers showed (a list of strings, else `400`). `buildView` (`src/picture/view.ts`) makes one record from them and nothing else: the place, its light, its ways out and where they lead, the things in view (`look.entities`), each thing in or on another with that `holder` (the entry's `container`), the things carried (`inventory`), the people present other than the visitor, and, given `before`, what changed since: whether they moved (`moved`), the place they came from when it was lit (`from`; a dark place's answer names no place), the light before, lights now burning or out, things taken from view or after a find by touch (`taken`), come by otherwise (`gained`) or put down (`dropped`), things no longer in view (`gone`), handles shown both times whose things in view another thing now holds or no longer holds, or that now lie loose or no longer do (`held`; only a holder both answers show, since a holder not yet found is not named; for a group's shared handle it says where some of its things are, never which), people who left (`left`) and, unless they moved, things come into view (`appeared`) and people who joined them (`joined`). Whether they moved is decided by the answers' `moves`, which a private game gives so that a light lit or put out in the dark is no move and a move between dark places is one; answers without it (caves, expeditions) are compared by place name. Given `before` and `seen`, a thing or person is marked new only when neither `before` (anywhere it names one: in view, carried, present, `found` by touch, in an offer or a fact) nor `seen` holds it, so nothing the visitor was shown or held before is new again. A hidden thing in a `group` goes by its own handle (`visitor-object-<n>`) in the dark and by its group's (`visitor-group-<n>`) in the light, and no answer says which group it is of. So a handle of one form is not new when one of the other form was shown, and after a move or a change between dark and light it is not said to have been taken, gained or lost either. Things sharing a group's handle are counted: one is taken or put down only when the number carried changed. Without `seen` the desk can't know what they were shown, so it marks nothing new. Answers of two visitors or two games are refused, so nothing another visitor perceived reaches the record. An answer whose look failed has no picture (`422`). The desk keeps nothing between requests.
 
-The picture (`src/picture/draw.ts`) and the alt text (`src/picture/alt.ts`) are made only from that record and the look file. The alt text names every fact the picture shows: the place and its light, each way out and where it leads, each thing with whether it burns and whether it is new, each person, and the change since the last look. The answer carries the record as `view`.
+The picture (`src/picture/draw.ts`) and the alt text (`src/picture/alt.ts`) are made only from that record and the look file. The alt text names every fact the picture shows: the place and its light, each way out and where it leads, each thing with what holds it ("held by …"), whether it burns and whether it is new, each person, and the change since the last look: "you came from <place>" or, out of the dark, "you moved", and "nothing changed" only when nothing did. The answer carries the record as `view`. In a look file's picture a held thing sits on the token of the thing at the bottom of its holders, stacked half a token up; one whose holder has no slot counts in the `+N`. A holder the player carries has its token, and what it holds, in the carried row. A thing put down in view, held or loose, is never "no longer in view".
 
 ### The look file
 
@@ -386,7 +388,7 @@ Swapping the style changes the look file's `style` and its pieces, and nothing e
 
 ### The plain map
 
-A world without a look file, or a place its look file doesn't name, gets the plain labelled map: the place, its light and up to five things in a box (with more, four and a count of the rest), each way out in a box by its compass direction (`up` and `down` take northeast and southwest when free; other names take what is left, eight at most, the rest counted), joined by lines, and lines for what is carried, who is here and what changed. Its labels are the alt text's own words.
+A world without a look file, or a place its look file doesn't name, gets the plain labelled map: the place, its light and up to five things in a box (with more, four and a count of the rest, held things first; a held thing past the four gets a line of its own below), each way out in a box by its compass direction (`up` and `down` take northeast and southwest when free; other names take what is left, eight at most, the rest counted), joined by lines, and lines for what is carried, who is here and what changed. Its labels are the alt text's own words. Every label is wrapped to the room it has, counting each ASCII character one em wide and any other two (decision: the widest a sans-serif glyph draws), and the boxes and the picture's height grow to hold the lines, so no text reaches the picture's edge however long.
 
 ### Same bytes
 
@@ -394,7 +396,7 @@ The picture is SVG, written by the desk ([ADR](../../../docs/adr/2026-12-23-medi
 
 ### Words first
 
-The desk draws only for the holder of the world's media pass naming `picture` while the owner's budget is unspent, and checks both before it reads the request, so a refused one makes and spends nothing ([what a visitor is shown](../../../docs/protocols/media-desk.md#what-a-visitor-is-shown)). The client SDK's `MediaDeskPictures` keeps the latest Settings read (`useSettings(view)`) and sends its pass. `turn(answer, before)` hands back the answer at once and the picture as its own promise. That promise resolves `null`, and never rejects, when media is off (no desk address) or the latest read does not allow pictures (in both, no request is made), when the desk is down or refuses, and after `waitMs`, 5 s by default (decision: a later picture is no longer about the move just made). The words never wait for it.
+The desk draws only for the holder of the world's media pass naming `picture` while the owner's budget is unspent, and checks both before it reads the request, so a refused one makes and spends nothing ([what a visitor is shown](../../../docs/protocols/media-desk.md#what-a-visitor-is-shown)). The client SDK's `MediaDeskPictures` keeps the latest Settings read (`useSettings(view)`) and sends its pass. `turn(answer, before)` hands back the answer at once and the picture as its own promise. Its `AnswerHistory` keeps the ids of the things and people each answer handed to it showed, for the current game and visitor only (another game or visitor starts afresh, and an answer before that is another's is neither kept nor sent). It sends them as `seen` only when it was handed every turn from turn 0: after a gap, such as an app reloaded mid-game, it can't vouch for the history, so it sends no `seen` and nothing is marked new. That promise resolves `null`, and never rejects, when media is off (no desk address) or the latest read does not allow pictures (in both, no request is made), when the desk is down or refuses, and after `waitMs`, 5 s by default (decision: a later picture is no longer about the move just made). The words never wait for it. When the read's [`forms`](../../../docs/protocols/settings.md) names `descriptions`, a picture, painting or strip whose `alt` is blank is `null` too, so an app that takes descriptions gets none without one.
 
 ## Paintings
 
@@ -402,21 +404,21 @@ A look around, or a return after something of the player's changed, can bring a 
 
 ### When
 
-The client says why it asks: `asked` is `look` or `return`. A move asks `/pictures` and is never painted. A `return` is painted only when the record shows a change since the answer before (the player moved, the light changed, a light was lit or put out, something went, someone left, or something is new) or the answer lists `changes`, or when there is no answer before; otherwise the answer is the drawn picture (`why: "unchanged"`).
+The client says why it asks: `asked` is `look` or `return`. A move asks `/pictures` and is never painted. A `return` is painted only when the record shows a change since the answer before (anything the alt text's "Since your last look" would name) or the answer lists `changes`, or when there is no answer before; otherwise the answer is the drawn picture (`why: "unchanged"`).
 
 In the dark nothing is painted and no call is made: the answer is one fixed dark picture (`DARK_SVG`, alt `It is dark.`, `why: "dark"`), the same bytes in every dark place, with no record.
 
 ### What is asked
 
-The facts come from the record alone (`factsOf`): the place, each way out by the place it leads to (or its exit), each thing in view and carried with whether a light burns, each person, and the light's amount left (`lightLeft`). Things that share a name and state are one piece with their count, and the amount left is a number: quantities are painted as numbers, never as so many copies. A name is 1 to 64 characters (`MAX_PAINTED_WORDS`; decision: a name lettered on a piece); a longer one is not painted.
+The facts come from the record alone (`factsOf`): the place, each way out by the place it leads to (or its exit), each thing in view and carried with whether a light burns and what holds it, each person, and the light's amount left (`lightLeft`). Things that share a name, state and holder are one piece with their count, and the amount left is a number: quantities are painted as numbers, never as so many copies. A name is 1 to 64 characters (`MAX_PAINTED_WORDS`; decision: a name lettered on a piece); a longer one is not painted.
 
 The request keeps the facts and the style apart: `prompt` holds the facts in fixed words (`factsPrompt`), `style` holds the look file's `style`, and nothing else differs between two styles. The references are the drawn picture of this moment as a PNG (`layout`) and the look file's pieces this record draws with (`piece`, labelled by key), rasterised by sharp, because Assetgrove takes container images. No earlier painting is ever a reference.
 
 ### The check
 
-The reader reads the painting into a form (`decodeForm`): `{ light, pieces }`, `pieces` being `"nothing"` or a list of `{ kind, words, number?, lit? }`, `kind` one of `place`, `way`, `thing`, `carried`, `person` and `gauge`. Any field may be `"cant-tell"`. The reader is never given the facts. Code then compares the form with the facts (`compare`): words after Unicode NFC and trimming, every piece once, nothing more or less. Only an exact match is sent; `"cant-tell"` anywhere fails the painting. A reading allows 4,096 output tokens (`READ_TOKENS`; decision: a busy place's form is far shorter).
+The reader reads the painting into a form (`decodeForm`): `{ light, pieces }`, `pieces` being `"nothing"` or a list of `{ kind, words, number?, lit?, holder? }`, `kind` one of `place`, `way`, `thing`, `carried`, `person` and `gauge`, `holder` the words of the piece it is in or on. Any field may be `"cant-tell"`. The reader is never given the facts. Code then compares the form with the facts (`compare`): words after Unicode NFC and trimming, every piece once, nothing more or less. Only an exact match is sent; `"cant-tell"` anywhere fails the painting. A reading allows 4,096 output tokens (`READ_TOKENS`; decision: a busy place's form is far shorter).
 
-Before the first painting the reader must read a board drawn by code, where the truth is known (`factBoard`: each piece's kind, words, number and state in a row). Until it has read one exactly, nothing is painted; a misreading keeps painting off until the desk restarts (`why: "unqualified"`, counted as a failure), and a call that fails leaves it to be tried on the next look.
+Before the first painting the reader must read a board drawn by code, where the truth is known (`factBoard`: each piece's kind, words, number, state and holder in a row). Until it has read one exactly, nothing is painted; a misreading keeps painting off until the desk restarts (`why: "unqualified"`, counted as a failure), and a call that fails leaves it to be tried on the next look.
 
 A painting is sent only if its file carries Assetgrove's AI mark (IPTC `trainedAlgorithmicMedia`; otherwise `why: "unmarked"`).
 
@@ -436,9 +438,23 @@ One painting is under way per pass holder: a newer request drops the older, whos
 
 ### Comic strips
 
-After days away, the client's `strip(panels, { awayMs, before? })` asks `/strips` for up to six panels (`MAX_PANELS`, from issue 1947), each one of the player's own answers. It asks only after two days away (`MEDIA_DESK_STRIP_AWAY_MS`; decision: "days away"). The desk takes only answers of one game and guest with rising turns, so a strip shows only what the game told this player. Each panel is its own moment: its record, its drawn picture, its facts and its check, exactly as a painting; a panel that fails is its drawn picture, and a dark panel is the dark picture.
+After days away, the client's `strip(panels, { awayMs, before? })` asks `/strips` for up to six panels (`MAX_PANELS`, from issue 1947), each one of the player's own answers. It asks only after two days away (`MEDIA_DESK_STRIP_AWAY_MS`; decision: "days away"). The desk takes only answers of one game and guest with rising turns, so a strip shows only what the game told this player. A panel marks something new only when the strip, `before` included, holds every turn from turn 0 up to it and none of those showed it; a strip that starts later marks nothing new. Each panel is its own moment: its record, its drawn picture, its facts and its check, exactly as a painting; a panel that fails is its drawn picture, and a dark panel is the dark picture.
 
-It works the same for every kind of private game and for a shared board (`mode: "shared"`), because it reads only the answer the game gave this visitor.
+It works the same for every kind of private game, played alone or with others, because it reads only the answer the game gave this visitor.
+
+### Why strips
+
+"Show me why" (issue 1801) draws the chain of causes behind something the player perceived as one picture of three to six captioned panels (`src/picture/why-strip.ts`). The game gives the chain ([`GET /why?chain=ID`](../../../docs/protocols/private-games.md)), and the client SDK's `whyPanels` turns it into panels in the chain's own words:
+
+- One panel for each step, the latest six of a longer chain. In a chain of one or two steps each change is told as its act and then its outcome, and a single change alone begins with how the thing was.
+- A step the player did not perceive is a mystery panel, captioned "Something happened that you didn't see." The game sends nothing else of it, so neither the desk nor the painter knows it. Being told of it changes nothing; a player who saw it has it in their chain.
+- A thing nothing happened to has fewer than three panels and no strip (`why: "short"`).
+
+`POST /why-strips` takes `{ chain }` from the holder of a pass naming `comic_strip`. It runs the paintings' own steps (`src/picture/check.ts`): the reader first reads a fixed strip drawn by code, the painter gets the captions and each panel's named things and people as facts, the look file's style apart, and the strip's layout drawn by code with the look's pieces as references; the file must carry the AI mark. The reader answers `{ panels: [{ caption, mystery, pieces }] }`, and code passes it only when every panel is there in order with exactly its caption (line breaks aside), its mystery and its lettered pieces. It has the same 90 s, budget and counts as a painting. A caption is at most 200 characters (`MAX_CAPTION`; decision: a longer one can't be lettered legibly in one of six panels).
+
+The answer is `{ painted: true, madeBy: "ai", type, image, alt, captions }`, `alt` being `Made by AI. A comic strip of 3 panels. 1. … 2. … 3. …`, or the same chain in words, `{ painted: false, captions, why }`, `why` as for a painting. A strip that passed is kept in the kept store as `strips/<chain>`, the SHA-256 of the pass's world and holder, the game, guest and thing, the panels and the look file; asking again for that chain returns it with no call. A chain that has changed is another strip.
+
+The client's `showWhy(chain)` hands back `captions` at once and `strip` as its own promise, which is `null` when no strip came, so the words are always there.
 
 ## Sounds
 
@@ -465,4 +481,82 @@ The same record and sounds always give the same bytes. A mix is bounded by 10 s 
 
 ### On a return, and when asked
 
-The client SDK's `MediaDeskSounds` keeps the latest Settings read and sends its pass. `message(answer, before?, { asked? })` hands back the answer at once. It asks for a clip only on a return or when `asked` is set, and on any other message no request is made. A return is the first message it sees, or the first after `returnAfterMs` without one (30 minutes by default, `MEDIA_DESK_RETURN_AFTER_MS`; decision: a coffee break is not a return, a meal is). The clip promise resolves `null`, and never rejects, when no clip is due, media is off, ambient sound is not allowed, the world sends no sound, the desk refuses or is down, or after `waitMs` (15 s by default; decision: a clip is about the visit, not the move just made). Where a page stays open, a downstream client may play the world's sound the whole time. In a chat, the clip comes only on a return and when asked.
+The client SDK's `MediaDeskSounds` keeps the latest Settings read and sends its pass. `message(answer, before?, { asked? })` hands back the answer at once and remembers what it showed, as `MediaDeskPictures` does, so nothing seen before sounds as new. It asks for a clip only on a return or when `asked` is set, and on any other message no request is made. A return is the first message it sees, or the first after `returnAfterMs` without one (30 minutes by default, `MEDIA_DESK_RETURN_AFTER_MS`; decision: a coffee break is not a return, a meal is). The clip promise resolves `null`, and never rejects, when no clip is due, media is off, ambient sound is not allowed, the world sends no sound, the desk refuses or is down, or after `waitMs` (15 s by default; decision: a clip is about the visit, not the move just made). Where a page stays open, a downstream client may play the world's sound the whole time. In a chat, the clip comes only on a return and when asked.
+
+## Radio play
+
+With sound on, each turn a player plays can come back as a radio play as well as words (#1800): a narrator, each character in their own voice, and the sounds the player hears under them, each from its direction. The desk only chooses what goes in (`src/radio/`); Assetgrove's library speaks, checks and mixes. It is on with `making`, `speech` and `check` set, and a look file that gives `radio`.
+
+### The look file's `radio`
+
+| Field | Meaning |
+| --- | --- |
+| `narrator` | The narrator's voice. |
+| `voices`, optional | A character's voice by the name the answer gives them. |
+| `inhabitant`, `visitor` | The voice of any other character, and of another visitor. |
+| `places`, optional | By the place's name: `ambience`, the key of its own sound, and `floor`, what its floor is made of. |
+| `things`, optional | What each thing is made of, by its id. |
+| `sounds`, optional | The sound key of each standing sound, by the words it is heard as (`heard[].sound`). |
+
+A voice is one of two forms:
+
+- a style, one of `alloy`, `echo`, `fable`, `onyx`, `nova` and `shimmer` (`VOICE_STYLES`): the stock voices Assetgrove binds to `openai/tts-1` on the Vercel gateway;
+- a stock voice by its model, `{ "model", "voice", "delivery"?, "dark"? }`. The models and their voices (`STOCK_VOICES`, `src/radio/voices.ts`) are `google/gemini-3.8-flash-tts` with `Charon`, `Kore`, `Puck` and `Zephyr`, which takes a delivery, and `openai/tts-1` with the six styles, which takes none.
+
+`delivery` says in plain words how the voice speaks, and `dark` what a line spoken in the dark adds to it, each up to 500 characters:
+
+```json
+"narrator": {
+  "model": "google/gemini-3.8-flash-tts",
+  "voice": "Charon",
+  "delivery": "a weathered storyteller by a fire, low and dry",
+  "dark": "quiet and close, unhurried, slightly wary"
+}
+```
+
+In the dark that narrator speaks as "a weathered storyteller by a fire, low and dry, quiet and close, unhurried, slightly wary"; without `delivery`, `dark` stands alone. A turn is in the dark when its answer's `light` is `dark`, or, in the shared space, when its look is [the one of a dark place](../../../docs/protocols/visitor-anchors.md). A `delivery` or `dark` for a model that takes none refuses the file and says so. So does anything else, a sample, a clone or another name included. The library takes no sample and the desk names no other voice, so no voice is anyone's own. Every voice speaks at normal speed. Keys and materials are lowercase words of letters, digits and `. : _ -`.
+
+### The script
+
+`readTurn` (`src/radio/turn.ts`) takes a turn's own words in order, and `scriptOf` (`src/radio/script.ts`) gives each its voice. From a private game's answer: first each sound change others' actions made the visitor hear (`heardSince`) that the answer before did not have, by position; then a refusal's reason alone; else the place's description when the visitor arrives or looks first, the observation, each speech line, each sound change (`changes`, by position) and the test of skill's words. From a turn in the world's [shared space](#the-shared-space): the place's description when it is new to them, then the turn's `lines`. The narrator says all but speech. The answer returns every line as `words`, and the clip says each of them and nothing else. Words over 300 characters are spoken as several lines, broken between sentences where they can be, because the check takes 30 seconds at most (`MAX_LINE_CHARS`; decision there). A line with a delivery, which may be slow, is at most 200 (`MAX_DELIVERED_CHARS`). The library speaks at most 32 lines in a call, so `Maker.speak` splits the script into calls of eight, sixteen at once (`src/radio/at-once.ts`; decision there), and each goes on from where the one before ends. The lines are reserved from the budget together, before the first call.
+
+### The sounds
+
+`wantsOf` (`src/radio/play.ts`) takes, from the turn alone:
+
+- the place's own sound (`places.<name>.ambience`), under everything;
+- each standing sound the answer's `heard` names, panned by the exit it comes through (east right, west left, the diagonals half way, others in the middle) and at twice the distance (6 dB quieter) from another place. Two sources described alike are told apart by their exits; alike from one side, they are one sound until the last of them stops;
+- when each is heard, from the turn's changes in order, read back from what is heard now: it plays until each line that tells it stopping and from each line that tells it starting, also when the visitor moved that turn or it changed several times between two looks. Where the changes from one side don't add up, the visitor or the source moved between them, and the sound is followed as one from where it is heard now. One no longer heard, with no line telling when it went, is left out from its last start on;
+- footsteps on the floor when the visitor arrives from another place (not when a light lit or put out only changes a dark place's name), a door when a fastening in view changed, and, for each thing put down, `drop.<material>.<floor>`: fewer of it are carried than before, and it lies on the floor only now. A thing put in or on another did not fall, and has none. A group's things share one handle, so one put down beside another of its group can't be told from the one already there, and has none either.
+
+A place with no sound of its own where nothing is heard is silent. Footsteps, a door and a drop sound first, and the first line comes 0.3 s after the longest of them (0.3 s alone without them), and the place keeps sounding a second after the last line. These are decisions.
+
+### The ready-made set
+
+Common sounds come from a set made by code when the desk starts (`readySet`, `src/radio/set.ts`), the same bytes every time: `wind`, `water`, `door`, `footsteps`, `footsteps.stone`, `footsteps.wood`, and `drop.<material>.<floor>` for `wood`, `metal`, `glass`, `stone` and `cloth` on `stone` and `wood`. The owner replaces it with `MEDIA_DESK_SOUND_SET`, a directory whose `set.json` maps each key to a file inside it (any format the library reads, up to 4 MiB). A sound the set lacks is made once through `Desk.make` (`sound-effect` or `ambience`, from its words) and kept in the owner's kept store as `sounds/<digest>` of its key and kind, so it is never made again.
+
+### The check
+
+Every spoken line is heard back by `checkSpeech` against its words, on the same `AI_GATEWAY_API_KEY` as the speech. It checks an English WAV of up to 30 seconds and 32 MiB, and costs $0.000256 and $0.0000096 for each second started. A line it can't check stops the play too (`why: "failed"`). A line heard as other words, or not clearly, stops the play: nothing is sent and the answer is `{ sent: false, why: "check", words }`. The words stand alone.
+
+### The live line
+
+`CLOCKGROVE_MODEL_LIVE=1 pnpm --filter @clockgrove/media-desk exec vitest run test/radio-voices.journey.test.ts -t live:` speaks one line as `Charon` with a delivery through the real gateway, on `AI_GATEWAY_API_KEY`, and passes when the line passes its check. It is off without `CLOCKGROVE_MODEL_LIVE=1`, and fails without the key. Every other test runs offline.
+
+### The answer
+
+`POST /radio` takes `{ answer, before? }`, or `{ world, before? }` for the shared space, with a media pass naming `voice`, checked with the budget before the body is read. A play that was sent: `{ sent: true, madeBy: "ai", label: "Made by AI.", source, type, audio, transcript, words }`, `source` the mix's IPTC digital source type, `transcript` each sound by `name` and each line by `speaker` and `words`, with when it plays, after the label. Otherwise `{ sent: false, why, words }`, `why` being `off`, `budget` (also when another line's check failed), `failed`, `check`, `timeout` or `quiet` (nothing to say or hear). A play gets 180 s (`RADIO_DEADLINE_MS`; decision: a usual turn takes well under a minute, one of over a hundred lines takes the desk about that long by itself and its models as long again).
+
+A sent play is kept in the owner's kept store as `radio/<moment>`, the moment being the SHA-256 of the pass's world and holder, the game, guest and turn (or the shared space's record of the turn), the script, the sounds and the look file's `radio`. Asking again, or replaying, returns it with no call. A changed voice or delivery is a new moment, so its play is made anew.
+
+`POST /ambience` takes the same body with a pass naming `ambient_sound` and answers the place's sound alone for ten seconds: `{ silent: false, madeBy?, type, audio, transcript }`, `madeBy: "ai"` and the label first when a sound in it was made, or `{ silent: true, why? }`, `why: "budget"` when the budget can't cover a sound the set lacks.
+
+It works the same for every kind of private game, played alone or with others, because it reads only the answers the game gave this visitor.
+
+### The shared space
+
+A visitor of the world's shared space, a guest or signed in, hears their turns too. The client SDK's `worldTurn({ look, told?, perceived? }, before?)` makes the record of a turn (`worldTurnRecord`) from the world's own reads: `WorldClient.readVisitorLook`, and what they perceived, which is `WorldClient.readGuestPerceptions` for a guest and `worldPerceptions(frames, nameOf)` of the scene feed's perceptions for a signed-in visitor. `told` is why the world refused their command, or a ruling's words. The record is `{ place: { id, name, description }, things: [{ id, name }], carried, heard, lines: [{ text, speaker?, change?: { kind, sound?, exit? } }] }` and nothing else of the reads. A look lists every sound change the visitor ever heard, so the record keeps only this turn's: those its perceptions tell, where they tell them (a guest's by its event, a scene feed's hearing frame by its words), and then those the look before lacked. An emote is told by the narrator with its author's name. `worldPlace(turn)` asks for the place's sound. A guest's token grants no media, so a world's owner grants guests `voice` and `ambient_sound` in the pack's [`guestMedia`](../../../packages/world-pack-sdk/docs/visitors.md#guests-in-the-shared-space); without it the Settings read refuses them and nothing is asked for.
+
+### Sound on, and the budget
+
+The client SDK's `MediaDeskRadio` is off until the player turns sound on (`sound(true)`). `turn(answer, before?)` hands back the answer at once and the play as its own promise; `place(answer, before?)` asks for the place's sound. The play resolves `null`, never rejecting, when sound is off, `voice` is not allowed, a line failed its check, or the desk is down or slower than `waitMs` (190 s; decision: the desk's 180 s and ten more). When the owner's budget is spent (the Settings read, `402`, or `why: "budget"`) the play and the place's sound both resolve `{ told }`, the Settings read's sentence for a spent budget, and play goes on in words.

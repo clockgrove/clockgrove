@@ -9,6 +9,7 @@ import {
   type VisitorObserver,
   type VisitorSenses,
   visitorDark,
+  visitorHandle,
   visitorInView,
   visitorItem,
 } from "@clockgrove/kernel";
@@ -118,8 +119,10 @@ export function sceneItems(
   );
   const lit = !visitorDark(policy, look.spaceId, state, visitor.senses);
   return policy.entities.flatMap((item) => {
-    if (!local.has(item.id) || (lit && item.group)) return [];
+    if (!local.has(item.id)) return [];
     const view = visitorItem(policy, visitor, item, lit);
+    // In the light a group reads as one thing, unless this one was shown to the visitor.
+    if (view && view.id !== visitorHandle(policy, item)) return [];
     if (!view || (!perceived.has(view.id) && !carried.has(view.id) && !discovered.has(item.id)))
       return [];
     const handle = issued(item.id);

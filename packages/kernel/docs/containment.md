@@ -41,7 +41,7 @@ Revision and version refusals:
 - `object.create` needs a pinned archetype in the pack, a new id, a supported space/frame binding
   and a non-full world. Resources must be absent or zero. It cannot create Needs, selected
   actions, schedules or an explicit `locationId`.
-- A world holds `WORLD_MAX_ENTITIES` (10,128) entities, pending births included.
+- A world holds `WORLD_MAX_THINGS` (12,800) things, pending births included.
 - `object.retire` needs an active, empty object that is not a Needs actor. It marks the object
   retired, discards its whole quantity and leaves a zero-quantity Resource. Identity is never
   deleted.
@@ -163,3 +163,5 @@ principalId, objectId, kind, quantity}` (see
 - A refund journals `resource.purchase-refunded`, removing the smaller of `quantity` and what the
   holder holds of that kind (0 if the holder is gone or holds another kind). It is never refused for
   lack of material.
+
+[word-budget]: # (1440)

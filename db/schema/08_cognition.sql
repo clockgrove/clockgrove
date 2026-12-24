@@ -6,7 +6,6 @@ SELECT pg_catalog.set_config('search_path', '', false);
 
 CREATE INDEX events_lifecycle_death ON clockgrove.events
  (tenant_id,world_id,timeline_id,(payload->>'lifecycleActorId')) WHERE event_type='lifecycle.died';
-CREATE INDEX partition_states_entity_lookup ON clockgrove.partition_states USING gin (document jsonb_path_ops);
 
 CREATE FUNCTION clockgrove.actor_death_recorded(t text,w text,tl text,a text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
@@ -19,23 +18,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
      AND EXISTS (SELECT 1 FROM jsonb_array_elements(cut.manifest->'partitionHeads') head
        WHERE head->>'partitionId'=e.partition_id AND e.partition_sequence<=(head->>'headSequence')::bigint))
  OR EXISTS (SELECT 1 FROM clockgrove.partition_states physical
-   CROSS JOIN LATERAL jsonb_array_elements(physical.document->1) state_entry
-   CROSS JOIN LATERAL jsonb_array_elements(state_entry->1->1) entities_entry
-   CROSS JOIN LATERAL jsonb_array_elements(entities_entry->1->1) entity
+   JOIN clockgrove.partition_state_rows held USING (tenant_id,timeline_id,partition_id)
    WHERE (physical.tenant_id,physical.world_id,physical.timeline_id)=(t,w,tl)
-     AND physical.document @> jsonb_build_array('record',jsonb_build_array(
-       jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(
-         jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(
-           jsonb_build_array('record',jsonb_build_array(
-             jsonb_build_array('objectId',jsonb_build_array('string',a)),
-             jsonb_build_array('lifecycle',jsonb_build_array('record',jsonb_build_array(
-               jsonb_build_array('status',jsonb_build_array('string','dead')))))))))))))))
-     AND state_entry->>0='state' AND entities_entry->>0='entities'
-     AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity->1) field
-       WHERE field->>0='objectId' AND field->1->>1=a)
-     AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity->1) field
-       CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN field->>0='lifecycle' THEN field->1->1 ELSE '[]'::jsonb END) member
-       WHERE field->>0='lifecycle' AND member->>0='status' AND member->1->>1='dead')))
+     AND held.collection='thing' AND held.row_key=a
+     AND held.value @> '["record",[["lifecycle",["record",[["status",["string","dead"]]]]]]]'::jsonb))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.actor_death_recorded(text,text,text,text) FROM PUBLIC;
 
@@ -285,7 +271,11 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
                               AND NOT e.payload ? 'recipientUnheard')
                         THEN e.payload -> 'text' END)
               WHEN e.event_id IS NOT NULL THEN jsonb_build_object(
-           'kind', e.payload -> 'kind', 'text', e.payload -> 'text', 'objectId', e.payload -> 'objectId') END,
+           'kind', e.payload -> 'kind', 'objectId', e.payload -> 'objectId', 'mediaId', e.payload -> 'mediaId',
+           -- A brought thing's words are in no event: its own row holds them until they are erased (#1930).
+           'text', CASE WHEN e.payload ? 'mediaId' THEN (SELECT to_jsonb(kept.words) FROM clockgrove.media_desk_items AS kept
+                      WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (e.tenant_id, e.world_id, e.payload ->> 'mediaId'))
+                   ELSE e.payload -> 'text' END) END,
          world_policy.policy
     FROM scope
     CROSS JOIN world_policy
@@ -1390,6 +1380,55 @@ CREATE TABLE clockgrove.cognitive_search (
 
 ALTER TABLE ONLY clockgrove.cognitive_search FORCE ROW LEVEL SECURITY;
 
+-- Deleting a brought photo or recording (issue 1930). A thing counts as erased once its desk item no
+-- longer holds words, whether its marker is still there or has gone.
+CREATE FUNCTION clockgrove.erased_brought_things(t text, w text) RETURNS TABLE(object_id text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT DISTINCT e.payload ->> 'objectId' FROM clockgrove.events AS e
+   WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought'
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.media_desk_items AS kept
+       WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, e.payload ->> 'mediaId')
+         AND kept.state IN ('kept', 'words'))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.erased_brought_things(text,text) FROM PUBLIC;
+
+-- Whether a public visitor event acts on or shows the thing.
+CREATE FUNCTION clockgrove.event_names_thing(payload jsonb, thing text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $$
+  SELECT coalesce(thing IN (payload ->> 'objectId', payload ->> 'targetId', payload ->> 'toolId',
+    payload #>> '{action,objectId}', payload #>> '{effect,targetId}'), false)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.event_names_thing(jsonb,text) FROM PUBLIC;
+
+-- Whether an event, public or a character's own (a perception, an episode, a belief), is about an
+-- erased brought thing or was drawn from one that is, however far. Memories, and the summaries drawn
+-- from them, are rebuilt without such events.
+CREATE FUNCTION clockgrove.about_erased_media(t text, w text, e text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH RECURSIVE gone AS MATERIALIZED (
+    SELECT erased.object_id FROM clockgrove.erased_brought_things(t, w) AS erased
+     WHERE clockgrove.has_runtime_context(t)
+  ), cited(event_id) AS (
+    SELECT e WHERE EXISTS (SELECT 1 FROM gone)
+    UNION SELECT source.id FROM cited JOIN clockgrove.cognitive_events AS own
+        ON own.tenant_id = t AND own.world_id = w AND own.event_id = cited.event_id
+      CROSS JOIN LATERAL (SELECT own.payload ->> 'sourceEventId' AS id
+        UNION ALL SELECT each.value ->> 'id' FROM jsonb_array_elements(own.payload #> '{provenance,sources}') AS each(value)) AS source
+      WHERE source.id IS NOT NULL
+  )
+  SELECT EXISTS (SELECT 1 FROM cited CROSS JOIN gone
+     WHERE EXISTS (SELECT 1 FROM clockgrove.events AS shown
+             WHERE shown.tenant_id = t AND shown.world_id = w AND shown.event_id = cited.event_id
+               AND shown.event_type LIKE 'visitor.%'
+               AND clockgrove.event_names_thing(shown.payload, gone.object_id))
+        OR EXISTS (SELECT 1 FROM clockgrove.cognitive_events AS own
+             WHERE own.tenant_id = t AND own.world_id = w AND own.event_id = cited.event_id
+               AND (own.payload -> 'participants' ? gone.object_id
+                 OR own.payload #>> '{perceived,targetId}' = gone.object_id)))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.about_erased_media(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.about_erased_media(text,text,text) TO clockgrove_runtime;
+
 CREATE VIEW clockgrove.cognitive_search_journal WITH (security_invoker='true') AS
  SELECT event.tenant_id,
     event.world_id,
@@ -1416,7 +1455,8 @@ CREATE VIEW clockgrove.cognitive_search_journal WITH (security_invoker='true') A
     event.principal_id
    FROM (clockgrove.cognitive_events event
      CROSS JOIN LATERAL ( SELECT clockgrove.cognitive_search_text(event.event_type, event.payload) AS cognitive_search_text) text(content))
-  WHERE ((event.event_type = ANY (ARRAY['BeliefRevised'::text, 'EpisodeRecorded'::text])) AND (event.schema_version = 2) AND (event.principal_id = ('system:world:'::text || event.world_id)));
+  WHERE ((event.event_type = ANY (ARRAY['BeliefRevised'::text, 'EpisodeRecorded'::text])) AND (event.schema_version = 2) AND (event.principal_id = ('system:world:'::text || event.world_id))
+    AND NOT clockgrove.about_erased_media(event.tenant_id, event.world_id, event.event_id));
 
 CREATE TABLE clockgrove.consolidation_jobs (
     tenant_id text NOT NULL,
@@ -1647,6 +1687,9 @@ CREATE INDEX cognitive_events_episode_source ON clockgrove.cognitive_events USIN
 
 CREATE INDEX cognitive_events_episode_cadence ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, simulation_time DESC) WHERE (event_type = 'EpisodeRecorded'::text);
 
+-- The version of an actor's learned cognition: its newest event that changes what a decision reads.
+CREATE INDEX cognitive_events_learned_version ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, actor_sequence DESC) WHERE (event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'EpisodeAccessibilityChanged'::text, 'EpisodeRecorded'::text]));
+
 CREATE INDEX cognitive_events_relationship_history ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'relationshipId'::text)), (((payload ->> 'revision'::text))::integer)) WHERE ((event_type = 'RelationshipRevised'::text) AND (schema_version = 1));
 
 CREATE INDEX actor_relationships_retrieval ON clockgrove.actor_relationships (tenant_id, world_id, timeline_id, actor_id, to_actor_id) INCLUDE (magnitude) WHERE relationship_type IN ('familiarity', 'affection');
@@ -1694,7 +1737,7 @@ CREATE TRIGGER cognitive_events_immutable_rows BEFORE DELETE OR UPDATE ON clockg
 
 CREATE TRIGGER cognitive_events_no_truncate BEFORE TRUNCATE ON clockgrove.cognitive_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER cognitive_search_no_delete BEFORE DELETE ON clockgrove.cognitive_search FOR EACH ROW WHEN (OLD.source_kind <> 'source') EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER cognitive_search_no_delete BEFORE DELETE ON clockgrove.cognitive_search FOR EACH ROW WHEN (OLD.source_kind <> 'source' AND NOT clockgrove.about_erased_media(OLD.tenant_id, OLD.world_id, OLD.event_id)) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER cognitive_search_no_truncate BEFORE TRUNCATE ON clockgrove.cognitive_search FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -2464,6 +2507,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
      JOIN clockgrove.ingestion_requests request ON request.tenant_id=t AND request.world_id=w AND request.timeline_id=event.timeline_id
        AND request.observation_interpretation->>'commandId'=event.command_id
      WHERE request.state='deleted' OR clockgrove.ingestion_due_end(t,request.request_id)='deleted')
+   -- Nor what a character perceived of a photo or recording since deleted (issue 1930).
+   AND NOT EXISTS (SELECT 1 FROM bounded a WHERE clockgrove.about_erased_media(t,w,a.id))
 $$;
 CREATE FUNCTION clockgrove.summary_reconstruction_state(t text,d text,v integer) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
@@ -2904,7 +2949,8 @@ BEGIN
    SELECT physical.partition_id FROM clockgrove.partition_states physical
    JOIN clockgrove.conversation_sessions session USING (tenant_id,world_id,timeline_id)
    WHERE (session.tenant_id,session.world_id,session.timeline_id,session.session_id,session.actor_id)=(t,w,tl,s,a)
-     AND (physical.partition_id=session.partition_id OR physical.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',a)))))))))))))));
+     AND (physical.partition_id=session.partition_id
+       OR physical.partition_id IN (SELECT clockgrove.partitions_holding(t,w,tl,a)))));
  PERFORM 1 FROM clockgrove.conversation_sessions session
  WHERE (session.tenant_id,session.world_id,session.timeline_id,session.session_id,session.actor_id)=(t,w,tl,s,a)
    AND session.state IN ('active','archived') FOR NO KEY UPDATE;
@@ -2974,14 +3020,7 @@ BEGIN
          AND d.state='active' AND v.state='active' AND NOT v.summary_withheld
          AND clockgrove.field_guide_sources_retained(t,w,tl,d.document_id,v.version)) THEN code:='guide_not_found';
    ELSIF EXISTS (SELECT 1 FROM jsonb_array_elements_text(args->'audienceActorIds') recipient
-     WHERE NOT EXISTS (SELECT 1 FROM clockgrove.partition_states physical
-       CROSS JOIN LATERAL jsonb_array_elements(physical.document->1) state_entry
-       CROSS JOIN LATERAL jsonb_array_elements(state_entry->1->1) entities_entry
-       CROSS JOIN LATERAL jsonb_array_elements(entities_entry->1->1) entity
-       CROSS JOIN LATERAL jsonb_array_elements(entity->1) field
-       WHERE (physical.tenant_id,physical.world_id,physical.timeline_id)=(t,w,tl)
-         AND state_entry->>0='state' AND entities_entry->>0='entities'
-         AND field->>0='objectId' AND field->1->>1=recipient)) THEN code:='audience_not_in_world'; END IF;
+     WHERE NOT EXISTS (SELECT 1 FROM clockgrove.partitions_holding(t,w,tl,recipient))) THEN code:='audience_not_in_world'; END IF;
    event_type:='FieldGuideShared';
    IF payload-'shareId'-'provenance' IS DISTINCT FROM args OR payload->>'shareId'<>c THEN code:='invalid_input'; END IF;
  ELSE

@@ -8,12 +8,14 @@ import {
   type PhysicalReplayReader,
   type RuntimeAuthorizationContext,
   type SequenceRange,
+  VISITOR_BROUGHT,
   VISITOR_COMMONS,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_SPEECH,
   VISITOR_USE,
+  VISITOR_WITHDRAWN,
   WORLD_KERNEL_EVENT_TYPES,
 } from "@clockgrove/application";
 import {
@@ -26,10 +28,12 @@ import { type PostgreSqlClient, withClientTransaction } from "./postgres-transac
 
 const physicalTypes = new Set([
   ...WORLD_KERNEL_EVENT_TYPES,
+  VISITOR_BROUGHT,
   VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_USE,
+  VISITOR_WITHDRAWN,
 ]);
 const perceivedTypes = new Set([...physicalTypes, VISITOR_MEDIA, VISITOR_SPEECH]);
 

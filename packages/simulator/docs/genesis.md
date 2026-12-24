@@ -110,3 +110,5 @@ The seed projection hash is the SHA-256 of `canonicalBytes` of:
 
 A pack records the hash in `expectedSeedProjectionHash`; seeding refuses when it differs. Get the value
 with `previewSeedProjection` or from a conformance failure ([conformance](conformance.md#authoring-values-from-failures)).
+
+[word-budget]: # (930)

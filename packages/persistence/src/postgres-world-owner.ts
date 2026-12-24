@@ -17,7 +17,12 @@ import { DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-sc
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
-import { currentVisitorSenses, scenePossessions, sceneVisitorAnchor } from "./postgres-visitors.js";
+import {
+  currentVisitorSenses,
+  scenePossessions,
+  sceneVisitorAnchor,
+  withdrawnThings,
+} from "./postgres-visitors.js";
 import {
   clockPolicyOf,
   decodeLockedPartitionState,
@@ -333,6 +338,14 @@ export class PostgreSqlWorldOwnerReader {
     });
   }
 
+  /** What visitors deleted from this timeline or the one it branched from. */
+  withdrawnThings(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+  ): Promise<ReadonlySet<string>> {
+    return withdrawnThings(this.client, authorization, scope);
+  }
+
   async hydrate(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
@@ -351,6 +364,8 @@ export class PostgreSqlWorldOwnerReader {
                 state.covered_head_sequence::text AS "coveredHeadSequence",
                 state.simulation_time::text AS "simulationTime",
                 state.document_version AS "documentVersion", state.document,
+                clockgrove.read_partition_rows(state.tenant_id, state.timeline_id,
+                  state.partition_id) AS rows,
                 state.fork_head_sequence IS NOT NULL AS from_fork,
                 state.document_hash AS "documentHash", state.state_hash AS "stateHash",
                 installation.content_hash AS "packContentHash",

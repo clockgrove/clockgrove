@@ -36,6 +36,18 @@ row store, `RowStore` in `src/live-world/rows.ts`, and for the world's rows, `Li
   so a row written back to its old value is left out. The report is a record for tests and
   measurements. Nothing decides on it.
 
+## Holds
+
+- `hold()` remembers where the store stands across the transactions that follow, so an owner can
+  put back acts that were already committed. `undo()` restores every row written since, `keep()`
+  leaves them, and `changes()` lists the rows that differ, with each value before and now.
+- Holds nest and close innermost first. One kept inside another is still undone with the outer one.
+  A hold keeps only the rows written since it began.
+- `undo()` always finishes, as a rollback does, and then throws the first error the observer threw.
+  `undo(restored)` first calls `restored` once every row is back, so an owner's own record of the
+  world never stands apart from the rows, whatever the observer threw.
+- `fork(observer?)` gives another owner a store with the same rows, hashing none of them again.
+
 ## Fingerprint
 
 - A row's digest is the SHA-256 of the canonical bytes of `[table, key, value]`, read as an
@@ -58,8 +70,10 @@ same act in stores of different sizes.
 ## A world's rows
 
 `worldRows(state)` lists a `WorldState` as rows, and `worldStateFromRows(rows)` gives back the
-identical state, validated. Both touch the whole state, so they are for building, snapshots and
-restarts only.
+identical state, validated. `worldValueFromRows(rows)` skips that validation, for a store that
+checks the state by its hash. All touch the whole state, so they are for building, snapshots and
+restarts only. PostgreSQL stores these rows, with the header in the partition's document (see the
+[database runbook](../../../docs/runbooks/database.md#journal-tables)).
 
 - Each item of a per-thing collection is its own row, keyed by its id:
 
@@ -81,8 +95,9 @@ restarts only.
   table beside it (`perishable-rank`, say), keyed like the item, whose value is the item's position.
   The header never lists the items. A collection whose items lack a unique key stays whole in the
   header.
-- `worldStateFromRows` refuses a header naming a table no collection uses or a repeated table, rows
-  of a table the header does not name, and, for an ordered collection, ranks that are not exactly
+- `worldStateFromRows` and `worldValueFromRows` refuse a header naming a table no collection uses or
+  a repeated table, rows of a table the header does not name, a row whose key is not the one its item
+  gives (the state hash cannot show it, because the state drops the keys), and, for an ordered collection, ranks that are not exactly
   one per item numbered from 0, or that put its items in ascending key order. It sorts such a
   collection by rank.
 - `writeWorldRows(transaction, before, after)` writes the header, each item that is not the very
@@ -99,6 +114,26 @@ rows, such as a snapshot's. `stage(next)` is the executor's step: it writes the 
 open transaction, which the executor commits, moving `live.state` on, or rolls back. The store is
 private, so its rows always hold `live.state`; `live.steps()` and `live.rows()` read it.
 `live.adopt(next)` moves it to another state of its lineage by the rows that differ.
+
+An owner also has, each at the cost of what changed:
+
+- `live.version()`, the world as it stands, to read later: `current()` names it and `state()` puts
+  it together. `version.item(table, key)` reads one item of it, and `thingsOf(version)` one thing,
+  touching no other row. The newest version is the rows themselves; an older one keeps only the
+  values that acts since replaced, noted as they are written and counted in `steps().noted`. No act
+  copies or merges them, and a version nobody holds is freed.
+- `live.hold()`, a store's hold that also restores the version; its `changes()` are the rows to store.
+- `live.moveClock(time)`, which writes the header's time alone.
+- `live.fork()`, a world of its own with the same rows, and `live.thing(id)`, one thing.
+- `live.physicalHeader`, the header row without private cognition, as it is stored.
+- `result.place`, on the result of an act that ran on a place: that place before the act. No spread,
+  comparison or serialisation of the result holds it.
+
+`LivePartition` in `@clockgrove/application` is the runtime owner's use of them. The place owner's
+journal steps each act on it and stores the rows `changes()` lists. It keeps the act once queued for
+its write, and puts it back when it is refused, throws or runs another way. A visitor's act, first or
+later, begins on the same live world, and what follows it (the world graph, standing sounds, scene
+cues) looks up only the things it needs. The rules of a visit itself still read the whole state.
 
 ## The state hash
 
@@ -162,7 +197,7 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   else a stand-in holding only the header's fields. An owner passes it as `partition.state` with
   the world as `options.live`; `live.holds(state)` is how the kernel checks it.
 - After an act on a place, the whole state is not put together. `live.state` puts it together from
-  the last whole state and the rows changed since, the first time someone reads it, and counts each
+  the rows, the first time someone reads it, and counts each
   item in `steps().materialized`. The act's result `state` and `projectionDelta` are getters that
   do the same, so serialise a spread copy of such a result, never the result itself.
 - The world kernel runs on a place the acts that read only the things they name and those things'
@@ -226,4 +261,5 @@ Acts on the whole state keep every check over the whole state.
 
 Still whole-state, for later parts of #1964: acts not named above, the header row (which holds
 every collection not rowed, such as lifecycle households), the schedule queue an owner passes with
-each act (created and checked whole as input), and reading `live.state` after an act on a place.
+each act (created and checked whole as input), reading `live.state` after an act on a place, and
+the look for due work before an act at a later time than the stored state's.

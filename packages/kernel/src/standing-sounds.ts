@@ -1,6 +1,7 @@
 import type { CommandId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 
+import type { ThingLookup } from "./live-world/world-rows.js";
 import type { VisitorMap } from "./visitors.js";
 
 export interface StandingSound {
@@ -37,9 +38,13 @@ function openRooms(policy: SoundMap) {
 
 type Rooms = ReturnType<typeof openRooms>;
 
-function source(sound: StandingSound, state?: WorldState) {
-  if (sound.entityId === undefined) return sound.spaceId;
-  const entity = state?.entities.find((item) => item.objectId === sound.entityId);
+function source(sound: StandingSound, things?: WorldState | ThingLookup) {
+  const { entityId } = sound;
+  if (entityId === undefined) return sound.spaceId;
+  const entity =
+    typeof things === "function"
+      ? things(entityId)
+      : things?.entities.find((item) => item.objectId === entityId);
   if (entity?.lifecycle && entity.lifecycle.status !== "active") return undefined;
   return entity?.spaceId;
 }
@@ -101,15 +106,24 @@ export function standingSoundActive(
   return origin !== undefined && !silent(policy, sound, origin, burning);
 }
 
-export function audibleStandingSounds(
+/** A standing sound as heard from a place, with the exit it is heard through. */
+export interface HeardSound {
+  /** The standing sound's description: the words it is heard as, never its id. */
+  readonly sound: string;
+  /** Exactly what `audibleStandingSounds` gives for it. */
+  readonly text: string;
+  /** The first exit on the shortest open route towards a source in another room. */
+  readonly exit?: string;
+}
+
+export function heardStandingSounds(
   policy: SoundMap,
   spaceId: SpaceId,
   burning: ReadonlySet<string>,
   state?: WorldState,
-): readonly string[] {
+): readonly HeardSound[] {
   if (!policy.standingSounds?.length) return [];
   const rooms = openRooms(policy);
-  let directions: ReturnType<typeof routes> | undefined;
   return policy.standingSounds.flatMap((sound) => {
     const origin = source(sound, state);
     if (
@@ -118,14 +132,44 @@ export function audibleStandingSounds(
       !routes(rooms, origin, sound.radius).has(spaceId)
     )
       return [];
-    if (origin !== spaceId && sound.fromByExit) {
-      directions ??= routes(rooms, spaceId, rooms.size);
-      const exit = directions.get(origin);
-      if (exit && Object.hasOwn(sound.fromByExit, exit))
-        return [`${sound.description} ${sound.fromByExit[exit]}`];
-    }
-    return [sound.description];
+    return [heardAs(rooms, sound, origin, spaceId)];
   });
+}
+
+export function audibleStandingSounds(
+  policy: SoundMap,
+  spaceId: SpaceId,
+  burning: ReadonlySet<string>,
+  state?: WorldState,
+): readonly string[] {
+  return heardStandingSounds(policy, spaceId, burning, state).map((heard) => heard.text);
+}
+
+// The description followed by the phrase for the first exit toward a distant source.
+function heardAs(rooms: Rooms, sound: StandingSound, origin: string, spaceId: string): HeardSound {
+  const exit = origin === spaceId ? undefined : routes(rooms, spaceId, rooms.size).get(origin);
+  if (!exit) return { sound: sound.description, text: sound.description };
+  const from =
+    sound.fromByExit && Object.hasOwn(sound.fromByExit, exit) ? ` ${sound.fromByExit[exit]}` : "";
+  return { sound: sound.description, text: `${sound.description}${from}`, exit };
+}
+
+/**
+ * Sound `id` as a listener at `spaceId` hears it, by `audibleStandingSounds`' rule,
+ * whether or not it sounds now; undefined when the listener is out of its reach.
+ */
+export function standingSoundHeard(
+  policy: SoundMap,
+  id: string,
+  spaceId: SpaceId,
+  state?: WorldState | ThingLookup,
+): HeardSound | undefined {
+  const sound = policy.standingSounds?.find((sound) => sound.id === id);
+  const origin = sound && source(sound, state);
+  if (!sound || !origin) return undefined;
+  const rooms = openRooms(policy);
+  if (!routes(rooms, origin, sound.radius).has(spaceId)) return undefined;
+  return heardAs(rooms, sound, origin, spaceId);
 }
 
 /** Compare the whole act so moving a flame between two silencing rooms makes no false return. */
@@ -135,7 +179,10 @@ export function standingSoundChanges(
   listeners: ReadonlyMap<WorldPersonaId, SpaceId>,
   before: ReadonlySet<string>,
   after: ReadonlySet<string>,
-  states?: { readonly before: WorldState; readonly after: WorldState },
+  states?: {
+    readonly before: WorldState | ThingLookup;
+    readonly after: WorldState | ThingLookup;
+  },
 ): readonly SoundHearing[] {
   if (!policy.standingSounds?.length || !listeners.size) return [];
   const changes: SoundHearing[] = [];

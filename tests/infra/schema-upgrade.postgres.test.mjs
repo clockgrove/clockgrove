@@ -5,6 +5,7 @@ import {
   needsOwnDatabaseServer,
   psql,
   psqlQuery,
+  schemaBaseline,
   scramVerifier,
   withDisposableDatabase,
 } from "../../scripts/database/lib.mjs";
@@ -21,6 +22,7 @@ const releases = JSON.parse(
 
 it("rolls back a failed deploy, applies each pending release once and refuses an unknown version", async () => {
   await withDisposableDatabase(async ({ tools, environment }) => {
+    const current = await schemaBaseline();
     const start = isShallowCheckout() ? 3 : 0;
     await installReleasedSchema(tools, environment, start);
     const execute = (sql) => psql(tools, environment, sql);
@@ -70,7 +72,7 @@ it("rolls back a failed deploy, applies each pending release once and refuses an
     for (const operation of ["upgrade", "redeploy"]) {
       const result = await deploy();
       expect(result.status, `${operation} ${result.stderr}`).toBe(0);
-      expect(await stamp()).toBe(`clockgrove baseline sha256:${releases.at(-1).baseline}`);
+      expect(await stamp()).toBe(current.stamp);
       expect(
         await query(
           "SELECT version, digest FROM clockgrove_release.schema_upgrades ORDER BY version",
@@ -81,6 +83,9 @@ it("rolls back a failed deploy, applies each pending release once and refuses an
           .map(({ upgrade }, i) => `${start + i + 1}|${upgrade}`)
           .join("\n"),
       );
+      expect(
+        await query("SELECT name, stamp FROM clockgrove_release.named_upgrades ORDER BY name"),
+      ).toBe(current.upgrades.map(([name]) => `${name}|${current.stamp}`).join("\n"));
     }
     await execute(`COMMENT ON SCHEMA clockgrove IS 'clockgrove baseline sha256:${unknown}'`);
     const refused = await deploy();

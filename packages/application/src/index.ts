@@ -37,6 +37,7 @@ export * from "./journal.js";
 export * from "./journal-reader.js";
 export * from "./journal-verification.js";
 export * from "./lifecycle-workflows.js";
+export * from "./live-partition.js";
 export * from "./logging.js";
 export * from "./mcp-arguments.js";
 export * from "./mcp-bindings.js";
@@ -75,6 +76,7 @@ export * from "./snapshots.js";
 export * from "./timeline-branches.js";
 export * from "./timeline-clock.js";
 export * from "./timeline-forks.js";
+export * from "./visitor-bring.js";
 export * from "./visitor-command.js";
 export {
   publicVisitorInventory,

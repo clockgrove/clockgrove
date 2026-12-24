@@ -12,6 +12,8 @@ import {
   installLocalSpend,
 } from "@clockgrove/model-gateway";
 import { expect, it, vi } from "vitest";
+import { caveDecisions } from "../local/cave-decisions.js";
+import { hintDecisions, refereeDecisions } from "../local/referee-decisions.js";
 import { localSpend } from "../local/spend.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { FIXTURE_PACK } from "../local/world-pack.js";
@@ -155,6 +157,59 @@ it("charges known usage and unknown cost to one cent, then continues play withou
     } finally {
       await rm(pack, { recursive: true, force: true });
     }
+  }
+});
+
+it("asks the priced decision model for a cave choice, a hint and a player's own words", async () => {
+  const asked: (string | null)[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const sent = await new Response(init.body).text();
+    asked.push(new Headers(init.headers).get("ai-model-id"));
+    // The first option is certain, whatever the question lists.
+    const labels = Object.keys(JSON.parse(sent).questions.q.criteria);
+    return Response.json({
+      answers: {
+        q: {
+          type: "choice",
+          choice: labels[0],
+          probabilities: Object.fromEntries(labels.map((label, index) => [label, index ? 0 : 1])),
+        },
+      },
+      usage: { inputTokens: 1000, outputTokens: 1 },
+    });
+  });
+  try {
+    const scope = { tenantId: "t", worldId: "w" };
+    const spend = localSpend(key, 100_000, "owner");
+    const option = (name: string) => ({ key: name, description: name });
+    await caveDecisions(
+      scope,
+      spend,
+      100_000,
+    )(
+      { pointId: "p", actorId: "a", options: ["none", "go"].map(option), fallback: "none" },
+      { visitor: "Ada", perceived: [] },
+    );
+    await hintDecisions(
+      scope,
+      spend,
+      100_000,
+    )({ key: "k", text: "Look up.", seen: [], unseen: [] });
+    expect(
+      await refereeDecisions(
+        scope,
+        spend,
+        100_000,
+      )({
+        action: "Sing.",
+        conditions: [],
+        scene: { things: [], people: [], exits: [] },
+        offers: [{ kind: "act", act: { kind: "wait" } }],
+      }),
+    ).toEqual({ kind: "none" });
+    expect(asked).toEqual(Array(3).fill("perplexity/pplx-decider-v1.3"));
+  } finally {
+    vi.unstubAllGlobals();
   }
 });
 

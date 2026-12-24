@@ -81,17 +81,27 @@ export * from "./postgres-usage-admission.js";
 export * from "./postgres-usage-webhooks.js";
 export * from "./postgres-visitor-moderation.js";
 export {
+  beginMediaDeletion,
+  broughtMediaWords,
   currentVisitorAnchor,
   currentVisitorInventory,
   currentVisitorSenses,
   currentVisitorTransition,
   currentVisitorView,
+  type DeletableMedia,
+  deletableMedia,
+  erasedObjectsDeleted,
+  forgetBroughtMedia,
+  MEDIA_ITEM_LOCK,
+  type MediaDeletionScope,
   presentVisitors,
   replayVisitorAnchor,
   replayVisitorRoute,
   scenePossessions,
   sceneVisitorAnchor,
   sceneVisitorAnchors,
+  sweepForgottenMedia,
+  withdrawnThings,
 } from "./postgres-visitors.js";
 export * from "./postgres-wake-triage.js";
 export * from "./postgres-world-command.js";

@@ -183,8 +183,8 @@ and names the differing parts, or says the difference is in what the database ho
    `simulate diff <expected> <actual>` ([CLI](cli.md#simulate-diff-a-b)). For one scenario's base
    output, run `pnpm run goldens:regenerate --scenario=<pack>/<name>` on the base commit
    (`git stash`, `git switch --detach <base>`, then back), the pack as its `replay` line prints it
-   (`fixture/reference/memory-answers`; `<pack>/long-runs/<name>` for a long run). It replays just that,
-   keeping its output beside the change's in `.scenario-outputs/`.
+   (`fixture/reference/memory-answers`; `<pack>/long-runs/<name>` for a long run). Its output
+   stays beside the change's in `.scenario-outputs/`.
 
 Only branches changing the same scenario conflict (`merge.journey.test.ts`); take either side and
 regenerate.
@@ -194,9 +194,10 @@ regenerate.
 A unit is a scenario, a pack's checks, a long run or a frozen fixture scenario. Its inputs are four digests: the pack (`manifest.json` and
 `resources/`), the scenario, the committed reference, and the simulation code (each file esbuild bundles
 from `scripts/lib/golden-replay-worker.mjs` and `cli/worker.ts`, plus tool versions). A unit whose digests match a proof in the git-ignored ledger
-(`.scenario-outputs/goldens-proofs/`, or `--proofs=<dir>`) is skipped; others replay, with the reason.
-A proof holds the digests read before its replay, kept only if unchanged at the end. A `worlds/`
-scenario's proof names the rules that emitted an intent, so every run checks `rule-intent-coverage`.
+(`.scenario-outputs/goldens-proofs/`, or `--proofs=<dir>`) is skipped; others replay.
+A proof's digests are read before its replay and must still hold after it. A `worlds/` scenario's
+proof names the rules that emitted intents (`rule-intent-coverage`).
+Nothing replays when no input differs from `origin/main`, unless `--all` is given.
 
 Replays run side by side, longest first, at most `os.availableParallelism()` or available memory at
 1.5 GiB each (934 MiB, the largest Node budget in `qualify-wave1-long-runs.mjs`,
@@ -230,3 +231,5 @@ measures them; they are not in the bundle or the reference.
 planted defect must fail with a message naming the pack and the check: a mismatched reference (naming the
 run, the part and the kept output), a missing reference, and an engine source that uses a pack identity
 or a reference-world name.
+
+[word-budget]: # (2030)

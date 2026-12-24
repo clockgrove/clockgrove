@@ -120,3 +120,5 @@ declares a dwell, the time is exactly one dwell after `enteredAt`, and `remainsI
 
 `isArrivalExit` names the exit a movement reports at completion for a region its last waypoint lies
 inside.
+
+[word-budget]: # (1030)

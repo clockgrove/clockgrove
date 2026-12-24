@@ -39,3 +39,5 @@ hashes.
 - The run prints one line, `Clockgrove component evidence: ` followed by the absolute directory.
 - A new section gets its own `<section>.json`, or per-runtime files when both bodies exceed
   768 KiB.
+
+[word-budget]: # (400)

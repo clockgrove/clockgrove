@@ -37,3 +37,5 @@ Unit tests are scaffolding, deleted before handoff unless they sit in a `unitTes
 ## Reject
 
 Provider SDK types in domain contracts, unbranded string IDs at boundaries, hidden clock or randomness in reducers, direct SQL from unrelated layers, generic retry around non-idempotent effects, `any` to dodge a contract, mutable ledger or history rows, package cycles, unrecorded hand-written protocol or codec code.
+
+[word-budget]: # (670)

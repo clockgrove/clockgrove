@@ -4,18 +4,24 @@ import type { ScheduledItem, ScheduleQueue, WorldScheduledPayload } from "@clock
 import {
   canonicalBytes,
   createScheduleQueue,
+  RowStoreError,
   sha256Hex,
+  WORLD_HEADER_KEY,
+  WORLD_HEADER_TABLE,
+  worldRows,
   worldStateFingerprint,
+  worldValueFromRows,
 } from "@clockgrove/kernel";
 
 import type { CanonicalNode } from "./canonical-node.js";
 import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 
 /**
- * Version 2 keeps the world state, the named random state and the hash of the schedule queue in the
- * document; the queue itself is stored as one row per scheduled occurrence (Wave 2 plan §7.3).
+ * Version 3 keeps the world's header row, the named random state and the hash of the schedule queue in
+ * the document. Every other row of the world (one per thing and per-thing record, issue 1964) is
+ * stored on its own, as each scheduled occurrence is (Wave 2 plan §7.3).
  */
-export const PARTITION_STATE_DOCUMENT_VERSION = 2;
+export const PARTITION_STATE_DOCUMENT_VERSION = 3;
 const DOCUMENT_KIND = "clockgrove.partition-state";
 
 /**
@@ -46,17 +52,29 @@ export interface EncodedScheduleItem {
   readonly itemHash: string;
 }
 
-/** A state document as stored: its canonical node, its schedule rows and the hashes that verify them. */
+/** One row of a stored world: its table and key, and the typed canonical node of its value. */
+export interface EncodedStateRow {
+  readonly table: string;
+  readonly key: string;
+  readonly value: CanonicalNode;
+}
+
+/**
+ * A partition's state as stored: the canonical node of its document, the world's rows, its schedule
+ * rows and the hashes that verify them.
+ */
 export interface EncodedPartitionState {
   /** The kernel revision; the partition revision clients see. */
   readonly revision: bigint;
   readonly simulationTime: bigint;
   readonly documentVersion: number;
   readonly document: CanonicalNode;
-  /** Lowercase hex SHA-256 of the canonical bytes of the whole document. */
+  /** Lowercase hex SHA-256 of the canonical bytes of the document, which leaves the rows out. */
   readonly documentHash: string;
-  /** Lowercase hex SHA-256 of the canonical bytes of `state`, as the simulator reports it. */
+  /** The state hash the simulator reports (`worldStateHash`); it covers the header and every row. */
   readonly stateHash: string;
+  /** Every row of the physical state but its header, sorted by table then key. */
+  readonly rows: readonly EncodedStateRow[];
   /** The pending schedule rows, in the kernel's queue order. */
   readonly schedules: readonly EncodedScheduleItem[];
 }
@@ -200,23 +218,59 @@ export function encodeScheduleItem(
   };
 }
 
-/** The `public_scene` state document: the physical state only (see `encodePartitionCognition`). */
-export function encodePartitionState(document: PartitionStateDocument): EncodedPartitionState {
+const byAddress = (left: EncodedStateRow, right: EncodedStateRow): number =>
+  left.table < right.table
+    ? -1
+    : left.table > right.table
+      ? 1
+      : left.key < right.key
+        ? -1
+        : left.key > right.key
+          ? 1
+          : 0;
+
+/** The rows of a state's physical part, encoded and sorted, and the header row left out of them. */
+export function encodePartitionRows(state: WorldState): {
+  readonly header: unknown;
+  readonly rows: readonly EncodedStateRow[];
+} {
+  let header: unknown;
+  const rows: EncodedStateRow[] = [];
+  for (const [table, key, value] of worldRows(physicalWorldState(state)))
+    if (table === WORLD_HEADER_TABLE) header = value;
+    else rows.push({ table, key, value: encodeCanonicalNode(value) });
+  return { header, rows: rows.sort(byAddress) };
+}
+
+/** The stored document over the physical state's header row, with the schedule rows beside it. */
+export function encodeStateDocument(
+  header: unknown,
+  document: Omit<PartitionStateDocument, "state">,
+): Pick<EncodedPartitionState, "documentVersion" | "document" | "documentHash" | "schedules"> {
   const value = {
     kind: DOCUMENT_KIND,
     version: PARTITION_STATE_DOCUMENT_VERSION,
-    state: physicalWorldState(document.state),
+    header,
     randomState: document.randomState,
     schedulesHash: scheduleQueueHash(document.schedules),
   };
   return {
-    revision: document.state.revision,
-    simulationTime: document.state.simulationTime,
     documentVersion: PARTITION_STATE_DOCUMENT_VERSION,
     document: encodeCanonicalNode(value),
     documentHash: sha256Hex(canonicalBytes(value)),
-    stateHash: worldStateHash(document.state),
     schedules: document.schedules.map(encodeScheduleItem),
+  };
+}
+
+/** The `public_scene` state: the physical state only (see `encodePartitionCognition`). */
+export function encodePartitionState(document: PartitionStateDocument): EncodedPartitionState {
+  const { header, rows } = encodePartitionRows(document.state);
+  return {
+    revision: document.state.revision,
+    simulationTime: document.state.simulationTime,
+    ...encodeStateDocument(header, document),
+    stateHash: worldStateHash(document.state),
+    rows,
   };
 }
 
@@ -271,28 +325,13 @@ function decodeScheduleItem(row: EncodedScheduleItem): ScheduledItem<WorldSchedu
   return value as unknown as ScheduledItem<WorldScheduledPayload>;
 }
 
-/** Verify the stored material document independently of the external queue needed to resume execution. */
-export function decodeStoredPartitionDocument(stored: Omit<EncodedPartitionState, "schedules">) {
-  if (stored.documentVersion !== PARTITION_STATE_DOCUMENT_VERSION) {
-    throw new PartitionStateIntegrityError("malformed-document");
-  }
-  const value = decodeNode(stored.document);
-  if (
-    !isRecord(value) ||
-    value.kind !== DOCUMENT_KIND ||
-    value.version !== PARTITION_STATE_DOCUMENT_VERSION ||
-    !isRecord(value.state) ||
-    typeof value.randomState !== "string" ||
-    typeof value.schedulesHash !== "string"
-  ) {
-    throw new PartitionStateIntegrityError("malformed-document");
-  }
-  if (sha256Hex(canonicalBytes(value)) !== stored.documentHash) {
-    throw new PartitionStateIntegrityError("document-hash-mismatch");
-  }
-  const state = value.state as unknown as WorldState;
-  // A document written before issue 483 still embeds the cognition its whole-state hash covers; any
-  // document written since is physical, hashed as such, with its cognition in a separate record.
+/** Whether a decoded state has the hash, revision and time it was stored under. */
+export function verifyDecodedState(
+  state: WorldState,
+  stored: Pick<EncodedPartitionState, "stateHash" | "revision" | "simulationTime">,
+): void {
+  // A state written before issue 483 still embeds the cognition its whole-state hash covers; any
+  // state written since is physical, hashed as such, with its cognition in a separate record.
   const legacy = state.scriptedCognition !== undefined;
   if (
     legacy
@@ -304,12 +343,84 @@ export function decodeStoredPartitionDocument(stored: Omit<EncodedPartitionState
   if (state.revision !== stored.revision || state.simulationTime !== stored.simulationTime) {
     throw new PartitionStateIntegrityError("revision-mismatch");
   }
-  return { state, randomState: value.randomState, schedulesHash: value.schedulesHash };
 }
 
 /**
- * Decodes a stored state document and its schedule rows and verifies them: the document hash over the
- * decoded value, the state hash, the stored revision, each row against its item, and the rebuilt queue
+ * A stored document of the given version, verified against its hash: its body (the world's header, or
+ * a snapshot's whole state), its random state and its schedule hash.
+ */
+export function decodeStateDocument(
+  stored: Pick<EncodedPartitionState, "documentVersion" | "document" | "documentHash">,
+  version: number,
+  body: "header" | "state",
+) {
+  if (stored.documentVersion !== version) {
+    throw new PartitionStateIntegrityError("malformed-document");
+  }
+  const value = decodeNode(stored.document);
+  if (
+    !isRecord(value) ||
+    value.kind !== DOCUMENT_KIND ||
+    value.version !== version ||
+    !isRecord(value[body]) ||
+    typeof value.randomState !== "string" ||
+    typeof value.schedulesHash !== "string"
+  ) {
+    throw new PartitionStateIntegrityError("malformed-document");
+  }
+  if (sha256Hex(canonicalBytes(value)) !== stored.documentHash) {
+    throw new PartitionStateIntegrityError("document-hash-mismatch");
+  }
+  return {
+    body: value[body],
+    randomState: value.randomState,
+    schedulesHash: value.schedulesHash,
+  };
+}
+
+/**
+ * What a stored document's header holds of the world, without its rows: every part of the state but
+ * the per-thing collections. The document hash verifies it; only the whole state has a state hash.
+ */
+export function decodeStoredPartitionHeader(
+  stored: Pick<
+    EncodedPartitionState,
+    "documentVersion" | "document" | "documentHash" | "revision" | "simulationTime"
+  >,
+): Partial<WorldState> & Pick<WorldState, "simulationTime"> {
+  const { body } = decodeStateDocument(stored, PARTITION_STATE_DOCUMENT_VERSION, "header");
+  if (!isRecord(body.state)) throw new PartitionStateIntegrityError("malformed-document");
+  const state = body.state as unknown as WorldState;
+  if (state.revision !== stored.revision || state.simulationTime !== stored.simulationTime)
+    throw new PartitionStateIntegrityError("revision-mismatch");
+  return state;
+}
+
+/** Verify the stored material state independently of the external queue needed to resume execution. */
+export function decodeStoredPartitionDocument(stored: Omit<EncodedPartitionState, "schedules">) {
+  const { body, randomState, schedulesHash } = decodeStateDocument(
+    stored,
+    PARTITION_STATE_DOCUMENT_VERSION,
+    "header",
+  );
+  let state: WorldState;
+  try {
+    state = worldValueFromRows([
+      [WORLD_HEADER_TABLE, WORLD_HEADER_KEY, body],
+      ...stored.rows.map(({ table, key, value }) => [table, key, decodeNode(value)] as const),
+    ]);
+  } catch (error) {
+    if (error instanceof RowStoreError)
+      throw new PartitionStateIntegrityError("malformed-document");
+    throw error;
+  }
+  verifyDecodedState(state, stored);
+  return { state, randomState, schedulesHash };
+}
+
+/**
+ * Decodes a stored state document, its world rows and its schedule rows and verifies them: the
+ * document hash over the decoded value, the state hash over the header and every row, the stored revision, each row against its item, and the rebuilt queue
  * against the document's schedule hash (so a dropped, added or changed row is reported). The
  * partition's cognition record, when the reader could read it, is verified and joined into the state; a
  * document written before issue 483 keeps the cognition it embeds, under its whole-state hash. Any difference throws `PartitionStateIntegrityError`.
@@ -318,11 +429,20 @@ export function decodePartitionState(
   stored: EncodedPartitionState,
   cognition?: EncodedPartitionCognition,
 ): PartitionStateDocument {
-  const { state, randomState, schedulesHash } = decodeStoredPartitionDocument(stored);
+  return resumePartitionState(decodeStoredPartitionDocument(stored), stored.schedules, cognition);
+}
+
+/** A verified state with its queue, rebuilt and checked, and its private cognition joined in. */
+export function resumePartitionState(
+  decoded: ReturnType<typeof decodeStoredPartitionDocument>,
+  rows: readonly EncodedScheduleItem[],
+  cognition?: EncodedPartitionCognition,
+): PartitionStateDocument {
+  const { state, randomState, schedulesHash } = decoded;
   const legacy = state.scriptedCognition !== undefined;
   let schedules: ScheduleQueue<WorldScheduledPayload>;
   try {
-    schedules = createScheduleQueue(stored.schedules.map(decodeScheduleItem));
+    schedules = createScheduleQueue(rows.map(decodeScheduleItem));
   } catch (error) {
     if (error instanceof PartitionStateIntegrityError) throw error;
     throw new PartitionStateIntegrityError("schedule-mismatch");
@@ -366,4 +486,60 @@ export function scheduleChanges(
       .map(({ scheduleId, idempotencyKey }) => ({ scheduleId, idempotencyKey })),
     put: after.filter((item) => previous.get(key(item)) !== item.itemHash),
   };
+}
+
+/**
+ * The world rows an act changed: `put` are new or changed, `removed` left the world. A commit writes
+ * these and no other row, so its size follows the act and never the world.
+ */
+export interface StateRowChanges {
+  readonly put: readonly EncodedStateRow[];
+  readonly removed: readonly Pick<EncodedStateRow, "table" | "key">[];
+}
+
+/** Whether two canonical nodes are the same value. */
+function sameNode(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+  return left.every((item, index) => sameNode(item, right[index]));
+}
+
+/** The changes that turn the rows of `before` into those of `after`; both are sorted by address. */
+export function stateRowChanges(
+  before: readonly EncodedStateRow[],
+  after: readonly EncodedStateRow[],
+): StateRowChanges {
+  const put: EncodedStateRow[] = [];
+  const removed: Pick<EncodedStateRow, "table" | "key">[] = [];
+  let at = 0;
+  const leave = ({ table, key }: EncodedStateRow) => removed.push({ table, key });
+  for (const row of after) {
+    while (at < before.length && byAddress(before[at]!, row) < 0) leave(before[at++]!);
+    const old = before[at];
+    if (old !== undefined && byAddress(old, row) === 0) {
+      at += 1;
+      if (sameNode(old.value, row.value)) continue;
+    }
+    put.push(row);
+  }
+  for (; at < before.length; at += 1) leave(before[at]!);
+  return { put, removed };
+}
+
+/** A partition's world rows as PostgreSQL returns them, `[table, key, value]` each, sorted by address. */
+export function decodeStateRows(value: unknown): readonly EncodedStateRow[] {
+  if (!Array.isArray(value)) throw new PartitionStateIntegrityError("malformed-document");
+  return value
+    .map((row: unknown): EncodedStateRow => {
+      if (
+        !Array.isArray(row) ||
+        row.length !== 3 ||
+        typeof row[0] !== "string" ||
+        typeof row[1] !== "string" ||
+        !Array.isArray(row[2])
+      )
+        throw new PartitionStateIntegrityError("malformed-document");
+      return { table: row[0], key: row[1], value: row[2] as CanonicalNode };
+    })
+    .sort(byAddress);
 }

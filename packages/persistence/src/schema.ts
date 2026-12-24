@@ -206,6 +206,30 @@ export const partitionStates = clockgrove.table(
   (table) => [primaryKey({ columns: [table.tenantId, table.timelineId, table.partitionId] })],
 );
 
+/** One row per thing and per-thing record of a partition's world; the state document holds the rest. */
+export const partitionStateRows = clockgrove.table(
+  "partition_state_rows",
+  {
+    tenantId: text("tenant_id").notNull(),
+    timelineId: text("timeline_id").notNull(),
+    partitionId: text("partition_id").notNull(),
+    collection: text("collection").notNull(),
+    rowKey: text("row_key").notNull(),
+    value: jsonb("value").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.tenantId,
+        table.timelineId,
+        table.partitionId,
+        table.collection,
+        table.rowKey,
+      ],
+    }),
+  ],
+);
+
 /** One row per scheduled occurrence of a partition; `pending` rows are the kernel's queue (§7.3). */
 export const partitionSchedules = clockgrove.table(
   "partition_schedules",

@@ -103,16 +103,20 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
           .map(Number);
         // Transactions and statements are literal: the claim adds 4 and 19 to the first entry. The
         // clock commands go into the place's batches (issue 1968). Each act's entry counts the
-        // place's load it starts (1 and 11) and the batch call it leads (1 and 1). Each
+        // place's load it starts (1 and 12) and the batch call it leads (1 and 1). Each
         // kernel transaction reads the partition's private cognition record as the world owner: one
         // SELECT between two transaction-local set_config calls, 3 statements (issue 483). The alarm's
         // and catch-up step's routine decisions read the scripted memory, so each writes one more
         // statement there: the decisions' private read records (issue 483, part 3).
-        const points = await drain();
+        const drained = await drain();
+        // The Workflow records its own start, beside the alarm that launched it, in either order.
+        const started = ([name]: (typeof drained)[number]) => name === "catch_up_starts";
+        expect(drained.filter(started)).toEqual([["catch_up_starts", "workflow", 1]]);
+        const points = drained.filter((point) => !started(point));
         expect(points).toEqual([
           ["owner_initializations", "rehydrated", 1],
           ...batched("clock", policy!, 0, 0),
-          ...settled("command", 0, 0, 0, [7, 31]),
+          ...settled("command", 0, 0, 0, [7, 32]),
           ...batched("clock", resume!, 0, 0),
           ...settled("command", 0, 0, 0, [1, 1]),
           ...settled("reconcile-alarm", 0, 0, 0, [1, 5]),
@@ -162,7 +166,7 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         expect(await drain()).toEqual([
           ["owner_initializations", "rehydrated", 1],
           ...batched("clock", 1, 0, 0),
-          ...settled("command", 0, 0, 0, [7, 31]),
+          ...settled("command", 0, 0, 0, [7, 32]),
         ]);
       });
     },
@@ -240,6 +244,73 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         await act("running-after-alarm");
         // The clock commands loaded the place; nothing since read it again.
         expect((await memory()).loads).toBe(1);
+      });
+    },
+    60_000,
+  );
+
+  it.skipIf(!isNativeWorldOwnerChild())(
+    "puts an act that arrives during an alarm's or a catch-up's write into the next batch, ahead of the due work left",
+    async () => {
+      await withNativeWorldOwner(async (owner) => {
+        const query = new URLSearchParams(owner.scope).toString();
+        const read = async <T>(path: string) => (await owner.request(path, null)).body as T;
+        const batches = async () =>
+          (await read<{ batches: string[][] }>(`/scene/place-memory?${query}`)).batches;
+        const act = async (key: string, rainIntensity: number) => {
+          const command = {
+            ...advanceCommand(owner.world, key, 0n, null),
+            type: "world.weather.set",
+            payload: { schemaVersion: 2, rainIntensity },
+          };
+          return { id: command.commandId, answer: owner.submit(command) };
+        };
+        const held = (expected: Readonly<Record<string, unknown>>) =>
+          expect
+            .poll(() => read(`/scene/place-held?${query}`), { timeout: 30_000, interval: 50 })
+            .toMatchObject(expected);
+        // Its due work's write is held open: the act that arrives then steps at once (the lane is
+        // free again while both wait), and the batch written next is the one that holds it.
+        const arrivesDuringWrite = async (key: string, rainIntensity: number) => {
+          await held({ held: true, active: null, depth: 1 });
+          const { id, answer } = await act(key, rainIntensity);
+          await held({ held: true, active: null, depth: 2 });
+          await read(`/scene/place-hold?${query}`);
+          expect((await answer).status).toBe(200);
+          return id;
+        };
+
+        await new AutonomousScenarioDriver(owner, "restart", Promise.resolve()).start();
+        await configureAutonomousOwner(owner, 1_000_000_000n, 4, false);
+        expect((await (await act("during-loads", 1000)).answer).status).toBe(200);
+
+        // Two minutes behind, so more than one deadline is due in one activation.
+        await configureAutonomousOwner(owner, 1_000_120_000n, 4, false, false, false);
+        await batches();
+        await read(`/scene/place-hold?${query}&skip=0`);
+        const alarm = owner.request("/advance-clock", owner.scope);
+        const duringAlarm = await arrivesDuringWrite("during-alarm", 2000);
+        expect((await alarm).status).toBe(200);
+        const fromAlarm = await batches();
+        expect(fromAlarm[0]).not.toContain(duringAlarm);
+        expect(fromAlarm[1]).toContain(duringAlarm);
+
+        // Five minutes behind: the alarm's one command leaves the rest to its Workflow's step, the
+        // second batch written, which is held.
+        await configureAutonomousOwner(owner, 1_000_420_000n, 1, false, true, false);
+        await read(`/scene/place-hold?${query}&skip=1`);
+        expect((await owner.request("/advance-clock", owner.scope)).status).toBe(200);
+        const duringCatchUp = await arrivesDuringWrite("during-catch-up", 3000);
+        await waitForOwnerSql(
+          owner.sql,
+          "SELECT count(*) FROM clockgrove.partition_states WHERE catch_up_run_id IS NOT NULL",
+          "0",
+          30_000,
+        );
+        const fromCatchUp = await batches();
+        expect(fromCatchUp[1]).not.toContain(duringCatchUp);
+        expect(fromCatchUp[2]).toContain(duringCatchUp);
+        expect((await read<{ loads: number }>(`/scene/place-memory?${query}`)).loads).toBe(1);
       });
     },
     60_000,

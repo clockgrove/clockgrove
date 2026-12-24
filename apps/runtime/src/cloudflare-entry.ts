@@ -75,12 +75,16 @@ import {
   activationEventPage,
   activationEventSubscribers,
   activationPerceptionSubscribers,
+  beginMediaDeletion,
   type CognitiveEmbeddingRoute,
   controlPreviewRun,
   conversationMessageLimit,
   currentTrace,
   currentVisitorTransition,
+  deletableMedia,
   type EffectIntentMetadata,
+  erasedObjectsDeleted,
+  forgetBroughtMedia,
   freshTraceId,
   ingestionArtifactStore,
   PostgreSqlActivations,
@@ -116,6 +120,7 @@ import {
   type SelfCapabilityResult,
   sessionSelfResults,
   settlePreviewRun,
+  sweepForgottenMedia,
   WebCryptoKeyring,
   WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
@@ -205,7 +210,9 @@ import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-cloc
 import { composeMcpOperator } from "./mcp-composition.js";
 import {
   type MediaDeskPort,
+  type MediaDeskService,
   mediaDeskConfig,
+  mediaDeskFetch,
   mediaDeskSigner,
   PostgreSqlMediaItems,
   PostgreSqlMediaTickets,
@@ -224,6 +231,7 @@ import {
   PostgreSqlWorldStatusReader,
   readWorldDirectory,
   readWorldReadiness,
+  scenePolicy,
 } from "./observation.js";
 import type { OwnerActivation } from "./owner-activation.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
@@ -243,6 +251,7 @@ import {
 import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 import { preparePreviewExperiment } from "./preview-experiment.js";
 import { fastForwardPreviewPair } from "./preview-fast-forward.js";
+import { hostedReferee } from "./private-game-referee.js";
 import { privateGamePersonalDetailsWorld } from "./private-games.js";
 import {
   type ProbeBinding,
@@ -322,7 +331,7 @@ import { admitSpaceSpend } from "./usage-admission.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
 import type { refereeModel } from "./visitor-referee.js";
-import { allowedMediaOf, bringingOf } from "./visitors.js";
+import { allowedMediaOf, bringingOf, guestMediaOf } from "./visitors.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
@@ -500,8 +509,67 @@ function mediaDeskPort(
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaTickets(client)),
       ),
-    fetch: (input, init) => fetch(input, init),
+    brought: {
+      find: (authorization, asked, key) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          deletableMedia(client, authorization, asked, key),
+        ),
+      begin: (authorization, asked, item) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          beginMediaDeletion(client, authorization, asked, item),
+        ),
+      forget: (authorization, asked, item, own) =>
+        withHyperdrivePostgreSqlClient(connection, async (client) => {
+          const { brought, stored } = await withClientTransaction(
+            client,
+            { authorization },
+            async () => {
+              const forgotten = await forgetBroughtMedia(client, authorization, asked, item);
+              if (own !== undefined)
+                await new PostgreSqlMediaItems(client).settleHere(
+                  authorization,
+                  asked as RuntimeScope,
+                  own,
+                  "erased",
+                );
+              return forgotten;
+            },
+          );
+          await deleteErasedObjects(env, client, stored, authorization);
+          return brought;
+        }),
+    },
+    fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
   };
+}
+
+/** Deletes erased artifacts too large for a row from the bucket, then records that they are gone. */
+async function deleteErasedObjects(
+  env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET">,
+  client: PostgreSqlClient,
+  keys: readonly string[],
+  authorization?: RuntimeAuthorizationContext,
+): Promise<void> {
+  if (keys.length === 0) return;
+  const bucket = env.ARTIFACTS_BUCKET;
+  if (bucket === undefined) throw new Error("artifact bucket unavailable");
+  for (const key of keys) await workersR2Eraser(bucket).delete(key);
+  await withClientTransaction(client, authorization ? { authorization } : {}, () =>
+    erasedObjectsDeleted(client, keys),
+  );
+}
+
+/**
+ * Finishes the deletion of photos and recordings (issue 1930) without anyone coming back: what a
+ * turn stored after its memory was forgotten is erased, and erased artifacts leave the bucket.
+ */
+export async function sweepDeletedMedia(env: RuntimeEnvironment) {
+  if (!env.HYPERDRIVE?.connectionString) return undefined;
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, async (client) => {
+    const stored = await sweepForgottenMedia(client);
+    await deleteErasedObjects(env, client, stored);
+    return { objects: stored.length };
+  });
 }
 
 /** A shared world's door: the space and admission are the calling member's. */
@@ -532,60 +600,85 @@ const privateGamePersonalDetailsPort =
     );
 
 /**
+ * One private-game definition's model calls under `source`: usage-admitted and settled in the
+ * world's PostgreSQL as the world's system principal, in the definition's first space, as the
+ * personal-details door's, and accounted under `feature`.
+ */
+function privateGameUsage(
+  env: RuntimeEnvironment,
+  definition: PrivateGameDefinition,
+  source: "private_character" | "private_referee",
+  feature: string,
+) {
+  const { tenantId, worldId, timelineId } = definition.state;
+  const scope = decodeBrowserScope({
+    tenantId,
+    worldId,
+    timelineId,
+    spaceId: definition.policy.spaceDefinitions[0]?.id ?? "",
+  }) as RuntimeScope;
+  const world = {
+    tenantId: scope.tenantId,
+    principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+    privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+  };
+  const owner = <T>(run: (owner: PostgreSqlCommandOwner) => Promise<T>) =>
+    withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", run);
+  const connect = shadowAccountingConnection(runtimeConnection(env), (write) => {
+    waitUntil(
+      write.catch(() => {
+        console.error(JSON.stringify({ event: `${feature}-accounting-failed` }));
+      }),
+    );
+  });
+  return {
+    scope,
+    gateway: worldModelGateway(env),
+    accounting: featureAccounting(connect, scope, feature),
+    admit: async (call: string) =>
+      admitSpaceSpend(
+        await owner((it) => it.personalDetailsAdmission(world, scope, call, source)),
+        globalThis.fetch,
+        () => env.USAGE_WEBHOOK_SECRET,
+      ),
+    // Settlement is idempotent by call, so a failed one is retried under the same call; one that
+    // still fails is logged for recovery before its hold expires.
+    settle: (call: string, usage: TalkUsage) =>
+      waitUntil(
+        settleWithRetry(
+          () => owner((it) => it.settlePersonalDetailsUsage(world, scope, call, usage, source)),
+          { tenantId: scope.tenantId, worldId: scope.worldId, call, usage },
+          undefined,
+          feature,
+        ),
+      ),
+  };
+}
+
+/**
  * A private game's characters' words (issue 1925): through the world's model gateway, each call
- * usage-admitted and settled in the world's PostgreSQL as the world's system principal, in the
- * definition's first space, as the personal-details door's. Without the gateway's key, models are off.
+ * usage-admitted and settled under `private_character`. Without the gateway's key, models are off.
  */
 export const privateGameTalkPort =
-  (env: RuntimeEnvironment, adapter?: RouteAdapter) => (definition: PrivateGameDefinition) => {
-    const { tenantId, worldId, timelineId } = definition.state;
-    const scope = decodeBrowserScope({
-      tenantId,
-      worldId,
-      timelineId,
-      spaceId: definition.policy.spaceDefinitions[0]?.id ?? "",
-    }) as RuntimeScope;
-    const world = {
-      tenantId: scope.tenantId,
-      principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
-      privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
-    };
-    const owner = <T>(run: (owner: PostgreSqlCommandOwner) => Promise<T>) =>
-      withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", run);
-    const connect = shadowAccountingConnection(runtimeConnection(env), (write) => {
-      waitUntil(
-        write.catch(() => {
-          console.error(JSON.stringify({ event: "private-character-accounting-failed" }));
-        }),
-      );
-    });
-    return hostedCharacterTalk({
-      scope,
-      gateway: worldModelGateway(env),
-      accounting: featureAccounting(connect, scope, "private-character"),
+  (env: RuntimeEnvironment, adapter?: RouteAdapter) => (definition: PrivateGameDefinition) =>
+    hostedCharacterTalk({
+      ...privateGameUsage(env, definition, "private_character", "private-character"),
       ...(adapter ? { adapter } : {}),
-      admit: async (call) =>
-        admitSpaceSpend(
-          await owner((it) => it.personalDetailsAdmission(world, scope, call, "private_character")),
-          globalThis.fetch,
-          () => env.USAGE_WEBHOOK_SECRET,
-        ),
-      // Settlement is idempotent by call, so a failed one is retried under the same call; one that
-      // still fails is logged for recovery before its hold expires.
-      settle: (call, usage) =>
-        waitUntil(
-          settleWithRetry(
-            () =>
-              owner((it) =>
-                it.settlePersonalDetailsUsage(world, scope, call, usage, "private_character"),
-              ),
-            { tenantId: scope.tenantId, worldId: scope.worldId, call, usage },
-          ),
-        ),
     });
-  };
 
-/** Retries a private character's settlement under its call, then logs what is left unsettled. */
+/**
+ * A private game's referee for the player's own words (issue 1952): through the world's model
+ * gateway, each call usage-admitted and settled under `private_referee`. Without the gateway's key,
+ * models are off and referee actions are refused `referee-off`.
+ */
+export const privateGameRefereePort =
+  (env: RuntimeEnvironment, adapter?: DecisionAdapter) => (definition: PrivateGameDefinition) =>
+    hostedReferee({
+      ...privateGameUsage(env, definition, "private_referee", "private-referee"),
+      ...(adapter ? { adapter } : {}),
+    });
+
+/** Retries a private game's settlement under its call, then logs what is left unsettled. */
 export async function settleWithRetry(
   settle: () => Promise<void>,
   record: {
@@ -595,6 +688,7 @@ export async function settleWithRetry(
     readonly usage: TalkUsage;
   },
   delays: readonly number[] = [250, 1_000, 4_000],
+  feature = "private-character",
 ): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -602,7 +696,7 @@ export async function settleWithRetry(
     } catch {
       const delay = delays[attempt];
       if (delay === undefined) {
-        console.error(JSON.stringify({ event: "private-character-settle-failed", ...record }));
+        console.error(JSON.stringify({ event: `${feature}-settle-failed`, ...record }));
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, delay));
@@ -1081,12 +1175,18 @@ export async function perceiveScene(
   focus?: PerceptionFocus,
   refer?: SceneReferrer,
 ): Promise<ActorScene> {
-  const { scene, state, visit } = await withHyperdrivePostgreSqlClient(
+  const { scene, state, visit, policy } = await withHyperdrivePostgreSqlClient(
     env.HYPERDRIVE?.connectionString ?? "",
     async (client) => {
-      const { scene, stored } = await new PostgreSqlLivingSceneReader(
-        new PostgreSqlWorldOwnerReader(client),
+      const reader = new PostgreSqlWorldOwnerReader(client);
+      const { scene, stored, authorization } = await new PostgreSqlLivingSceneReader(
+        reader,
       ).observeCanonical(scope, context);
+      // Only a world with plots pays for this read: the actor is told of the ones it tends.
+      const policy =
+        focus?.actorId !== undefined && stored.document.state.plots !== undefined
+          ? await scenePolicy(reader, authorization, scope)
+          : undefined;
       const { worldMembershipId, personaId } = context;
       const visit =
         focus?.actorId &&
@@ -1104,11 +1204,12 @@ export async function perceiveScene(
               throw error;
             })
           : null;
-      return { scene, state: stored.document.state, visit };
+      return { scene, state: stored.document.state, visit, policy };
     },
   );
   // After the connection is released: the reference decision never holds one across a model call.
-  return describeReferredScene(scene, state, focus ?? {}, visit, refer);
+  const seen = { ...focus, ...(policy !== undefined && { policy }) };
+  return describeReferredScene(scene, state, seen, visit, refer);
 }
 
 /**
@@ -1963,6 +2064,8 @@ export interface RuntimeEnvironment {
   readonly BRING_MEDIA?: string;
   /** The optional media desk: "" or `{ url, publicKey }` (docs/protocols/media-desk.md). */
   readonly MEDIA_DESK?: string;
+  /** The desk's own Worker, bound by the deploy that runs it; without it the desk is fetched by URL. */
+  readonly MEDIA_DESK_SERVICE?: MediaDeskService;
   /** The world's private Ed25519 JWK, with which it signs what it asks of the media desk. */
   readonly MEDIA_DESK_SIGNING_JWK?: string;
   /**
@@ -2648,6 +2751,7 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
       environment,
       privateGamePersonalDetailsPort(environment),
       privateGameTalkPort(environment),
+      privateGameRefereePort(environment),
     );
   }
 
@@ -3423,6 +3527,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       // timeline, so a branch read routes and materializes nothing.
       allowedMedia: async (scope, context) =>
         allowedMediaOf(await installedPolicies(scope, context)),
+      guestMedia: async (scope, context) => guestMediaOf(await installedPolicies(scope, context)),
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
@@ -4186,6 +4291,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     ingestion,
     embeddings,
     moderationRetention,
+    deletedMedia,
   ] = await Promise.allSettled([
     processWorldReactionDispatches(env),
     reconcileOpenWorldProvisioning(env),
@@ -4195,6 +4301,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     reconcileOpenIngestion(env),
     reconcileCognitiveEmbeddings(env),
     retireModerationRecords(env),
+    sweepDeletedMedia(env),
   ]);
   if (reactions.status === "rejected") throw reactions.reason;
   if (provisioning.status === "rejected") throw provisioning.reason;
@@ -4204,6 +4311,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (ingestion.status === "rejected") throw ingestion.reason;
   if (embeddings.status === "rejected") throw embeddings.reason;
   if (moderationRetention.status === "rejected") throw moderationRetention.reason;
+  if (deletedMedia.status === "rejected") throw deletedMedia.reason;
   return {
     reactions: reactions.value,
     provisioning: provisioning.value,
@@ -4213,6 +4321,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     ingestion: ingestion.value,
     embeddings: embeddings.value,
     moderationRetention: moderationRetention.value,
+    deletedMedia: deletedMedia.value,
   };
 }
 
@@ -4560,6 +4669,7 @@ export async function recordPerceptionPass(
 ): Promise<{
   readonly continue: boolean;
   readonly recorded: boolean;
+  readonly learned?: readonly string[];
   readonly beliefChecks?: readonly BeliefCheckSubject[];
   readonly salienceCandidates?: readonly SalienceScoringCandidate[];
 }> {

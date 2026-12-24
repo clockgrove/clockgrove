@@ -23,6 +23,7 @@ import {
   PostgreSqlPolicyShadowRetirement,
   PostgreSqlRunRecorder,
   PostgreSqlWorldOwnerReader,
+  stillRemembered,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -185,7 +186,7 @@ export async function policyWakeInputSets(
         client.query(
           `SELECT 'learned:'||belief_id||'@'||revision AS ref, confidence FROM clockgrove.actor_beliefs
        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND status='active'
-         AND belief_id=ANY($5::text[])`,
+         AND belief_id=ANY($5::text[]) ${stillRemembered("revision_event_id")}`,
           [
             scope.tenantId,
             scope.worldId,

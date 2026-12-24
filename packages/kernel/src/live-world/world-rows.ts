@@ -9,6 +9,7 @@ import { fingerprintOfRows } from "./fingerprint.js";
 import { type IndexSteps, PlaceIndexes, type PlaceIndexName } from "./indexes.js";
 import {
   type RowAccessReport,
+  type RowChange,
   type RowObserver,
   type RowSteps,
   RowStore,
@@ -240,10 +241,11 @@ export function worldStateFingerprint(state: WorldState): string {
 }
 
 /**
- * The `WorldState` a set of rows holds, validated as a new state. Whole-state: for restarts and
- * full checks only.
+ * The state value a set of rows holds, put together but not validated as a `WorldState`: for a
+ * store that verifies it by its hash. Refuses a row whose key is not the one its item gives.
+ * Whole-state.
  */
-export function worldStateFromRows(rows: Iterable<Row>): WorldState {
+export function worldValueFromRows(rows: Iterable<Row>): WorldState {
   let header: WorldHeader | undefined;
   let headers = 0;
   const tables = new Map<string, Map<string, unknown>>();
@@ -268,6 +270,10 @@ export function worldStateFromRows(rows: Iterable<Row>): WorldState {
   for (const collection of WORLD_ROW_COLLECTIONS) {
     if (!header.rowed.includes(collection.table)) continue;
     const held = tables.get(collection.table) ?? new Map<string, unknown>();
+    // The state drops the keys, so its hash cannot vouch for them.
+    for (const [key, item] of held)
+      if (!isRecord(item) || collection.key(item) !== key)
+        throw new RowStoreError(`a row of ${collection.table} is not keyed by its item`);
     const keys = header.ordered.includes(collection.table)
       ? rankedKeys(
           collection.table,
@@ -280,7 +286,15 @@ export function worldStateFromRows(rows: Iterable<Row>): WorldState {
     if (second === undefined) state[first] = items;
     else state[first] = { ...(state[first] as Record<string, unknown>), [second]: items };
   }
-  return createWorldState(state as unknown as WorldState);
+  return state as unknown as WorldState;
+}
+
+/**
+ * The `WorldState` a set of rows holds, validated as a new state. Whole-state: for restarts and
+ * full checks only.
+ */
+export function worldStateFromRows(rows: Iterable<Row>): WorldState {
+  return createWorldState(worldValueFromRows(rows));
 }
 
 /**
@@ -373,6 +387,8 @@ export interface LiveRows<TState> {
 export interface LiveWorldSteps extends RowSteps, IndexSteps {
   /** Items put together into a whole `WorldState` from rows, each time someone asked for one. */
   readonly materialized: number;
+  /** Rows noted so that an earlier version can still be read, as acts were staged or undone. */
+  readonly noted: number;
 }
 
 type Changes = ReadonlyMap<string, ReadonlyMap<string, unknown>>;
@@ -390,69 +406,100 @@ function put(state: Record<string, unknown>, collection: RowedCollection, items:
   else state[first] = { ...(state[first] as Record<string, unknown>), [second]: items };
 }
 
-/** `base` with `header` and the changed rows put in: the whole state of a later version. */
-function patch(
-  base: WorldState,
-  header: WorldHeader,
-  changes: Changes,
-  count: (items: number) => void,
-): WorldState {
-  const state: Record<string, unknown> = { ...header.state };
-  for (const collection of WORLD_ROW_COLLECTIONS) {
-    if (!header.rowed.includes(collection.table)) continue;
-    const before = itemsAt(base as unknown as Record<string, unknown>, collection);
-    const changed = changes.get(collection.table);
-    let items = [...before];
-    if (changed !== undefined) {
-      const keyed = new Map(
-        before.map((item) => [collection.key(item as Record<string, unknown>)!, item] as const),
-      );
-      for (const [key, value] of changed)
-        if (value === undefined) keyed.delete(key);
-        else keyed.set(key, value);
-      // An act on a place neither adds, removes nor reorders the items of a collection a policy
-      // orders, so they keep the order they had.
-      const order = header.ordered.includes(collection.table)
-        ? [...keyed.keys()]
-        : [...keyed.keys()].sort(compare);
-      items = order.map((key) => keyed.get(key));
-    }
-    count(items.length);
-    put(state, collection, items);
-  }
-  return createWorldState(state as unknown as WorldState);
+/** One version of a live world, which stays what it was when the world moves on. */
+export interface WorldVersion {
+  /** The whole state once it is put together, else a stand-in holding only the header's fields. */
+  readonly current: () => WorldState;
+  /** The whole state, put together the first time it is read. */
+  readonly state: () => WorldState;
+  /**
+   * One item of a rowed collection (`WORLD_ROW_COLLECTIONS`) by its table and key, without putting the
+   * state together; `undefined` when there is none.
+   */
+  readonly item: (table: string, key: string) => unknown;
+}
+
+/** The thing a version holds under an id. */
+export type ThingLookup = (objectId: string) => WorldState["entities"][number] | undefined;
+
+export const thingsOf =
+  (version: Pick<WorldVersion, "item">): ThingLookup =>
+  (objectId) =>
+    version.item("thing", objectId) as ReturnType<ThingLookup>;
+
+/** The items of one collection in a state, by key. Walks the collection. */
+function itemsIn(state: WorldState, table: string): ReadonlyMap<string, unknown> {
+  const collection = WORLD_ROW_COLLECTIONS.find((candidate) => candidate.table === table);
+  if (collection === undefined) throw new RowStoreError(`rows of an unknown table ${table}`);
+  return new Map(
+    itemsAt(state as unknown as Record<string, unknown>, collection).flatMap((item) => {
+      const key = isRecord(item) ? collection.key(item) : undefined;
+      return key === undefined ? [] : [[key, item] as const];
+    }),
+  );
+}
+
+/** A state no live world holds, read as a version: the first look in a collection indexes it. */
+export function versionOf(state: WorldState): WorldVersion {
+  const tables = new Map<string, ReadonlyMap<string, unknown>>();
+  return Object.freeze({
+    current: () => state,
+    state: () => state,
+    item: (table: string, key: string) => {
+      let items = tables.get(table);
+      if (items === undefined) tables.set(table, (items = itemsIn(state, table)));
+      return items.get(key);
+    },
+  });
+}
+
+/** Where a live world stood when it was held; see `LiveWorld.hold`. */
+export interface WorldHold {
+  readonly changes: () => readonly RowChange[];
+  readonly keep: () => void;
+  readonly undo: () => void;
 }
 
 /**
- * A state of a live world's lineage. One that an act on a place made holds only the rows it
- * changed over the version before it, and is put together into a whole `WorldState` the first time
- * someone reads it.
+ * A state of a live world's lineage. The store's rows are the current version's; every other version
+ * points one step towards it and notes what it held itself in each row that step changed. So an act
+ * notes only its own rows however many came before it, and a version nobody reads any more is
+ * forgotten with its notes.
  */
 class StateVersion {
   #state: WorldState | undefined;
   #standIn: WorldState | undefined;
-  #parent: StateVersion | undefined;
   readonly #header: WorldHeader | undefined;
-  readonly #changes: Changes;
+  #toward: { readonly next: StateVersion; readonly held: Changes } | undefined;
 
   private constructor(
-    state: WorldState | undefined,
-    parent: StateVersion | undefined,
     header: WorldHeader | undefined,
-    changes: Changes,
+    state?: WorldState | undefined,
+    standIn?: WorldState | undefined,
   ) {
-    this.#state = state;
-    this.#parent = parent;
     this.#header = header;
-    this.#changes = changes;
+    this.#state = state;
+    this.#standIn = standIn;
   }
 
   static of(state: WorldState): StateVersion {
-    return new StateVersion(state, undefined, undefined, new Map());
+    return new StateVersion(undefined, state);
   }
 
-  after(header: WorldHeader, changes: Changes): StateVersion {
-    return new StateVersion(undefined, this, header, changes);
+  /** The version a place's rows made, under `header`. */
+  static under(header: WorldHeader): StateVersion {
+    return new StateVersion(header);
+  }
+
+  /** This version, the current one, as another store holding the same rows has it. */
+  copy(): StateVersion {
+    return new StateVersion(this.#header, this.#state, this.#standIn);
+  }
+
+  /** Makes `next` the version the store holds; `held` is what this one held where they differ. */
+  passTo(next: StateVersion, held: Changes): void {
+    next.#toward = undefined;
+    this.#toward = { next, held };
   }
 
   /** The whole state if it is put together, else a stand-in holding only the header's fields. */
@@ -467,25 +514,57 @@ class StateVersion {
     return state !== undefined && (state === this.#state || state === this.#standIn);
   }
 
-  state(count: (items: number) => void): WorldState {
-    if (this.#state !== undefined) return this.#state;
-    const chain: StateVersion[] = [];
+  /** The row this version holds at an address; `rows` holds the current version's. */
+  value(rows: RowStore, table: string, key: string): unknown {
     let at: StateVersion = this;
-    while (at.#state === undefined) {
-      chain.push(at);
-      at = at.#parent!;
+    while (at.#toward !== undefined) {
+      const held = at.#toward.held.get(table);
+      if (held?.has(key)) return held.get(key);
+      at = at.#toward.next;
     }
-    const merged = new Map<string, Map<string, unknown>>();
-    for (const version of chain.reverse())
-      for (const [table, rows] of version.#changes) {
-        let into = merged.get(table);
-        if (into === undefined) merged.set(table, (into = new Map()));
-        for (const [key, value] of rows) into.set(key, value);
+    return rows.value(table, key);
+  }
+
+  item(rows: RowStore, table: string, key: string): unknown {
+    // A collection whose items lack a unique key stays in the header, so it has no rows.
+    const header = decodeHeader(this.value(rows, WORLD_HEADER_TABLE, WORLD_HEADER_KEY));
+    return header.rowed.includes(table)
+      ? this.value(rows, table, key)
+      : itemsIn(header.state as unknown as WorldState, table).get(key);
+  }
+
+  state(rows: RowStore, count: (items: number) => void): WorldState {
+    if (this.#state !== undefined) return this.#state;
+    // What this version holds where the current one differs: the step nearest to it says.
+    const held = new Map<string, Map<string, unknown>>();
+    for (let at = this.#toward; at !== undefined; at = at.next.#toward)
+      for (const [table, values] of at.held) {
+        let into = held.get(table);
+        if (into === undefined) held.set(table, (into = new Map()));
+        for (const [key, value] of values) if (!into.has(key)) into.set(key, value);
       }
-    this.#state = patch(at.#state, this.#header!, merged, count);
-    this.#parent = undefined;
+    this.#state = createWorldState(worldValueFromRows(overlaid(rows.entries(), held)));
+    for (const collection of WORLD_ROW_COLLECTIONS)
+      count(itemsAt(this.#state as unknown as Record<string, unknown>, collection).length);
     return this.#state;
   }
+}
+
+/** `rows` with those `held` names put in, or taken out where it holds `undefined`. */
+function* overlaid(rows: Iterable<Row>, held: Changes): Generator<Row> {
+  for (const row of rows) if (!held.get(row[0])?.has(row[1])) yield row;
+  for (const [table, values] of held)
+    for (const [key, value] of values) if (value !== undefined) yield [table, key, value];
+}
+
+function changesOf(rows: readonly RowChange[], side: "before" | "after"): Changes {
+  const changes = new Map<string, Map<string, unknown>>();
+  for (const row of rows) {
+    let into = changes.get(row.table);
+    if (into === undefined) changes.set(row.table, (into = new Map()));
+    into.set(row.key, row[side]);
+  }
+  return changes;
 }
 
 /** The place's state and the rows it was made of, table by table. */
@@ -555,6 +634,7 @@ export class LiveWorld implements LiveRows<WorldState> {
   readonly #indexes: PlaceIndexes;
   #version: StateVersion;
   #materialized = 0;
+  #noted = 0;
   readonly #count = (items: number): void => {
     this.#materialized += items;
   };
@@ -589,7 +669,7 @@ export class LiveWorld implements LiveRows<WorldState> {
 
   /** The whole live state, put together from the rows first if an act on a place changed them. */
   get state(): WorldState {
-    return this.#version.state(this.#count);
+    return this.#version.state(this.#rows, this.#count);
   }
 
   /** The running fingerprint of the world's rows. */
@@ -611,6 +691,7 @@ export class LiveWorld implements LiveRows<WorldState> {
       ...this.#rows.steps(),
       ...this.#indexes.steps(),
       materialized: this.#materialized,
+      noted: this.#noted,
     });
   }
 
@@ -627,15 +708,41 @@ export class LiveWorld implements LiveRows<WorldState> {
     } catch (error) {
       throw new StagingFailed(error, transaction.rollback());
     }
+    return this.#staged(transaction, StateVersion.of(next));
+  }
+
+  /** The rows `transaction` wrote, which make `next`, for the executor to keep or put back. */
+  #staged(transaction: RowTransaction, next: StateVersion): StagedRows {
+    const base = this.#version;
+    const written = transaction.written();
+    this.#passTo(base, next, written, "before");
+    let open = true;
     return Object.freeze({
       commit: () => {
         const report = transaction.commit();
-        this.#version = StateVersion.of(next);
+        open = false;
+        this.#version = next;
         return report;
       },
-      rollback: () => transaction.rollback(),
+      rollback: () => {
+        if (!open) return transaction.rollback();
+        open = false;
+        this.#passTo(next, base, written, "after");
+        return transaction.rollback();
+      },
       report: () => transaction.report(),
     });
+  }
+
+  /** The store's rows are now `next`'s; `from` held `side` of each row that differs. */
+  #passTo(
+    from: StateVersion,
+    next: StateVersion,
+    rows: readonly RowChange[],
+    side: "before" | "after",
+  ): void {
+    this.#noted += rows.length;
+    from.passTo(next, changesOf(rows, side));
   }
 
   /**
@@ -654,6 +761,80 @@ export class LiveWorld implements LiveRows<WorldState> {
    */
   get current(): WorldState {
     return this.#version.current();
+  }
+
+  /** This version of the world, to read after the world has moved on. */
+  version(): WorldVersion {
+    const version = this.#version;
+    return Object.freeze({
+      current: () => version.current(),
+      state: () => version.state(this.#rows, this.#count),
+      item: (table: string, key: string) => version.item(this.#rows, table, key),
+    });
+  }
+
+  /**
+   * Remembers where the world stands, so its owner can put back acts the kernel kept (a trial, or an
+   * act its journal then refused): `undo` restores the rows, their indexes and the version, and
+   * `changes` lists the rows that differ, which are the rows to store. Holds nest, innermost first.
+   */
+  hold(): WorldHold {
+    const version = this.#version;
+    const rows = this.#rows.hold();
+    return Object.freeze({
+      changes: rows.changes,
+      keep: rows.keep,
+      undo: () =>
+        rows.undo((undone) => {
+          const left = this.#version;
+          if (left === version) return;
+          this.#passTo(left, version, undone, "after");
+          this.#version = version;
+        }),
+    });
+  }
+
+  /**
+   * Moves the clock and nothing else, as a command that runs at a later time does once a lazy
+   * advance found no boundary on the way. Writes the header row alone.
+   */
+  moveClock(simulationTime: WorldState["simulationTime"]): void {
+    const transaction = this.#rows.begin();
+    try {
+      const held = decodeHeader(transaction.read(WORLD_HEADER_TABLE, WORLD_HEADER_KEY));
+      if (simulationTime < (held.state as unknown as WorldState).simulationTime)
+        throw new RowStoreError("a world's clock never moves back");
+      const header: WorldHeader = Object.freeze({
+        ...held,
+        state: Object.freeze({ ...held.state, simulationTime }),
+      });
+      transaction.write(WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header);
+      this.#staged(transaction, StateVersion.under(header)).commit();
+    } catch (error) {
+      transaction.rollback();
+      throw error;
+    }
+  }
+
+  /** The thing with this id as it stands, read alone; `undefined` when there is none. */
+  thing(objectId: string): WorldState["entities"][number] | undefined {
+    return this.#rows.value("thing", objectId) as WorldState["entities"][number] | undefined;
+  }
+
+  /** The header row of the physical state, as `worldRows(physicalWorldState(state))` lists it. */
+  get physicalHeader(): unknown {
+    return physicalHeader(this.#rows.value(WORLD_HEADER_TABLE, WORLD_HEADER_KEY));
+  }
+
+  /**
+   * A live world of its own holding the same state, for another owner to change: no row is hashed
+   * or validated again.
+   */
+  fork(): LiveWorld {
+    const indexes = new PlaceIndexes();
+    const fork = new LiveWorld(this.#version.current(), indexes, this.#rows.fork(indexes.observe));
+    fork.#version = this.#version.copy();
+    return fork;
   }
 
   /** Whether `state` is this world's live state: `state` or `current`. */
@@ -717,7 +898,7 @@ export class LiveWorld implements LiveRows<WorldState> {
     const base = this.#version;
     let staged = false;
     return Object.freeze({
-      state: view === undefined ? base.state(this.#count) : view.state,
+      state: view === undefined ? base.state(this.#rows, this.#count) : view.state,
       ...(view === undefined ? { whole: true } : {}),
       release: () => transaction.rollback(),
       stage: (next: WorldState): StagedPlace<WorldState> => {
@@ -726,27 +907,21 @@ export class LiveWorld implements LiveRows<WorldState> {
         let version: StateVersion;
         try {
           if (view === undefined) {
-            writeWorldRows(transaction, base.state(this.#count), next);
+            writeWorldRows(transaction, base.state(this.#rows, this.#count), next);
             version = StateVersion.of(next);
           } else {
             const { header, changes } = placeChanges(view, next);
             for (const [table, rows] of changes)
               for (const [key, value] of rows) transaction.write(table, key, value);
             transaction.write(WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header);
-            version = base.after(header, changes);
+            version = StateVersion.under(header);
           }
         } catch (error) {
           throw new StagingFailed(error, transaction.rollback());
         }
         return Object.freeze({
-          state: () => version.state(this.#count),
-          commit: () => {
-            const report = transaction.commit();
-            this.#version = version;
-            return report;
-          },
-          rollback: () => transaction.rollback(),
-          report: () => transaction.report(),
+          state: () => version.state(this.#rows, this.#count),
+          ...this.#staged(transaction, version),
         });
       },
     });

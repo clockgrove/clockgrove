@@ -12,6 +12,7 @@ import {
   type RuntimeAuthorizationDenial,
   replayBirth,
   type StoredEvent,
+  shownWithout,
   snapshotCompatibility,
 } from "@clockgrove/application";
 import {
@@ -44,6 +45,7 @@ import {
   PostgreSqlSnapshotStore,
   PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
+  withdrawnThings,
 } from "@clockgrove/persistence";
 import { readObservedHistory, replayHistory } from "./history-replay.js";
 import type { CausalEntryInput } from "./inspector.js";
@@ -241,6 +243,7 @@ export class PostgreSqlFlashbackReader {
         let cut = false;
         let reached: ReplayStart = start;
         let eventsReplayed = 0;
+        const withdrawn = await withdrawnThings(this.client, authorization, partitionScope);
         const to = async (sequence: bigint) => {
           const { source, view } = await replayHistory(
             partitionScope,
@@ -251,7 +254,8 @@ export class PostgreSqlFlashbackReader {
           );
           eventsReplayed += view.eventsApplied;
           reached = source;
-          return view.state;
+          // What a visitor deleted since is shown at no moment; the fold itself still holds it.
+          return shownWithout(view.state, withdrawn);
         };
         for (const block of selected) {
           const inBlock =

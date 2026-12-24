@@ -5,7 +5,6 @@ import {
   type ConsolidationJobScope,
   type ConsolidationPorts,
   type ConsolidationScope,
-  decodeCanonicalNode,
   openConsolidation,
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
@@ -17,7 +16,6 @@ import {
   record,
   string,
 } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
 import {
   beliefPolicyOf,
   CONSOLIDATION_PAGE,
@@ -342,7 +340,6 @@ export async function startDueConsolidation(
   env: ConsolidationEnvironment,
   connect: ConsolidationConnection,
   commit: ConsolidationCadenceCommit,
-  perceivers: readonly string[],
   signal: AbortSignal,
 ): Promise<void> {
   const binding = env.CONSOLIDATION_WORKFLOW;
@@ -350,19 +347,12 @@ export async function startDueConsolidation(
   const simulationTime = Number(commit.simulationTime);
   if (!Number.isSafeInteger(simulationTime)) throw new RangeError("consolidation simulation time");
   const { scope } = commit;
-  const { state } = decodeCanonicalNode(commit.document) as { readonly state: WorldState };
-  const present = new Set(
-    state.entities
-      .filter((entity) => entity.spaceId === scope.spaceId)
-      .map((entity) => entity.objectId as string),
-  );
-  const evidence = perceivers.filter((actor) => present.has(actor));
 
   const start = await connect(async (client) => {
     const installed = await consolidationPolicies(client, scope);
     if (installed === undefined) return [];
     const { policy } = installed;
-    const actorIds = evidence.filter((id) => consolidationOn(policy, id));
+    const actorIds = commit.present.filter((id) => consolidationOn(policy, id));
 
     signal.throwIfAborted();
     const store = consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT);

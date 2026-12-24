@@ -42,3 +42,5 @@ Every file except the approved original is an ordinary Git blob.
 - Do not add clock numerals, robot or AI motifs, gloss or geometric cleanup.
 - Keep the irregular ring spacing, organic bark, bare hour twig and leafy minute branch.
 - Do not auto-trace the raster into a vector; its printed texture is part of the identity.
+
+[word-budget]: # (310)

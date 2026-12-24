@@ -2,7 +2,6 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { canonicalSerialize } from "@clockgrove/kernel";
 import { bindCave, type CaveState } from "../src/cave.js";
 import type { Rules } from "../src/cave-choices.js";
-import { caveGames } from "../src/cave-session.js";
 import {
   createPrivateGameWorld,
   type ExpeditionAction,
@@ -119,7 +118,7 @@ export function checkWinnability(
   // With tests of skill, every result an app could claim is a possible play.
   const { start, winning, reached, positions, complete } = explore(
     definition.policy,
-    () => world.start(issuer),
+    () => world.start(issuer, { search: true }),
     "complete",
     limit,
     tests,
@@ -156,7 +155,7 @@ export function checkWinnability(
   if (trap) return trap;
   if (tests) {
     // Without an app that runs the tests, every one takes its fair result: that play must win too.
-    const fair = explore(policy, () => world.start(issuer), "complete", limit);
+    const fair = explore(policy, () => world.start(issuer, { search: true }), "complete", limit);
     if (!fair.complete) return tooLarge(fair.positions);
     first = fair.winning[0];
     if (!first)
@@ -266,7 +265,13 @@ function ordinaryRoutes(
     },
   };
   const world = createPrivateGameWorld(lifted, issuer);
-  const search = explore(lifted.policy, () => world.start(issuer), "complete", limit, tries);
+  const search = explore(
+    lifted.policy,
+    () => world.start(issuer, { search: true }),
+    "complete",
+    limit,
+    tries,
+  );
   if (!search.complete)
     return report([found, { goals: [], complete: false, checked: search.positions }], []);
   const open = findRoutes(ordinaryGraph(lifted.policy, search.start), order, limit);
@@ -402,10 +407,10 @@ function checkCave(
 ) {
   const rules: Rules = policy.game!.cave!;
   const home = policy.entrySpaceId;
-  const positions = new Map<string, CavePosition>();
+  const positions = new Map<number | string, CavePosition>();
   const winning: CavePosition[] = [];
   function visit(state: CaveState, action?: string) {
-    const key = game.position(state);
+    const key = game.key(state);
     const known = positions.get(key);
     if (known) return known;
     if (positions.size >= limit) return undefined;
@@ -479,45 +484,6 @@ function checkCave(
     );
   }
   const walkthrough = caveRoute(first);
-  if (rules.renewal === "per-visitor") {
-    const board = caveGames(game, issuer).shared("game-check");
-    const visitor = (id: string) => board.visitor(decodeOpaqueId(id, "SubjectId"));
-    const firstVisitor = visitor("first");
-    const wins = (player: typeof firstVisitor) => {
-      const { won, credit } = player.view();
-      return won && credit === rules.treasures.length;
-    };
-    function arrives(id: string) {
-      const player = visitor(id);
-      return (
-        !player.view().won && walkthrough.every((action) => player.act(action).ok) && wins(player)
-      );
-    }
-
-    // Pause just before the final deposit, with the first visitor holding treasure.
-    const midGame =
-      walkthrough.slice(0, -1).every((action) => firstVisitor.act(action).ok) &&
-      !firstVisitor.view().won &&
-      arrives("mid-game");
-    const afterWin =
-      midGame &&
-      firstVisitor.act(walkthrough.at(-1)!).ok &&
-      wins(firstVisitor) &&
-      arrives("after-win") &&
-      wins(firstVisitor) &&
-      wins(visitor("mid-game"));
-    const shared = { midGame, afterWin };
-    if (!afterWin)
-      return failed(
-        {
-          code: "UNPROVEN_RECOVERY",
-          path: "game.cave.renewal",
-          message: "Cannot verify independent victories for arriving visitors.",
-        },
-        { shared },
-      );
-    return succeed({ walkthrough, positions: positions.size, shared, routes });
-  }
   const { shared, recoveries, complete } = exploreShared(game, rules, home, hermitRoom, limit);
   if (!complete) return tooLarge(shared.boards);
   // Report failures closest to a completed game first.
@@ -540,12 +506,17 @@ function checkCave(
 }
 
 /** Whether some route from `start` wins, or undefined past `limit` positions. */
-function canFinish(game: Cave, start: CaveState, proven: Map<string, CavePosition>, limit: number) {
-  const queue = new Map([[game.position(start), start]]);
+function canFinish(
+  game: Cave,
+  start: CaveState,
+  proven: Map<number | string, CavePosition>,
+  limit: number,
+) {
+  const queue = new Map([[game.key(start), start]]);
   for (const [key, board] of queue) {
     if (board.won || proven.has(key)) return true;
     for (const { state } of game.transitions(board)) {
-      const next = game.position(state);
+      const next = game.key(state);
       if (queue.has(next)) continue;
       if (queue.size >= limit) return undefined;
       queue.set(next, state);

@@ -39,7 +39,7 @@ const journalTriggers = [
   ["event_dispatches", "event_dispatches_preview_effect_policy"],
 ];
 
-await withDisposableDatabase(async ({ tools, environment }) => {
+const verify = async ({ tools, environment }) => {
   const started = performance.now();
   await applyMigrations(tools, environment);
   const elapsed = Math.round(performance.now() - started);
@@ -62,7 +62,9 @@ await withDisposableDatabase(async ({ tools, environment }) => {
     `SELECT count(*) FROM clockgrove.events WHERE event_id = 'event-fixture'`,
   );
   if (representative.trim() !== "1") throw new Error("representative fixture was not loaded");
-});
+};
+// Decision: 15 minutes, a hang guard: each upgrade on main adds a database to replay, about a second.
+await withDisposableDatabase(verify, { deadlineMs: 15 * 60_000 });
 
 console.log("database schema verified on empty and representative baseline databases");
 
@@ -98,7 +100,7 @@ async function verifySchema(tools, environment, { worldsEmpty }) {
        (SELECT NOT rolbypassrls AND NOT rolsuper FROM pg_roles WHERE rolname = 'clockgrove_runtime'),
        (SELECT rolbypassrls AND NOT rolsuper FROM pg_roles WHERE rolname = 'clockgrove_migrator'),
        NOT pg_has_role('clockgrove_runtime', 'clockgrove_migrator', 'MEMBER'),
-       (SELECT count(*) = 15
+       (SELECT count(*) = 16
           FROM pg_class AS relation
           JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
          WHERE namespace.nspname = 'clockgrove'
@@ -106,7 +108,7 @@ async function verifySchema(tools, environment, { worldsEmpty }) {
              'tenants', 'tenant_principals', 'worlds', 'timelines', 'timeline_partitions',
              'streams', 'events', 'command_receipts', 'event_dispatches',
              'artifact_references', 'artifact_data_keys', 'snapshots', 'authority_decisions',
-             'partition_states', 'partition_schedules'
+             'partition_states', 'partition_state_rows', 'partition_schedules'
            ])
            AND relation.relrowsecurity
            AND relation.relforcerowsecurity),

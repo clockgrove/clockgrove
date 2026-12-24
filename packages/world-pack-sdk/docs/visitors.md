@@ -42,8 +42,8 @@ none.
 "allowedMedia": ["picture", "ambient_sound"]
 ```
 
-The list grants nothing by itself. A game grants kinds per visitor through its token, and a grant
-never widens the list ([settings](../../../docs/protocols/settings.md)).
+The list grants nothing by itself. A game grants kinds per visitor through its token, `guestMedia`
+grants them to [guests](#guests-in-the-shared-space), and a grant never widens the list ([settings](../../../docs/protocols/settings.md)).
 
 All other strings are nonempty and trimmed. IDs are unique within each list and must identify exactly
 one manifest space or actor respectively, including across versions. Pack validation refuses
@@ -60,7 +60,9 @@ far a search reaches.
 `photograph` and `recording` each name what the file becomes here (`becomes`, at most 80
 characters), whether it `needsLight` (photograph) or `needsPlayer` (recording), how many one visitor
 may bring (`perVisitor`) and how many the world takes in all (`worldTotal`). Both counts are
-positive integers and `perVisitor` is at most `worldTotal`. Neither kind is the default.
+positive integers and `perVisitor` is at most `worldTotal`. Neither kind is the default. With
+`needsPlayer`, name at least one [medium's `playerId`](#found-media): any such thing plays a brought
+recording, and in a world without one nothing does.
 
 Optional `filters` turns on `violence`, `hate` and `badLanguage` with an editable list of `words`,
 each listed once ignoring case. All are off by default. They add to the fixed checks
@@ -91,6 +93,14 @@ filter, a `words` or `full` level with neither kind, and a key of the other kind
 Set `sharedGuests: true` to let guests with no account join the world's shared space through its
 `/mcp` ([guest shared play](../../../docs/protocols/mcp.md#guest-shared-play)). Omitted or false,
 guests play only private games.
+
+A guest's token grants no media. Optional `guestMedia` lists the kinds the world's owner grants every
+guest of the shared space, each at most once and within `allowedMedia`, which it never widens. They
+spend from the owner's media budget. Absent, guests get words alone.
+
+```json
+"guestMedia": ["ambient_sound", "voice"]
+```
 
 ## Narrator
 
@@ -373,7 +383,7 @@ on shared settings. Omit the record and nothing changes. Every field is required
 ## Single-player game
 
 The visitor policy can include a `game` for [private play](../../simulator/docs/private-game.md).
-For a retrieval game, make `expedition` the only field of `game`. See the
+For a retrieval game, supply `expedition` inside `game`, and optionally `characters` and `fire`. See the
 [fixture policy](../../simulator/test/fixtures/expedition/resources/policies/visitors.json).
 Name two distinct entities (`lightId`, `treasureId`) and two distinct spaces
 (`source`, `hazard`). Return the treasure to the entry space to win. The light
@@ -396,10 +406,15 @@ when the player hears it stop and one for listening. Both awards are needed to w
 }
 ```
 
-An ordinary game can declare how many visitors may share it with
+An ordinary game or a `cave` can declare how many visitors may share it with
 `"visitors": { "maximum": 3 }`. Without it, a game has one visitor. The engine
-sets the ceiling at 8, and validation refuses a maximum above it. A `cave` or
-`expedition` game takes no `visitors`.
+sets the ceiling at 8, and validation refuses a maximum above it. An `expedition`
+game takes no `visitors`.
+
+Fire is off unless the game, a `cave` or an `expedition` included, says `"fire": true` (any
+other value is refused
+`INVALID_POLICY`). Then dry fuel catches, spreads and burns
+([fire, water, heat and cold](../../simulator/docs/private-game.md#fire-water-heat-and-cold)).
 
 Nobody's body is harmed in an ordinary game unless it declares `"harm": true`. Then
 every player must agree to harm when they start or join, or they are refused
@@ -554,6 +569,23 @@ game and from `knew`, the things it knew before the game began. When no model
 answers, because models are off, the budget is spent or the model failed, the
 character says `unavailable`.
 
+In an ordinary game, a character can also carry what the simulator's
+[word of deeds](../../simulator/docs/private-game.md#word-of-deeds) reads:
+
+- `owns`: distinct ids of things and places of this visitor policy that are
+  the character's. Taking one, forcing a fastening on one, or bringing one
+  back is a deed toward the character.
+- `rounds`: its day, `[{ "placeId": "hall", "turns": 4 }, ...]`, each place it
+  keeps for a positive number of the game's turns, in order, repeating. The
+  first is its `placeId`; a day lasts at most 256 turns, the game's own limit.
+- `trusts`: its trust in other characters by id, integers 0 to 10000; one not
+  listed is trusted 5000.
+
+Beside a cave or an expedition, which play their characters by their own
+rules, these fields are refused. The game can also say when rain falls, `rain:
+{ "every": 10, "lasts": 1 }`: the last `lasts` turns of every `every` (both
+positive, `lasts` at most `every`). Rain takes the prints soft ground keeps.
+
 ### Fastenings
 
 An ordinary game can list `fastenings`: what holds a door, a passage, a
@@ -602,6 +634,28 @@ naming a `knowHow` id of this game and how the character came by it (`cause`:
 `taught`, `read` or `worked-out`), for example
 `"knows": [{ "knowHow": "simple-locks", "cause": "worked-out" }]`.
 
+### Structures
+
+An ordinary game can list a `structure`: up to 64 parts of a building that hold each
+other up. The simulator's [structures](../../simulator/docs/structures.md) settle them.
+
+```json
+[
+  { "id": "post", "part": "post", "bears": 400000 },
+  { "id": "beam", "part": "beam", "bears": 400000, "restsOn": ["post"] },
+  { "id": "door", "part": "door", "bears": 100000, "joinedTo": ["beam"] }
+]
+```
+
+- `id` is a listed entity, at most once. `part` is `post`, `beam`, `panel`, `floor` or `door`.
+- `restsOn` lists the parts that carry its weight, and `joinedTo` the parts it hangs
+  from; each names another part of the structure, at most once. No part may hold itself
+  up through others.
+- `bears` is the load in grams it bears on top of its own `mass` fact, a nonnegative
+  integer.
+
+Faults refuse the pack with `INVALID_POLICY` at the field.
+
 ### Know-how
 
 People grow by what they learn, never by levels. An ordinary game can list 1
@@ -637,9 +691,52 @@ rest is warm. See [private games](../../simulator/docs/private-game.md#know-how-
 for how it rises and passes. A `cave` or `expedition` game takes neither
 `knowHow` nor `tiredness`.
 
+### Holdings
+
+An ordinary game can deal each visitor `holdings`: pieces only they and the rules know, such as a
+hand of cards, a secret role or a sealed bid.
+
+```json
+{
+  "stream": "cards",
+  "pieces": [
+    { "id": "key", "name": "Tower key", "description": "A brass key card." },
+    { "id": "moth", "name": "Moth" },
+    { "id": "gull", "name": "Gull" }
+  ],
+  "deal": 1,
+  "outside": "count",
+  "needs": [
+    {
+      "when": { "kind": "moved", "spaceId": "beacon.tower" },
+      "piece": "key",
+      "refusal": "The tower door wants a key."
+    }
+  ]
+}
+```
+
+- `stream` names one of the manifest's `randomStreams`; validation refuses any other. Each game
+  shuffles the pieces from it.
+- `pieces` lists 1 to 64 pieces, each with a distinct `id`, a `name` of at most 64 characters
+  and an optional `description`. Two alike cards are two ids with one name.
+- `deal` is how many pieces each visitor gets on starting or joining, at most the number of pieces.
+- `outside` says what the other visitors can tell from outside: `"count"`, how many pieces each
+  visitor beside them holds, or `"nothing"`.
+- Optional `needs` refuses an act to a visitor who does not hold `piece`, with the `refusal`
+  words. `when` is an event as a point's, but never a sound's.
+
+A cave or an expedition takes no `holdings`. [Private games](../../simulator/docs/private-game.md#holdings)
+describes play.
+
+**Holdings are hidden from other visitors, not from the world's owner.** The host keeps every
+game's whole journal and state, which name every visitor's pieces, and anyone with the pack's
+recorded random streams can work out a deal. Use holdings for play, never for stakes: no money,
+prizes or anything that must stay secret from the owner.
+
 ## Cave policy
 
-For a cave, supply `cave` inside `game`, and optionally `characters`. The SDK validates the following
+For a cave, supply `cave` inside `game`, and optionally `characters`, `fire` and `visitors`. The SDK validates the following
 authoring contract. Starting positions come from the pack's seeded actors.
 The visitor entry is home.
 
@@ -647,11 +744,6 @@ The visitor entry is home.
   unique `id`, each with a positive integer `weight` and optional `sound`
   of `hum` or `ring`. Total weight must be a safe integer. Use the entity's
   `group` for a shared noun such as stone.
-- Set `renewal` to `"per-visitor"` for a shared installation where each visitor
-  starts with fresh treasures, gear, puzzles and character decisions. The first
-  accepted turn journals the renewal once for that subject. Returning visitors
-  keep their progress. Omit the field for a single contested set of items and
-  puzzles. The rule has no effect on private play.
 - `lightId` names an item with `light: true`. `treasures` lists one or more
   distinct item IDs to return home. The light, fork and exchange trinkets
   are separate from the treasures and from each other.

@@ -119,12 +119,12 @@ with an `integratedAt`, so nothing is integrated.
 Environment boundaries (phase and weather changes, deliveries, spoilage, growth stages, threshold
 crossings) are emitted only by an advance. If a lazy probe finds boundaries at or before earned time,
 or cannot finish within its event budget, catch-up first commits one lazy advance through them
-(boundary events only). The command then runs at earned time. Time never moves backwards. A paused
+(boundary events only); the command then runs at that time. Time never moves backwards. A paused
 clock earns nothing; the command runs at the current time.
 
 More than 8 steps (due deadlines, continuation chunks, boundary advances), or a refused boundary
-advance, refuses the command with a retryable `503 world_catching_up` and `Retry-After`; nothing is
-recorded. A concurrent alarm's progress counts. If catch-up changed state the client relied on,
+advance, commits those steps, then answers `503 world_catching_up` with `Retry-After`; nothing else
+is recorded. A concurrent alarm's progress counts. If catch-up changed relied-on state,
 `expected.partitionRevision` conflicts; nothing is rebased. Catch-up and the command carry the
 owner generation and policy version.
 
@@ -132,8 +132,8 @@ Reads return stored state plus a derived `earned` view (`canonical: false`): nee
 plant growth integrated to earned time, never written.
 
 `world.weather.set` v2 takes `{ schemaVersion: 2, rainIntensity }` at the command's own time; v1 is
-refused `unknown-command-version`. `world.advance` takes optional `lazy: true` to move time without
-integrating every actor and plant.
+refused `unknown-command-version`. `world.advance`'s optional `lazy: true` skips
+integrating actors and plants.
 
 ## Authority and readiness
 
@@ -143,6 +143,7 @@ integrating every actor and plant.
 | Clock controls | `runtime:world-clock` |
 | `object.move_within_space` | `runtime:world-move-object` |
 | `surface.repair` | `runtime:world-repair` |
+| [`visitor.withdraw`](media-desk.md#deleting-it) | `runtime:world-observe` (bringer, owner) |
 | `purchase.grant`, `purchase.refund` | Built only by `POST /v1/runtime/purchases` under `runtime:world-purchase` ([purchase grants](usage.md#purchase-grants)) |
 
 All require committed world participation. Grants are independent. This route refuses both
@@ -281,3 +282,5 @@ Ordinary validation runs a representative alarm matrix; `pnpm test:long-run` run
 Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
 [Promises](../../packages/kernel/docs/tell.md#deadline-promises).
+
+[word-budget]: # (2372)

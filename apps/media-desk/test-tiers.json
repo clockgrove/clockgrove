@@ -83,5 +83,15 @@
     "tier": 0,
     "seconds": 2,
     "claim": "Drawn pictures, uploads and making are turned on separately and each asks only for its own settings, naming the missing ones with their part; uploads need every check and a budget, as making does, with no default; a pictures-only desk started by its own command draws, answers media-part-off for uploads and loads no provider."
+  },
+  "test/why-strip.journey.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "On the lighthouse fixture world a player's chain of causes becomes one strip of three to six panels captioned in its own words, read back and sent only on an exact match, labelled AI-made with the captions in order as alt text, kept for its chain and returned with no call; a step the player missed is a mystery panel though they were told of it or may read the record, and the painter never learns it; a failed check, a spent budget or a refused pass leaves the same chain in words."
+  },
+  "test/radio.journey.test.ts": {
+    "tier": 0,
+    "seconds": 25,
+    "claim": "With sound on, the own words of a turn, a private game's or one in the shared world, come back as a radio play in the look file's style voices, every line checked against its script and none sent that fails, over the place's sound and heard sounds from their direction, each from its own side and only while the turn's changes have it sounding; a long turn is spoken whole, a guest hears it where the owner grants guests media, and it is labelled AI-made, kept for its moment, stops at the owner's budget with the player told, and its sounds come from the replaceable ready-made set, a missing one made once and kept."
   }
 }

@@ -15,6 +15,7 @@ import {
   decodePartitionSnapshot,
   encodePartitionSnapshot,
   encodePartitionState,
+  encodeSnapshotState,
   requireSnapshotCompatibility,
   SnapshotIncompatibleError,
   SnapshotIntegrityError,
@@ -61,6 +62,8 @@ const compatibility: SnapshotCompatibility = {
   kernelRegistryHash: "1".repeat(64),
   packContentHash: "2".repeat(64),
 };
+const document = { state, schedules, randomState: '[1,["array",[]]]' };
+const stored = encodePartitionState(document);
 const content = {
   scope: {
     tenantId: "tenant-1",
@@ -73,7 +76,7 @@ const content = {
   coveredPartitionSequence: 9n,
   coveredStreamSequence: 4n,
   compatibility,
-  stored: encodePartitionState({ state, schedules, randomState: '[1,["array",[]]]' }),
+  stored: encodeSnapshotState(document, stored),
 } as unknown as PartitionSnapshotContent;
 
 const golden = JSON.parse(
@@ -110,7 +113,7 @@ it("rejects a flipped document byte and a changed kernel registry", () => {
 
 it("snapshots the verified read it is given, never a head committed since", async () => {
   const { compatibility: _compatibility, ...covered } = content;
-  const read = { ...covered, packContentHash: "2".repeat(64), continuationOpen: false };
+  const read = { ...covered, stored, packContentHash: "2".repeat(64), continuationOpen: false };
   const ports = {
     snapshots: {
       readCommitted: () => Promise.reject(new Error("read again")),

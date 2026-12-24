@@ -5,6 +5,7 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import type { ThingLookup } from "./live-world/world-rows.js";
 import type { MobilityState } from "./mobility.js";
 import { standingSoundActive } from "./standing-sounds.js";
 import type { VisitorMap, VisitorTransition } from "./visitors.js";
@@ -160,7 +161,13 @@ function exposed(entity: WorldEntity) {
   );
 }
 
-export function burningSpaces(state: WorldState, senses: VisitorSenses) {
+/** The spaces lit by what burns. Given a lookup, reads only the things that burn. */
+export function burningSpaces(state: WorldState | ThingLookup, senses: VisitorSenses) {
+  if (typeof state === "function")
+    return senses.burning.flatMap((id) => {
+      const entity = state(id);
+      return entity !== undefined && exposed(entity) ? [entity.spaceId] : [];
+    });
   const burning = new Set<string>();
   for (const id of senses.burning) {
     visit();
@@ -490,9 +497,9 @@ export function visitorInView(
 
 type Media = NonNullable<Item["media"]>;
 
-/** Whether making a medium out takes light: photographs, films and `needsLight` recordings. */
+/** Whether making a medium out takes light: what it says, else photographs and films do. */
 export function mediumNeedsSight(media: Media) {
-  return media.kind !== "recording" || media.needsLight === true;
+  return media.needsLight ?? media.kind !== "recording";
 }
 
 /** One room, or every room the visitor may enter. A room is wrapped, so no room id means the world. */
@@ -605,6 +612,32 @@ export function resolveVisitorTarget(
   }
   const [objectId] = matches;
   return matches.size === 1 && objectId ? ({ ok: true, objectId } as const) : unknown;
+}
+
+/**
+ * The canonical id of the thing a visitor names to draw from it, or undefined when they know no such
+ * thing. One shown to every visitor is also known by its own id from elsewhere, so a use of it is
+ * refused as too far rather than as unknown.
+ */
+export function resolveVisitorSource(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  operand: string,
+): string | undefined {
+  const resolved = resolveVisitorTarget(policy, current, visitor, operand);
+  if (resolved.ok) return resolved.objectId;
+  return policy.entities.find((item) => item.id === operand && !item.discoverBy && !item.group)?.id;
+}
+
+/** A thing's view when this visitor can tell it from every other in the light, else undefined. */
+export function knownVisitorItem(
+  policy: VisitorMap,
+  visitor: VisitorObserver | undefined,
+  item: Item,
+) {
+  const view = visitorItem(policy, visitor, item, true);
+  return view?.id === visitorHandle(policy, item) ? view : undefined;
 }
 
 export function visitorConditionDenial(

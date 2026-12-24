@@ -51,7 +51,7 @@
   },
   "test/optional-packs.journey.test.ts": {
     "tier": 0,
-    "claim": "With an enabled optional search pack that is not installed, the packed Assetgrove still measures a picture and previews a style, and a free world scaffolds with settings unchanged",
-    "seconds": 13
+    "claim": "Second free scaffold tolerates a developer-enabled optional add-on installed only in a previous world",
+    "seconds": 20
   }
 }

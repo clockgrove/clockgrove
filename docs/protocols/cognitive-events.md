@@ -193,7 +193,7 @@ from the journal rebuilds it.
 ### The search projection
 
 The same pass writes one `clockgrove.cognitive_search` row for each version-2 `BeliefRevised` and
-`EpisodeRecorded` it inserts. A row is class `private_cognition`, scoped by tenant, world, timeline
+`EpisodeRecorded` it inserts, class `private_cognition`, scoped by tenant, world, timeline
 and actor. It holds:
 
 - the source kind (`belief` or `episode`) and its ID;
@@ -209,7 +209,7 @@ and actor. It holds:
 `clockgrove.cognitive_search_journal` renders the rows of every such event recorded by
 `system:world:<world>`; the pass and any rebuild insert from it. The writer policy admits a row only
 beside the event it indexes, in the same transaction, with exactly that event's fields. No row is
-updated or deleted.
+updated; [deleting media](media-desk.md#deleting-it) removes its rows.
 
 Readers need `private_cognition` or participation in a session addressing the actor.
 `clockgrove.actor_memory_candidates(tenant, session, query)` searches the session actor's timeline
@@ -222,9 +222,10 @@ admits accessible `social.told` hearsay, checking subject disclosure. Other hear
 It bypasses RLS, returning only event IDs. Keyed reads under RLS rank up to 20 matches
 (`ts_rank`, in millionths).
 
-`clockgrove.actor_memory_recall` appends, unindexed, what the actor perceived: media words or
-speech it heard (with speaker), JSON-quoted after a no-authority marker; an act's description.
-A whisper only seen or reduced detail gives none.
+`clockgrove.actor_memory_recall` appends, unindexed, its perceptions: media words or
+speech (with speaker), JSON-quoted after a no-authority marker; an act's description.
+A whisper only seen or reduced detail gives none. [Brought words](media-desk.md#its-words)
+stay erasable.
 
 ### Pass failure and timing
 
@@ -405,3 +406,5 @@ perception.
 
 Logs, metrics and analytics name cognitive events by opaque IDs and safe categories only: type, class
 and counts. Raw perception, memory, belief or source text is never logged.
+
+[word-budget]: # (3520)

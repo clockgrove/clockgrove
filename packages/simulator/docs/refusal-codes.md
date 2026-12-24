@@ -63,3 +63,5 @@ A failing assertion or a non-equivalent variant is recorded in the bundle, never
 defect is rethrown, never reported as a refusal. `seedGenesis` flags one with `defect: true`, only on its
 `MALFORMED_INPUT` at `input` catch-all, and `runScenario` rethrows it. Never tell a defect from a refusal
 by its message.
+
+[word-budget]: # (620)

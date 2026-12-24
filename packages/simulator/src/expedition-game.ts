@@ -8,6 +8,7 @@ import {
   type ExpeditionState,
 } from "./expedition.js";
 import { type ExpeditionCommand, expeditionGames } from "./expedition-session.js";
+import { type PlayedAct, playedKey } from "./played-elements.js";
 import type {
   GameAction,
   GameAnswer,
@@ -26,6 +27,7 @@ import {
   journaledReply,
   witnessed,
 } from "./private-game-characters.js";
+import { trackedRows, trackedSince } from "./private-game-world.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 
@@ -44,8 +46,8 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
   const rules = policy.game!.expedition!;
   const bound = bindExpedition(definition, home);
   const hazard = decodeOpaqueId(rules.hazard, "SpaceId");
-  const room = (space: SpaceId) => {
-    const look = lookAsVisitor(policy, space, state);
+  const room = (space: SpaceId, world = state) => {
+    const look = lookAsVisitor(policy, space, world);
     if (!look.ok) throw new Error(`Missing expedition space ${space}`);
     return look;
   };
@@ -89,6 +91,8 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
     s: ExpeditionState,
   ): ExpeditionAction | Refusal {
     const refused = (code: string, reason: string) => ({ code, reason });
+    const tend = (act: Extract<PlayedAct, { kind: "hold" | "pour" }>) =>
+      bound.elementRefusal(s, act) ?? (playedKey(act) as `hold ${string}` | `pour ${string}`);
     switch (action.kind) {
       case "move":
         return available.includes(`go ${action.exit}`)
@@ -125,11 +129,20 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
         return refused("unknown-use", "Nothing here is used that way.");
       case "wait":
         return "wait";
+      case "hold":
+        // Asking a person to hold a thing is the ordinary game's.
+        if (!("targetId" in action)) break;
+        return tend({ kind: "hold", objectId: action.objectId, targetId: action.targetId });
+      case "pour":
+        return tend({
+          kind: "pour",
+          objectId: action.objectId,
+          ...(action.into !== undefined && { into: action.into }),
+        });
       case "referee":
         return refused("referee-off", "The referee is off for this game.");
-      default:
-        return refused("policy-denied", "An expedition has no such action.");
     }
+    return refused("policy-denied", "An expedition has no such action.");
   }
 
   function session(guest: Guest): PrivateGameSession {
@@ -137,6 +150,14 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
     const games = expeditionGames(bound, issued(guest), { typed: true });
     let game = games.start();
     let last: readonly ExpeditionEvent[] = [];
+    const rows = () => {
+      const { lamp: lampAt, treasure: treasureAt, ...rest } = game.view().state;
+      return trackedRows(rest, [
+        [lamp.id, lampAt],
+        [treasure.id, treasureAt],
+      ]);
+    };
+    const began = rows();
     const journal: GameEvent[] = [{ kind: "started", gameId, guestId }];
     const places = new Map<number, string>();
     // The journal positions of the actions undo can still take back, and the active turn
@@ -149,7 +170,8 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
 
     function read(refusal?: Refusal, extra?: Partial<GameAnswer>): GameAnswer {
       const { state: s, prompt } = game.view();
-      const look = room(s.place);
+      const look = room(s.place, bound.world(s));
+      const facts = bound.facts(s);
       const here = (where: SpaceId | "carried") => where === s.place;
       // Only the lamp lights here, so another declared light source is always out.
       const lit = (id: string) =>
@@ -188,6 +210,8 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
           .map(({ id }) => inhabitant(id)),
         lightLeft: { id: lamp.id, name: lamp.name, left: s.oil, capacity: rules.capacity },
         ...(last.length ? { sounds: sounds(last) } : {}),
+        // The place's sky and water and each thing's wetness, heat and contents, as sensed here.
+        ...(facts.length ? { facts } : {}),
         ...extra,
         ...(prompt && !refusal ? { refusal: { code: "confirm", reason: prompt.warning } } : {}),
         ...(refusal ? { refusal: { code: refusal.code, reason: refusal.reason } } : {}),
@@ -209,11 +233,19 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
         }
       });
     }
-    const remember = (answer: GameAnswer) => {
-      if (answer.look.ok) places.set(journal.length, answer.look.name);
+    const remember = (answer: GameAnswer, from = journal.length) => {
+      if (answer.look.ok)
+        for (let p = from; p <= journal.length; p++) places.set(p, answer.look.name);
       return answer;
     };
-    remember(read());
+    /** A fire already burning at the start reaches the player as the game begins. */
+    function begin() {
+      const cause = journal.length;
+      for (const cue of bound.cues(undefined, game.view().state))
+        journal.push({ kind: "perception", cause, perception: { kind: "fire", ...cue } });
+      return remember(read(), cause);
+    }
+    begin();
 
     function act(action: GameAction): GameAnswer {
       last = [];
@@ -267,7 +299,11 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
           command: bound.spoken(chosen),
           ...(record.prompt ? { warned: true } : {}),
         },
+        ...(record.matter ? { matter: record.matter } : {}),
       });
+      // A fire's light, smoke and sound reach the player as they begin.
+      for (const cue of bound.cues(s, record.state))
+        journal.push({ kind: "perception", cause: position, perception: { kind: "fire", ...cue } });
       // A warning is no turn; a death takes the undo history with it.
       if (!record.prompt) {
         if (record.events.some((event) => event.kind === "death")) {
@@ -280,7 +316,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
         seen.push({ position, from: s.place, to: game.view().state.place });
         turn += 1;
       }
-      return remember(read());
+      return remember(read(), position);
     }
     function undo(): GameAnswer {
       last = [];
@@ -309,7 +345,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       seen.length = 0;
       turn = 0;
       journal.push({ kind: "start-over" });
-      return remember(read());
+      return begin();
     }
     /** A talk to one of the pack's characters: the caller's answer resolved, or the journaled one. */
     function talkTo(
@@ -362,6 +398,14 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
             return saw(`${action.kind === "light" ? "light" : "put out"} ${called(lamp.id)}`);
           case "refill":
             return saw(`refill ${called(lamp.id)}`);
+          case "hold":
+            return "targetId" in action
+              ? saw(`hold ${called(action.objectId)} to ${called(action.targetId)}`)
+              : [];
+          case "pour":
+            return saw(
+              `pour out ${called(action.objectId)}${action.into === undefined ? "" : ` over ${called(action.into)}`}`,
+            );
           case "talk":
             return witnessed(entry, character, true, called);
           default:
@@ -408,6 +452,8 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
       read: () => read(),
       accepts,
       act: (action) => act(action),
+      // What burned here comes back only by undo or starting over.
+      refereeElements: () => (game.view().state.elements ? { burned: [] } : undefined),
       characterTalk,
       undo,
       startOver,
@@ -421,6 +467,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
         journal.map((entry, index) => ({ entry: clonePlain(entry), place: places.get(index + 1) })),
       whySounds: () => [],
       snapshot: () => clonePlain({ ...read(), journal }),
+      gameRows: () => trackedSince(began, rows()),
     };
   }
 
@@ -436,7 +483,8 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
     }
     if (!bytesEqual(canonicalBytes(history), canonicalBytes(game.snapshot().journal)))
       throw new Error("Inconsistent game journal");
-    return game;
+    const began = [...game.gameRows().all()];
+    return { ...game, gameRows: () => trackedSince(began, [...game.gameRows().all()]) };
   }
 
   return { start: (guest: Guest) => session(guest), restore };

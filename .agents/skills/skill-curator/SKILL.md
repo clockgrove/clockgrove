@@ -30,6 +30,7 @@ A lesson goes to the first destination that fits; a mechanism cannot be ignored,
 - `description` is at most 1024 characters and says when to load the skill.
 - Strict YAML: quote any value that contains `: `.
 - `SKILL.md` stays well under 500 lines.
+- Its word budget is its own last line, `[word-budget]: # (N)`; `pnpm check` enforces it.
 
 Validate the frontmatter before committing:
 
@@ -50,3 +51,5 @@ A Windows checkout needs git's `core.symlinks` for the links.
 ## Who changes skills
 
 Skill changes are maintainer pull requests. An agent may draft one from evidence, but a draft never governs its own review or a run already in progress.
+
+[word-budget]: # (440)

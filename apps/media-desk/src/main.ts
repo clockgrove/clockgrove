@@ -16,11 +16,14 @@ import {
 import {
   createPaintings,
   createSounds,
+  createWhyStrips,
   loadPictures,
   type Pictures,
   type Sounds,
 } from "./picture/index.js";
+import type { Look } from "./picture/look.js";
 import { DEFAULT_READER, type Maker } from "./ports.js";
+import { createRadio, type Radio } from "./radio/play.js";
 import { createDeskServer, DESK_PARTS, type DeskPart, MIN_OWNER_TOKEN_LENGTH } from "./server.js";
 import { createTicketBook } from "./tickets.js";
 
@@ -77,6 +80,8 @@ export interface DeskConfig {
   readonly uploads?: UploadsConfig;
   /** Making pictures and sound through Assetgrove, on the gateway key. */
   readonly making?: MakingConfig & { readonly apiKey: string };
+  /** The owner's own sound set, replacing the ready-made one; only with making. */
+  readonly soundSetDir?: string;
 }
 
 interface MakingRoute {
@@ -87,9 +92,18 @@ export interface MakingConfig {
   readonly painter: MakingRoute;
   readonly sound: MakingRoute;
   readonly reader: MakingRoute;
+  /** The radio play's speech and line check: the most per line, both or neither. */
+  readonly speech?: { readonly maxCostMicrousd: number };
+  readonly check?: { readonly maxCostMicrousd: number };
 }
 
 export class ConfigError extends Error {}
+
+/**
+ * What Assetgrove's `checkSpeech` reserves for the longest line it checks: $0.000256 and $0.0000096
+ * for each of 30 seconds. A lower most would refuse a long line's check, and so its whole play.
+ */
+export const MIN_CHECK_MICROUSD = 544;
 
 function json(text: string, name: string): unknown {
   try {
@@ -152,15 +166,33 @@ function makingRoute(value: unknown, part: string, defaultModel?: string): Makin
 
 /** Reads `MEDIA_DESK_MAKING`; the reader defaults to `DEFAULT_READER` and is never the painter. */
 function readMaking(text: string): MakingConfig {
+  const given = json(text, "MEDIA_DESK_MAKING");
+  const speaks = typeof given === "object" && given !== null && Object.hasOwn(given, "speech");
   const parts = exactKeys(
-    json(text, "MEDIA_DESK_MAKING"),
-    ["painter", "sound", "reader"],
+    given,
+    ["painter", "sound", "reader", ...(speaks ? ["speech", "check"] : [])],
     "MEDIA_DESK_MAKING",
   );
+  // The look file's voices name the speech model, so a route here states only its most per line.
+  const perLine = (value: unknown, part: string) => {
+    const { maxMicrousd } = exactKeys(value, ["maxMicrousd"], `MEDIA_DESK_MAKING ${part}`);
+    if (!Number.isSafeInteger(maxMicrousd) || (maxMicrousd as number) <= 0)
+      throw new ConfigError(
+        `MEDIA_DESK_MAKING ${part} states maxMicrousd, a whole positive number of µUSD`,
+      );
+    if (part === "check" && (maxMicrousd as number) < MIN_CHECK_MICROUSD)
+      throw new ConfigError(
+        `MEDIA_DESK_MAKING check states maxMicrousd of at least ${MIN_CHECK_MICROUSD}: Assetgrove's line check reserves that much for a 30-second line`,
+      );
+    return { maxCostMicrousd: maxMicrousd as number };
+  };
   const config = {
     painter: makingRoute(parts.painter, "painter"),
     sound: makingRoute(parts.sound, "sound"),
     reader: makingRoute(parts.reader, "reader", DEFAULT_READER),
+    ...(parts.speech === undefined
+      ? {}
+      : { speech: perLine(parts.speech, "speech"), check: perLine(parts.check, "check") }),
   };
   if (config.reader.model === config.painter.model)
     throw new ConfigError("MEDIA_DESK_MAKING reader must be a different model from the painter");
@@ -265,6 +297,7 @@ export function readConfig(env: Env): DeskConfig {
     );
   storesApart(names.holdUri, names.keepUri);
   const lookDir = env.MEDIA_DESK_LOOK_DIR;
+  const soundSetDir = env.MEDIA_DESK_SOUND_SET;
   return {
     port,
     parts,
@@ -272,7 +305,10 @@ export function readConfig(env: Env): DeskConfig {
     worldKey: jwk(names.worldKey, "MEDIA_DESK_WORLD_PUBLIC_JWK", false),
     deskKey: jwk(names.deskKey, "MEDIA_DESK_PRIVATE_JWK", true),
     ownerToken: names.ownerToken,
-    ...(parts.has("pictures") && lookDir !== undefined && lookDir.trim() !== "" ? { lookDir } : {}),
+    ...((parts.has("pictures") || making) && lookDir !== undefined && lookDir.trim() !== ""
+      ? { lookDir }
+      : {}),
+    ...(making && soundSetDir !== undefined && soundSetDir.trim() !== "" ? { soundSetDir } : {}),
     ...(names.budget === undefined ? {} : { budgetMicrousd: budget(names.budget) }),
     ...(names.keepUri === undefined || names.storeKeyId === undefined
       ? {}
@@ -437,6 +473,37 @@ async function loadMaker(config: DeskConfig): Promise<Maker | undefined> {
   return assetgroveMaker(config.making);
 }
 
+/** The look file alone, for a desk with making but not pictures. */
+async function readLookDir(directory: string): Promise<Look> {
+  return (await loadPictures(directory)).look as Look;
+}
+
+/**
+ * The radio play, only with making on and a look file that gives `radio`; its sounds come from the
+ * owner's set or the ready-made one, and made ones are kept in the kept store.
+ */
+async function loadRadio(
+  config: DeskConfig,
+  desk: Desk,
+  look: Look | undefined,
+  kept: BlobStore,
+): Promise<Radio | undefined> {
+  if (config.making === undefined || look?.radio === undefined) return undefined;
+  const [{ assetgroveMixer }, set] = await Promise.all([
+    import("./adapters/assetgrove.js"),
+    import("./radio/set.js"),
+  ]);
+  const sounds =
+    config.soundSetDir === undefined ? set.readySet() : await set.readSet(config.soundSetDir);
+  return createRadio({
+    desk,
+    look: { ...look, radio: look.radio },
+    mixer: assetgroveMixer(),
+    sounds: set.soundSource(sounds, desk, groveShelf(kept, "sounds")),
+    shelf: groveShelf(kept, "radio"),
+  });
+}
+
 /** A check of a part that is off: the server answers that part's routes off before any reaches it. */
 const partOff = () => Promise.reject(new Error("uploads are off"));
 const offChecks: UploadChecks = {
@@ -470,6 +537,9 @@ export async function startDesk(
 ): Promise<RunningDesk> {
   // A named look directory that can't be read stops the start before anything else runs.
   const pictures = config.parts.has("pictures") ? await loadPictures(config.lookDir) : undefined;
+  const look =
+    pictures?.look ??
+    (config.lookDir === undefined ? undefined : await readLookDir(config.lookDir));
   const { hold, kept } = stores ?? {
     hold: await openBlobStore("memory:media-desk-hold"),
     kept: await openBlobStore("memory:media-desk-kept"),
@@ -495,17 +565,24 @@ export async function startDesk(
     budgetMicrousd: config.budgetMicrousd ?? Number.POSITIVE_INFINITY,
     ...(maker === undefined ? {} : { maker }),
   });
-  // Paintings only with making on; without it `/paintings` and `/strips` are not routes.
+  const radio = await loadRadio(config, desk, look, kept);
+  // Paintings only with making on; without it `/paintings`, `/strips` and `/why-strips` are not routes.
   const paintings =
     maker === undefined
       ? undefined
       : createPaintings({ desk, look: pictures?.look, shelf: groveShelf(kept) });
+  const whyStrips =
+    maker === undefined
+      ? undefined
+      : createWhyStrips({ desk, look: pictures?.look, shelf: groveShelf(kept, "strips") });
   const server = createDeskServer(desk, {
     ownerToken: config.ownerToken,
     parts: config.parts,
     ...(pictures === undefined ? {} : { pictures }),
     ...(paintings === undefined ? {} : { paintings }),
+    ...(whyStrips === undefined ? {} : { whyStrips }),
     ...(sounds === undefined ? {} : { sounds }),
+    ...(radio === undefined ? {} : { radio }),
   });
   const tidy = setInterval(() => {
     void usedTokens.sweep(Date.now()).catch(() => undefined);

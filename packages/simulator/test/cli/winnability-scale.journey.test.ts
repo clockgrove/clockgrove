@@ -108,7 +108,7 @@ it("refuses a world with more positions than its limit", async () => {
   }
 });
 
-it("refuses Bellwater when its shared boards pass the limit", async () => {
+it("refuses Bellwater when its positions played together pass the limit", async () => {
   const failure = await winnability("examples/world-packs/bellwater", "--max-positions", "46667");
   expect(failure.exitCode).toBe(1);
   expect(failure.refusal?.code).toBe("TOO_LARGE");
@@ -143,7 +143,11 @@ async function positions(source: FixtureSource) {
     policy: { ...policy, spaceDefinitions: validated.value.spaces },
   } as const;
   const world = createPrivateGameWorld(definition, issuer);
-  const { start } = explore(definition.policy, () => world.start(issuer), "complete");
+  const { start } = explore(
+    definition.policy,
+    () => world.start(issuer, { search: true }),
+    "complete",
+  );
   return (route: unknown[]) =>
     route.reduce<Position>((at, action) => {
       const move = at.moves.find((m) => isDeepStrictEqual(m.action, action));

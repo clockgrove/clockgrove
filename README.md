@@ -4,7 +4,7 @@
 
 **Worlds that remember.**
 
-Clockgrove is an open-source engine for persistent worlds: places that keep time, change while nobody watches, remember what happened, and can say why. Everyone who lives there is an agent, who perceives, remembers and decides from what they know. Agents choose, and the world decides what happens. It is a library and toolchain you embed and run in your own cloud account, not a hosted service. Each world lives in its own repository. The generator pins the Clockgrove toolchain from npm in the world's package manifest and lockfile. On a fresh clone, run `npm ci --ignore-scripts` to install it.
+Clockgrove is an open-source engine for persistent worlds: places that keep time, change while nobody watches, remember what happened, and can say why. Everyone who lives there is an agent, who perceives, remembers and decides from what they know. Agents choose, and the world decides what happens. It is a library and toolchain you embed and run in your own cloud account, not a service run for you. Each world lives in its own repository. The generator pins the Clockgrove toolchain from npm in the world's package manifest and lockfile. On a fresh clone, run `npm ci --ignore-scripts` to install it.
 
 ## Clockgrove on npm
 
@@ -85,3 +85,5 @@ CLOCKGROVE_CREDENTIAL=<player credential> pnpm text-client --tenant <id> --world
 ## License
 
 [MIT](LICENSE). The Clockgrove name and logo are trademarks, [not covered by it](assets/brand/clockgrove/README.md). [provenance.json](provenance.json) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) record content that is not original Clockgrove work.
+
+[word-budget]: # (800)

@@ -1,7 +1,7 @@
 # Channels and governed delivery
 
-`browser`, `cli` and `fake` share authenticated HTTP routes, canonical actors and participant-set
-sessions. There is no external messaging provider.
+A channel is an opaque handle the client chooses, at most 256 bytes; the engine reads no meaning
+into it. All share HTTP routes, actors and participant-set sessions.
 
 ## Implemented surface
 
@@ -23,7 +23,7 @@ Accepted Talk and Say become `InboundEnvelope`
 | `resolvedPrincipal` | Mapped principal. |
 | `scope`, `actorId` | Authorized tenant/world/timeline/space and the addressed actor. Talk takes the actor from its session. |
 | `participants` | Talk participants; authenticated principal and persona for Say. |
-| `channel`, `threadId` | `browser`, `cli` or `fake`, with a thread binding for private sessions. |
+| `channel`, `threadId` | The handle, with a thread binding for private sessions. |
 | `action`, `privacyPolicy` | `talk`/`conversation` or `say`/`public_scene`; never inferred from text. |
 | `contentParts`, `mediaReferences` | Talk text references the encrypted input artifact; Say carries its ephemeral text. Media must be empty. |
 | `replyMetadata` | Optional same-session message reference for Talk, else null. |
@@ -36,9 +36,9 @@ Internal calls use `runtime_principal`.
 
 | Route | Channel fields |
 | --- | --- |
-| `POST /v1/runtime/conversations/create` | `channel` (default `browser`), `threadId` (omitted opens a new thread). An explicit thread retry returns the same session. |
+| `POST /v1/runtime/conversations/create` | `channel` (default `default`), `threadId` (omitted opens a new thread). Explicit retries keep their session across upgrades. |
 | `/v1/runtime/talk` | `ingress`: source assertion, empty `mediaReferences`, `replyMetadata` (`{messageId}` or null), `authorityMode: "member"`. Channel and thread come from the stored session. |
-| `/v1/runtime/say` | `channel` (default `browser`), `threadId` (default the actor ID), `ingress`. Private reply targets are refused. |
+| `/v1/runtime/say` | `channel` (default `default`), `threadId` (default the actor ID), `ingress`. Private reply targets are refused. |
 
 Recipient inbox reads require committed membership, `runtime:world-observe`, a persona, the
 `conversation` privacy ceiling and the requested session's authenticated recipient binding:
@@ -67,8 +67,8 @@ retention and privacy.
 
 `FakeConversationAdapter` (`apps/runtime/src/channel-adapters.ts`) takes an authenticated POST
 transport and a scope. `create(actorId, threadId)`, `talk(sessionId, messageId, text, ingress?)` and
-`say(actorId, threadId, messageId, text)` call the same HTTP routes as the other channels, with the
-`fake` channel. It owns no actor, credential or transcript store.
+`say(actorId, threadId, messageId, text)` call the same HTTP routes on the `fake` channel. It owns
+no actor, credential or transcript store.
 
 ## Governed outbound delivery
 
@@ -139,7 +139,7 @@ There is no CLI consent command.
 
 | Proof (`apps/runtime/test/`) | Covers |
 | --- | --- |
-| `channel-conversations.journey.postgres.test.ts` | Ingress through the fake adapter; exact envelope fields; browser, CLI and fake threads on one actor. |
+| `channel-conversations.journey.postgres.test.ts` | Ingress through the fake adapter; exact envelope fields; three channels, one actor; opaque handle. |
 | `cli-conversations.journey.postgres.test.ts` | The CLI subprocess through PostgreSQL and the actor runtime. |
 | `reply-governance.journey.postgres.test.ts` | Solicited reply governance. |
 | `turn-fibers.journey.postgres.test.ts` | Governed streaming recovery. |
@@ -157,3 +157,5 @@ Requests use reason `promise` with that ID, or `subscription` with the triggerin
 Activation dedupe, reservations and authorization still apply, including delayed resumption.
 The causal inspector returns at most 64 matching operational delivery receipts (the activation
 journal page bound), under inspection authorization, conversation privacy and recipient RLS.
+
+[word-budget]: # (1310)

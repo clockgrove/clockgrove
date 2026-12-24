@@ -15,7 +15,12 @@ import {
   type WorldPackArtifactRef,
 } from "@clockgrove/world-pack-sdk";
 import { SIMULATOR_VERSION } from "../constants.js";
-import { createSimulatorPackPorts, type SimulatorPorts, seedGenesis } from "../genesis.js";
+import {
+  createSimulatorPackPorts,
+  type SimulatorPorts,
+  seededPack,
+  seedGenesis,
+} from "../genesis.js";
 import {
   SCENARIO_BUNDLE_KIND,
   SCENARIO_BUNDLE_VERSION,
@@ -200,7 +205,12 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
         "the scenario names a different pack than the artifact",
       );
 
-    const validated = await validateWorldPack(source, createSimulatorPackPorts(wrapped));
+    // Seeding validated this source with these same ports; its validated pack is reused.
+    const seededFrom = seededPack(seeded.value);
+    const validated =
+      seededFrom === undefined
+        ? await validateWorldPack(source, createSimulatorPackPorts(wrapped))
+        : ({ ok: true, value: seededFrom } as const);
     if (!validated.ok) {
       if (trap.failed) throw trap.error;
       return { ok: false, error: validated.error };
@@ -266,59 +276,62 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       return run;
     });
 
-    const withoutHash: Omit<ScenarioBundle, "bundleHash"> = plain({
-      kind: SCENARIO_BUNDLE_KIND,
-      version: SCENARIO_BUNDLE_VERSION,
-      versions: {
-        simulator: SIMULATOR_VERSION,
-        packEngine: WORLD_PACK_ENGINE_VERSION,
-        canonicalEncoding: CANONICAL_ENCODING_VERSION,
-        catchUpEngine: CATCH_UP_ENGINE_VERSION,
-        audienceResolver: RESOLVER_VERSION,
-        randomContract: RANDOM_CONTRACT_VERSION,
-        randomAlgorithm: RANDOM_ALGORITHM,
-        behaviorPolicy: policy === null ? null : policy.version,
-        scriptedCognition: SCRIPTED_COGNITION_VERSION,
-        scenarioSchema: SCENARIO_SCHEMA_VERSION,
-        genesisBundle: seed.version,
-      },
-      pack: { id: pack.id, version: pack.version },
-      artifact: { ...artifact },
-      kernel: {
-        commands: pairs(registry.commands),
-        events: pairs(registry.events),
-        reducers: pairs(registry.reducers),
-      },
-      prng: {
-        contract: RANDOM_CONTRACT_VERSION,
-        algorithm: RANDOM_ALGORITHM,
-        streams: pack.randomStreams.map((stream) => ({
-          name: stream.name,
-          algorithm: stream.algorithm,
-          algorithmVersion: stream.algorithmVersion,
-          seed: stream.seed,
+    // Frozen before it is hashed, so the encoder keeps each part's text for the bundle's bytes below.
+    const withoutHash: Omit<ScenarioBundle, "bundleHash"> = deepFreeze(
+      plain({
+        kind: SCENARIO_BUNDLE_KIND,
+        version: SCENARIO_BUNDLE_VERSION,
+        versions: {
+          simulator: SIMULATOR_VERSION,
+          packEngine: WORLD_PACK_ENGINE_VERSION,
+          canonicalEncoding: CANONICAL_ENCODING_VERSION,
+          catchUpEngine: CATCH_UP_ENGINE_VERSION,
+          audienceResolver: RESOLVER_VERSION,
+          randomContract: RANDOM_CONTRACT_VERSION,
+          randomAlgorithm: RANDOM_ALGORITHM,
+          behaviorPolicy: policy === null ? null : policy.version,
+          scriptedCognition: SCRIPTED_COGNITION_VERSION,
+          scenarioSchema: SCENARIO_SCHEMA_VERSION,
+          genesisBundle: seed.version,
+        },
+        pack: { id: pack.id, version: pack.version },
+        artifact: { ...artifact },
+        kernel: {
+          commands: pairs(registry.commands),
+          events: pairs(registry.events),
+          reducers: pairs(registry.reducers),
+        },
+        prng: {
+          contract: RANDOM_CONTRACT_VERSION,
+          algorithm: RANDOM_ALGORITHM,
+          streams: pack.randomStreams.map((stream) => ({
+            name: stream.name,
+            algorithm: stream.algorithm,
+            algorithmVersion: stream.algorithmVersion,
+            seed: stream.seed,
+          })),
+        },
+        genesis: {
+          bundleHash: seed.bundleHash,
+          initialStateHash: seed.initialStateHash,
+          finalStateHash: seed.finalStateHash,
+          seedProjection: seed.seedProjection,
+          counters: seed.counters,
+          world: seed.world,
+        },
+        scenario: { name: scenario.name, hash: scenarioHash, document: scenario },
+        scriptedInputs: (seed.state.scriptedCognition?.entries ?? []).map((entry) => ({
+          scripted: true as const,
+          origin: "cognitive-seed" as const,
+          ref: entry.ref,
+          entry,
         })),
-      },
-      genesis: {
-        bundleHash: seed.bundleHash,
-        initialStateHash: seed.initialStateHash,
-        finalStateHash: seed.finalStateHash,
-        seedProjection: seed.seedProjection,
-        counters: seed.counters,
-        world: seed.world,
-      },
-      scenario: { name: scenario.name, hash: scenarioHash, document: scenario },
-      scriptedInputs: (seed.state.scriptedCognition?.entries ?? []).map((entry) => ({
-        scripted: true as const,
-        origin: "cognitive-seed" as const,
-        ref: entry.ref,
-        entry,
-      })),
-      runs: runList,
-      equivalences,
-      assertions,
-      replayVerified: runList.every((run) => run.replay.matches),
-    });
+        runs: runList,
+        equivalences,
+        assertions,
+        replayVerified: runList.every((run) => run.replay.matches),
+      }),
+    );
     const bundleHash = await sha256(canonicalBytes(withoutHash));
     const bundle: ScenarioBundle = deepFreeze({ ...withoutHash, bundleHash });
     return { ok: true, value: Object.freeze({ bundle, bytes: canonicalBytes(bundle) }) };

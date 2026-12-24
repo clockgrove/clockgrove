@@ -1,10 +1,10 @@
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import {
   type ChannelIngressMetadata,
-  CONVERSATION_CHANNELS,
   type ConversationChannel,
   decodeChannelId,
   decodeChannelIngressMetadata,
+  decodeConversationChannel,
 } from "./channels.js";
 import {
   decodeOpaqueId,
@@ -465,7 +465,7 @@ function parseSayRequest(value: unknown): SayRequest {
     text,
     ...(v.channel === undefined
       ? {}
-      : { channel: literal(v.channel, CONVERSATION_CHANNELS, `${path}.channel`) }),
+      : { channel: decodeConversationChannel(v.channel, `${path}.channel`) }),
     ...(v.threadId === undefined
       ? {}
       : { threadId: decodeChannelId(v.threadId, `${path}.threadId`) }),

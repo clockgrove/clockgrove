@@ -40,11 +40,13 @@ import {
 } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
 import {
+  VISITOR_BRING,
   VISITOR_COMMONS,
   VISITOR_PLAY,
   VISITOR_REFEREE,
   VISITOR_SENSE,
   VISITOR_USE,
+  VISITOR_WITHDRAW,
 } from "./event-registry.js";
 import type { StoredEvent } from "./journal-reader.js";
 import { computePayloadHash } from "./journal-verification.js";
@@ -103,6 +105,14 @@ function speechRecipient(value: unknown) {
   );
 }
 
+/**
+ * The grant a visitor command needs. Taking a deleted thing out needs only what erasing its file and
+ * words needed, so a narrowed caller never leaves the thing standing.
+ */
+export function visitorCommandGrant(type: string): string {
+  return type === VISITOR_WITHDRAW ? "runtime:world-observe" : "runtime:world-command";
+}
+
 export function isVisitorCommand(type: string) {
   return (
     type === VISITOR_USE ||
@@ -110,6 +120,8 @@ export function isVisitorCommand(type: string) {
     type === VISITOR_REFEREE ||
     type === VISITOR_COMMONS ||
     type === VISITOR_PLAY ||
+    type === VISITOR_BRING ||
+    type === VISITOR_WITHDRAW ||
     speechKind(type) !== undefined ||
     type === "visitor.mobility" ||
     type === "visitor.join" ||
@@ -154,7 +166,9 @@ const PLOT_ACTION_FIELDS: Readonly<Record<VisitorPlotAction["kind"], readonly st
   "plot-allow": ["plotId", "personaId", "uses"],
   "plot-water": ["plotId", "quantity"],
   "plot-harvest": ["plotId", "quantity"],
+  "plot-clear": ["plotId"],
   "plot-plant": ["plotId"],
+  "plot-fill": ["plotId", "sourceObjectId"],
 };
 
 function plotField(field: string, value: unknown): boolean {
@@ -280,22 +294,23 @@ const PLOT_FACT_FIELDS: Readonly<Record<VisitorPlotFact["action"], readonly stri
   "plot-allow": ["plotId", "helperPersonaId", "uses"],
   "plot-water": ["plotId", "plantId", "fromObjectId", "quantity", "wetness", "growth"],
   "plot-harvest": ["plotId", "plantId", "toObjectId", "quantity"],
+  "plot-clear": ["plotId", "plantId", "growth"],
   "plot-plant": ["plotId", "plantId", "growth"],
+  "plot-fill": ["plotId", "fromObjectId", "toObjectId", "quantity"],
 };
 
-/** The bigint fields of a watering's or planting's `growth.integrated` payload. */
+/** The bigint fields of a plot fact's `growth.integrated` payload. */
 const GROWTH_BIGINTS = ["growingMs", "wetnessRemainder", "integratedAt"] as const;
 
 /**
  * A visitor fact as its `visitor.commons` payload records it: journal payloads hold no bigint, so a
- * watering's or planting's `growth` carries its bigint fields as decimal strings. `replayCommons`
+ * watering's, clearing's or planting's `growth` carries its bigint fields as decimal strings. `replayCommons`
  * restores them.
  */
 export function recordedVisitorFact(
   fact: CommonsFact | VisitorPlotFact | VisitorTradeFact,
 ): CommonsFact | VisitorPlotFact | VisitorTradeFact | Record<string, unknown> {
-  if ((fact.action !== "plot-water" && fact.action !== "plot-plant") || fact.growth === null)
-    return fact;
+  if (!("growth" in fact) || fact.growth === null) return fact;
   const growth: Record<string, unknown> = { ...fact.growth };
   for (const field of GROWTH_BIGINTS) growth[field] = String(growth[field]);
   return { ...fact, growth };
@@ -317,10 +332,13 @@ function plotFact(record: Record<string, unknown>): VisitorPlotFact | undefined 
     typeof action === "string" && Object.hasOwn(PLOT_FACT_FIELDS, action)
       ? PLOT_FACT_FIELDS[action as VisitorPlotFact["action"]]
       : undefined;
+  // A harvest names the seed it yielded only when it yielded some.
+  const seeds = action === "plot-harvest" && "seeds" in record;
   if (
     fields &&
     typeof record.personaId === "string" &&
-    Object.keys(record).length === fields.length + 2 &&
+    Object.keys(record).length === fields.length + (seeds ? 3 : 2) &&
+    (!seeds || Number.isSafeInteger(record.seeds)) &&
     fields.every((field) =>
       field === "growth"
         ? record.growth === null ||
@@ -332,11 +350,7 @@ function plotFact(record: Record<string, unknown>): VisitorPlotFact | undefined 
           : plotField(field, record[field]),
     )
   ) {
-    if (
-      (record.action !== "plot-water" && record.action !== "plot-plant") ||
-      record.growth === null
-    )
-      return record as VisitorPlotFact;
+    if (!fields.includes("growth") || record.growth === null) return record as VisitorPlotFact;
     const growth = restoredGrowth(record.growth as Record<string, unknown>);
     return growth && ({ ...record, growth } as unknown as VisitorPlotFact);
   }
@@ -424,6 +438,9 @@ export function replayCommons(state: WorldState, payload: unknown): WorldState {
   }
 }
 
+/** A media desk item id: a lowercase UUID. */
+export const MEDIA_ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
 /** Only the authenticated persona may act. The journal also checks current membership under lock. */
 export function visitorAction(
   request: WorldCommandRequest,
@@ -444,6 +461,10 @@ export function visitorAction(
   readonly speech?: Speech;
   readonly commons?: VisitorCommonsAction;
   readonly play?: { readonly target: string };
+  /** The media desk item, which the player passed, to bring into their hands. */
+  readonly bring?: { readonly item: string };
+  /** The deleted thing to take out of the world, from wherever its bringer or owner is. */
+  readonly withdraw?: { readonly thing: ObjectId };
 } {
   const {
     command,
@@ -467,7 +488,7 @@ export function visitorAction(
     attribution.effectiveActorId !== inputs.personaId ||
     !inputs.worldMembershipId ||
     inputs.worldMembershipId !== attribution.worldMembershipId ||
-    !inputs.grants.some((grant) => grant === "runtime:world-command") ||
+    !inputs.grants.some((grant) => grant === visitorCommandGrant(command.type)) ||
     !inputs.privacyCeiling.allowedCategories.some((category) => category === "public_scene") ||
     !authorization.privacyCeiling.allowedCategories.some((category) => category === "public_scene")
   )
@@ -531,6 +552,29 @@ export function visitorAction(
         anchor === null
           ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
           : { ok: true, spaceId: anchor, transition: null, play };
+    }
+    if (
+      command.type === VISITOR_BRING &&
+      Object.keys(payload).length === 2 &&
+      "item" in payload &&
+      typeof payload.item === "string" &&
+      MEDIA_ITEM_ID.test(payload.item)
+    ) {
+      const bring = { item: payload.item };
+      return (anchor) =>
+        anchor === null
+          ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
+          : { ok: true, spaceId: anchor, transition: null, bring };
+    }
+    if (
+      command.type === VISITOR_WITHDRAW &&
+      Object.keys(payload).length === 2 &&
+      "thing" in payload
+    ) {
+      const withdraw = { thing: decodeOpaqueId(payload.thing, "ObjectId") };
+      // Deleting takes no place in the world: a bringer who left can still do it.
+      const entry = decodeOpaqueId(installed.policy.entrySpaceId, "SpaceId");
+      return (anchor) => ({ ok: true, spaceId: anchor ?? entry, transition: null, withdraw });
     }
     const confirmation =
       (command.type === VISITOR_REFEREE || command.type === VISITOR_USE) &&
@@ -771,9 +815,7 @@ export function speechReceipt(event: StoredEvent): StoredEvent {
   return { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
 
-export interface VisitorMediaPayload extends VisitorMediaFact {
-  readonly spaceId: SpaceId;
-}
+export type VisitorMediaPayload = VisitorMediaFact & { readonly spaceId: SpaceId };
 
 export function decodeVisitorMedia(event: unknown): VisitorMediaPayload {
   if (!event || typeof event !== "object" || !("payload" in event) || !("payloadHash" in event))
@@ -785,7 +827,26 @@ export function decodeVisitorMedia(event: unknown): VisitorMediaPayload {
     !("objectId" in payload) ||
     !("spaceId" in payload) ||
     !("kind" in payload) ||
-    (payload.kind !== "recording" && payload.kind !== "photograph" && payload.kind !== "film") ||
+    (payload.kind !== "recording" && payload.kind !== "photograph" && payload.kind !== "film")
+  )
+    throw new PartitionStateIntegrityError("malformed-document");
+  // A brought thing's play names its desk item, never its words.
+  if ("mediaId" in payload) {
+    if (
+      typeof payload.mediaId !== "string" ||
+      !MEDIA_ITEM_ID.test(payload.mediaId) ||
+      Object.keys(payload).length !== 4 ||
+      computePayloadHash(payload) !== payloadHash
+    )
+      throw new PartitionStateIntegrityError("malformed-document");
+    return {
+      objectId: decodeOpaqueId(payload.objectId, "ObjectId"),
+      spaceId: decodeOpaqueId(payload.spaceId, "SpaceId"),
+      kind: payload.kind,
+      mediaId: payload.mediaId,
+    };
+  }
+  if (
     !("text" in payload) ||
     typeof payload.text !== "string" ||
     payload.text.trim() === "" ||

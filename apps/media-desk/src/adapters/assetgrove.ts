@@ -1,16 +1,31 @@
-// The Maker and the Mixer over Assetgrove's published library. The library supplies the model
-// routes, reference labelling, the per-call spending cap, the mixing and the AI marks; the desk adds
-// up what calls spend together.
+// The Maker and the Mixer over Assetgrove's published library. It supplies the model routes,
+// reference labelling, the per-call spending cap, the speech, the line check, the mixing and the AI
+// marks; the desk adds up what calls spend together.
 import {
   type Context,
   type Cost,
+  checkSpeech,
   make,
   mixScene,
   type Route,
   readPicture,
   type SceneProfile,
+  speakConversation,
 } from "@clockgrove/assetgrove-make";
-import { DEFAULT_READER, type MakeCost, type Maker, type Mixer } from "../ports.js";
+import wavefile from "wavefile";
+
+// wavefile is CommonJS: Node gives its exports as the default.
+const { WaveFile } = wavefile;
+
+import {
+  DEFAULT_READER,
+  type MakeCost,
+  type Maker,
+  type Mixer,
+  type SpokenLine,
+} from "../ports.js";
+import { atOnce, LINES_PER_CALL } from "../radio/at-once.js";
+import type { StockVoice } from "../radio/voices.js";
 
 /**
  * Decisions: 24 kHz carries ambience and short effects in a third of CD rate's bytes; −16 LUFS
@@ -21,31 +36,86 @@ export const SOUND_PROFILE: SceneProfile = {
   loudness: { target: -16, tolerance: 1, truePeakCeiling: -1, encoderHeadroom: 1 },
 };
 
+/** Decision: measuring or cutting one sound wants its length, never its loudness, so aim low. */
+const MEASURE_PROFILE: SceneProfile = {
+  sampleRate: 24_000,
+  loudness: { target: -40, tolerance: 30, truePeakCeiling: -1, encoderHeadroom: 1 },
+};
+
 /** Mixes through the library's `mixScene` into MP3, which it encodes itself, needing no FFmpeg. */
 export function assetgroveMixer(): Mixer {
   return {
     async mix(parts, files, { signal }) {
-      const mixed = await mixScene({ parts: [...parts], formats: ["mp3"] }, files, SOUND_PROFILE, {
-        signal,
-      });
+      let mixed: Awaited<ReturnType<typeof mixScene>> | undefined;
+      // Decision: a mix whose peaks keep it from the target is made 4 dB quieter, twice at most; a
+      // quieter clip beats none. The library refuses a level that would clip.
+      for (const target of [-16, -20, -24])
+        try {
+          mixed = await mixScene(
+            { parts: [...parts], formats: ["mp3"] },
+            files,
+            {
+              ...SOUND_PROFILE,
+              loudness: { ...SOUND_PROFILE.loudness, target },
+            },
+            { signal },
+          );
+          break;
+        } catch (error) {
+          if (target === -24 || !String(error).includes("true peak")) throw error;
+        }
+      if (mixed === undefined) throw new Error("The mix gave no clip");
       const [output] = mixed.outputs;
       if (output === undefined) throw new Error("The mix gave no clip");
+      if (mixed.missing.length > 0) throw new Error("A part of the mix has no name or line");
       return {
         bytes: output.bytes,
         mediaType: output.mediaType,
-        transcript: mixed.transcript.map(({ id, start, end, name }) => ({
-          id,
-          start,
-          end,
-          name: name ?? "",
-        })),
+        source: mixed.provenance.digitalSourceType,
+        transcript: mixed.transcript.map(({ id, start, end, name, speaker, words }) =>
+          speaker !== undefined && words !== undefined
+            ? { id, start, end, speaker, words }
+            : { id, start, end, name: name ?? "" },
+        ),
       };
+    },
+    // The library decodes any format it reads into WAV; wavefile keeps its first samples.
+    async cut(bytes, seconds, { signal }) {
+      const alone = await mixScene(
+        {
+          parts: [{ id: "alone", file: "alone", role: "effect", start: 0, name: "alone" }],
+          formats: ["wav"],
+        },
+        new Map([["alone", bytes]]),
+        MEASURE_PROFILE,
+        { signal },
+      );
+      const wav = new WaveFile(alone.outputs[0]?.bytes);
+      // As floats from −1 to 1, whatever bit depth the library wrote.
+      wav.toBitDepth("32f");
+      // The library brought the sound to the measuring level; undo that, so the cut piece plays
+      // at the level of the whole pieces before it.
+      const back = 10 ** (-alone.provenance.gainDb / 20);
+      const channels = wav.getSamples(false, Float64Array) as unknown as
+        | Float64Array
+        | Float64Array[];
+      const all = Array.isArray(channels) ? channels : [channels];
+      const rate = MEASURE_PROFILE.sampleRate as number;
+      const keep = Math.max(1, Math.round(seconds * rate));
+      const out = new WaveFile();
+      out.fromScratch(
+        all.length,
+        rate,
+        "32f",
+        all.map((channel) => channel.subarray(0, keep).map((sample) => sample * back)),
+      );
+      return out.toBuffer();
     },
     async seconds(bytes, { signal }) {
       const alone = await mixScene(
         { parts: [{ id: "alone", file: "alone", role: "effect", start: 0, name: "alone" }] },
         new Map([["alone", bytes]]),
-        SOUND_PROFILE,
+        MEASURE_PROFILE,
         { signal },
       );
       return alone.transcript[0]?.end ?? 0;
@@ -63,6 +133,10 @@ export interface AssetgroveMakerConfig {
   readonly painter: AssetgroveRoute;
   readonly sound: AssetgroveRoute;
   readonly reader: Omit<AssetgroveRoute, "model"> & { readonly model?: string };
+  /** The most one spoken line may cost. Without it, and `check`, the desk speaks nothing. */
+  readonly speech?: Omit<AssetgroveRoute, "model">;
+  /** The most one line's check may cost. */
+  readonly check?: Omit<AssetgroveRoute, "model">;
   /** The Vercel AI Gateway key. Not needed when `provider` answers instead. */
   readonly apiKey?: string;
   /** The library's own replaceable provider; tests pass recorded answers. */
@@ -83,7 +157,8 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
   const painter = config.painter.model;
   if (reader === painter)
     throw new MakerSetupError("The reader must be a different model from the painter");
-  for (const route of [config.painter, config.sound, config.reader])
+  const routes = [config.painter, config.sound, config.reader, config.speech, config.check];
+  for (const route of routes.filter((entry) => entry !== undefined))
     if (!Number.isSafeInteger(route.maxCostMicrousd) || route.maxCostMicrousd <= 0)
       throw new MakerSetupError("Each making route states a whole positive maximum in µUSD");
   if (config.provider === undefined && !config.apiKey)
@@ -101,12 +176,19 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
     ...(config.apiKey ? { apiKey: config.apiKey } : {}),
     ...(config.provider ? { provider: config.provider } : {}),
   });
+  const speech = config.speech;
+  const check = config.check;
   return {
     painter,
     reader,
+    speaks: speech !== undefined && check !== undefined,
     maxCostMicrousd: (call) =>
-      (call === "read" ? config.reader : call === "image" ? config.painter : config.sound)
-        .maxCostMicrousd,
+      call === "speech"
+        ? (speech?.maxCostMicrousd ?? 0)
+        : call === "check"
+          ? (check?.maxCostMicrousd ?? 0)
+          : (call === "read" ? config.reader : call === "image" ? config.painter : config.sound)
+              .maxCostMicrousd,
     async make(request, { signal }) {
       const chosen = request.kind === "image" ? config.painter : config.sound;
       const result = await make(
@@ -135,6 +217,59 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
       if (!result.ok)
         return { ok: false, error: result.error, costMicrousd: micro(result.costUsd) };
       return { ok: true, value: result.value, costMicrousd: micro(result.costUsd) };
+    },
+    async speak(lines, { signal }) {
+      if (speech === undefined || lines.length === 0)
+        return { ok: false, error: "invalid", costMicrousd: 0 };
+      const cast = ({ model, id }: StockVoice) => ({
+        route: route(model, speech.maxCostMicrousd),
+        voice: { id, settings: { speed: 1 } },
+        auditionedLanguages: [],
+      });
+      // The library takes at most 32 lines a call: a longer script is several conversations.
+      const calls: (typeof lines)[] = [];
+      for (let at = 0; at < lines.length; at += LINES_PER_CALL)
+        calls.push(lines.slice(at, at + LINES_PER_CALL));
+      const results = await atOnce(
+        calls,
+        (call) =>
+          speakConversation(
+            call.map(({ speaker, words, voice, delivery }) => ({
+              speaker,
+              prompt: words,
+              cast: cast(voice),
+              ...(delivery === undefined ? {} : { delivery }),
+            })),
+            context(speech.maxCostMicrousd * call.length, signal),
+          ),
+        ({ ok }) => !ok,
+      );
+      const costMicrousd = results
+        .map(({ costUsd }) => micro(costUsd))
+        .reduce((sum, cost) => (sum === "unknown" || cost === "unknown" ? "unknown" : sum + cost));
+      const spoken: SpokenLine[] = [];
+      let start = 0;
+      for (const result of results) {
+        if (!result.ok) return { ok: false, error: result.error, costMicrousd };
+        // Each conversation counts from its own first line; the script goes on from the one before.
+        // The provenance holds the prompt: only the line's own words leave the adapter.
+        for (const { bytes, mediaType, speaker, words, offset, durationS } of result.value)
+          spoken.push({ bytes, mediaType, speaker, words, offset: start + offset, durationS });
+        const last = spoken.at(-1);
+        if (last !== undefined) start = last.offset + last.durationS;
+      }
+      return { ok: true, value: spoken, costMicrousd };
+    },
+    async checkLine(line, { signal }) {
+      if (check === undefined) return { ok: false, error: "invalid", costMicrousd: 0 };
+      const result = await checkSpeech(
+        { wav: line.bytes, script: line.words },
+        context(check.maxCostMicrousd, signal),
+      );
+      if (!result.ok)
+        return { ok: false, error: result.error, costMicrousd: micro(result.costUsd) };
+      // What was heard stays here: only the verdict leaves the adapter.
+      return { ok: true, value: result.value.status, costMicrousd: micro(result.costUsd) };
     },
   };
 }
