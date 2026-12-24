@@ -7,8 +7,8 @@
 // docs-only change runs no runtime or database test (docs/runbooks/testing.md, "Test tiers").
 // With a known base, test-runtime runs only the tier 0 files Vitest's module graph relates to the
 // change (`--changed <base>`: the changed test files and those importing a changed file, issue
-// 1142), in its own runtime share beside the tests share (issue 1146); runtime.yml runs every tier
-// 0 runtime file after each merge to main. Before a merge the runtime and tests shares also run
+// 1142), in its own runtime share beside the package tests' shares (issue 1146); runtime.yml runs every
+// tier 0 runtime file on the newest main. Before a merge the runtime and tests shares also run
 // the tier 1 files the change itself edits, by name: tier1.yml runs tier 1 only after the merge, so
 // a rewritten tier 1 file would otherwise first run on main.
 //
@@ -22,7 +22,7 @@ import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { TEST_FILE, tierEntry, tierListDirectory } from "../test-tiers.mjs";
-import { affectedPackages, affectedSuites, SUITES } from "./affected.mjs";
+import { affectedPackages, affectedSuites, affectedTests, SUITES } from "./affected.mjs";
 import { canonicalCommands } from "./canonical-commands.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -84,12 +84,35 @@ export const untieredCommands = new Set(["infra-validate"]);
 // matches no file.
 const TIER1_COMMAND = "test-tier1-";
 
+/**
+ * The jobs package tests run in side by side, by the packages each names; `tests` runs every other
+ * one. Each runs one package at a time on CI's 4 CPUs, so the split keeps their times close.
+ */
+export const TEST_SHARES = {
+  tests: undefined,
+  "tests-simulator": ["@clockgrove/simulator", "@clockgrove/runtime"],
+  "tests-toolchain": ["clockgrove", "@clockgrove/game-target", "@clockgrove/media-desk"],
+};
+const namedPackages = Object.values(TEST_SHARES).flatMap((packages) => packages ?? []);
+
+/** A share's package tests: those in `packages`, or all of the share's when it is undefined. */
+export function packageTests(share, packages) {
+  const named = TEST_SHARES[share];
+  const chosen = packages?.filter((name) => (named ?? namedPackages).includes(name) === !!named);
+  const filters = chosen ?? named ?? namedPackages.map((name) => `!${name}`);
+  if (filters.length === 0) return [];
+  // `--only`: the checks share already runs each package's `check`, which `test` depends on.
+  const turbo = ["pnpm", "exec", "turbo", "run", "test", "--only", "--concurrency=25%"];
+  return [["test", [...turbo, ...filters.map((name) => `--filter=${name}`)]]];
+}
+
 /** The environment a share's command runs in: tier 0 unless the command runs every tier. */
 export function commandEnvironment(name, environment = process.env) {
   const { CLOCKGROVE_TEST_TIER: tier = "0", ...rest } = environment;
-  return untieredCommands.has(name) || name.startsWith(TIER1_COMMAND)
-    ? rest
-    : { ...rest, CLOCKGROVE_TEST_TIER: tier || "0" };
+  if (untieredCommands.has(name) || name.startsWith(TIER1_COMMAND)) return rest;
+  // The runtime package's own `test` runs the files that need no database, in a tests share.
+  const once = name === "test-runtime-changed" ? { CLOCKGROVE_RUNTIME_FILES: "postgres" } : {};
+  return { ...rest, ...once, CLOCKGROVE_TEST_TIER: tier || "0" };
 }
 
 // Every uncached suite runs when the change is unknown (no usable base).
@@ -103,7 +126,7 @@ const runtimeConfig = ["--config", "apps/runtime/vitest.runtime.config.ts"];
 /** test:runtime for a change from `base`: its related files, or every file when `base` is unknown. */
 export function runtimeCommand(base) {
   return base
-    ? ["test-runtime", ["pnpm", "run", "test:runtime", "--changed", base]]
+    ? ["test-runtime-changed", ["pnpm", "run", "test:runtime", "--changed", base]]
     : command("test-runtime");
 }
 
@@ -112,7 +135,7 @@ export function runtimeFiles(base) {
   const result = spawnSync(
     "pnpm",
     ["exec", "vitest", "list", ...runtimeConfig, "--changed", base, "--filesOnly"],
-    { cwd: root, encoding: "utf8", env: commandEnvironment("test-runtime") },
+    { cwd: root, encoding: "utf8", env: commandEnvironment("test-runtime-changed") },
   );
   if (result.status !== 0) throw new Error(`vitest list failed:\n${result.stderr}`);
   return result.stdout.split("\n").filter((line) => /\.test\.[cm]?[jt]s$/u.test(line));
@@ -187,7 +210,14 @@ export function unrunNotice(unrun) {
 }
 
 /** `tier1`: the tier 1 files the change edits (editedTierFiles); none after a merge. */
-export function shareCommands(share, scope, suites = everySuite, base = undefined, tier1 = {}) {
+export function shareCommands(
+  share,
+  scope,
+  suites = everySuite,
+  base = undefined,
+  tier1 = {},
+  packages = undefined,
+) {
   const commands = {
     checks: [
       command("check"),
@@ -202,7 +232,12 @@ export function shareCommands(share, scope, suites = everySuite, base = undefine
           ]
         : []),
     ],
-    tests: [command("test"), ...tier1Commands("tests", tier1)],
+    ...Object.fromEntries(
+      Object.keys(TEST_SHARES).map((name) => [
+        name,
+        [...packageTests(name, packages), ...tier1Commands(name, tier1)],
+      ]),
+    ),
     runtime: [
       ...(suites.runtime ? [runtimeCommand(base)] : []),
       ...tier1Commands("runtime", tier1),
@@ -259,6 +294,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       suites,
       changed && base,
       beforeMerge ? edited.tier1 : {},
+      changed && share in TEST_SHARES ? affectedTests(affectedPackages(base), changed) : undefined,
     );
     const tier = process.env.CLOCKGROVE_TEST_TIER || "0";
     console.log(
