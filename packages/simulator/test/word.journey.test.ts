@@ -71,8 +71,8 @@ function fact(subject: string, name: string, value: string): PlainFactRecord {
 
 async function lighthouse(
   game: { characters?: readonly object[]; rain?: object; fastenings?: readonly object[] } = {},
-  /** Things found only by a sense, by pack id, and whether the hall is dark. */
-  map: { hidden?: Readonly<Record<string, string>>; dark?: boolean } = {},
+  /** Things found only by a sense, by pack id, whether the hall is dark, and its sky. */
+  map: { hidden?: Readonly<Record<string, string>>; dark?: boolean; sky?: string } = {},
 ) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
@@ -99,7 +99,11 @@ async function lighthouse(
   if (!validated.ok) throw new Error(JSON.stringify(validated.error));
   let serial = 0;
   const issuer = { issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }) };
-  const facts = [fact("beacon.hall", "footing", "soft"), fact("visitor", "height", "tall")];
+  const facts = [
+    fact("beacon.hall", "footing", "soft"),
+    ...(map.sky ? [fact("beacon.hall", "sky", map.sky)] : []),
+    fact("visitor", "height", "tall"),
+  ];
   const world = createPrivateGameWorld(
     {
       state: seeded.value.bundle.state,
@@ -579,6 +583,15 @@ it("leaves traces that can be read: a forced lock, and prints in soft ground unt
   expect(dry.ada.read().traces).toEqual([
     { kind: "forced", text: "Someone forced the Chest: it is broken, the marks fresh." },
   ]);
+  // Rain never reaches a covered place, and always falls where the sky is rain.
+  for (const [sky, left] of [
+    ["covered", ["prints"]],
+    ["rain", undefined],
+  ] as const) {
+    const under = await lighthouse({ fastenings: [], rain: { every: 1, lasts: 1 } }, { sky });
+    pace(under.ada, 1);
+    expect(under.ada.read().traces?.map(({ kind }) => kind)).toEqual(left);
+  }
 });
 
 it("keeps no global reputation: a deed with no witness is known to no character", async () => {

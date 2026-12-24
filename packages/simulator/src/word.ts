@@ -129,6 +129,8 @@ export interface WordTurn {
     from: string,
     place: string,
   ) => { readonly distance: number; readonly exit?: string } | undefined;
+  /** Characters helping a visitor after this turn: each stays where it is until the help ends. */
+  readonly kept?: ReadonlySet<string>;
   /** The height of the latest prints lying at `place` after this turn, if any. */
   readonly prints: (place: string) => Height | undefined;
   /** A visitor asked a character not to tell. */
@@ -156,6 +158,8 @@ export interface WordState {
   readonly places: ReadonlyMap<string, string>;
   /** Characters fetched, standing at the given place from the given turn on. */
   readonly fetched: ReadonlyMap<string, { readonly place: string; readonly from: number }>;
+  /** Characters helping a visitor at the last folded turn, whom no one can fetch. */
+  readonly kept: ReadonlySet<string>;
   /** Where each character stood at each turn, from turn 0. */
   readonly history: readonly ReadonlyMap<string, string>[];
 }
@@ -172,6 +176,12 @@ export function roundPlace(character: PrivateGameCharacter, turn: number): strin
   }
   return character.placeId;
 }
+
+/** How far each character with a day is into it at turn `turn`. */
+export const dayPhases = (characters: readonly PrivateGameCharacter[], turn: number) =>
+  characters.flatMap(({ rounds }) =>
+    rounds?.length ? [turn % rounds.reduce((sum, round) => sum + round.turns, 0)] : [],
+  );
 
 /** Whether rain falls at turn `turn`: the last `lasts` turns of every `every`. */
 export function raining(rain: GameRain | undefined, turn: number): boolean {
@@ -191,11 +201,13 @@ const sameDeed = (left: Belief, right: Belief) => deedOf.get(left) === deedOf.ge
 
 /**
  * Fold `turns` (turn 1 onward; index 0 is turn 1) into each character's mind. `characters` are
- * the pack's, in its order.
+ * the pack's, in its order. A search that keeps only its latest turn folds from there: `day` is
+ * the turns taken before turn 0, and `kept` where each character helping at turn 0 stands.
  */
 export function foldWord(
   characters: readonly PrivateGameCharacter[],
   turns: readonly WordTurn[],
+  { day = 0, kept: keptAt = new Map<string, string>() } = {},
 ): WordState {
   const minds = new Map<string, Mind>(
     characters.map(({ id }) => [
@@ -206,7 +218,7 @@ export function foldWord(
   const fetched = new Map<string, { place: string; from: number }>();
   const placeAt = (character: PrivateGameCharacter, turn: number) => {
     const fetch = fetched.get(character.id);
-    return fetch && turn >= fetch.from ? fetch.place : roundPlace(character, turn);
+    return fetch && turn >= fetch.from ? fetch.place : roundPlace(character, day + turn);
   };
   const standing = (mind: Mind, face: string) => {
     let held = mind.standings.get(face);
@@ -276,8 +288,12 @@ export function foldWord(
   };
   const places = new Map<string, string>();
   const history: ReadonlyMap<string, string>[] = [];
+  // A character helping a visitor stays with it until the help ends, whatever its day says.
+  let kept: ReadonlySet<string> = new Set(keptAt.keys());
+  for (const [id, place] of keptAt) places.set(id, place);
   const stand = (turn: number) => {
-    for (const character of characters) places.set(character.id, placeAt(character, turn));
+    for (const character of characters)
+      if (!kept.has(character.id)) places.set(character.id, placeAt(character, turn));
     history.push(new Map(places));
   };
   stand(0);
@@ -356,6 +372,7 @@ export function foldWord(
         fetched.set(turn.act.fetched, { place: places.get(characterId)!, from: at });
     }
     // Then each goes on with its day.
+    kept = turn.kept ?? new Set();
     stand(at);
     // A forced fastening stays broken where it was forced: whoever stands there in the light reads
     // it, and the latest prints there, if any, tell the height of someone who walked there.
@@ -416,7 +433,7 @@ export function foldWord(
         }
       }
   });
-  return { minds, places, fetched, history };
+  return { minds, places, fetched, kept, history };
 }
 
 /** A character keeps quiet about a visitor unless it believes that visitor wronged it. */
@@ -460,6 +477,7 @@ export function offeredActs(
             (other) =>
               other.id !== character.id &&
               word.places.get(other.id) !== here &&
+              !word.kept.has(other.id) &&
               trust(character, other.id) >= TELL_TRUST,
           )
           .sort((a, b) => trust(character, b.id) - trust(character, a.id))[0]?.id

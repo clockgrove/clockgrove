@@ -38,5 +38,50 @@
     "tier": 0,
     "seconds": 2,
     "claim": "The desk starts only from a complete environment with declared transcription billing, a public world key, its own private key and a kept store that can share, and composes offline."
+  },
+  "test/pictures.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A world's look file, read by the desk alone, lays out one record built from a visitor's own answers into the same SVG bytes every time; every piece read back is what the record holds, the alt text names every fact, a world without one gets a true plain map, and two styles differ only in style text and pieces."
+  },
+  "test/picture-words.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "The client hands back the answer in words at once and the desk's picture on its own, which comes back empty without a request when media is off and empty when the desk is down or too slow."
+  },
+  "test/filters.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "With an author's filter on, a violent or hateful photo or recording, hate symbols, and a word of the author's own list in a transcript or a photo's text are refused with that filter's category, and pass with it off; the fixed checks answer the same whichever filters are on; and the made-up example set reports each filter's misses and wrong refusals."
+  },
+  "test/media-allowed.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "On the visitor fixture world a real Settings read gates each media kind by the world, the token's grant, what the app presents and the desk's budget, naming the first that fails; a switch of app shows on the next read, and the desk draws and spends nothing without the world's pass or past the budget."
+  },
+  "test/upload-page.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "The upload page serves only its own files with no tracking, labelled native controls and a live status, says in plain words where the file goes, who sees it and how its check went, and keeps a page upload's answer, an author's filter refusal among them, for its own world and player only while the link works once."
+  },
+  "test/making.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "The desk makes a picture and a sound and has a different model read the picture through Assetgrove's library on recorded answers; each call reserves from the one budget and keeps an unknown cost whole, a cancelled call's late result is dropped, a player's photo never reaches the library, and no prompt reaches a log or the finished file."
+  },
+  "test/painting.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "On recorded answers, a look or a changed return is painted from the drawn picture and the look's pieces with the facts apart from the style, read back by a second model and sent only on an exact match, kept for its moment, labelled AI-made in file and answer, counted per world and model within the one budget; a move, an unchanged return, the dark, a misreading, a can't-tell, a failure, a slow painting or a spent budget give the drawn or one dark picture; a strip after days away checks each panel; a newer look drops the older."
+  },
+  "test/sounds.journey.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A look file's sounds and the picture's record alone make the same ten-second clip every time, through Assetgrove's mixer, with each fact in its transcript; a sound only another visitor could hear never reaches it; a world without sounds sends none; and the client asks only on a return or when the player asks."
+  },
+  "test/parts.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Drawn pictures, uploads and making are turned on separately and each asks only for its own settings, naming the missing ones with their part; uploads need every check and a budget, as making does, with no default; a pictures-only desk started by its own command draws, answers media-part-off for uploads and loads no provider."
   }
 }

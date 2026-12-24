@@ -16,7 +16,9 @@ import {
   type MediaItem,
   type MediaItems,
   type MediaRoute,
+  type MediaTickets,
   mediaDeskSigner,
+  mediaNotice,
   worldIssuer,
 } from "../src/media-desk.js";
 
@@ -55,6 +57,12 @@ async function world(policy: BringingPolicy | undefined) {
     },
   };
   const state = { policy, deskUp: true, erased: [] as string[] };
+  // The player said yes to the notice for the rules as they stood when the world started.
+  const agreed = (await mediaNotice(policy && capBringing(policy, undefined))).version;
+  const tickets = {
+    agreed: async () => agreed,
+    issue: async () => undefined,
+  } as unknown as MediaTickets;
   const port: MediaDeskPort = {
     url: "https://desk.test",
     signer: mediaDeskSigner(
@@ -68,6 +76,7 @@ async function world(policy: BringingPolicy | undefined) {
     mode: async () => "invited",
     bringing: async () => state.policy && capBringing(state.policy, undefined),
     items: (operation) => operation(store),
+    tickets: (operation) => operation(tickets),
     fetch: async (_input, init) => {
       if (!state.deskUp) return new Response("{}", { status: 503 });
       const headers = new Headers(init?.headers);
@@ -115,7 +124,7 @@ it("gives no ticket for a kind the world's bringing rules don't name, or when th
     );
     expect(await ask("ticket", { kind: "photo" })).toEqual({
       status: 403,
-      body: { error: "media_not_allowed" },
+      body: { error: "media_not_allowed", reason: "This world doesn't take this kind of file." },
     });
   }
 });

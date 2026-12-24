@@ -16,15 +16,46 @@ export interface FeedObserver {
   readonly id?: string;
 }
 
+/**
+ * Stands in a together deed's words for the thing `objectId` names, so each observer reads it as
+ * they know it, or "something".
+ */
+export const THING_MARK = "\uE000";
+
+/** Another who went along with the act: a lift's partner, or a visitor given a leg up. */
+export interface Alongside {
+  readonly person: PrivateGamePerson;
+  readonly from: string;
+  readonly to: string;
+  /** What they are told of it, after the actor's name; `THING_MARK` names `objectId`. */
+  readonly text: string;
+  readonly objectId?: string;
+}
+
 /** What one act did, by canonical ids. */
 export type WitnessedDeed =
   | { readonly kind: "other" }
   /** `laden`: the mover was heavily laden, and loud with it. */
-  | { readonly kind: "move"; readonly laden?: true }
+  | { readonly kind: "move"; readonly laden?: true; readonly alongside?: Alongside }
+  /**
+   * An ask, an answer or a letting go between people: `text` follows the actor's name for whoever
+   * sees it, and `told` gives the words for a person it concerns. `THING_MARK` names `objectId`,
+   * or in a told entry its own `objectId` when it has one.
+   */
+  | {
+      readonly kind: "together";
+      readonly text: string;
+      readonly objectId?: string;
+      readonly told?: readonly {
+        readonly id: string;
+        readonly text: string;
+        readonly objectId?: string;
+      }[];
+      readonly alongside?: Alongside;
+    }
   | { readonly kind: "pickup" | "drop" | "light" | "extinguish"; readonly objectId: string }
   | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
   | { readonly kind: "use"; readonly toolId: string; readonly targetId: string }
-  | { readonly kind: "give"; readonly objectId: string; readonly recipient: PrivateGamePerson }
   | { readonly kind: "say"; readonly text: string }
   /** A visitor's words to a character, and the character's reply. */
   | {
@@ -49,7 +80,15 @@ export type WitnessedDeed =
   | { readonly kind: "claim" | "restore"; readonly objectId: string }
   /** `subject` names the exit ("the way north") or the thing as the actor saw it. */
   | { readonly kind: "unfasten" | "fasten" | "force"; readonly subject: string }
-  | { readonly kind: "brace"; readonly objectId: string; readonly exit: string };
+  | { readonly kind: "brace"; readonly objectId: string; readonly exit: string }
+  /** A held piece shown or passed to one visitor; `piece` is its reading, for that visitor only. */
+  | {
+      readonly kind: "show" | "pass";
+      readonly piece: string;
+      readonly recipient: PrivateGamePerson;
+    }
+  /** A held piece played for everyone at the place. */
+  | { readonly kind: "play"; readonly piece: string };
 
 interface World {
   readonly state: WorldState;
@@ -135,7 +174,15 @@ export function witnessNamed(
   const who = person.name;
   const named = new Set<string>();
   const seen: NamedPerception[] = [];
-  if (deed.kind === "force") {
+  const along = "alongside" in deed ? deed.alongside : undefined;
+  /** Together words with the thing named as this observer knows it. */
+  const fill = (text: string, id: string | undefined) =>
+    id === undefined ? text : text.replaceAll(THING_MARK, thing(id));
+  if (along && along.person.id === observer.id) {
+    seen.push({
+      perception: { kind: "act", person, text: `${who} ${fill(along.text, along.objectId)}.` },
+    });
+  } else if (deed.kind === "force") {
     // Forcing is loud: seen where it happens in the light, heard there in the dark and from
     // nearby places, by the first way toward it.
     const heard = forcingHeard(policy.spaces, from, here);
@@ -161,6 +208,13 @@ export function witnessNamed(
       else if (to !== here && from !== here && near(to))
         heard("You hear someone heavily laden moving nearby.");
     }
+  } else if (deed.kind === "together") {
+    // Words told to the person an act concerns reach them wherever they stand; others see it here.
+    const addressed = deed.told?.find(({ id }) => id === observer.id);
+    const text = addressed?.text ?? (from === here && to === here && lit && deed.text);
+    const about = addressed?.objectId ?? deed.objectId;
+    if (text)
+      seen.push({ perception: { kind: "act", person, text: `${who} ${fill(text, about)}.` } });
   } else if (from === here && to === here) {
     if (deed.kind === "say")
       seen.push({ perception: { kind: "speech", speaker: person, text: deed.text } });
@@ -185,6 +239,20 @@ export function witnessNamed(
             ? { kind: "speech", speaker: person, text: deed.text, private: true }
             : { kind: "act", person, text: `${who} whispered to ${deed.recipient.name}.` },
       });
+    else if (deed.kind === "show" || deed.kind === "pass") {
+      const verb = deed.kind === "show" ? "showed" : "passed";
+      seen.push({
+        perception: {
+          kind: "act",
+          person,
+          text:
+            observer.id === deed.recipient.id
+              ? `${who} ${verb} you ${deed.piece}.`
+              : `${who} ${verb} ${deed.recipient.name} something hidden.`,
+        },
+      });
+    } else if (deed.kind === "play")
+      seen.push({ perception: { kind: "act", person, text: `${who} played ${deed.piece}.` } });
     else if (lit) {
       const text = told();
       const became = changed.flatMap(({ objectId, step }) => {
@@ -211,10 +279,6 @@ export function witnessNamed(
         return `dropped ${thing(deed.objectId)}`;
       case "put":
         return `put ${thing(deed.objectId)} in ${thing(deed.containerId)}`;
-      case "give":
-        return observer.id === deed.recipient.id
-          ? `gave you ${thing(deed.objectId)}`
-          : `gave ${thing(deed.objectId)} to ${deed.recipient.name}`;
       case "light":
         return `lit ${thing(deed.objectId)}`;
       case "extinguish":
@@ -250,6 +314,12 @@ export function witnessNamed(
       default:
         return undefined;
     }
+  }
+  if (along && along.person.id !== observer.id) {
+    if (along.to === here && now !== "dark")
+      seen.push({ perception: { kind: "arrived", person: along.person } });
+    if (along.from === here && was !== "dark")
+      seen.push({ perception: { kind: "left", person: along.person } });
   }
   if (was !== now)
     seen.push({

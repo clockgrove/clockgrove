@@ -13,12 +13,19 @@ Things, bodies and places carry plain facts. The vocabulary names no genre, crea
 | | `reach` | `short`, `ordinary`, `long` |
 | | `strength` | `weak`, `ordinary`, `strong` |
 | | `senses` | unique members of `sight`, `touch`, `smell`, `hearing`, kept in that order; may be empty |
+| | `wetness` | `dry`, `damp`, `soaked` |
+| | `heat` | `frozen`, `cold`, `warm`, `hot`, `burning`, `charred` |
+| | `capacity` | positive integer measures |
+| | `holds` | `water`, `oil`, `grain`; needs `capacity` |
+| | `amount` | integer measures, 0 to `capacity`; needs `holds` |
 | | `mends` | unique material kinds the body knows how to mend, kept in `MATERIAL_KINDS` order; may be empty |
 | | `height` | `short`, `ordinary`, `tall`: what a witness sees of the doer of a deed |
 | Place: a visitor-policy `spaces[].id` | `light` | `dark`, `dim`, `bright` |
 | | `grip` | `slick`, `loose`, `firm`: how well the ground holds a thing set on it |
 | | `weather`, `ground`, `passages` | a phrase |
 | | `footing` | `firm`, `soft`, `rough` |
+| | `sky` | `covered`, `clear`, `sun`, `rain` |
+| | `water` | `none`, `shallow`, `deep` |
 
 A world with `carrying` weighs loads with these facts ([carrying](../../kernel/docs/carrying.md)).
 
@@ -29,7 +36,33 @@ iron" is `metal`), or `other`. Damage, pieces and mending follow the kind
 
 A phrase is trimmed, nonempty, at most 120 characters and on one line. `factValue` checks a value
 and `factKind` names a fact's subject kind; the lists are exported as `THING_FACTS`, `BODY_FACTS`,
-`PLACE_FACTS` and `FACT_*`.
+`PLACE_FACTS` and `FACT_*`. The states (`THING_STATE_FACTS`, `PLACE_STATE_FACTS`) are the
+author's: a build never proposes them. A [private game](../../simulator/docs/private-game.md#fire-water-heat-and-cold)
+moves them.
+
+## Element classes
+
+What fire, water, heat and cold do to a material is never read from its words. `ELEMENT_CLASSES` is the
+closed list a material is sorted into:
+
+| Class | Water | Fire and heat |
+| --- | --- | --- |
+| `tinder` | soaks through at once | burns in 1 turn |
+| `cloth` | soaks through at once | burns in 2 |
+| `wood` | a step at a time | burns in 3 |
+| `wax` | sheds it | softens when hot |
+| `leather` | a step at a time | only warms |
+| `hard` | sheds it | only warms |
+
+`manifest.elementClasses` is optional: entries `{ material, status, class? }`, sorted by material, one per
+`material` phrase. After the facts, `buildWorldPack` asks `ports.materialSort.sort`
+(`MaterialSortPort`) once per distinct material the record lacks, within its `budget`, and records the
+answer `proposed`. An answer that is no class, or a failed call, is recorded without `class` and never
+asked again. The author confirms, changes or seals an entry as with a fact; a build never touches one.
+Without a port nothing is recorded: `WorldPackBuild.unsortedMaterials`, `pack build`'s result and the
+lint finding `MATERIAL_UNSORTED` name every material no class sorts, and the element rules leave those
+things alone. The record is hashed into the content when nonempty, carried in `WorldPackBuild.source`
+and exposed by validation as `elementClasses`.
 
 ## The record
 

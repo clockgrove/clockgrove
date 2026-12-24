@@ -405,6 +405,15 @@ export function caveSessions(definition: PrivateGameDefinition, home: SpaceId) {
       case "touch":
       case "refill":
       case "whisper":
+      // Pouring, holding and two together are the ordinary game's; a cave plays by its own rules.
+      case "pour":
+      case "lift":
+      case "hold":
+      case "leg-up":
+      case "steady":
+      case "accept":
+      case "decline":
+      case "let-go":
         return policyDenied("This cave does not allow that.");
       case "referee":
         return deny("referee-off", "The referee is off for this game.");

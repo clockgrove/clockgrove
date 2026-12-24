@@ -25,6 +25,8 @@ const allowedLicenses = new Set([
   "BlueOak-1.0.0",
   "Unlicense",
   "LGPL-3.0-or-later",
+  // Owner decision 2026-12-23 (#2064): only so the media desk can take @audio/encode-mp3's LAME under LGPL-3.0 terms.
+  "LGPL-2.0-or-later",
   "MPL-2.0",
 ]);
 // Licences a person verified for packages whose registry metadata declares none, keyed by exact

@@ -1,6 +1,7 @@
 import { type CaveRules, parseCave } from "./cave.js";
 import { fail } from "./errors.js";
 import { type Fastening, parseFastenings } from "./fastenings.js";
+import { parseRounds, type RoundRules } from "./rounds.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
 import type { VisitorPolicy } from "./visitor-policy.js";
 
@@ -8,6 +9,9 @@ export const uses = ["strike", "open", "pry", "consume"] as const;
 // With the simulator's 256-turn game limit, eight visitors still have 32 turns each.
 export const PRIVATE_GAME_VISITORS_CEILING = 8;
 const senses = ["listen", "touch", "light", "extinguish"] as const;
+/** How a test of skill went, as the player's app reports it; `fair` is what the rules give without one. */
+export const SKILL_RESULTS = ["good", "fair", "poor"] as const;
+export type SkillResult = (typeof SKILL_RESULTS)[number];
 
 export type GameFact =
   | { readonly kind: "sound-stopped" | "sound-returned"; readonly soundId: string }
@@ -15,7 +19,28 @@ export type GameFact =
   | { readonly kind: "moved"; readonly spaceId: string }
   | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
   | { readonly kind: "pickup" | "drop"; readonly objectId: string }
-  | { readonly kind: "use"; readonly use: (typeof uses)[number]; readonly targetId: string };
+  | { readonly kind: "use"; readonly use: (typeof uses)[number]; readonly targetId: string }
+  /** A test of skill's result: earned only by the act the test covers, at that result. */
+  | { readonly kind: "skill"; readonly test: string; readonly result: SkillResult };
+
+/** The acts a test of skill can cover: a visitor's own act, never a hearing or another result. */
+export type SkillAct = Exclude<GameFact, { kind: "sound-stopped" | "sound-returned" | "skill" }>;
+
+/** One result a test of skill allows: whether the act's own effect takes place, and the words. */
+export interface SkillOutcome {
+  readonly happens: boolean;
+  readonly words: string;
+}
+
+/** A test of skill: the act it covers, what the player does, and what each try allows. */
+export interface SkillTest {
+  readonly id: string;
+  readonly act: SkillAct;
+  readonly does: string;
+  readonly good: SkillOutcome;
+  readonly fair: SkillOutcome;
+  readonly poor: SkillOutcome;
+}
 
 type GameHints = {
   readonly cost?: number;
@@ -34,13 +59,39 @@ type GameHints = {
     }
 );
 
+/** How a person came to know something. Nothing else gives know-how, a purchase included. */
+export const knowHowCauses = ["taught", "read", "worked-out"] as const;
+export type KnowHowCause = (typeof knowHowCauses)[number];
+
+/** A named piece of know-how: the uses it opens, where it can be read, and what works it out. */
+export interface KnowHowRule {
+  readonly id: string;
+  readonly name: string;
+  readonly opens: readonly { readonly use: (typeof uses)[number]; readonly targetId: string }[];
+  readonly readIn?: readonly string[];
+  readonly workedOutBy?: GameFact;
+}
+
+/** Tiredness in a game: work adds one up to `limit`; rest, warmth and food take it away. */
+export interface TirednessRule {
+  readonly limit: number;
+  readonly warm?: readonly string[];
+}
+
 export interface PrivateGameCharacter {
   readonly id: string;
   readonly placeId: string;
   readonly persona: string;
   readonly speech: string;
   readonly knew?: readonly string[];
+  /** The know-how the character has from before the game, each with how they came by it. */
+  readonly knows?: readonly { readonly knowHow: string; readonly cause: KnowHowCause }[];
   readonly unavailable: string;
+  /** The help this character will not give when asked, and the words it refuses with. */
+  readonly declines?: {
+    readonly help: readonly ("lift" | "leg-up" | "hold" | "steady")[];
+    readonly line: string;
+  };
   /** In an ordinary game: the things and places it owns; a deed against them is against it. */
   readonly owns?: readonly string[];
   /** In an ordinary game: its day, each place it keeps for some turns, in order, repeating. */
@@ -55,11 +106,17 @@ export interface GameRain {
   readonly lasts: number;
 }
 
+const HELP = ["lift", "leg-up", "hold", "steady"] as const;
+
 // One character per possible visitor; the text bounds keep one talk request small.
 const CHARACTERS_CEILING = PRIVATE_GAME_VISITORS_CEILING;
 const PERSONA_LIMIT = 2000;
 const LINE_LIMIT = 500;
 const KNEW_LIMIT = 16;
+// Decision: as many kinds of know-how as a character's `knew` lines.
+const KNOW_HOW_LIMIT = KNEW_LIMIT;
+// Decision: like an expedition's capacity, a small bound keeps the winnability search finite.
+const TIREDNESS_LIMIT = 8;
 
 export interface PrivateGameRules {
   readonly cave?: CaveRules;
@@ -86,11 +143,47 @@ export interface PrivateGameRules {
   readonly win?: GameFact | { readonly points: readonly string[] };
   readonly visitors?: { readonly maximum: number };
   readonly characters?: readonly PrivateGameCharacter[];
+  /** Fire catches, spreads and burns only when the author turns it on. */
+  readonly fire?: true;
+  readonly skillTests?: readonly SkillTest[];
+  /** Secret orders settled together, round by round; an ordinary game only. */
+  readonly rounds?: RoundRules;
   /** Bodies may be harmed; each player must agree to it when they start or join. */
   readonly harm?: true;
   readonly fastenings?: readonly Fastening[];
+  readonly knowHow?: readonly KnowHowRule[];
+  readonly tiredness?: TirednessRule;
+  readonly holdings?: PrivateGameHoldings;
   readonly rain?: GameRain;
 }
+
+/** One piece a visitor can hold unseen: a card, a role, a sealed bid. */
+export interface HoldingPiece {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+}
+
+/**
+ * What each visitor holds that only they and the rules know: `pieces` shuffled from the named
+ * random `stream`, `deal` of them to each visitor, `outside` what the others can tell of a holding,
+ * and `needs` the acts that a visitor without a piece is refused.
+ */
+export interface PrivateGameHoldings {
+  readonly stream: string;
+  readonly pieces: readonly HoldingPiece[];
+  readonly deal: number;
+  readonly outside: "count" | "nothing";
+  readonly needs?: readonly {
+    readonly when: Exclude<GameFact, { kind: "sound-stopped" | "sound-returned" }>;
+    readonly piece: string;
+    readonly refusal: string;
+  }[];
+}
+
+// A shuffle draws once per piece; a hand stays small enough to read in one answer.
+export const HOLDING_PIECES_CEILING = 64;
+const PIECE_NAME_LIMIT = 64;
 
 const code = "INVALID_POLICY";
 
@@ -262,6 +355,7 @@ function parseCharacters(
   entities: ReadonlySet<string>,
   hidden: ReadonlySet<string>,
   described: readonly MovableEntity[],
+  knowHow: ReadonlySet<string>,
   ordinary = false,
 ): PrivateGameCharacter[] {
   const raw = list(value, path);
@@ -273,7 +367,9 @@ function parseCharacters(
     const character = exact(
       entry,
       ["id", "placeId", "persona", "speech", "unavailable"],
-      ordinary ? ["knew", "owns", "rounds", "trusts"] : ["knew"],
+      ordinary
+        ? ["knew", "knows", "declines", "owns", "rounds", "trusts"]
+        : ["knew", "knows", "declines"],
       at,
       code,
     );
@@ -329,13 +425,40 @@ function parseCharacters(
         trusts[other] = amount;
       }
     }
+    const knows = Object.hasOwn(character, "knows")
+      ? list(character.knows, `${at}.knows`).map((raw, j) => {
+          const where = `${at}.knows[${j}]`;
+          const known = exact(raw, ["knowHow", "cause"], [], where, code);
+          const cause = knowHowCauses.find((name) => name === known.cause);
+          if (!cause) fail(code, `${where}.cause`, "expected taught, read or worked-out");
+          return { knowHow: reference(known.knowHow, `${where}.knowHow`, knowHow), cause };
+        })
+      : undefined;
+    if (knows && new Set(knows.map((known) => known.knowHow)).size !== knows.length)
+      fail(code, `${at}.knows`, "duplicate know-how");
+    let declines: PrivateGameCharacter["declines"];
+    if (Object.hasOwn(character, "declines")) {
+      const raw = exact(character.declines, ["help", "line"], [], `${at}.declines`, code);
+      const help = list(raw.help, `${at}.declines.help`);
+      if (
+        !help.length ||
+        help.some((kind, j) => !HELP.includes(kind as never) || help.indexOf(kind) !== j)
+      )
+        fail(code, `${at}.declines.help`, `expected distinct help kinds of ${HELP.join(", ")}`);
+      declines = {
+        help: help as (typeof HELP)[number][],
+        line: bounded(raw.line, `${at}.declines.line`, LINE_LIMIT),
+      };
+    }
     return {
       id,
       placeId,
       persona,
       speech,
       ...(knew && { knew }),
+      ...(knows && { knows }),
       unavailable: bounded(character.unavailable, `${at}.unavailable`, LINE_LIMIT),
+      ...(declines && { declines }),
       ...(owns && { owns }),
       ...(rounds && { rounds }),
       ...(trusts && { trusts }),
@@ -368,7 +491,7 @@ export function parseGame(
   sounds: ReadonlySet<string>,
   visitor: Pick<VisitorPolicy, "spaces" | "entities" | "entrySpaceId">,
 ): PrivateGameRules {
-  const characters = (raw: unknown, ordinary = false) =>
+  const characters = (raw: unknown, knowHow: ReadonlySet<string> = new Set(), ordinary = false) =>
     parseCharacters(
       raw,
       `${path}.characters`,
@@ -376,6 +499,7 @@ export function parseGame(
       entities,
       new Set(visitor.entities.flatMap((item) => (item.discoverBy || item.group ? [item.id] : []))),
       visitor.entities,
+      knowHow,
       ordinary,
     );
   if (isRecord(value) && Object.hasOwn(value, "cave")) {
@@ -445,13 +569,21 @@ export function parseGame(
       "hints",
       "visitors",
       "characters",
+      "skillTests",
+      "rounds",
       "harm",
       "fastenings",
+      "knowHow",
+      "tiredness",
+      "holdings",
+      "fire",
       "rain",
     ],
     path,
     code,
   );
+  if (Object.hasOwn(game, "fire") && game.fire !== true)
+    fail(code, `${path}.fire`, "expected true; omit fire to leave it off");
   function fact(raw: unknown, at: string): GameFact {
     if (!isRecord(raw)) fail(code, at, "expected a game event");
     const kind = raw.kind;
@@ -487,9 +619,59 @@ export function parseGame(
       case "sound-returned":
         fields("soundId");
         return { kind, soundId: reference(raw.soundId, `${at}.soundId`, sounds) };
+      case "skill": {
+        fields("test", "result");
+        const result = SKILL_RESULTS.find((name) => name === raw.result);
+        if (!result) fail(code, `${at}.result`, "unknown skill result");
+        return { kind, test: reference(raw.test, `${at}.test`, testIds), result };
+      }
       default:
         return fail(code, `${at}.kind`, "unknown game event");
     }
+  }
+
+  const testIds = new Set<string>();
+  const skillTests = Object.hasOwn(game, "skillTests")
+    ? list(game.skillTests, `${path}.skillTests`).map((raw, i) => {
+        const at = `${path}.skillTests[${i}]`;
+        const test = exact(raw, ["id", "act", "does", "good", "fair", "poor"], [], at, code);
+        const id = text(test.id, `${at}.id`, code);
+        if (testIds.has(id)) fail(code, `${at}.id`, "duplicate test of skill");
+        testIds.add(id);
+        const act = fact(test.act, `${at}.act`);
+        if (act.kind === "sound-stopped" || act.kind === "sound-returned" || act.kind === "skill")
+          fail(code, `${at}.act.kind`, "expected a visitor's own act");
+        const covered = act as SkillAct;
+        const outcome = (value: unknown, result: SkillResult): SkillOutcome => {
+          const entry = exact(value, ["happens", "words"], [], `${at}.${result}`, code);
+          if (typeof entry.happens !== "boolean")
+            fail(code, `${at}.${result}.happens`, "expected a boolean");
+          return {
+            happens: entry.happens,
+            words: bounded(entry.words, `${at}.${result}.words`, LINE_LIMIT),
+          };
+        };
+        return {
+          id,
+          act: covered,
+          does: bounded(test.does, `${at}.does`, LINE_LIMIT),
+          good: outcome(test.good, "good"),
+          fair: outcome(test.fair, "fair"),
+          poor: outcome(test.poor, "poor"),
+        };
+      })
+    : undefined;
+  if (skillTests) {
+    if (!skillTests.length) fail(code, `${path}.skillTests`, "expected at least one test of skill");
+    const acts = new Set<string>();
+    skillTests.forEach(({ act }, i) => {
+      const key = JSON.stringify(act);
+      if (acts.has(key)) fail(code, `${path}.skillTests[${i}].act`, "another test covers this act");
+      acts.add(key);
+    });
+    // A claimed try is the player's own word, so it never stands where a score is ranked.
+    if (Object.hasOwn(game, "ranks"))
+      fail(code, `${path}.skillTests`, "a ranked game cannot take tests of skill");
   }
 
   const ids = new Set<string>();
@@ -538,20 +720,146 @@ export function parseGame(
       fail(code, `${at}.points`, "expected a nonempty set of points");
     return { points: required };
   }
+  const knowHowIds = new Set<string>();
+  const knowHow = Object.hasOwn(game, "knowHow")
+    ? list(game.knowHow, `${path}.knowHow`).map((raw, i): KnowHowRule => {
+        const at = `${path}.knowHow[${i}]`;
+        const rule = exact(raw, ["id", "name", "opens"], ["readIn", "workedOutBy"], at, code);
+        const id = text(rule.id, `${at}.id`, code);
+        if (knowHowIds.has(id)) fail(code, `${at}.id`, "duplicate know-how");
+        knowHowIds.add(id);
+        const opens = list(rule.opens, `${at}.opens`).map((entry, j) => {
+          const where = `${at}.opens[${j}]`;
+          const opened = exact(entry, ["use", "targetId"], [], where, code);
+          const use = uses.find((name) => name === opened.use);
+          if (!use) fail(code, `${where}.use`, "unknown use");
+          return { use, targetId: reference(opened.targetId, `${where}.targetId`, entities) };
+        });
+        if (!opens.length) fail(code, `${at}.opens`, "expected at least one use it opens");
+        const readIn = Object.hasOwn(rule, "readIn")
+          ? list(rule.readIn, `${at}.readIn`).map((thing, j) =>
+              reference(thing, `${at}.readIn[${j}]`, entities),
+            )
+          : undefined;
+        if (readIn && !readIn.length) fail(code, `${at}.readIn`, "expected at least one thing");
+        return {
+          id,
+          name: bounded(rule.name, `${at}.name`, LINE_LIMIT),
+          opens,
+          ...(readIn && { readIn }),
+          ...(Object.hasOwn(rule, "workedOutBy") && {
+            workedOutBy: fact(rule.workedOutBy, `${at}.workedOutBy`),
+          }),
+        };
+      })
+    : undefined;
+  if (knowHow && (!knowHow.length || knowHow.length > KNOW_HOW_LIMIT))
+    fail(code, `${path}.knowHow`, `expected 1 to ${KNOW_HOW_LIMIT} kinds of know-how`);
+  let tiredness: TirednessRule | undefined;
+  if (Object.hasOwn(game, "tiredness")) {
+    const at = `${path}.tiredness`;
+    const rule = exact(game.tiredness, ["limit"], ["warm"], at, code);
+    const limit = positive(rule.limit, `${at}.limit`);
+    if (limit > TIREDNESS_LIMIT) fail(code, `${at}.limit`, `expected at most ${TIREDNESS_LIMIT}`);
+    const warm = Object.hasOwn(rule, "warm")
+      ? list(rule.warm, `${at}.warm`).map((place, j) =>
+          reference(place, `${at}.warm[${j}]`, spaces),
+        )
+      : undefined;
+    tiredness = { limit, ...(warm && { warm }) };
+  }
+  const won = Object.hasOwn(game, "win") ? win(game.win, `${path}.win`) : undefined;
+  if (skillTests) {
+    // Without an app that runs a test, every try takes its fair result, and the game must still
+    // be one a player can finish: the fair result lets the act happen, and the win never waits on
+    // a result only a claim reaches.
+    skillTests.forEach(({ fair }, i) => {
+      if (!fair.happens)
+        fail(code, `${path}.skillTests[${i}].fair.happens`, "a fair try must let the act happen");
+    });
+    const claimed = (fact: GameFact) => fact.kind === "skill" && fact.result !== "fair";
+    if (won && "points" in won) {
+      won.points.forEach((id, i) => {
+        if (claimed(points!.find((point) => point.id === id)!.when))
+          fail(code, `${path}.win.points[${i}]`, "the win cannot wait on a good or poor try");
+      });
+    } else if (won && claimed(won))
+      fail(code, `${path}.win`, "the win cannot wait on a good or poor try");
+  }
   return {
+    ...(game.fire === true && { fire: true as const }),
     ...(Object.hasOwn(game, "hints") && { hints: parseHints(game.hints, `${path}.hints`, ids) }),
     ...(points && { points }),
     ...(maximumScore !== undefined && { maximumScore }),
     ...(ranks && { ranks }),
-    ...(Object.hasOwn(game, "win") && { win: win(game.win, `${path}.win`) }),
+    ...(won && { win: won }),
     ...(Object.hasOwn(game, "visitors") && {
       visitors: parseVisitors(game.visitors, `${path}.visitors`),
     }),
+    ...(Object.hasOwn(game, "rounds") && { rounds: parseRounds(game.rounds, `${path}.rounds`) }),
     ...(Object.hasOwn(game, "harm") && { harm: harmRule(game.harm, `${path}.harm`) }),
-    ...(Object.hasOwn(game, "characters") && { characters: characters(game.characters, true) }),
+    ...(Object.hasOwn(game, "characters") && {
+      characters: characters(game.characters, knowHowIds, true),
+    }),
+    ...(skillTests && { skillTests }),
     ...(Object.hasOwn(game, "fastenings") && {
       fastenings: parseFastenings(game.fastenings, `${path}.fastenings`, visitor),
     }),
+    ...(knowHow && { knowHow }),
+    ...(tiredness && { tiredness }),
+    ...(Object.hasOwn(game, "holdings") && {
+      holdings: parseHoldings(game.holdings, `${path}.holdings`, fact),
+    }),
     ...(Object.hasOwn(game, "rain") && { rain: parseRain(game.rain, `${path}.rain`) }),
   };
+}
+
+type ActFact = NonNullable<PrivateGameHoldings["needs"]>[number]["when"];
+const isAct = (fact: GameFact): fact is ActFact =>
+  fact.kind !== "sound-stopped" && fact.kind !== "sound-returned";
+
+function parseHoldings(
+  value: unknown,
+  path: string,
+  fact: (raw: unknown, at: string) => GameFact,
+): PrivateGameHoldings {
+  const raw = exact(value, ["stream", "pieces", "deal", "outside"], ["needs"], path, code);
+  const stream = text(raw.stream, `${path}.stream`, code);
+  const ids = new Set<string>();
+  const pieces = list(raw.pieces, `${path}.pieces`).map((entry, i) => {
+    const at = `${path}.pieces[${i}]`;
+    const piece = exact(entry, ["id", "name"], ["description"], at, code);
+    const id = text(piece.id, `${at}.id`, code);
+    if (ids.has(id)) fail(code, `${at}.id`, "duplicate piece");
+    ids.add(id);
+    return {
+      id,
+      name: bounded(piece.name, `${at}.name`, PIECE_NAME_LIMIT),
+      ...(Object.hasOwn(piece, "description") && {
+        description: bounded(piece.description, `${at}.description`, LINE_LIMIT),
+      }),
+    };
+  });
+  if (!pieces.length || pieces.length > HOLDING_PIECES_CEILING)
+    fail(code, `${path}.pieces`, `expected 1 to ${HOLDING_PIECES_CEILING} pieces`);
+  const deal = positive(raw.deal, `${path}.deal`);
+  if (deal > pieces.length) fail(code, `${path}.deal`, "expected at most the number of pieces");
+  const outside = raw.outside;
+  if (outside !== "count" && outside !== "nothing")
+    fail(code, `${path}.outside`, 'expected "count" or "nothing"');
+  const needs = Object.hasOwn(raw, "needs")
+    ? list(raw.needs, `${path}.needs`).map((entry, i) => {
+        const at = `${path}.needs[${i}]`;
+        const need = exact(entry, ["when", "piece", "refusal"], [], at, code);
+        const when = fact(need.when, `${at}.when`);
+        // A sound changes after an act; only the act itself can be refused.
+        if (!isAct(when)) return fail(code, `${at}.when.kind`, "expected an act a visitor takes");
+        return {
+          when,
+          piece: reference(need.piece, `${at}.piece`, ids),
+          refusal: bounded(need.refusal, `${at}.refusal`, LINE_LIMIT),
+        };
+      })
+    : undefined;
+  return { stream, pieces, deal, outside, ...(needs && { needs }) };
 }
