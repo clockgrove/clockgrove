@@ -525,6 +525,18 @@ trusted issuer and the owner's stored journal. This validates the same facts as 
 and returns a playable session with the original identities. Authorize the owner before
 restoring. A self-consistent journal does not authenticate its sender.
 
+`session.gameRows()` gives the host the game's world as rows `[table, key, value]`; never show them
+to a visitor. `all()` lists the kernel's [world rows](../../kernel/docs/live-world.md), one per
+thing, one `possession` row per held thing, keyed by its id and holding who has it, one `element`
+row per thing the elements act on (how wet, hot or full it is), and one `elements`/`spread` row for
+what was spilled and where. `changes()`
+lists the rows that differ from where the session was started or resumed. A host that still has an
+earlier session's rows passes them as `world.resume(issuer, journal, rows)`, which moves them on
+instead of building the world again; that earlier session is then only for reading. A cave or an expedition
+has a `thing` row for each thing its rules move or the elements act on, saying where it is or who has
+it and how wet, hot or full it is, and its other state in the header row. A definition's `state` must not change once a game was made from it. A
+search starts its session with `{ search: true }`, which looks at each turn without keeping rows.
+
 ## Play together
 
 An ordinary game holds up to `game.visitors.maximum` visitors (default 1, at most 8).
@@ -631,9 +643,10 @@ To have visitors give orders in secret and settle them together, see [rounds](ro
 The host applies actions one at a time, each answered to its sender. Suppose another visitor's
 action has since made yours impossible. Your action is decided at the turn of your last action
 or arrival and after each turn since; the cause is the latest turn where it went from possible to
-impossible. The refusal then names the visitor whose turn that was and what they did to a thing
-yours needed (a use's tool too), or else "changed something here", for example
-"Try listening or feeling around here. Since you last looked, Bo took the Hammer." If Bo took
+impossible. The refusal then starts with the visitor whose turn that was and what they did to a
+thing yours needed (a use's tool too), or else "changed something here", for example
+"Since you last looked, Bo took the Hammer." The plain refusal follows, unless it is only the
+advice for a thing you can't find. If Bo took
 the Hammer and dropped it and Cal then took it, the refusal names Cal. An action already
 impossible at your last turn and never possible since gets the plain refusal, naming nobody.
 

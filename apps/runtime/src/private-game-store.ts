@@ -1,6 +1,6 @@
-import { evaluateDeliveryPolicy } from "@clockgrove/application";
+import { encodeCanonicalNode, evaluateDeliveryPolicy } from "@clockgrove/application";
 import type { DeliveryDecision, RunView } from "@clockgrove/contracts";
-import type { GameAnswer, GameEvent, GameStanding } from "@clockgrove/simulator";
+import type { GameAnswer, GameEvent, GameRows, GameStanding } from "@clockgrove/simulator";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { base64url } from "jose";
 
@@ -276,6 +276,11 @@ export function openGameStore(db: GameSql, now: () => number) {
       action_id TEXT NOT NULL, request TEXT NOT NULL, status INTEGER NOT NULL, body TEXT NOT NULL,
       PRIMARY KEY (game_id, action_id)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS game_rows (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      collection TEXT NOT NULL, row_key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (game_id, collection, row_key)
+    ) STRICT, WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS guest_actions (
       owner TEXT NOT NULL, key TEXT NOT NULL, request TEXT NOT NULL, bytes TEXT,
       listener TEXT, answer TEXT, holder TEXT, claimed_until INTEGER, created_at INTEGER NOT NULL,
@@ -530,11 +535,29 @@ export function openGameStore(db: GameSql, now: () => number) {
   const guestAction = first(
     "SELECT request, bytes, listener, answer, holder, claimed_until FROM guest_actions WHERE owner = ? AND key = ?",
   );
+  const putRow = statement(`
+    INSERT INTO game_rows VALUES (?, ?, ?, ?)
+    ON CONFLICT (game_id, collection, row_key) DO UPDATE SET value = excluded.value
+  `);
+  const dropRow = statement(
+    "DELETE FROM game_rows WHERE game_id = ? AND collection = ? AND row_key = ?",
+  );
+  // A world's values hold bigints, which only the canonical node's JSON keeps.
+  const rowText = (value: unknown) => JSON.stringify(encodeCanonicalNode(value));
+  function putRows(id: string, rows: GameRows) {
+    for (const [table, key, value] of rows.all()) putRow(id, table, key, rowText(value));
+  }
+  /** Writes only the rows an act changed; the journal saved with them is what a game resumes from. */
+  function keepRows(id: string, rows: GameRows) {
+    for (const { table, key, after } of rows.changes())
+      if (after === undefined) dropRow(id, table, key);
+      else putRow(id, table, key, rowText(after));
+  }
   const change = statement(
     "UPDATE games SET state = ?, turn = ?, status = ? WHERE id = ? AND state = ? RETURNING id",
   );
-  // Saves one visitor's move: the shared journal and only that visitor's own state, forgetting the
-  // state of a visitor who `departed`.
+  // Saves one visitor's move: the shared journal, the world's changed rows and only that visitor's
+  // own state, forgetting the state of a visitor who `departed`.
   function save(
     id: string,
     prior: string,
@@ -543,6 +566,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     answer: GameAnswer,
     standing: GameStanding,
     journal: GameEvent[],
+    rows: GameRows,
     visitor: VisitorState,
     departed?: string,
   ) {
@@ -555,7 +579,9 @@ export function openGameStore(db: GameSql, now: () => number) {
     const visitors = { ...kept.visitors, [guestId]: visitor };
     if (departed !== undefined) delete visitors[departed];
     const updated = stored({ journal, ...(endings && { endings }), visitors });
-    return change(updated, turn, outcome, id, prior).length === 1;
+    if (change(updated, turn, outcome, id, prior).length !== 1) return false;
+    keepRows(id, rows);
+    return true;
   }
   const owns = first(`SELECT 1 FROM games WHERE id = ? AND ${member}`);
   const finish = statement(
@@ -638,14 +664,16 @@ export function openGameStore(db: GameSql, now: () => number) {
     media,
     /**
      * Erases `item`'s words in game `id`, with every reported model input that may quote them, and
-     * saves the journal `run` leaves when the item had become a thing, all in one transaction. The
-     * deletion is not play: it logs no call and leaves the game's expiry as it was.
+     * saves the journal and the world's rows `run` leaves when the item had become a thing, all in
+     * one transaction. The deletion is not play: it logs no call and leaves the game's expiry as it was.
      */
     eraseMedia(
       id: string,
       item: { item: string; kind: "photo" | "sound"; viewer: string },
       world: { tenantId: string; worldId: string },
-      run: (journal: GameEvent[]) => { turns: number; journal: GameEvent[] } | undefined,
+      run: (
+        journal: GameEvent[],
+      ) => { turns: number; journal: GameEvent[]; rows: GameRows } | undefined,
     ): boolean {
       return access((time) => {
         const game = inspectGame(id);
@@ -654,10 +682,11 @@ export function openGameStore(db: GameSql, now: () => number) {
         const saved = parsed(game.state);
         const next = run(saved.journal);
         if (!next) return false;
-        // Only the journal changes: how the game stands and each visitor's state are play's to write.
+        // Only the journal and the rows change: how the game stands and each visitor's state are play's to write.
         const updated = stored({ ...saved, journal: next.journal });
         if (change(updated, next.turns, String(game.status), id, game.state).length !== 1)
           throw new Error("Game changed inside its transaction");
+        keepRows(id, next.rows);
         return true;
       });
     },
@@ -701,6 +730,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       standing: GameStanding,
       owner: string,
       journal: GameEvent[],
+      rows: GameRows,
       guest: boolean,
       call: Call,
       response: Response,
@@ -725,6 +755,7 @@ export function openGameStore(db: GameSql, now: () => number) {
           ).length
         )
           return;
+        putRows(id, rows);
         addMember(id, owner, name, time);
         if (host) addHost(id, host.host, host.subject);
         recordActivity(id);
@@ -860,6 +891,7 @@ export function openGameStore(db: GameSql, now: () => number) {
           answer: GameAnswer;
           standing: GameStanding;
           journal: GameEvent[];
+          rows: GameRows;
           assists?: boolean;
         };
       },
@@ -880,13 +912,13 @@ export function openGameStore(db: GameSql, now: () => number) {
         const { response, call, next } = run(state);
         if (!player) return response;
         if (next) {
-          const { answer, standing, journal } = next;
+          const { answer, standing, journal, rows } = next;
           const assists = next.assists ?? state.assists;
           const refusal = next.assists === undefined ? (answer.refusal ?? null) : state.refusal;
           const refusals =
             next.assists === undefined && refusal ? [...state.refusals, refusal] : state.refusals;
           const visitor = { refusal, refusals, assists };
-          if (!save(id, prior, player.status, owner, answer, standing, journal, visitor))
+          if (!save(id, prior, player.status, owner, answer, standing, journal, rows, visitor))
             return Response.json(
               { error: "game-changed" },
               { status: 409, headers: { "cache-control": "no-store" } },
@@ -971,6 +1003,7 @@ export function openGameStore(db: GameSql, now: () => number) {
           answer: GameAnswer;
           standing: GameStanding;
           journal: GameEvent[];
+          rows: GameRows;
           name: string | null;
         };
       },
@@ -1003,6 +1036,7 @@ export function openGameStore(db: GameSql, now: () => number) {
             next.answer,
             next.standing,
             next.journal,
+            next.rows,
             freshVisitor(),
           )
         )
@@ -1119,6 +1153,7 @@ export function openGameStore(db: GameSql, now: () => number) {
           answer: GameAnswer;
           standing: GameStanding;
           journal: GameEvent[];
+          rows: GameRows;
           departed: string;
         };
       },
@@ -1131,8 +1166,10 @@ export function openGameStore(db: GameSql, now: () => number) {
         const { response, call, next } = run(visitorView(parsedState, caller));
         if (next) {
           const own = parsedState.visitors[caller] ?? freshVisitor();
-          const { answer, standing, journal, departed } = next;
-          if (!save(id, prior, player.status, caller, answer, standing, journal, own, departed))
+          const { answer, standing, journal, rows, departed } = next;
+          if (
+            !save(id, prior, player.status, caller, answer, standing, journal, rows, own, departed)
+          )
             throw new Error("Game changed inside its transaction");
           forgetMember(id, departed);
           forgetNews(id, departed);

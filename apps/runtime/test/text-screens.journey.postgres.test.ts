@@ -3,11 +3,13 @@ import {
   decodeAuthoringWorkflowView,
   decodeBrowserScope,
   decodeEcologyObservation,
+  decodeOpaqueId,
   decodeResidentHistory,
   decodeSettingsView,
   decodeWorldAwaySummary,
   decodeWorldDirectory,
   decodeWorldStatus,
+  WorldClient,
 } from "../../../packages/client/src/index.js";
 import { runTextClient } from "../../../packages/client/text/text-client.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -18,7 +20,7 @@ import { FIXTURE_PACK } from "../local/world-pack.js";
 
 database.needsOwnDatabaseServer("summary visibility depends on the cluster-wide snapshot xmin");
 
-it("reads every Wave 8 screen against dev:world through the public SDK decoders", async () => {
+it("reads every Wave 8 screen against dev:world through the public SDK decoders, and Tasks only as the author of its scope", async () => {
   let fixture: { tools: { psql: string }; environment: Record<string, string> } | undefined;
   const original = database.withDisposableDatabase;
   const capture = vi
@@ -76,9 +78,13 @@ it("reads every Wave 8 screen against dev:world through the public SDK decoders"
       `
       UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author')
       WHERE principal_id='principal-runtime';
+      INSERT INTO clockgrove.worlds(tenant_id,world_id,lifecycle_status) VALUES (${literal(scope.tenantId)},'tasks-other-world','ready');
+      INSERT INTO clockgrove.timelines(tenant_id,world_id,timeline_id) VALUES (${literal(scope.tenantId)},'tasks-other-world','tasks-other-timeline');
+      INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+      SELECT tenant_id,'tasks-other-world','tasks-other-timeline',space_id,principal_id,'tasks-other-membership','tasks-other-persona',roles,grants,privacy_ceiling,committed_at FROM clockgrove.world_memberships WHERE principal_id='principal-runtime';
       INSERT INTO clockgrove.authoring_workflows(tenant_id,world_id,timeline_id,run_id,request,snapshot)
       VALUES (${literal(scope.tenantId)},${literal(scope.worldId)},${literal(scope.timelineId)},
-      'text-parity-run','{}',${literal(JSON.stringify(snapshot))}::jsonb);`,
+      'text-parity-run','{"compilerPrivate":"do-not-display"}',${literal(JSON.stringify(snapshot))}::jsonb);`,
     );
     const sql = (query: string) => database.psqlQuery(fixture!.tools, fixture!.environment, query);
     const scopeWhere = `tenant_id=${literal(scope.tenantId)}
@@ -106,6 +112,7 @@ it("reads every Wave 8 screen against dev:world through the public SDK decoders"
         credential = owner.credential;
         yield "tasks text-parity-run";
         credential = player.credential;
+        yield "tasks text-parity-run";
         yield "settings";
         yield "quit";
       })(),
@@ -192,6 +199,34 @@ it("reads every Wave 8 screen against dev:world through the public SDK decoders"
       ...scope,
       snapshot: { ...snapshot, revision: 2n, enteredAt: 100n, waitExpiresAt: 604800100n },
     });
+    expect(
+      printed.filter((text) => text === "tasks refused: authorization_refused\n"),
+    ).toHaveLength(1);
+    expect(printed.join("")).not.toContain("compilerPrivate");
+    const world = new WorldClient(origin);
+    const request = {
+      version: 1 as const,
+      ...scope,
+      applicationRunId: decodeOpaqueId("text-parity-run", "RunId"),
+    };
+    // The first is another world the owner is an author in; the run does not belong to it.
+    for (const foreign of [
+      {
+        worldId: decodeOpaqueId("tasks-other-world", "WorldId"),
+        timelineId: decodeOpaqueId("tasks-other-timeline", "TimelineId"),
+      },
+      { tenantId: decodeOpaqueId("other-tenant", "TenantId") },
+      { worldId: decodeOpaqueId("other-world", "WorldId") },
+      { timelineId: decodeOpaqueId("other-timeline", "TimelineId") },
+    ]) {
+      await expect(
+        world.readAuthoringWorkflow(
+          async () => owner.credential,
+          { ...request, ...foreign },
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+    }
     expect(decodeSettingsView(read("Settings"))).toEqual({
       version: 1,
       ...scope,

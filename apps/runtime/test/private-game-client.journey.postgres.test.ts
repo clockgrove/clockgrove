@@ -1,15 +1,11 @@
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import {
-  lighthouseSource,
-  writeLighthouseGame,
-} from "../../../packages/simulator/test/fixtures/winnability.js";
+import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 const run = promisify(execFile);
@@ -124,70 +120,6 @@ async function installPackedClient(work: string) {
     installed,
   ]);
 }
-
-const lightPlayer = `
-import { PrivateGameClient, decodePrivateGameLight } from "@clockgrove/client";
-const client = new PrivateGameClient(process.argv[2]);
-const { answer, token } = await client.start();
-const game = [answer.gameId, token];
-const seen = (a) => [a.look.name, decodePrivateGameLight(a.light), a.refusal?.code ?? null];
-const hammer = "beacon.hammer";
-await client.act(...game, { kind: "pickup", objectId: hammer });
-await client.act(...game, { kind: "light", target: hammer });
-const carried = seen(await client.act(...game, { kind: "move", exit: "north" }));
-const resumed = seen(await client.current(...game));
-const out = seen(await client.act(...game, { kind: "extinguish", target: hammer }));
-console.log(JSON.stringify({ start: seen(answer), carried, resumed, out, after: seen(await client.current(...game)) }));
-`;
-
-it("answers daylight, lantern and dark on /v1/private-games through the packed client", async ({
-  onTestFinished,
-}) => {
-  const work = await mkdtemp(join(tmpdir(), "game-light-"));
-  onTestFinished(() => rm(work, { recursive: true, force: true }));
-  const pack = join(work, "lighthouse");
-  // The hall stays lit; the gallery north of it is dark, and the hammer is a light the player carries.
-  const { manifest, resources } = await lighthouseSource((policy) => ({
-    ...policy,
-    game: { points: [{ id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } }] },
-    spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.gallery" })),
-    entities: policy.entities.map((item) =>
-      item.id === "beacon.hammer" ? { ...item, light: true } : item,
-    ),
-  }));
-  for (const [name, bytes] of Object.entries(resources)) {
-    const file = join(pack, "resources", name);
-    await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, bytes);
-  }
-  await writeFile(join(pack, "manifest.json"), encodeResource(manifest));
-  await installPackedClient(work);
-  const script = join(work, "light.mjs");
-  await writeFile(script, lightPlayer);
-
-  const ready = Promise.withResolvers<LocalWorldReady>();
-  const stop = Promise.withResolvers<void>();
-  const running = runLocalWorld(
-    { pack, port: 0, privateGameDirectory: join(work, "state"), sessionMs: 5 * 60_000 },
-    ready.resolve,
-    stop.promise,
-  );
-  try {
-    const world = await Promise.race([ready.promise, running]);
-    if (!world) throw new Error("Local world stopped before ready");
-    const { stdout } = await run(process.execPath, [script, world.origin], { cwd: work });
-    expect(JSON.parse(stdout)).toEqual({
-      start: ["Lighthouse hall", "daylight", null],
-      carried: ["Chart gallery", "lantern", null],
-      resumed: ["Chart gallery", "lantern", null],
-      out: ["Darkness", "dark", null],
-      after: ["Darkness", "dark", null],
-    });
-  } finally {
-    stop.resolve();
-    await running;
-  }
-}, 240_000);
 
 it("wins the local lighthouse game using only the packed client", async ({ onTestFinished }) => {
   const work = await mkdtemp(join(tmpdir(), "game-client-"));

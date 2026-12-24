@@ -228,8 +228,9 @@ its kind, enqueue order and time, deadline and start time, plus:
 
 Mailbox order is admission order only; PostgreSQL assigns canonical order at commit.
 
-- **Place batches.** A live place's client act, once stepped into memory (`PostgreSqlPlaceJournal`),
-  frees the lane but keeps its slot and deadline until its batch commits. All but
+- **Place batches.** A live place's client act, once stepped into its
+  [live world](../../packages/kernel/docs/live-world.md#a-live-world) (`PostgreSqlPlaceJournal`),
+  frees the lane, keeping its slot and deadline until its batch commits. All but
   referee acts and confirmations batch. Clock steps free it during writes.
 
 - **Depth.** A client request beyond `maxDepth` client entries (active included) is refused 503
@@ -428,7 +429,7 @@ Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact
 - **Owner generations.** An incarnation claims the next generation on the partition row before its
   first attempt; a superseded one is refused at any delay.
 - **Alarms.** A 1 s recovery alarm is set before canonical work (a decision: it outlasts the 250 ms
-  budget and bounds a lost reconciliation to about 1 s). With work runnable the owner keeps one
+  budget and bounds a lost reconciliation to about 1 s); one serves every act in flight. With work runnable the owner keeps one
   continuation alarm; otherwise it maps the earliest deadline. Paused owners do not poll.
 - **Parity.** `test:long-run` runs every SCENARIOS variant across headless, alarms, sleep, catch-up,
   redelivery, restart and replacement. Each mode must match headless and a pure-kernel reference on the
@@ -578,25 +579,23 @@ pnpm run qualify:wave3:load-curves [<evidence-dir>]
 ```
 
 `scripts/ci/qualify-wave3-load-curves.mjs` runs `apps/runtime/test/load-curves.long-run.test.ts`
-alone under `apps/runtime/vitest.load-curves.config.ts`. Neither Quality nor `pnpm test:long-run`
-runs it; Qualification's `wave3-load-curves` job does ([development.md](development.md)). It writes
+alone under `apps/runtime/vitest.load-curves.config.ts`. Only Qualification's `wave3-load-curves` job
+runs it ([development.md](development.md)). It writes
 `wave3-load-curves.json` to the directory (a new temp directory if none; never overwriting) and exits 0
 only if the fixture passed within its wall-time bound.
 
-**Wall-time bound.** The base is `WALL_TIME_BOUND_MS`, 600 s: a decision, about four times the
-slowest local run (143.2 s with the keepers sweep). The command first times `calibrate()` (PBKDF2-SHA256, 5,000,000
-iterations, best of 3) against `CALIBRATION_REFERENCE_MS`, 590 ms on the reference host (AMD Ryzen 9
-5900XT). The bound scales by that ratio, never below 1 (`hostWallTimeBound`), and reaches the fixture
-as `CLOCKGROVE_WAVE3_LOAD_CURVES_BOUND_MS`. The first Qualification run on `QUALITY_RUNNER` re-sources
-the base.
+**Wall-time bound.** The base is `WALL_TIME_BOUND_MS`, 600 s: a decision. Local runs take 312 to
+367 s. The command first times `calibrate()` against `CALIBRATION_REFERENCE_MS`, 590 ms on the
+reference host (AMD Ryzen 9 5900XT), and scales the bound by that ratio, never below 1
+(`hostWallTimeBound`). The first Qualification run on `QUALITY_RUNNER` re-sources the base.
 
-**What it drives.** The native workerd/PostgreSQL owner path, with no added instrumentation: numbers
-come from [metrics](#metrics), `world_command_answered` [records](#structured-logs), `mailboxState()`
+**What it drives.** The native workerd/PostgreSQL owner path, measured by [metrics](#metrics), `world_command_answered` [records](#structured-logs), `mailboxState()`
 (sampled every 10 ms) and canonical rows.
 
 | Curve | Load |
 | --- | --- |
 | Hot space | 1 to 96 clients sending `world.weather.set` to one SpaceDO (paused clock) |
+| Busy place | 1, 8 and 32 closed-loop clients, 4 s each, clock running, a keeper reacting to every act; database next door, then 33 ms away each way |
 | Inline catch-up | one command after 2 to 16 unattended minutes |
 | Catch-up storm | one world asleep 2 minutes to 16 hours; then 1 to 8 worlds asleep an hour waking together |
 | Keepers (`sweep: "keepers"`) | one world of 16, 64 or 96 keepers asleep 2 minutes |
@@ -605,35 +604,34 @@ The result (`kind: "clockgrove.wave3-load-curves"`, `version: 1`) holds `loadCur
 `resourceCounters`, `budgets`, `partitionSeams`, `host`, `peakMemory` and `wallTime`. Each budget has
 `status` `tripped` (with `tripsAt`), `not-reached`, `not-observable` or `hint`.
 
-**Measured** on a 24-thread AMD Ryzen 9 5900XT (five runs on bdff285; keepers rows from three runs on
-41228ab). Figures are observed ranges, not bounds.
+**Measured** on a 24-thread AMD Ryzen 9 5900XT (bdff285; keepers rows 41228ab). Figures are observed
+ranges, not bounds.
 
 | Budget | Default | Source | Where it trips |
 | --- | --- | --- | --- |
 | `OWNER_ACTIVATION_BUDGET.maxCommands` (`owner-activation.ts`) | 4 | Decision, from a ~75 ms kernel call | a 4-minute sleep (5 advances); a batch of 4 took 166 to 258 ms |
 | `OWNER_ACTIVATION_BUDGET.startWithinMs` | 250 | As above | varies, since 4 commands take about the bound: 2 to 4 worlds waking together, sometimes a lone world after hours asleep |
 | `DUE_WORK_ADVANCE_BUDGET.maxEvents` (`@clockgrove/application`) | 4096 | the kernel's per-call maximum (`packages/kernel/src/world.ts`) | not reached: at most 646 events per advance |
-| `DUE_WORK_ADVANCE_BUDGET.maxInputs` | 16 | Decision, from the keepers sweep | 64 keepers; 16 inputs took a median 350 to 363 ms, 64 took about 2 s |
-| `CATCH_UP_BUDGET_MS` (`world-commands.ts`) | 1,000 | Decision: twice the worst inline catch-up (7 steps, 462 ms) | proven with a scripted 600 ms step: refused after one; a step on memory counts no database wait |
+| `DUE_WORK_ADVANCE_BUDGET.maxInputs` | 16 | Decision, from the keepers sweep | 64 keepers; 16 inputs took 350 to 363 ms, 64 held the partition lock about 2 s |
+| `CATCH_UP_BUDGET_MS` (`world-commands.ts`) | 1,000 | Decision: twice the worst inline catch-up (7 steps, 462 ms) | a scripted 600 ms step: refused after one; a step on memory counts no database wait |
 | `CATCH_UP_BEHIND_MS` (`world-commands.ts`) | 60,000 | Decision: half the shortest storm sleep | due work a minute late starts a catch-up Workflow |
 | `OVERDUE_DEADLINE_LIMIT` (`world-commands.ts`) | 8 | Decision: keeps added latency to a few hundred ms | an 8-minute sleep (280 to 419 ms); a slower host can hit `CATCH_UP_BUDGET_MS` first |
 | `SPACE_MAILBOX_BOUNDS.maxDepth` (`mailbox.ts`) | 32 | [Physical owner mailbox](#physical-owner-mailbox) | 48 clients |
 | `SPACE_MAILBOX_BOUNDS.requestDeadlineMs` | 30000 | As above | not reached (1.4 to 1.7 s oldest wait) |
 | `SPACE_MAILBOX_BOUNDS.retryAfterSeconds` | 1 | As above | a hint: about 24 entries freed a second |
 
-`maxInputs` is 16, not 64, because an advance of 64 held the partition lock about 2 s. The cost is
-about n / 16 kernel calls per deadline for n due decisions. 16 has not been measured above 16 keepers
-on a quiet host.
+**Busy place.** Acts a second at 1, 8 and 32 clients (four runs, no catch-ups):
+over HTTP 8–10, 28–30, 37–44, and with the database 33 ms away 0.3–0.5, 2–4, 5–11; at the owner 11–15,
+55–74, 41–60, and 33 ms away 2–3, 5–23, 10–40. The target, 400, is not reached: an act is two journal acts, each about
+4 ms of the owner's thread and of PostgreSQL.
 
-**Seams.** One SpaceDO lane serves 23 to 24 commands a second; a space needing more needs its lane
-split. One world drains 23 to 24 advances a second; 8 worlds waking together caught up in about 7 s.
-A clock earning work faster (for the fixture pack, speed above about 1,400) needs a dedicated owner.
+**Seams.** A space needing more needs its lane split. In those runs one world drained 14 to 18
+advances a second, and 8 waking together caught up in 29 to 40 s. A clock earning work faster needs
+a dedicated owner.
 
-**Harness.** One workerd process runs every object, the Worker and the Workflows, with PostgreSQL on
-the same host. Authentication readers open their own connections
-([Trusted issuers](development.md#trusted-issuers)), so the fixture allows 384 loopback connections
-and PostgreSQL 400 (`runNativeWorldOwnerProcess` `connections`). Hosted limits and Hyperdrive pooling
-stay with the validation deployment.
+**Harness.** One workerd thread runs every object, the Worker and the Workflows, with PostgreSQL on
+the same host. Authentication readers open their own connections, so PostgreSQL allows 400. Hosted limits and Hyperdrive pooling stay with the validation
+deployment.
 
 ### Deployed busy place
 
@@ -1012,7 +1010,7 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 | Inspector request | 503 `inspector_unavailable`, no audit row | served and audited once |
 | Alarm and catch-up step | refused, no canonical change | the alarm resumes; the cron reconciler restarts the exhausted Workflow; state, events and dispatches match an uninterrupted run |
 
-`place-owner-outage.postgres.test.ts`: 5 s away (`CLOCKGROVE_PLACE_OUTAGE_SECONDS=30` for 30 s), place acts get 503 with `Retry-After: 1`.
+`place-owner-outage.postgres.test.ts`: two refusals away (`CLOCKGROVE_PLACE_OUTAGE_SECONDS=30` for 30 s), place acts get 503 with `Retry-After: 1`.
 
 ## Actor model route
 

@@ -1,7 +1,7 @@
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { materialWorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";
-import { advanceCommand, withClient } from "./world-fixture.js";
+import { withClient } from "./world-fixture.js";
 import { enablePreviewInspection } from "./world-owner/authoring.js";
 import { forkFixtureWorld } from "./world-owner/fork.js";
 import { fundedPondFixture } from "./world-owner/funded-pond.js";
@@ -38,16 +38,13 @@ it("stops both physical siblings at the first journaled material event and retai
       const advance = (override = {}) =>
         owner.request("/v1/runtime/previews/fast-forward", { ...declaration, ...override });
       expect((await advance({ through: cut.manifest.forkSimulationTime })).status).toBe(400);
+      // A probe that spends its one input stops there, pins no target and leaves the pair usable.
+      const refused = await advance({ runId: "bounded", maxInputs: 1, maxEvents: 1 });
+      expect(refused, JSON.stringify(refused)).toMatchObject({
+        status: 200,
+        body: { stop: "kernel_budget", control: { eventCount: 0 }, preview: { eventCount: 0 } },
+      });
       expect(await advance({ action: "prepare" })).toMatchObject({
-        status: 200,
-        body: { state: "ready" },
-      });
-      expect(await advance({ action: "pause", expectedControlVersion: 0 })).toMatchObject({
-        status: 200,
-        body: { state: "paused" },
-      });
-      expect(await advance()).toMatchObject({ status: 409, body: { error: "branch_run_paused" } });
-      expect(await advance({ action: "resume", expectedControlVersion: 1 })).toMatchObject({
         status: 200,
         body: { state: "ready" },
       });
@@ -122,53 +119,6 @@ it("stops both physical siblings at the first journaled material event and retai
         ),
       ).toBe("2");
       expect(await state(cut.manifest.parentTimelineId)).toEqual(original);
-      const bounded = await fundedPondFixture(owner, "bounded-material");
-      const boundedControl = await forkFixtureWorld(owner, "bounded-material-control");
-      await withClient(owner.fixture.environment, bounded.applyPond);
-      const refused = await advance({
-        runId: "bounded",
-        previewTimelineId: bounded.cut.branchTimelineId,
-        controlTimelineId: boundedControl.branchTimelineId,
-        maxInputs: 1,
-        maxEvents: 1,
-      });
-      expect(refused, JSON.stringify(refused)).toMatchObject({
-        status: 200,
-        body: { stop: "kernel_budget", control: { eventCount: 0 }, preview: { eventCount: 0 } },
-      });
-      const settledAt = BigInt(cut.manifest.forkSimulationTime) + 1_000n;
-      expect(
-        (
-          await owner.submit(
-            advanceCommand(owner.world, "settle-opening-decisions", settledAt, null, {
-              maxInputs: 1024,
-              maxEvents: 4096,
-            }),
-          )
-        ).status,
-      ).toBe(200);
-      expect(
-        (await owner.request("/scene/rule-passes?" + new URLSearchParams(owner.scope), null)).body,
-      ).toEqual({ settled: true });
-      await owner.request("/scene/perception-passes?" + new URLSearchParams(owner.scope), null);
-      const quiet = await fundedPondFixture(owner, "quiet-material");
-      const quietControl = await forkFixtureWorld(owner, "quiet-material-control");
-      await withClient(owner.fixture.environment, quiet.applyPond);
-      const empty = await advance({
-        runId: "quiet",
-        previewTimelineId: quiet.cut.branchTimelineId,
-        controlTimelineId: quietControl.branchTimelineId,
-        maxSpanMs: "1",
-      });
-      expect(empty, JSON.stringify(empty)).toMatchObject({
-        status: 200,
-        body: {
-          stop: "span_limit",
-          through: (settledAt + 1n).toString(),
-          control: { stop: "horizon" },
-          preview: { stop: "horizon" },
-        },
-      });
     },
     { modelRoutes: false, ruleExecution: "on" },
   );

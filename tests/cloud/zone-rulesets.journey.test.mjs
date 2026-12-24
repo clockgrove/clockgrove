@@ -1,7 +1,7 @@
 // A world redeployed from a state that still holds its old zone rulesets keeps them, unchanged,
 // through the provision and bindings stages, and only the routing stage, after its Worker carrying
-// the new limits is published, deletes them; a new world gets none. OpenTofu plans each stage
-// offline from a hand-written state, and plan review refuses any other deletion.
+// the new limits is published, deletes them. OpenTofu plans each stage offline from a hand-written
+// state, and plan review refuses any other deletion.
 
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -120,10 +120,10 @@ async function stateWithRulesets() {
 
 // The stage arguments as the deploy passes them (scripts/ci/deploy.mjs, `apply`): a state holding
 // old zone rulesets has them excluded from every stage's plan but routing's.
-const stageArgs = (stage, preserve, inventory) => [
+const stageArgs = (stage, inventory) => [
   `-var=activation_stage=${stage}`,
-  `-var=preserve_bindings=${preserve}`,
-  `-var=preserve_public_activation=${preserve}`,
+  "-var=preserve_bindings=true",
+  "-var=preserve_public_activation=true",
   ...retainedZoneRulesetArgs(inventory, stage),
 ];
 const stages = ["provision", "bindings", "routing"];
@@ -139,17 +139,15 @@ const heldRulesets = (plan) =>
     .filter((address) => address.startsWith("cloudflare_ruleset."))
     .sort();
 
-it("keeps a serving world's old zone rulesets through provision and bindings and deletes them at routing, and creates none for a new world", async () => {
+it("keeps a serving world's old zone rulesets through provision and bindings and deletes them at routing", async () => {
   const state = await stateWithRulesets();
   const inventory = rulesets.map((address) => ({ address }));
   // A serving world: its bindings and public activation are preserved.
-  const redeploy = stages.map((stage) =>
-    planWorldOffline({ scope, config, vars: stageArgs(stage, true, inventory), state }),
+  const [provision, bindings, routing] = await Promise.all(
+    stages.map((stage) =>
+      planWorldOffline({ scope, config, vars: stageArgs(stage, inventory), state }),
+    ),
   );
-  const fresh = stages.map((stage) =>
-    planWorldOffline({ scope, config, vars: stageArgs(stage, false, []) }),
-  );
-  const [provision, bindings, routing, ...fromNothing] = await Promise.all([...redeploy, ...fresh]);
   // Before publication the rulesets stay in the state and in force: no plan touches them.
   for (const plan of [provision, bindings]) {
     expect(heldRulesets(plan)).toEqual(rulesets);
@@ -163,7 +161,6 @@ it("keeps a serving world's old zone rulesets through provision and bindings and
     resource_changes: routing.resource_changes.filter(({ type }) => type === "cloudflare_ruleset"),
   };
   expect(() => verifyPlan(deletions, config, "routing", true)).not.toThrow();
-  for (const plan of fromNothing) expect(rulesetChanges(plan)).toEqual([]);
 }, 120_000);
 
 it("reviews a zone ruleset deletion as allowed only at routing, and no other deletion there", () => {

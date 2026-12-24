@@ -358,6 +358,10 @@ it("keeps the words beside the history, lets characters quote them without effec
       db.close();
     }
   };
+  /** The game's stored world, one row per thing. */
+  const rows = () =>
+    JSON.stringify(JSON.parse(saved()).find(([name]: [string]) => name === "game_rows"));
+  expect(rows()).toContain(thing);
   const record = saved();
   expect(record).toContain(item);
   expect(record).toContain(createHash("sha256").update(WORDS).digest("hex"));
@@ -390,6 +394,7 @@ it("keeps the words beside the history, lets characters quote them without effec
     thing: "withdrawn",
   });
   expect(desk.files.has(item)).toBe(false);
+  expect(rows()).not.toContain(thing);
   await call(`${id}/act`, token, talk);
   // What the Pilot saw of it goes, and so does the line they drew from it; what they said stays said.
   expect(asked[1]!.memories.join("\n")).not.toMatch(/PLANTED|Print|Spoken line 1/u);
@@ -400,6 +405,7 @@ it("keeps the words beside the history, lets characters quote them without effec
   // No undo brings it back.
   for (let turn = 0; turn < 4; turn++)
     expect(things(await call(`${id}/undo`, token, {}))).not.toContain("Print");
+  expect(rows()).not.toContain(thing);
 
   // The saved game replays in a new process without the thing; its files hold no planted byte.
   const last = [await call(id, token), await call(`${id}/journal`, token)];

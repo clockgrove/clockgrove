@@ -39,10 +39,11 @@ const OUTAGE =
   "ALTER ROLE clockgrove_runtime CONNECTION LIMIT 0; SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename='clockgrove_runtime'";
 const RESTORE = "ALTER ROLE clockgrove_runtime CONNECTION LIMIT -1";
 /**
- * Decision (issue 1968): 5 seconds by default, as nothing here depends on how long PostgreSQL is
- * away; `CLOCKGROVE_PLACE_OUTAGE_SECONDS=30` runs the outage acceptance 7 names.
+ * Decision (issue 1968): the outage ends after two rounds of refusals by default, as nothing here
+ * depends on how long PostgreSQL is away; `CLOCKGROVE_PLACE_OUTAGE_SECONDS=30` keeps it away for at
+ * least the 30 seconds acceptance 7 names.
  */
-const OUTAGE_SECONDS = Number(process.env.CLOCKGROVE_PLACE_OUTAGE_SECONDS ?? "5");
+const OUTAGE_SECONDS = Number(process.env.CLOCKGROVE_PLACE_OUTAGE_SECONDS ?? "0");
 const OUTAGE_MS = OUTAGE_SECONDS * 1_000;
 
 describe("a place's owner while PostgreSQL is away (issue 1968)", () => {
@@ -55,7 +56,7 @@ describe("a place's owner while PostgreSQL is away (issue 1968)", () => {
   );
 
   it.skipIf(!isNativeWorldOwnerChild())(
-    `answers no act for ${OUTAGE_SECONDS} seconds, refuses each with when to retry and writes nothing, then commits every retried act once`,
+    "answers no act during the outage, refuses each with when to retry and writes nothing, then commits every retried act once",
     async () => {
       await withNativeWorldOwner(async (owner) => {
         const { world, sql } = owner;
@@ -131,15 +132,16 @@ describe("a place's owner while PostgreSQL is away (issue 1968)", () => {
         // The owner answers its own failed write with the refusal, and nobody sees the act.
         expect(await held).toEqual(refused);
         let rounds = 0;
-        while (Date.now() - away < OUTAGE_MS) {
+        while (rounds < 2 || Date.now() - away < OUTAGE_MS) {
+          // Each round retries when the last one's refusals said to.
+          if (rounds > 0)
+            await new Promise((resolve) => setTimeout(resolve, Number(refused.retryAfter) * 1_000));
           // Acts that arrive together, as one batch would hold them, and each alone.
           for (const response of await Promise.all(acts.map(post)))
             expect(response).toEqual(refused);
           for (const command of acts) expect(await post(command)).toEqual(refused);
           rounds += 1;
-          await new Promise((resolve) => setTimeout(resolve, Number(refused.retryAfter) * 1_000));
         }
-        expect(rounds).toBeGreaterThan(1);
         expect(await owner.durable()).toBe(unchanged);
         for (const command of acts)
           expect(await commandCounts(sql, command.commandId)).toBe("0|0|0");

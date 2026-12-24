@@ -149,7 +149,7 @@ import {
   visitorTradeHolder,
   type WaterDrawPayload,
   WORLD_COMMAND_DEFINITIONS,
-  WORLD_MAX_ENTITIES,
+  WORLD_MAX_THINGS,
   type WorldBehaviorPack,
   type WorldBehaviorPolicy,
   type WorldCommandType,
@@ -404,6 +404,12 @@ export interface WorldKernelResult
   readonly continuation?: WorldContinuation;
   /** The rows the act read and changed, on an act over a `LiveWorld`; recorded, decides nothing. */
   readonly access?: RowAccessReport;
+  /**
+   * The place an act on part of a `LiveWorld` ran on, as it stood before the act; absent when it ran
+   * on the whole state. What follows from the act's events can be read from it, without the rest.
+   * It is no part of the act's result: no spread or comparison of results holds it.
+   */
+  readonly place?: WorldState;
 }
 /** Refusals are stable `{ code, path, check? }` envelopes; they never carry exception text. */
 export type WorldKernelOutcome =
@@ -4176,7 +4182,7 @@ function registerWorldChecks(
       version: 1,
       readsPolicy: false,
       check: ({ state, input }) => {
-        if (state.entities.length > WORLD_MAX_ENTITIES) return "state.entities";
+        if (state.entities.length > WORLD_MAX_THINGS) return "state.entities";
         const index = state.entities.findIndex(
           (entity) =>
             !input.pack.pack.archetypes.includes(entity.archetypeId) &&
@@ -4197,7 +4203,7 @@ function registerWorldChecks(
         )
           return undefined;
         // Pending births keep their room, so no creation strands the world past its bound.
-        return state.entities.length + gestatingCount(state) >= WORLD_MAX_ENTITIES
+        return state.entities.length + gestatingCount(state) >= WORLD_MAX_THINGS
           ? "state.entities"
           : undefined;
       },
@@ -5937,6 +5943,7 @@ export function executeWorldKernel(
   let held: StagedRows | undefined;
   // Whether the act ran on a place, the live rows it reads, rather than on the whole state.
   let onPlace = false;
+  let placeBefore: WorldState | undefined;
   // Options are untrusted here too: a malformed value goes on to the executor, which refuses it.
   const given =
     typeof options === "object" && options !== null
@@ -5977,6 +5984,7 @@ export function executeWorldKernel(
                     if (place === undefined) return undefined;
                     onPlace = place.whole !== true;
                     activePlace = onPlace;
+                    placeBefore = onPlace ? place.state : undefined;
                     return Object.freeze({
                       state: place.state,
                       ...(place.whole === true ? { whole: true } : {}),
@@ -6080,10 +6088,11 @@ export function executeWorldKernel(
     const built: WorldKernelOutcome = Object.freeze({
       ok: true,
       result: onPlace
-        ? lazily(fields, {
-            state: () => result.state,
-            projectionDelta: () => result.projectionDelta,
-          })
+        ? lazily<WorldKernelResult>(
+            fields as WorldKernelResult,
+            { state: () => result.state, projectionDelta: () => result.projectionDelta },
+            { place: placeBefore as WorldState },
+          )
         : Object.freeze(fields),
     });
     if (onPlace && checked) {

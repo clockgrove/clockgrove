@@ -330,6 +330,14 @@ import {
 
 type AlarmPlan = Awaited<ReturnType<PostgreSqlCommandOwner["clockAlarmPlan"]>>;
 
+/** How long after an act starts its recovery alarm goes off, unless the act settles first. */
+const RECOVERY_ALARM_MS = 1_000;
+
+type ObjectStorageTransaction = Pick<
+  DurableObjectState["storage"],
+  "get" | "put" | "setAlarm" | "deleteAlarm"
+>;
+
 export interface DurableObjectState {
   readonly id: { readonly name?: string; toString(): string };
   readonly storage: {
@@ -338,14 +346,7 @@ export interface DurableObjectState {
     getAlarm(): Promise<number | null>;
     setAlarm(scheduledTime: number): Promise<void>;
     deleteAlarm(): Promise<void>;
-    transaction<T>(
-      operation: (
-        transaction: Pick<
-          DurableObjectState["storage"],
-          "get" | "put" | "setAlarm" | "deleteAlarm"
-        >,
-      ) => Promise<T>,
-    ): Promise<T>;
+    transaction<T>(operation: (transaction: ObjectStorageTransaction) => Promise<T>): Promise<T>;
   };
   blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
   waitUntil(promise: Promise<unknown>): void;
@@ -1285,10 +1286,10 @@ export class SpaceDO extends OwnerAdapter {
           place,
         );
       } catch (error) {
-        // A client act that stepped between two attempts changed the clock policy: the activation
-        // ends there, and what follows it is decided under the policy the place then has.
+        // A client act that stepped while the activation waited for the database changed the clock
+        // policy: the activation ends there, and what follows it is decided under the policy the
+        // place then has.
         if (
-          attempt > 0 &&
           place !== undefined &&
           error instanceof JournalRevisionConflictError &&
           error.kind === "clock-policy"
@@ -1333,6 +1334,11 @@ export class SpaceDO extends OwnerAdapter {
     // one, unless PostgreSQL still holds this claim: then the local one belongs to a database since
     // recreated (a generation only grows within one), and the canonical claim replaces it.
     const local = await this.state.storage.get<bigint>("clock-alarm-generation");
+    // Every act claims: one that finds its own generation writes nothing.
+    if (local === generation) {
+      this.initialized(scope, "unchanged");
+      return generation;
+    }
     const recreated =
       local !== undefined &&
       local > generation &&
@@ -1348,9 +1354,32 @@ export class SpaceDO extends OwnerAdapter {
     this.initialized(scope, disposition);
     return generation;
   }
+  /**
+   * When this incarnation's alarm goes off, if it has set one. An owner holds one clock, so an alarm
+   * set for one act is every act's.
+   */
+  private alarmAt: number | undefined;
+  /**
+   * Whether an alarm already set can stand as a recovery alarm: it goes off no later than a new one
+   * would, and not within a quarter of that time, when it would soon have to be set again. Without
+   * this each act on a busy place waits for two storage writes before the next can step.
+   */
+  private recoveryArmed(): boolean {
+    const left = (this.alarmAt ?? 0) - clockNow();
+    return left > RECOVERY_ALARM_MS / 4 && left <= RECOVERY_ALARM_MS;
+  }
+  /** Writes the alarm and its marks together; `alarmAt` follows only what was written. */
+  private async writeAlarm(
+    write: (transaction: ObjectStorageTransaction) => Promise<number | undefined>,
+  ): Promise<void> {
+    this.alarmAt = undefined;
+    const at = await this.state.storage.transaction(write);
+    this.alarmAt = at;
+  }
   /** Installs the recovery alarm and its mark. */
   private async retainAlarm(scope: RuntimeScope, generation: bigint): Promise<void> {
-    await this.state.storage.transaction(async (transaction) => {
+    if (this.recoveryArmed()) return;
+    await this.writeAlarm(async (transaction) => {
       const current = await transaction.get<bigint>("clock-alarm-generation");
       if (current !== generation)
         throw new JournalRevisionConflictError("owner-generation", generation, current ?? 0n);
@@ -1360,9 +1389,10 @@ export class SpaceDO extends OwnerAdapter {
       // (`OWNER_ACTIVATION_BUDGET.startWithinMs`), so a healthy
       // call reconciles over it first, and bounds a lost reconciliation to about 1 s of stalled
       // clock. Firing early is harmless: alarm() queues behind the call and replans from PostgreSQL.
-      const at = clockNow() + 1_000;
+      const at = clockNow() + RECOVERY_ALARM_MS;
       await transaction.setAlarm(toPlatform(at));
       await transaction.put("clock-alarm-at", { at, label: "recovery" } satisfies AlarmMark);
+      return at;
     });
   }
   /** Maps the durable plan to the native alarm; a plan read on the caller's connection is reused. */
@@ -1378,28 +1408,35 @@ export class SpaceDO extends OwnerAdapter {
     const plan =
       planned ??
       (await this.withOwner((owner) => owner.clockAlarmPlan(scope, this.now(), generation)));
-    await this.state.storage.transaction(async (transaction) => {
+    // Another act's recovery alarm may still be needed, and the plan's own is no sooner.
+    const recovers = (recovery: number) =>
+      !catchUpActive &&
+      othersInFlight() &&
+      (plan.nextAlarmAt === null || plan.nextAlarmAt > recovery);
+    // It runs any due work before itself, too, so an alarm already set within that second stands.
+    if (!catchUpActive && othersInFlight() && this.recoveryArmed()) return;
+    await this.writeAlarm(async (transaction) => {
       const current = await transaction.get<bigint>("clock-alarm-generation");
       if (current !== generation)
         throw new JournalRevisionConflictError("owner-generation", generation, current ?? 0n);
-      const recovery = clockNow() + 1_000;
-      if (
-        !catchUpActive &&
-        othersInFlight() &&
-        (plan.nextAlarmAt === null || plan.nextAlarmAt > recovery)
-      ) {
+      const recovery = clockNow() + RECOVERY_ALARM_MS;
+      if (recovers(recovery)) {
         // As `retainAlarm` sets it: the act still in flight reconciles over it once it has settled.
         await transaction.setAlarm(toPlatform(recovery));
         await transaction.put("clock-alarm-at", {
           at: recovery,
           label: "recovery",
         } satisfies AlarmMark);
-      } else if (catchUpActive || plan.nextAlarmAt === null) await transaction.deleteAlarm();
-      else {
-        await transaction.setAlarm(toPlatform(plan.nextAlarmAt));
-        const mark = { at: plan.nextAlarmAt, label: "planned" } satisfies AlarmMark;
-        await transaction.put("clock-alarm-at", mark);
+        return recovery;
       }
+      if (catchUpActive || plan.nextAlarmAt === null) {
+        await transaction.deleteAlarm();
+        return undefined;
+      }
+      await transaction.setAlarm(toPlatform(plan.nextAlarmAt));
+      const mark = { at: plan.nextAlarmAt, label: "planned" } satisfies AlarmMark;
+      await transaction.put("clock-alarm-at", mark);
+      return plan.nextAlarmAt;
     });
   }
   async reconcileAlarm(scope: RuntimeScope): Promise<void> {
@@ -1479,13 +1516,14 @@ export class SpaceDO extends OwnerAdapter {
           work(measured, { journal, meter: (client) => measured.counted(client), beside }),
         );
       else {
-        await this.reconcile(scope, generation, plan);
+        // An act in flight counts on whatever alarm is set, so this one leaves it a recovery wake.
+        await this.reconcile(scope, generation, plan, false, () => this.placeActsInFlight > 0);
         await lateness(scope);
       }
       return { value: undefined };
     };
     const work = async (measured: OwnerActivation, place?: OwnedPlace) => {
-      // Client acts step on the memory while this waits for the database after its first write.
+      // Client acts step on the memory while this waits for the database.
       const beside = place?.beside ?? (<T>(wait: Promise<T>) => wait);
       const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
       if (scope === undefined) return;
@@ -1497,11 +1535,15 @@ export class SpaceDO extends OwnerAdapter {
       await lateness(scope);
       const [catchUp, batch] = await this.withOwner(async (owner): Promise<AlarmOutcome> => {
         const wallTime = this.now();
-        const plan = await owner.clockAlarmPlan(scope, wallTime, generation, place?.journal);
+        let plan = await owner.clockAlarmPlan(scope, wallTime, generation, place?.journal);
         if (plan.nextAlarmAt === null || plan.previewStopped) return [undefined, undefined];
         if (this.catchUpEnabled()) {
-          const current = await owner.currentCatchUp(scope, generation);
+          const current = await beside(owner.currentCatchUp(scope, generation));
           if (current !== undefined) return [current, undefined];
+          // Client acts may have stepped meanwhile, a pause among them.
+          if (place !== undefined)
+            plan = await owner.clockAlarmPlan(scope, wallTime, generation, place.journal);
+          if (plan.nextAlarmAt === null || plan.previewStopped) return [undefined, undefined];
         }
         const previous = await this.state.storage.get<AlarmActivation | null>(
           "clock-alarm-activation",
@@ -1876,7 +1918,7 @@ export class SpaceDO extends OwnerAdapter {
         eventlessContinuation,
         timelineKind,
         newlyCommitted,
-        startingEntities,
+        startingThings,
       ) => {
         // Only a visitor action ends an idle interval. A clock advance or other command a
         // person's principal submits is not the persona acting in the room.
@@ -1913,7 +1955,7 @@ export class SpaceDO extends OwnerAdapter {
             SCENE_SOCKET_BOUNDS.perSpace,
             result.events,
             input,
-            startingEntities,
+            startingThings,
           );
       },
     };
@@ -1924,7 +1966,6 @@ export class SpaceDO extends OwnerAdapter {
     | {
         readonly commit: ConsolidationCadenceCommit;
         readonly trace: TraceContext;
-        readonly actors: readonly string[];
         readonly perceptions: Promise<void>;
       }
     | undefined;
@@ -1932,16 +1973,10 @@ export class SpaceDO extends OwnerAdapter {
   /** Coalesces committed hints off the command path and lets perceptions establish their sources. */
   private async scheduleConsolidationPass(result: JournalExecuteResult): Promise<void> {
     const commit = result.consolidationCadence;
-    if (
-      commit === undefined ||
-      result.perceptions === undefined ||
-      this.environment.CONSOLIDATION_WORKFLOW === undefined
-    )
-      return;
+    if (commit === undefined || this.environment.CONSOLIDATION_WORKFLOW === undefined) return;
     this.#nextConsolidation = {
       commit,
       trace: currentTrace() ?? { traceId: freshTraceId() },
-      actors: result.perceptions.policy.actors,
       perceptions: this.#perceptions,
     };
     if (this.#consolidating) return;
@@ -1972,7 +2007,6 @@ export class SpaceDO extends OwnerAdapter {
                 this.environment,
                 runtimeConnection(this.environment),
                 hint.commit,
-                hint.actors,
                 controller.signal,
               ),
               deadline,

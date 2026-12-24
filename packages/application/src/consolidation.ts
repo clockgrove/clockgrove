@@ -39,8 +39,11 @@ import {
   freezeConsolidationManifest,
   sha256Hex,
 } from "@clockgrove/kernel";
+import { decodeCanonicalNode } from "./canonical-node.js";
 import type { ShadowDecider } from "./decision-shadow.js";
+import type { JournalExecuteRequest } from "./journal.js";
 import type { EncodedStateRow } from "./partition-state.js";
+import type { WorldCommandAppend } from "./world-command.js";
 
 /**
  * Consolidation jobs (`docs/protocols/consolidation.md`): a bounded, replayable job over a frozen
@@ -68,8 +71,42 @@ export type ConsolidationJobScope = ConsolidationScope | SharedConsolidationScop
 export interface ConsolidationCadenceCommit {
   readonly scope: Omit<ConsolidationScope, "actorId">;
   readonly simulationTime: bigint;
-  /** The committed state's rows, where the perceivers' places are read. */
-  readonly rows: readonly EncodedStateRow[];
+  /** The declared perceivers standing in the scope's space once it committed. */
+  readonly present: readonly string[];
+}
+
+/** What a committed act tells the consolidation pass; nothing until its last chunk, or when it
+ * perceived nothing. */
+export function consolidationCadenceOf(
+  request: JournalExecuteRequest,
+  append: WorldCommandAppend,
+): ConsolidationCadenceCommit | undefined {
+  const { perceptions, state } = append;
+  const spaceId = request.route?.spaceId;
+  if (perceptions === undefined || state === undefined || spaceId === undefined) return undefined;
+  if (append.continuation != null) return undefined;
+  const { tenantId, worldId, timelineId } = request.command.target;
+  const { actors } = perceptions.policy;
+  const spaces = append.perceiverSpaces ?? storedSpaces(state.rows, actors);
+  return {
+    scope: { tenantId, worldId, timelineId, spaceId },
+    simulationTime: state.simulationTime,
+    present: actors.filter((actor) => spaces.get(actor) === spaceId),
+  };
+}
+
+function storedSpaces(
+  rows: readonly EncodedStateRow[],
+  ids: readonly string[],
+): ReadonlyMap<string, string | undefined> {
+  const wanted = new Set(ids);
+  return new Map(
+    rows.flatMap(({ table, key, value }) =>
+      table === "thing" && wanted.has(key)
+        ? [[key, (decodeCanonicalNode(value) as { spaceId?: string }).spaceId] as const]
+        : [],
+    ),
+  );
 }
 
 export type ConsolidationJobRecord = ConsolidationJobScope & {

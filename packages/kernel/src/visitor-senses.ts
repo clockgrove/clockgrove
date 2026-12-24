@@ -5,6 +5,7 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import type { ThingLookup } from "./live-world/world-rows.js";
 import type { MobilityState } from "./mobility.js";
 import { standingSoundActive } from "./standing-sounds.js";
 import type { VisitorMap, VisitorTransition } from "./visitors.js";
@@ -160,7 +161,13 @@ function exposed(entity: WorldEntity) {
   );
 }
 
-export function burningSpaces(state: WorldState, senses: VisitorSenses) {
+/** The spaces lit by what burns. Given a lookup, reads only the things that burn. */
+export function burningSpaces(state: WorldState | ThingLookup, senses: VisitorSenses) {
+  if (typeof state === "function")
+    return senses.burning.flatMap((id) => {
+      const entity = state(id);
+      return entity !== undefined && exposed(entity) ? [entity.spaceId] : [];
+    });
   const burning = new Set<string>();
   for (const id of senses.burning) {
     visit();

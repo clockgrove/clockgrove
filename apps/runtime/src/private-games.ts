@@ -24,6 +24,7 @@ import {
   type GameAction,
   type GameAnswer,
   type GameEvent,
+  type GameIssuer,
   type HintScreen,
   type HintVerdict,
   journaledAction,
@@ -797,6 +798,11 @@ export function privateGamePersonalDetailsWorld(
 
 type Session = ReturnType<ReturnType<typeof createPrivateGameWorld>["resume"]>;
 
+/** How many games keep their latest session in memory (decision: each holds its world's rows). */
+const PLAYED_GAMES = 8;
+/** What only looks at a game: its answer is the session's, whoever resumed it. */
+const LOOKS: ReadonlySet<string> = new Set(["answer", "look", "resume", "score"]);
+
 export function openPrivateGames(options: {
   scope: { tenantId: string; worldId: string; timelineId: string };
   spaces: readonly string[];
@@ -846,11 +852,42 @@ export function openPrivateGames(options: {
     },
   };
   const { store } = options;
+  /**
+   * The session each game's latest look or act left, the least recently used first: a look at a game
+   * nothing has changed since is answered from it, and an act moves its live rows on by what the act
+   * changed. Only memory: a session counts while the stored journal is the one it stands at, and any
+   * other is resumed from the journal.
+   */
+  const played = new Map<string, { readonly journal: string; readonly session: Session }>();
+  function keepSession(id: string, journal: readonly GameEvent[], session: Session) {
+    played.delete(id);
+    played.set(id, { journal: JSON.stringify(journal), session });
+    if (played.size > PLAYED_GAMES) played.delete(played.keys().next().value!);
+  }
+  /** Game `id` as `journal` leaves it, to look at and never to act on. */
+  function lookedAt(id: string, journal: readonly GameEvent[]): Session {
+    const kept = played.get(id);
+    const session =
+      kept?.journal === JSON.stringify(journal) ? kept.session : resumed(id, anyIssuer, journal);
+    keepSession(id, journal, session);
+    return session;
+  }
+  /** Game `id` resumed from `journal` in `world`, on the rows its last session here left. */
+  function resumed(
+    id: string,
+    issuer: GameIssuer,
+    journal: readonly GameEvent[],
+    world = createPrivateGameWorld(options.definition, issuer),
+  ): Session {
+    return world.resume(issuer, journal, played.get(id)?.session.gameRows());
+  }
   const { narrator } = options.definition.policy;
   const rulesOfPlay = options.definition.policy.game;
   // An expedition is for one visitor whatever the pack says.
   const maximum = rulesOfPlay?.expedition ? 1 : (rulesOfPlay?.visitors?.maximum ?? 1);
   const anyone = () => ({ gameId: crypto.randomUUID(), guestId: crypto.randomUUID() });
+  /** The issuer of sessions that only resume a stored game, which takes its ids from its journal. */
+  const anyIssuer = { issue: anyone };
   /** Why nobody more could join the game `journal` records now: the simulator's own refusal. */
   /** Each invitation refusal's plain reason, as the simulator gives it, for when it gives none. */
   const invitationRefusals = {
@@ -1238,6 +1275,8 @@ export function openPrivateGames(options: {
         503,
       );
     const issuer = { issue: () => ({ gameId: crypto.randomUUID(), guestId: viewer }) };
+    // The session a stored deletion left, and the journal it stands at.
+    let left: { journal: readonly GameEvent[]; session: Session } | undefined;
     try {
       const { status, body: answer } = await answerGameMedia(
         {
@@ -1250,15 +1289,18 @@ export function openPrivateGames(options: {
               ? undefined
               : options.definition.policy.bringing,
           withdraw(journal, thing, by) {
-            const game = createPrivateGameWorld(options.definition, issuer).resume(issuer, journal);
+            const game = resumed(gameId, issuer, journal);
             if (!game.withdraw?.(thing, by)) return undefined;
-            return { turns: game.standing().turns, journal: game.snapshot().journal };
+            const after = game.snapshot().journal;
+            left = { journal: after, session: game };
+            return { turns: game.standing().turns, journal: after, rows: game.gameRows() };
           },
         },
         route,
         value as Record<string, unknown>,
         { gameId, viewer, owner },
       );
+      if (left) keepSession(gameId, left.journal, left.session);
       if (route === "erase" && status === 200) notify(gameId);
       return json(answer, status);
     } catch (error) {
@@ -1309,9 +1351,8 @@ export function openPrivateGames(options: {
       const mine = ownJournal(journal, owner).entries;
       const position = mine.length;
       if (searchParams.has("place")) {
-        const issuer = { issue: () => ({ gameId: crypto.randomUUID(), guestId: owner }) };
-        const resumed = createPrivateGameWorld(options.definition, issuer).resume(issuer, journal);
-        const game = resumed.visitor(owner) ?? resumed;
+        const session = lookedAt(observation[1]!, journal);
+        const game = session.visitor(owner) ?? session;
         const { place, exits } = game.scene();
         return json({ status, position, place, exits, light: game.read().light });
       }
@@ -1664,6 +1705,8 @@ export function openPrivateGames(options: {
     const quoting = id ? { words: (mediaId: string) => store.media.words(id, mediaId) } : undefined;
     // The caller's own session; an inspecting owner outside the game reads the starter's.
     const own = (game: Session) => game.visitor(owner) ?? game;
+    // The session this request's stored change left, and the journal it stands at.
+    let left: { journal: readonly GameEvent[]; session: Session } | undefined;
     const inspect = !!viewer;
     let text: string | undefined | null;
     try {
@@ -1886,9 +1929,8 @@ export function openPrivateGames(options: {
     if (departure && id) {
       if (!note || error) return invalid();
       const departNote = note;
-      const world = createPrivateGameWorld(options.definition, issuer);
       const result = store.depart(id, owner, (saved) => {
-        const game = world.resume(issuer, saved.journal);
+        const game = resumed(id, issuer, saved.journal);
         const mine = own(game);
         const departed = operation === "leave" ? owner : visitorAt(saved.journal, personId!);
         const answer = operation === "leave" ? mine.leave() : mine.remove(departed ?? "");
@@ -1899,18 +1941,22 @@ export function openPrivateGames(options: {
           };
         const journal = game.snapshot().journal;
         const [leading] = game.visitors();
+        const session = game.visitor(leading!.guestId) ?? game;
+        left = { journal, session };
         return {
           response: json(operation === "leave" ? { left: true } : { removed: true }),
           call: callRecord(departNote, operation === "leave" ? "left" : "removed"),
           next: {
-            answer: (game.visitor(leading!.guestId) ?? game).read(),
+            answer: session.read(),
             standing: game.standing(),
             journal,
+            rows: game.gameRows(),
             departed: departed!,
           },
         };
       });
       if (!result) return missing();
+      if (left) keepSession(id, left.journal, left.session);
       // The others' feeds now tell of the departure.
       notify(id);
       return result;
@@ -1924,14 +1970,15 @@ export function openPrivateGames(options: {
       const { opening } = options.definition.policy;
       const goal = statedGoal(options.definition.policy.game);
       const joinNote = note;
-      const result = await store.join(invitation!, owner, (saved) => {
+      let into: string | undefined;
+      const result = await store.join(invitation!, owner, (saved, gameId) => {
         // A visitor who left or was removed never joins the game again; their invitation stays.
         if (visited(saved.journal, owner))
           return {
             response: refusedInvitation(),
             call: callRecord(joinNote, "invitation-refused"),
           };
-        const game = world.resume(issuer, saved.journal);
+        const game = resumed(gameId, issuer, saved.journal, world);
         const joined = world.join(issuer, game, {
           ...(name !== undefined && { name }),
           ...(agree && { agree }),
@@ -1949,6 +1996,8 @@ export function openPrivateGames(options: {
           };
         }
         const journal = joined.session.snapshot().journal;
+        left = { journal, session: game };
+        into = gameId;
         return {
           response: json({
             ...(opening && { opening }),
@@ -1963,10 +2012,13 @@ export function openPrivateGames(options: {
             answer: game.read(),
             standing: game.standing(),
             journal,
+            rows: game.gameRows(),
             name: name?.trim() ?? null,
           },
         };
       });
+      if (into && left && result instanceof Response && result.ok)
+        keepSession(into, left.journal, left.session);
       if (result === "invitation-refused") return refusedInvitation();
       // A finished game says so, as an invitation to it does, at the turn limit as after a win.
       if (result === "game-finished")
@@ -2025,9 +2077,7 @@ export function openPrivateGames(options: {
         // Heard: another visitor has joined, or someone (a cave's character) is where they are.
         const heard =
           input.kind !== "referee" &&
-          (sharedJournal(journal) ||
-            own(createPrivateGameWorld(options.definition, issuer).resume(issuer, journal)).read()
-              .people.length > 0);
+          (sharedJournal(journal) || own(lookedAt(id, journal)).read().people.length > 0);
         if (heard) {
           // The key stays reserved across the judge and the dispatch, so a keyed retry waits for
           // this act's answer instead of judging and acting beside it; a hold releases it unkept.
@@ -2239,25 +2289,27 @@ export function openPrivateGames(options: {
         }
         const answer = game.read();
         const journal = game.snapshot().journal;
-        return (
-          store.create(
-            answer,
-            game.standing(),
-            owner,
-            journal,
-            identity.issuer === guest.issuer,
-            callRecord(note, "started", 0, journal),
-            json({
-              ...(!copy && opening && { opening }),
-              ...(!copy && goal && { goal }),
-              answer: playerAnswer(answer, narrator),
-              identity,
-              token,
-            }),
-            name?.trim() ?? null,
-            hosting,
-          ) ?? json({ error: "world-full" }, 409)
+        const created = store.create(
+          answer,
+          game.standing(),
+          owner,
+          journal,
+          game.gameRows(),
+          identity.issuer === guest.issuer,
+          callRecord(note, "started", 0, journal),
+          json({
+            ...(!copy && opening && { opening }),
+            ...(!copy && goal && { goal }),
+            answer: playerAnswer(answer, narrator),
+            identity,
+            token,
+          }),
+          name?.trim() ?? null,
+          hosting,
         );
+        if (!created) return json({ error: "world-full" }, 409);
+        if (created.ok) keepSession(answer.gameId, journal, game);
+        return created;
       }
       if (actionId !== null && !ACTION_ID.test(actionId))
         return json({ error: "invalid-action-id" }, 400);
@@ -2359,8 +2411,12 @@ export function openPrivateGames(options: {
           const why = guestWhy(game, Number(event), topic === "score");
           return why ? result(why) : result({ error: "unknown-event" }, 404, "unknown-event");
         }
-        const game = own(world.resume(issuer, saved.journal));
+        const session = LOOKS.has(operation)
+          ? lookedAt(id, saved.journal)
+          : resumed(id, issuer, saved.journal, world);
+        const game = own(session);
         if (enabled !== undefined) {
+          left = { journal: saved.journal, session };
           return {
             response: json({ assists: enabled }),
             call: callRecord(note, "ok"),
@@ -2368,6 +2424,7 @@ export function openPrivateGames(options: {
               journal: saved.journal,
               answer: game.read(),
               standing: game.standing(),
+              rows: game.gameRows(),
               assists: enabled,
             },
           };
@@ -2444,10 +2501,16 @@ export function openPrivateGames(options: {
             }
             const journal = game.snapshot().journal;
             stored = true;
+            left = { journal, session };
             return {
               response: json(tagged(response)),
               call: callRecord(note, "ok", saved.journal.length, journal),
-              next: { journal, answer: game.read(), standing: game.standing() },
+              next: {
+                journal,
+                answer: game.read(),
+                standing: game.standing(),
+                rows: game.gameRows(),
+              },
             };
           }
           case "recap":
@@ -2541,6 +2604,7 @@ export function openPrivateGames(options: {
         const win = options.definition.policy.game?.win;
         const directWin = operation === "act" && answer.outcome === "won" && win && "kind" in win;
         stored = true;
+        left = { journal, session };
         return {
           response: json(tagged(playerAnswer(answer, narrator))),
           call: callRecord(
@@ -2550,7 +2614,7 @@ export function openPrivateGames(options: {
             journal,
             answer.refusal ? rules.get(answer.refusal.code) : directWin ? "win" : null,
           ),
-          next: { journal, answer, standing: game.standing() },
+          next: { journal, answer, standing: game.standing(), rows: game.gameRows() },
         };
       });
       if (read) {
@@ -2558,6 +2622,7 @@ export function openPrivateGames(options: {
         return result ?? denied();
       }
       if (stored && result?.ok) notify(id);
+      if (left && result?.ok && !inspect) keepSession(id, left.journal, left.session);
       return result ?? missing();
     };
     if (operation === "perceptions" && id) {

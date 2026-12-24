@@ -13,16 +13,21 @@ import {
 const file = "apps/runtime/test/authoring-workflow-cancellation.postgres.test.ts";
 const promotions =
   "SELECT count(*) FROM clockgrove.promotions WHERE promotion_id LIKE '$RUN:%:promoting'";
+// The states whose cancel has its own handling, and preview_ready for the common path that validating,
+// review_wait, rebasing and promotion_wait share. authoring-workflow-store.postgres.test.ts cancels
+// requested, compiling and clarification_wait.
+const cancelledStates = [
+  "preview_creating",
+  "preview_applying",
+  "preview_ready",
+  "promoting",
+] as const;
 it("cancels every nonterminal state, archives recovered forks, and reconciles a promotion committed before cancellation", async () => {
   if (!isNativeWorldOwnerChild()) return runNativeWorldOwnerProcess(file, "fixture/reference");
   await withNativeWorldOwner(
     async (owner) => {
-      for (const state of nonterminalAuthoringStates) {
-        const f = await nativeAuthoringFixture(
-          owner,
-          `cancel-${state}`,
-          state === "clarification_wait",
-        );
+      for (const state of cancelledStates) {
+        const f = await nativeAuthoringFixture(owner, `cancel-${state}`);
         await f.reach(state);
         if (state === "preview_creating")
           expect((await f.raw("interrupt", { effect: "fork" })).status).toBe(500);
@@ -82,34 +87,26 @@ it("cancels every nonterminal state, archives recovered forks, and reconciles a 
   );
 }, 60_000);
 
+// Only review_wait runs here: promotion_wait expires on the same path, and the clarification deadline
+// is proven in authoring-workflow-store.postgres.test.ts.
 it("holds all three human waits until authorized decisions or their exact seven-day deadline and archives expired branches", async () => {
   if (!isNativeWorldOwnerChild()) return runNativeWorldOwnerProcess(file, "fixture/reference");
   await withNativeWorldOwner(
     async (owner) => {
-      for (const state of ["clarification_wait", "review_wait", "promotion_wait"] as const) {
-        const f = await nativeAuthoringFixture(
-          owner,
-          `expire-${state}`,
-          state === "clarification_wait",
-        );
-        const held = await f.reach(state);
-        expect(held.waitExpiresAt).toBe(held.enteredAt + 604800000n);
-        expect(await f.call("step", { now: String(held.waitExpiresAt! - 1n) })).toEqual(held);
-        if (state !== "clarification_wait")
-          expect(
-            (await f.raw("interrupt", { effect: "archive", now: String(held.waitExpiresAt!) }))
-              .status,
-          ).toBe(500);
-        expect((await f.call("step", { now: String(held.waitExpiresAt!) })).state).toBe("expired");
-        expect(await f.truth(promotions)).toBe("0");
-        expect(await authoringPhysicalState(owner, f.scope, f.scope.timelineId)).toEqual(
-          f.original,
-        );
-        expect(
-          await f.truth(`SELECT count(*) FROM clockgrove.timelines t JOIN clockgrove.fork_manifests m ON t.timeline_id=m.branch_timeline_id
+      const f = await nativeAuthoringFixture(owner, "expire-review_wait");
+      const held = await f.reach("review_wait");
+      expect(held.waitExpiresAt).toBe(held.enteredAt + 604800000n);
+      expect(await f.call("step", { now: String(held.waitExpiresAt! - 1n) })).toEqual(held);
+      expect(
+        (await f.raw("interrupt", { effect: "archive", now: String(held.waitExpiresAt!) })).status,
+      ).toBe(500);
+      expect((await f.call("step", { now: String(held.waitExpiresAt!) })).state).toBe("expired");
+      expect(await f.truth(promotions)).toBe("0");
+      expect(await authoringPhysicalState(owner, f.scope, f.scope.timelineId)).toEqual(f.original);
+      expect(
+        await f.truth(`SELECT count(*) FROM clockgrove.timelines t JOIN clockgrove.fork_manifests m ON t.timeline_id=m.branch_timeline_id
         WHERE m.fork_request_id LIKE '$RUN:%:preview_creating' AND t.state='archived'`),
-        ).toBe(state === "clarification_wait" ? "0" : "1");
-      }
+      ).toBe("1");
     },
     { modelRoutes: false },
   );
