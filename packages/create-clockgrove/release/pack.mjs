@@ -25,6 +25,10 @@ const root = path.resolve(directory, "../..");
 const [destination, archive] = process.argv.slice(2).filter((arg) => arg !== "--");
 const output = path.resolve(destination ?? path.join(directory, ".release"));
 const importResolutions = new Map();
+// These have LGPL parts, so each ships whole, as its own unmodified, replaceable package, never bundled
+// into Clockgrove's or Assetgrove's code (owner decision on #2110, for these three only).
+// mpg123-decoder declares only its MIT wrapper.
+const replaceable = ["@audio/encode-mp3", "libheif-js", "mpg123-decoder"];
 const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "create-world-pack-"));
 try {
   const npmCache = path.join(scratch, "npm-cache");
@@ -138,9 +142,6 @@ try {
       ),
     ).filter((name) => !Object.hasOwn(assetManifest.dependencies, name)),
   ]);
-  // These have LGPL parts, so each ships as its own unmodified, replaceable package, never bundled
-  // into Clockgrove's or Assetgrove's code. mpg123-decoder declares only its MIT wrapper.
-  const replaceable = ["@audio/encode-mp3", "libheif-js", "mpg123-decoder"];
   const runtimeImports = new Set();
   const runtimeFiles = new Set();
   const moduleUrls = {
@@ -552,6 +553,7 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
     recursive: true,
     filter: (file) => {
       const relative = path.relative(source, file).split(path.sep);
+      if (replaceable.includes(name)) return relative[0] !== "node_modules";
       if (
         relative.some((part) =>
           ["node_modules", "test", "tests", "fixtures", "scripts"].includes(part),

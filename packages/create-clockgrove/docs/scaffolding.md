@@ -95,7 +95,7 @@ SDKs) are not shipped: the command that needs one names its install line.
 
 Three dependencies have LGPL parts: `@audio/encode-mp3` (LAME, LGPL-2.0-or-later), `libheif-js`
 (libheif, LGPL-3.0-or-later) and `mpg123-decoder` (mpg123, LGPL-2.1-only, inside an MIT wrapper).
-Each ships as its own unmodified package in Assetgrove's `node_modules`, loaded as a module and
+Each ships whole, as its own unmodified package in Assetgrove's `node_modules`, loaded as a module and
 replaceable, never bundled into other code. Their notices and licence texts are in the packages
 and in Assetgrove's `THIRD_PARTY_NOTICES.txt`.
 

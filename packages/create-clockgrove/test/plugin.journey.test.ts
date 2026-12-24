@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -87,6 +88,33 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     ];
     expect(assetManifest.bundledDependencies.sort()).toEqual(runtimePackages.sort());
     expect(Object.keys(assetManifest.dependencies).sort()).toEqual(runtimePackages.sort());
+    // The packages with LGPL parts ship whole and unmodified (owner decision on #2110).
+    const upstream = await realpath(
+      path.resolve(import.meta.dirname, "../node_modules/@clockgrove/assetgrove"),
+    );
+    for (const name of ["@audio/encode-mp3", "libheif-js", "mpg123-decoder"]) {
+      const published = path.resolve(upstream, "../..", name);
+      const files = (await readdir(published, { recursive: true, withFileTypes: true }))
+        .filter((file) => file.isFile())
+        .map((file) => path.relative(published, path.join(file.parentPath, file.name)))
+        .filter((file) => !file.startsWith("node_modules"));
+      expect(files).toContain("README.md");
+      for (const file of files)
+        expect(
+          (await readFile(path.join(assetgrove, "node_modules", name, file))).equals(
+            await readFile(path.join(published, file)),
+          ),
+          `${name}/${file}`,
+        ).toBe(true);
+    }
+    const notices = await readFile(path.join(assetgrove, "THIRD_PARTY_NOTICES.txt"), "utf8");
+    for (const notice of [
+      "@audio/encode-mp3@",
+      "libheif-js@",
+      "mpg123-decoder@",
+      "LGPL-2.1-only\n",
+    ])
+      expect(notices).toContain(notice);
     const externalImports = JSON.parse(
       await readFile(path.join(assetgrove, "dist/cli/external-imports.json"), "utf8"),
     );
