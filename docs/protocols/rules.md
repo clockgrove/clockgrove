@@ -26,7 +26,7 @@ A pass:
 3. Evaluates the installed pack's rules over the transition, with the cooldowns the previous pass
    carried and the transition's depth. A rule command runs at its firing's depth. Work an advance
    finds due at its starting time inherits that time's deepest committed firing. Later groups and
-   independent commands use their own causal depth, including when a continuation advances time.
+   independent commands use their own causal depth, including when a continuation advances [time](../world-and-play.md#time).
 4. In one transaction, records each firing and moves the cursor past the command, carrying the new
    cooldowns and any unfinished group. A pass writes only if the cursor's sequence and carry still
    match what it read.

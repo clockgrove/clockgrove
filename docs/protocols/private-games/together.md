@@ -1,7 +1,7 @@
 # Together
 
 People in one place can do what one cannot ([together](../../../packages/kernel/docs/together.md)).
-Each act names the other by their `personId` in `people`, a visitor's handle or a character's id:
+Each [act](../../world-and-play.md#act) names the other by their `personId` in `people`, a visitor's handle or a character's id:
 
 - `lift` with `objectId` asks them to lift a loose thing with you;
 - `hold` with `objectId` asks them to hold a thing you carry;

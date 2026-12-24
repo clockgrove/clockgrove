@@ -46,7 +46,7 @@ are checked removals.
 `world.advance` registers spoilage, weather-water and plant-growth systems through the catch-up
 registry beside the environment systems. Same-time order: phase, weather, exposure, spoilage,
 weather water, plant stage change (each in object-id order), then declared processes, then actor
-decisions. Time groups are indivisible. Re-advancing to the same time creates nothing.
+decisions. [Time](../../../docs/world-and-play.md#time) groups are indivisible. Re-advancing to the same time creates nothing.
 `growth.integrated` and zero-delta weather integration are incidental events. Movement and portal
 commands run the same systems for time they pass
 ([spatial movement](spatial-movement.md#world-time-a-move-passes)).

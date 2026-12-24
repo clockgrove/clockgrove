@@ -83,7 +83,7 @@ epoch, no marks, nothing carried. Simulator genesis seeds it when the policy dec
 
 ## Closed-form healing
 
-Each driver is a clock: a cumulative weight `F(t)` over `[0, t)` and a divisor `D`.
+Each driver is a [clock](../../../docs/world-and-play.md#time): a cumulative weight `F(t)` over `[0, t)` and a divisor `D`.
 
 | Driver | `F(t)` | `D` |
 | --- | --- | --- |

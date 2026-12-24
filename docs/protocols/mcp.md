@@ -3,7 +3,7 @@
 ## First-party server readiness
 
 `RUNTIME_ORIGIN/mcp` accepts [trusted bearers](../runbooks/runtime.md#first-party-world-mcp-connection)
-or [guests](mcp/guest-play.md). Missing `RUNTIME_ORIGIN` yields 503 `mcp_unavailable`.
+or [guests](../world-and-play.md#player). Missing `RUNTIME_ORIGIN` yields 503 `mcp_unavailable`.
 No MCP credentials, OAuth authorization or consent screens.
 
 `apps/runtime/src/world-mcp-endpoint.ts` verifies credentials, durably reserves principal

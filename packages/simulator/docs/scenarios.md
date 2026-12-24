@@ -248,7 +248,7 @@ validates it like any step command.
 - Firings a command's transitions queue run at its depth + 1, right after it.
 - A later zero-time call at the same time (what the firings set in motion, such as a re-dued decision)
   runs at the deepest committed firing's depth. That depth carries across live chunks, advance steps and
-  `restart` until time moves or a step's own command commits (back to 0). So depth never depends on where
+  `restart` until [time](../../../docs/world-and-play.md#time) moves or a step's own command commits (back to 0). So depth never depends on where
   an advance is cut. A command or retry that commits no event does not reset it.
 - A rule's `budget.maxDepth` bounds a chain: a firing past it emits nothing.
 - One reaction tree runs at most `RULE_MAX_FIRINGS` (4096) commands

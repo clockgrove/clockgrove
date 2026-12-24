@@ -45,7 +45,7 @@ Other terminal states propagate to open steps. Finished rows are immutable (`CG0
 
 | Disposition | When | `outcomeCode` |
 | --- | --- | --- |
-| `completed` | Its turn committed | none |
+| `completed` | Its [turn](../world-and-play.md#words-with-no-special-meaning) committed | none |
 | `failed` | Post-opening refusal (e.g. session closed before commit) | the refusal code |
 | `abandoned` | An unexpected error; the turn stays open for the next claim | `attempt_failed` |
 | `abandoned` | Reclaimed after owner eviction or crash | `owner_lost` |

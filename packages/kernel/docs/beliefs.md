@@ -20,7 +20,7 @@ single `clockgrove.belief-policy` resource.
 | `contradictedBelow` | a weakened belief below this is `contradicted` | 3000 |
 | `episodeMemoryValue` | value of an episode's memory entry | 0 |
 | `policyShadowSampleBp` | policy shadow sampling in basis points | 0 |
-| `bindingLifetime` | adopted policy lifetime in simulation milliseconds | 86400000 |
+| `bindingLifetime` | adopted policy lifetime in [simulation milliseconds](../../../docs/world-and-play.md#time) | 86400000 |
 | `assumedFreshness` | `freshness` of unseen, believed food | 10000 |
 
 Confidence, freshness and sampling use integer basis points (0–10000). `bindingLifetime` requires a positive safe integer.

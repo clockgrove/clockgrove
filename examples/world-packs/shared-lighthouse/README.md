@@ -1,7 +1,7 @@
 # Shared lighthouse
 
 This is the fixture lighthouse from `worlds/fixture` with one change. Its
-visitor policy sets `sharedGuests: true`, so guests with no account can join
+visitor policy sets `sharedGuests: true`, so [guests](../../../docs/world-and-play.md#player) can join
 its shared space instead of playing only private games. Every other resource
 is a byte-for-byte copy. The pack has its own ID, `clockgrove.shared-lighthouse`.
 

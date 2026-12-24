@@ -156,7 +156,7 @@ comparator exists:
 - `streamSequence` orders one aggregate stream only;
 - `partitionSequence` orders one consistency partition only;
 - Ordered readers return the database-wide `journalPosition` alongside immutable bytes for replay, search and dispatch;
-- `simulationTime` plus a deterministic tie-break key orders scheduled simulation work;
+- `simulationTime` plus a deterministic tie-break key orders scheduled [simulation work](../world-and-play.md#time);
 - cross-partition causality uses explicit causal IDs;
 - a branch snapshot records a versioned vector of partition heads, not a global sequence.
 

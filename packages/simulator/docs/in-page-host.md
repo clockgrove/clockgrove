@@ -147,7 +147,7 @@ on a passive connection until `client.disconnect()` closes it. Failure sends `in
 a source calling `ended()` without a reason retains failure semantics.
 The transport retains one unacknowledged snapshot and one latest pending projection; an ack releases
 the next snapshot. Missing an ack for the existing 30-second scene recovery deadline closes with
-backpressure. Closing unsubscribes and suppresses late delivery. No wall clock advances simulation.
+backpressure. Closing unsubscribes and suppresses late delivery. No wall clock advances [simulation](../../../docs/world-and-play.md#time).
 The source and transport import no runtime, persistence or Node-only implementation.
 
 ## Switching to a hosted world

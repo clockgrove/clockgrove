@@ -21,7 +21,7 @@ Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. 
 | GET /why?refusal=N | `{refusal}` for a past refusal, even after play continues |
 | GET /history?thing=ID | `{changes, shows?}`: `thingHistory` of the thing's pack id (every change without `thing`) as the player may know it, each change's `cause` a position in their own journal. A part that fell is a `collapse` change with `after` (the change before it), `on` (the part it came to rest on, absent for the ground) and `place`, in the order they fell ([structures](../../../packages/simulator/docs/structures.md)). SDK: `thingHistory(gameId, token, thing?)` |
 | POST /act | Answer after one [action](actions.md). For a pack's [test of skill](../../../packages/simulator/docs/private-game.md#tests-of-skill), the player's app sends `{"kind": "try", "result", "action"}` with `result` `good`, `fair` or `poor` and a `move`, `pickup`, `drop`, `put`, `use`, `listen`, `touch`, `light` or `extinguish` action; the answer adds `skill: {test, result, source, happens, words}`, and the journal's action entry `skill: {test, result, source}` |
-| POST /undo | Answer after undoing the last active turn, including points and win |
+| POST /undo | Answer after undoing the last active [turn](../../world-and-play.md#words-with-no-special-meaning), including points and win |
 | POST /start-over or POST /restart | Answer at turn zero under the same game id, retaining history |
 
 Positions in `journal` and `refusals` each start at one. An invalid selector returns 400

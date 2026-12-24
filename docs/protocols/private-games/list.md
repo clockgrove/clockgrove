@@ -10,7 +10,7 @@ The response has `games` and `nextCursor`. Games appear in descending order of
 
 - `gameId`, `startedAtMs` and `lastActiveAtMs`. Times are Unix milliseconds.
   Activity follows the player's [expiry refreshes](start-and-resume.md).
-- `turn`, the active turn number, and `status`. A win gives `won`, reaching the
+- `turn`, the active [turn](../../world-and-play.md#words-with-no-special-meaning) number, and `status`. A win gives `won`, reaching the
   active turn limit without a win gives `ended`, and other games are `playing`.
 - `playerPseudonym`, stable for the same player within this world. The list
   contains no principal IDs, guest IDs or player text.

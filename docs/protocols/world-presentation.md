@@ -61,7 +61,7 @@ live scene and a flashback frame. Its wire shape is in the
 - the rain the world holds against its schedule, if any;
 - each declared zone whose host is in the scene, in the policy's order: a projected object, or a
   region in a projected frame;
-- each channel settled at the scene's simulation time under that hold, with its current bands;
+- each channel settled at the scene's [simulation time](../world-and-play.md#time) under that hold, with its current bands;
 - the zone's `markCapacity` and its marks, oldest first. A mark's `actorId` is `null` when the
   scene does not project the marking actor.
 

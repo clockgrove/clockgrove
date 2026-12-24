@@ -1,7 +1,7 @@
 # Perceptions
 
 After each accepted action the journal holds one `perception` entry, `{kind, cause, perception}`,
-for each thing the player noticed in their room: a character's speech (`speech`), act (`act`),
+for each thing the [player](../../world-and-play.md#player) noticed in their room: a character's speech (`speech`), act (`act`),
 the tinker's arrival or departure (`arrived`, `left`) and the player's own `say`, from a speaker named
 `you`. `cause` is the position of the action. In a game whose author turned fire on, a fire's light, smoke
 or sound reaching the player as it begins, or as they come to one already burning, is `{kind: "fire", sense, text}`, `sense` being `sight`,
