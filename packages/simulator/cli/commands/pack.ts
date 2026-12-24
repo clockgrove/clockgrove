@@ -16,8 +16,8 @@ import { failed, succeed, usage } from "../envelope.js";
 import { fromBrief } from "../from-brief.js";
 import { fromText } from "../from-text.js";
 import { isFileSystemError, pathExists, readCanonicalFile } from "../input.js";
-import { type PackFiles, readableSdkSource, readPackDirectory } from "../pack-source.js";
-import { buildPorts, packPorts } from "../ports.js";
+import { type PackFiles, readableSdkSource, readPackDirectory, sdkSource } from "../pack-source.js";
+import { buildPorts, packPorts, ports as simulatorPorts } from "../ports.js";
 import { readingOption } from "../reading.js";
 import { winnability, worstCaseWinnability } from "./winnability.js";
 
@@ -101,6 +101,14 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
         const built = await buildWorldPack(readableSdkSource(read), resolved);
         if (!built.ok) return failed(built.error);
         const { files, changed } = recordedFiles(read, built.value);
+        // The built pack's seed world passes every state check over the whole of it (#1964), so a
+        // pack a world could not be born from is not written.
+        const { previewSeedProjection } = await import("../../src/index.js");
+        const seeded = await previewSeedProjection(sdkSource(files), {
+          ...simulatorPorts,
+          ...(resolved.limits === undefined ? {} : { packLimits: resolved.limits }),
+        });
+        if (!seeded.ok) return failed(seeded.error);
         const file = encodePackArtifact(built.value.artifact, files);
         try {
           await writeFile(out, file.bytes, { flag: "wx" });

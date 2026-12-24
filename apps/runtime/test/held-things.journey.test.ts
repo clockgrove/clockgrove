@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: A thing put in an open chest shows in the look with its holder over HTTP through
+//  the client SDK and over the guest /mcp, for the player who put it and another who joined
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

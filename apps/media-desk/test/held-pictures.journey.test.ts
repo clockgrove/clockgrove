@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: A thing a visitor put in a holder is in the picture's record with that holder,
+//  drawn on the holder's token, named with it in the alt text, and never called no longer in
+//  view.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";

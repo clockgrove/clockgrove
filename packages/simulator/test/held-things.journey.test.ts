@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: A thing put in an open container shows in each player's look with what holds it,
+//  after a win too; a shut container, the dark or another place hides it, and taking it back
+//  leaves its holder alone in the look
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,

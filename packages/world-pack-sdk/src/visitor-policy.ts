@@ -93,11 +93,16 @@ function foundMedia(media: unknown, path: string): FoundMedia {
   };
 }
 
-/** What a passage allows a carrying visitor: how wide it is, the grams it bears, and a climb. */
+/**
+ * What a passage allows a carrying visitor: how wide it is, the grams it bears, and a climb; and
+ * whether it takes a second person: `high` a leg up, `steady` someone steadying it.
+ */
 export interface VisitorWay {
   readonly width?: "tight" | "ordinary" | "wide";
   readonly bears?: number;
   readonly climb?: true;
+  readonly high?: true;
+  readonly steady?: true;
 }
 
 interface VisitorExit {
@@ -109,11 +114,18 @@ interface VisitorExit {
 }
 
 function way(value: unknown, path: string): VisitorWay {
-  const raw = exact(value, [], ["width", "bears", "climb"], path, "INVALID_POLICY");
+  const raw = exact(
+    value,
+    [],
+    ["width", "bears", "climb", "high", "steady"],
+    path,
+    "INVALID_POLICY",
+  );
   if (Object.hasOwn(raw, "width") && !["tight", "ordinary", "wide"].includes(raw.width as string))
     fail("INVALID_POLICY", `${path}.width`, "expected tight, ordinary or wide");
-  if (Object.hasOwn(raw, "climb") && raw.climb !== true)
-    fail("INVALID_POLICY", `${path}.climb`, "expected true; omit climb otherwise");
+  for (const flag of ["climb", "high", "steady"])
+    if (Object.hasOwn(raw, flag) && raw[flag] !== true)
+      fail("INVALID_POLICY", `${path}.${flag}`, `expected true; omit ${flag} otherwise`);
   let bears: number | undefined;
   if (Object.hasOwn(raw, "bears")) {
     bears = nonNegativeInteger(raw.bears, `${path}.bears`, "INVALID_POLICY");
@@ -123,6 +135,8 @@ function way(value: unknown, path: string): VisitorWay {
     ...(Object.hasOwn(raw, "width") && { width: raw.width as NonNullable<VisitorWay["width"]> }),
     ...(bears !== undefined && { bears }),
     ...(raw.climb === true && { climb: true as const }),
+    ...(raw.high === true && { high: true as const }),
+    ...(raw.steady === true && { steady: true as const }),
   };
 }
 
@@ -401,12 +415,27 @@ function checkPassages(spaces: VisitorPolicy["spaces"], path: string) {
     spaces.map((room) => [room.id, new Map(room.exits.map((exit) => [exit.name, exit]))]),
   );
   const pairs = new Map<VisitorExit, VisitorExit>();
+  const open = new Set(spaces.flatMap((room) => (room.denyEntry === undefined ? [room.id] : [])));
   spaces.forEach((space, i) => {
     space.exits.forEach((exit, j) => {
       const at = `${path}.spaces[${i}].exits[${j}]`;
       const destination = routes.get(exit.to);
       if (!destination)
         fail("INVALID_POLICY", `${at}.to`, "exit must lead to a listed visitor space");
+      // A way that takes two leaves nobody stranded: one person alone can always come back, and
+      // the one left behind can always leave, into a place that lets them in.
+      const alone = (way: VisitorExit) => !way.way?.high && !way.way?.steady;
+      const out = (way: VisitorExit) => alone(way) && open.has(way.to);
+      if (
+        !alone(exit) &&
+        (!space.exits.some(out) ||
+          ![...destination.values()].some((back) => back.to === space.id && alone(back)))
+      )
+        fail(
+          "INVALID_POLICY",
+          `${at}.way`,
+          "a high or steady way needs a way out and a way back that one person can take alone",
+        );
       if (exit.reverse === undefined) return;
       const back = destination.get(exit.reverse);
       if (

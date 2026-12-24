@@ -59,9 +59,29 @@
     "seconds": 2,
     "claim": "On the visitor fixture world a real Settings read gates each media kind by the world, the token's grant, what the app presents and the desk's budget, naming the first that fails; a switch of app shows on the next read, and the desk draws and spends nothing without the world's pass or past the budget."
   },
-  "test/held-pictures.journey.test.ts": {
+  "test/upload-page.journey.test.ts": {
     "tier": 0,
-    "seconds": 1,
-    "claim": "A thing a visitor put in a holder is in the picture's record with that holder, drawn on the holder's token, named with it in the alt text, and never called no longer in view."
+    "seconds": 1.5,
+    "claim": "The upload page serves only its own files with no tracking, labelled native controls and a live status, says in plain words where the file goes, who sees it and how its check went, and keeps a page upload's answer, an author's filter refusal among them, for its own world and player only while the link works once."
+  },
+  "test/making.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "The desk makes a picture and a sound and has a different model read the picture through Assetgrove's library on recorded answers; each call reserves from the one budget and keeps an unknown cost whole, a cancelled call's late result is dropped, a player's photo never reaches the library, and no prompt reaches a log or the finished file."
+  },
+  "test/painting.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1.5,
+    "claim": "On recorded answers, a look or a changed return is painted from the drawn picture and the look's pieces with the facts apart from the style, read back by a second model and sent only on an exact match, kept for its moment, labelled AI-made in file and answer, counted per world and model within the one budget; a move, an unchanged return, the dark, a misreading, a can't-tell, a failure, a slow painting or a spent budget give the drawn or one dark picture; a strip after days away checks each panel; a newer look drops the older."
+  },
+  "test/sounds.journey.test.ts": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "A look file's sounds and the picture's record alone make the same ten-second clip every time, through Assetgrove's mixer, with each fact in its transcript; a sound only another visitor could hear never reaches it; a world without sounds sends none; and the client asks only on a return or when the player asks."
+  },
+  "test/parts.journey.test.ts": {
+    "tier": 0,
+    "seconds": 2,
+    "claim": "Drawn pictures, uploads and making are turned on separately and each asks only for its own settings, naming the missing ones with their part; uploads need every check and a budget, as making does, with no default; a pictures-only desk started by its own command draws, answers media-part-off for uploads and loads no provider."
   }
 }

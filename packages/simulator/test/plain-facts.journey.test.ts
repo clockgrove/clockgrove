@@ -442,6 +442,42 @@ it("tells nothing of a thing out of reach, in another's chest or a closed one", 
   expect(text(tried)).not.toContain(SECRET);
 });
 
+it("a claimed try at a lift tells what a plain lift does, and nothing when it misses", async () => {
+  const tried = await lighthouseSource((policy) => ({
+    ...policy,
+    game: {
+      points: [{ id: "charts", when: { kind: "moved" as const, spaceId: "beacon.gallery" } }],
+      win: { points: ["charts"] },
+      skillTests: [
+        {
+          id: "heft",
+          act: { kind: "pickup", objectId: "beacon.hammer" },
+          does: "Heft the hammer.",
+          good: { happens: true, words: "You heft it cleanly." },
+          fair: { happens: true, words: "You lift it." },
+          poor: { happens: false, words: "It slips from your grip." },
+        },
+      ],
+    },
+  }));
+  tried.manifest.facts = [confirmed("beacon.hammer", "material", SECRET, true)];
+  const lift = { kind: "pickup", objectId: hammer } as const;
+  const missed = (await play(tried)).session.act({ kind: "try", result: "poor", action: lift });
+  expect(missed.skill).toMatchObject({ result: "poor", happens: false });
+  expect(text(missed)).not.toContain(SECRET);
+  const lifted = (await play(tried)).session.act({ kind: "try", result: "good", action: lift });
+  expect(lifted.skill).toMatchObject({ result: "good", source: "app-claim", happens: true });
+  expect(lifted.facts?.filter(({ senses }) => senses.includes("trying"))).toEqual([
+    {
+      subject: hammer,
+      fact: "material",
+      senses: ["trying"],
+      value: SECRET,
+      words: `It is made of ${SECRET}.`,
+    },
+  ]);
+});
+
 it("pack build asks the model the author configured, and nothing without one", async () => {
   const source = await lighthouseSource((policy) => policy);
   expect(buildPorts({}).factProposal).toBeUndefined();

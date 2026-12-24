@@ -62,6 +62,7 @@ export {
   type GameStanding,
   type GameVisitor,
   type JoinResult,
+  journaledAction,
   type KnowHowRecord,
   type PlayableGameSession,
   type PrivateGameDefinition,
@@ -77,6 +78,10 @@ export {
   type RefereeMenu,
   type RefereeProposal,
   type RefereeRuling,
+  type SkillConsequence,
+  type SkillPreview,
+  type SkillRecord,
+  type SkillTry,
   type ThingChange,
   type ThingHistory,
 } from "./private-game.js";
@@ -97,6 +102,19 @@ export {
   type WitnessedDeed,
   witness,
 } from "./private-game-feed.js";
+export {
+  createRoundTable,
+  type OrderOutcome,
+  type RoundNotice,
+  type RoundOrder,
+  type RoundRecord,
+  type RoundResult,
+  type RoundTable,
+  type RoundView,
+  resumeRoundTable,
+  type SettledPlayer,
+  type Settlement,
+} from "./private-game-rounds.js";
 export { ownJournal } from "./private-game-visitors.js";
 export type {
   RunScenarioValue,
