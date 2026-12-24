@@ -35,6 +35,7 @@ import {
   NO_METRICS,
   recordMetric,
   VISITOR_WITHDRAW,
+  WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId } from "@clockgrove/contracts";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
@@ -167,6 +168,8 @@ interface QueuedAct {
   /** Where the place stands once this act is written: the next batch's expected head. */
   readonly after: WrittenPlace;
   readonly incarnation: number;
+  /** Waits for the act that follows it: no write takes it while nothing is queued behind it. */
+  awaited: boolean;
   /** The trace the act arrived in, which its rows carry as a lone command's would. */
   readonly traceId: string | undefined;
   readonly eventlessContinuation: EventlessContinuationCommit | undefined;
@@ -206,6 +209,29 @@ export class PlaceBatchStaleError extends Error {
   }
 }
 
+/**
+ * An act's time was earned on a memory that is gone, or its unwritten steps may not be written yet:
+ * it is no answer. The caller earns the time again and steps the act and its due work again. `apart`
+ * says to do so through PostgreSQL, one act alone, since its batch cannot say which act is at fault.
+ */
+export class PlaceTimeStaleError extends Error {
+  constructor(readonly apart: boolean) {
+    super("place_time_stale");
+    this.name = "PlaceTimeStaleError";
+  }
+}
+
+/** A client act and the due steps its caller stepped before it, which its batch carries too. */
+export interface PlaceActGroup {
+  /**
+   * An environment boundary is among the steps, stepped before anybody looked for the act's receipt:
+   * nothing of the group is written apart from the act, whose batch looks.
+   */
+  speculative: boolean;
+  /** Due steps of the group were lost before they were written: their caller steps them again. */
+  dropped?: boolean;
+}
+
 /** Runs `work` on a connection of its own: an owner that keeps no socket between invocations opens
  * one per load, write and lone act. */
 export type PlaceConnection = <T>(work: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
@@ -230,6 +256,26 @@ export interface PlaceActOptions {
    * took on the memory (0 for an exact retry joining a stepped act); never for an act run alone.
    */
   readonly stepped?: (stepMs: number) => void;
+  /** The act and due steps this one belongs to. */
+  readonly group?: PlaceActGroup;
+  /**
+   * The caller steps another act of `group` after this one, which its batch then carries too: no
+   * write takes this one until an act is queued behind it or the caller calls `release`, however
+   * long the act's lookups take. Its caller steps it again if its write fails, with the act.
+   */
+  readonly followed?: boolean;
+  /**
+   * The memory (`PlaceClockFacts.incarnation`) the act's time was earned on. The act is decided on
+   * that memory, or on committed rows that hold all of it, or fails with `PlaceTimeStaleError`.
+   */
+  readonly basis?: number;
+  /** Runs the act alone, on committed rows. */
+  readonly alone?: boolean;
+  /**
+   * Only looks for the answer the act already has on committed rows, keeping the memory: with none
+   * it decides nothing and fails with `PlaceTimeStaleError`.
+   */
+  readonly receiptOnly?: boolean;
   /**
    * Wraps each connection this act opens (the load it starts, the batch it leads, its lone run), so
    * its owner counts what the journal sends on its behalf.
@@ -242,6 +288,8 @@ export interface PlaceActOptions {
  * `PostgreSqlWorldOwnerReader.clockOwner` reads, for a live timeline.
  */
 export interface PlaceClockFacts {
+  /** Which memory says so: another one may not hold what this one's unwritten acts did. */
+  readonly incarnation: number;
   /** Where the place's partition is, and the placement the memory was read under. */
   readonly partitionId: string;
   readonly streamId: string;
@@ -435,20 +483,44 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     visitorPolicy?: InstalledVisitorPolicy["policy"],
     clockPolicyVersion?: bigint,
   ): Promise<JournalExecuteResult> {
-    const alone = () => {
+    const { basis, group } = act;
+    const runAlone = (step: WorldCommandStep, basis?: number, sent = request) => {
       own.alone = true;
       return this.#runAlone(
         act,
-        request,
+        sent,
         step,
         learning,
         changesetId,
         previewStep,
         visitorPolicy,
         clockPolicyVersion,
+        basis,
       );
     };
+    // A lone run finds a decided receipt before it steps: the first answer, or no act at all.
+    // The look names no expected revision: due steps may have moved the place past it, and a conflict
+    // would hide that there is no receipt.
+    const receiptOnly = () =>
+      runAlone(
+        () => {
+          throw new PlaceTimeStaleError(true);
+        },
+        undefined,
+        { ...request, command: { ...request.command, expected: {} } },
+      );
+    if (act.receiptOnly) return receiptOnly();
+    const alone = () => {
+      if (group?.speculative) {
+        // A lone run writes what is queued first: not a boundary nobody has checked a receipt for.
+        if (act.followed) throw new PlaceTimeStaleError(true);
+        if (this.#holds(group)) return receiptOnly();
+      }
+      if (group !== undefined) this.#unhold(group);
+      return runAlone(step, basis);
+    };
     if (
+      act.alone === true ||
       this.#unbatched ||
       // A client inside an enclosing transaction commits when that transaction does, not here.
       (this.#client !== undefined && joinsWorldCommandGroup(this.#client)) ||
@@ -490,8 +562,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         try {
           return await waiting.answer;
         } catch (error) {
-          if (error instanceof PlaceBatchStaleError) return alone();
-          throw error;
+          if (!(error instanceof PlaceBatchStaleError || error instanceof PlaceTimeStaleError))
+            throw error;
+          if (act.followed) throw error;
+          return alone();
         }
       }
       while (this.#alone) await this.#alone.catch(() => undefined);
@@ -504,6 +578,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         throw error;
       }
       if (this.#alone || memory !== this.#memory) continue;
+      if (basis !== undefined && basis !== memory.incarnation) throw new PlaceTimeStaleError(false);
       // The same command may have been stepped while this one waited: look again.
       if (!own.pending && this.#pending.has(request.command.commandId)) continue;
       // Another place, or a precondition the memory does not meet: memory may be ahead of the
@@ -569,8 +644,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
                 },
               }),
         });
-      } catch {
+      } catch (error) {
         memory.live.settle(false);
+        // Work the owner must step first is no answer: the owner steps it on this memory, and the act
+        // on top of it. If any of it is out of date, their write fails and both are stepped again.
+        if (error instanceof WorldTimeWorkPendingError) throw error;
         // Memory may be ahead of the committed place or behind it, so nothing thrown while stepping
         // on it is an answer: the act runs alone, after the writes before it, on committed rows, and
         // the memory is read afresh after it. A decided refusal is a result, not a throw, and batches.
@@ -614,6 +692,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
           basisRevision: locked.revision,
           after,
           incarnation: memory.incarnation,
+          awaited: act.followed === true && group !== undefined,
           traceId: currentTrace()?.traceId,
           eventlessContinuation:
             locked.continuation !== undefined &&
@@ -633,7 +712,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
           notifier: act.notifier,
           act,
           resolve,
-          reject,
+          reject: (error) => {
+            if (act.followed && group !== undefined) group.dropped = true;
+            reject(error);
+          },
         });
       });
       if (own.pending === undefined) {
@@ -649,6 +731,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         return await queued;
       } catch (error) {
         if (!(error instanceof PlaceBatchStaleError)) throw error;
+        // Its caller earns the time again and steps it again with the act that follows it.
+        if (act.followed) throw error;
+        if (basis !== undefined) {
+          if (error.alone || error.decidedCommandId === request.command.commandId)
+            return receiptOnly();
+          throw new PlaceTimeStaleError(false);
+        }
         // Stale twice: another writer keeps moving the place. A lone command waits for its locks and
         // decides on committed rows, as today's journal does.
         if (error.alone || error.decidedCommandId === request.command.commandId || stale)
@@ -759,6 +848,25 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     answer: NonNullable<LockedPartitionState["refereeDecision"]>["answer"],
   ): Promise<void> {
     return this.forAct(this.options).recordRefereeAnswer!(request, answer);
+  }
+
+  /** The caller of `group` is done: due steps no act followed (it was refused, say) still go. */
+  release(group: PlaceActGroup): void {
+    this.#unhold(group);
+    this.#pump();
+  }
+
+  #unhold(group: PlaceActGroup): void {
+    for (const act of this.#queue) if (act.act.group === group) act.awaited = false;
+  }
+
+  #holds(group: PlaceActGroup): boolean {
+    return this.#queue.some((act) => act.awaited && act.act.group === group);
+  }
+
+  /** How many queued acts the next write takes: all but the held steps no act is queued behind. */
+  #writable(): number {
+    return this.#queue.findLastIndex((act) => !act.awaited) + 1;
   }
 
   /** Drops the memory; the next act reloads it. */
@@ -1105,21 +1213,64 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     return memory;
   }
 
-  /** Starts the next write if none is in flight. No timer: whatever is queued now goes. */
+  /** Starts the next write if none is in flight. No timer: whatever is queued now goes, but for due
+   * steps still waiting for the act that found them. */
   #pump(): void {
-    if (this.#writing || this.#queue.length === 0) return;
-    this.#writing = this.#write().finally(() => {
+    if (this.#writing || this.#writable() === 0) return;
+    const written = Promise.withResolvers<void>();
+    this.#writing = written.promise;
+    void this.#writeQueued(() => {
       this.#writing = undefined;
+      written.resolve();
       this.#pump();
     });
   }
 
-  async #write(): Promise<void> {
+  /**
+   * Writes batches, one after another on one connection, until nothing is queued: a busy place pays
+   * for connecting, and PostgreSQL for planning the stored function, once and not at every batch. A
+   * failed batch ends the connection, and the next opens its own. `done` runs once the last batch is
+   * settled, before the connection closes: the next write does not wait for that. A journal given
+   * one client holds it for each batch's one call only, so its lookups take their turn between them.
+   */
+  async #writeQueued(done: () => void): Promise<void> {
+    if (this.#client !== undefined) return void (await this.#write(this.#open).finally(done));
+    let began = false;
+    try {
+      await this.#open(async (client) => {
+        began = true;
+        try {
+          while ((await this.#write((work) => work(client))) && this.#writable() > 0);
+        } finally {
+          done();
+        }
+      });
+    } catch (error) {
+      // Each batch's acts were settled by its own write; closing the connection answers nobody.
+      if (began) return;
+      // No connection: nothing was sent, and every queued act fails as a failed batch's do.
+      const [first] = this.#queue;
+      if (first) this.#failed(error, first.request, this.#queue.splice(0));
+      done();
+    }
+  }
+
+  /** Nothing of a batch committed: throw the memory away, and with it every act stepped on it. */
+  #failed(error: unknown, first: JournalExecuteRequest, acts: readonly QueuedAct[]): void {
+    this.forget();
+    if ((error as { code?: unknown } | null)?.code === UNDEFINED_FUNCTION) this.#unbatched = true;
+    if ((error as { code?: unknown } | null)?.code === "CG040") this.staleBatches += 1;
+    const failure = placeFailure(error, first);
+    for (const act of [...acts, ...this.#queue.splice(0)]) act.reject(failure);
+  }
+
+  /** Writes every act now queued as one batch over `connect`; `false` when it did not commit. */
+  async #write(connect: PlaceConnection): Promise<boolean> {
     const memory = this.#memory;
-    const batch = this.#queue.splice(0);
+    const batch = this.#queue.splice(0, this.#writable());
     const live = batch.filter((act) => memory && act.incarnation === memory.incarnation);
     for (const act of batch) if (!live.includes(act)) act.reject(new PlaceBatchStaleError());
-    if (live.length === 0 || memory === undefined) return;
+    if (live.length === 0 || memory === undefined) return true;
     const first = live[0]!.request;
     const started = Date.now();
     let results: JournalExecuteResult[];
@@ -1127,8 +1278,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       await this.options.testHooks?.beforeWrite?.(live.map((act) => act.request.command.commandId));
       // One statement, sent alone: its own transaction, holding every act of the batch.
       // Counted on the act that leads it: every act's entry settles only after its answer.
-      const { rows } = await this.#connect(live[0]!.act, (client) =>
-        client.query(
+      const { meter } = live[0]!.act;
+      const { rows } = await connect((client) =>
+        (meter?.(client) ?? client).query(
           `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::text) AS results`,
           [
             JSON.stringify({
@@ -1158,13 +1310,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         throw new TypeError("PostgreSQL returned a malformed place batch");
       results = values.map((result) => decodeResult({ result }));
     } catch (error) {
-      // Nothing of this batch committed: throw the memory away, and with it every act stepped on it.
-      this.forget();
-      if ((error as { code?: unknown } | null)?.code === UNDEFINED_FUNCTION) this.#unbatched = true;
-      if ((error as { code?: unknown } | null)?.code === "CG040") this.staleBatches += 1;
-      const failure = placeFailure(error, first);
-      for (const act of [...live, ...this.#queue.splice(0)]) act.reject(failure);
-      return;
+      this.#failed(error, first, live);
+      return false;
     }
     // Acts queued meanwhile stepped on top of this batch: the next write starts just after it.
     memory.written = live.at(-1)!.after;
@@ -1217,6 +1364,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
           .catch(() => undefined);
       act.resolve(result);
     }
+    return true;
   }
 
   async #runAlone(
@@ -1228,6 +1376,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     previewStep?: import("@clockgrove/application").PreviewRunFence,
     visitorPolicy?: InstalledVisitorPolicy["policy"],
     clockPolicyVersion?: bigint,
+    basis?: number,
   ): Promise<JournalExecuteResult> {
     // Inside an enclosing transaction the caller's own writes may stand beside the throw.
     const keep = this.#client === undefined || !joinsWorldCommandGroup(this.#client);
@@ -1242,6 +1391,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
           ).executeWorldCommand(request, step, learning, changesetId, previewStep, visitorPolicy),
         ),
       keep ? () => !sent.mayHaveWritten : undefined,
+      basis,
     );
   }
 
@@ -1271,17 +1421,27 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
    * it found, as current as it was; a change by any other writer still refuses the next batch as
    * stale. A throw after a `COMMIT` was sent (its reply lost, or a claim committed before a
    * `RefereePrepared`) may have changed the place: the memory stays thrown away.
+   *
+   * Due steps still held for another caller's act are dropped with the memory, and that caller steps
+   * them again. With `basis`, a write that failed meanwhile took the act's time with it.
    */
-  async #serialized<T>(operation: () => Promise<T>, keepOnThrow?: () => boolean): Promise<T> {
+  async #serialized<T>(
+    operation: () => Promise<T>,
+    keepOnThrow?: () => boolean,
+    basis?: number,
+  ): Promise<T> {
     while (this.#alone) await this.#alone.catch(() => undefined);
     const run = (async () => {
-      while (this.#writing || this.#queue.length > 0) {
+      while (this.#writing || this.#writable() > 0) {
         this.#pump();
         await this.#writing?.catch(() => undefined);
       }
       await this.#loading?.catch(() => undefined);
-      const kept = keepOnThrow ? this.#memory : undefined;
+      if (basis !== undefined && basis !== this.#incarnation) throw new PlaceTimeStaleError(false);
+      const dropped = this.#queue.splice(0);
+      const kept = keepOnThrow && dropped.length === 0 ? this.#memory : undefined;
       this.forget();
+      for (const step of dropped) step.reject(new PlaceBatchStaleError());
       try {
         return await operation();
       } catch (error) {
@@ -1484,6 +1644,7 @@ function factsOf(
 ): PlaceClockFacts {
   return {
     ...clock,
+    incarnation: memory.incarnation,
     partitionId: memory.scope.partitionId,
     streamId: memory.scope.streamId,
     routingEpoch: memory.routingEpoch,
