@@ -244,8 +244,8 @@ export async function checkTestFileLimit(root) {
       ],
     ),
     [
-      `a/test/both.test.ts: described both in its header and in its package's ${TIER_LIST}; keep one`,
       "a/test/h.test.ts: its header gives test-tier twice",
+      `a/test/both.test.ts: described both in its header and in its package's ${TIER_LIST}; keep one`,
       "a/test/h.test.ts: no claim",
       "a/test/h.test.ts: tier 2 needs a reason",
       "a/test/bare.test.ts: no tier",
