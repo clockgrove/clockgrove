@@ -12,7 +12,7 @@ const tickets = "CREATE INDEX tickets_probe ON clockgrove.media_desk_tickets (te
 const rename = (from, to) =>
   `UPDATE clockgrove.tenants SET display_name = '${to}' WHERE display_name = '${from}';\n`;
 
-/** Verifies B, `minutes` after now, on a main that already merged A, one minute after now. */
+/** Verifies B, named at `minutes`, on a main that already merged A, named at minute one. */
 async function clash(slug, minutes, sqlA, sqlB, constraint = "") {
   const adding = (sql) => (text) => `${text}${sql}`;
   const [a, b] = await Promise.all([

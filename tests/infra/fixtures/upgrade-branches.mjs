@@ -12,6 +12,8 @@ let directory;
 /** The first commit of `main`. */
 export let main;
 let checkouts = 0;
+// Read once: a minute that turned between two branches would change the order of their upgrades.
+const started = Date.now();
 
 // A repository of its own: this checkout's database and scripts as its first commit on main.
 const git = (cwd, ...args) =>
@@ -62,12 +64,15 @@ export async function checkout(commit, linked = true) {
   return root;
 }
 
-/** The commit of a branch off `from` whose pull request changes one schema file and adds one upgrade. */
+/**
+ * The commit of a branch off `from` whose pull request changes one schema file and adds one upgrade,
+ * named `minutes` after this file started.
+ */
 export async function branch(from, minutes, slug, file, change, sql) {
   const root = await checkout(from);
   const schema = path.join(root, "db/schema", file);
   await writeFile(schema, change(await readFile(schema, "utf8")));
-  const time = new Date(Date.now() + minutes * 60_000).toISOString().slice(0, 16);
+  const time = new Date(started + minutes * 60_000).toISOString().slice(0, 16);
   await writeFile(path.join(root, "db/migrations", `${time.replace(/\D/gu, "")}-${slug}.sql`), sql);
   git(root, "add", "db");
   git(root, "commit", "--quiet", "-m", slug);
