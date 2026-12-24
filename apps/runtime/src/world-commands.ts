@@ -71,6 +71,7 @@ import {
   decodeOpaqueId,
   isAuthoringCommandType,
   type SceneCueKind,
+  type SpaceId,
   type SpaceUsageAdmissionSource,
   type WorldModeState,
   type WorldPersonaId,
@@ -84,14 +85,16 @@ import {
   type RuleDefinition,
   SPATIAL_MAX_TIME,
   WORLD_COMMAND_DEFINITIONS,
+  type WorldState,
 } from "@clockgrove/domain";
 import {
-  audibleStandingSounds,
   burningSpaces,
   commonsVisitorMap,
   decideVisitorAction,
   emptyVisitorSenses,
   executeWorldKernel,
+  type HeardSound,
+  heardStandingSounds,
   lookAsVisitor,
   sha256Hex,
   visitorDark,
@@ -158,7 +161,12 @@ import {
 type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   readonly inventory?: readonly string[];
   readonly sounds?: readonly string[];
-  readonly soundChanges?: Awaited<ReturnType<typeof currentVisitorSenses>>["soundChanges"];
+  /** Each of `sounds` by its description, never its id, with the exit a distant one comes through. */
+  readonly heard?: readonly HeardSound[];
+  /** Each change names its sound as `heard` does. */
+  readonly soundChanges?: readonly (Awaited<
+    ReturnType<typeof currentVisitorSenses>
+  >["soundChanges"][number] & { readonly sound?: string })[];
   /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
   readonly people?: readonly ReturnType<typeof publicVisitor>[];
   /** For a guest looker: the exits a move through would be accepted now, in exit order. */
@@ -538,6 +546,31 @@ export function publicVisitor(personaId: string) {
   return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor", kind: "visitor" } as const;
 }
 
+/** What a visitor hears where they are, and each change they heard, by the sound's description. */
+function heardIn(
+  policy: Parameters<typeof heardStandingSounds>[0],
+  spaceId: SpaceId,
+  state: WorldState,
+  history: Awaited<ReturnType<typeof currentVisitorSenses>>,
+  changed: ReadonlyMap<string, string>,
+) {
+  const heard = heardStandingSounds(
+    policy,
+    spaceId,
+    new Set(burningSpaces(state, history.senses)),
+    state,
+  );
+  const described = new Map(policy.standingSounds?.map(({ id, description }) => [id, description]));
+  return {
+    sounds: heard.map(({ text }) => text),
+    heard,
+    soundChanges: history.soundChanges.map((change) => {
+      const sound = described.get(changed.get(change.eventId) ?? "");
+      return { ...change, ...(sound === undefined ? {} : { sound }) };
+    }),
+  };
+}
+
 export class PostgreSqlCommandOwner {
   constructor(
     private readonly client: PostgreSqlClient,
@@ -698,9 +731,17 @@ export class PostgreSqlCommandOwner {
       simulationTime,
       anchor ?? undefined,
     );
+    const changed = new Map<string, string>();
     const history =
       anchor !== null && usesVisitorSenses(policy)
-        ? await currentVisitorSenses(this.client, authorization, visitor, state.coveredHeadSequence)
+        ? await currentVisitorSenses(
+            this.client,
+            authorization,
+            visitor,
+            state.coveredHeadSequence,
+            undefined,
+            (_sequence, _time, { eventId }, _spaceId, soundId) => changed.set(eventId, soundId),
+          )
         : undefined;
     const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };
     const view = lookAsVisitor(policy, anchor, state.document.state, possessions, observer);
@@ -766,15 +807,7 @@ export class PostgreSqlCommandOwner {
           observer,
         ),
       }),
-      ...(history && {
-        sounds: audibleStandingSounds(
-          policy,
-          view.spaceId,
-          new Set(burningSpaces(state.document.state, history.senses)),
-          state.document.state,
-        ),
-        soundChanges: history.soundChanges,
-      }),
+      ...(history && heardIn(policy, view.spaceId, state.document.state, history, changed)),
     };
   }
 

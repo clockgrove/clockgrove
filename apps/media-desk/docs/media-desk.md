@@ -330,7 +330,7 @@ The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-sepa
 | `MEDIA_DESK_WORLD_PUBLIC_JWK`, `MEDIA_DESK_PRIVATE_JWK` | all | The world's public Ed25519 key, and the desk's private one. |
 | `MEDIA_DESK_OWNER_TOKEN` | all | The owner's bearer token, at least 16 characters. |
 | `MEDIA_DESK_PORT`, optional | all | The port; 8080 when unset. |
-| `MEDIA_DESK_LOOK_DIR`, optional | `pictures` | The world's `picture/` directory, holding its look file. Unset, every picture is the plain map; set, the desk refuses to start unless the look file there is whole. |
+| `MEDIA_DESK_LOOK_DIR`, optional | `pictures`, `making` | The world's `picture/` directory, holding its look file; a world's deploy sets it when the world has one. Unset, there is no radio play and every picture is the plain map; set, the desk refuses to start unless the look file there is whole. |
 | `MEDIA_DESK_KEEP_URI` | `uploads`, `making` | The kept store, as a GroveStore `s3://` URI (AWS S3, or Cloudflare R2 with `endpoint`). |
 | `MEDIA_DESK_STORE_ACCESS_KEY_ID`, `MEDIA_DESK_STORE_SECRET_ACCESS_KEY` | `uploads`, `making` | The key GroveStore signs the bucket's requests and links with, apart from Rekognition's. |
 | `MEDIA_DESK_BUDGET_MICROUSD` | `uploads`, `making` | The budget, a whole number of µUSD. |
@@ -341,7 +341,7 @@ The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-sepa
 | `OPENAI_API_KEY`, `MEDIA_DESK_TRANSCRIBE_MODEL`, `MEDIA_DESK_TRANSCRIBE_BILLING` | `uploads` | The transcriber, with its declared billing: `{ "kind": "duration", "microusdPerMinute" }` or `{ "kind": "tokens", "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `MEDIA_DESK_JUDGE_MODEL`, `MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK` | `uploads` | The personal-details judge's route through Vercel AI Gateway, with `{ "input", "output" }`. |
 | `MEDIA_DESK_MAKING` | `making` | `{ "painter": { "model", "maxMicrousd" }, "sound": { "model", "maxMicrousd" }, "reader": { "model"?, "maxMicrousd" }, "speech"?: { "maxMicrousd" }, "check"?: { "maxMicrousd" } }`, on `AI_GATEWAY_API_KEY`. The reader defaults to `google/gemini-3-flash`; the desk refuses to start when it is the painter. `speech` and `check` come together or not at all, each the most per line (`check` at least 544, what Assetgrove's `checkSpeech` reserves for the 30 seconds it takes at most); without them no radio play is spoken. See [Making](#making). |
-| `MEDIA_DESK_SOUND_SET`, optional | `making` | The owner's own sound set, a directory with `set.json`, replacing the ready-made one. See [Radio play](#radio-play). |
+| `MEDIA_DESK_SOUND_SET`, optional | `making` | The owner's own sound set, a directory with `set.json`, replacing the ready-made one; a world's deploy sets it when the world has `sounds/set.json`. See [Radio play](#radio-play). |
 
 The known-image matcher is `none` until an outside partner's adapter is approved, so a deployed desk refuses every photo with `photos-off`.
 
@@ -502,15 +502,15 @@ A voice is a style, one of `alloy`, `echo`, `fable`, `onyx`, `nova` and `shimmer
 
 ### The script
 
-`scriptOf` (`src/radio/script.ts`) takes the answer's own words, in this order: a refusal's reason alone; else the place's description when the visitor arrives or looks first, the observation, each speech line in its speaker's voice, each sound change (`changes`, by position) and the test of skill's words. The narrator says all but speech. At most 32 lines (Assetgrove's `maxLines`). The answer returns them as `words`, so the clip says nothing the words don't.
+`readTurn` (`src/radio/turn.ts`) takes a turn's own words in order, and `scriptOf` (`src/radio/script.ts`) gives each its voice. From a private game's answer: a refusal's reason alone; else the place's description when the visitor arrives or looks first, the observation, each speech line, each sound change (`changes`, by position) and the test of skill's words. From a turn in the world's [shared space](#the-shared-space): the place's description when it is new to them, then the turn's `lines`. The narrator says all but speech. At most 32 lines (Assetgrove's `maxLines`). The answer returns them as `words`, so the clip says nothing the words don't.
 
 ### The sounds
 
-`wantsOf` (`src/radio/play.ts`) takes, from the record and the answer alone:
+`wantsOf` (`src/radio/play.ts`) takes, from the turn alone:
 
 - the place's own sound (`places.<name>.ambience`), under everything;
 - each standing sound the answer's `heard` names, panned by the exit it comes through (east right, west left, the diagonals half way, others in the middle) and at twice the distance (6 dB quieter) from another place. One that stops this turn plays until the line telling it, also when the visitor moved that turn, and one that starts plays from that line;
-- footsteps on the floor when the visitor arrives, a door when a fastening in view changed, and, for each thing carried before and in view now, `drop.<material>.<floor>`.
+- footsteps on the floor when the visitor arrives from another place (not when a light lit or put out only changes a dark place's name), a door when a fastening in view changed, and, for each thing carried before and lying in view now, `drop.<material>.<floor>`. A thing put in or on another did not fall, and has none.
 
 A place with no sound of its own where nothing is heard is silent. Footsteps, a door and a drop sound first, and the first line comes 0.3 s after the longest of them (0.3 s alone without them), and the place keeps sounding a second after the last line. These are decisions.
 
@@ -524,13 +524,17 @@ Every spoken line is heard back by `checkSpeech` against its words, on the same 
 
 ### The answer
 
-`POST /radio` takes `{ answer, before? }` with a media pass naming `voice`, checked with the budget before the body is read. A play that was sent: `{ sent: true, madeBy: "ai", label: "Made by AI.", source, type, audio, transcript, words }`, `source` the mix's IPTC digital source type, `transcript` each sound by `name` and each line by `speaker` and `words`, with when it plays, after the label. Otherwise `{ sent: false, why, words }`, `why` being `off`, `budget`, `failed`, `check`, `timeout` or `quiet` (nothing to say or hear). A play gets 60 s (`RADIO_DEADLINE_MS`; decision: speech, its checks and the mix take well under a minute).
+`POST /radio` takes `{ answer, before? }`, or `{ world, before? }` for the shared space, with a media pass naming `voice`, checked with the budget before the body is read. A play that was sent: `{ sent: true, madeBy: "ai", label: "Made by AI.", source, type, audio, transcript, words }`, `source` the mix's IPTC digital source type, `transcript` each sound by `name` and each line by `speaker` and `words`, with when it plays, after the label. Otherwise `{ sent: false, why, words }`, `why` being `off`, `budget`, `failed`, `check`, `timeout` or `quiet` (nothing to say or hear). A play gets 60 s (`RADIO_DEADLINE_MS`; decision: speech, its checks and the mix take well under a minute).
 
-A sent play is kept in the owner's kept store as `radio/<moment>`, the moment being the SHA-256 of the pass's world and holder, the game, guest and turn, the script, the sounds and the look file's `radio`. Asking again, or replaying, returns it with no call.
+A sent play is kept in the owner's kept store as `radio/<moment>`, the moment being the SHA-256 of the pass's world and holder, the game, guest and turn (or the shared space's record of the turn), the script, the sounds and the look file's `radio`. Asking again, or replaying, returns it with no call.
 
 `POST /ambience` takes the same body with a pass naming `ambient_sound` and answers the place's sound alone for ten seconds: `{ silent: false, madeBy?, type, audio, transcript }`, `madeBy: "ai"` and the label first when a sound in it was made, or `{ silent: true }`.
 
 It works the same for every kind of private game, played alone or with others, because it reads only the answers the game gave this visitor.
+
+### The shared space
+
+A visitor of the world's shared space, a guest or signed in, hears their turns too. The client SDK's `worldTurn({ look, told?, perceived? }, before?)` makes the record of a turn (`worldTurnRecord`) from the world's own reads: `WorldClient.readVisitorLook`, and what they perceived, which is `WorldClient.readGuestPerceptions` for a guest and `worldPerceptions(frames, nameOf)` of the scene feed's perceptions for a signed-in visitor. `told` is why the world refused their command, or a ruling's words. The record is `{ place: { id, name, description }, things: [{ id, name }], carried, heard, lines: [{ text, speaker?, change? }] }` and nothing else of the reads. A look lists every sound change the visitor ever heard, so the record keeps only this turn's: those its perceptions cite, and those the look before lacked. An emote is told by the narrator with its author's name. `worldPlace(turn)` asks for the place's sound.
 
 ### Sound on, and the budget
 

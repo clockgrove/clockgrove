@@ -332,7 +332,7 @@ export function createDeskServer(
     }
     const gone = new AbortController();
     response.on("close", () => gone.abort());
-    const asked = { answer: body.answer, before: body.before };
+    const asked = { answer: body.answer, world: body.world, before: body.before };
     const made = alone
       ? await plays.ambience(asked, gone.signal)
       : await plays.play(passHolder, asked, gone.signal);

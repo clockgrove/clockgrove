@@ -7,7 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PreparedCall } from "@clockgrove/assetgrove-make";
-import { MEDIA_REFUSAL_SENTENCES, MediaDeskRadio } from "@clockgrove/client";
+import {
+  decodeWorldLook,
+  decodeWorldPerceptions,
+  MEDIA_REFUSAL_SENTENCES,
+  MediaDeskRadio,
+  type ScenePerception,
+  worldPerceptions,
+} from "@clockgrove/client";
 import { openBlobStore } from "@clockgrove/grovestore";
 import { afterEach, expect, it } from "vitest";
 import { WaveFile } from "wavefile";
@@ -149,7 +156,16 @@ async function radioDesk(
     return { status: response.status, body: (await response.json()) as Record<string, any> };
   };
   const allowed = { allowed: true } as const;
-  const client = new MediaDeskRadio({ deskUrl: url });
+  // As a deployed desk, it answers only under a path of the world's host.
+  const asked: string[] = [];
+  const client = new MediaDeskRadio({
+    deskUrl: "https://world.test/media-desk",
+    fetch: async (input, init) => {
+      asked.push(String(input));
+      const path = /^https:\/\/world\.test\/media-desk(\/.+)$/.exec(String(input))?.[1];
+      return path === undefined ? new Response(null, { status: 404 }) : fetch(url + path, init);
+    },
+  });
   const media = {
     picture: allowed,
     ambient_sound: allowed,
@@ -159,7 +175,7 @@ async function radioDesk(
     video: allowed,
   };
   client.useSettings({ media, mediaPass: await set.worldPass("voice ambient_sound") });
-  return { calls, mixes, post, client, kept };
+  return { calls, mixes, post, client, kept, asked };
 }
 const closing: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -317,6 +333,153 @@ it("a dropped thing sounds of its material and floor; only a sound the set lacks
   const moved = answer(5, "Cave mouth", {});
   await own.post("/radio", { answer: moved, before: answer(4, "Dry hall") });
   expect(own.mixes[0]!.files).toContain(sha(tone(1, 500)));
+});
+
+it("asks for a play and the place's sound under the path a deployed desk answers at", async () => {
+  const { client, asked } = await radioDesk();
+  client.sound(true);
+  const now = answer(1, "Cave mouth", { speech: [MARA] });
+  expect(await client.turn(now as never).play).toMatchObject({ madeBy: "ai" });
+  expect(await client.place(now as never)).toMatchObject({ type: "audio/mpeg" });
+  expect(asked).toEqual([
+    "https://world.test/media-desk/radio",
+    "https://world.test/media-desk/ambience",
+  ]);
+});
+
+it("a thing put in an open chest doesn't fall on the floor", async () => {
+  const { mixes, post } = await radioDesk();
+  const before = answer(1, "Cave mouth", { inventory: [thing("cup")] });
+  const container = { id: "chest", name: "Chest" };
+  const now = answer(2, "Cave mouth", {
+    look: { ...before.look, entities: [{ ...thing("cup"), container }] },
+    observation: "The cup is in the chest.",
+  });
+  expect((await post("/radio", { answer: now, before })).body.sent).toBe(true);
+  expect(mixes[0]!.parts.filter(({ role }) => role === "effect")).toEqual([]);
+});
+
+it("a lantern lit in the dark names the place, and is no footstep", async () => {
+  const { mixes, post } = await radioDesk();
+  const before = answer(1, "Darkness", { light: "dark" });
+  const { body } = await post("/radio", { answer: answer(2, "Cave mouth"), before });
+  expect(body.words).toEqual(["Cave mouth: wet stone."]);
+  expect(mixes[0]!.parts.filter(({ role }) => role === "effect")).toEqual([]);
+});
+
+it("a visitor of the world's shared space hears their turns: its people, and a hum that stops where they light the lantern", async () => {
+  const { client, calls, mixes } = await radioDesk();
+  client.sound(true);
+  // As the world's own reads answer, each with more than the desk is sent.
+  const look = (extra: Record<string, unknown>) =>
+    decodeWorldLook({
+      ok: true,
+      spaceId: "cave.mouth",
+      name: "Cave mouth",
+      description: "Wet stone.",
+      exits: [{ name: "west", to: "cave.hall", destination: "Dry hall" }],
+      entities: [],
+      inventory: ["cup"],
+      sounds: [],
+      heard: [],
+      soundChanges: [],
+      proposals: [],
+      ...extra,
+    });
+  const earlier = {
+    kind: "sound-returned",
+    text: "The hum returns.",
+    cause: "snuff",
+    act: "extinguish",
+    eventId: "snuff:event:1",
+    sound: "A low hum",
+  };
+  const stop = {
+    kind: "sound-stopped",
+    text: "The hum breaks off.",
+    cause: "ignite",
+    act: "light",
+    eventId: "ignite:event:1",
+    sound: "A low hum",
+  };
+  const dark = { name: "Darkness", description: "It is too dark to see." };
+  const before = {
+    look: look({ ...dark, sounds: [HUM.text], heard: [HUM], soundChanges: [earlier] }),
+  };
+  const ada = { id: "persona-guest-ada", name: "Guest ada", kind: "visitor" };
+  const perceived = decodeWorldPerceptions({
+    items: [
+      {
+        category: "say",
+        speech: { speaker: ada, kind: "say", text: "Light it." },
+        eventIds: ["a"],
+      },
+      {
+        category: "hearing",
+        text: "The hum breaks off. Why? light (ignite).",
+        eventIds: ["ignite:event:1"],
+      },
+      {
+        category: "emote",
+        speech: { speaker: ada, kind: "emote", text: "waves" },
+        eventIds: ["b"],
+      },
+    ],
+  });
+  const now = {
+    look: look({
+      inventory: [],
+      entities: [{ id: "cup", name: "Cup", description: "Old." }],
+      soundChanges: [earlier, stop],
+    }),
+    perceived,
+  };
+  const turn = client.worldTurn(now, before);
+  expect(turn.turn).toBe(now);
+  const play = (await turn.play) as Record<string, any>;
+  const lines = play.transcript.filter((l: { words?: string }) => l.words !== undefined);
+  expect(lines.map(({ speaker, words }: Record<string, string>) => [speaker, words])).toEqual([
+    ["Narrator", "Wet stone."],
+    ["Guest ada", "Light it."],
+    ["Narrator", "The hum breaks off."],
+    ["Narrator", "Guest ada waves"],
+  ]);
+  expect(speechVoices(calls)).toEqual(["fable", "nova", "fable", "fable"]);
+  const hum = play.transcript.filter((l: { name?: string }) => l.name === HUM.text);
+  expect(hum).toHaveLength(1);
+  expect(hum[0].end).toBeCloseTo(lines[2].start, 1);
+  // They lit a lantern where they stood and set the cup down: no footsteps, and the cup's fall.
+  const effects = mixes[0]!.parts.filter(({ role }) => role === "effect");
+  expect(effects.map((part) => "name" in part && part.name)).toEqual([
+    "Cup falls on the stone floor.",
+  ]);
+  const made = calls.length;
+  expect(await client.worldTurn(now, before).play).toEqual(play);
+  expect(calls).toHaveLength(made);
+  expect(await client.worldPlace(before)).toMatchObject({
+    transcript: [{ name: "Made by AI." }, { name: HUM.text }],
+  });
+  // A signed-in visitor's scene feed tells the same; their look tells the change.
+  const frame = { type: "perception", modality: "sound", detailLevel: "full" };
+  const frames = [
+    { ...frame, resolverVersion: "visitor-speech@1", description: "Someone speaks." },
+    { ...frame, resolverVersion: "visitor-hearing@1", description: "The hum breaks off. Why?" },
+  ].map((entry, index) => ({
+    ...entry,
+    ...(index === 0
+      ? { speech: { kind: "say", speakerPersonaId: ada.id, text: "Light it." } }
+      : {}),
+  })) as unknown as ScenePerception[];
+  const member = client.worldTurn(
+    { look: now.look, perceived: worldPerceptions(frames, () => "Ada") },
+    before,
+  );
+  const heard = (await member.play) as Record<string, any>;
+  expect(heard.transcript.flatMap((l: { words?: string }) => l.words ?? [])).toEqual([
+    "Wet stone.",
+    "Light it.",
+    "The hum breaks off.",
+  ]);
 });
 
 const BO = { id: "bo", name: "Bo", kind: "visitor" };

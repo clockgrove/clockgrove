@@ -1,6 +1,8 @@
 import { MEDIA_REFUSAL_SENTENCES } from "@clockgrove/contracts/client";
+import { mediaDeskRoute } from "./media-desk-url.js";
 import type { MediaSettings } from "./media-pictures.js";
 import type { PrivateGameAnswer } from "./private-games.js";
+import { type WorldTurn, worldTurnRecord } from "./world-turn.js";
 
 /** One entry of a clip's transcript: a sound by its name, or a line by its speaker and words. */
 export type MediaDeskRadioLine = { readonly start: number; readonly end: number } & (
@@ -33,7 +35,7 @@ export interface MediaDeskAmbience {
 }
 
 export interface MediaDeskRadioOptions {
-  /** The desk's address. Absent or empty, media is off and no request is ever made. */
+  /** The desk's address, with its path if it has one. Absent or empty, media is off and no request is ever made. */
   readonly deskUrl?: string | null | undefined;
   readonly fetch?: typeof globalThis.fetch;
   /** How long to wait for a play before giving up on it; 70 s by default. */
@@ -56,6 +58,14 @@ function lines(value: unknown): MediaDeskRadioLine[] | undefined {
   return read.length === value.length ? read : undefined;
 }
 
+/** What the desk is sent of a shared world turn: the record of it, and of the turn before. */
+function worldBody(turn: WorldTurn, before?: WorldTurn) {
+  return {
+    world: worldTurnRecord(turn, before),
+    ...(before === undefined ? {} : { before: worldTurnRecord({ look: before.look }) }),
+  };
+}
+
 /**
  * Hears each turn as a radio play from the world's media desk, once the player turns sound on. The
  * answer in words is handed back at once and stands alone; the play comes as its own promise. It
@@ -76,6 +86,8 @@ export class MediaDeskRadio {
       options.deskUrl === undefined || options.deskUrl === null || options.deskUrl.trim() === ""
         ? undefined
         : options.deskUrl;
+    // An address that is no URL is refused here, not at the first play.
+    if (this.#desk !== undefined) mediaDeskRoute(this.#desk, "/radio");
     this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.#waitMs = options.waitMs ?? MEDIA_DESK_RADIO_WAIT_MS;
   }
@@ -106,15 +118,36 @@ export class MediaDeskRadio {
     return { answer, play: this.#on ? this.play(answer, before) : Promise.resolve(null) };
   }
 
+  /**
+   * One turn in the world's shared space, unchanged and at once, and its radio play while sound is
+   * on: the visitor's look after it and what they perceived, with `before`, their turn before.
+   */
+  worldTurn(
+    turn: WorldTurn,
+    before?: WorldTurn,
+  ): {
+    readonly turn: WorldTurn;
+    readonly play: Promise<MediaDeskRadioPlay | MediaDeskRadioTold | null>;
+  } {
+    return {
+      turn,
+      play: this.#on ? this.#play(worldBody(turn, before)) : Promise.resolve(null),
+    };
+  }
+
   async play(
     answer: PrivateGameAnswer,
     before?: PrivateGameAnswer,
   ): Promise<MediaDeskRadioPlay | MediaDeskRadioTold | null> {
+    return this.#play({ answer, before });
+  }
+
+  async #play(asked: object): Promise<MediaDeskRadioPlay | MediaDeskRadioTold | null> {
     if (this.#desk === undefined) return null;
     const told = { told: MEDIA_REFUSAL_SENTENCES.budget_spent };
     const voice = this.#settings?.media.voice;
     if (voice?.allowed === false && voice.reason === "budget_spent") return told;
-    const body = await this.#ask("/radio", "voice", answer, before);
+    const body = await this.#ask("/radio", "voice", asked);
     if (body === "budget") return told;
     if (body === undefined) return null;
     if (body.sent === false) return body.why === "budget" ? told : null;
@@ -136,8 +169,17 @@ export class MediaDeskRadio {
     answer: PrivateGameAnswer,
     before?: PrivateGameAnswer,
   ): Promise<MediaDeskAmbience | null> {
+    return this.#place({ answer, before });
+  }
+
+  /** As `place`, for a visitor of the world's shared space. */
+  async worldPlace(turn: WorldTurn): Promise<MediaDeskAmbience | null> {
+    return this.#place(worldBody(turn));
+  }
+
+  async #place(asked: object): Promise<MediaDeskAmbience | null> {
     if (!this.#on) return null;
-    const body = await this.#ask("/ambience", "ambient_sound", answer, before);
+    const body = await this.#ask("/ambience", "ambient_sound", asked);
     if (body === undefined || body === "budget" || body.silent !== false) return null;
     const transcript = lines(body.transcript);
     const { madeBy, type, audio } = body;
@@ -147,18 +189,17 @@ export class MediaDeskRadio {
   }
 
   async #ask(
-    path: string,
+    path: `/${string}`,
     kind: "voice" | "ambient_sound",
-    answer: PrivateGameAnswer,
-    before: PrivateGameAnswer | undefined,
+    asked: object,
   ): Promise<Record<string, unknown> | "budget" | undefined> {
     const pass = this.#settings?.media[kind].allowed ? this.#settings.mediaPass : undefined;
     if (this.#desk === undefined || pass === undefined) return undefined;
     try {
-      const response = await this.#fetch(new URL(path, this.#desk), {
+      const response = await this.#fetch(mediaDeskRoute(this.#desk, path), {
         method: "POST",
         headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" },
-        body: JSON.stringify(before === undefined ? { answer } : { answer, before }),
+        body: JSON.stringify(asked),
         signal: AbortSignal.timeout(this.#waitMs),
       });
       if (response.status === 402) return "budget";

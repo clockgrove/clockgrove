@@ -3,13 +3,12 @@
 // chooses what goes in; Assetgrove's library speaks, checks and mixes. The place's sound can also
 // play alone.
 import { createHash } from "node:crypto";
-import type { PrivateGameAnswer } from "@clockgrove/client";
 import type { Desk, PassHolder } from "../desk.js";
 import type { Look, LookRadio } from "../picture/look.js";
-import { buildView, decodeAnswer, type View } from "../picture/view.js";
 import type { Mixer, MixLine, MixPart, PaintingShelf, SpokenLine } from "../ports.js";
 import { panOf, type ScriptLine, scriptOf } from "./script.js";
 import type { NoSound, SetSound, SoundSource } from "./set.js";
+import { type HeardTurn, readTurn, type TurnBody } from "./turn.js";
 
 /** The first words of every AI-made clip's answer and transcript. */
 export const AI_LABEL = "Made by AI.";
@@ -54,13 +53,10 @@ export type Ambience =
 export interface Radio {
   play(
     holder: PassHolder,
-    body: { readonly answer: unknown; readonly before?: unknown },
+    body: TurnBody,
     signal: AbortSignal,
   ): Promise<Played | "invalid" | "nothing">;
-  ambience(
-    body: { readonly answer: unknown; readonly before?: unknown },
-    signal: AbortSignal,
-  ): Promise<Ambience | "invalid" | "nothing">;
+  ambience(body: TurnBody, signal: AbortSignal): Promise<Ambience | "invalid" | "nothing">;
 }
 
 export interface RadioDeps {
@@ -93,29 +89,25 @@ interface Want {
  * stopped this turn plays until the line telling it, one that started from that line), and, when
  * the turn has them, footsteps on arriving, a door that opened or shut, and each thing dropped.
  */
-export function wantsOf(
-  view: View,
-  answer: PrivateGameAnswer,
-  before: PrivateGameAnswer | undefined,
-  radio: LookRadio,
-  script: readonly ScriptLine[],
-): Want[] {
-  const place = radio.places.get(view.place);
+export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly ScriptLine[]): Want[] {
+  const place = radio.places.get(turn.place);
   const wants: Want[] = [];
   if (place?.ambience !== undefined)
     wants.push({
       key: place.ambience,
       kind: "ambience",
-      prompt: `${keyWords(place.ambience)}, the sound of ${view.place}`,
-      name: `${view.place}: ${keyWords(place.ambience)}.`,
+      prompt: `${keyWords(place.ambience)}, the sound of ${turn.place}`,
+      name: `${turn.place}: ${keyWords(place.ambience)}.`,
       role: "bed",
       from: 0,
     });
   const lineOf = (sound: string, kind: string) =>
     script.findIndex((line) => line.change?.sound === sound && line.change.kind === kind);
-  const heard = new Map((answer.heard ?? []).map((entry) => [entry.sound, entry]));
-  const earlier = before?.heard ?? [];
-  for (const entry of [...heard.values(), ...earlier.filter(({ sound }) => !heard.has(sound))]) {
+  const heard = new Map(turn.heard.map((entry) => [entry.sound, entry]));
+  for (const entry of [
+    ...heard.values(),
+    ...turn.earlier.filter(({ sound }) => !heard.has(sound)),
+  ]) {
     const stopped = lineOf(entry.sound, "sound-stopped");
     const started = lineOf(entry.sound, "sound-returned");
     // A sound heard before and not now, with no line telling it, is not in this turn: the visitor
@@ -134,7 +126,7 @@ export function wantsOf(
     });
   }
   const floor = place?.floor;
-  if (view.since?.from !== undefined) {
+  if (turn.moved) {
     const key = floor === undefined ? "footsteps" : `footsteps.${floor}`;
     wants.push({
       key,
@@ -145,13 +137,7 @@ export function wantsOf(
       from: 0,
     });
   }
-  const stayed = view.since?.from === undefined;
-  const fastened = new Map((before?.fastenings ?? []).map((entry) => [entry.target, entry]));
-  const door = (answer.fastenings ?? []).some((entry) => {
-    const was = fastened.get(entry.target)?.condition;
-    return stayed && was !== undefined && was !== entry.condition;
-  });
-  if (door)
+  if (turn.door)
     wants.push({
       key: "door",
       kind: "sound-effect",
@@ -160,9 +146,8 @@ export function wantsOf(
       role: "effect",
       from: 0,
     });
-  if (stayed && floor !== undefined) {
-    const carried = new Set((before?.inventory ?? []).map(({ id }) => id));
-    for (const thing of view.things.filter(({ id }) => carried.has(id))) {
+  if (floor !== undefined) {
+    for (const thing of turn.dropped) {
       const material = radio.things.get(thing.id);
       if (material === undefined) continue;
       wants.push({
@@ -263,16 +248,6 @@ export function createRadio(deps: RadioDeps): Radio {
     ]),
   );
 
-  function decode(body: { readonly answer: unknown; readonly before?: unknown }) {
-    try {
-      const answer = decodeAnswer(body.answer);
-      const before = body.before === undefined ? undefined : decodeAnswer(body.before);
-      return { answer, before, view: buildView(answer, before) };
-    } catch {
-      return undefined;
-    }
-  }
-
   /** Every wanted sound that can be had; `budget` stops the whole play. */
   async function have(wants: readonly Want[], signal: AbortSignal) {
     const had: Had[] = [];
@@ -290,27 +265,16 @@ export function createRadio(deps: RadioDeps): Radio {
 
   return {
     async play(holder, body, signal) {
-      const decoded = decode(body);
-      if (decoded === undefined) return "invalid";
-      const { answer, before, view } = decoded;
-      if (view === undefined) return "nothing";
-      const script = scriptOf(answer, before, radio);
+      const turn = readTurn(body);
+      if (typeof turn === "string") return turn;
+      const script = scriptOf(turn, radio);
       const words = script.map((line) => line.words);
       const unsent = (why: Unsent): Played => ({ sent: false, why, words });
-      const wants = wantsOf(view, answer, before, radio, script);
+      const wants = wantsOf(turn, radio, script);
       if (script.length === 0 && !wants.some(({ role }) => role === "effect"))
         return unsent("quiet");
       const moment = sha256(
-        JSON.stringify([
-          holder.world,
-          holder.holder,
-          answer.gameId,
-          answer.guestId,
-          answer.turn,
-          script,
-          wants,
-          lookDigest,
-        ]),
+        JSON.stringify([holder.world, holder.holder, turn.moment, script, wants, lookDigest]),
       );
       const stored = await shelf.read(moment).catch(() => undefined);
       if (stored !== undefined) return JSON.parse(new TextDecoder().decode(stored.bytes)) as Played;
@@ -375,13 +339,11 @@ export function createRadio(deps: RadioDeps): Radio {
     },
 
     async ambience(body, signal) {
-      const decoded = decode(body);
-      if (decoded === undefined) return "invalid";
-      const { answer, before, view } = decoded;
-      if (view === undefined) return "nothing";
+      const turn = readTurn(body);
+      if (typeof turn === "string") return turn;
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]);
       // The place alone: its own sound and the standing sounds heard there, nothing of the turn.
-      const wants = wantsOf(view, answer, before, radio, []).filter(
+      const wants = wantsOf(turn, radio, []).filter(
         ({ role, until }) => role === "bed" && until === undefined,
       );
       let sounds: Awaited<ReturnType<typeof have>>;

@@ -307,8 +307,8 @@ The persona feed resolves live `visitor.use` sounds from target to listener anch
 of projection visibility, omitting participant IDs. Public `visitor.referee` events qualify only
 for changed marks, using their event IDs as sound sources.
 
-Display at most `expiresAt` minus `sentAt` from client arrival, regardless of skew.
-Ignore duplicates throughout that interval without extending it. Retain keys across reconnects
+Display at most `expiresAt` minus `sentAt` from client arrival, ignoring skew.
+Ignore duplicates throughout without extending it. Retain keys across reconnects
 until scene discard (final status or client disconnect).
 
 Pack [manifest](../../packages/world-pack-sdk/docs/source-and-compatibility.md)
@@ -341,6 +341,7 @@ their authorized view. Controls lack projection revisions.
 Returning acknowledges a perception. Any exception (including `SceneCompatibilityError`) resumes
 replay after the previous acknowledgement on reconnect. `describeSpace()` reports request
 transmission. Native delivery uses the [persona feed](perception-feed.md). Loopback lacks personas.
+HTTP: [`readVisitorLook`, `readGuestPerceptions`](visitor-anchors.md).
 
 ### Recovery and disconnect
 

@@ -1,6 +1,7 @@
 # The media desk's container image, built by a world's deploy from Clockgrove's own pinned source
 # (docs/runbooks/media-desk-deploy.md). The build context is the repository's root; what it may read
-# is in the root's .dockerignore. The desk's dependencies are installed as their own unmodified
+# is in the root's .dockerignore. The deploy puts the world's own look file and sound set under
+# apps/media-desk/world for the build. The desk's dependencies are installed as their own unmodified
 # packages, never bundled, so the LGPL parts that `@clockgrove/assetgrove-make` and `heic-decode`
 # bring stay replaceable, and their notices ship with the image.
 FROM node:26.15.0-bookworm-slim

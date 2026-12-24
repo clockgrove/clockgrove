@@ -20,6 +20,7 @@ __pycache__/
 /.qualification/
 .wrangler/
 /packages/client/.release/
+/apps/media-desk/world/
 
 .tier0-evidence/
 .tier1-evidence/

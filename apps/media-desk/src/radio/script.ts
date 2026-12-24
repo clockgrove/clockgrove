@@ -1,7 +1,7 @@
-// A turn's script: the answer's own words, in a fixed order, each with who says it. The radio play
+// A turn's script: the turn's own words, in a fixed order, each with who says it. The radio play
 // says these lines and nothing else, so it says nothing the words don't.
-import type { PrivateGameAnswer } from "@clockgrove/client";
 import type { LookRadio } from "../picture/look.js";
+import type { HeardTurn } from "./turn.js";
 
 export const NARRATOR = "Narrator";
 /** From Assetgrove's `speakConversation`: at most 32 lines in one call. */
@@ -11,51 +11,27 @@ export interface ScriptLine {
   readonly speaker: string;
   readonly voice: string;
   readonly words: string;
-  /** A standing sound this line tells stopping or starting, by its id. */
+  /** A standing sound this line tells stopping or starting, by its description. */
   readonly change?: { readonly sound: string; readonly kind: "sound-stopped" | "sound-returned" };
 }
 
-/**
- * The lines of a turn, from this visitor's answer and their answer before: a refusal's reason
- * alone; else the place's description when they arrive or look first, the observation, each speech
- * line in its speaker's voice, each sound change, and the test of skill's words.
- */
-export function scriptOf(
-  answer: PrivateGameAnswer,
-  before: PrivateGameAnswer | undefined,
-  radio: LookRadio,
-): ScriptLine[] {
-  const narrator = (words: string): ScriptLine => ({
-    speaker: NARRATOR,
-    voice: radio.narrator,
-    words,
-  });
-  const lines: ScriptLine[] = [];
-  if (answer.refusal !== undefined) lines.push(narrator(answer.refusal.reason));
-  else {
-    const look = answer.look;
-    const arrived =
-      before === undefined || !before.look.ok || !look.ok || before.look.name !== look.name;
-    if (look.ok && arrived) lines.push(narrator(look.description));
-    if (answer.observation !== undefined) lines.push(narrator(answer.observation));
-    for (const { speaker, text } of answer.speech ?? [])
-      lines.push({
-        speaker: speaker.name,
-        voice:
-          radio.voices.get(speaker.name) ??
-          (speaker.kind === "visitor" ? radio.visitor : radio.inhabitant),
-        words: text,
-      });
-    for (const change of [...(answer.changes ?? [])].sort((a, b) => a.position - b.position))
-      lines.push({
-        ...narrator(change.text),
-        ...(change.sound === undefined
-          ? {}
-          : { change: { sound: change.sound, kind: change.kind } }),
-      });
-    if (answer.skill !== undefined) lines.push(narrator(answer.skill.words));
-  }
-  return lines.filter(({ words }) => words.trim() !== "").slice(0, MAX_LINES);
+/** The lines of a turn, each in its speaker's voice; the narrator says all but speech. */
+export function scriptOf(turn: HeardTurn, radio: LookRadio): ScriptLine[] {
+  return turn.lines
+    .filter(({ text }) => text.trim() !== "")
+    .slice(0, MAX_LINES)
+    .map(({ text, speaker, change }) => ({
+      speaker: speaker?.name ?? NARRATOR,
+      voice:
+        speaker === undefined
+          ? radio.narrator
+          : (radio.voices.get(speaker.name) ??
+            (speaker.kind === "visitor" ? radio.visitor : radio.inhabitant)),
+      words: text,
+      ...(change?.sound === undefined
+        ? {}
+        : { change: { sound: change.sound, kind: change.kind } }),
+    }));
 }
 
 /**

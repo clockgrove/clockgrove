@@ -589,6 +589,10 @@ function knowHowCause(value: unknown, path: string) {
   }
 }
 
+/** A standing sound as heard from a place: by its description, with the exit it comes through. */
+export const decodeHeardSound = fields({ sound: string, text: string }, { exit: string });
+export type HeardSound = ReturnType<typeof decodeHeardSound>;
+
 /** A plain fact the visitor's senses reach, as data and in words. */
 const knownFact = fields({
   subject: string,
@@ -622,7 +626,7 @@ export const decodePrivateGameAnswer = fields(
     ruling: decodeRefereeRuling,
     sounds: list(string),
     /** Each of `sounds` by its description, with the exit a distant one comes through. */
-    heard: list(fields({ sound: string, text: string }, { exit: string })),
+    heard: list(decodeHeardSound),
     found: list(fields({ id: string, name: string }, reading)),
     /** The recorded character choices behind the turn, live or with models off. */
     explanations: list(string),
