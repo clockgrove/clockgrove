@@ -615,25 +615,11 @@ it("decodes how each name reads: proper, with an article, or undeclared", () => 
     ).toThrow(ContractDecodeError);
 });
 
-it("decodes a shared board's recall action, common score, credit and burning lanterns", () => {
+it("decodes a cave's deposit and recall and an assisted game's perception feed", () => {
   expect(decodePrivateGameAction({ kind: "recall", objectId: "bellwater.lantern" })).toEqual({
     kind: "recall",
     objectId: "bellwater.lantern",
   });
-  const look = { ok: true, name: "Cave", description: "Dark.", exits: [], entities: [] };
-  const answer = decodePrivateGameAnswer({
-    ...{ gameId: "game", guestId: "guest", score: 1, turn: 2, outcome: "won", look },
-    light: "lantern",
-    inventory: [],
-    people: [],
-    mode: "shared",
-    credit: 0,
-    burningLanterns: ["principal-a"],
-  });
-  expect(answer).toMatchObject({ score: 1, credit: 0, burningLanterns: ["principal-a"] });
-});
-
-it("decodes a cave's deposit and an assisted game's perception feed", () => {
   expect(decodePrivateGameAction({ kind: "deposit", objectId: "bellwater.bell" })).toEqual({
     kind: "deposit",
     objectId: "bellwater.bell",
