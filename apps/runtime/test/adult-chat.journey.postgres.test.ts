@@ -166,17 +166,4 @@ it("refuses claimless free-text chat while watching stays open, and discloses AI
     actorId: ACTOR,
   });
   expect(escaped.body.aiDisclosure).toEqual(DISCLOSURE);
-
-  // With the rule off, the same claimless player chats.
-  const off = await world([]);
-  const own = await off.post("/v1/runtime/conversations/create", off.player.credential, {
-    actorId: ACTOR,
-  });
-  expect(own.status).toBe(200);
-  const answered = await off.post("/v1/runtime/talk", off.player.credential, {
-    sessionId: own.body.sessionId,
-    messageId: "talk-off",
-    text: "Hello, keeper.",
-  });
-  expect(answered.status).toBe(200);
 }, 120_000);

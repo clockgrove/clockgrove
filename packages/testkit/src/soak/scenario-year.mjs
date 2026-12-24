@@ -32,7 +32,7 @@ export async function qualifyScenarioYear(directory, { horizonDays = HORIZON } =
   const sha256 = async (bytes) => createHash("sha256").update(bytes).digest("hex");
   const built = await buildWorldPack(source, createSimulatorPackPorts({ sha256 }));
   assert.equal(built.ok, true, "fixture pack must build");
-  // Same independent ceilings as scenario.journey.test.mjs: 100k operations/day, -1MB..100MB
+  // Independent ceilings: 100k operations/day, -1MB..100MB
   // canonical growth/day, 600s per ending-day mode call and fixture population cap4.
   const envelopes = Object.fromEntries(
     SCENARIO_SOAK_MEASURES.map((measure) => [
