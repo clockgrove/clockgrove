@@ -209,6 +209,11 @@ it("serves a published private game to guests across restarts, and only on its o
   const restarted = await call(`${id}/restart`, token, {}, 200, "restart");
   expect(restarted).toMatchObject({ turn: 0, outcome: "playing" });
   expect(await call(`${id}/start-over`, token, {}, 200, "again")).toEqual(restarted);
+  // A try at an act no test of skill covers is the rules' refusal, never a server error.
+  const tried = { kind: "try", result: "good", action: { kind: "touch" } };
+  const untested = await call(`${id}/act`, token, tried, 200, "touch");
+  expect(untested).toMatchObject({ turn: 0, refusal: { code: "no-skill-test" } });
+  expect(decodePrivateGameAnswer(untested).refusal).not.toHaveProperty("unknownCode");
   await call(`${id}/calls`, token, {}, 200, "parse");
   const sequence = Number(lastSequence);
   expect(sequence).toBeGreaterThan(1);

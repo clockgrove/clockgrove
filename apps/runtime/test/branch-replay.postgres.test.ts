@@ -10,6 +10,7 @@ import {
   readdressBranchState,
   verifyBranchReplay,
   verifyForkManifest,
+  worldStateHash,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -261,8 +262,8 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         state: branchState,
         schedulesHash: hash(branchSchedules),
       };
-      const branchHash = hash(branchState);
-      expect(hash(parentDocument.state)).toBe(cutHash);
+      const branchHash = worldStateHash(branchState);
+      expect(worldStateHash(parentDocument.state)).toBe(cutHash);
       expect(branchHash).not.toBe(cutHash);
       expect(forked.manifest.partitionHeads).toContainEqual(
         expect.objectContaining({
@@ -684,7 +685,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         lazy.coveredHeadSequence + 1n,
       );
       expect(seam.map((event) => event.timelineId)).toEqual([target.timelineId, scope.timelineId]);
-      const branchHeadHash = hash(step.state);
+      const branchHeadHash = worldStateHash(step.state);
       const journalView = new PostgreSqlJournalInspector(
         client,
         journalReplayPorts(client, {
@@ -904,7 +905,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         parentModel,
         advanceCommand(world, "branch-before-fork", start + interval, null),
       );
-      expect(hash(publicState(parentModel.state))).toBe(cutHash);
+      expect(worldStateHash(publicState(parentModel.state))).toBe(cutHash);
       const comparisonScope = { ...scope, timelineId: comparison.branchTimelineId };
       const branchModel = {
         state: { ...parentModel.state, timelineId: comparison.branchTimelineId },
@@ -929,7 +930,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
           ),
         ).toEqual(expected.events.map((event) => canonicalBytes(event)));
         const rows = JSON.parse(await physicalRows(command.target.timelineId)) as CapturedRows;
-        expect(rows.state.stateHash).toBe(hash(publicState(model.state)));
+        expect(rows.state.stateHash).toBe(worldStateHash(publicState(model.state)));
         expect(decodeDocument(rows.state.document).randomState).toBe(model.random);
         expect(rows.pending.map(({ item }) => decodeItem(item))).toEqual(model.schedules);
       };
@@ -992,7 +993,7 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
         ...incompleteScope,
         spaceId: route.spaceId,
       });
-      expect(hash(readIncomplete.document.state)).toBe(incompleteHead?.branchStateHash);
+      expect(worldStateHash(readIncomplete.document.state)).toBe(incompleteHead?.branchStateHash);
       expect(readIncomplete.document.state.timelineId).toBe(incompleteScope.timelineId);
       await expect(
         timelines.materialize(

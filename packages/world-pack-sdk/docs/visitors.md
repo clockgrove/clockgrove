@@ -269,11 +269,20 @@ holds depends on its hands, its strength and each thing's mass and size, read fr
 [plain facts](facts.md). Omit it and visitors carry as before. Any other value refuses with
 `INVALID_POLICY` at `.carrying`.
 
-An exit may add `way: {width?, bears?, climb?}`:
+An exit may add `way: {width?, bears?, climb?, high?, steady?}`:
 
 - `width` is `tight`, `ordinary` (the default) or `wide`.
 - `bears` is the positive integer grams the way takes.
 - `climb: true` marks a way that must be climbed.
+- `high: true` marks a way out of one person's reach. It takes a leg up from someone there.
+- `steady: true` marks a way that will not hold still for one person, such as a loose ladder.
+  Someone must steady it.
+
+`high` and `steady` apply in any shared game ([together](../../kernel/docs/together.md)),
+whether or not it carries. The space a `high` or `steady` way leaves must have another way out,
+and the space it reaches a way back, that one person can take alone, so a friend leaving strands
+nobody. That way out must lead to a space without `denyEntry`. Validation refuses a pack
+without one with `INVALID_POLICY` at the exit's `way`.
 
 A heavily laden visitor cannot climb or squeeze through a tight way. A cart needs a wide way
 and firm footing.
@@ -412,6 +421,65 @@ Use `kind` with these fields, referring to ids from this visitor policy.
 | `use` | `targetId`, `use` (`strike`, `open`, `pry`, `consume`) |
 | `sensed` | `sense` (`light`, `extinguish`, `listen`, `touch`) |
 | `sound-stopped`, `sound-returned` | `soundId` heard by this player |
+| `skill` | `test`, the id of a test of skill below, and its `result` (`good`, `fair`, `poor`) |
+
+### Tests of skill
+
+An ordinary game can let the player's hands decide how well an act went, a drawn bow or a cast
+line, without letting their app decide what happened. List the tests in `game.skillTests`; a game
+without the field has none, and plays as before.
+
+```json
+{
+  "id": "swing",
+  "act": { "kind": "use", "use": "strike", "targetId": "beacon.desk" },
+  "does": "Swing the hammer at the desk.",
+  "good": { "happens": true, "words": "The hammer rings true." },
+  "fair": { "happens": true, "words": "The hammer lands." },
+  "poor": { "happens": false, "words": "The hammer glances off." }
+}
+```
+
+`act` names the act the test covers in a point's event form (`moved`, `pickup`, `drop`, `put`,
+`use` or `sensed`), and no two tests cover the same act. `does` says what the player does, and each
+result says whether the act's own effect `happens` and the `words` the player is told, each at most
+500 characters. A result can only let the act happen or stop it: what the act does, the rules
+decide. A point or the win that names `{ "kind": "skill", "test": "swing", "result": "good" }` is
+earned by that result alone. So that a player without an app that runs the test can still finish,
+the `fair` result must let the act happen, and the win (or a point it requires) cannot name a
+`good` or `poor` result. A game with `ranks` cannot declare tests, since a claimed try is the
+player's own word. Caves and expeditions take none. The pack is refused for what its text shows;
+`winnability` proves that a player without an app can finish. How a game plays a test, and how the
+winnability check counts it, is in [private games](../../simulator/docs/private-game.md#tests-of-skill).
+
+### Rounds
+
+An ordinary game can be played in [rounds](../../simulator/docs/rounds.md) of secret orders
+settled together. Declare them in `game.rounds`:
+
+```json
+"rounds": {
+  "orderers": "everyone",
+  "orders": { "maximum": 2, "kinds": ["say", "drop", "pickup", "move"] },
+  "sequence": ["say", "drop", "pickup", "move"],
+  "conflicts": "seat",
+  "waitMinutes": 1440,
+  "missing": "hold"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `orderers` | Who gives orders: `everyone` present when a round opens (default), or the `leader` alone |
+| `orders.maximum` | Orders per visitor per round, 1 to 16 |
+| `orders.kinds` | The actions orders may contain, each once: `move`, `pickup`, `drop`, `put`, `use`, `give`, `say`, `whisper`, `wait`, `listen`, `touch`, `light`, `extinguish` |
+| `sequence` | The same kinds in the order a step settles them; defaults to `orders.kinds` |
+| `conflicts` | What happens when orders in a step name the same thing: `none` (none of them happens, the default), `seat` (the earliest-joined visitor's does) or `lot` (a seeded draw picks one) |
+| `waitMinutes` | How long a round waits for orders, 1 to 43,200 (30 days) |
+| `missing` | What happens to an orderer who gave none in time: `hold` (default) or `leave` |
+
+Sixteen orders keep 8 visitors' rounds well within a game's 256 turns. A round that sits
+longer than 30 days is abandoned. Both limits are decisions of #1973.
 
 ### Hints
 
@@ -475,6 +543,11 @@ message naming the character and the entity, and so does starting its game.
 Write `persona` in at most
 2000 characters. Write `speech`, `unavailable` and each `knew` line in at most
 500. `knew` holds at most 16 lines. These bounds keep one talk request small.
+
+A character may add `declines: {help, line}`. `help` lists the help it will not give:
+`lift`, `leg-up`, `hold` or `steady`. `line` is what it says when asked, in at most 500
+characters. Asked for other help, it helps when its kind's body can, by the same rules as a
+visitor ([together](../../kernel/docs/together.md)).
 
 The runtime builds each answer only from what the character perceived in the
 game and from `knew`, the things it knew before the game began. When no model

@@ -1,7 +1,12 @@
 import type { ScriptedCognitionState, WorldState } from "@clockgrove/domain";
 import { physicalWorldState } from "@clockgrove/domain";
 import type { ScheduledItem, ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
-import { canonicalBytes, createScheduleQueue, sha256Hex } from "@clockgrove/kernel";
+import {
+  canonicalBytes,
+  createScheduleQueue,
+  sha256Hex,
+  worldStateFingerprint,
+} from "@clockgrove/kernel";
 
 import type { CanonicalNode } from "./canonical-node.js";
 import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
@@ -73,10 +78,19 @@ export class PartitionStateIntegrityError extends Error {
 }
 
 /**
- * The state hash the simulator reports for a world state: of its physical part only, without private
- * cognition, so a replay that cannot read private cognition reaches the live hash.
+ * The state hash the simulator reports for a world state: the kernel's fingerprint of the rows of its
+ * physical part only, without private cognition, so a replay that cannot read private cognition
+ * reaches the live hash. A live world keeps the same value running (`LiveWorld.stateHash`).
  */
 export function worldStateHash(state: WorldState): string {
+  return worldStateFingerprint(state);
+}
+
+/**
+ * The hash a state recorded before issue 1964 carries: SHA-256 of the canonical bytes of its physical
+ * part. A partition state written then keeps it until its next command; no migration rewrites one.
+ */
+export function previousWorldStateHash(state: WorldState): string {
   return sha256Hex(canonicalBytes(physicalWorldState(state)));
 }
 
@@ -89,12 +103,14 @@ export function legacyWorldStateHash(state: WorldState): string {
 }
 
 /**
- * Whether `state` has the recorded hash: its physical hash, or, for a hash recorded before issue 483,
- * the hash of the whole state when it holds the cognition that hash covered.
+ * Whether `state` has the recorded hash: its state hash; for a hash recorded before issue 1964, the
+ * SHA-256 of its physical part; for one recorded before issue 483, the hash of the whole state when it
+ * holds the cognition that hash covered.
  */
 export function worldStateHashMatches(state: WorldState, recorded: string): boolean {
   return (
     worldStateHash(state) === recorded ||
+    previousWorldStateHash(state) === recorded ||
     (state.scriptedCognition !== undefined && legacyWorldStateHash(state) === recorded)
   );
 }
@@ -278,7 +294,11 @@ export function decodeStoredPartitionDocument(stored: Omit<EncodedPartitionState
   // A document written before issue 483 still embeds the cognition its whole-state hash covers; any
   // document written since is physical, hashed as such, with its cognition in a separate record.
   const legacy = state.scriptedCognition !== undefined;
-  if ((legacy ? legacyWorldStateHash(state) : worldStateHash(state)) !== stored.stateHash) {
+  if (
+    legacy
+      ? legacyWorldStateHash(state) !== stored.stateHash
+      : !worldStateHashMatches(state, stored.stateHash)
+  ) {
     throw new PartitionStateIntegrityError("state-hash-mismatch");
   }
   if (state.revision !== stored.revision || state.simulationTime !== stored.simulationTime) {

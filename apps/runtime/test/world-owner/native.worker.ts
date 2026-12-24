@@ -1339,6 +1339,8 @@ export class SpaceDO extends ProductionSpaceDO {
     this.placeKill = stage === "before-write" || stage === "after-commit" ? stage : null;
     return { stage: this.placeKill };
   }
+  /** The command IDs of each place batch written since the last read of them. */
+  private placeBatches: string[][] = [];
   protected override placeJournalHooks() {
     const kill = (stage: "before-write" | "after-commit") => async () => {
       if (this.placeKill !== stage) return;
@@ -1346,7 +1348,18 @@ export class SpaceDO extends ProductionSpaceDO {
       this.state.abort(`native kill ${stage}`);
       throw new Error(`native kill ${stage}`);
     };
-    return { beforeWrite: kill("before-write"), afterCommit: kill("after-commit") };
+    return {
+      beforeWrite: async (ids: readonly string[]) => {
+        this.placeBatches.push([...ids]);
+        await kill("before-write")();
+      },
+      afterCommit: kill("after-commit"),
+    };
+  }
+  /** How often the place's memory was read, and the batches written since the last call. */
+  async placeMemoryTest() {
+    const journal = (this as unknown as { place?: { journal: { loads: number } } }).place?.journal;
+    return { loads: journal?.loads ?? 0, batches: this.placeBatches.splice(0) };
   }
   private ruleSettleFault = false;
   private rulePassFault = false;
@@ -2066,6 +2079,7 @@ export default {
       pathname === "/scene/perception-passes" ||
       pathname === "/scene/rule-fault" ||
       pathname === "/scene/place-kill" ||
+      pathname === "/scene/place-memory" ||
       pathname === "/scene/rule-passes" ||
       pathname === "/scene/storage" ||
       pathname === "/scene/restore"
@@ -2095,6 +2109,7 @@ export default {
         return Response.json(
           await space.perceptionFaultTest(url.searchParams.get("on") === "true"),
         );
+      if (pathname === "/scene/place-memory") return Response.json(await space.placeMemoryTest());
       if (pathname === "/scene/place-kill")
         return Response.json(await space.placeKillTest(url.searchParams.get("stage")));
       if (pathname === "/scene/rule-fault")
