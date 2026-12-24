@@ -31,7 +31,7 @@ import { ECOLOGY_ENVELOPE_POLICY_TYPE, parseEcologyEnvelopePolicy } from "../eco
 import { type ElementClassRecord, parseElementClasses } from "../elements.js";
 import { fail } from "../errors.js";
 import { checkFacts, type FactSubject, type PlainFactRecord, parseFacts } from "../facts.js";
-import { characterEntityMovable, movableCharacterMessage } from "../game.js";
+import { characterEntityMovable, movableCharacterMessage } from "../game/subjects/characters.js";
 import { resolveWorldPackLimits } from "../limits.js";
 import { decodeResource } from "../manifest/encoding.js";
 import {
