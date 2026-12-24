@@ -5,13 +5,10 @@ import {
   type WorldPerceptionPolicy,
   worldPerceptionInput,
 } from "../cognition/perceptions.js";
-import {
-  type VisitorObserver,
-  visitorDark,
-  visitorItem,
-  visitorItemById,
-} from "../visitor-senses.js";
-import type { VisitorMap } from "../visitors.js";
+import type { VisitorObserver } from "../visitor/knowledge.js";
+import { visitorDark } from "../visitor/light.js";
+import type { VisitorMap } from "../visitor/map.js";
+import { visitorItem, visitorItemById } from "../visitor/things.js";
 import {
   type DetailLevel,
   perceptionStateAtEvent,

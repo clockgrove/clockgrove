@@ -1,0 +1,111 @@
+import type { ObjectId } from "@clockgrove/contracts";
+import type { VisitorFamily } from "../family.js";
+import {
+  bodyKind,
+  bodyOf,
+  carriedLoad,
+  freeHands,
+  thingName,
+  VISITOR_BODY_KIND,
+} from "../loads.js";
+import type { PossessionAct } from "../possession-acts.js";
+import type { MobilityAction } from "../possessions.js";
+
+function pickUp(act: PossessionAct, action: { readonly objectId: ObjectId }) {
+  const { visitor, possessions, entities, held, refuse, settled, tooMuchToLift } = act;
+  const object = entities.get(action.objectId)!;
+  const { containerId: parent, ...base } = object.containment!;
+  if (held.has(object.objectId) || parent !== undefined)
+    return refuse("wrong-placement", "That object is not available at that location.");
+  const tooMuch = tooMuchToLift(object.objectId);
+  if (tooMuch) return tooMuch;
+  return settled(object, base, [
+    ...possessions.filter((p) => p.objectId !== object.objectId),
+    { objectId: object.objectId, holder: { kind: "persona", personaId: visitor.personaId } },
+  ]);
+}
+
+function drop(act: PossessionAct, action: { readonly objectId: ObjectId }) {
+  const { possessions, entities, inventory, refuse, settled } = act;
+  const object = entities.get(action.objectId)!;
+  const { containerId: parent, ...base } = object.containment!;
+  if (parent || !inventory.includes(object.objectId))
+    return refuse("not-held", "You are not carrying that object.");
+  return settled(
+    object,
+    base,
+    possessions.filter((p) => p.objectId !== object.objectId),
+  );
+}
+
+function give(act: PossessionAct, action: MobilityAction & { readonly kind: "give" }) {
+  const { policy, visitor, state, possessions, entities, held, inventory, refuse, settled, local } =
+    act;
+  const { personaId } = visitor;
+  const object = entities.get(action.objectId)!;
+  const { containerId: parent, ...base } = object.containment!;
+  if (parent || !inventory.includes(object.objectId))
+    return refuse("not-held", "You are not carrying that object.");
+  const recipient = action.recipient;
+  if (policy.carrying) {
+    const character = recipient.kind === "character" && entities.get(recipient.objectId);
+    const kind = character ? bodyKind(character) : VISITOR_BODY_KIND;
+    const theirs = possessions.flatMap(({ objectId, holder }) =>
+      (holder.kind === "persona" &&
+        recipient.kind === "persona" &&
+        holder.personaId === recipient.personaId) ||
+      (holder.kind === "character" &&
+        recipient.kind === "character" &&
+        holder.objectId === recipient.objectId)
+        ? [objectId]
+        : [],
+    );
+    if (
+      (recipient.kind === "persona" || character) &&
+      carriedLoad(
+        policy,
+        state,
+        freeHands(bodyOf(policy, kind), action.recipientSteadying),
+        [...theirs, object.objectId],
+        action.recipientShared,
+      ).band === "too-much"
+    )
+      return refuse(
+        "too-much",
+        `They cannot carry ${thingName(policy, object.objectId)} as well. You could keep it instead.`,
+      );
+  }
+  if (recipient.kind === "character") {
+    const actor = entities.get(recipient.objectId);
+    if (
+      !actor ||
+      !local(actor) ||
+      (!action.hold &&
+        (!(actor.needs || actor.conversationMode) ||
+          !policy.mobility?.acceptsGifts.includes(actor.objectId))) ||
+      actor.containment?.containerId ||
+      held.has(actor.objectId)
+    )
+      return refuse("gift-refused", "That character cannot accept this gift here.");
+  } else if (
+    recipient.personaId === personaId ||
+    !visitor.presentPersonas.includes(recipient.personaId)
+  ) {
+    return refuse("absent", "Choose another visitor in this room.");
+  }
+  return settled(object, base, [
+    ...possessions.filter((p) => p.objectId !== object.objectId),
+    { objectId: object.objectId, holder: recipient },
+  ]);
+}
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    carrying: true;
+  }
+}
+
+export const carryingFamily: VisitorFamily<"carrying"> = {
+  id: "carrying",
+  possessions: { pickup: pickUp, drop, give },
+};

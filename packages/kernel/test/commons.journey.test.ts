@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: A builder claims a plot, adds a connected room, describes it and admits a guest,
+//   while ownership refusals say why
+
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   applyCommonsFact,
@@ -7,8 +12,10 @@ import {
   validateCommonsState,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
-import { type CommonsAction, commonsVisitorMap, decideCommons } from "../src/commons.js";
-import { decideVisitorAction, type VisitorMap } from "../src/visitors.js";
+import { commonsVisitorMap } from "../src/visitor/commons-map.js";
+import { type CommonsAction, decideCommons } from "../src/visitor/families/commons.js";
+import { decideVisitorAction } from "../src/visitor/families/moving.js";
+import type { VisitorMap } from "../src/visitor/map.js";
 
 const fence = "A builders' fence keeps visitors off this lot.";
 const map: VisitorMap = {

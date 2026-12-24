@@ -1,16 +1,10 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import type { MobilityState } from "./mobility.js";
-import {
-  mediumNeedsSight,
-  resolveVisitorTarget,
-  visitorDark,
-  visitorHandle,
-  visitorItem,
-  visitorItemById,
-  visitorItemsOf,
-  visitorPlayersInReach,
-} from "./visitor-senses.js";
-import type { VisitorMap } from "./visitors.js";
+import type { VisitorFamily } from "../family.js";
+import { visitorDark } from "../light.js";
+import type { VisitorMap } from "../map.js";
+import type { MobilityState } from "../possessions.js";
+import { mediumNeedsSight, resolveVisitorTarget, visitorPlayersInReach } from "../reach.js";
+import { visitorHandle, visitorItem, visitorItemById, visitorItemsOf } from "../things.js";
 
 type Here = Parameters<typeof resolveVisitorTarget>[2];
 type Media = NonNullable<VisitorMap["entities"][number]["media"]>;
@@ -90,3 +84,11 @@ export function decideVisitorMedia(
         };
   return { ok: true, media: fact } as const;
 }
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    playing: true;
+  }
+}
+
+export const playingFamily: VisitorFamily<"playing"> = { id: "playing" };

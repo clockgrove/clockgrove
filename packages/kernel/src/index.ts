@@ -1,6 +1,5 @@
 export * from "./brought.js";
 export * from "./canonical.js";
-export * from "./carrying.js";
 export * from "./cognition/beliefs.js";
 export * from "./cognition/compiled-policy.js";
 export * from "./cognition/consolidation.js";
@@ -26,7 +25,6 @@ export {
 export * from "./cognition/policy-counterfactual.js";
 export * from "./cognition/relationships.js";
 export * from "./cognition/teaching-choice.js";
-export * from "./commons.js";
 export * from "./deterministic-id.js";
 export * from "./execute/executor.js";
 export * from "./execute/refusal.js";
@@ -36,7 +34,6 @@ export * from "./live-decision.js";
 export * from "./live-world/fingerprint.js";
 export * from "./live-world/rows.js";
 export * from "./live-world/world-rows.js";
-export * from "./mobility.js";
 export * from "./perception/anchors.js";
 export * from "./perception/resolver.js";
 export { sha256Hex } from "./perception/sha256.js";
@@ -65,12 +62,62 @@ export * from "./systems/wellbeing/index.js";
 export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
-export * from "./visitor-indexes.js";
-export * from "./visitor-media.js";
-export * from "./visitor-plots.js";
-export * from "./visitor-referee.js";
-export * from "./visitor-senses.js";
-export * from "./visitor-trades.js";
-export * from "./visitor-use.js";
-export * from "./visitors.js";
+export { commonsVisitorMap } from "./visitor/commons-map.js";
+export * from "./visitor/effects.js";
+export * from "./visitor/families.js";
+export * from "./visitor/indexes.js";
+export {
+  type Discovery,
+  emptyVisitorSenses,
+  remembersPassage,
+  type VisitorObserver,
+  type VisitorSenseFact,
+  type VisitorSenses,
+  type VisitorTransition,
+} from "./visitor/knowledge.js";
+export { burningSpaces, visitorDark } from "./visitor/light.js";
+export * from "./visitor/loads.js";
+export type { ObjectUse, VisitorMap } from "./visitor/map.js";
+export * from "./visitor/mobility.js";
+export {
+  containerOpen,
+  indexVisitorBindings,
+  type MobilityAction,
+  type MobilityState,
+  type Possession,
+  type VisitorMobility,
+  visitorInventory,
+} from "./visitor/possessions.js";
+export {
+  type HolderLookup,
+  type InView,
+  mediumNeedsSight,
+  resolveVisitorSource,
+  resolveVisitorTarget,
+  type VisibleMediaScope,
+  visibleVisitorMedia,
+  visitorConditionDenial,
+  visitorDiscoveryCandidates,
+  visitorInView,
+  visitorPlayersInReach,
+  visitorTargetDenial,
+} from "./visitor/reach.js";
+export { remembersVisitorExit, visitorSpace } from "./visitor/rooms.js";
+export * from "./visitor/scene.js";
+export { countListingSteps, type ListingSteps } from "./visitor/steps.js";
+export {
+  addVisitorItem,
+  hidesVisitorItems,
+  indexVisitorDescriptions,
+  issuedVisitorHandle,
+  knownVisitorItem,
+  nameReading,
+  usesVisitorSenses,
+  visitorConditionsOf,
+  visitorHandle,
+  visitorItem,
+  visitorItemById,
+  visitorItemsOf,
+} from "./visitor/things.js";
+export * from "./visitor/witnesses.js";
 export * from "./world.js";

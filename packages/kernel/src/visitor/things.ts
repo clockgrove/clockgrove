@@ -1,0 +1,262 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { seenHidden, shownLit, type VisitorObserver } from "./knowledge.js";
+import type { VisitorMap } from "./map.js";
+import { indexedSpaces } from "./rooms.js";
+import { op, visit } from "./steps.js";
+
+export type Item = VisitorMap["entities"][number];
+export type Condition = NonNullable<VisitorMap["stateConditions"]>[number];
+
+/** What the handle of a thing whose own id is not public starts with. */
+const HANDLE = "visitor-object-";
+
+/**
+ * What a pack's items say, found without walking them. One made over another finds that one's items
+ * too, before its own, and leaves it as it is.
+ */
+class ItemIndex {
+  readonly #items = new Map<string, Item[]>();
+  readonly #positions = new Map<Item, number>();
+  readonly #firstOfGroup = new Map<string, number>();
+  readonly #players = new Set<string>();
+  /** The names that read as a handle does: another thing's handle must be none of them. */
+  readonly #handleNames = new Set<string>();
+  #size: number;
+  #hides: boolean;
+  #lights: boolean;
+  constructor(readonly base?: ItemIndex) {
+    this.#size = base ? base.#size : 0;
+    this.#hides = base ? base.#hides : false;
+    this.#lights = base ? base.#lights : false;
+  }
+  /** Adds the list's next item. */
+  add(item: Item): void {
+    visit();
+    const position = this.#size++;
+    const items = op(this.#items.get(item.id));
+    if (items) items.push(item);
+    else op(this.#items.set(item.id, [item]));
+    if (this.position(item) === undefined) op(this.#positions.set(item, position));
+    if (item.name.startsWith(HANDLE)) op(this.#handleNames.add(item.name));
+    if (item.group && this.firstOfGroup(item.group) === undefined)
+      op(this.#firstOfGroup.set(item.group, position));
+    if (item.media?.playerId !== undefined) op(this.#players.add(item.media.playerId));
+    if (item.discoverBy || item.group) this.#hides = true;
+    if (item.light) this.#lights = true;
+  }
+  /** Every item describing the thing `id`, in pack order. */
+  itemsOf(id: string): readonly Item[] {
+    const own = op(this.#items.get(id)) ?? [];
+    const under = this.base?.itemsOf(id) ?? [];
+    return under.length ? [...under, ...own] : own;
+  }
+  position(item: Item): number | undefined {
+    return this.base?.position(item) ?? op(this.#positions.get(item));
+  }
+  firstOfGroup(name: string): number | undefined {
+    return this.base?.firstOfGroup(name) ?? op(this.#firstOfGroup.get(name));
+  }
+  /** Whether some medium names the thing `id` as its player. */
+  isPlayer(id: string): boolean {
+    return this.base?.isPlayer(id) || op(this.#players.has(id));
+  }
+  /** Whether some item has `handle`, which starts as handles do, as its id or its name. */
+  takes(handle: string): boolean {
+    return (
+      this.base?.takes(handle) || op(this.#items.has(handle)) || op(this.#handleNames.has(handle))
+    );
+  }
+  /** Whether any item is hidden until discovered, or shown only as its group. */
+  get hides(): boolean {
+    return this.#hides;
+  }
+  /** Whether any item gives light. */
+  get lights(): boolean {
+    return this.#lights;
+  }
+}
+/** The lists a map's items are in: the pack's own, then what visitors brought. */
+type Items = Pick<VisitorMap, "entities" | "brought">;
+
+// Each index is kept by the list it is built from, not by the map holding it: an act or a look makes
+// new maps around a pack's lists (its facts, the rooms visitors built), and finds the indexes again.
+const itemIndexes = new WeakMap<VisitorMap["entities"], ItemIndex>();
+/** By the list of what was brought, each made over the index of the pack's own list. */
+const broughtIndexes = new WeakMap<VisitorMap["entities"], ItemIndex>();
+const conditionIndexes = new WeakMap<
+  readonly Condition[],
+  ReadonlyMap<string, readonly Condition[]>
+>();
+
+export function indexedItems({ entities, brought }: Items): ItemIndex {
+  let index = op(itemIndexes.get(entities));
+  if (!index) {
+    index = new ItemIndex();
+    for (const item of entities) index.add(item);
+    op(itemIndexes.set(entities, index));
+  }
+  if (!brought?.length) return index;
+  const known = op(broughtIndexes.get(brought));
+  if (known?.base === index) return known;
+  const over = new ItemIndex(index);
+  for (const item of brought) over.add(item);
+  op(broughtIndexes.set(brought, over));
+  return over;
+}
+
+/**
+ * Adds `item` to the end of `entities` and to its index, reading no other item. Only for a list its
+ * caller owns, such as a private game's own copy of its pack: whoever holds the list sees the item.
+ */
+export function addVisitorItem(entities: Item[], item: Item): void {
+  const index = indexedItems({ entities });
+  entities.push(item);
+  index.add(item);
+}
+
+/** The pack's conditions on the state of the thing `id`, in pack order, found through its index. */
+export function visitorConditionsOf(
+  { stateConditions }: Pick<VisitorMap, "stateConditions">,
+  id: string,
+): readonly Condition[] {
+  if (!stateConditions) return [];
+  let index = op(conditionIndexes.get(stateConditions));
+  if (!index) {
+    const built = new Map<string, Condition[]>();
+    for (const row of stateConditions) {
+      visit();
+      const rows = op(built.get(row.entityId));
+      if (rows) rows.push(row);
+      else op(built.set(row.entityId, [row]));
+    }
+    index = built;
+    op(conditionIndexes.set(stateConditions, index));
+  }
+  return op(index.get(id)) ?? [];
+}
+
+/** The condition on finding the thing `id`, if the pack has one. */
+export function foundCondition(policy: VisitorMap, id: string): Condition | undefined {
+  return visitorConditionsOf(policy, id).find((row) => {
+    visit();
+    return row.state === "found";
+  });
+}
+
+/** The pack's first item describing the thing `id`, found through the pack's index. */
+export function visitorItemById(policy: Items, id: string): Item | undefined {
+  return indexedItems(policy).itemsOf(id)[0];
+}
+
+/**
+ * The handle a world issues `item` when its public id does not resolve to it: its place in the pack's
+ * list, numbered on while that is another thing's id or name.
+ */
+export function issuedVisitorHandle(policy: Items, item: Item): string {
+  const index = indexedItems(policy);
+  const handle = `${HANDLE}${index.position(item) ?? -1}`;
+  let issued = handle;
+  for (let n = 1; index.takes(issued); n++) issued = `${handle}-${n}`;
+  return issued;
+}
+
+/** Whether the pack hides any thing until it is discovered, or shows any only as its group. */
+export function hidesVisitorItems(policy: Items): boolean {
+  return indexedItems(policy).hides;
+}
+
+/** Whether what visitors have sensed can matter: ordinary maps need no private history read. */
+export function usesVisitorSenses(
+  policy: Items & {
+    readonly spaces: VisitorMap["spaces"];
+    readonly standingSounds?: readonly unknown[];
+  },
+): boolean {
+  if (policy.standingSounds?.length || policy.spaces.some((room) => room.dark)) return true;
+  const { hides, lights } = indexedItems(policy);
+  return hides || lights;
+}
+
+/**
+ * The pack's items describing the things `ids`, in pack order: found through the pack's index, so
+ * the work is the number of things, not of the pack's items.
+ */
+export function visitorItemsOf(policy: VisitorMap, ids: Iterable<string>): readonly Item[] {
+  const index = indexedItems(policy);
+  const items: Item[] = [];
+  for (const id of ids) {
+    visit();
+    for (const item of index.itemsOf(id)) items.push(item);
+  }
+  return items.sort((left, right) => index.position(left)! - index.position(right)!);
+}
+
+/**
+ * Builds what a look finds a pack's descriptions through: its spaces, its items by thing and in pack
+ * order, its conditions by thing and the players its media name. `indexVisitorMap` calls it.
+ */
+export function indexVisitorDescriptions(policy: VisitorMap): void {
+  indexedItems(policy);
+  indexedSpaces(policy);
+  visitorConditionsOf(policy, "");
+}
+
+/** The public handle a visitor names an item by. */
+export function visitorHandle(policy: VisitorMap, item: Item) {
+  return item.discoverBy || item.group
+    ? `${HANDLE}${indexedItems(policy).position(item) ?? -1}`
+    : item.id;
+}
+
+/** How a pack declared a name reads in a sentence; no keys when it declared nothing. */
+export function nameReading(x: { readonly proper?: true; readonly article?: string }): {
+  proper?: true;
+  article?: string;
+} {
+  if (x.proper) return { proper: true };
+  if (x.article !== undefined) return { article: x.article };
+  return {};
+}
+
+function groupView(policy: VisitorMap, name: string) {
+  // Always one of the pack's own: nothing brought is in a group.
+  const first = indexedItems(policy).firstOfGroup(name) ?? -1;
+  return {
+    id: decodeOpaqueId(`visitor-group-${first}`, "ObjectId"),
+    name,
+    description: policy.entities[first]!.description,
+  };
+}
+
+export const groupDenial = (name: string) =>
+  ({
+    ok: false,
+    code: "group",
+    reason: `You cannot tell the ${name} apart in the light.`,
+  }) as const;
+
+export function visitorItem(
+  policy: VisitorMap,
+  visitor: VisitorObserver | undefined,
+  item: Item,
+  lit: boolean,
+) {
+  if (item.group && lit && !shownLit(visitor, item.id, lit)) return groupView(policy, item.group);
+  if (item.discoverBy && !seenHidden(visitor, item.id, lit)) return;
+  return {
+    id: decodeOpaqueId(visitorHandle(policy, item), "ObjectId"),
+    name: item.name,
+    ...nameReading(item),
+    description: item.description,
+  };
+}
+
+/** A thing's view when this visitor can tell it from every other in the light, else undefined. */
+export function knownVisitorItem(
+  policy: VisitorMap,
+  visitor: VisitorObserver | undefined,
+  item: Item,
+) {
+  const view = visitorItem(policy, visitor, item, true);
+  return view?.id === visitorHandle(policy, item) ? view : undefined;
+}

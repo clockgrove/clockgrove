@@ -6,17 +6,11 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import type { MobilityState } from "./mobility.js";
-import {
-  type VisitorSenses,
-  visitorConditionDenial,
-  visitorConditionsOf,
-  visitorItemById,
-  visitorTargetDenial,
-} from "./visitor-senses.js";
-import type { VisitorMap } from "./visitors.js";
-
-export type ObjectUse = "strike" | "pry" | "open" | "consume";
+import type { VisitorSenses } from "./knowledge.js";
+import type { ObjectUse, VisitorMap } from "./map.js";
+import type { MobilityState } from "./possessions.js";
+import { visitorConditionDenial, visitorTargetDenial } from "./reach.js";
+import { visitorConditionsOf, visitorItemById } from "./things.js";
 
 export interface VisitorUseTransition {
   readonly personaId: WorldPersonaId;
@@ -183,19 +177,4 @@ export function visitorUseDenial(
     if (denial) return denial;
   }
   return undefined;
-}
-
-export function decideVisitorUse(...args: Parameters<typeof visitorUseLimit>) {
-  const [policy, current, visitor] = args;
-  const limit = visitorUseLimit(...args);
-  if (!limit.ok) return limit;
-  const { transition, previous, grade } = limit;
-  const denial = visitorUseDenial(policy, current.state, visitor.senses, previous, transition);
-  if (denial) return denial;
-  return {
-    ok: true,
-    transition,
-    grade,
-    state: replayVisitorUse(current.state, transition),
-  } as const;
 }

@@ -1,6 +1,6 @@
-import { type CarryingMap, indexVisitorFacts } from "./carrying.js";
-import { indexVisitorBindings } from "./mobility.js";
-import { indexVisitorDescriptions } from "./visitor-senses.js";
+import { type CarryingMap, indexVisitorFacts } from "./loads.js";
+import { indexVisitorBindings } from "./possessions.js";
+import { indexVisitorDescriptions } from "./things.js";
 
 /**
  * Builds the indexes an act or a look finds what a pack says of a thing through (its descriptions,

@@ -1,3 +1,4 @@
+import type { ObjectId } from "@clockgrove/contracts";
 import {
   type ContainmentPayload,
   createWorldState,
@@ -6,7 +7,10 @@ import {
   MAX_OPEN_TRADES,
   MAX_VISITOR_OFFERS,
   reduceWorldEvent,
+  type TradeAcceptPayload,
   type TradeOffer,
+  type TradeOfferPayload,
+  tradeDisagreement,
   type VisitorTradeFact,
   type VisitorTradeOffer,
   visitorTradeHolder,
@@ -16,11 +20,227 @@ import {
   type WorldState,
   withTrade,
 } from "@clockgrove/domain";
-import { transferAvailablePath, transferBatchPath } from "./world.js";
+import { canonicalSerialize } from "../../canonical.js";
+import type { WorldActs } from "../../world/acts.js";
+import { withoutVersion } from "../../world/events.js";
+import { executing } from "../../world/executing.js";
+import type { WorldSemanticEvent } from "../../world/input.js";
+import { heldBy, active as stillThere } from "../../world/things.js";
+import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
+import type { VisitorFamily } from "../family.js";
+
+/** The two ordinary transfers that settle `open` when its counterpart receives into `receiveObjectId`. */
+function tradeTransfers(
+  open: TradeOffer,
+  receiveObjectId: string,
+): readonly [ContainmentPayload<"resource.transfer">, ContainmentPayload<"resource.transfer">] {
+  return [
+    {
+      schemaVersion: 1 as const,
+      fromObjectId: open.give.objectId,
+      toObjectId: receiveObjectId,
+      kind: open.give.kind,
+      quantity: open.give.quantity,
+    },
+    {
+      schemaVersion: 1 as const,
+      fromObjectId: open.want.objectId,
+      toObjectId: open.receiveObjectId,
+      kind: open.want.kind,
+      quantity: open.want.quantity,
+    },
+  ];
+}
+function afterTransfer(
+  state: WorldState,
+  transfer: ContainmentPayload<"resource.transfer">,
+): WorldState {
+  const delta = (id: string) =>
+    id === transfer.fromObjectId
+      ? -transfer.quantity
+      : id === transfer.toObjectId
+        ? transfer.quantity
+        : 0;
+  return {
+    ...state,
+    entities: state.entities.map((entity) =>
+      delta(entity.objectId) === 0
+        ? entity
+        : {
+            ...entity,
+            resource: {
+              ...entity.resource!,
+              quantity: entity.resource!.quantity + delta(entity.objectId),
+            },
+          },
+    ),
+  };
+}
+/**
+ * The first trade check a `trade.*` command fails ([trades](../../../../domain/docs/trades.md)). Every
+ * holder is the trader's own or carried by it and never a plant, so a plot's harvest gate holds.
+ */
+function tradeRefusal(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  type: string,
+  payload: unknown,
+  effectiveActorId: string | undefined,
+): { readonly path: string; readonly check: string } | undefined {
+  if (type !== "trade.offer" && type !== "trade.accept" && type !== "trade.withdraw")
+    return undefined;
+  const refuse = (path: string, check: string) => ({ path, check: `trade.${check}@1` });
+  if (policy.trading === undefined || state.trades === undefined)
+    return refuse("policy.trading", "trading");
+  const trader = (id: string) => {
+    const entity = state.entities.find((entry) => entry.objectId === id);
+    return entity?.needs !== undefined && stillThere(entity) && entity.movement?.status !== "active"
+      ? entity
+      : undefined;
+  };
+  const holds = (objectId: string, ownerId: string, kind: string) =>
+    !state.ecology?.plants.some((plant) => plant.objectId === objectId) &&
+    heldBy(state, objectId, ownerId)?.resource?.kind === kind;
+  const p = payload as TradeOfferPayload & TradeAcceptPayload;
+  const actor = trader(p.actorId);
+  if (actor === undefined) return refuse("payload.actorId", "actor");
+  if (effectiveActorId !== p.actorId) return refuse("attribution.effectiveActorId", "actor");
+  if (type === "trade.offer") {
+    if (state.trades.some((entry) => entry.tradeId === p.tradeId))
+      return refuse("payload.tradeId", "offer");
+    if (state.trades.length >= MAX_OPEN_TRADES) return refuse("state.trades", "offer");
+    const counterpart = state.entities.find((entry) => entry.objectId === p.toActorId);
+    if (p.toActorId === p.actorId || counterpart?.needs === undefined || !stillThere(counterpart))
+      return refuse("payload.toActorId", "actor");
+    if (!holds(p.give.objectId, p.actorId, p.give.kind))
+      return refuse("payload.give.objectId", "holder");
+    if (!holds(p.receiveObjectId, p.actorId, p.want.kind))
+      return refuse("payload.receiveObjectId", "holder");
+    if (!holds(p.want.objectId, p.toActorId, p.want.kind))
+      return refuse("payload.want.objectId", "holder");
+    return heldBy(state, p.give.objectId, p.actorId)!.resource!.quantity < p.give.quantity
+      ? refuse("payload.give.quantity", "quantity")
+      : undefined;
+  }
+  const index = state.trades.findIndex((entry) => entry.tradeId === p.tradeId);
+  const open = state.trades[index];
+  if (open === undefined) return refuse("payload.tradeId", "offer");
+  if (type === "trade.withdraw")
+    return "actorId" in open && open.actorId === p.actorId
+      ? undefined
+      : refuse("payload.actorId", "actor");
+  const at = `state.trades[${index}]`;
+  if (!("toActorId" in open) || open.toActorId !== p.actorId)
+    return refuse("payload.actorId", "actor");
+  if (isVisitorTradeOffer(open)) {
+    // A visitor's goods are its plot's can and basket, still in place, where its plot grows.
+    const give = visitorTradeHolder(policy, state, open.personaId, open.give.kind);
+    const receive = visitorTradeHolder(policy, state, open.personaId, open.want.kind);
+    if (give?.objectId !== open.give.objectId) return refuse(`${at}.give.objectId`, "holder");
+    if (receive?.objectId !== open.receiveObjectId)
+      return refuse(`${at}.receiveObjectId`, "holder");
+    if (give.spaceId !== actor.spaceId) return refuse("payload.actorId", "reach");
+  } else {
+    const offerer = trader(open.actorId);
+    if (offerer === undefined) return refuse(`${at}.actorId`, "actor");
+    if (offerer.spaceId !== actor.spaceId) return refuse("payload.actorId", "reach");
+    if (!holds(open.give.objectId, open.actorId, open.give.kind))
+      return refuse(`${at}.give.objectId`, "holder");
+    if (!holds(open.receiveObjectId, open.actorId, open.want.kind))
+      return refuse(`${at}.receiveObjectId`, "holder");
+  }
+  if (!holds(open.want.objectId, p.actorId, open.want.kind))
+    return refuse(`${at}.want.objectId`, "holder");
+  if (!holds(p.receiveObjectId, p.actorId, open.give.kind))
+    return refuse("payload.receiveObjectId", "holder");
+  const [give, want] = tradeTransfers(open, p.receiveObjectId);
+  if (transferBatchPath(state, give) !== undefined)
+    return refuse("payload.receiveObjectId", "holder");
+  if (transferAvailablePath(state, give) !== undefined)
+    return refuse(`${at}.give.quantity`, "quantity");
+  // Each side pays from what it holds before the trade, never from what the trade brings it.
+  if (transferAvailablePath(state, want) !== undefined)
+    return refuse(`${at}.want.quantity`, "quantity");
+  const moved = afterTransfer(state, give);
+  if (transferBatchPath(moved, want) !== undefined)
+    return refuse(`${at}.receiveObjectId`, "holder");
+  return transferAvailablePath(moved, want) === undefined
+    ? undefined
+    : refuse(`${at}.want.quantity`, "quantity");
+}
+/**
+ * `trades.journaled@1`: every trade event was allowed where it was journaled, and a settlement
+ * follows exactly the two transfers its offer and receiving holder name.
+ */
+function tradeJournalDisagreement(
+  initial: WorldState,
+  final: WorldState,
+  events: readonly WorldSemanticEvent[],
+): string | undefined {
+  const policy = executing.policy;
+  const relevant = events.some((event) => event.type.startsWith("trade."));
+  if (policy === undefined || !relevant)
+    return relevant
+      ? "events"
+      : canonicalSerialize(initial.trades ?? null) === canonicalSerialize(final.trades ?? null)
+        ? policy === undefined
+          ? undefined
+          : tradeDisagreement(policy, final)
+        : "state.trades";
+  const mismatch = tradeDisagreement(policy, final);
+  if (mismatch !== undefined) return mismatch;
+  const states: WorldState[] = [];
+  let state = initial;
+  for (const [index, event] of events.entries()) {
+    states.push(state);
+    const actor = event.attribution.effectiveActorId;
+    let problem: string | undefined;
+    if (event.type === "trade.offered" || event.type === "trade.withdrawn") {
+      const type = event.type === "trade.offered" ? "trade.offer" : "trade.withdraw";
+      const command = { schemaVersion: 1, ...event.payload };
+      problem = tradeRefusal(state, policy, type, command, actor)?.path;
+    } else if (event.type === "trade.settled") {
+      const start = states[index - 2];
+      const open = start?.trades?.find((entry) => entry.tradeId === event.payload.tradeId);
+      const { tradeId, actorId, receiveObjectId } = event.payload;
+      const accepted = { tradeId, actorId, receiveObjectId };
+      const offerer =
+        "offererActorId" in event.payload
+          ? event.payload.offererActorId
+          : event.payload.offererPersonaId;
+      problem =
+        start === undefined ||
+        open === undefined ||
+        (isVisitorTradeOffer(open) ? open.personaId : open.actorId) !== offerer
+          ? "payload.tradeId"
+          : tradeRefusal(start, policy, "trade.accept", { schemaVersion: 1, ...accepted }, actor)
+              ?.path;
+      const expected = open === undefined ? [] : tradeTransfers(open, accepted.receiveObjectId);
+      for (const [offset, transfer] of expected.entries()) {
+        const journaled = events[index - 2 + offset]!;
+        if (
+          journaled.type !== "resource.transferred" ||
+          canonicalSerialize(journaled.attribution) !== canonicalSerialize(event.attribution) ||
+          canonicalSerialize(journaled.payload) !== canonicalSerialize(withoutVersion(transfer))
+        )
+          problem ??= "type";
+      }
+    }
+    if (problem !== undefined) return `events[${index}].${problem}`;
+    try {
+      state = reduceWorldEvent(state, event);
+    } catch {
+      return `events[${index}].payload`;
+    }
+  }
+  return canonicalSerialize(state.trades ?? null) === canonicalSerialize(final.trades ?? null)
+    ? undefined
+    : "state.trades";
+}
 
 type Kind = "food" | "water";
 
-/** What a visitor asks of a trade ([trades](../../domain/docs/trades.md#visitor-offers)). */
+/** What a visitor asks of a trade ([trades](../../../../domain/docs/trades.md#visitor-offers)). */
 export type VisitorTradeAction =
   | {
       readonly kind: "trade-offer";
@@ -362,3 +582,95 @@ export function applyVisitorTradeFact(state: WorldState, fact: VisitorTradeFact)
     simulationTime: state.simulationTime,
   });
 }
+
+const tradeActs: WorldActs = {
+  acts: {
+    "trade.offer": {
+      emits: ["trade.offered"],
+      run: ({ payload, emit }) => {
+        emit({ type: "trade.offered", payload: withoutVersion(payload) });
+      },
+    },
+    "trade.withdraw": {
+      emits: ["trade.withdrawn"],
+      run: ({ payload, emit }) => {
+        emit({ type: "trade.withdrawn", payload: withoutVersion(payload) });
+      },
+    },
+    "trade.accept": {
+      emits: ["resource.transferred", "trade.settled"],
+      bringsDecisionsForward: true,
+      run: ({ state, payload, emit }) => {
+        const p = payload as TradeAcceptPayload;
+        const open = state.trades!.find((entry) => entry.tradeId === p.tradeId)!;
+        for (const transfer of tradeTransfers(open, p.receiveObjectId))
+          emit({ type: "resource.transferred", payload: withoutVersion(transfer) });
+        emit({
+          type: "trade.settled",
+          payload: {
+            tradeId: p.tradeId,
+            actorId: p.actorId,
+            ...(isVisitorTradeOffer(open)
+              ? { offererPersonaId: open.personaId }
+              : { offererActorId: open.actorId as ObjectId }),
+            receiveObjectId: p.receiveObjectId,
+          },
+        });
+      },
+    },
+  },
+  checks: [
+    {
+      order: 80,
+      register: ({ preconditions }) =>
+        preconditions.register({
+          name: "trades.state-matches-policy",
+          version: 1,
+          readsPolicy: true,
+          check: ({ state, input }) => tradeDisagreement(input.pack.pack.policy, state),
+        }),
+    },
+    {
+      order: 90,
+      register: ({ registerPre }) =>
+        [
+          "trade.actor",
+          "trade.holder",
+          "trade.offer",
+          "trade.quantity",
+          "trade.reach",
+          "trade.trading",
+        ].map((name) =>
+          registerPre(name, ({ state, payload, input, command }) => {
+            const refused = tradeRefusal(
+              state,
+              input.pack.pack.policy,
+              command.type,
+              payload,
+              // A declared process's transfer is re-checked without an attribution.
+              (input.attribution as { effectiveActorId?: string } | undefined)?.effectiveActorId,
+            );
+            return refused?.check === `${name}@1` ? refused.path : undefined;
+          }),
+        ),
+    },
+    {
+      order: 100,
+      register: ({ invariants }) =>
+        invariants.register({
+          name: "trades.journaled",
+          version: 1,
+          readsPolicy: true,
+          check: ({ initial, state, events }) => tradeJournalDisagreement(initial, state, events),
+        }),
+    },
+  ],
+};
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    trades: true;
+  }
+}
+
+export const tradesFamily: VisitorFamily<"trades"> = { id: "trades", world: tradeActs };

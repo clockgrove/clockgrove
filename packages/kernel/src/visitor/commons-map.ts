@@ -1,0 +1,86 @@
+import type { CommonsPolicy, CommonsState } from "@clockgrove/domain";
+import type { VisitorMap } from "./map.js";
+
+type Setting = CommonsPolicy["settings"][number];
+
+export const empty: CommonsState = {
+  owners: [],
+  rooms: [],
+  consumed: [],
+  objects: [],
+  settings: [],
+  proposals: [],
+  made: 0,
+  proposed: 0,
+};
+
+export function ownersOf(commons: CommonsState, spaceId: string): readonly string[] {
+  return commons.owners.find((entry) => entry.spaceId === spaceId)?.personaIds ?? [];
+}
+
+export function currentOption(commons: CommonsState, setting: Setting): string {
+  return (
+    commons.settings.find((entry) => entry.settingId === setting.id)?.optionId ?? setting.initial
+  );
+}
+
+/**
+ * The visitor map moves read for one persona: built rooms, their exits, entry and opening hours.
+ * Closures govern entry only. Given the persona's `anchor`, neither the space they stand in nor,
+ * when that is a built room, the space it was built from is closed to them, so a change of access
+ * or hours never strands anyone: the return exits always lead back toward the declared map.
+ */
+export function commonsVisitorMap<P extends VisitorMap>(
+  policy: P,
+  commons: CommonsState | undefined,
+  personaId: string,
+  simulationTime: bigint,
+  anchor?: string,
+): P {
+  const rules = policy.commons;
+  if (!rules) return policy;
+  const state = commons ?? empty;
+  const way = new Set<string>();
+  if (anchor !== undefined) {
+    way.add(anchor);
+    const from = state.rooms.find((entry) => entry.spaceId === anchor)?.fromSpaceId;
+    if (from !== undefined) way.add(from);
+  }
+  const closed = new Map<string, string>();
+  for (const setting of rules.settings) {
+    const option = setting.options.find((entry) => entry.id === currentOption(state, setting));
+    const day = BigInt(setting.dayLengthMs);
+    const at = Number((((simulationTime % day) + day) % day) as bigint);
+    if (option && !(at >= option.opensAtMs && at < option.closesAtMs))
+      closed.set(setting.spaceId, setting.closedReason);
+  }
+  return {
+    ...policy,
+    spaces: policy.spaces.map((space) => {
+      const room = state.rooms.find((entry) => entry.spaceId === space.id);
+      const added = state.rooms
+        .filter((entry) => entry.fromSpaceId === space.id)
+        .map((entry) => ({ name: entry.exit, to: entry.spaceId }));
+      let next = added.length > 0 ? { ...space, exits: [...space.exits, ...added] } : space;
+      if (room) {
+        const { denyEntry: _denied, article: _article, proper: _proper, ...open } = next;
+        const welcome =
+          room.entry === "open" ||
+          ownersOf(state, room.spaceId).includes(personaId) ||
+          room.admitted.includes(personaId);
+        next = {
+          ...open,
+          name: room.name,
+          description: room.description,
+          exits: [...open.exits, { name: room.returnExit, to: room.fromSpaceId }],
+          ...(!welcome &&
+            !way.has(room.spaceId) && {
+              denyEntry: `${room.name} is open only to those its owners invite.`,
+            }),
+        };
+      }
+      const reason = closed.get(space.id);
+      return reason === undefined || way.has(space.id) ? next : { ...next, denyEntry: reason };
+    }),
+  } as P;
+}

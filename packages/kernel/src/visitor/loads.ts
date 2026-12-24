@@ -1,7 +1,7 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
-import { visitorItemById } from "./visitor-senses.js";
-import type { VisitorMap } from "./visitors.js";
+import type { VisitorMap } from "./map.js";
+import { visitorItemById } from "./things.js";
 
 /** How laden a body is: it carries easily, it is heavily laden, or it would carry too much. */
 export type LoadBand = "easy" | "heavy" | "too-much";
@@ -177,7 +177,7 @@ export function thingMass(policy: CarryingMap, state: WorldState, id: string) {
 
 /**
  * The load of a body holding `held` (inventory roots) in this state. A thing in `shared` is borne
- * with another person ([together](../docs/together.md)): it counts here even when another holds
+ * with another person ([together](../../docs/together.md)): it counts here even when another holds
  * it, at half its mass and half its grip, rounded up.
  */
 export function carriedLoad(

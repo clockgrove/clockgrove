@@ -11,23 +11,18 @@ import {
   lifecycleForKind,
   type WorldState,
 } from "@clockgrove/domain";
-import type { MobilityState } from "./mobility.js";
-import {
-  nameReading,
-  type VisitorSenses,
-  visitorConditionDenial,
-  visitorConditionsOf,
-  visitorDiscoveryCandidates,
-  visitorHandle,
-  visitorItemById,
-} from "./visitor-senses.js";
 import {
   replayVisitorUse,
   type VisitorUseTransition,
   visitorUseDenial,
   visitorUseLimit,
-} from "./visitor-use.js";
-import type { VisitorMap } from "./visitors.js";
+} from "../effects.js";
+import type { VisitorFamily } from "../family.js";
+import type { VisitorSenses } from "../knowledge.js";
+import type { VisitorMap } from "../map.js";
+import type { MobilityState } from "../possessions.js";
+import { visitorConditionDenial, visitorDiscoveryCandidates } from "../reach.js";
+import { nameReading, visitorConditionsOf, visitorHandle, visitorItemById } from "../things.js";
 
 export type RefereeTransition = Omit<VisitorUseTransition, "use"> & { readonly killed?: true };
 
@@ -305,3 +300,11 @@ export function decideVisitorRefereeFound(
   };
   return { changed: true, fact: candidate.fact, found } as const;
 }
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    attempting: true;
+  }
+}
+
+export const attemptingFamily: VisitorFamily<"attempting"> = { id: "attempting" };
