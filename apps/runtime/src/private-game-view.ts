@@ -44,6 +44,7 @@ type PlayerAnswer = {
     | "load"
     | "skill"
     | "together"
+    | "holding"
   >]: GameAnswer[K];
 } & {
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
@@ -57,6 +58,8 @@ type PlayerAnswer = {
   load?: NonNullable<GameAnswer["load"]>;
   skill?: NonNullable<GameAnswer["skill"]>;
   together?: NonNullable<GameAnswer["together"]>;
+  /** The player's own pieces, and what the pack lets them tell of the others'. */
+  holding?: NonNullable<GameAnswer["holding"]>;
   burningLanterns?: readonly string[];
   narrator?: Narrator;
   ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
@@ -153,6 +156,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     ...(answer.load === undefined ? {} : { load: answer.load }),
     ...(answer.skill === undefined ? {} : { skill: answer.skill }),
     ...(answer.together === undefined ? {} : { together: answer.together }),
+    ...(answer.holding === undefined ? {} : { holding: answer.holding }),
     look: look.ok
       ? {
           ok: true,

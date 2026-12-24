@@ -188,6 +188,9 @@ export type GameStore = ReturnType<typeof openGameStore>;
 export function openGameStore(db: GameSql, now: () => number) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS issuer (id INTEGER PRIMARY KEY CHECK (id = 1), key TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS dealer (
+      id INTEGER PRIMARY KEY CHECK (id = 1), position TEXT NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS read_audit (
       recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       viewer TEXT NOT NULL, game_id TEXT, operation TEXT NOT NULL, decision TEXT NOT NULL
@@ -519,6 +522,21 @@ export function openGameStore(db: GameSql, now: () => number) {
   const callAudit = statement("INSERT INTO game_call_audit VALUES (?, ?, ?, ?, ?, ?)");
   return {
     key,
+    /**
+     * Where the world's dealing of holdings stands, as the simulator's `dealt()` last said; kept
+     * apart from any game, so a game retired or a store opened again never deals a hand twice.
+     */
+    dealt(): unknown {
+      const row = db.query("SELECT position FROM dealer WHERE id = 1")[0];
+      return typeof row?.position === "string" ? JSON.parse(row.position) : undefined;
+    },
+    /** Keeps where the world's dealing stands after a new game's deal. */
+    keepDealt(position: unknown) {
+      db.query(
+        "INSERT INTO dealer VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET position = excluded.position",
+        JSON.stringify(position),
+      );
+    },
     plays: (viewer: string) => access(() => !!plays(viewer)),
     /**
      * Retires expired games, their calls and call audits with them, and answers when the next

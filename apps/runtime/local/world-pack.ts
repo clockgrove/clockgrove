@@ -133,10 +133,13 @@ export async function privateGameDefinition(
       continue;
     const validated = await validateWorldPack(source, createSimulatorPackPorts(hashPorts));
     if (!validated.ok) throw new WorldRefusal(`the pack is invalid: ${validated.error.code}`);
+    const parsed = parseVisitorPolicy(policy);
     const definition: PrivateGameDefinition = {
       state: seeded.state,
+      // Only a game with holdings deals from the recorded state, so only its digest names it.
+      ...(parsed.game?.holdings && { randomState: seeded.randomState }),
       policy: {
-        ...parseVisitorPolicy(policy),
+        ...parsed,
         spaceDefinitions: validated.value.spaces,
         ...(validated.value.facts ? { facts: validated.value.facts } : {}),
         ...(validated.value.elementClasses
