@@ -185,6 +185,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       );
       const trial = await forkAsFixtureMember(owner, "trial");
       // Sent through the desk's own intake, which keeps the file and signs the receipt.
+      const receipts = new Map<string, string>();
       const passed = async (kind: "photo" | "sound", file: Uint8Array) => {
         const sender = "principal-runtime" as PrincipalId;
         const filters = { violence: false, hate: false, words: null };
@@ -209,6 +210,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
           new PostgreSqlMediaItems(client).keep(authorization, scope, receipt, "kept"),
         );
         expect(desk.items.has(receipt.item)).toBe(true);
+        receipts.set(receipt.item, signed);
         return receipt.item;
       };
       const [photo, sound] = [
@@ -688,6 +690,15 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       });
       expect(await withdrawals()).toHaveLength(6);
 
+      // Its bringer sends its receipt again once the operator takes no more files: it goes whole.
+      const refused = await passed("photo", await smallPhoto());
+      await submit("bring-refused", "visitor.bring", { item: refused });
+      expect(
+        await post("/v1/runtime/media/receipt", { receipt: receipts.get(refused) }),
+      ).toMatchObject({ status: 403, body: { error: "media_not_allowed" } });
+      expect([await words(refused), desk.items.has(refused)]).toEqual(["erased|-", false]);
+      expect((await withdrawals())[6]).toMatchObject({ item: refused, by: "bringer" });
+
       // One brought only on a branch is deleted there; the live world never had it.
       const tried = await passed("photo", await smallPhoto());
       const onTrial = { timelineId: trial.branchTimelineId };
@@ -717,6 +728,8 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       mediaDesk: {
         desk: { url: `http://127.0.0.1:${port}`, publicKey: ed(config.deskKey) },
         signingKey: ed(config.worldKey),
+        // The operator's cap decides what a receipt may keep, not what was already let in.
+        cap: { level: "off" },
       },
     },
   );

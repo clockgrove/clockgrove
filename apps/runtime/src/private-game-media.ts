@@ -8,6 +8,7 @@ import {
   decodeBringingCap,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { broughtObjectId } from "@clockgrove/kernel";
 import type { GameEvent, GameRows } from "@clockgrove/simulator";
 import {
   answerMedia,
@@ -149,21 +150,24 @@ export async function answerGameMedia(
         },
         async begin(_authorization, _asked, item) {
           admitted = deletable(item);
-          // The desk's receipt alone proves an item the game never kept to be the caller's.
-          return admitted !== undefined || input.receipt !== undefined;
+          // The desk's receipt alone proves an item the game never kept to be the caller's: the one
+          // an erase names, or the one another route is about.
+          return admitted !== undefined || route !== "erase" || input.receipt !== undefined;
         },
         async forget(_authorization, _asked, item, own) {
           const target = admitted ?? (own && { item, kind: own.kind, viewer });
           if (!target) return undefined;
-          let thing: string | undefined;
+          // Whoever proved the item theirs by its receipt is its bringer, also of one they registered
+          // and brought while the desk was asked: the journal in this transaction says if they did.
+          const deletesAs = admitted?.deletesAs ?? "bringer";
+          const thing = broughtObjectId(item);
+          let brought = false;
           store.eraseMedia(gameId, target, world, (journal) => {
-            if (!admitted || !everBrought(journal, item)) return undefined;
-            thing = admitted.thing;
-            return withdraw(journal, thing, admitted.deletesAs);
+            brought = everBrought(journal, item);
+            return brought ? withdraw(journal, thing, deletesAs) : undefined;
           });
-          if (!admitted || thing === undefined) return undefined;
-          const { deletesAs } = admitted;
-          const sender = deskSender(gameId, admitted.viewer);
+          if (!brought) return undefined;
+          const sender = deskSender(gameId, target.viewer);
           return { item, thing, sender, held: false, here: false, elsewhere: false, deletesAs };
         },
       },
@@ -196,8 +200,8 @@ async function settled(store: GameStore, desk: DeskAccess, job: MediaDeskJob): P
   if (job.kind === "erase") return deskErase(desk, world, sender, subject);
   const answer = await deskPageAnswer(desk, world, sender, subject);
   if (answer === undefined) return false;
-  if (answer.status !== "passed") return true;
-  const receipt = await desk.signer.receipt(world, answer.receipt, sender, { anyAge: true });
-  store.media.abandon(job, receipt);
+  // `waiting` is no sign that nothing was sent: a file sent straight to the desk has no answer kept,
+  // and a page's answer is kept a day. The desk still says which item the ticket gives.
+  if (answer.status !== "refused") store.media.abandon(job, answer.item);
   return true;
 }

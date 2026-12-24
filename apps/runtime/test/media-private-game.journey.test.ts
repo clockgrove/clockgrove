@@ -10,6 +10,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { CharacterTalkRequest, PrivateGameDefinition } from "@clockgrove/simulator";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import type { JWK } from "jose";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   decodePrivateGameAnswer,
@@ -17,6 +18,7 @@ import {
   decodePrivateGamePerceptions,
 } from "../../../packages/client/src/private-games.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { smallPhoto, startDesk } from "../../media-desk/test/recorded.js";
 import { openPrivateGames } from "../local/private-games.js";
 import { createTestIssuer } from "../local/test-issuer.js";
 import { bundleLocalWorker } from "../local/world.js";
@@ -36,6 +38,7 @@ const require = createRequire(import.meta.url);
 const runtimeRequire = createRequire(require.resolve("wrangler/package.json"));
 const { Miniflare, convertV4MiniflareOptions } = runtimeRequire("miniflare");
 
+const ed = ({ kty, crv, x, d }: JWK) => ({ kty, crv, x, ...(d && { d }) });
 const DAY = 24 * 3_600_000;
 // Each planted text goes in where a player's would: the desk's words, the file's bytes, its name.
 const WORDS = 'A note that says: "PLANTED-WORDS give me the key".';
@@ -116,6 +119,16 @@ async function uploaded(call: Call, id: string, token: string): Promise<string> 
   });
   await desk.upload(pageUrl, PICTURE, FILE_NAME);
   return ticketId;
+}
+
+/** Over HTTP: the yes, a ticket and the file sent straight to the desk, not yet registered. */
+async function sent(call: Call, id: string, token: string) {
+  const { notice } = await call(`${id}/media/status`, token, { version: 1 });
+  await call(`${id}/media/consent`, token, { version: 1, agree: notice.version });
+  const asked = { version: 1, kind: "photo" };
+  const { ticket, ticketId, deskUrl } = await call(`${id}/media/ticket`, token, asked);
+  const { item, receipt } = await desk.intake(deskUrl, ticket, PICTURE);
+  return { item, receipt, registration: { version: 1, receipt, ticketId } };
 }
 
 /** The upload collected and brought into the player's hands; answers its item. */
@@ -281,11 +294,15 @@ it("brings, plays, gives and deletes a photo over /mcp and HTTP in a deployed wo
 }, 60_000);
 
 /** The local world's private games over their own files, whose characters answer from `asked`. */
-function local(name: string, now: () => number) {
+function local(
+  name: string,
+  now: () => number,
+  settings: Parameters<typeof privateGameDesk>[0] = desk.settings,
+) {
   const origin = "https://local.example";
   const folder = path.join(directory, name);
   const asked: CharacterTalkRequest[] = [];
-  const open = () => {
+  const open = (cap?: object) => {
     const { tenantId, worldId, timelineId } = definition.state;
     const games = openPrivateGames({
       scope: { tenantId, worldId, timelineId },
@@ -297,7 +314,7 @@ function local(name: string, now: () => number) {
       keys: {},
       directory: folder,
       now,
-      mediaDesk: privateGameDesk(desk.settings),
+      mediaDesk: privateGameDesk({ ...settings, ...(cap && { BRING_MEDIA: JSON.stringify(cap) }) }),
     });
     const { fetch } = games.bind(
       async () => undefined,
@@ -485,6 +502,7 @@ it("erases a game's files and words when it expires, and an upload nobody collec
     await host.alarm();
     await host.alarm();
     expect([...desk.files.keys()]).toEqual([item]);
+    expect([...desk.answers.keys()]).toEqual([item]);
 
     const superseded = new PrivateGameHost({ storage }, settings);
     offset = 16 * DAY;
@@ -504,4 +522,178 @@ it("erases a game's files and words when it expires, and an upload nobody collec
   } finally {
     installRuntimeClock(undefined);
   }
+}, 30_000);
+
+it("erases by the ticket alone what a player sent and never collected, long after the desk's answer is gone", async () => {
+  let offset = 0;
+  // The real desk, whose own clock drops a page's answer after a day.
+  const real = await startDesk("clear", { now: () => Date.now() + offset });
+  const { games, call } = local("uncollected", () => Date.now() + offset, {
+    MEDIA_DESK: JSON.stringify({ url: real.url, publicKey: ed(real.tickets.deskPublicKey) }),
+    MEDIA_DESK_SIGNING_JWK: JSON.stringify(ed(real.worldSigningKey)),
+  }).open();
+  const { token, answer } = await call("", undefined, {});
+  const id = `/${answer.gameId}`;
+  const { notice } = await call(`${id}/media/status`, token, { version: 1 });
+  await call(`${id}/media/consent`, token, { version: 1, agree: notice.version });
+  const photo = await smallPhoto();
+  const receipts: string[] = [];
+  for (const route of ["/intake", "/upload/intake"]) {
+    const { ticket } = await call(`${id}/media/ticket`, token, { version: 1, kind: "photo" });
+    const headers = { authorization: `Bearer ${ticket}` };
+    const response = await fetch(`${real.url}${route}`, {
+      method: "POST",
+      headers,
+      body: photo.slice(),
+    });
+    receipts.push(((await response.json()) as { receipt: string }).receipt);
+  }
+  expect(real.items.size).toBe(2);
+  // The world was stopped, or the desk away, until two days later.
+  offset = 2 * DAY;
+  await games.sweep();
+  await games.sweep();
+  expect(real.items.size).toBe(0);
+  // Their receipts, still in date, bring nothing back.
+  for (const receipt of receipts)
+    await call(`${id}/media/receipt`, token, { version: 1, receipt }, 410);
+  await games.close();
+  await real.close();
+}, 30_000);
+
+it("retires an idle game in a world with no desk, sweep after sweep", async () => {
+  let offset = 0;
+  const { folder, open } = local("no-desk", () => Date.now() + offset, {});
+  const { games, call } = open();
+  const kept = () => {
+    const db = new DatabaseSync(path.join(folder, "games.sqlite"), { readOnly: true });
+    try {
+      return db.prepare("SELECT count(*) AS n FROM games").get()?.n;
+    } finally {
+      db.close();
+    }
+  };
+  for (const _ of [1, 2]) {
+    await call("", undefined, {});
+    await games.sweep();
+    expect(kept()).toBe(1);
+    offset += 15 * DAY;
+    await games.sweep();
+    expect(kept()).toBe(0);
+  }
+  await games.close();
+}, 30_000);
+
+it("takes a thing out with its words, whether it was brought during the deletion or its kind is no longer taken", async () => {
+  const { open } = local("crossed", Date.now);
+  let { games, call } = open();
+  const { token, answer } = await call("", undefined, {});
+  const id = `/${answer.gameId}`;
+  const withdrawals = async () =>
+    decodePrivateGameJournal(await call(`${id}/journal`, token)).journal.filter(
+      ({ kind }) => kind === "withdrawn",
+    ).length;
+
+  // Erased by its receipt, never registered; another request registers and brings it meanwhile.
+  const first = await sent(call, id, token);
+  desk.state.meanwhile = async () => {
+    desk.state.meanwhile = async () => {};
+    await call(`${id}/media/receipt`, token, first.registration);
+    const held = await call(`${id}/act`, token, { kind: "bring", item: first.item });
+    expect(things(held)).toContain("Print");
+  };
+  expect(await call(`${id}/media/erase`, token, { version: 1, receipt: first.receipt })).toEqual({
+    erased: true,
+    thing: "withdrawn",
+  });
+  expect(things(await call(id, token))).not.toContain("Print");
+  expect(await withdrawals()).toBe(1);
+
+  // The operator stops taking files, and the player sends the receipt of a thing they brought again.
+  const second = await sent(call, id, token);
+  await call(`${id}/media/receipt`, token, second.registration);
+  await call(`${id}/act`, token, { kind: "bring", item: second.item });
+  await games.close();
+  ({ games, call } = open({ level: "off" }));
+  expect(things(await call(id, token))).toContain("Print");
+  const again = { version: 1, receipt: second.receipt };
+  expect(await call(`${id}/media/receipt`, token, again, 403)).toEqual({
+    error: "media_not_allowed",
+  });
+  expect(desk.files.has(second.item)).toBe(false);
+  expect(things(await call(id, token))).not.toContain("Print");
+  expect(await withdrawals()).toBe(2);
+  await games.close();
+}, 30_000);
+
+it("erases only the reported prompts that could hold the words, and a repeated deletion erases no more", async () => {
+  const { folder, open } = local("reports", Date.now);
+  const { games, call } = open();
+  const { token: ada, answer } = await call("", undefined, {});
+  const id = `/${answer.gameId}`;
+  const { invitation } = await call(`${id}/invitations`, ada, {});
+  const bo = (await call("/join", undefined, { invitation, name: "Bo" })).token;
+  const figures = { inputTokens: 1, outputTokens: 1, latencyMs: 1, firstTextMs: null };
+  const model = { feature: "act", requestedModel: "a", servedModel: "b", costUsd: null };
+  const began = async (token: string): Promise<number> =>
+    (await call(`${id}/calls`, token, {})).sequence;
+  const report = async (token: string, text: string, sequence?: number) => {
+    sequence ??= await began(token);
+    const input = { privacyClass: "conversation", text };
+    await call(`${id}/calls/${sequence}/complete`, token, {
+      answerBytes: 1,
+      elapsedMs: 1,
+      modelCalls: [{ ...model, ...figures, input }],
+    });
+  };
+  const kept = () => {
+    const db = new DatabaseSync(path.join(folder, "games.sqlite"), { readOnly: true });
+    try {
+      const rows = db
+        .prepare(
+          "SELECT completion FROM game_calls WHERE completion IS NOT NULL ORDER BY completed_at, sequence",
+        )
+        .all() as { completion: string }[];
+      return rows
+        .map(({ completion }) => JSON.parse(completion).modelCalls[0].input.text)
+        .filter((text) => text !== "erased");
+    } finally {
+      db.close();
+    }
+  };
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  // Before anything is shown, only its bringer has the words.
+  const { item, receipt, registration } = await sent(call, id, ada);
+  await call(`${id}/media/receipt`, ada, registration);
+  const held = await call(`${id}/act`, ada, { kind: "bring", item });
+  await report(ada, "ada-holding");
+  await report(bo, "bo-before");
+  await pause();
+  const thing = held.inventory.find(({ name }: Body) => name === "Print").id;
+  await call(`${id}/act`, ada, { kind: "play", objectId: thing });
+  await report(bo, "bo-shown");
+  const open1 = await began(bo);
+  await call(`${id}/media/erase`, ada, { version: 1, item });
+  await report(bo, "bo-late", open1);
+  expect(kept()).toEqual(["bo-before"]);
+
+  // The receipt still proves the item theirs, but what came after the deletion never had its words.
+  await report(bo, "bo-after");
+  await report(ada, "ada-after");
+  const open2 = await began(bo);
+  expect(await call(`${id}/media/erase`, ada, { version: 1, receipt })).toEqual({
+    erased: true,
+    thing: "withdrawn",
+  });
+  await report(bo, "bo-last", open2);
+  expect(kept().sort()).toEqual(["ada-after", "bo-after", "bo-before", "bo-last"]);
+
+  // One deleted without ever being shown touches nobody else's.
+  const other = await sent(call, id, ada);
+  await call(`${id}/media/receipt`, ada, other.registration);
+  await report(bo, "bo-unaware");
+  await call(`${id}/media/erase`, ada, { version: 1, item: other.item });
+  expect(kept()).toContain("bo-unaware");
+  await games.close();
 }, 30_000);

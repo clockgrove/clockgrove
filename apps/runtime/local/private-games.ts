@@ -27,15 +27,15 @@ export function openPrivateGames(
   /** Retires expired games and does the desk work due, one sweep at a time. */
   const sweep = () => {
     sweeping ??= (async () => {
-      try {
-        store.expiry();
-        if (mediaDesk) await sweepMediaDesk(store, mediaDesk);
-      } catch {
-        // The next sweep tries again; the store keeps what is left to do.
-      } finally {
+      store.expiry();
+      if (mediaDesk) await sweepMediaDesk(store, mediaDesk);
+    })()
+      // The next sweep tries again; the store keeps what is left to do.
+      .catch(() => undefined)
+      // Never before the assignment, as a `finally` inside would be when there is nothing to await.
+      .finally(() => {
         sweeping = undefined;
-      }
-    })();
+      });
     return sweeping;
   };
   void sweep();

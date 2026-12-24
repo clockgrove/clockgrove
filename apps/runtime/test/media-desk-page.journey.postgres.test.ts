@@ -103,7 +103,10 @@ it("gives a player a once-only page link that runs out, and lets only that playe
         const kept = answers.get(String(payload.ticket));
         const theirs =
           kept !== undefined && kept.world === payload.iss && kept.sender === payload.sub;
-        return answer(200, theirs ? kept.answer : { status: "waiting" });
+        return answer(200, {
+          item: payload.ticket,
+          ...(theirs ? kept.answer : { status: "waiting" }),
+        });
       }
       if (request.url === "/erase") {
         gone.push((await signed("media-erase+jwt")).item);
@@ -124,7 +127,7 @@ it("gives a player a once-only page link that runs out, and lets only that playe
         keep({ status: "refused", ...refusal });
         return answer(422, { error: "media-refused", ...refusal });
       }
-      const item = crypto.randomUUID();
+      const item = String(payload.jti);
       const receipt = await new SignJWT({
         item,
         kind: payload.kind,

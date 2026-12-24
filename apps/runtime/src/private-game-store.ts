@@ -580,6 +580,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     if (departed !== undefined) delete visitors[departed];
     const updated = stored({ journal, ...(endings && { endings }), visitors });
     if (change(updated, turn, outcome, id, prior).length !== 1) return false;
+    media.shown(id, journal.slice(kept.journal.length));
     keepRows(id, rows);
     return true;
   }
@@ -663,7 +664,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     /** What the games keep of brought photos and recordings, and the desk work still to do. */
     media,
     /**
-     * Erases `item`'s words in game `id`, with every reported model input that may quote them, and
+     * Erases `item`'s words in game `id`, with each reported model input that may quote them, and
      * saves the journal and the world's rows `run` leaves when the item had become a thing, all in
      * one transaction. The deletion is not play: it logs no call and leaves the game's expiry as it was.
      */
@@ -1261,7 +1262,7 @@ export function openGameStore(db: GameSql, now: () => number) {
           typeof target === "number" ? target : actionSequence(id, owner, target)?.sequence;
         // Only the visitor who made a call completes it.
         if (typeof sequence !== "number" || !callOf(id, sequence, owner)) return "unknown-call";
-        const kept = media.reported(id, sequence, JSON.stringify(value));
+        const kept = media.reported(id, owner, sequence, JSON.stringify(value));
         if (finish(kept, time, id, sequence).length) return sequence;
         return exists(id, sequence) ? "call-completed" : "unknown-call";
       });

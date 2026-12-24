@@ -1300,8 +1300,10 @@ export function openPrivateGames(options: {
         value as Record<string, unknown>,
         { gameId, viewer, owner },
       );
-      if (left) keepSession(gameId, left.journal, left.session);
-      if (route === "erase" && status === 200) notify(gameId);
+      if (left) {
+        keepSession(gameId, left.journal, left.session);
+        notify(gameId);
+      }
       return json(answer, status);
     } catch (error) {
       if (error instanceof ContractDecodeError)

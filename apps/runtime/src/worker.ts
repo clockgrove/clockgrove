@@ -2944,7 +2944,8 @@ export class RuntimeWorker {
       note.outcome = answer.status < 400 ? "read" : "refused";
       if (answer.withdraw !== undefined) {
         const gone = await this.withdrawMedia(original, input.scope, context, answer.withdraw);
-        return jsonResponse(gone ? answer.body : { ...answer.body, thing: "standing" });
+        const body = gone ? answer.body : { ...answer.body, thing: "standing" };
+        return jsonResponse(body, answer.status);
       }
       return jsonResponse(answer.body, answer.status);
     } catch (error) {

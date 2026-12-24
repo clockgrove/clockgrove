@@ -36,19 +36,21 @@ and nothing is erased. The desk erases the file first; if it doesn't confirm, th
   a finished game;
 - journals `{kind: "withdrawn", objectId, by}`, `by` being `bringer` or `owner`, and tells the
   bringer and whoever held it;
-- erases the inputs of every model call an app reported since the item came, or reports later for a
-  call already made, as they may quote the words. Their costs stay.
+- erases the inputs of the model calls that may quote the words, reported before or later for a call
+  already made: its bringer's since the item came, and everyone's since it was first shown. Their
+  costs stay. Deleting it again erases no more.
 
 What a character already said stays in the journal, but no later prompt draws on it. The answer is
 `{"erased": true, "thing": "withdrawn"}`, without `thing` for an item never brought in.
 
 **When the game expires**, its words go with it in the same transaction, and each file the desk
 still keeps is queued. The desk is asked until it confirms, after a minute, then twice as long each
-time up to a day. A page upload the player never collected is looked up 23 hours after its ticket and
-erased too. The Durable Object's alarm does this hosted; the running process, once a minute, in
+time up to a day. An upload the player never collected, from the page or sent straight to the desk,
+is erased too: 23 hours after the ticket, or whenever the desk is next reached, it tells the world
+which item the ticket gave. The Durable Object's alarm does this hosted; the running process, once a minute, in
 `pnpm dev:world`.
 
 An item has one owner, so the world owner's copy of a game something was brought into answers 409
 `media-brought`.
 
-[word-budget]: # (549)
+[word-budget]: # (582)

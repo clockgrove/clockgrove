@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { exportJWK, generateKeyPair, type JWK, jwtVerify, SignJWT } from "jose";
 
@@ -8,17 +9,27 @@ const pair = async () => {
 };
 
 /**
- * A loopback media desk as a world sees it (docs/protocols/media-desk.md): it takes one page upload
- * on a ticket the world signed, passes it with `words`, answers for it only to that world and
- * sender, and erases a file only for the sender whose file it is. The desk's own checks are proved
+ * A loopback media desk as a world sees it (docs/protocols/media-desk.md): it takes one upload on a
+ * ticket the world signed, passes it with `words`, answers for a page's only to that world and
+ * sender, names the item a ticket gives, and erases a file only for the sender whose file it is. The desk's own checks are proved
  * in apps/media-desk/test.
  */
 export async function standInDesk(words: () => string) {
   const [world, desk] = await Promise.all([pair(), pair()]);
   const files = new Map<string, { owner: string; bytes: Buffer }>();
-  const answers = new Map<string, { owner: string; receipt: string }>();
+  /** The page uploads' kept answers by item; the real desk drops each after a day. */
+  const answers = new Map<string, string>();
+  const itemOf = (owner: unknown, ticket: unknown) =>
+    createHash("sha256")
+      .update(`${owner} ${ticket}`)
+      .digest("hex")
+      .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/u, "$1-$2-$3-$4-$5");
   const erased: string[] = [];
-  const state = { down: false };
+  const state = {
+    down: false,
+    /** What happens elsewhere while the desk is asked to erase. */
+    meanwhile: async () => {},
+  };
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -39,24 +50,25 @@ export async function standInDesk(words: () => string) {
     try {
       if (request.url === "/upload/answer") {
         const { owner, ticket } = (await signed("media-answer+jwt")) as Record<string, unknown>;
-        const kept = answers.get(String(ticket));
+        const item = itemOf(owner, ticket);
+        const receipt = answers.get(item);
         return answer(
           200,
-          kept !== undefined && kept.owner === owner
-            ? { status: "passed", receipt: kept.receipt }
-            : { status: "waiting" },
+          receipt === undefined ? { item, status: "waiting" } : { item, status: "passed", receipt },
         );
       }
       if (request.url === "/erase") {
         const { owner, item } = (await signed("media-erase+jwt")) as Record<string, unknown>;
+        await state.meanwhile();
         const file = files.get(String(item));
         if (file && file.owner !== owner) return answer(404, { error: "not-found" });
         files.delete(String(item));
+        answers.delete(String(item));
         erased.push(String(item));
         return answer(200, { erased: true });
       }
       const ticket = (await signed("media-ticket+jwt")) as Record<string, unknown>;
-      const item = crypto.randomUUID();
+      const item = itemOf(ticket.owner, ticket.jti);
       files.set(item, { owner: String(ticket.owner), bytes: Buffer.concat(chunks) });
       const receipt = await new SignJWT({
         item,
@@ -71,8 +83,8 @@ export async function standInDesk(words: () => string) {
         .setIssuedAt()
         .setExpirationTime("7d")
         .sign(desk.privateKey);
-      answers.set(String(ticket.jti), { owner: String(ticket.owner), receipt });
-      return answer(200, { status: "passed", item });
+      if (request.url === "/upload/intake") answers.set(item, receipt);
+      return answer(200, { status: "passed", item, receipt });
     } catch {
       return answer(401, { error: "invalid-request" });
     }
@@ -82,6 +94,7 @@ export async function standInDesk(words: () => string) {
   return {
     state,
     files,
+    answers,
     erased,
     settings: {
       MEDIA_DESK: JSON.stringify({ url, publicKey: desk.publicJwk }),
@@ -95,6 +108,15 @@ export async function standInDesk(words: () => string) {
         body: file,
       });
       return ((await sent.json()) as { item: string }).item;
+    },
+    /** What an app that can send a file does itself; answers what the desk told it. */
+    intake: async (deskUrl: string, ticket: string, file: string) => {
+      const sent = await fetch(deskUrl, {
+        method: "POST",
+        headers: { authorization: `Bearer ${ticket}` },
+        body: file,
+      });
+      return (await sent.json()) as { item: string; receipt: string };
     },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };

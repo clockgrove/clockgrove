@@ -22,8 +22,9 @@ type Row = Record<string, SqlValue>;
 /** The desk's name for a player of one game, so no other game's receipt or item is ever theirs. */
 export const deskSender = (gameId: string, viewer: string) => `game:${gameId}:${viewer}`;
 
-// Decision: the desk keeps an upload page's answer for 24 hours, so an upload whose player never
-// asked for it is looked up, and erased, an hour before that.
+// Decision: a player has nearly the day the desk keeps an upload page's answer to collect what they
+// sent. An upload nobody collected is then looked up by its ticket, now or however much later the
+// desk is reached, and erased.
 const UNCOLLECTED_MS = 23 * 60 * 60 * 1000;
 const FIRST_RETRY_MS = 60 * 1000;
 const LAST_RETRY_MS = 24 * 60 * 60 * 1000;
@@ -39,6 +40,8 @@ export interface MediaDeskJob {
   readonly gameId: string;
   readonly viewer: string;
   readonly world: MediaWorld;
+  /** The kind the ticket to look up is for. */
+  readonly media: MediaKind | null;
 }
 
 export type GameMediaStore = ReturnType<typeof openGameMediaStore>;
@@ -64,13 +67,15 @@ export function openGameMediaStore(
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
       item TEXT NOT NULL, viewer TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
       words TEXT, recorded_at INTEGER NOT NULL, tenant_id TEXT NOT NULL, world_id TEXT NOT NULL,
-      erased_through INTEGER,
+      -- When it was first shown or played, so that others than its bringer may have its words, and,
+      -- once erased, the last call made before that.
+      shown_at INTEGER, erased_through INTEGER,
       PRIMARY KEY (game_id, item), CHECK ((state = 'erased') = (words IS NULL))
     ) STRICT;
     CREATE TABLE IF NOT EXISTS media_desk_jobs (
       id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, subject TEXT NOT NULL,
       game_id TEXT NOT NULL, viewer TEXT NOT NULL, tenant_id TEXT NOT NULL, world_id TEXT NOT NULL,
-      attempts INTEGER NOT NULL, next_at INTEGER NOT NULL, UNIQUE (kind, subject)
+      attempts INTEGER NOT NULL, next_at INTEGER NOT NULL, media TEXT, UNIQUE (kind, subject)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS media_desk_jobs_next ON media_desk_jobs(next_at);
     -- A game that goes leaves each file the desk still keeps for it to be erased, due at once, in
@@ -93,11 +98,12 @@ export function openGameMediaStore(
     subject: string,
     { gameId, viewer, world }: Pick<MediaDeskJob, "gameId" | "viewer" | "world">,
     at: number,
+    media: MediaKind | null = null,
   ) {
     db.query(
       `INSERT OR IGNORE INTO media_desk_jobs
-         (kind, subject, game_id, viewer, tenant_id, world_id, attempts, next_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+         (kind, subject, game_id, viewer, tenant_id, world_id, attempts, next_at, media)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       kind,
       subject,
       gameId,
@@ -105,6 +111,7 @@ export function openGameMediaStore(
       world.tenantId,
       world.worldId,
       at,
+      media,
     );
   }
   const ticketRow = (found: Row): MediaTicketRow => ({
@@ -152,7 +159,11 @@ export function openGameMediaStore(
     if (Number(used?.everyone) >= limits.worldTotal) return "world_limit";
     return undefined;
   }
-  /** Leaves only the marker of an item, and erases every reported model input that may quote it. */
+  /**
+   * Leaves only the marker of an item, and erases each reported model input that may quote it: its
+   * bringer's since it was recorded, and anyone's since it was first shown. An item already erased
+   * stays as that erase left it: nothing reported of a later call can hold its words.
+   */
   function eraseWords(
     id: string,
     viewer: string,
@@ -160,17 +171,18 @@ export function openGameMediaStore(
     { item, kind }: Pick<MediaReceipt, "item" | "kind">,
     time: number,
   ) {
-    if (!hasGame(id)) return;
-    const since = Number(row(id, item)?.recorded_at ?? time);
+    const kept = row(id, item);
+    if (!hasGame(id) || kept?.state === "erased") return;
+    const bringer = String(kept?.viewer ?? viewer);
     const through =
       first("SELECT max(sequence) AS last FROM game_calls WHERE game_id = ?", id)?.last ?? 0;
     db.query(
-      `INSERT INTO game_media VALUES (?, ?, ?, ?, 'erased', NULL, ?, ?, ?, ?)
+      `INSERT INTO game_media VALUES (?, ?, ?, ?, 'erased', NULL, ?, ?, ?, NULL, ?)
        ON CONFLICT (game_id, item) DO UPDATE SET state = 'erased', words = NULL,
          erased_through = excluded.erased_through`,
       id,
       item,
-      viewer,
+      bringer,
       kind,
       time,
       world.tenantId,
@@ -178,10 +190,14 @@ export function openGameMediaStore(
       through,
     );
     const reported = db.query(
-      `SELECT sequence, completion FROM game_calls
-       WHERE game_id = ? AND completion IS NOT NULL AND completed_at >= ?`,
+      `SELECT sequence, completion FROM game_calls JOIN game_call_viewers USING (game_id, sequence)
+       WHERE game_id = ? AND completion IS NOT NULL
+         AND completed_at >= CASE WHEN viewer = ? THEN ? ELSE ? END`,
       id,
-      since,
+      bringer,
+      kept?.recorded_at ?? time,
+      // Never shown: nothing compares as later than NULL.
+      kept?.shown_at ?? null,
     );
     for (const { sequence, completion } of reported)
       db.query(
@@ -192,14 +208,30 @@ export function openGameMediaStore(
       );
   }
   return {
-    /** The text to keep of a call's report: without its inputs when an item was erased since the call. */
-    reported(id: string, sequence: number, completion: string) {
+    /**
+     * The text to keep of `viewer`'s report of a call: without its inputs when an item whose words
+     * they may have had was erased since the call.
+     */
+    reported(id: string, viewer: string, sequence: number, completion: string) {
       const erased = first(
-        "SELECT 1 AS hit FROM game_media WHERE game_id = ? AND erased_through >= ? LIMIT 1",
+        `SELECT 1 AS hit FROM game_media WHERE game_id = ? AND erased_through >= ?
+           AND (viewer = ? OR shown_at IS NOT NULL) LIMIT 1`,
         id,
         sequence,
+        viewer,
       );
       return erased ? withoutInputs(completion) : completion;
+    },
+    /** Dates the first showing of each item the journal's new `entries` show, in their transaction. */
+    shown(id: string, entries: readonly GameEvent[]) {
+      for (const entry of entries)
+        if (entry.kind === "action" && entry.event.kind === "played" && "mediaId" in entry.event)
+          db.query(
+            "UPDATE game_media SET shown_at = ? WHERE game_id = ? AND item = ? AND shown_at IS NULL",
+            now(),
+            id,
+            entry.event.mediaId,
+          );
     },
     /** An item's words while they are kept, whoever brought it; read in the caller's transaction. */
     words(id: string, item: string): string | undefined {
@@ -255,7 +287,7 @@ export function openGameMediaStore(
               room && noRoom(id, viewer, receipt.kind, room.limits, time, room.ticket ?? "");
             if (full) return full;
             db.query(
-              "INSERT INTO game_media VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+              "INSERT INTO game_media VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
               id,
               receipt.item,
               viewer,
@@ -336,7 +368,7 @@ export function openGameMediaStore(
               time,
               time + lifetimeS * 1000,
             );
-            queue("collect", ticketId, { gameId: id, viewer, world }, time + UNCOLLECTED_MS);
+            queue("collect", ticketId, { gameId: id, viewer, world }, time + UNCOLLECTED_MS, kind);
             return undefined;
           }),
         list: async () =>
@@ -390,6 +422,7 @@ export function openGameMediaStore(
             gameId: String(job.game_id),
             viewer: String(job.viewer),
             world: { tenantId: String(job.tenant_id), worldId: String(job.world_id) },
+            media: job.media as MediaKind | null,
           })),
       );
     },
@@ -399,14 +432,14 @@ export function openGameMediaStore(
       return next === null || next === undefined ? undefined : Number(next);
     },
     /**
-     * An upload its player never collected: refused from here on, in any game still there, and its
-     * file, if the desk kept it, queued to be erased. An item the game holds is left as it is.
+     * The item of a ticket its player never collected: refused from here on, in any game still
+     * there, and queued to be erased at the desk. An item the game holds is left as it is.
      */
-    abandon({ gameId, viewer, world }: MediaDeskJob, receipt: MediaReceipt) {
+    abandon({ gameId, viewer, world, media }: MediaDeskJob, item: string) {
       access((time) => {
-        if (row(gameId, receipt.item)) return;
-        eraseWords(gameId, viewer, world, receipt, time);
-        if (receipt.keep === "file") queue("erase", receipt.item, { gameId, viewer, world }, time);
+        if (row(gameId, item)) return;
+        eraseWords(gameId, viewer, world, { item, kind: media! }, time);
+        queue("erase", item, { gameId, viewer, world }, time);
       });
     },
     done(job: MediaDeskJob) {
