@@ -199,7 +199,7 @@ export function changedReplayInputs(repoRoot, codeFiles, main = "origin/main") {
   if (changed === null || untracked === null) return null;
   const code = new Set(codeFiles);
   return [...new Set(`${changed}${untracked}`.split("\0"))]
-    .filter((path) => path !== "" && !path.endsWith(".md"))
+    .filter((path) => path !== "" && (!path.endsWith(".md") || path.includes("/resources/")))
     .filter((path) => code.has(path) || REPLAY_INPUTS.test(path))
     .sort();
 }

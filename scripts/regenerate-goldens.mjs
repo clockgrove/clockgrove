@@ -14,8 +14,8 @@
 // it was. Each pack under the worlds root must have some rule emit an intent in some scenario; that
 // rule-intent check is made over every scenario, from the replays and the proofs of the rest. A proof
 // is recorded with the inputs as they were when the unit was replayed, and only while they still are.
-// Options: --all replays whatever is unproven, though nothing differs from main; --jobs=<n> lowers how many simulations run at once; --scenario=<name> replays each scenario
-// or long run of that name and --scenario=<pack>/<name> (the pack as the command's lines print it,
+// Options: --all replays whatever is unproven, though nothing differs from main;
+// --jobs=<n> lowers how many simulations run at once; --scenario=<name> replays each scenario or long run of that name and --scenario=<pack>/<name> (the pack as the command's lines print it,
 // <pack>/long-runs/<name> for a long run) just that one, whatever is recorded; --proofs=<dir> names the
 // ledger, by default .scenario-outputs/goldens-proofs/. The full outputs stay under the
 // checkout's .scenario-outputs/<pack path>/<scenario>/, git-ignored, for review.

@@ -41,8 +41,14 @@ it("names only the replay inputs the branch itself changed", () => {
 
     write("src/engine.ts", "three");
     write("worlds/hall/manifest.json", "{}");
+    write("worlds/hall/resources/letter.md", "dear");
+    write("worlds/hall/README.md", "not in the pack");
     write("src/other.ts", "not bundled");
-    expect(inputs()).toEqual(["src/engine.ts", "worlds/hall/manifest.json"]);
+    expect(inputs()).toEqual([
+      "src/engine.ts",
+      "worlds/hall/manifest.json",
+      "worlds/hall/resources/letter.md",
+    ]);
     expect(changedReplayInputs(root, ["src/engine.ts"], "no-such-branch")).toBeNull();
   } finally {
     rmSync(root, { recursive: true, force: true });
