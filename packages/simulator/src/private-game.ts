@@ -1,5 +1,6 @@
 import {
   decodeOpaqueId,
+  type MediaKind,
   type ObjectId,
   type SpaceId,
   type WorldPersonaId,
@@ -39,6 +40,7 @@ import {
   LOAD_WORDS,
   type Load,
   type LoadBand,
+  leftSentence,
   lookAsVisitor,
   lookAsVisitorOnLiveWorld,
   type MobilityState,
@@ -184,6 +186,7 @@ import {
   pieceReading,
   returnHand,
 } from "./private-game-holdings.js";
+import { leavingsOf } from "./private-game-left.js";
 import {
   type AskKind,
   askHandle,
@@ -391,11 +394,34 @@ export interface BroughtMediaFact {
   readonly wordsSha256: string;
 }
 
-/** A brought photo or recording as it is shown or played: ids only, never its words. */
+/**
+ * A photo, recording or film as it is shown or played: a brought one's id and never its words, or
+ * the words and asset the pack's author gave their own.
+ */
 export interface PrivateGameMedia {
-  readonly medium: "photograph" | "recording";
-  /** The media desk's random id, by which the host finds the words while they are kept. */
-  readonly mediaId: string;
+  readonly medium: "photograph" | "recording" | "film";
+  /** Brought: the media desk's random id, by which the host finds the words while they are kept. */
+  readonly mediaId?: string;
+  readonly words?: string;
+  readonly assetId?: string;
+}
+
+/** Who left a photo, recording or film a visitor has before them, as the game's journal has it. */
+export interface WhoLeft {
+  readonly thing: { readonly id: string; readonly name: string };
+  /** Who last put it down, or brought it; null for one that lies where the author put it. */
+  readonly by: { readonly id: string; readonly name: string } | null;
+  /** The game's turn they did it in. */
+  readonly turn: number | null;
+  readonly text: string;
+  /** The recorded acts that say so, oldest first; `event`, the visitor's own position of their own. */
+  readonly causes: readonly {
+    readonly kind: "brought" | "left";
+    readonly by: { readonly id: string; readonly name: string };
+    readonly turn: number;
+    readonly text: string;
+    readonly event?: number;
+  }[];
 }
 
 /** In a shared game, one ask or one piece of help this visitor is part of. */
@@ -496,7 +522,7 @@ export type PrivateGamePerception =
       readonly person: PrivateGamePerson;
       readonly text: string;
     }
-  /** Another showed a photograph or played a recording a visitor brought. */
+  /** Another showed a photograph or film, or played a recording. */
   | ({
       readonly kind: "media";
       readonly person: PrivateGamePerson;
@@ -560,7 +586,10 @@ type CharacterFact =
   | { readonly kind: "received"; readonly objectId: string; readonly from: string }
   | { readonly kind: "showed" | "passed" }
   | { readonly kind: "played"; readonly pieceId: string }
-  | ({ readonly kind: "played"; readonly objectId: string } & PrivateGameMedia)
+  | ({ readonly kind: "played"; readonly objectId: string } & Pick<
+      PrivateGameMedia,
+      "medium" | "mediaId"
+    >)
   /** The thing, the desk's random media id, who brought it, where, and its words' fingerprint. */
   | {
       readonly kind: "brought";
@@ -688,6 +717,9 @@ export interface PrivateGameDefinition {
   readonly randomState?: string;
   readonly policy: VisitorMap & {
     readonly opening?: string;
+    /** The media kinds the pack allows, and those of them it grants guests; the host reads them. */
+    readonly allowedMedia?: readonly MediaKind[];
+    readonly guestMedia?: readonly MediaKind[];
     readonly game?: PrivateGameRules;
     /** The validated pack's plain facts, present only when it declares some. */
     readonly facts?: readonly PlainFactRecord[];
@@ -1051,7 +1083,7 @@ export interface GameAnswer extends Guest {
     readonly lit?: boolean;
   }[];
   readonly people: readonly PrivateGamePerson[];
-  /** The brought photograph or recording this act showed or played. */
+  /** The photograph, recording or film this act showed or played. */
   readonly media?: PrivateGameMedia & { readonly objectId: string };
   readonly speech?: readonly PrivateGameSpeech[];
   readonly refusal?: Refusal;
@@ -1275,6 +1307,11 @@ export interface PlayableGameSession extends PrivateGameSession {
    * starter and the thing's claimer included. Undefined for a thing they perceive nothing of.
    */
   whyChain?(thing: string): WhyChain | undefined;
+  /**
+   * Who left the photo, recording or film `thing`, the id this visitor's answer shows it under, and
+   * when; or why the visitor can't ask that of it.
+   */
+  whoLeft?(thing: string): WhoLeft | { readonly refusal: Refusal };
   /** What `observer`, a visitor or a character, would have perceived of every active turn. */
   feedFor?(observer: FeedObserver): PrivateGameFeedPerception[];
   /**
@@ -5000,10 +5037,14 @@ export function createPrivateGameWorld(
       }
       return { acts, others: [...new Map(others.map((other) => [other.id, other])).values()] };
     }
-    /** Each brought photo or recording among `things` that could be shown or played now. */
+    /** Each photo, recording or film among `things` that could be shown or played now. */
     function mediaActs(things: readonly { readonly id: string }[]): PlayMedia[] {
       const { state } = current();
-      if (!state.entities.some(({ archetypeId }) => isBroughtArchetype(archetypeId))) return [];
+      if (
+        !policy.entities.some(({ media }) => media) &&
+        !state.entities.some(({ archetypeId }) => isBroughtArchetype(archetypeId))
+      )
+        return [];
       return things.flatMap(({ id }) => {
         const act: PlayMedia = { kind: "play", objectId: decodeOpaqueId(id, "ObjectId") };
         return decide(act).ok ? [act] : [];
@@ -6386,18 +6427,15 @@ export function createPrivateGameWorld(
           if ("objectId" in input) {
             const shown = decideVisitorMedia(policy, before, visitor, input.objectId);
             if (!shown.ok) return shown;
-            const { objectId, kind: medium, mediaId } = shown.media;
-            // The pack's own found media play in the shared world only.
-            if (mediaId === undefined || medium === "film")
-              return {
-                ok: false,
-                code: "not-media",
-                reason: "Only a photo or recording a visitor brought can be shown or played here.",
-              } as const;
+            const { objectId, kind: medium, mediaId, text: words, assetId } = shown.media;
+            const brought = mediaId === undefined ? {} : { mediaId };
+            // The author's own words are in the pack, so the journal needs only the thing's id.
+            const own =
+              mediaId === undefined ? { words, ...(assetId !== undefined && { assetId }) } : {};
             action = { kind, objectId: input.objectId };
-            event = { kind: "played", objectId, medium, mediaId };
-            media = { objectId: input.objectId, medium, mediaId };
-            deed = { kind: "media", objectId, medium, mediaId };
+            event = { kind: "played", objectId, medium, ...brought };
+            media = { objectId: input.objectId, medium, ...brought, ...own };
+            deed = { kind: "media", objectId, medium, ...brought, ...own };
             break;
           }
           if (!holdings || !hand.includes(input.pieceId)) return notHeld;
@@ -7990,6 +8028,48 @@ export function createPrivateGameWorld(
       const last = steps.findLastIndex((step) => step.kind !== "missed");
       return clonePlain({ thing, steps: steps.slice(0, last + 1) });
     }
+    function whoLeft(thing: string): WhoLeft | { readonly refusal: Refusal } {
+      const shown = shownThings(read()).find((entry) => entry.shown === thing);
+      if (!shown)
+        return {
+          refusal: {
+            code: "unknown-target",
+            reason: "That is not something you have before you. Look again and use one of its ids.",
+          },
+        };
+      if (!entityOf(shown.entity)?.media)
+        return {
+          refusal: { code: "not-media", reason: "Ask this about a photo, a recording or a film." },
+        };
+      const named = called(shown.view);
+      const { at } = ownJournal(journal, guestId);
+      const guests = journal.flatMap((entry) =>
+        entry.kind === "started" || entry.kind === "joined" ? [entry.guestId] : [],
+      );
+      const guestAt = (id: string) => guests.find((guest) => journaledPerson(guest).id === id);
+      const causes = leavingsOf(journal, turns, shown.entity, guestAt).map(
+        ({ act, by: who, turn, position }) => {
+          const { id, name } = journaledPerson(who);
+          const by = { id, name: who === guestId ? "You" : name };
+          const event = at(position);
+          return {
+            kind: act === "brought" ? ("brought" as const) : ("left" as const),
+            by,
+            turn,
+            text: leftSentence(named, { act, who: by.name, when: `turn ${turn}` }),
+            ...(event !== undefined && { event }),
+          };
+        },
+      );
+      const last = causes.at(-1);
+      return clonePlain({
+        thing: { id: thing, name: shown.view.name },
+        by: last?.by ?? null,
+        turn: last?.turn ?? null,
+        text: last?.text ?? leftSentence(named),
+        causes,
+      });
+    }
     function thingHistory(objectId?: string): ThingHistory {
       const { book } = current();
       const owner = journal[0]?.kind === "started" && journal[0].guestId === guestId;
@@ -8223,6 +8303,8 @@ export function createPrivateGameWorld(
         readonly text: string;
         readonly media: readonly string[];
         readonly shown?: string;
+        /** The author's own medium's words, which the pack holds. */
+        readonly authored?: string;
       };
       const { history } = word().state;
       const persona = decodeOpaqueId(character.id, "WorldPersonaId");
@@ -8241,10 +8323,10 @@ export function createPrivateGameWorld(
         lines.flatMap(({ shown }, index) => (shown === undefined ? [] : [[shown, index]])),
       );
       return {
-        lines: lines.map(({ text, shown }, index) => {
+        lines: lines.map(({ text, shown, authored }, index) => {
           const words =
             shown !== undefined && quoting.get(shown) === index
-              ? options?.words?.(shown)
+              ? (authored ?? options?.words?.(shown))
               : undefined;
           return words === undefined
             ? text
@@ -8260,9 +8342,13 @@ export function createPrivateGameWorld(
         if (table.withdrawn.size && handled(turn, entry)) return [];
         const texts = sensed(turn, index, entry, turn.actor);
         const { action, event } = entry;
-        if (event.kind === "played" && "mediaId" in event) {
-          const { mediaId } = event;
-          return texts.map((text) => ({ text, media: [mediaId], shown: mediaId }));
+        if (event.kind === "played" && "objectId" in event) {
+          const { mediaId, objectId } = event;
+          if (mediaId !== undefined)
+            return texts.map((text) => ({ text, media: [mediaId], shown: mediaId }));
+          const { transcript, description } = entityOf(objectId)?.media ?? {};
+          const authored = transcript ?? description ?? "";
+          return texts.map((text) => ({ text, media: [], shown: objectId, authored }));
         }
         const media = (action.kind === "talk" && action.reply?.recalled) || [];
         // A line a character said from a deleted photo or recording goes; what it was asked stays.
@@ -8401,6 +8487,7 @@ export function createPrivateGameWorld(
       read: () => read(),
       thingHistory,
       whyChain,
+      whoLeft,
       standing: () => standing(table),
       act(action) {
         const ruled = action.kind === "referee" ? refereeAct(action) : undefined;

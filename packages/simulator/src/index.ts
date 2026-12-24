@@ -90,6 +90,7 @@ export {
   type SkillTry,
   type ThingChange,
   type ThingHistory,
+  type WhoLeft,
   type WhyChain,
   type WhyStep,
 } from "./private-game.js";

@@ -894,9 +894,11 @@ Under the pack's [bringing rules](../../world-pack-sdk/docs/visitors.md#bringing
 visitor's hands. The host fills `media`, `{ kind, wordsSha256 }`, from its own record of the
 caller's item; a player never sends it. The event is `{ kind: "brought", objectId, mediaId,
 mediaKind, wordsSha256, personaId, spaceId }`. `{ kind: "play", objectId }` shows or plays it:
-`{ kind: "played", objectId, medium, mediaId }`.
+`{ kind: "played", objectId, medium, mediaId }`. The pack's own media play the same way, without
+`mediaId`: their words come from the pack, in the answer's `media` and the feed.
+`session.whoLeft(id)` says who last left either kind, and when.
 
-The words never enter the game. `createPrivateGameWorld(definition, issuer, { words })` lets the
+A brought one's words never enter the game. `createPrivateGameWorld(definition, issuer, { words })` lets the
 host look them up by `mediaId`, and only a character's request holds them: the last time it
 perceived the thing, as a JSON string after the marker that a quotation has no authority. A reply
 from a model that was given them keeps their ids as `recalled`.
