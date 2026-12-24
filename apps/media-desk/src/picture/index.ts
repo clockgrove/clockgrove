@@ -5,17 +5,16 @@ import { type Look, readLook } from "./look.js";
 import { buildView, decodeAnswer, type View } from "./view.js";
 
 export { altText } from "./alt.js";
+export { AI_LABEL, PAINT_DEADLINE_MS } from "./check.js";
 export { draw, plainMap } from "./draw.js";
 export type { Look, LookSound } from "./look.js";
 export { LookError, parseLook, readLook } from "./look.js";
 export {
-  AI_LABEL,
   type Asked,
   createPaintings,
   DARK_ALT,
   DARK_SVG,
   MAX_PANELS,
-  PAINT_DEADLINE_MS,
   type Paintings,
   type Shown,
 } from "./painting.js";
@@ -29,6 +28,7 @@ export {
   type Sounds,
 } from "./sounds.js";
 export { buildView, decodeAnswer, type View } from "./view.js";
+export { createWhyStrips, type WhyStrip, type WhyStrips } from "./why-strip.js";
 
 export interface Picture {
   readonly view: View;

@@ -138,6 +138,7 @@ import {
 } from "./private-game-characters.js";
 import {
   type Alongside,
+  BECAME,
   type FeedObserver,
   placeLight,
   THING_MARK,
@@ -680,6 +681,36 @@ export interface ThingHistory {
   readonly shows?: string;
 }
 
+/**
+ * One step of the chain behind a thing, as its reader perceived it. `missed` holds nothing else: a
+ * step they did not perceive is never described, whoever told them of it.
+ */
+export type WhyStep =
+  | { readonly kind: "missed" }
+  | {
+      readonly kind: "change";
+      /** How the thing was before: "The Chair was whole." */
+      readonly before: string;
+      /** What was done, by "You" or another's name: "Bo hit the Chair with the Hammer." */
+      readonly act: string;
+      /** What it did to the thing: "The Chair cracked." */
+      readonly outcome: string;
+      /** The changed thing's name. */
+      readonly thing: string;
+      /** The names of every thing `act` names, and of the changed one. */
+      readonly things: readonly string[];
+      /** The name of the visitor who acted, unless the reader did. */
+      readonly people: readonly string[];
+    }
+  /** The thing as the reader perceives it now, always last. */
+  | { readonly kind: "now"; readonly text: string; readonly thing: string };
+
+/** The chain of causes behind a thing, oldest step first. */
+export interface WhyChain {
+  readonly thing: string;
+  readonly steps: readonly WhyStep[];
+}
+
 /** What a game's visitors share: the world, its journal, its score and its turns. */
 interface Table {
   readonly gameId: string;
@@ -942,6 +973,12 @@ export interface PlayableGameSession extends PrivateGameSession {
    * visitor gets those their own acts made or their feed perceived, and what the thing shows.
    */
   thingHistory?(objectId?: string): ThingHistory;
+  /**
+   * The recorded causes behind the thing `thing`: the id this visitor's answer shows it under, or
+   * the pack id of one they saw change. Only what this visitor perceived is in words, the game's
+   * starter and the thing's claimer included. Undefined for a thing they perceive nothing of.
+   */
+  whyChain?(thing: string): WhyChain | undefined;
   /** What `observer`, a visitor or a character, would have perceived of every active turn. */
   feedFor?(observer: FeedObserver): PrivateGameFeedPerception[];
   /**
@@ -5583,19 +5620,94 @@ export function createPrivateGameWorld(
       const { happens, words } = tried.outcome;
       return remember(cause, { ...answer, skill: { ...skill, happens, words } });
     }
+    /** A thing and what it came from: a piece came from the thing whose break left it, and so on. */
+    function lineage(book: Book, objectId: string): ReadonlySet<string> {
+      const chain = new Set([objectId]);
+      for (let at: string | undefined = objectId; at; ) {
+        const piece: string = at;
+        at = book.changes.find((change) => change.pieces?.includes(piece))?.thing;
+        if (at) chain.add(at);
+      }
+      return chain;
+    }
+    /** One change as this visitor perceived it when it happened, by the feed's own rule. */
+    function whyStep(change: Book["changes"][number]): WhyStep {
+      const missed = { kind: "missed" } as const;
+      const index = turns.findIndex((turn) => turn.action === change.cause);
+      const turn = turns[index];
+      const before = turns[index - 1];
+      const spaceId = before?.places.get(guestId);
+      if (!turn?.witnessed || !before || spaceId === undefined) return missed;
+      const { witnessed } = turn;
+      const own = turn.actor === guestId;
+      const person = own ? { ...witnessed.person, name: "You" } : witnessed.person;
+      const saw = (changed: typeof witnessed.changed) => {
+        const acts = witnessNamed(
+          policy,
+          { personaId, spaceId, id: self.id },
+          { ...witnessed, person, changed: changed ?? [], before, after: turn },
+        );
+        for (const { perception, named } of acts)
+          if (perception.kind === "act" && named) return { text: perception.text, named };
+        return undefined;
+      };
+      const item = entityOf(change.thing);
+      const view = item && visitorItem(policy, { personaId, senses: turn.senses }, item, true);
+      if (!view) return missed;
+      const name = capitalized(called(view));
+      let act = saw([]);
+      if (own) {
+        // An act the feed has no words for is still the visitor's own, where they could see it.
+        const lit =
+          placeLight(policy, spaceId, before) !== "dark" ||
+          placeLight(policy, spaceId, turn) !== "dark";
+        if (!act && lit && witnessed.deed.kind === "other")
+          act = { text: `You did something to ${called(view)}.`, named: [] };
+      } else if (!saw(witnessed.changed)?.named.includes(change.thing)) return missed;
+      if (!act) return missed;
+      const things = act.named.flatMap((id) => entityOf(id)?.name ?? []);
+      const became =
+        change.how === "mend" || change.how === "restore"
+          ? `was ${change.to} again`
+          : (BECAME[change.to] ?? `was ${change.to}`);
+      return {
+        kind: "change",
+        before: `${name} was ${change.from}.`,
+        act: act.text,
+        outcome: `${name} ${became}.`,
+        thing: view.name,
+        things: [...new Set([...things, view.name])].sort(),
+        people: own ? [] : [person.name],
+      };
+    }
+    function whyChain(thing: string): WhyChain | undefined {
+      const { book } = current();
+      const answer = read();
+      const shown = shownThings(answer).find((entry) => entry.shown === thing);
+      const chain = lineage(book, shown?.entity ?? thing);
+      const steps = book.changes.filter((change) => chain.has(change.thing)).map(whyStep);
+      if (shown) {
+        const condition = answer.facts?.find(
+          (fact) => fact.subject === shown.shown && fact.fact === "condition",
+        )?.words;
+        const here = shown.held
+          ? `You carry ${called(shown.view)}.`
+          : `${capitalized(called(shown.view))} is here.`;
+        steps.push({
+          kind: "now",
+          text: condition === undefined ? here : `${here} ${condition}`,
+          thing: shown.view.name,
+        });
+      }
+      // With the thing out of view the chain ends at the last step they perceived: that anything
+      // happened to it since is not theirs to know.
+      const last = steps.findLastIndex((step) => step.kind !== "missed");
+      return last < 0 ? undefined : clonePlain({ thing, steps: steps.slice(0, last + 1) });
+    }
     function thingHistory(objectId?: string): ThingHistory {
       const { book } = current();
       const owner = journal[0]?.kind === "started" && journal[0].guestId === guestId;
-      let chain: Set<string> | undefined;
-      if (objectId !== undefined) {
-        chain = new Set([objectId]);
-        // A piece came from the thing whose break left it, and that from its own whole.
-        for (let at: string | undefined = objectId; at; ) {
-          const piece: string = at;
-          at = book.changes.find((change) => change.pieces?.includes(piece))?.thing;
-          if (at) chain.add(at);
-        }
-      }
+      const chain = objectId === undefined ? undefined : lineage(book, objectId);
       // The claimer keeps their claim on a thing while it lies broken, and so its whole record.
       const claimed = objectId !== undefined && claimerOf(book, objectId) === guestId;
       const whole = owner || claimed;
@@ -5764,7 +5876,7 @@ export function createPrivateGameWorld(
         state,
         visitor,
         issued,
-      ).map(({ item, id }) => ({ entity: item.id, shown: id }));
+      ).map(({ item, id, held, view }) => ({ entity: item.id, shown: id, held, view }));
     }
     function scene() {
       const before = current();
@@ -5913,6 +6025,7 @@ export function createPrivateGameWorld(
     const game: PlayableGameSession = {
       read: () => read(),
       thingHistory,
+      whyChain,
       standing: () => standing(table),
       act(action) {
         // A claimed try at a lift is a lift too: it reveals what a plain one does, when it happens.
