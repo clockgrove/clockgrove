@@ -2,6 +2,7 @@
 // test-seconds: 60
 // test-claim: over /mcp, a visitor to Wickerfold finds a plot its grower watered that morning, is
 //  helped by a willing grower, has its offers taken or declined, and takes one a grower made
+// test-reason: a village of growers working a real day to one o'clock takes about a minute to pass
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
