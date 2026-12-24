@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 8
+// test-seconds: 17
 // test-claim: A guest asks for a pass through one MCP client and presents its words once through another,
 //  to a private game and to the shared space: both read the same account, the first token works
 //  until the guest asks to end it, and a used, an expired and an unknown pass are refused alike.
