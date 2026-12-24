@@ -20,6 +20,7 @@ import {
   commandEnvironment,
   editedTierFiles,
   packageTests,
+  RUNTIME_SHARES,
   shareCommands,
   TEST_SHARES,
   unrunNotice,
@@ -648,8 +649,19 @@ it("a change runs the runtime, database and replay suites only when it affects t
   const base = "a".repeat(40);
   expect(shareCommands("runtime", changeScope([]), runtime, base)[0]).toEqual([
     "test-runtime-changed",
-    ["pnpm", "run", "test:runtime", "--changed", base],
+    ["pnpm", "run", "test:runtime", "--changed", base, "--shard=1/3"],
   ]);
+  // The runtime files are spread over three shares; fewer files than shares stay in the first.
+  const share = (name, count) =>
+    shareCommands(name, changeScope([]), runtime, base, {}, undefined, count).map(([, argv]) =>
+      argv.at(-1),
+    );
+  expect(RUNTIME_SHARES.map((name) => share(name, 3))).toEqual([
+    ["--shard=1/3"],
+    ["--shard=2/3"],
+    ["--shard=3/3"],
+  ]);
+  expect(RUNTIME_SHARES.map((name) => share(name, 2))).toEqual([[base], [], []]);
   expect(names("database", runtime)).toEqual(["test-db", "db-verify"]);
   expect(names("database", { ...none, replay: true })).toEqual(["test-replay"]);
 });
@@ -709,7 +721,10 @@ it("a change runs the tier 1 files it edits before the merge and names the tier 
     const base = "a".repeat(40);
     const suites = { runtime: true, database: false, replay: false };
     const commands = (share, tier1) => shareCommands(share, changeScope([]), suites, base, tier1);
-    const tier0 = ["test-runtime-changed", ["pnpm", "run", "test:runtime", "--changed", base]];
+    const tier0 = [
+      "test-runtime-changed",
+      ["pnpm", "run", "test:runtime", "--changed", base, "--shard=1/3"],
+    ];
 
     // An edited tier 1 runtime file is named to test:runtime, after the unchanged tier 0 selection.
     const journey = "apps/runtime/test/journey.postgres.test.ts";

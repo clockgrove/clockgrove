@@ -91,7 +91,7 @@ const TIER1_COMMAND = "test-tier1-";
 export const TEST_SHARES = {
   tests: undefined,
   "tests-simulator": ["@clockgrove/simulator", "@clockgrove/runtime"],
-  "tests-toolchain": ["clockgrove", "@clockgrove/game-target"],
+  "tests-toolchain": ["clockgrove", "create-clockgrove", "@clockgrove/game-target"],
 };
 const namedPackages = Object.values(TEST_SHARES).flatMap((packages) => packages ?? []);
 
@@ -105,6 +105,9 @@ export function packageTests(share, packages) {
   const turbo = ["pnpm", "exec", "turbo", "run", "test", "--only", "--concurrency=25%"];
   return [["test", [...turbo, ...filters.map((name) => `--filter=${name}`)]]];
 }
+
+/** The jobs the runtime suite's files are spread over: one took 15 to 19 minutes (2026-12-23). */
+export const RUNTIME_SHARES = ["runtime", "runtime-2", "runtime-3"];
 
 /** The environment a share's command runs in: tier 0 unless the command runs every tier. */
 export function commandEnvironment(name, environment = process.env) {
@@ -124,10 +127,11 @@ export function changeSuites(base, changed) {
 const command = (name) => canonicalCommands.find(([canonical]) => canonical === name);
 const runtimeConfig = ["--config", "apps/runtime/vitest.runtime.config.ts"];
 /** test:runtime for a change from `base`: its related files, or every file when `base` is unknown. */
-export function runtimeCommand(base) {
+export function runtimeCommand(base, shard = []) {
+  const [name, argv] = command("test-runtime");
   return base
-    ? ["test-runtime-changed", ["pnpm", "run", "test:runtime", "--changed", base]]
-    : command("test-runtime");
+    ? [`${name}-changed`, [...argv, "--changed", base, ...shard]]
+    : [name, [...argv, ...shard]];
 }
 
 /** The tier 0 runtime files a change from `base` selects, as `vitest list` names them. */
@@ -217,7 +221,12 @@ export function shareCommands(
   base = undefined,
   tier1 = {},
   packages = undefined,
+  runtimeFileCount = Number.POSITIVE_INFINITY,
 ) {
+  const runtimeShare = RUNTIME_SHARES.indexOf(share);
+  // Vitest refuses more shards than files, so the first share runs a handful of files alone.
+  const split = runtimeFileCount >= RUNTIME_SHARES.length;
+  const shard = split ? [`--shard=${runtimeShare + 1}/${RUNTIME_SHARES.length}`] : [];
   const commands = {
     checks: [
       command("check"),
@@ -238,10 +247,15 @@ export function shareCommands(
         [...packageTests(name, packages), ...tier1Commands(name, tier1)],
       ]),
     ),
-    runtime: [
-      ...(suites.runtime ? [runtimeCommand(base)] : []),
-      ...tier1Commands("runtime", tier1),
-    ],
+    ...Object.fromEntries(
+      RUNTIME_SHARES.map((name, index) => [
+        name,
+        [
+          ...(suites.runtime && (split || index === 0) ? [runtimeCommand(base, shard)] : []),
+          ...(index === 0 ? tier1Commands(name, tier1) : []),
+        ],
+      ]),
+    ),
     database: [
       ...(suites.database ? [command("test-db")] : []),
       ...(suites.replay ? [command("test-replay")] : []),
@@ -288,6 +302,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // tier1.yml runs every tier 1 file on a push to main, so only a run before the merge (a pull
     // request, the merge queue) names the edited ones.
     const beforeMerge = process.env.GITHUB_EVENT_NAME !== "push";
+    const related =
+      changed && suites.runtime && RUNTIME_SHARES.includes(share) ? runtimeFiles(base) : undefined;
     const commands = shareCommands(
       share,
       scope,
@@ -295,15 +311,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       changed && base,
       beforeMerge ? edited.tier1 : {},
       changed && share in TEST_SHARES ? affectedTests(affectedPackages(base), changed) : undefined,
+      related?.length,
     );
     const tier = process.env.CLOCKGROVE_TEST_TIER || "0";
     console.log(
       `tier ${tier}; ${commands.map(([name]) => name).join(", ") || "nothing this change can affect"}`,
     );
-    if (changed && suites.runtime && share === "runtime") {
-      const files = runtimeFiles(base);
-      console.log(`test-runtime runs ${files.length} files related to the change against ${base}:`);
-      for (const file of files) console.log(`  ${file}`);
+    if (related) {
+      console.log(
+        `test-runtime runs ${related.length} files related to the change against ${base}, over ${RUNTIME_SHARES.join(", ")}:`,
+      );
+      for (const file of related) console.log(`  ${file}`);
     }
     for (const [name, argv] of commands.filter(([name]) => name.startsWith(TIER1_COMMAND))) {
       const files = argv.filter((argument) => TEST_FILE.test(argument));

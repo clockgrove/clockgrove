@@ -37,7 +37,7 @@ Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: ch
 - Every config loads `scripts/test-file-limit.mjs`, which fails an unlisted file and, on GitHub's runners (`GITHUB_ACTIONS=true`), one over 110% of its tier's budget (`scripts/test-file-limit.json`). Config timeouts get that 10%, a test's own none. Elsewhere overruns warn and config timeouts run 4×. A file past half its budget prints its measured time. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
 - `pnpm check` refuses an unlisted file or a missing claim or reason; `tests/ci/test-tiers.test.mjs` checks listed seconds against budgets.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
-- Quality's `runtime` share runs the database files of `test:runtime` Vitest relates to the change (`change-checks.mjs runtime-files <base>`) plus edited tier 1 files; the package's `test` runs the rest; `runtime.yml` runs all post-merge.
+- Quality's three `runtime` shares run the database files of `test:runtime` Vitest relates to the change (`change-checks.mjs runtime-files <base>`) plus edited tier 1 files; the package's `test` runs the rest; `runtime.yml` runs all post-merge.
 - Red runs open P0 issues ([evidence](red-tier-evidence.md)).
 
 ### Timing artifacts
