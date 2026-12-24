@@ -278,8 +278,11 @@ their own light ever lit. Other entries have no `lit`.
 A thing in an open container (its archetype's `container.open`, or a lid standing open) is in
 view as reach has it, at any depth: in the light it joins `look.entities`, after the loose things,
 with `container: {id, name}` (and the holder's `proper` or `article`) naming what holds it as look
-shows that holder; a holder look does not show leaves `container` out. A shut container hides what
-it holds, the dark hides everything but a light, and another player's place is out of sight. This
+shows that holder; a holder look does not show leaves `container` out. A group has one entry for
+its loose members and one for each holder of others, all under the group's handle. A lid counts as
+the turn leaves it, whatever the pack started it as. A shut container hides what it holds, the dark
+hides everything but an ungrouped light and names only a holder the player carries or such a light,
+and another player's place is out of sight. This
 holds on every answer, the one that wins the game included.
 Every answer has `light`: `daylight` in a room not marked dark, `lantern` when a
 light the player senses makes a dark room visible, and `dark` otherwise.

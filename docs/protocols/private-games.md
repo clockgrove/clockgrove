@@ -432,7 +432,8 @@ A thing put in or on an open container (one that shows what it holds) is in `loo
 after the loose things, with `container: {id, name}` and the holder's `proper` or `article`,
 naming what holds it as look shows that holder, for every player who sees that place, on the
 answer that wins too. A shut container's contents, the dark and another place keep it out of
-the look as they keep out anything else; taken back, it is in `inventory` and gone from
+the look as they keep out anything else. A group's handle can repeat: one entry for its loose
+members and one, with its `container`, for each holder of others. Taken back, it is in `inventory` and gone from
 `look.entities`. The client SDK's `decodePrivateGameAnswer` and `/mcp` carry `container` as
 they are. Lighting or putting out a light shows in the same answer,
 in daylight too. Action entries show the submitted action with a normalized

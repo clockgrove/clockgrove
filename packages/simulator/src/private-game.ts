@@ -2287,6 +2287,8 @@ export function createPrivateGameWorld(
     // in an open container is in view too and says what holds it; in the dark, the exits the
     // visitor can still take.
     function seenLook(
+      // The turn's own policy, as its fastenings leave each lid.
+      policy: ReturnType<typeof seenPolicy>,
       look: VisitorLook,
       spaceId: SpaceId,
       state: WorldState,
@@ -2317,21 +2319,30 @@ export function createPrivateGameWorld(
         lights.set(view.id, (lights.get(view.id) ?? false) || burns);
       }
       // lookAsVisitor lists only loose things. One in an open container is in view by the rule
-      // reach uses; in the dark only a light there is, as before.
+      // reach uses, once for each holder: a group's members elsewhere never hide where one lies.
       type Entry = Extract<GameAnswer["look"], { ok: true }>["entities"][number];
-      const shown = new Set<string>(look.entities.map(({ id }) => id));
+      const placed = (id: string, holderId?: string) => JSON.stringify([id, holderId]);
+      const shown = new Set<string>(look.entities.map(({ id }) => placed(id)));
       const contained: Entry[] = [];
       const inView = visitorInView(policy, { state, possessions }, { personaId }, spaceId);
       const items = new Map(policy.entities.map((item) => [item.id as string, item]));
+      // How this answer names a thing in view. The dark leaves only what the visitor carries and
+      // an ungrouped light in an open container.
+      const nameOf = (item: (typeof policy.entities)[number]) => {
+        const seen = inView?.get(item.id);
+        if (!seen || (dark && !seen.held && (seen.loose || !item.light || item.group))) return;
+        return visitorItem(policy, visitor, item, !dark);
+      };
       for (const item of policy.entities) {
         const seen = inView?.get(item.id);
-        if (!seen || seen.loose || seen.held || (dark && !item.light)) continue;
-        const view = visitorItem(policy, visitor, item, !dark);
-        if (!view || shown.has(view.id)) continue;
-        shown.add(view.id);
+        if (!seen || seen.loose || seen.held) continue;
+        const view = nameOf(item);
+        if (!view) continue;
         const parent = seen.entity.containment?.containerId;
         const holder = parent && items.get(parent);
-        const shows = holder ? visitorItem(policy, visitor, holder, !dark) : undefined;
+        const shows = holder ? nameOf(holder) : undefined;
+        if (shown.has(placed(view.id, shows?.id))) continue;
+        shown.add(placed(view.id, shows?.id));
         // Its name as the pack reads it: the holder's own, or none for a group's.
         const reading = shows?.name === holder?.name ? nameReading(holder!) : {};
         contained.push({
@@ -2401,6 +2412,7 @@ export function createPrivateGameWorld(
         ...(rank && { rank }),
         outcome,
         look: seenLook(
+          policy,
           lookAsVisitor(policy, spaceId, state, possessions, {
             personaId,
             senses,

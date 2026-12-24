@@ -29,7 +29,7 @@ const fixture = JSON.parse(await readFile(here("fixtures/painting/answers.json")
 const cave = (fixture.cave as unknown[]).map((answer) => decodePrivateGameAnswer(answer));
 const [market] = (fixture.shared as unknown[]).map((answer) => decodePrivateGameAnswer(answer));
 const readings = fixture.readings as Record<
-  "cave" | "caveMisread" | "caveCantTell" | "batHall" | "market",
+  "board" | "cave" | "caveMisread" | "caveCantTell" | "batHall" | "market",
   string
 >;
 const painting = Buffer.from(fixture.painting.media.base64, "base64");
@@ -84,7 +84,7 @@ const ops = (calls: PreparedCall[]) => calls.map((call) => call.operation);
 describe("a look around brings a checked painting", () => {
   it("paints a look, draws a move and an unchanged return, keeps the moment, and shows one dark picture", async () => {
     const set = await paintingDesk([
-      readings.cave,
+      readings.board,
       readings.cave,
       readings.batHall,
       readings.market,
@@ -183,7 +183,7 @@ describe("a look around brings a checked painting", () => {
 
   it("asks with the facts apart from the style, from the drawn picture and the look's pieces only", async () => {
     const asked = async (style: string) => {
-      const set = await paintingDesk([readings.cave, readings.cave, readings.batHall]);
+      const set = await paintingDesk([readings.board, readings.cave, readings.batHall]);
       const chosen = await look(style);
       const paintings = createPaintings({ desk: set.desk, look: chosen, shelf: set.shelf });
       await paintings.paint(holder, { answer: fixture.cave[0], asked: "look" }, signal());
@@ -256,27 +256,27 @@ describe("a look around brings a checked painting", () => {
       );
       return { shown, set };
     };
-    const misread = await tried([readings.cave, readings.caveMisread]);
+    const misread = await tried([readings.board, readings.caveMisread]);
     expect(misread.shown).toMatchObject({
       painted: false,
       why: "mismatch",
       svg: typeof drawn === "string" ? "" : drawn.svg,
     });
-    expect((await tried([readings.cave, readings.caveCantTell])).shown).toMatchObject({
+    expect((await tried([readings.board, readings.caveCantTell])).shown).toMatchObject({
       why: "cant-tell",
     });
     expect((await tried([readings.caveMisread])).shown).toMatchObject({ why: "unqualified" });
-    const refused = await tried([readings.cave], {
+    const refused = await tried([readings.board], {
       image: () => Promise.reject(new Error("refused")),
     });
     expect(refused.shown).toMatchObject({ why: "failed" });
     const slow = await tried(
-      [readings.cave],
+      [readings.board],
       { image: () => new Promise<never>(() => undefined) },
       200,
     );
     expect(slow.shown).toMatchObject({ why: "timeout" });
-    const poor = await tried([readings.cave], { budget: 30_000 });
+    const poor = await tried([readings.board], { budget: 30_000 });
     expect(poor.shown).toMatchObject({ why: "budget" });
     expect(ops(poor.set.calls)).toEqual(["vision"]);
     for (const { set } of [misread, refused, slow])
@@ -285,7 +285,7 @@ describe("a look around brings a checked painting", () => {
       ]);
 
     // A newer look from the same visitor drops the one under way: a turn gets one picture.
-    const set = await paintingDesk([readings.cave, readings.cave]);
+    const set = await paintingDesk([readings.board, readings.cave]);
     const paintings = createPaintings({ desk: set.desk, look: ink, shelf: set.shelf });
     const older = paintings.paint(holder, { answer: fixture.cave[0], asked: "look" }, signal());
     const newer = paintings.paint(holder, { answer: fixture.cave[0], asked: "look" }, signal());
@@ -294,7 +294,7 @@ describe("a look around brings a checked painting", () => {
 
   it("tries the reader on the desk's own board, and keeps the dark dark on an unchanged return", async () => {
     // The first request after a start is a shared world's market; the board is still the desk's.
-    const set = await paintingDesk([readings.cave, readings.market]);
+    const set = await paintingDesk([readings.board, readings.market]);
     const paintings = createPaintings({
       desk: set.desk,
       look: await look("ink"),

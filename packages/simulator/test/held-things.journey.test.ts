@@ -34,14 +34,28 @@ const chestLock = {
   word: "mariner",
   withstands: 30,
 };
+let order: string[] = [];
 type Policy = ReturnType<typeof parseVisitorPolicy>;
 
-async function lighthouse({ shut = false, dark = false, win = false } = {}) {
+/** `lit`: things made light sources; `tools`: the Hammer and the Axe read in the light as one group. */
+async function lighthouse({
+  shut = false,
+  locked = shut,
+  dark = false,
+  win = false,
+  lit = [] as string[],
+  tools = false,
+} = {}) {
   const source = await lighthouseSource((policy: Policy) => ({
     ...policy,
     spaces: policy.spaces.map((space) =>
       dark && space.id === "beacon.hall" ? { ...space, dark: true } : space,
     ),
+    entities: policy.entities.map((item) => ({
+      ...item,
+      ...(lit.includes(item.id) && { light: true as const }),
+      ...(tools && ["beacon.hammer", "beacon.axe-01"].includes(item.id) && { group: "tools" }),
+    })),
     mobility: {
       ...policy.mobility!,
       archetypes: policy.mobility!.archetypes.map((archetype) =>
@@ -52,7 +66,7 @@ async function lighthouse({ shut = false, dark = false, win = false } = {}) {
     },
     game: {
       visitors: { maximum: 2 },
-      ...(shut && { fastenings: [chestLock] }),
+      ...(locked && { fastenings: [chestLock] }),
       ...(win && {
         points: [
           {
@@ -72,6 +86,7 @@ async function lighthouse({ shut = false, dark = false, win = false } = {}) {
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
   const validated = await validateWorldPack(source, packPorts);
   if (!validated.ok) throw new Error(JSON.stringify(validated.error));
+  order = policy.entities.map(({ id }) => id);
   let serial = 0;
   const issuer = { issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }) };
   const world = createPrivateGameWorld(
@@ -160,4 +175,64 @@ it("still shows where things are after the act that wins", async () => {
     id: "beacon.chest",
     name: "Chest",
   });
+});
+
+/** In the dark a grouped thing answers to its own handle, its place in the pack's list. */
+const handleOf = (id: string) => decodeOpaqueId(`visitor-object-${order.indexOf(id)}`, "ObjectId");
+const named = (answer: GameAnswer) =>
+  answer.look.ok
+    ? answer.look.entities.map(({ name, container }) => [name, container?.name] as const)
+    : [];
+
+it("shows a grouped thing's holder under its group's name while another of the group lies loose", async () => {
+  const { ada, bo } = await lighthouse({ dark: true, lit: ["beacon.glass"], tools: true });
+  done(ada, { kind: "pickup", objectId: handleOf("beacon.hammer") });
+  done(ada, { kind: "put", objectId: handleOf("beacon.hammer"), containerId: chest });
+  const lit = done(ada, { kind: "light", target: "beacon.glass" });
+  for (const answer of [lit, bo.read()]) {
+    expect(named(answer).filter(([name]) => name === "tools")).toEqual([
+      ["tools", undefined],
+      ["tools", "Chest"],
+    ]);
+    expect(JSON.stringify(answer.look)).not.toMatch(/Hammer|beacon\.hammer|visitor-object/u);
+  }
+});
+
+it("hides what a chest that began open holds once a player locks it", async () => {
+  const { ada, bo } = await lighthouse({ locked: true });
+  done(ada, { kind: "unfasten", target: "beacon.chest", word: "mariner" });
+  done(ada, pickup);
+  expect(entry(done(ada, put), "beacon.hammer")?.container?.name).toBe("Chest");
+  const locked = done(ada, { kind: "fasten", target: "beacon.chest", word: "mariner" });
+  expect(ids(locked)).not.toContain("beacon.hammer");
+  expect(ids(bo.read())).not.toContain("beacon.hammer");
+});
+
+it("names no grouped light in the dark, nor a holder the dark hides", async () => {
+  const grouped = await lighthouse({ dark: true, lit: ["beacon.hammer"], tools: true });
+  done(grouped.ada, { kind: "pickup", objectId: handleOf("beacon.hammer") });
+  const stowed = done(grouped.ada, {
+    kind: "put",
+    objectId: handleOf("beacon.hammer"),
+    containerId: chest,
+  });
+  expect(named(stowed)).toEqual([]);
+  expect(named(grouped.bo.read())).toEqual([]);
+  const plain = await lighthouse({ dark: true, lit: ["beacon.hammer"] });
+  done(plain.ada, pickup);
+  expect(named(done(plain.ada, put))).toEqual([["Hammer", undefined]]);
+  expect(named(plain.bo.read())).toEqual([["Hammer", undefined]]);
+});
+
+it("shows where the winning thing is in a chest that began shut", async () => {
+  const { ada } = await lighthouse({ shut: true, win: true });
+  done(ada, { kind: "unfasten", target: "beacon.chest", word: "mariner" });
+  done(ada, pickup);
+  const won = done(ada, put);
+  expect(won.outcome).toBe("won");
+  for (const answer of [won, ada.read()])
+    expect(entry(answer, "beacon.hammer")?.container).toEqual({
+      id: "beacon.chest",
+      name: "Chest",
+    });
 });
