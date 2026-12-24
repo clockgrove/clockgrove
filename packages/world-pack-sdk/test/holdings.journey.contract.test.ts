@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: An ordinary game's holdings parse with their stream, pieces, deal, what others can tell
+//   and the acts a piece is needed for, and malformed holdings, unknown pieces, a needed
+//   sound and holdings on a cave or expedition are refused
 import { expect, it } from "vitest";
 import { parseVisitorPolicy } from "../src/index.js";
 

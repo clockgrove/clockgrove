@@ -765,8 +765,9 @@ of this world left it, and deals the starter `deal` pieces. The world's `dealt()
 next game would start; keep it after each `start` and pass it back as
 `createPrivateGameWorld(definition, issuer, { dealt })` whenever the host opens the world again,
 or its first new game deals the world's first hand once more. The runtime keeps it in its game
-store, apart from any game. Resuming a game also moves the next start past that game's deal. Each joiner is dealt the next ones;
-a visitor who leaves puts their pieces back under the pile, unseen.
+store, apart from any game. Resuming a game also moves the next start past that game's deal. A copy of a game starts with its
+`deal`, `start(issuer, { deal })`, so its acts replay on the same hands. Each joiner is dealt the
+next pieces; a visitor who leaves puts theirs back under the pile, unseen.
 
 Every answer carries `holding`: `pieces`, the visitor's own as `{ id, name, description? }`, and,
 when the pack's `outside` is `"count"`, `others`, each other visitor at their place as

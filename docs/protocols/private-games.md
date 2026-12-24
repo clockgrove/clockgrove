@@ -510,6 +510,8 @@ Use public handles for objects. All operands are strings.
 | accept | personId (the visitor who asked), help (`give` for a gift), objectId or exit (as `together` lists the ask) |
 | decline | personId (the visitor who asked) |
 | let-go | none |
+| show, pass | pieceId (one the player holds), personId (a visitor here) |
+| play | pieceId |
 | hit | toolId (a carried tool), targetId (a thing, or a visitor's person id where harm is allowed) |
 | mend | targetId, materialId, toolId |
 | bar | objectId, targetId |
@@ -526,6 +528,11 @@ an answer carries `knowHow`: `{id, name, cause}` for each thing the player knows
 `taught` (optional `by`, the teacher), `read` (optional `thing`) or `worked-out` (optional `by`,
 the deed; a sound by its kind only). In a game with tiredness, it carries `tiredness`:
 `{level, limit}`.
+
+In a game with [holdings](../../packages/simulator/docs/private-game.md#holdings), it carries
+`holding`: `{pieces: [{id, name, description?}], others?: [{id, name, count}]}`, the player's own
+pieces and, where the pack lets others count them, how many each visitor beside them holds. An act
+the pack needs a piece for is refused `needs-piece`.
 
 In a game with [fastenings](../../packages/simulator/docs/private-game.md#fastenings), a lit
 answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.
@@ -597,6 +604,7 @@ A player reads these three codes in plain words that point back to look's action
 lists."); the inspecting owner's why and journal, receipts and call records keep the real reason.
 | Characters | `unknown-character`, `not-present`, `declined`, `board-changed` |
 | Expeditions | `confirm` |
+| Holdings | `needs-piece`, `not-held` |
 
 ## Client calls
 

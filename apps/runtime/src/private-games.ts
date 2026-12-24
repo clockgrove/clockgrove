@@ -451,6 +451,15 @@ export function action(value: unknown): GameAction | undefined {
       return;
     case "rest":
       return fields === 1 ? { kind } : undefined;
+    // A held piece by its id; the game refuses one the player does not hold.
+    case "show":
+    case "pass":
+      if (fields === 3 && named(value, "pieceId") && named(value, "personId"))
+        return { kind, pieceId: value.pieceId, personId: value.personId };
+      return;
+    case "play":
+      if (fields === 2 && named(value, "pieceId")) return { kind, pieceId: value.pieceId };
+      return;
     // Damage and its record: each field a non-empty string; a target or person may be a visitor.
     case "hit":
     case "mend":
@@ -1849,9 +1858,13 @@ export function openPrivateGames(options: {
         }
         const unagreed = world.agreementRefusal(agree);
         if (unagreed) return refused(unagreed, 400);
+        // A copy holds what its source was dealt, so the source's acts replay on it.
+        const first = source?.[0];
+        const deal = first?.kind === "started" ? first.deal : undefined;
         const game = world.start(issuer, {
           ...(name !== undefined && { name }),
           ...(agree && { agree }),
+          ...(deal && { deal }),
         });
         const next = world.dealt();
         if (next) store.keepDealt(next);

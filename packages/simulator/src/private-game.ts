@@ -1253,14 +1253,15 @@ function isGameFact(
   return event.kind !== "referee" && !characterFacts.has(event.kind);
 }
 
-/**
- * A visitor as the others know them: a handle by join order, counting visitors who left, so a
- * handle is never reused; never their guest id.
- */
+/** A game's start as its visitors read it: where the shuffle began would tell every hand. */
 function withoutDeal({ deal: _deal, ...entry }: Extract<GameEvent, { kind: "started" }>) {
   return entry;
 }
 
+/**
+ * A visitor as the others know them: a handle by join order, counting visitors who left, so a
+ * handle is never reused; never their guest id.
+ */
 function personOf({ name, ordinal }: { readonly name?: string; readonly ordinal: number }) {
   return {
     id: `visitor-person-${ordinal}`,
@@ -6173,7 +6174,6 @@ export function createPrivateGameWorld(
       // The visitor's own entries and positions; `snapshot().journal` keeps the whole record.
       history: () =>
         ownJournal(journal, guestId).entries.map(({ shared, entry }) => ({
-          // Where the shuffle began would let a visitor work out every hand.
           entry: clonePlain(entry.kind === "started" ? withoutDeal(entry) : entry),
           place: places.get(shared),
         })),
@@ -6525,9 +6525,14 @@ export function createPrivateGameWorld(
      * `name`, when given, must pass `nameRefusal`, and `agree` must pass `agreementRefusal`; a
      * refused one is the host's bug.
      */
+    /** `deal`, a recorded start's, deals a copy of that game its hands; else the next are dealt. */
     start(
       issuer: GameIssuer,
-      options?: { readonly name?: string; readonly agree?: readonly string[] },
+      options?: {
+        readonly name?: string;
+        readonly agree?: readonly string[];
+        readonly deal?: DealStart;
+      },
     ): PlayableGameSession {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
       const refused = agreement(options?.agree);
@@ -6556,7 +6561,7 @@ export function createPrivateGameWorld(
           ...(options?.agree && { agreed: options.agree }),
         },
         undefined,
-        dealer?.next(),
+        options?.deal ? dealer?.at(options.deal) : dealer?.next(),
       ).members[0]!.session;
     },
     /** Bring a new visitor, issued a guest id, into `game` at its entry. */

@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: A game's pack deals each visitor hidden pieces from the world's recorded random stream,
+//   tells others only how many, refuses an act for want of a piece to the one refused alone,
+//   lets a piece be shown, passed or played so others learn only it, replays the deal
+//   exactly, and a planted piece never reaches another visitor's answers, feeds, scene or a
+//   character's memories
 import {
   drawNamedRandomStream,
   restoreNamedRandomState,
