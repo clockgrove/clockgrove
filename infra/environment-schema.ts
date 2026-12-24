@@ -77,6 +77,9 @@ const deskModel = safe.refine((value) => value.trim() !== "", { message: "names 
 // (tests/infra/media-desk.journey.test.ts).
 export const mediaDeskDefaultReader = "google/gemini-3-flash";
 const makingRoute = z.strictObject({ model: deskModel, maxMicrousd: microusd });
+// The least a radio play's line check may cost; mirrors MIN_CHECK_MICROUSD in
+// apps/media-desk/src/main.ts (tests/infra/media-desk.journey.test.ts).
+export const mediaDeskMinCheckMicrousd = 544;
 const tokenPrice = z.strictObject({
   inputMicrousdPerToken: microusdRate,
   outputMicrousdPerToken: microusdRate,
@@ -245,6 +248,9 @@ const manifestShape = z.strictObject({
             painter: makingRoute,
             sound: makingRoute,
             reader: z.strictObject({ model: deskModel.optional(), maxMicrousd: microusd }),
+            // The radio play's speech and line check: the most per line, both or neither.
+            speech: z.strictObject({ maxMicrousd: microusd }).optional(),
+            check: z.strictObject({ maxMicrousd: microusd.min(mediaDeskMinCheckMicrousd) }).optional(),
           })
           .optional(),
         uploads: z
@@ -314,6 +320,8 @@ export function mediaDeskIssues(manifest: z.infer<typeof manifestShape>) {
   const reader = desk.making?.reader.model ?? mediaDeskDefaultReader;
   if (on("making") && desk.making?.painter.model === reader)
     issue("making", `the making part's reader must be a different model from its painter; both are ${reader}`);
+  if (desk.making && (desk.making.speech === undefined) !== (desk.making.check === undefined))
+    issue("making", "the making part's speech and check come together or not at all");
   if (paid.length > 0 && manifest.resources.buckets.mediaDesk === undefined)
     issues.push({
       path: ["resources", "buckets", "mediaDesk"],

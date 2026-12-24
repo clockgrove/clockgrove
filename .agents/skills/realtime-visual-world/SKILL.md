@@ -49,3 +49,5 @@ Follow `docs/runbooks/testing.md`: one integration test per claim through the re
 ## Reject
 
 Renderer-specific fields in contracts, client-authoritative inventory or movement, unversioned scene blobs, private cognition in shared projections, static images presented as a live world.
+
+[word-budget]: # (570)

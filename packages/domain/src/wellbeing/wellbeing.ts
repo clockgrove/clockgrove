@@ -176,6 +176,15 @@ export function validateWellbeingState(
   let previous: string | undefined;
   for (const [index, entry] of (entries as unknown[]).entries()) {
     const at = `${path}.entries[${index}]`;
+    if (validEntries.has(entry as object)) {
+      // Only the ordering against its neighbour can differ for an entry that already passed.
+      const id = (entry as WellbeingEntry).objectId;
+      if (previous !== undefined && !(previous < id))
+        fail(`${at}.objectId`, "entries must be unique and in object id order");
+      previous = id;
+      continue;
+    }
+    const frozen = Object.isFrozen(entry);
     const record = exactObject(
       entry,
       [
@@ -206,8 +215,13 @@ export function validateWellbeingState(
     const time = record.integratedAt;
     if (typeof time !== "bigint" || time < 0n || time > MAX_SIM_TIME)
       fail(`${at}.integratedAt`, "expected nonnegative signed-64-bit simulation milliseconds");
+    if (frozen) validEntries.add(entry as object);
   }
 }
+
+// Entries frozen before they were read that passed every per-entry check; their fields are
+// primitives and cannot change.
+const validEntries = new WeakSet<object>();
 
 /** The comfort and sorted causes in force for the given need values (the one derivation rule). */
 export function deriveComfort(

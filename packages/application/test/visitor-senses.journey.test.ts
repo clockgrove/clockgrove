@@ -299,6 +299,15 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     act: "move",
     eventId: "descend:event:4",
   });
+  // The actor in the cave heard the well through `in`; the two at the well heard it where they were.
+  expect(history.hearings.map(({ exit }) => exit)).toEqual([
+    "in",
+    undefined,
+    undefined,
+    "in",
+    undefined,
+    undefined,
+  ]);
   const forged = { kind: "discovered", personaId: ben, objectId: "secret-id" };
   expect(() =>
     replayVisitorSenses(actor, [

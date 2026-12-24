@@ -1369,8 +1369,10 @@ function runKernel(
   // The rule's receipt identifies the firing independently of when it reaches this partition.
   // Only its kernel input binds the revision protected by the command transaction's lock.
   // An owner that keeps the partition live hands the kernel its live world, so the act decodes and
-  // encodes only what it touches. A kernel a test supplies runs on a state of its own, as it always did.
-  const live = kernel === executeWorldKernel ? locked.live : undefined;
+  // encodes only what it touches. A visitor's act reads the state whole, and stores its clock only with
+  // a change of its own, so it runs beside the live world. A kernel a test supplies runs on a state of
+  // its own, as it always did.
+  const live = kernel === executeWorldKernel && !visit ? locked.live : undefined;
   const world = live?.begin(behavior);
   const run: WorldKernel =
     world === undefined
@@ -1575,12 +1577,14 @@ function runKernel(
         result.play.target,
       );
       if (!played.ok) return visitorRefusal(played);
-      const { objectId, kind, text, assetId } = played.media;
+      const { objectId, kind, text, assetId, mediaId } = played.media;
       const append = appendControl(
         request,
         locked,
         VISITOR_MEDIA,
-        { objectId, spaceId, kind, text, ...(assetId !== undefined && { assetId }) },
+        mediaId !== undefined
+          ? { objectId, spaceId, kind, mediaId }
+          : { objectId, spaceId, kind, text, ...(assetId !== undefined && { assetId }) },
         undefined,
         spaceId,
         state.simulationTime,

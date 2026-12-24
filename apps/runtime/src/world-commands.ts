@@ -71,6 +71,7 @@ import {
   decodeOpaqueId,
   isAuthoringCommandType,
   type SceneCueKind,
+  type SpaceId,
   type SpaceUsageAdmissionSource,
   type WorldModeState,
   type WorldPersonaId,
@@ -84,16 +85,19 @@ import {
   type RuleDefinition,
   SPATIAL_MAX_TIME,
   WORLD_COMMAND_DEFINITIONS,
+  type WorldState,
 } from "@clockgrove/domain";
 import {
-  audibleStandingSounds,
   burningSpaces,
   commonsVisitorMap,
   decideVisitorAction,
   emptyVisitorSenses,
   executeWorldKernel,
+  type HeardSound,
+  heardStandingSounds,
   lookAsVisitor,
   sha256Hex,
+  standingSoundHeard,
   visitorDark,
   worldContinuousAt,
 } from "@clockgrove/kernel";
@@ -158,7 +162,12 @@ import {
 type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   readonly inventory?: readonly string[];
   readonly sounds?: readonly string[];
-  readonly soundChanges?: Awaited<ReturnType<typeof currentVisitorSenses>>["soundChanges"];
+  /** Each of `sounds` by its description, never its id, with the exit a distant one comes through. */
+  readonly heard?: readonly HeardSound[];
+  /** Each change names its sound, and the exit it was heard through, as `heard` does. */
+  readonly soundChanges?: readonly (Awaited<
+    ReturnType<typeof currentVisitorSenses>
+  >["soundChanges"][number] & { readonly sound?: string; readonly exit?: string })[];
   /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
   readonly people?: readonly ReturnType<typeof publicVisitor>[];
   /** For a guest looker: the exits a move through would be accepted now, in exit order. */
@@ -538,6 +547,56 @@ export function publicVisitor(personaId: string) {
   return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor", kind: "visitor" } as const;
 }
 
+/** A sound change as the journal recorded it: which sound, where it was heard and from which exit. */
+type HeardChange = {
+  readonly soundId: string;
+  readonly spaceId: SpaceId;
+  readonly exit: string | undefined;
+};
+
+/**
+ * What a visitor hears where they are, and each change they heard, by the sound's description. A
+ * change keeps the exit it was heard through then, wherever its source is now.
+ */
+function heardIn(
+  policy: Parameters<typeof heardStandingSounds>[0],
+  spaceId: SpaceId,
+  state: WorldState,
+  history: Awaited<ReturnType<typeof currentVisitorSenses>>,
+  changed: ReadonlyMap<string, HeardChange>,
+) {
+  const heard = heardStandingSounds(
+    policy,
+    spaceId,
+    new Set(burningSpaces(state, history.senses)),
+    state,
+  );
+  const declared = new Map(policy.standingSounds?.map((sound) => [sound.id, sound]));
+  return {
+    sounds: heard.map(({ text }) => text),
+    heard,
+    soundChanges: history.soundChanges.map((change) => {
+      const hearing = changed.get(change.eventId);
+      if (hearing === undefined) return change;
+      const { soundId, spaceId: at } = hearing;
+      const source = declared.get(soundId);
+      const sound = source?.description;
+      // A hearing journaled before its exit was recorded: a sound of a place is still where it was,
+      // but where a thing's sound came from then is not known.
+      const exit =
+        hearing.exit ??
+        (source?.entityId === undefined
+          ? standingSoundHeard(policy, soundId, at, state)?.exit
+          : undefined);
+      return {
+        ...change,
+        ...(sound === undefined ? {} : { sound }),
+        ...(exit === undefined ? {} : { exit }),
+      };
+    }),
+  };
+}
+
 export class PostgreSqlCommandOwner {
   constructor(
     private readonly client: PostgreSqlClient,
@@ -694,12 +753,21 @@ export class PostgreSqlCommandOwner {
       simulationTime,
       anchor ?? undefined,
     );
+    const changed = new Map<string, HeardChange>();
     const history =
       anchor !== null && usesVisitorSenses(policy)
-        ? await currentVisitorSenses(this.client, authorization, visitor, state.coveredHeadSequence)
+        ? await currentVisitorSenses(
+            this.client,
+            authorization,
+            visitor,
+            state.coveredHeadSequence,
+            undefined,
+            (_sequence, _time, { eventId }, spaceId, soundId, exit) =>
+              changed.set(eventId, { soundId, spaceId, exit }),
+          )
         : undefined;
     const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };
-    return { policy, anchor, possessions, observer, history };
+    return { policy, anchor, possessions, observer, history, changed };
   }
 
   private async projectLook(
@@ -710,7 +778,8 @@ export class PostgreSqlCommandOwner {
     const { personaId } = visitor;
     const guest = isWorldGuest(context);
     const { commons } = state.document.state;
-    const { policy, anchor, possessions, observer, history } = await this.visitorSight(read);
+    const { policy, anchor, possessions, observer, history, changed } =
+      await this.visitorSight(read);
     const view = lookAsVisitor(policy, anchor, state.document.state, possessions, observer);
     if (!view.ok) return view;
     // Only a shared guest's look lists who is here: a signed-in visitor's look keeps its
@@ -774,15 +843,7 @@ export class PostgreSqlCommandOwner {
           observer,
         ),
       }),
-      ...(history && {
-        sounds: audibleStandingSounds(
-          policy,
-          view.spaceId,
-          new Set(burningSpaces(state.document.state, history.senses)),
-          state.document.state,
-        ),
-        soundChanges: history.soundChanges,
-      }),
+      ...(history && heardIn(policy, view.spaceId, state.document.state, history, changed)),
     };
   }
 
@@ -1536,6 +1597,12 @@ export class PostgreSqlCommandOwner {
       `route:${input.scope.spaceId}:${authorization.principalId}`,
       route,
     ) ?? route());
+    const visitors = async () =>
+      this.carryingVisitors(
+        authorization,
+        input.scope,
+        await this.reader.installedResources(authorization, input.scope, ["policies", "spaces"]),
+      );
     const previewHead = previewPrefix
       ? await this.reader.clockOwner(input.scope, ownerGeneration, undefined, context.correlationId)
       : undefined;
@@ -1656,14 +1723,10 @@ export class PostgreSqlCommandOwner {
           : {}),
         ...(isVisitorCommand(command.type)
           ? {
-              visitors: await this.carryingVisitors(
-                authorization,
-                input.scope,
-                await this.reader.installedResources(authorization, input.scope, [
-                  "policies",
-                  "spaces",
-                ]),
-              ),
+              visitors: await (place?.journal.remember(
+                `visitors:${input.scope.worldId}:${authorization.principalId}`,
+                visitors,
+              ) ?? visitors()),
             }
           : {}),
         ...(kernel ? { kernel } : {}),

@@ -373,6 +373,7 @@ const refusalCodes = [
   "not-yours",
   "not-owner",
   "not-broken",
+  "would-fall",
   "no-harm",
   "too-laden",
   "too-wide",
@@ -593,6 +594,10 @@ function knowHowCause(value: unknown, path: string) {
   }
 }
 
+/** A standing sound as heard from a place: by its description, with the exit it comes through. */
+export const decodeHeardSound = fields({ sound: string, text: string }, { exit: string });
+export type HeardSound = ReturnType<typeof decodeHeardSound>;
+
 /** A plain fact the visitor's senses reach, as data and in words. */
 const knownFact = fields({
   subject: string,
@@ -630,6 +635,8 @@ export const decodePrivateGameAnswer = fields(
     refusal,
     ruling: decodeRefereeRuling,
     sounds: list(string),
+    /** Each of `sounds` by its description, with the exit a distant one comes through. */
+    heard: list(decodeHeardSound),
     found: list(fields({ id: string, name: string }, reading)),
     /** The recorded character choices behind the turn, live or with models off. */
     explanations: list(string),
@@ -687,13 +694,23 @@ export const decodePrivateGameAnswer = fields(
     /** In a lit place of an ordinary game: a forced fastening here, and prints in soft ground. */
     traces: list(fields({ kind: choice("forced", "prints"), text: string })),
     changes: list(
-      fields({
-        kind: sound,
-        text: string,
-        cause: nonNegativeInteger,
-        act: choice(...actions),
-        position: nonNegativeInteger,
-      }),
+      fields(
+        {
+          kind: sound,
+          text: string,
+          cause: nonNegativeInteger,
+          act: choice(...actions),
+          position: nonNegativeInteger,
+        },
+        { sound: string, exit: string },
+      ),
+    ),
+    /** The sound changes others' actions made the visitor hear since their own last action. */
+    heardSince: list(
+      fields(
+        { kind: sound, text: string, cause: nonNegativeInteger, position: nonNegativeInteger },
+        { act: choice(...actions), sound: string, exit: string },
+      ),
     ),
   },
 );
@@ -868,11 +885,21 @@ const thingChange = fields(
     thing: string,
     cause: positiveInteger,
     act: string,
-    how: choice("blow", "fall", "load", "wear", "mend", "restore", "fire"),
+    how: choice("blow", "fall", "load", "wear", "mend", "restore", "fire", "collapse"),
     to: string,
   },
-  // `by` is missing only for a fire no visitor set.
-  { by: string, from: string, pieces: list(string), spilled: list(string), used: string },
+  {
+    // Missing only for a fire no visitor set, and what it brought down.
+    by: string,
+    from: string,
+    pieces: list(string),
+    spilled: list(string),
+    used: string,
+    // In a collapse: the change before this one; for a fallen part, where it came to rest.
+    after: string,
+    on: string,
+    place: string,
+  },
 );
 /** What the reader may know of a thing's changes, and the condition it shows them now. */
 export const decodePrivateGameThingHistory = fields(
@@ -1017,6 +1044,7 @@ function entry(value: unknown, path: string) {
       "hint",
       "left",
       "recalled",
+      "warned",
     ],
     path,
   );
@@ -1053,6 +1081,9 @@ function entry(value: unknown, path: string) {
         );
       return result;
     }
+    // The visitor was warned this act would bring parts down; repeated next, it goes ahead.
+    case "warned":
+      return fields({ kind: choice(kind), action: journaledAction }, visit)(value, path);
     case "hearing":
       return fields({ kind: choice(kind), cause: nonNegativeInteger, text: string, change: sound })(
         value,

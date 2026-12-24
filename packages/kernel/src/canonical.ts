@@ -1,4 +1,7 @@
-import { encodeCanonicalNode as canonicalNode } from "@clockgrove/contracts";
+import {
+  encodeCanonicalNode as canonicalNode,
+  encodeCanonicalNodeJson,
+} from "@clockgrove/contracts";
 
 export { canonicalNode };
 
@@ -6,7 +9,7 @@ export const CANONICAL_ENCODING_VERSION = "clockgrove-canonical-v1";
 
 /** Versioned, type-preserving JSON. Ordering is UTF-16 code-unit order, never locale order. */
 export function canonicalSerialize(value: unknown): string {
-  return serializeNode(canonicalNode(value));
+  return `[${JSON.stringify(CANONICAL_ENCODING_VERSION)},${encodeCanonicalNodeJson(value)}]`;
 }
 
 /** SHA-256 consumers hash these exact UTF-8 bytes outside the pure kernel boundary. */

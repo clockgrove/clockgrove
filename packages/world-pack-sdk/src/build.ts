@@ -190,23 +190,49 @@ function recordedSource(
   };
 }
 
+async function buildValidated(
+  validated: Awaited<ReturnType<typeof validateWorldPackSource>>,
+  source: unknown,
+  ports: WorldPackPorts,
+): Promise<WorldPackBuild> {
+  const materialClasses = await classifyMaterials(
+    validated.freeTextMaterials,
+    validated.materialClasses,
+    ports.materialDecision,
+  );
+  const facts = await proposeFacts(validated.factSubjects, validated.facts, ports.factProposal);
+  const elementClasses = await sortMaterials(facts, validated.elementClasses, ports.materialSort);
+  return assemble(validated.pack, materialClasses, facts, elementClasses, source, ports);
+}
+
 /** Validates complete source and builds the immutable, content-addressed artifact reference. */
 export async function buildWorldPack(
   source: unknown,
   ports: WorldPackPorts,
 ): Promise<WorldPackResult<WorldPackBuild>> {
   try {
-    const validated = await validateWorldPackSource(source, ports);
-    const materialClasses = await classifyMaterials(
-      validated.freeTextMaterials,
-      validated.materialClasses,
-      ports.materialDecision,
-    );
-    const facts = await proposeFacts(validated.factSubjects, validated.facts, ports.factProposal);
-    const elementClasses = await sortMaterials(facts, validated.elementClasses, ports.materialSort);
     return {
       ok: true,
-      value: await assemble(validated.pack, materialClasses, facts, elementClasses, source, ports),
+      value: await buildValidated(await validateWorldPackSource(source, ports), source, ports),
+    };
+  } catch (error) {
+    return refusal(error);
+  }
+}
+
+/**
+ * `validateWorldPack` and then `buildWorldPack` of the same source, validating it once: the first
+ * refusal of the two, or both values.
+ */
+export async function validateAndBuildWorldPack(
+  source: unknown,
+  ports: WorldPackPorts,
+): Promise<WorldPackResult<{ readonly pack: ValidatedWorldPack; readonly build: WorldPackBuild }>> {
+  try {
+    const validated = await validateWorldPackSource(source, ports);
+    return {
+      ok: true,
+      value: { pack: validated.pack, build: await buildValidated(validated, source, ports) },
     };
   } catch (error) {
     return refusal(error);

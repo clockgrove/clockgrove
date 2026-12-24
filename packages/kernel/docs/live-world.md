@@ -126,7 +126,8 @@ An owner also has, each at the cost of what changed:
 
 `LivePartition` in `@clockgrove/application` is the runtime owner's use of them. The place owner's
 journal steps each act on it and stores the rows `changes()` lists. It keeps the act once queued for
-its write, and puts it back when it is refused, throws or runs another way.
+its write, and puts it back when it is refused, throws or runs another way. A visitor's act reads the
+whole state beside it.
 
 ## The state hash
 

@@ -230,8 +230,8 @@ Mailbox order is admission order only; PostgreSQL assigns canonical order at com
 
 - **Place batches.** A live place's client act, once stepped into its
   [live world](../../packages/kernel/docs/live-world.md#a-live-world) (`PostgreSqlPlaceJournal`),
-  frees the lane, keeping its slot and deadline until its batch commits. Clock and rule controls
-  and due work batch. Clock steps free it during writes.
+  frees the lane, keeping its slot and deadline until its batch commits. All but
+  referee acts and confirmations batch. Clock steps free it during writes.
 
 - **Depth.** A client request beyond `maxDepth` client entries (active included) is refused 503
   `owner_mailbox_full`, as `admission` shows; `depth` counts all.
@@ -1787,3 +1787,5 @@ protected writes routed to an operator, such as an actor's proactive call: `{"pr
 
 Approvals expire after 600 s by default. A pending call that loses its grant, installation, binding or
 membership is refused canonically; restore nothing to approve it.
+
+[word-budget]: # (14830)

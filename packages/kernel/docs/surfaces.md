@@ -111,3 +111,5 @@ flashback tells a surface moment in a fixed sentence:
 - `<zone>'s <channel> moved into <band>.` (or `left every band.`)
 
 `apps/runtime/test/surface-remembers.journey.postgres.test.ts` covers this path end to end.
+
+[word-budget]: # (1050)

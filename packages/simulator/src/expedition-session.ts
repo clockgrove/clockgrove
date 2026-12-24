@@ -1,6 +1,7 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { canonicalBytes } from "@clockgrove/kernel";
 import { bytesEqual } from "./canonical-decode.js";
+import type { ElementChange } from "./elements.js";
 import {
   type bindExpedition,
   type ExpeditionAction,
@@ -23,6 +24,8 @@ export interface ExpeditionView {
 export interface ExpeditionRecord extends Guest {
   readonly command: ExpeditionCommand;
   readonly events: readonly ExpeditionEvent[];
+  /** What caught, went out, burned away, poured or spilled on this turn. */
+  readonly matter?: readonly ElementChange[];
   readonly prompt: ExpeditionView["prompt"];
   readonly state: ExpeditionState;
   readonly position: number;
@@ -64,10 +67,13 @@ export function expeditionGames(
     }
 
     function act(command: ExpeditionCommand): ExpeditionRecord | undefined {
-      if (!commands().includes(command)) return undefined;
+      // A pour or a hold names its things, so it is taken when possible rather than listed.
+      const tends = !prompt && bound.tending(current.state, command) !== undefined;
+      if (!tends && !commands().includes(command)) return undefined;
       const action = prompt && command === "confirm" ? prompt.command : command;
       prompt = null;
       let events: readonly ExpeditionEvent[] = [];
+      let matter: readonly ElementChange[] | undefined;
       switch (action) {
         case "cancel":
         case "confirm":
@@ -92,7 +98,7 @@ export function expeditionGames(
           } else if (saved) current = saved;
           break;
         default: {
-          const turn = step(current.state, action);
+          const turn = step(current.state, action, guestId);
           if (!turn) return undefined;
           const fatal = turn.events.some((event) => event.kind === "death");
           if (fatal && command !== "confirm") {
@@ -102,7 +108,7 @@ export function expeditionGames(
             };
             break;
           }
-          events = turn.events;
+          ({ events, matter } = turn);
           const position = { number: history.length + 1, state: turn.state };
           if (fatal) {
             saved = undefined;
@@ -115,6 +121,7 @@ export function expeditionGames(
         guestId,
         command,
         events,
+        ...(matter && { matter }),
         prompt,
         state: current.state,
         position: current.number,
@@ -152,5 +159,11 @@ export function expeditionGames(
     return game;
   }
 
-  return { initial, actions, turn: step, start: () => session(issuer.issue()), resume };
+  return {
+    initial: bound.plain,
+    actions,
+    turn: step,
+    start: () => session(issuer.issue()),
+    resume,
+  };
 }

@@ -222,9 +222,10 @@ admits accessible `social.told` hearsay, checking subject disclosure. Other hear
 It bypasses RLS, returning only event IDs. Keyed reads under RLS rank up to 20 matches
 (`ts_rank`, in millionths).
 
-`clockgrove.actor_memory_recall` appends, unindexed, what the actor perceived: media words or
-speech it heard (with speaker), JSON-quoted after a no-authority marker; an act's description.
-A whisper only seen or reduced detail gives none.
+`clockgrove.actor_memory_recall` appends, unindexed, its perceptions: media words or
+speech (with speaker), JSON-quoted after a no-authority marker; an act's description.
+A whisper only seen or reduced detail gives none. [Brought words](media-desk.md#its-words)
+stay erasable.
 
 ### Pass failure and timing
 
@@ -405,3 +406,5 @@ perception.
 
 Logs, metrics and analytics name cognitive events by opaque IDs and safe categories only: type, class
 and counts. Raw perception, memory, belief or source text is never logged.
+
+[word-budget]: # (3520)

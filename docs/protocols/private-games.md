@@ -15,7 +15,7 @@ A pack declaring `game.expedition` is played on the same routes too. `move` goes
 `pickup` takes the light or the treasure, `light` and `extinguish` tend the carried light,
 named as their `target` (another target is refused `unusable`), `refill` with the light as `target`
 and the source's place name as `from` fills it there (offered among `actions` at the source; `use`
-does not refill), and `wait` spends a turn. Every expedition answer carries `lightLeft`: the
+does not refill), and `wait` spends a turn, as `pour` and `hold` with a `targetId` do. Every expedition answer carries `lightLeft`: the
 light's `id` and `name`, the `left` and the `capacity`. When the light falls to a third of its
 capacity, rounded up, `sounds` say so once ("The lantern is burning low: 2 of 6 left."), and on the
 turn it burns its last, "The lantern goes out." Taking the treasure while the light is out is
@@ -38,7 +38,9 @@ A cave's answer carries [`light`](#play) like any other: `daylight` in a room no
 `lantern` in a dark room while the player holds the lit lantern, otherwise `dark`. Send
 `extinguish` with the held lantern as its `target` to put it out (another target is refused
 `unusable`, one not carried `not-held`). It is offered wherever `light` is. The lantern burns
-only for the visitor who holds it.
+only for the visitor who holds it. `pour`, and `hold` with a `targetId`, work as in
+[any game](../../packages/simulator/docs/private-game.md#elements-in-caves-and-expeditions), and
+`restore` at home puts back a thing that burned to ash.
 
 With live choices (a local world given a gateway key and `--spend-cap`), each character choice
 an action meets is asked of the model before the turn is stored, within the spending cap. The
@@ -107,8 +109,8 @@ nothing otherwise.
 After each accepted action the journal holds one `perception` entry, `{kind, cause, perception}`,
 for each thing the player noticed in their room: a character's speech (`speech`), act (`act`),
 the tinker's arrival or departure (`arrived`, `left`) and the player's own `say`, from a speaker named
-`you`. `cause` is the position of the action. In an ordinary game whose author turned fire on, a fire's light, smoke
-or sound reaching the player as it begins is `{kind: "fire", sense, text}`, `sense` being `sight`,
+`you`. `cause` is the position of the action. In a game whose author turned fire on, a fire's light, smoke
+or sound reaching the player as it begins, or as they come to one already burning, is `{kind: "fire", sense, text}`, `sense` being `sight`,
 `smell` or `hearing` ([fire, water, heat and cold](../../packages/simulator/docs/private-game.md#fire-water-heat-and-cold)).
 
 Send `GET /perceptions?after=N&waitMs=M` to follow them. It answers
@@ -315,6 +317,39 @@ visitor holds is `not-held`, and one that cannot go back now `unavailable`, as i
 together or held for another ([together](#together)). A game nobody joined
 refuses recall `policy-denied`.
 
+## News while away
+
+A visitor can agree once that the world may tell them when there is news while they are away. It is
+off until they turn it on. `GET /v1/private-games/{gameId}/news` answers their own agreement, and
+`POST` with any of its fields changes those and answers the same:
+
+| Field | Meaning |
+| --- | --- |
+| `on` | Whether signals may be sent. Turning off keeps the other choices. |
+| `kinds` | The kinds they want, from `offered`; needed to turn it on. |
+| `timeZone` | Their IANA time zone, or null. |
+| `quietHours` | Null, or `{startMinute, endMinute}` from their local midnight. Needs a time zone. Equal values disable it. |
+| `limit` | The most signals this game ever sends them, 1 to 256 (default 14: one a day for a guest game's 14 idle days). It cannot go below `used`. |
+| `handle` | Null, or where their app wants signals: opaque text of at most 256 bytes, [screened](sensitive-text.md) as all text is and otherwise never read. |
+| `used` | Signals sent or waiting so far. Read-only. |
+| `offered` | The kinds this world has, as `{kind, description}`. Read-only. |
+
+A game for several visitors offers `letter` (words for them alone), `speech`, `visitor` (someone
+came or left), `act` and `outcome`. A pack that declares rounds offers `turn`. In any other game
+nothing happens while its player is away, so it offers nothing and cannot be turned on. A change that
+cannot be made answers 400 `news-refused` with its `reason`, and one of the wrong shape 400
+`invalid-body`.
+
+The agreement covers every app they play from. It is stored beside the game, never in its journal or
+call records, and no other visitor, nor the world owner, can read it. It is deleted with the game, or
+when they leave it.
+
+The store's `signal(gameId, viewer, kind, eventId)` decides whether they may be told of one event.
+The engine's [delivery policy](channels.md#governed-outbound-delivery) (`evaluateDeliveryPolicy`)
+decides, with the agreement as its consent, so a signal in quiet hours is `delayed`. Ask again with
+the same `eventId` to settle it. If the agreement changed meanwhile it is refused for good, as
+`consent_changed`. Approved and delayed signals count toward `limit`; refused ones do not. Nothing sends signals yet.
+
 ## List retained games
 
 Send `GET /v1/private-games` with the linked world owner's bearer token. The same
@@ -378,7 +413,8 @@ Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. 
 `outcome` (`playing` or `won`), `look`, `light` and `inventory`, and a private game's answer
 `moves`: how many times the player has changed place so far, which tells a light change in the
 dark from a move without naming the place. It may include `sounds`,
-`changes`, `found`, `ruling`, `refusal` and, for a pack with plain facts, `facts`: each fact the
+`changes`, `heardSince` (the sound changes others' actions made the player hear since their own last
+action, with no word of who acted), `found`, `ruling`, `refusal` and, for a pack with plain facts, `facts`: each fact the
 player's senses reach from here as `{subject, fact, senses, value, words}`, where `subject` is a
 listed thing's id, a person's id or `here` for the place, `senses` lists `sight`, `touch`, `smell`,
 `hearing` or `trying`, and `words` says it as a person would. A pack with `carrying` adds
@@ -414,7 +450,7 @@ and a new value needs an owner decision.
 | GET /why?event=N | `{event, cause?}` with the selected journal entry and its cause where recorded |
 | GET /why?chain=ID | `{gameId, guestId, thing, steps}`: the [chain of causes](../../packages/simulator/docs/breakage.md#the-record-and-the-chain) behind a thing the answer shows, or one the player saw change, each step in words only if they perceived it, else `{kind: "missed"}`; any other thing is 404 `unknown-thing`. SDK: `whyChain(gameId, token, thing)`, drawn with `whyPanels` or [as a strip](../../apps/media-desk/docs/media-desk.md#why-strips) |
 | GET /why?refusal=N | `{refusal}` for a past refusal, even after play continues |
-| GET /history?thing=ID | `{changes, shows?}`: `thingHistory` of the thing's pack id (every change without `thing`) as the player may know it, each change's `cause` a position in their own journal. SDK: `thingHistory(gameId, token, thing?)` |
+| GET /history?thing=ID | `{changes, shows?}`: `thingHistory` of the thing's pack id (every change without `thing`) as the player may know it, each change's `cause` a position in their own journal. A part that fell is a `collapse` change with `after` (the change before it), `on` (the part it came to rest on, absent for the ground) and `place`, in the order they fell ([structures](../../packages/simulator/docs/structures.md)). SDK: `thingHistory(gameId, token, thing?)` |
 | POST /act | Answer after one action. For a pack's [test of skill](../../packages/simulator/docs/private-game.md#tests-of-skill), the player's app sends `{"kind": "try", "result", "action"}` with `result` `good`, `fair` or `poor` and a `move`, `pickup`, `drop`, `put`, `use`, `listen`, `touch`, `light` or `extinguish` action; the answer adds `skill: {test, result, source, happens, words}`, and the journal's action entry `skill: {test, result, source}` |
 | POST /undo | Answer after undoing the last active turn, including points and win |
 | POST /start-over or POST /restart | Answer at turn zero under the same game id, retaining history |
@@ -546,7 +582,7 @@ Use public handles for objects. All operands are strings.
 | bar | objectId, targetId |
 | claim | objectId |
 | allow | objectId, personId (the visitor the claimer lets damage it) |
-| restore | objectId (a broken thing's pack id or name; the starter only) |
+| restore | objectId (a broken or burned thing's or fallen part's pack id or name; the starter only; in a cave, a burned thing, any visitor from home, or from anywhere once a game someone joined is won or out of turns) |
 
 The last six play [breakage](../../packages/simulator/docs/breakage.md): their refusals are the
 simulator's codes and reasons. In a game that allows harm, an answer carries `hurt` (`bruised` or
@@ -664,6 +700,7 @@ try one of the actions look lists."; for `referee-budget`, "This world has spent
 for free-form words for now."); the inspecting owner's why and journal, receipts and call records keep the real reason.
 | Characters | `unknown-character`, `not-present`, `declined`, `board-changed` |
 | Expeditions | `confirm` |
+| Structures | `would-fall`: the act would bring parts down on the visitor or someone beside them. The journal keeps `{kind: "warned", action}`; the same act as their next goes ahead ([structures](../../packages/simulator/docs/structures.md#the-warning)) |
 | Holdings | `needs-piece`, `not-held` |
 
 ## Client calls

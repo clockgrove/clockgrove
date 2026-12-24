@@ -223,23 +223,32 @@ export function answerFacts(
   viewer: FactViewer,
   things: readonly ShownThing[],
   people: GameAnswer["people"],
-  /** What a thing's state tells now, by the senses each reaches: wetness, heat and contents. */
-  states: (entity: string) => readonly {
-    readonly fact: PlainFactName;
-    readonly value: PlainFactValue;
-    readonly words: string;
-    readonly senses: readonly FactSense[];
-  }[] = () => [],
+  states?: StatesOf,
 ): KnownFact[] {
   if (!policy.facts?.length) return [];
   const lit = !visitorDark(policy, viewer.spaceId, viewer.state, viewer.senses);
+  return sensedFacts(policy, viewer.spaceId, lit, things, people, states);
+}
+
+/** What a thing's state tells now, by the senses each reaches: wetness, heat and contents. */
+type StatesOf = (entity: string) => readonly {
+  readonly fact: PlainFactName;
+  readonly value: PlainFactValue;
+  readonly words: string;
+  readonly senses: readonly FactSense[];
+}[];
+
+/** `answerFacts` for a game that decides itself whether the visitor sees (`lit`) at `spaceId`. */
+export function sensedFacts(
+  policy: FactPolicy,
+  spaceId: string,
+  lit: boolean,
+  things: readonly ShownThing[],
+  people: GameAnswer["people"],
+  states: StatesOf = () => [],
+): KnownFact[] {
   const sight: readonly FactSense[] = lit ? ["sight"] : [];
-  const known = tell(policy, viewer.spaceId, "here", "place", [
-    ...sight,
-    "touch",
-    "smell",
-    "hearing",
-  ]);
+  const known = tell(policy, spaceId, "here", "place", [...sight, "touch", "smell", "hearing"]);
   for (const { entity, shown } of things) {
     const reached = ownSenses(policy, [...sight, "touch", "smell"]);
     known.push(...tell(policy, entity, shown, "thing", [...sight, "touch", "smell"]));

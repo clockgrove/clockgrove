@@ -271,7 +271,11 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
                               AND NOT e.payload ? 'recipientUnheard')
                         THEN e.payload -> 'text' END)
               WHEN e.event_id IS NOT NULL THEN jsonb_build_object(
-           'kind', e.payload -> 'kind', 'text', e.payload -> 'text', 'objectId', e.payload -> 'objectId') END,
+           'kind', e.payload -> 'kind', 'objectId', e.payload -> 'objectId', 'mediaId', e.payload -> 'mediaId',
+           -- A brought thing's words are in no event: its own row holds them until they are erased (#1930).
+           'text', CASE WHEN e.payload ? 'mediaId' THEN (SELECT to_jsonb(kept.words) FROM clockgrove.media_desk_items AS kept
+                      WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (e.tenant_id, e.world_id, e.payload ->> 'mediaId'))
+                   ELSE e.payload -> 'text' END) END,
          world_policy.policy
     FROM scope
     CROSS JOIN world_policy
@@ -1632,6 +1636,9 @@ CREATE INDEX cognitive_events_direct_episodes ON clockgrove.cognitive_events USI
 CREATE INDEX cognitive_events_episode_source ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'sourceEventId'::text))) WHERE (event_type = 'EpisodeRecorded'::text);
 
 CREATE INDEX cognitive_events_episode_cadence ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, simulation_time DESC) WHERE (event_type = 'EpisodeRecorded'::text);
+
+-- The version of an actor's learned cognition: its newest event that changes what a decision reads.
+CREATE INDEX cognitive_events_learned_version ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, actor_sequence DESC) WHERE (event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'EpisodeAccessibilityChanged'::text, 'EpisodeRecorded'::text]));
 
 CREATE INDEX cognitive_events_relationship_history ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'relationshipId'::text)), (((payload ->> 'revision'::text))::integer)) WHERE ((event_type = 'RelationshipRevised'::text) AND (schema_version = 1));
 

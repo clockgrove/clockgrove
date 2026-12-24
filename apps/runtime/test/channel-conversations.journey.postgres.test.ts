@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import {
   decodeBrowserScope,
   decodeConversationSession,
@@ -75,7 +76,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         session.threadId,
         session.actorId,
         cli.actorId,
-      ]).toEqual(["browser", "fake", "cli", "same-thread", "fixture.keeper", "fixture.keeper"]);
+      ]).toEqual(["default", "fake", "cli", "same-thread", "fixture.keeper", "fixture.keeper"]);
       expect(new Set([browser.sessionId, session.sessionId, cli.sessionId]).size).toBe(3);
       const receipt = decodeTalkReceipt(
         await fake.talk(session.sessionId, "fake-1", "private fake note", {
@@ -233,6 +234,46 @@ it.skipIf(!isNativeWorldOwnerChild())(
         ).trim(),
       ).toBe("1");
 
+      // Issue 2085: the engine lists no channels; any handle carries a conversation, kept off the journal.
+      const handle = "+1 555 0100@news.any-app.example";
+      const open = (channel: string) =>
+        post("/v1/runtime/conversations/create", { actorId: "fixture.keeper", channel });
+      const opaque = decodeConversationSession((await open(handle)).body);
+      expect(opaque.channel).toBe(handle);
+      const heard = { sessionId: opaque.sessionId, messageId: "opaque-1", text: "any app" };
+      expect((await post("/v1/runtime/talk", heard)).status).toBe(200);
+      expect((await open("x".repeat(257))).status).toBe(400);
+      expect(
+        (
+          await owner.sql(`SELECT
+        (SELECT request#>>'{channelBinding,channel}' FROM clockgrove.deliveries
+          WHERE session_id='${opaque.sessionId}') || '/' ||
+        (SELECT count(*) FROM clockgrove.events e WHERE strpos(e::text,'news.any-app.example')>0)
+      `)
+        ).trim(),
+      ).toBe(`${handle}/0`);
+
+      // A thread opened before the upgrade without naming a channel is stored as `browser`. Run the
+      // released upgrade over such rows: a retry that names none still reaches the same session.
+      const create = (fields: object) =>
+        post("/v1/runtime/conversations/create", { actorId: "fixture.keeper", ...fields });
+      const before = [];
+      for (const threadId of ["kept", "gone"])
+        before.push(
+          decodeConversationSession((await create({ channel: "browser", threadId })).body)
+            .sessionId,
+        );
+      await owner.sql(`ALTER TABLE clockgrove.channel_bindings DROP COLUMN unnamed;
+        ${await readFile(new URL("../../../db/migrations/29.sql", import.meta.url), "utf8")}`);
+      for (const channel of [{}, { channel: "browser" }])
+        expect(
+          decodeConversationSession((await create({ ...channel, threadId: "kept" })).body)
+            .sessionId,
+        ).toBe(before[0]);
+      await post("/v1/runtime/conversations/delete", { sessionId: before[1] });
+      expect((await create({ threadId: "gone" })).body).toMatchObject({
+        error: "channel_thread_reused",
+      });
       const agent = (fields: object) =>
         post("/actor-agent", {
           scope: owner.scope,

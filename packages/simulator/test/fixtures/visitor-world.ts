@@ -84,6 +84,12 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
       ...(recording && { entities: policy.entities.map((entity) => entity.id === "beacon.chest" ? {
         ...entity, media: { kind: "recording", transcript: RECORDING },
       } : entity) }),
+      // Its visitors may bring a photo that becomes a print and a recording that becomes a cassette.
+      ...(recording && { bringing: {
+        level: "words",
+        photograph: { becomes: "a print", needsLight: true, perVisitor: 3, worldTotal: 9 },
+        recording: { becomes: "a cassette", needsPlayer: false, perVisitor: 3, worldTotal: 9 },
+      } }),
       eventPhrasing: [
         { type: "containment.removed", text: "{target} drops {actor}. {actorDescription}" },
         { type: "containment.transferred", text: "A".repeat(4096) },

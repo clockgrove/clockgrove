@@ -82,7 +82,12 @@ export interface VisitorMap {
       readonly description?: string;
       readonly assetId?: string;
       readonly playerId?: string;
-      readonly needsLight?: true;
+      /** Absent, a photograph or film needs light and a recording doesn't. */
+      readonly needsLight?: boolean;
+      /** Any working thing the world names as some medium's player will do. */
+      readonly needsPlayer?: true;
+      /** A brought thing's desk item: its words are kept beside the journal, never in this map. */
+      readonly mediaId?: string;
     };
   })[];
 }

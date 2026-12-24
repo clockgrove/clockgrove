@@ -163,3 +163,5 @@ principalId, objectId, kind, quantity}` (see
 - A refund journals `resource.purchase-refunded`, removing the smaller of `quantity` and what the
   holder holds of that kind (0 if the holder is gone or holds another kind). It is never refused for
   lack of material.
+
+[word-budget]: # (1440)

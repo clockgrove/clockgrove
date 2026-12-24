@@ -91,6 +91,7 @@ function watchedMixer() {
   const mixed: string[][] = [];
   const mixer: Mixer = {
     seconds: real.seconds,
+    cut: real.cut,
     mix(parts, files, options) {
       mixed.push(parts.map(({ file }) => sha(files.get(file) as Uint8Array)));
       return real.mix(parts, files, options);

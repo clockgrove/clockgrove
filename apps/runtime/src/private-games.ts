@@ -44,6 +44,7 @@ import {
 } from "./personal-details.js";
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import { gameEventQuery } from "./private-game-events.js";
+import { NEWS_KINDS, offeredNews, parseNewsChange } from "./private-game-news.js";
 import {
   type GameStore,
   type GuestActionStep,
@@ -147,6 +148,7 @@ const rules = new Map(
     "not-owner": "Claimer or game starter",
     "not-broken": "Broken thing to restore",
     "no-harm": "Bodies unharmed",
+    "would-fall": "Warning before bringing parts down",
     "too-laden": "A heavy load on a climb or a tight way",
     "too-wide": "A way's width",
     "no-footing": "Firm ground for a cart",
@@ -556,6 +558,12 @@ function expectedRefusal(event: Extract<GameEvent, { kind: "action" }>["event"],
   return event.warned === true ? code === "confirm" : event.command === "cancel";
 }
 
+/** What starting the game journaled: its start and what the starter then perceived, as a fire. */
+function openingOf(journal: readonly GameEvent[]) {
+  const end = journal.findIndex(({ kind }, index) => index > 0 && kind !== "perception");
+  return end < 0 ? journal : journal.slice(0, end);
+}
+
 function replayPrefix(
   game: ReturnType<ReturnType<typeof createPrivateGameWorld>["start"]>,
   journal: readonly GameEvent[],
@@ -574,6 +582,13 @@ function replayPrefix(
         const { refusal } = answer;
         if (refusal && !expectedRefusal(entry.event, refusal.code))
           throw new Error("Inconsistent game journal");
+        break;
+      }
+      case "warned": {
+        // The warning met again, so that the act repeated next goes ahead, as on resume.
+        const answer = game.act(entry.action, undefined, !turns);
+        turns?.set(index + 1, answer);
+        if (answer.refusal?.code !== "would-fall") throw new Error("Inconsistent game journal");
         break;
       }
       case "undo":
@@ -807,7 +822,7 @@ export function openPrivateGames(options: {
     let guestId = viewer;
     const replayer = { issue: () => ({ gameId: crypto.randomUUID(), guestId }) };
     const world = createPrivateGameWorld(options.definition, replayer);
-    const game = world.resume(replayer, journal.slice(0, 1));
+    const game = world.resume(replayer, openingOf(journal));
     const starter = journal[0]?.kind === "started" ? journal[0].guestId : viewer;
     const as = (by: string | undefined) => game.visitor(by ?? starter) ?? game;
     const answers: GameAnswer[] = [];
@@ -826,8 +841,13 @@ export function openPrivateGames(options: {
           if ("refusal" in as(entry.by).hint(entry.screen))
             throw new Error("Inconsistent hint request");
           break;
-        case "action": {
-          const answer = as(entry.by).act(journaledAction(entry), entry.decisions);
+        case "action":
+        case "warned": {
+          // A warning is met again, so that the act repeated next goes ahead, as on resume.
+          const answer =
+            entry.kind === "action"
+              ? as(entry.by).act(journaledAction(entry), entry.decisions)
+              : as(entry.by).act(entry.action);
           if ((entry.by ?? starter) === viewer) answers.push(answer);
           break;
         }
@@ -846,7 +866,8 @@ export function openPrivateGames(options: {
     const mine = as(viewer);
     const turns = new Map<number, GameAnswer>();
     for (const [index, { entry }] of mine.history().entries())
-      if (entry.kind === "action") turns.set(index + 1, answers[turns.size]!);
+      if (entry.kind === "action" || entry.kind === "warned")
+        turns.set(index + 1, answers[turns.size]!);
     return { game: mine, turns };
   }
   const waiters = new Map<string, Set<() => void>>();
@@ -1337,6 +1358,9 @@ export function openPrivateGames(options: {
     // A visitor leaves a shared game, or the leading visitor removes another.
     const departure =
       request.method === "POST" && (operation === "leave" || operation === "remove");
+    // A visitor's own agreement to be told of news while they are away (issue 2085).
+    const news =
+      (request.method === "GET" || request.method === "POST") && operation === "news" && !!id;
     const write =
       request.method === "POST" &&
       ["act", "undo", "start-over", "restart", "calls", "hint", "assists"].includes(operation);
@@ -1350,7 +1374,7 @@ export function openPrivateGames(options: {
       !join &&
       !list &&
       !worldCosts &&
-      !(id && (read || write || copy || resume || complete || invitations || departure))
+      !(id && (read || write || copy || resume || complete || invitations || departure || news))
     )
       return json({ error: "unknown-route" }, 404);
 
@@ -1513,6 +1537,23 @@ export function openPrivateGames(options: {
       authoredValues,
     );
     if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
+    if (news && id) {
+      const change = request.method === "POST" ? parseNewsChange(text ?? "[]") : undefined;
+      if (request.method === "POST" && !change)
+        return json(
+          { error: text === undefined ? "request-too-large" : "invalid-body" },
+          text === undefined ? 413 : 400,
+        );
+      const offered = offeredNews(options.definition.policy.game);
+      const kept = store.news(id, owner, offered, change);
+      if (!kept) return missing();
+      if (typeof kept === "string") return refused({ code: "news-refused", reason: kept }, 400);
+      return json({
+        ...kept.agreement,
+        used: kept.used,
+        offered: offered.map((kind) => ({ kind, description: NEWS_KINDS[kind] })),
+      });
+    }
     if (complete && id) {
       const target = ACTION_ID.test(complete[2]!) ? complete[2]! : Number(complete[2]);
       let value: ReturnType<typeof completion>;
@@ -2145,7 +2186,7 @@ export function openPrivateGames(options: {
               const { game, turns } = sharedReplay(saved.journal, owner);
               return result(guestRecap(game, rulesOfPlay, turns));
             }
-            const game = world.resume(issuer, saved.journal.slice(0, 1));
+            const game = world.resume(issuer, openingOf(saved.journal));
             const turns = new Map<number, GameAnswer>();
             replayPrefix(game, saved.journal, turns);
             return result(guestRecap(game, rulesOfPlay, turns));

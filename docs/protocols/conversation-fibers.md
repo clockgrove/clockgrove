@@ -428,3 +428,5 @@ style text in its `personality/communication-style:` label, and its SHA-256 text
 bounded style in the manifest lets replay reproduce the turn after later component edits. The
 entry consumes the existing token budget; absent Personality adds no entry. Scripted Talk prefixes
 its ordinary answer with the admitted style, deterministically; command proposals are unchanged.
+
+[word-budget]: # (3830)

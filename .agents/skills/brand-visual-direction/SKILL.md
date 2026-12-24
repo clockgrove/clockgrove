@@ -40,3 +40,5 @@ Follow `BRAND.md` §9 (voice) and §10 (naming).
 ## Output
 
 For creative work, give a brief: world state, focal action, micro-stories, causal evidence, composition, rendering, constraints. For a review, name the `BRAND.md` and `STYLE.md` rules the work meets or breaks.
+
+[word-budget]: # (420)

@@ -2,6 +2,7 @@ import { type CaveRules, parseCave } from "./cave.js";
 import { fail } from "./errors.js";
 import { type Fastening, parseFastenings } from "./fastenings.js";
 import { parseRounds, type RoundRules } from "./rounds.js";
+import { parseStructure, type StructurePart } from "./structures.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
 import type { VisitorPolicy } from "./visitor-policy.js";
 
@@ -151,6 +152,8 @@ export interface PrivateGameRules {
   /** Bodies may be harmed; each player must agree to it when they start or join. */
   readonly harm?: true;
   readonly fastenings?: readonly Fastening[];
+  /** Parts that hold each other up; take one away and what it carried may fall. */
+  readonly structure?: readonly StructurePart[];
   readonly knowHow?: readonly KnowHowRule[];
   readonly tiredness?: TirednessRule;
   readonly holdings?: PrivateGameHoldings;
@@ -502,22 +505,26 @@ export function parseGame(
       knowHow,
       ordinary,
     );
+  if (isRecord(value) && Object.hasOwn(value, "fire") && value.fire !== true)
+    fail(code, `${path}.fire`, "expected true; omit fire to leave it off");
+  const fire = isRecord(value) && value.fire === true && { fire: true as const };
   if (isRecord(value) && Object.hasOwn(value, "cave")) {
     // A cave may seat several visitors, as any private game may.
-    exact(value, ["cave"], ["characters", "visitors"], path, code);
+    exact(value, ["cave"], ["characters", "fire", "visitors"], path, code);
     const cave = parseCave(value.cave, `${path}.cave`, visitor);
     const parsed = Object.hasOwn(value, "characters") ? characters(value.characters) : undefined;
     if (parsed) playedCharacters({ cave }, parsed, visitor.entities, `${path}.characters`);
     return {
       cave,
       ...(parsed && { characters: parsed }),
+      ...fire,
       ...(Object.hasOwn(value, "visitors") && {
         visitors: parseVisitors(value.visitors, `${path}.visitors`),
       }),
     };
   }
   if (isRecord(value) && Object.hasOwn(value, "expedition")) {
-    exact(value, ["expedition"], ["characters"], path, code);
+    exact(value, ["expedition"], ["characters", "fire"], path, code);
     const at = `${path}.expedition`;
     const rules = exact(
       value.expedition,
@@ -559,10 +566,10 @@ export function parseGame(
       retreat: text(rules.retreat, `${at}.retreat`, code),
       urgent: text(rules.urgent, `${at}.urgent`, code),
     };
-    if (!Object.hasOwn(value, "characters")) return { expedition };
+    if (!Object.hasOwn(value, "characters")) return { expedition, ...fire };
     const parsed = characters(value.characters);
     playedCharacters({ expedition }, parsed, visitor.entities, `${path}.characters`);
-    return { expedition, characters: parsed };
+    return { expedition, characters: parsed, ...fire };
   }
   const game = exact(
     value,
@@ -579,6 +586,7 @@ export function parseGame(
       "rounds",
       "harm",
       "fastenings",
+      "structure",
       "knowHow",
       "tiredness",
       "holdings",
@@ -588,8 +596,6 @@ export function parseGame(
     path,
     code,
   );
-  if (Object.hasOwn(game, "fire") && game.fire !== true)
-    fail(code, `${path}.fire`, "expected true; omit fire to leave it off");
   function fact(raw: unknown, at: string): GameFact {
     if (!isRecord(raw)) fail(code, at, "expected a game event");
     const kind = raw.kind;
@@ -793,7 +799,7 @@ export function parseGame(
       fail(code, `${path}.win`, "the win cannot wait on a good or poor try");
   }
   return {
-    ...(game.fire === true && { fire: true as const }),
+    ...fire,
     ...(Object.hasOwn(game, "hints") && { hints: parseHints(game.hints, `${path}.hints`, ids) }),
     ...(points && { points }),
     ...(maximumScore !== undefined && { maximumScore }),
@@ -810,6 +816,9 @@ export function parseGame(
     ...(skillTests && { skillTests }),
     ...(Object.hasOwn(game, "fastenings") && {
       fastenings: parseFastenings(game.fastenings, `${path}.fastenings`, visitor),
+    }),
+    ...(Object.hasOwn(game, "structure") && {
+      structure: parseStructure(game.structure, `${path}.structure`, visitor),
     }),
     ...(knowHow && { knowHow }),
     ...(tiredness && { tiredness }),

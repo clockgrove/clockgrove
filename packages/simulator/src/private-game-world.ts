@@ -8,6 +8,7 @@ import {
   WORLD_HEADER_KEY,
   WORLD_HEADER_TABLE,
 } from "@clockgrove/kernel";
+import type { Elements } from "./elements.js";
 
 type Holder = MobilityState["possessions"][number]["holder"];
 
@@ -116,16 +117,22 @@ export class GameWorld implements GameRows {
 }
 
 /**
- * The rows of a cave or an expedition, which tracks only the things its rules move: `rest` in the
- * header row and one row per thing saying where it is or who has it.
+ * The rows of a cave or an expedition, which tracks only the things its rules move and the things
+ * the elements act on: one row per thing, saying where it is or who has it and what the elements
+ * made of it, and the rest of `state` in the header row.
  */
-export function trackedRows(rest: object, things: Iterable<readonly [string, unknown]>): GameRow[] {
+export function trackedRows(
+  { elements, ...rest }: { readonly elements?: Elements },
+  locations: Iterable<readonly [string, unknown]>,
+): GameRow[] {
+  const { things = {}, ...spread } = elements ?? {};
+  const rows = new Map<string, object>();
+  for (const [objectId, location] of locations) rows.set(objectId, { objectId, location });
+  for (const [objectId, made] of Object.entries(things))
+    rows.set(objectId, { objectId, ...rows.get(objectId), elements: made });
   return [
-    [WORLD_HEADER_TABLE, WORLD_HEADER_KEY, rest],
-    ...Array.from(
-      things,
-      ([objectId, at]): GameRow => ["thing", objectId, { objectId, location: at }],
-    ),
+    [WORLD_HEADER_TABLE, WORLD_HEADER_KEY, elements ? { ...rest, elements: spread } : rest],
+    ...Array.from(rows, ([objectId, row]): GameRow => ["thing", objectId, row]),
   ];
 }
 

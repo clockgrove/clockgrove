@@ -87,6 +87,12 @@ import {
   type VisitorCommandResult,
   visitorRequest,
 } from "./visitor-commands.js";
+import {
+  decodeWorldLook,
+  decodeWorldPerceptions,
+  type WorldLook,
+  type WorldPerception,
+} from "./world-turn.js";
 
 /**
  * A refused request: its status and, when the answer named one, its reason (a 401's
@@ -343,6 +349,8 @@ type ObservationEndpoint =
   | "/v1/runtime/entity"
   | "/v1/runtime/flashback"
   | "/v1/runtime/flashback/marks"
+  | "/v1/runtime/guests/perceptions"
+  | "/v1/runtime/visitors/look"
   | "/v1/runtime/visitors/map"
   | "/v1/runtime/view-trace"
   | "/v1/runtime/why"
@@ -614,6 +622,44 @@ export class WorldClient {
         scope,
         signal,
         decodeVisitorMap,
+        trace,
+      ),
+    );
+  }
+
+  /** What the visitor perceives where they are in the shared world. */
+  readVisitorLook(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    signal: AbortSignal,
+    options?: TraceOptions,
+  ): Traced<WorldLook> {
+    return traceCall(options, (trace) =>
+      this.read(
+        "/v1/runtime/visitors/look",
+        credential,
+        { version: 1, ...scope },
+        signal,
+        decodeWorldLook,
+        trace,
+      ),
+    );
+  }
+
+  /** What a shared guest perceived since they last asked, oldest first; each is told once. */
+  readGuestPerceptions(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    signal: AbortSignal,
+    options?: TraceOptions,
+  ): Traced<readonly WorldPerception[]> {
+    return traceCall(options, (trace) =>
+      this.read(
+        "/v1/runtime/guests/perceptions",
+        credential,
+        { version: 1, ...scope },
+        signal,
+        decodeWorldPerceptions,
         trace,
       ),
     );

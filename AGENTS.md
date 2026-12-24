@@ -11,7 +11,7 @@ Start from the Documentation map and read only the contract for the package or s
 - `packages/kernel`: [random streams](packages/kernel/docs/random-streams.md), [evidence](packages/kernel/docs/evidence.md), [executor](packages/kernel/docs/executor.md), [containment](packages/kernel/docs/containment.md), [carrying](packages/kernel/docs/carrying.md), [together](packages/kernel/docs/together.md), [spatial movement](packages/kernel/docs/spatial-movement.md), [perception](packages/kernel/docs/perception.md), [visitor senses](packages/kernel/docs/visitor-senses.md), [commons](packages/kernel/docs/commons.md), [salience](packages/kernel/docs/salience.md), [beliefs](packages/kernel/docs/beliefs.md), [relationships](packages/kernel/docs/relationships.md), [scheduler](packages/kernel/docs/scheduler.md), [environment](packages/kernel/docs/environment.md), [ecology](packages/kernel/docs/ecology.md), [wellbeing](packages/kernel/docs/wellbeing.md), [utility decisions](packages/kernel/docs/utility-decisions.md), [lifecycle](packages/kernel/docs/lifecycle.md), [rules](packages/kernel/docs/rules.md), [surfaces](packages/kernel/docs/surfaces.md), [live rows](packages/kernel/docs/live-world.md).
 - `packages/model-gateway`: [model gateway](packages/model-gateway/docs/model-gateway.md).
 - `packages/persistence`: [database runbook](docs/runbooks/database.md).
-- `packages/simulator`: [genesis](packages/simulator/docs/genesis.md), [verification](packages/simulator/docs/verification.md), [scenarios](packages/simulator/docs/scenarios.md), [incremental execution](packages/simulator/docs/incremental-execution.md), [in-page host](packages/simulator/docs/in-page-host.md), [private games](packages/simulator/docs/private-game.md), [rounds](packages/simulator/docs/rounds.md), [breakage](packages/simulator/docs/breakage.md), [conformance](packages/simulator/docs/conformance.md), [CLI](packages/simulator/docs/cli.md), [world brief](packages/simulator/docs/world-brief.md), [made worlds](packages/simulator/docs/made-worlds.md), [refusal codes](packages/simulator/docs/refusal-codes.md), [away report](packages/simulator/docs/away-report.md).
+- `packages/simulator`: [genesis](packages/simulator/docs/genesis.md), [verification](packages/simulator/docs/verification.md), [scenarios](packages/simulator/docs/scenarios.md), [incremental execution](packages/simulator/docs/incremental-execution.md), [in-page host](packages/simulator/docs/in-page-host.md), [private games](packages/simulator/docs/private-game.md), [rounds](packages/simulator/docs/rounds.md), [breakage](packages/simulator/docs/breakage.md), [structures](packages/simulator/docs/structures.md), [conformance](packages/simulator/docs/conformance.md), [CLI](packages/simulator/docs/cli.md), [world brief](packages/simulator/docs/world-brief.md), [made worlds](packages/simulator/docs/made-worlds.md), [refusal codes](packages/simulator/docs/refusal-codes.md), [away report](packages/simulator/docs/away-report.md).
 - `packages/create-clockgrove`: [README](packages/create-clockgrove/README.md), [scaffolding](packages/create-clockgrove/docs/scaffolding.md).
 - `packages/world-toolchain`: [README](packages/world-toolchain/README.md), [distribution](packages/world-toolchain/docs/distribution.md).
 - `packages/testkit`: [fixture soak qualification](packages/testkit/docs/soak.md).
@@ -28,7 +28,7 @@ Start from the Documentation map and read only the contract for the package or s
 ## Documentation conventions
 
 - A new or extended subsystem contract goes in `packages/<package>/docs/<subsystem>.md`, not the package README.
-- A new subsystem document is linked from the package README's `Subsystem contracts` list and the Documentation map.
+- Link a new subsystem document from the package README's `Subsystem contracts` list and the Documentation map.
 - Package READMEs are short human overviews of at most about 150 lines. They change only for user-facing usage.
 - Cross-package protocol contracts live under `docs/protocols/`.
 
@@ -86,3 +86,5 @@ Read `docs/README.md` inside that installed package first, then read the relevan
 
 This block is written and re-added by `turbo` before repository-scoped commands when an AI agent is detected. In the Turborepo source repository, its template is defined in `crates/turborepo-cli/src/cli/agent_guidance.rs`. Removing the managed block while updates are enabled means a later qualifying invocation will add it again. Set `"agentGuidance": false` in the root `turbo.json` or `turbo.jsonc` to opt out; this does not remove an existing block. Keep the block committed with your work to avoid an uncommitted change on the next agent invocation.
 <!-- END:turborepo-agent-rules -->
+
+[word-budget]: # (1505)

@@ -23,6 +23,13 @@ import {
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { loadExpedition } from "../../../packages/simulator/test/fixtures/expedition.js";
+import {
+  bucket,
+  caveSource,
+  expeditionSource,
+  jug,
+  playIn,
+} from "../../../packages/simulator/test/fixtures/played-elements.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import { type GameSql, openGameStore, type SqlValue } from "../src/private-game-store.js";
@@ -198,4 +205,43 @@ it("keeps a row for each thing a cave or an expedition moves", async () => {
       after: { objectId: lamp, location: "carried" },
     }),
   );
+});
+
+it("keeps what the elements make of a thing in that thing's own row", async () => {
+  const facts: Parameters<typeof caveSource>[0] = [
+    ["jug", "material", "clay"],
+    ["jug", "capacity", 4],
+    ["jug", "holds", "water"],
+    ["jug", "amount", 3],
+    ["bucket", "capacity", 2],
+  ];
+  const cave = await playIn(await caveSource(facts));
+  cave.act({ kind: "pickup", objectId: jug });
+  const resumed = cave.world.resume(cave.issuer, cave.session.snapshot().journal);
+  resumed.act({ kind: "pour", objectId: jug, into: bucket });
+  const changes = resumed.gameRows().changes();
+  expect(changes.map(({ table, key }) => `${table} ${key}`).sort()).toEqual([
+    `thing ${bucket}`,
+    `thing ${jug}`,
+    "world header",
+  ]);
+  expect(changes).toContainEqual(
+    expect.objectContaining({
+      key: bucket,
+      after: expect.objectContaining({
+        elements: expect.objectContaining({ holds: "water", amount: 2 }),
+      }),
+    }),
+  );
+  const [header] = changes.filter(({ table }) => table === "world");
+  expect(header!.after).toMatchObject({ elements: { spilled: [{ amount: 1 }] } });
+  expect(header!.after).not.toHaveProperty("elements.things");
+
+  const expedition = await playIn(await expeditionSource(facts));
+  const rows = [...expedition.session.gameRows().all()];
+  expect(rows).toContainEqual([
+    "thing",
+    jug,
+    { objectId: jug, elements: expect.objectContaining({ holds: "water", amount: 3 }) },
+  ]);
 });

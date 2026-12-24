@@ -116,3 +116,5 @@ and the catch-up Workflow live in the runtime (see the
 The `scheduler` section of the [evidence reports](evidence.md#evidence-report-files) records six
 differential pairs (continuous steps vs aggregate, sleep/reactivation, pause/resume, superseded vs
 replacement, retried call, bounded vs unbounded) and seeded sequences from stream `scheduler`.
+
+[word-budget]: # (930)

@@ -90,7 +90,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         [{ principalId: "principal-runtime", personaId: "persona-runtime" }],
       ]);
       expect(session.sessionId).not.toBe(browser.sessionId);
-      expect([session.channel, browser.channel]).toEqual(["cli", "browser"]);
+      expect([session.channel, browser.channel]).toEqual(["cli", "default"]);
       const args = [
         "talk",
         "--session",

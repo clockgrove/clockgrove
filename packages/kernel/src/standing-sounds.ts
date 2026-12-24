@@ -101,12 +101,22 @@ export function standingSoundActive(
   return origin !== undefined && !silent(policy, sound, origin, burning);
 }
 
-export function audibleStandingSounds(
+/** A standing sound as heard from a place, with the exit it is heard through. */
+export interface HeardSound {
+  /** The standing sound's description: the words it is heard as, never its id. */
+  readonly sound: string;
+  /** Exactly what `audibleStandingSounds` gives for it. */
+  readonly text: string;
+  /** The first exit on the shortest open route towards a source in another room. */
+  readonly exit?: string;
+}
+
+export function heardStandingSounds(
   policy: SoundMap,
   spaceId: SpaceId,
   burning: ReadonlySet<string>,
   state?: WorldState,
-): readonly string[] {
+): readonly HeardSound[] {
   if (!policy.standingSounds?.length) return [];
   const rooms = openRooms(policy);
   return policy.standingSounds.flatMap((sound) => {
@@ -121,18 +131,26 @@ export function audibleStandingSounds(
   });
 }
 
+export function audibleStandingSounds(
+  policy: SoundMap,
+  spaceId: SpaceId,
+  burning: ReadonlySet<string>,
+  state?: WorldState,
+): readonly string[] {
+  return heardStandingSounds(policy, spaceId, burning, state).map((heard) => heard.text);
+}
+
 // The description followed by the phrase for the first exit toward a distant source.
-function heardAs(rooms: Rooms, sound: StandingSound, origin: string, spaceId: string) {
-  if (origin !== spaceId && sound.fromByExit) {
-    const exit = routes(rooms, spaceId, rooms.size).get(origin);
-    if (exit && Object.hasOwn(sound.fromByExit, exit))
-      return `${sound.description} ${sound.fromByExit[exit]}`;
-  }
-  return sound.description;
+function heardAs(rooms: Rooms, sound: StandingSound, origin: string, spaceId: string): HeardSound {
+  const exit = origin === spaceId ? undefined : routes(rooms, spaceId, rooms.size).get(origin);
+  if (!exit) return { sound: sound.description, text: sound.description };
+  const from =
+    sound.fromByExit && Object.hasOwn(sound.fromByExit, exit) ? ` ${sound.fromByExit[exit]}` : "";
+  return { sound: sound.description, text: `${sound.description}${from}`, exit };
 }
 
 /**
- * Sound `id` as a listener at `spaceId` hears it described, by `audibleStandingSounds`' rule,
+ * Sound `id` as a listener at `spaceId` hears it, by `audibleStandingSounds`' rule,
  * whether or not it sounds now; undefined when the listener is out of its reach.
  */
 export function standingSoundHeard(
@@ -140,7 +158,7 @@ export function standingSoundHeard(
   id: string,
   spaceId: SpaceId,
   state?: WorldState,
-): string | undefined {
+): HeardSound | undefined {
   const sound = policy.standingSounds?.find((sound) => sound.id === id);
   const origin = sound && source(sound, state);
   if (!sound || !origin) return undefined;

@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 5
-// test-claim: an act on a partition its owner keeps live gives what the same act gives on the decoded partition, and a refused or thrown one leaves the live world as it was
+// test-claim: an act on a partition its owner keeps live gives what the same act gives on the decoded partition, and a refused or thrown one leaves the live world as it was; so does a visitor's act between them
 import { createWorldState, parseSpatialRegion } from "@clockgrove/domain";
 import { serializeNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -96,6 +96,15 @@ const advance = (hours: bigint): Act => [
   },
 ];
 
+const say = (text: string, later?: bigint): Act => [
+  "visitor.say",
+  { schemaVersion: 1, text },
+  later,
+];
+const visitor = { personaId: "caller", worldMembershipId: "caller-member" };
+const person = { callerKind: "person", authentication: { method: "issuer-token" } };
+const grants = ["runtime:world-command"];
+
 /** `act` stepped on `document`, kept `live` or not, at a time `later` than the stored state's. */
 async function step(
   id: string,
@@ -105,11 +114,19 @@ async function step(
 ): Promise<WorldCommandAppend> {
   const { revision, simulationTime } = live?.head ?? document.state;
   const request = fixtureRequest(scope, id, []);
+  const visits = type.startsWith("visitor.");
   let append!: WorldCommandAppend;
   await executeWorldCommand(
     {
       ...request,
       ...(later === undefined ? {} : { runAt: simulationTime + later }),
+      ...(visits && {
+        authorization: { ...request.authorization, ...person },
+        authorityDecision: {
+          ...request.authorityDecision,
+          inputs: { ...request.authorityDecision.inputs, ...person, ...visitor, grants },
+        },
+      }),
       command: {
         ...request.command,
         schemaVersion: 1,
@@ -119,13 +136,20 @@ async function step(
         attribution: {
           ...request.command.attribution,
           principalId: scope.principalId,
-          effectiveActorId: scope.principalId,
+          effectiveActorId: visits ? visitor.personaId : scope.principalId,
+          ...(visits && visitor),
         },
       },
     } as never,
     {
       behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => visitorPolicy },
       perception: { policyFor: async () => perception },
+      ...(visits && {
+        visitors: {
+          contentHash: behavior.contentHash,
+          policy: { ...visitorPolicy, spaces: [{ id: den.spaceId, exits: {} }] },
+        },
+      }),
       journal: {
         executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
           append = run({
@@ -135,6 +159,7 @@ async function step(
             coveredHeadSequence: 0n,
             revision,
             packContentHash: behavior.contentHash,
+            ...(visits && { visitorAnchor: den.spaceId }),
           });
           return { value: append.stableResult, events: [], projectionDelta: null };
         },
@@ -195,4 +220,38 @@ it("steps the same acts to the same writes and perceptions, live or decoded", as
   await step("dropped", settle("den-mouth", 7), live.document, live);
   live.settle(false);
   expect(encodePartitionState(live.document)).toEqual(stored);
+});
+
+it("steps a visitor's act on what live acts left, and stores no clock it only passed", async () => {
+  let document: LivePartition["document"] = {
+    state: birth,
+    schedules: base.schedules,
+    randomState: serializeNamedRandomState(base.randomState),
+  };
+  const live = new LivePartition(document);
+  for (const [index, act] of [
+    advance(2n),
+    settle("den-mouth", 2),
+    say("Is anyone here?"),
+    settle("den-mouth", 3),
+    say("I will wait a second.", 1_000n),
+    settle("den-mouth", 4),
+  ].entries()) {
+    const plain = await step(`visit-${index}`, act, document);
+    const { state, rowChanges, perceiverSpaces, ...rest } = await step(
+      `visit-${index}`,
+      act,
+      live.document,
+      live,
+    );
+    const { state: decoded, ...expected } = plain;
+    expect(rest).toEqual(expected);
+    expect(rest.outcome).toBe("committed");
+    live.settle(true);
+    expect({ ...state!, rows: state!.rows }).toEqual(decoded);
+    // The words change none of the world's rows.
+    if (act[0] === "visitor.say") expect(rowChanges).toEqual({ put: [], removed: [] });
+    document = decodePartitionState(decoded!);
+    expect(encodePartitionState(live.document)).toEqual(decoded);
+  }
 });

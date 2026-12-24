@@ -60,11 +60,10 @@ import {
 import {
   type ActorDefinitionDocument,
   type ActorPlacement,
-  buildWorldPack,
   type DefinitionRef,
   decodeResource,
   type ValidatedWorldPack,
-  validateWorldPack,
+  validateAndBuildWorldPack,
   WORLD_PACK_ENGINE_VERSION,
   type WorldPackArtifactRef,
   type WorldPackLimits,
@@ -294,12 +293,10 @@ interface Prepared {
 
 /** SDK build of `source` (refusals pass through) and the policy gates that precede execution. */
 async function prepare(source: unknown, packPorts: WorldPackPorts): Promise<Prepared> {
-  const validated = await validateWorldPack(source, packPorts);
-  if (!validated.ok)
-    throw new Refusal(validated.error.code, validated.error.path, validated.error.message);
-  const built = await buildWorldPack(source, packPorts);
-  if (!built.ok) throw new Refusal(built.error.code, built.error.path, built.error.message);
-  return { pack: validated.value, artifact: built.value.artifact };
+  const prepared = await validateAndBuildWorldPack(source, packPorts);
+  if (!prepared.ok)
+    throw new Refusal(prepared.error.code, prepared.error.path, prepared.error.message);
+  return { pack: prepared.value.pack, artifact: prepared.value.build.artifact };
 }
 
 function checkPolicy(pack: ValidatedWorldPack): void {
@@ -935,6 +932,13 @@ export async function previewSeedProjection(
   }
 }
 
+const seededPacks = new WeakMap<SeedGenesisValue, ValidatedWorldPack>();
+
+/** The validated pack `seedGenesis` seeded `value` from, for a caller that would validate it again. */
+export function seededPack(value: SeedGenesisValue): ValidatedWorldPack | undefined {
+  return seededPacks.get(value);
+}
+
 /** Total: never throws; every refusal is `{ code, path, message }`. */
 export async function seedGenesis(
   input: unknown,
@@ -961,7 +965,7 @@ export async function seedGenesis(
         `recorded seed projection hash differs from the seeded projection: expected ${pack.expectedSeedProjectionHash}, actual ${run.projection}`,
       );
     const hash = async (value: unknown) => ports.sha256(canonicalBytes(value));
-    const withoutHash = {
+    const fields = {
       kind: GENESIS_BUNDLE_KIND,
       version: 1,
       simulatorVersion: SIMULATOR_VERSION,
@@ -987,11 +991,15 @@ export async function seedGenesis(
       randomState: run.randomState,
       finalStateHash: worldStateFingerprint(run.state),
     };
+    // Frozen before it is hashed, so the encoder keeps each part's text for the bundle's bytes below.
+    const withoutHash = deepFreeze(fields);
     const bundle = deepFreeze({
       ...withoutHash,
       bundleHash: await hash(withoutHash),
     }) as unknown as GenesisBundle;
-    return { ok: true, value: Object.freeze({ bundle, bytes: canonicalBytes(bundle) }) };
+    const value = Object.freeze({ bundle, bytes: canonicalBytes(bundle) });
+    seededPacks.set(value, pack);
+    return { ok: true, value };
   } catch (error) {
     return toRefusal(error);
   }

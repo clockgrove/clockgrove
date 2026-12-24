@@ -14,7 +14,7 @@ engine publishes contains it. The supply-chain scan takes it as a recorded excep
 
 ## Sound from Assetgrove's library
 
-`@clockgrove/assetgrove-make` 1.3.0, the library the desk makes pictures and sound through, brings two
+`@clockgrove/assetgrove-make` 1.4.0, the library the desk makes pictures and sound through, brings two
 packages with LGPL parts. Each stays its own unmodified package in the desk's `node_modules`, loaded as
 a module and replaceable, never bundled into Clockgrove's code. The published
 `create-clockgrove` starter ships them the same way, in Assetgrove's `node_modules`, with their licence
@@ -34,3 +34,9 @@ texts (owner decision on #2110). The engine and the game clients don't depend on
 The supply-chain scan allows `LGPL-2.0-or-later` for this (owner decisions on #2064 for the desk and
 #2110 for the starter, in `scripts/supply-chain.mjs`); no other licence was added for it. The starter's
 approval covers `@audio/encode-mp3`, `libheif-js` and `mpg123-decoder` only, not LGPL packages in general.
+
+## The radio play
+
+The radio play writes its ready-made sounds as WAV with
+[`wavefile`](https://github.com/rochars/wavefile) 11.0.0 (MIT), its own unmodified package in the
+desk's `node_modules`.

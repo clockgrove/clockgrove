@@ -362,3 +362,5 @@ Resume preserves order across unrelated writes, reauthorizes exact versions, and
 retired or hash-changed sources without reranking. `indexVersion` survives manifest reassembly. Invalid cursors return `unavailable`.
 
 [Personality](conversation-fibers.md#personality-in-talk)
+
+[word-budget]: # (2960)

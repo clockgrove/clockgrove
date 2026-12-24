@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { decodeWorldPerceptions } from "../../../packages/client/src/index.js";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../src/guest-shared.js";
 import { guestBackground } from "./guest-background.js";
 import { guestScope, guestWorlds, line, poster } from "./guest-shared-world.js";
@@ -144,6 +145,14 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
     });
   expect(returned.items).toEqual(
     expected.map((item, index) => ({ ...item, eventIds: [sources[index]!.eventId] })),
+  );
+  // The client SDK reads them for a radio play of the turn.
+  expect(decodeWorldPerceptions(returned)).toEqual(
+    returned.items.map(({ category, text, speech, eventIds }: Record<string, unknown>) => ({
+      category,
+      ...(text === undefined ? { speech } : { text }),
+      eventIds,
+    })),
   );
   const index = expected.findIndex((item) => item.category === "whisper");
   const eventId = sources[index]!.eventId;

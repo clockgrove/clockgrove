@@ -67,7 +67,12 @@ const CLASSES = {
 /** The lighthouse with these plain facts, `game` rules and names, its hammer a lantern. */
 export async function elementSource(
   facts: readonly Fact[],
-  game: { fire?: unknown; visitors?: { maximum: number } } = {},
+  game: {
+    fire?: unknown;
+    visitors?: { maximum: number };
+    structure?: unknown;
+    skillTests?: unknown;
+  } = {},
   names: Record<string, string> = {},
 ) {
   const source = await lighthouseSource((policy) => ({

@@ -166,3 +166,5 @@ When present, all four fields are required. Preferences and aversions identify p
 Text and collections follow the name and alias bounds above, including uniqueness and UTF-16
 ordering for authored lists. Descriptors leave place existence to consumers. The shared
 `public_scene` registration applies. The effective object retains the component.
+
+[word-budget]: # (1400)

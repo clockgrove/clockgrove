@@ -249,3 +249,5 @@ remains retrievable testimony and changes no world event, belief or graph fact.
 
 Optional `graph-extract` follows lexical publication. Disabled routes leave the source
 `available`; repeating the request retries extraction. See [graph extraction](world-graph.md#text-extraction).
+
+[word-budget]: # (2300)

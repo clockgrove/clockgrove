@@ -292,8 +292,15 @@ to the one read. A dark room's look is named "Darkness" whichever room it is, so
 the same `moves` tell a light lit or put out from a move without saying which room it is.
 Keep canonical object ids in host rules and snapshots private.
 
-With standing sounds, `sounds` lists the descriptions audible now. A turn that stops
-or restores a sound includes `changes`. Call `whySounds()` for all active changes.
+With standing sounds, `sounds` lists the descriptions audible now. `heard` gives
+each one's description (`sound`, never its id), its `text` and, when it comes from another
+room, the `exit` it is heard through. A turn that stops
+or restores a sound includes `changes`; each change names its sound by its description in `sound`
+and, from another room, the `exit` it was heard through. Call `whySounds()` for all active changes.
+`heardSince` lists, in the same shape, the changes others' actions made this visitor hear since their
+own action before this answer's; it is absent when there are none. A caller tells new ones from those an
+earlier answer gave by `position`. In a game played in rounds it goes back as many of the visitor's
+actions as a round takes orders and has their own changes too, because a settled round is read, not answered.
 Each identifies the causing act by kind and journal position (`cause`) and the guest's
 hearing by its own `position`. A point with
 `when: { kind: "sound-stopped", soundId: "hum" }` cites that hearing in `why()`.
@@ -307,8 +314,9 @@ When the pack declares plain facts, every answer of an ordinary game carries `fa
 entry per fact the visitor's senses reach from where they stand, with `subject` (a shown
 thing id, a person id, or `"here"` for the place), `fact`, the `senses` that reach it,
 `value` and plain `words`. The place comes first, then things in view, things carried,
-and other visitors. Packs without facts answer exactly as before; caves and expeditions
-carry none.
+and other visitors. Packs without facts answer exactly as before. Caves and expeditions
+carry only what [fire, water, heat and cold](#fire-water-heat-and-cold) move: a place's `sky` and
+`water`, and a thing's `wetness`, `heat`, `holds` and `amount`.
 
 | Subject | sight | touch | smell | hearing |
 | --- | --- | --- | --- | --- |
@@ -334,7 +342,8 @@ It returns undefined for a subject not in the answer and never tells a tried fac
 
 ## Fire, water, heat and cold
 
-In an ordinary game, every thing whose `material` fact has an
+In every private game, [caves and expeditions](#elements-in-caves-and-expeditions) included, every
+thing whose `material` fact has an
 [element class](../../world-pack-sdk/docs/facts.md#element-classes) (or that declares `capacity`,
 `wetness` or `heat`) has a wetness, `dry`, `damp` or `soaked`, and a heat, `frozen`, `cold`,
 `warm`, `hot`, `burning` or `charred`. Things start dry and cold unless the author declares
@@ -345,7 +354,7 @@ The material's class decides how it takes water and fire. It is what the pack bu
 author set, never read from the material's words; a material without one is left alone. Characters
 are bodies, not things. A `sealed` `wetness` or `heat` never changes, a holder whose `holds` or
 `amount` is sealed refuses `pour` with `sealed`, and a thing whose `condition` or `mass` is sealed
-never catches fire.
+never catches fire: declared `burning` it starts `hot`, unless its `heat` is sealed too.
 
 | Cause | Effect |
 | --- | --- |
@@ -374,7 +383,8 @@ back empty if restored. The pieces of a broken thing start as wet, as hot and as
 In a [shared game](breakage.md#shared-games) a thing another visitor claimed takes no harm from what
 a visitor without the claimer's yes set going. Holding a flame to it, pouring onto it (unless it is
 burning) or pouring out of it is refused `not-yours`. A fire that visitor lit or carried there, and
-the sun, rain or water they carried the thing into, leave it as it is. Water still puts it out.
+the sun, rain or water they carried the thing into, leave it as it is. Water still puts it out. Nor
+does their fire take a part that [holds up](structures.md#consent) another's claimed one.
 
 A holder is a thing with a `capacity`; it holds `water`, `oil` or `grain`. `{ kind: "pour",
 objectId, into? }` pours a carried holder into another holder within reach, the excess spilling
@@ -396,7 +406,36 @@ wax when hot as "It is hot and has gone soft." by sight and touch; a holder's `h
 A visitor at a burning place gets `{ kind: "fire", sense, text }` in their feed as it begins:
 "A fire burns here.", "You smell smoke." and "You hear a fire crackle."; one exit away, the glow,
 smoke and crackle come through that exit ("Firelight flickers through the way to the south.").
-Only the senses the `visitor` body has.
+Only the senses the `visitor` body has. A fire already burning reaches a visitor as they come: when
+the game starts, starts over or they join, with that entry as the `cause`.
+
+### Elements in caves and expeditions
+
+Caves (played alone or together) and expeditions play by the same rules without being asked, and
+fire is off there too until `game.fire` is `true` beside `cave` or `expedition`. The game's own rules
+for a thing win. A cave's light, treasures, fork, trinkets, keys, tools and their targets, and an
+expedition's light and treasure, get wet, warm and hot but never burn (declared `burning`, they
+start `hot`), so `pack winnability`
+gives the same answer with or without element facts. The contents of an expedition's light are what
+`lightLeft` counts, so no fact tells them and pouring from it or into it is refused `sealed`.
+
+`pour`, and `hold` with a `targetId`, take a whole turn, as `wait` does: the collector walks, a lit
+expedition light burns one unit, and a fatal one is refused `confirm` first. They name what the
+player carries (else `not-carried`) and what is carried or in view (else `unknown-target`). `matter`,
+`facts` and the `fire` perceptions are as above. A `talk` to one of the pack's own characters leaves
+the elements still, as it leaves the cave and the light.
+
+In a cave, `{ kind: "restore", objectId }` at home puts back a thing that burned to ash, by its id or
+name: whole, dry and as warm as before it caught, where its ash lies. It takes a turn. Once
+someone joined, any visitor of the game can, not only its starter, and even after the cave is won or
+its turns run out, then from any room (a cave played alone has undo instead). It is refused `policy-denied` away from
+home and `not-broken` for a thing that has not burned. An expedition has undo and starting over only.
+Visitors who play a cave together share its fires and water, and each perceives a fire from their
+own place.
+
+The text sessions `world.cave` and `world.expedition` take these acts as `hold ["ID","TARGET"]`,
+`pour ["ID"]` or `pour ["ID","INTO"]` and, in a cave, `restore ["ID"]`: the pack ids as a JSON list.
+Nothing breaks in a cave or an expedition, so a thing's `mass` counts only for its ash.
 
 ## Fastenings
 
@@ -490,8 +529,8 @@ restoring. A self-consistent journal does not authenticate its sender.
 to a visitor. `all()` lists the kernel's [world rows](../../kernel/docs/live-world.md), one per
 thing, and one `possession` row per held thing, keyed by its id and holding who has it. `changes()`
 lists the rows that differ from where the session was started or resumed. A cave or an expedition
-has a `thing` row, saying where it is or who has it, for each thing its rules move, and its other
-state in the header row. A definition's `state` must not change once a game was made from it. A
+has a `thing` row for each thing its rules move or the elements act on, saying where it is or who has
+it and how wet, hot or full it is, and its other state in the header row. A definition's `state` must not change once a game was made from it. A
 search starts its session with `{ search: true }`, which looks at each turn without keeping rows.
 
 ## Play together
@@ -541,7 +580,7 @@ Each visitor reads only what is theirs. `history()` lists their own entries: the
 join, actions, hint requests and hints, hearings, credited points and perceptions. They are
 numbered from 1 in their own order, with every `cause` in those positions. A cause that was
 another visitor's action becomes the entry's own position. `why()` lists only
-their credited points. `whySounds()`, `hintCosts()` and the answer's `changes` list only their own.
+their credited points. `whySounds()`, `hintCosts()` and the answer's `changes` and `heardSince` list only their own.
 A hearing that another visitor's action caused leaves out `act`: the listener knows only the sound.
 `turn` counts only their own accepted actions. `snapshot().journal` stays the whole shared
 record for the host to store; never show it to a visitor. Before anyone joins, the visitor's
@@ -751,7 +790,9 @@ caves and expeditions alike:
 - `{ kind: "act", act }` for every act the player could name there before the rules decide it
   (`move`, `pickup`, `drop`, `put`, `use`, `light`, `extinguish`, `listen`, `touch`, `wait`, `talk`,
   `give`, `recall`, and in a cave or an expedition `deposit` and `refill`), each naming its operands
-  by the handle that act takes. An ordinary game also offers, where it has what they act on,
+  by the handle that act takes. Where the pack sorts what things are made of, a cave or an
+  expedition offers `pour` and `hold`, and a cave at home `restore` for what burned. An ordinary
+  game also offers, where it has what they act on,
   `unfasten`, `fasten`, `force`, `brace`, `hit`, `mend`, `bar`, `claim`, `allow`, `restore`, `pour`,
   `hold`, `lift`, `leg-up`, `steady`, `accept`, `decline`, `let-go`, `teach`, `learn`, `read`,
   `rest`, `show`, `pass`, `play`, `hush` and `shove`. `force` is offered for every way out, as a
@@ -1234,8 +1275,9 @@ turn adds `speech` when someone spoke.
 
 The structured actions map onto cave commands: `move`, `pickup`, `drop` (sets
 a thing down, only at home), `deposit` (banks a carried treasure at home), `use`, `light`,
-`extinguish`, `listen`, `wait`, `say { text }`, `talk { characterId, topic? }` and
-`give { objectId, characterId }`. A `use` opens a guarded route only with
+`extinguish`, `listen`, `wait`, `say { text }`, `talk { characterId, topic? }`,
+`give { objectId, characterId }`, and `pour`, `hold` and `restore`
+([elements](#elements-in-caves-and-expeditions)). A `use` opens a guarded route only with
 `use: "open"`, the guard's own tool and its own target in the guard's room: an
 unknown or misplaced target is refused with `unknown-target`, any other tool or
 use with `target-unsupported`. Each accepted action adds the cave's own sentence

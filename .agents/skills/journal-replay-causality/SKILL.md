@@ -52,3 +52,5 @@ Mutable history rows as corrections, client-supplied or late attribution, causal
 ## For a new event family or workflow, state
 
 The command, action and event IDs, attribution and causal links, the transaction boundary, projection behaviour, replay semantics, failure and retry rules, the privacy class, and the test that proves reconstruction.
+
+[word-budget]: # (660)

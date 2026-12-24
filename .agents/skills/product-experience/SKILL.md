@@ -60,3 +60,5 @@ No prompt-box-first flows, agent status boards, token counters, raw chain-of-tho
 ## For a product design, state
 
 The flow, the semantic operation beneath it, what is durable and what is presentation, the authority involved, the degraded experience, the text equivalent, and the evidence that it is better rather than merely bigger.
+
+[word-budget]: # (660)

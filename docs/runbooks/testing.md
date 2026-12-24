@@ -142,3 +142,5 @@ Prune unit tests outside `unitTestAreas` when integration tests cover their clai
 [Memory retrieval evaluation](../../tests/evals/retrieval/corpus/README.md) runs nightly: `pnpm eval:memory --suite retrieval`.
 
 See [fixture soak qualification](../../packages/testkit/docs/soak.md) and [`pnpm eval:product`](../../tests/evals/product/README.md).
+
+[word-budget]: # (1915)
