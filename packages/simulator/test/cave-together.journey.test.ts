@@ -153,7 +153,9 @@ it("keeps the tinker from trading away the only key a leaver left on his round",
         cave: {
           ...cave!,
           items: cave!.items.map((item) =>
-            item.id === "cave.key" ? { ...item, sound: "ring" } : { id: item.id, weight: 1 },
+            item.id === "cave.key"
+              ? { ...item, sound: "ring" as const }
+              : { id: item.id, weight: 1 },
           ),
         },
         visitors: { maximum: 2 },
