@@ -29,7 +29,7 @@ type PlaceClock = {
     wallTime: () => bigint,
     ownerGeneration: bigint,
     correlationId: undefined,
-    place: { journal: PostgreSqlPlaceJournal },
+    place: { journal: PostgreSqlPlaceJournal } | undefined,
     act: (run: Readonly<{ earned?: bigint; policyVersion: bigint }> | undefined) => Promise<T>,
   ): Promise<T>;
 };
@@ -83,33 +83,41 @@ it("refuses an act as catching up only with its due steps written, and never for
         }
         const journal = new PostgreSqlPlaceJournal(client, { ownerGeneration: generation });
         const owner = new PostgreSqlCommandOwner(client) as unknown as PlaceClock;
-        const act = (key: string, wall: bigint) => {
+        let rain = 0;
+        /** An act through the place's memory, or by another writer past it. */
+        const act = (key: string, wall: bigint, place: { journal: typeof journal } | undefined) => {
           const request = commandRequest(provisioned, {
             ...advanceCommand(world, key, 0n, null),
             commandId: decodeOpaqueId(key, "CommandId"),
             type: "world.weather.set",
-            payload: { schemaVersion: 2, rainIntensity: 5000 },
+            payload: { schemaVersion: 2, rainIntensity: (rain += 1000) },
           });
           return owner.withEarnedClock(
             scope,
             () => wall,
             generation,
             undefined,
-            { journal },
+            place,
             (run) =>
               executeWorldCommand(
                 run?.earned === undefined ? request : { ...request, runAt: run.earned },
                 {
-                  journal: journal.forAct({}, run?.policyVersion),
+                  journal:
+                    place?.journal.forAct({}, run?.policyVersion) ??
+                    new PostgreSqlWorldCommandJournal(client),
                   behavior: provisioned.behavior,
                 },
               ),
           );
         };
-        expect((await act("behind-loads", WALL)).value).toMatchObject({ status: "committed" });
+        expect((await act("behind-loads", WALL, { journal })).value).toMatchObject({
+          status: "committed",
+        });
 
         const before = await steps();
-        await expect(act("behind-refused", behind)).rejects.toThrow(WorldCatchingUpError);
+        await expect(act("behind-refused", behind, { journal })).rejects.toThrow(
+          WorldCatchingUpError,
+        );
         expect(journal.idle).toBe(true);
         const refusedAfter = await steps();
         expect(refusedAfter).toBeGreaterThan(before);
@@ -117,7 +125,20 @@ it("refuses an act as catching up only with its due steps written, and never for
         // Another writer catches the place up behind this memory, which still finds it far behind.
         while ((await writer.advanceClock(scope, behind)).commands.length > 0);
         expect(await steps()).toBeGreaterThan(refusedAfter + 8);
-        expect((await act("behind-caught-up", behind)).value).toMatchObject({
+        expect((await act("behind-caught-up", behind, { journal })).value).toMatchObject({
+          status: "committed",
+        });
+
+        // Again, now within the step limit: this memory finds the last act's reactions and seven
+        // minutes due, exactly the limit. The place owes only what the other writer's act left.
+        const later = behind + 450_000n;
+        const held = await steps();
+        while ((await writer.advanceClock(scope, later - 1_000n)).commands.length > 0);
+        expect((await steps()) - held).toBe(8);
+        expect((await act("behind-elsewhere", later - 1_000n, undefined)).value).toMatchObject({
+          status: "committed",
+        });
+        expect((await act("behind-within-limit", later, { journal })).value).toMatchObject({
           status: "committed",
         });
       }),
