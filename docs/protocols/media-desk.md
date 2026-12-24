@@ -4,9 +4,10 @@ A world may turn on the optional [media desk](../../apps/media-desk/docs/media-d
 
 ## Turning it on
 
-Two Worker settings, published by the deploy from the environment's optional `mediaDesk` block ([infrastructure](../runbooks/infrastructure.md)):
+Three Worker settings, published by the deploy when the environment's optional `mediaDesk` block turns the desk on, from the keys and address it makes for the desk ([running a world's desk](../runbooks/media-desk-deploy.md)):
 
 - `MEDIA_DESK`: unset or empty, the desk is off; else `{ "url", "publicKey" }`. Off, the deploy names nothing for the desk, except that a Wrangler file with `keep_vars: true`, under which Cloudflare keeps any variable a deploy leaves out, gets `MEDIA_DESK` written empty: that is the only way such a deploy switches an earlier desk off. `url` is the desk's https address (http only on `localhost` or `127.0.0.1`), with no credentials, query or fragment. `publicKey` is the desk's Ed25519 public JWK (`kty`, `crv`, `x` only).
+- `MEDIA_DESK_SERVICE`, a service binding to the desk's own Worker, which the deploy adds: the world's requests to the desk go through it, because a Worker's fetch to its own host skips Worker routes. Without it, as in a local world, the desk is fetched at `url`.
 - `MEDIA_DESK_SIGNING_JWK`, a secret: the world's Ed25519 private JWK (`kty`, `crv`, `x`, `d` only). Its public half is the desk's `MEDIA_DESK_WORLD_PUBLIC_JWK`.
 
 A world without them, or with either unreadable, answers every media route `503 { "error": "media_desk_off" }` before reading the request, and holds nothing for the desk.
