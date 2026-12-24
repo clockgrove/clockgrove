@@ -565,31 +565,44 @@ export function groveUsedTokens(
 
 /**
  * Answers of page uploads, shared by every desk on the store and kept across restarts until each
- * expires. An answer names its own ticket, so no two answers share a blob, and an expired one is
- * dropped by a sweep of its own hash, as used token claims are.
+ * expires or its item is erased. An answer names its own item, so no two items' answers share a
+ * blob, and an expired one is dropped by a sweep of its own hash, as used token claims are.
  */
 export function grovePageAnswers(
   store: BlobStore,
 ): PageAnswers & { sweep(atMs: number): Promise<void> } {
+  if (!store.removeIf) throw new Error("The store must remove blobs");
+  const removeIf = store.removeIf.bind(store);
   const files = openFiles(store);
-  const name = (ticket: string) => `answers/${sha256(encoder.encode(ticket))}`;
+  const name = (item: string) => `answers/${checkId(item)}`;
   return {
     async record(answer, untilMs) {
       await files.put(JSON.stringify(answer), {
-        name: name(answer.ticket),
+        name: name(answer.item),
         contentType: "application/json",
         expiresAt: new Date(untilMs),
         ...limit(),
       });
     },
 
-    async read(ticket, atMs) {
-      const entry = await files.latest(name(ticket), limit());
+    async read(item, atMs) {
+      const entry = await files.latest(name(item), limit());
       if (entry === undefined || (entry.expiresAt?.getTime() ?? 0) <= atMs) return undefined;
-      const answer = JSON.parse(
+      return JSON.parse(
         new TextDecoder().decode(await readAll(await files.read(entry, limit()))),
       ) as PageAnswer;
-      return answer.ticket === ticket ? answer : undefined;
+    },
+
+    async erase(item) {
+      const named = () => collect(files.byName(name(item), limit()));
+      // The bytes go first: until they are confirmed gone the name still leads to them, so an erase
+      // that failed part way finds them again.
+      for (const { hash } of await named()) {
+        await removeIf(hash, { notWrittenAfter: ANY_TIME }, limit());
+        if (await store.has(hash, limit())) throw new Error("The store still holds this answer");
+      }
+      await eraseName(files, name(item));
+      if ((await named()).length > 0) throw new Error("The store still names this answer");
     },
 
     async sweep(atMs) {

@@ -193,8 +193,8 @@ it("rules removed after an item was kept as words: a resubmitted receipt forgets
     body: { error: "media_not_allowed" },
   });
   expect(rows.get(item)).toMatchObject({ state: "erased", words: "" });
-  // The desk kept no file, so it was never asked.
-  expect(state.erased).toEqual([]);
+  // The desk kept no file, but the answer it keeps to a page upload may still hold the words.
+  expect(state.erased).toEqual([item]);
 });
 
 it("keeps the file under full, and nothing once the rules no longer allow the kind", async () => {

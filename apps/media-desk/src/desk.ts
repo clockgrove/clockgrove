@@ -46,9 +46,28 @@ import {
   PAGE_ANSWER_MS,
   type PageAnswers,
   type PageAnswerView,
-  viewAnswer,
 } from "./upload.js";
 import { photoWords, screenText, soundWords } from "./words.js";
+
+/**
+ * The id of the item an upload ticket gives, as a UUID (version 8): a ticket is used once, so it
+ * gives at most one. The world and sender are part of it, so no other world's ticket names it, and
+ * the ticket's random `jti` keeps it past guessing. Being worked out and not drawn, it can be found
+ * again from the ticket for as long as the file is kept.
+ */
+function itemOf(upload: {
+  readonly world: string;
+  readonly sender: string;
+  readonly ticket: string;
+}): string {
+  const hash = createHash("sha256")
+    .update(JSON.stringify([upload.world, upload.sender, upload.ticket]))
+    .digest();
+  hash[6] = (hash[6]! & 0x0f) | 0x80;
+  hash[8] = (hash[8]! & 0x3f) | 0x80;
+  const hex = hash.toString("hex", 0, 16);
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/u, "$1-$2-$3-$4-");
+}
 
 /** A face or plate an open world can blur: four finite numbers, a real size, part in the picture. */
 export function placeable(box: { left: number; top: number; width: number; height: number }) {
@@ -623,10 +642,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     signal: AbortSignal,
   ): Promise<Passed> {
     signal.throwIfAborted();
-    // The id is chosen before the write, so the desk can always erase by it. The write goes to the
+    // The id is known before the write, so the desk can always erase by it. The write goes to the
     // holding place; only `finalize` makes it a kept item. Under `words` nothing is written, and
     // `finalize` confirms the store holds nothing under the id before the receipt goes out.
-    const id = randomUUID();
+    const id = itemOf({ world: ticket.world, sender: ticket.sender, ticket: ticket.jti });
     working.add(id);
     sentByPlayer(bytes);
     const { keep } = ticket;
@@ -897,11 +916,11 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
    * spent once read, so the world can learn what became of it only from here.
    */
   async function answerPage(ticket: UploadTicket, result: IntakeResult): Promise<void> {
-    const owner = { ticket: ticket.jti, world: ticket.world, sender: ticket.sender };
+    const item = itemOf({ world: ticket.world, sender: ticket.sender, ticket: ticket.jti });
     await pageAnswers.record(
       "error" in result
-        ? { ...owner, status: "refused", category: result.category, reason: result.reason }
-        : { ...owner, status: "passed", receipt: result.receipt },
+        ? { item, status: "refused", category: result.category, reason: result.reason }
+        : { item, status: "passed", receipt: result.receipt },
       now() + PAGE_ANSWER_MS,
     );
   }
@@ -1265,16 +1284,17 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     async pageAnswer(answerRequestToken) {
       const request = await verified(() => tickets.verifyAnswerRequest(answerRequestToken));
       if (request === undefined) return undefined;
-      const answer = await pageAnswers.read(request.ticket, now());
-      // Another world's or another player's ticket reads as one with no answer yet.
-      const theirs = answer?.world === request.world && answer.sender === request.sender;
-      return viewAnswer(theirs ? answer : undefined);
+      // Another world's or another player's ticket gives another id, which has no answer.
+      const item = itemOf(request);
+      return (await pageAnswers.read(item, now())) ?? { item, status: "waiting" };
     },
 
     async erase(worldRequestToken) {
       const request = await verified(() => tickets.verifyWorldRequest(worldRequestToken, "erase"));
       if (request === undefined) return false;
       await keeper.erase(request.item);
+      // A page upload's kept answer has a receipt, which holds the words.
+      await pageAnswers.erase(request.item);
       return true;
     },
 
