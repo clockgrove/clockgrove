@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  decodeCanonicalNode,
-  encodeCanonicalNode,
-  type RuntimeMetricPoint,
-} from "@clockgrove/application";
+import { encodeCanonicalNode, type RuntimeMetricPoint } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 // @ts-expect-error -- repository-local qualification helper has no declarations.
 import { hostBound } from "../../../../packages/testkit/src/host-calibration.mjs";
@@ -19,6 +15,7 @@ import { applyBranchChangeset } from "../../src/branch-changesets.js";
 import { readEcologyCut, type VerifiedEcologyCut } from "../../src/ecology-measurements.js";
 import { commitPhysicalPromotion, reviewPhysicalPromotion } from "../../src/transfer-promotion.js";
 import { configurePolicyWake, grantPolicyAccess } from "../policy-wake-fixture.js";
+import { decodeStored, storedState } from "../stored-state.js";
 import {
   advanceCommand,
   publicState,
@@ -144,12 +141,10 @@ export async function runNativeSoakRoute(
             Number((await scalar(sql, values)).n);
           const committed = async () => {
             const row = await scalar(
-              "SELECT state_hash, document FROM clockgrove.partition_states WHERE timeline_id=$1 AND partition_id=$2",
+              `SELECT state_hash, ${storedState()} AS stored FROM clockgrove.partition_states WHERE timeline_id=$1 AND partition_id=$2`,
               [scope.timelineId, scope.partitionId],
             );
-            const state = (
-              decodeCanonicalNode(row.document) as { state: Parameters<typeof stateHash>[0] }
-            ).state;
+            const { state } = decodeStored(row.stored);
             assert.equal(await stateHash(state), row.state_hash);
             return { state, hash: row.state_hash };
           };

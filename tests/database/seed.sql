@@ -429,10 +429,15 @@ INSERT INTO clockgrove.partition_states (
   tenant_id, world_id, timeline_id, partition_id, space_id, revision, covered_head_sequence,
   simulation_time, document_version, document, document_hash, state_hash
 ) VALUES
-  ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'space-a', 2, 2, 0, 2, '[]',
+  ('tenant-a', 'world-a', 'timeline-a', 'partition-a', 'space-a', 2, 2, 0, 3, '[]',
    repeat('a', 64), repeat('a', 64)),
-  ('tenant-b', 'world-b', 'timeline-b', 'partition-b', 'space-b', 1, 1, 0, 2, '[]',
+  ('tenant-b', 'world-b', 'timeline-b', 'partition-b', 'space-b', 1, 1, 0, 3, '[]',
    repeat('b', 64), repeat('b', 64));
+
+-- One world row per seeded partition state. hostile-fixture.sql adds one for each hostile tenant.
+INSERT INTO clockgrove.partition_state_rows (tenant_id, timeline_id, partition_id, collection, row_key, value)
+VALUES ('tenant-a', 'timeline-a', 'partition-a', 'thing', 'thing-a', '["record", []]'),
+  ('tenant-b', 'timeline-b', 'partition-b', 'thing', 'thing-b', '["record", []]');
 
 -- One pending schedule row per seeded partition state. hostile-fixture.sql adds one for each hostile
 -- tenant.
@@ -747,7 +752,7 @@ BEGIN
     INSERT INTO clockgrove.partition_states(tenant_id,world_id,timeline_id,partition_id,space_id,revision,
       covered_head_sequence,simulation_time,document_version,document,document_hash,state_hash)
       SELECT h.tenant_id,h.world_id,h.timeline_id,h.partition_id,h.space_id,h.head_sequence,h.head_sequence,
-        0,2,'[]',repeat('a',64),repeat('a',64) FROM clockgrove.timeline_partitions h
+        0,3,'[]',repeat('a',64),repeat('a',64) FROM clockgrove.timeline_partitions h
         WHERE (h.tenant_id,h.world_id,h.timeline_id)=(f.tenant_id,f.world_id,f.timeline_id)
       ON CONFLICT DO NOTHING;
     SELECT jsonb_agg(jsonb_build_object('partitionId',partition_id,'revision',revision::text) ORDER BY partition_id COLLATE "C")

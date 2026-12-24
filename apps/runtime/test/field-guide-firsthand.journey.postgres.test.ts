@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
-import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { decodeStored, storedState } from "./stored-state.js";
 import { advanceCommand, truthOf } from "./world-fixture.js";
 import { shareFoodGuide, writeFoodGuide } from "./world-owner/field-guide-writer.js";
 import {
@@ -10,7 +10,6 @@ import {
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 import { elderKitPack } from "./world-owner/native-teaching.js";
-
 import { recordWave6Observation } from "./world-owner/wave6-evidence.js";
 
 const file = "apps/runtime/test/field-guide-firsthand.journey.postgres.test.ts";
@@ -144,9 +143,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
           version: 1,
           grantEventId: shared.eventId,
         });
-        const physical = decodeCanonicalNode(
-          JSON.parse(await owner.sql("SELECT document::text FROM clockgrove.partition_states")),
-        ) as { state: { entities: { objectId: string; resource?: { quantity: number } }[] } };
+        const physical = decodeStored(
+          JSON.parse(
+            await owner.sql(`SELECT ${storedState()}::text FROM clockgrove.partition_states`),
+          ),
+        );
         const remaining = physical.state.entities.find((e) => e.objectId === dish)!.resource!
           .quantity;
         await command("resource.consume", {

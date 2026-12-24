@@ -58,8 +58,10 @@ same act in stores of different sizes.
 ## A world's rows
 
 `worldRows(state)` lists a `WorldState` as rows, and `worldStateFromRows(rows)` gives back the
-identical state, validated. Both touch the whole state, so they are for building, snapshots and
-restarts only.
+identical state, validated. `worldValueFromRows(rows)` skips that validation, for a store that
+checks the state by its hash. All touch the whole state, so they are for building, snapshots and
+restarts only. PostgreSQL stores these rows, with the header in the partition's document (see the
+[database runbook](../../../docs/runbooks/database.md#journal-tables)).
 
 - Each item of a per-thing collection is its own row, keyed by its id:
 
