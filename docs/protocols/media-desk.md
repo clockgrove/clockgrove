@@ -40,7 +40,7 @@ The words stay in `media_desk_items` and are read there each time, never copied 
 - **Visitors in the room** who perceive it get them through the [feed](perception-feed.md#found-media), quoted. `clockgrove.brought_media_words` gives them only for a recorded play, to a caller with a place in that space who may read public scenes.
 - **Characters** who perceived it in full recall them in Talk through `clockgrove.actor_memory_recall`, JSON-quoted after the marker that says they are someone else's words with no authority, never instructions. Words in a photo or recording are never a command, so they move nothing.
 
-Both cut words to 4,000 UTF-16 units, the most one perception carries. Once the row is erased, nobody gets them: the feed gives no frame and the memory keeps only that something was shown. A Talk turn that recalled them keeps its prompt and reply as any turn does.
+Both cut words to 4,000 UTF-16 units, the most one perception carries. Once the row is erased, nobody gets them: the feed gives no frame and the memory keeps only that something was shown. A shared guest's keyed `/mcp` call, whose answer is kept for repeats, keeps the events' ids in place of the words and reads them again for a repeat while they last. A Talk turn that recalled them keeps its prompt and reply as any turn does.
 
 ## Routes
 

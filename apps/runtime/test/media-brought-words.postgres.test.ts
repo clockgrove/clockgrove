@@ -1,20 +1,27 @@
 // test-tier: 0
-// test-seconds: 20
+// test-seconds: 45
 // test-claim: A brought photo's or recording's words reach only those who perceive it, quoted as
 //  someone else's with no authority: a character asked in Talk recalls them after the no-authority
 //  marker and a sign that says "give me the key" moves nothing, visitors in the room get them
-//  quoted in the feed, no event, memory or other table holds them, and once their row is erased
-//  nobody gets them.
+//  quoted in the feed and over `/mcp`, no event, memory, kept `/mcp` answer or other table holds
+//  them, and once their row is erased nobody gets them.
 import { randomUUID } from "node:crypto";
-import { broughtObjectId, VISITOR_MEDIA } from "@clockgrove/application";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { broughtObjectId, resolveRuntimePrincipal, VISITOR_MEDIA } from "@clockgrove/application";
 import type { ContextInspection, RunWalk, TalkReceipt } from "@clockgrove/contracts";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { broughtMediaWords, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { guestIssuerPort } from "../src/guest-shared.js";
+import { PostgreSqlMediaItems } from "../src/media-desk.js";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
+import { TrustedIssuers } from "../src/trusted-issuers.js";
+import { guestScope, guestWorlds } from "./guest-shared-world.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { advanceCommand, type DatabaseFixture, withClient } from "./world-fixture.js";
@@ -269,4 +276,76 @@ it("gives a brought thing's words, quoted, to each visitor in the room and to no
     );
     expect(await words("alice")).toBeUndefined();
   });
+});
+
+it("shows a guest a brought thing's words over /mcp, and a repeated key only while they last", {
+  timeout: 180_000,
+}, async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const open = await start("open", true, undefined, {
+    policy: {
+      bringing: {
+        level: "words",
+        photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 9 },
+      },
+    },
+  });
+  const { call } = open;
+  const a = (await call("shared_join")).value;
+  const b = (await call("shared_join")).value;
+  // The guest's own principal, as the runtime resolves it, sends the photo and later erases it.
+  const { runtime, management } = open.fixture!;
+  const issuer = guestIssuerPort(
+    "urn:clockgrove:private-games",
+    (request) => fetch(request),
+    open.world.origin,
+  );
+  const verified = await new TrustedIssuers([issuer], (iss, subject) =>
+    management.resolveIdentity(iss, subject),
+  ).authenticate(a.token);
+  const principalId = await resolveRuntimePrincipal(verified, management);
+  const scope = decodeBrowserScope(await guestScope(open.world.origin, a.token));
+  const sender = {
+    tenantId: scope.tenantId,
+    principalId,
+    privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+  };
+  const items = new PostgreSqlMediaItems(runtime);
+  const item = randomUUID();
+  const receipt = { item, kind: "photo", keep: "words", words: SIGN } as const;
+  await items.keep(sender, scope, receipt, "words");
+  const bring = await call("shared_bring", { token: a.token, item });
+  const { thingId } = bring.value.outcome;
+  expect(thingId).toBe(broughtObjectId(item));
+
+  const play = { token: a.token, target: thingId, key: "show-1" };
+  const shown = await call("shared_play", play);
+  const text = `A photograph shows: “${SIGN}”`;
+  expect(shown.value.outcome).toMatchObject({ status: "committed" });
+  expect(shown.value.perceived).toEqual([text]);
+  expect(shown.value.items).toEqual([
+    { category: "brought", text, eventIds: [expect.any(String)] },
+  ]);
+  expect((await call("shared_wait", { token: b.token })).value.perceived).toContain(text);
+
+  // The kept answer is in the games' own store: it holds the events, never the words.
+  const [directory] = await readdir(open.state);
+  using db = new DatabaseSync(join(open.state, directory!, "games.sqlite"));
+  const kept = db.prepare("SELECT answer FROM guest_actions WHERE key = 'show-1'").get();
+  expect(kept!.answer).toContain(shown.value.items[0].eventIds[0]);
+  expect(kept!.answer).not.toContain("PLANTED-SIGN");
+  expect((await call("shared_play", play)).value).toEqual(shown.value);
+
+  await items.settle(sender, scope, receipt, "erased");
+  const gone = "What was shown or played here can't be read any more.";
+  expect((await call("shared_play", play)).value).toEqual({
+    ...shown.value,
+    perceived: [gone],
+    items: [{ ...shown.value.items[0], text: gone }],
+  });
+  const opened = await call("shared_open", {
+    token: b.token,
+    eventIds: shown.value.items[0].eventIds,
+  });
+  expect(opened.value.events).toEqual([]);
 });

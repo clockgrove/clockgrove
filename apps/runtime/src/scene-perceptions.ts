@@ -750,7 +750,7 @@ export async function readScenePerceptions(
         map && item
           ? visitorItem(map, visitor, item, !visitorDark(map, spaceId, at, visitor?.senses))?.id
           : objectId;
-      emit(event.partitionSequence, event, "media", {
+      emit(event.partitionSequence, event, brought === undefined ? "media" : "brought", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(event.partitionSequence),
