@@ -8,6 +8,7 @@ import path from "node:path";
 import { durableObjectLocationHint } from "../../infra/check-configuration.mjs";
 import { mediaDeskSecretNames, mediaDeskSecrets } from "../../infra/environment-schema.ts";
 import { resourcePrefix } from "../world/repository.mjs";
+import { mediaDeskAddresses } from "./deployment-authority.mjs";
 
 // What the deploy's Cloudflare token needs beyond a world's own, to publish the desk's container.
 export const containerPermission = "Account › Containers: Edit";
@@ -40,7 +41,7 @@ export function mediaDeskRegion(config) {
  * secrets only: never a value. Empty when the desk is off or ready. The desk's settings are the
  * environment schema's (infra/environment-schema.ts, mediaDeskIssues), refused when it is read.
  * @param {{ mediaDesk?: { parts: string[] } }} config
- * @param {{ environment: string, secrets: { name: string }[] }} declarations
+ * @param {{ environment: string, secrets: { name: string, consumer: string }[] }} declarations
  * @param {Record<string, string | undefined>} env
  */
 export function mediaDeskPreflight(config, declarations, env) {
@@ -50,8 +51,13 @@ export function mediaDeskPreflight(config, declarations, env) {
   for (const name of mediaDeskSecretNames(parts)) {
     const by = mediaDeskSecrets[name].parts.filter((part) => parts.includes(part)).join(", ");
     const value = env[name];
-    if (!declarations.secrets.some((secret) => secret.name === name))
+    const declared = declarations.secrets.find((secret) => secret.name === name);
+    if (declared === undefined)
       problems.push(`${name}: not declared in ${declarations.environment}.secrets.json (${by})`);
+    else if (declared.consumer !== "media-desk")
+      problems.push(
+        `${name}: declared for ${declared.consumer} in ${declarations.environment}.secrets.json, not for media-desk (${by})`,
+      );
     else if (value === undefined || value.trim() === "")
       problems.push(`${name}: missing from the deploy's environment (${by})`);
     else if (name === "MEDIA_DESK_OWNER_TOKEN" && value.trim().length < ownerTokenLength)
@@ -91,17 +97,14 @@ export function mediaDeskPlan(config, world, environment) {
   };
 }
 
-// An Ed25519 private key's PKCS #8 encoding is this prefix followed by its 32-byte seed.
-const pkcs8Prefix = Buffer.from("302e020100300506032b657004220420", "hex");
-
 /** The private JWK of a 32-byte seed in base64, as OpenTofu's `random_bytes` gives it. */
 export function seedJwk(seed) {
   const bytes = Buffer.from(seed ?? "", "base64");
   assert.equal(bytes.length, 32, "media desk key seed is not 32 bytes");
   const { kty, crv, x, d } = createPrivateKey({
-    key: Buffer.concat([pkcs8Prefix, bytes]),
-    format: "der",
-    type: "pkcs8",
+    key: bytes,
+    format: "raw-private",
+    asymmetricKeyType: "ed25519",
   }).export({ format: "jwk" });
   return { kty, crv, x, d };
 }
@@ -226,15 +229,6 @@ async function containers(config, token, suffix, request, init = {}) {
   return response;
 }
 
-/** The account's Container applications named `name`. */
-async function containerApplications(config, token, name, request) {
-  const response = await containers(config, token, "applications", request);
-  const body = await response.json();
-  return (Array.isArray(body) ? body : (body?.result ?? [])).filter(
-    (application) => application?.name === name,
-  );
-}
-
 /**
  * Checked before anything is applied: the token may publish the desk's container. It asks for a
  * credential to push an image, as Wrangler does, since a token that may only read Containers would
@@ -249,28 +243,90 @@ export async function assertContainerAccess(config, token, request = fetch) {
 }
 
 /**
- * Turns the desk off: deletes its Container application and its Worker, which Wrangler's delete
- * would leave running. The bucket and its files stay. A part already gone is skipped, so a run
- * stopped part way is finished by the next. Returns what it removed.
+ * Whether this deploy turns a desk off: the environment names none, and the state still holds one's
+ * keys or route. Checked before anything is applied, since the removal comes after the world is
+ * published: the token may remove the desk's container, and the world's Worker has not taken the
+ * name of the desk's, which the removal deletes.
+ */
+export async function removesMediaDesk(
+  config,
+  worldSlug,
+  environment,
+  inventory,
+  token,
+  request = fetch,
+) {
+  if (config.mediaDesk || !inventory.some(({ address }) => mediaDeskAddresses.includes(address)))
+    return false;
+  const name = mediaDeskWorker(worldSlug, environment);
+  assert(
+    config.resources.worker !== name,
+    `resources.worker: ${name} is the media desk's own Worker, which this deploy removes; name the world's Worker otherwise`,
+  );
+  await assertContainerAccess(config, token, request);
+  return true;
+}
+
+/** The ids of the Durable Object namespaces the Worker `name` owns, from every page of the list. */
+async function workerNamespaces(config, name, call) {
+  const owned = new Set();
+  const perPage = 1000;
+  for (let page = 1; ; page++) {
+    const response = await call(
+      `workers/durable_objects/namespaces?per_page=${perPage}&page=${page}`,
+    );
+    assert(response.ok, `Durable Object namespaces unavailable (HTTP ${response.status})`);
+    const { result, result_info: info } = await response.json();
+    // As Wrangler's own findWorkerContainerApplications: no preview's or dispatched script's.
+    for (const { id, script, preview, dispatch_namespace: dispatched } of result ?? [])
+      if (script === name && preview === undefined && dispatched === undefined) owned.add(id);
+    if (!(page * (info?.per_page ?? perPage) < (info?.total_count ?? 0))) return owned;
+  }
+}
+
+/**
+ * Turns the desk off: deletes the world's signing key for it, which Wrangler keeps on every
+ * publication that leaves it out, then the desk's Container application and its Worker, which
+ * Wrangler's delete would leave running. Only an application of the desk Worker's own Durable
+ * Object is deleted; another of the same name is left and reported. The bucket and its files stay.
+ * A part already gone is skipped, so a run stopped part way is finished by the next.
+ * @returns {Promise<{ removed: string[], left: string[] }>}
  */
 export async function removeMediaDesk(config, worldSlug, environment, token, request = fetch) {
   const name = mediaDeskWorker(worldSlug, environment);
-  const headers = { authorization: `Bearer ${token}` };
-  const removed = [];
-  for (const application of await containerApplications(config, token, name, request)) {
-    await containers(config, token, `applications/${application.id}`, request, {
-      method: "DELETE",
+  const call = (suffix, method = "GET") =>
+    request(api(config.safeIds.cloudflareAccountId, suffix), {
+      method,
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(30_000),
     });
-    removed.push(`container ${name}`);
+  const removed = [];
+  const left = [];
+  const remove = async (suffix, what) => {
+    const response = await call(suffix, "DELETE");
+    assert(
+      response.ok || response.status === 404,
+      `media desk: ${what} not removed (HTTP ${response.status})`,
+    );
+    if (response.ok) removed.push(what);
+  };
+  const signing = "MEDIA_DESK_SIGNING_JWK";
+  const worldSecrets = `workers/scripts/${config.resources.worker}/secrets`;
+  const held = await call(worldSecrets);
+  assert(held.ok, `the world's Worker secrets unavailable (HTTP ${held.status})`);
+  if ((await held.json()).result?.some(({ name: bound }) => bound === signing))
+    await remove(`${worldSecrets}/${signing}?url_encoded=true`, `the world's ${signing}`);
+  // Read while the desk's Worker is there: deleting it deletes its namespaces, not its container.
+  const owned = await workerNamespaces(config, name, call);
+  const listed = await (await containers(config, token, "applications", request)).json();
+  for (const application of Array.isArray(listed) ? listed : (listed?.result ?? [])) {
+    if (owned.has(application?.durable_objects?.namespace_id)) {
+      await containers(config, token, `applications/${application.id}`, request, {
+        method: "DELETE",
+      });
+      removed.push(`container ${application.name}`);
+    } else if (application?.name === name) left.push(`container ${name} (${application.id})`);
   }
-  const response = await request(
-    api(config.safeIds.cloudflareAccountId, `workers/services/${name}?force=true`),
-    { method: "DELETE", headers, signal: AbortSignal.timeout(30_000) },
-  );
-  assert(
-    response.ok || response.status === 404,
-    `media desk Worker not removed (HTTP ${response.status})`,
-  );
-  if (response.ok) removed.push(`Worker ${name}`);
-  return removed;
+  await remove(`workers/services/${name}?force=true`, `Worker ${name}`);
+  return { removed, left };
 }

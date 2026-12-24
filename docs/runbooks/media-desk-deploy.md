@@ -29,7 +29,7 @@ The three parts are turned on separately:
 Drawn pictures alone need no AI provider, no image check, no bucket and no budget. A part that is off answers `503 { "error": "media-part-off", "part" }` on its routes and loads none of its providers.
 
 - **The budget.** `budgetMicrousd` is what `making` and `uploads` may spend, in millionths of a US dollar. There is no default: a world with either part on and no budget doesn't deploy. With only `pictures` on, a budget is refused, because pictures spend nothing. Once the budget is spent, the desk answers `402 media-budget-spent` and the world plays on in words.
-- **`making`** takes the painter's and the sound maker's models and the most each may spend on one item. The reader is optional: its model defaults to `google/gemini-3-flash`, and it can never be the painter. The keys are in [the desk's settings](../../apps/media-desk/docs/media-desk.md#running-the-desk).
+- **`making`** takes the painter's and the sound maker's models and the most each may spend on one item. All three are required, with a `maxMicrousd` each. Only the reader's `model` may be left out: it is then `google/gemini-3-flash`. The reader can never be the painter's model, so a world that paints with `google/gemini-3-flash` names another reader. The keys are in [the desk's settings](../../apps/media-desk/docs/media-desk.md#running-the-desk).
 - **`uploads`** takes every one of its checks: `rekognitionRegion` (the AWS region of the image check), `describeModel` and `describePrice` (`{ "inputMicrousdPerToken", "outputMicrousdPerToken" }`), `transcribeModel` and `transcribeBilling` (`{ "kind": "duration", "microusdPerMinute" }` or `{ "kind": "tokens", "inputMicrousdPerToken", "outputMicrousdPerToken" }`), and `judgeModel` and `judgePriceUsdPerMtok` (`{ "input", "output" }`). No check can be left out by leaving out its key: uploads don't deploy, and the desk doesn't start, without all of them. Until an outside partner's known-image matcher is approved, the desk refuses every photo with `photos-off`.
 - **The bucket.** `making` and `uploads` keep files in the desk's bucket, named in `resources.buckets.mediaDesk` with the environment's prefix (`clockgrove-<world>--<environment>--media`, for example). The deploy keeps finished items under `kept/`, and holds uploads under `hold/`, where the bucket deletes them after a day even if the desk never runs again.
 
@@ -50,7 +50,7 @@ The deploy then asks Cloudflare for a five-minute credential to push an image, w
 
 ## The token permission
 
-The world's `CLOUDFLARE_API_TOKEN` needs one permission beyond a world's own to run the desk: **Account › Containers: Edit**. The deploy uses it to push the desk's image to Cloudflare's registry and publish its container. Granting it is the owner's decision. A token without it can't deploy a world with the desk on, and a world without the desk never uses it. The desk's Worker and route use the Workers Scripts and Workers Routes permissions the world's token already has, and its bucket uses Workers R2 Storage.
+The world's `CLOUDFLARE_API_TOKEN` needs one permission beyond a world's own to run the desk: **Account › Containers: Edit**. The deploy uses it to push the desk's image to Cloudflare's registry and publish its container. Granting it is the owner's decision. A token without it can't deploy a world with the desk on, or turn a desk off. A world that never had a desk never uses it. The desk's Worker and route use the Workers Scripts and Workers Routes permissions the world's token already has, and its bucket uses Workers R2 Storage.
 
 ## What the deploy does
 
@@ -81,22 +81,51 @@ A location hint is a preference, not a promise. Cloudflare places a bucket by it
 
 ## Turning it off
 
-Remove the `mediaDesk` block and deploy. The deploy publishes the world without `MEDIA_DESK`, so the world answers media as off. It deletes the desk's Container application and its Worker, then the routing stage removes the desk's route and its keys. The bucket and its kept files stay. The plan review refuses any plan that deletes a bucket, so keep `resources.buckets.mediaDesk` named. Files under `hold/` still expire after a day.
+Remove the `mediaDesk` block and deploy. The deploy publishes the world without `MEDIA_DESK`, so the world answers media as off. It deletes the world's `MEDIA_DESK_SIGNING_JWK` secret, the desk's Container application and its Worker, then the routing stage removes the desk's route and its keys. A container of the same name that doesn't belong to the desk's Worker is left, and the deploy names it. The token needs Account › Containers: Edit for this too, and the deploy checks it before anything changes. The bucket and its kept files stay. The plan review refuses any plan that deletes a bucket, so keep `resources.buckets.mediaDesk` named. Turn the desk off before you retire an environment, because retirement doesn't remove the container. Files under `hold/` still expire after a day.
 
 If the desk is down, or its container fails to start, the desk Worker answers `503 media-desk-down`. The world gives no picture, sound or upload for a desk that doesn't answer, and play goes on in words.
 
 ## The real deploy
 
-The world's repository deploys as it always does: its workflow calls Clockgrove's reusable deploy at the pinned commit with `secrets: inherit` ([infrastructure](infrastructure.md#deploying-a-world)), and the GitHub environment holds the desk's secrets beside the world's. Credential holders can run the same deploy directly:
+The world's repository deploys as it always does: a workflow of its own, started by hand, calls Clockgrove's reusable deploy at the pinned commit ([infrastructure](infrastructure.md#deploying-a-world)). Its GitHub environment holds the desk's secrets beside the world's. For example, `.github/workflows/deploy.yml` in the world's repository:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      environment: { required: true, type: string }
+      quality_run_id: { required: true, type: string }
+permissions: { contents: read, actions: read }
+jobs:
+  deploy:
+    uses: clockgrove/clockgrove/.github/workflows/deploy.yml@<CLOCKGROVE_COMMIT>
+    with:
+      world: .
+      environment: ${{ inputs.environment }}
+      candidate: <CLOCKGROVE_COMMIT>
+      quality_run_id: ${{ inputs.quality_run_id }}
+    secrets: inherit
+```
+
+`<CLOCKGROVE_COMMIT>` is the commit in the world's `CLOCKGROVE_COMMIT` file. `quality_run_id` is that commit's successful, dispatched Quality run on Clockgrove's `main`, whose `quality-evidence` the deploy checks and publishes from. The world repository's `CLOCKGROVE_EVIDENCE_TOKEN` secret lets the workflow read that run.
 
 ```sh
-# Offline, with no account: the settings, the secrets, and what would be created.
+# From a Clockgrove checkout at the pinned commit, with the desk's secrets in the shell and no
+# account: the settings, the secrets, and what would be created.
 pnpm world:deploy --world <dir> --environment <environment> --plan
-# The deploy, with the environment's credentials and the desk's secrets in the shell.
-pnpm world:deploy --world <dir> --environment <environment>
+# The pinned commit's Quality run: its databaseId is quality_run_id.
+gh run list --repo clockgrove/clockgrove --workflow quality.yml --event workflow_dispatch \
+  --status success --commit <CLOCKGROVE_COMMIT> --json databaseId,createdAt
+# The deploy, from the world's repository; the environment's reviewer approves it.
+gh workflow run deploy.yml --repo <owner>/<world> -f environment=<environment> -f quality_run_id=<id>
+# Clockgrove's own fixture world, on staging, through its guarded release.
+gh workflow run release.yml --repo clockgrove/clockgrove -f environment=staging \
+  -f candidate=<qualified main commit> -f quality_run_id=<id>
 # Afterwards: the desk answers on the world's host.
 curl -s https://<runtime host>/media-desk/no-such-route              # {"error":"not-found"}
 curl -s -X POST https://<runtime host>/media-desk/upload/intake      # uploads off: {"error":"media-part-off","part":"uploads"}
 ```
+
+`pnpm world:deploy` without `--plan` is the step that workflow runs. It isn't a command to run by hand on its own: it stops without the downloaded evidence (`CI_EVIDENCE_DIR`), `QUALITY_RUN_ID` and every deploy secret, which the workflow supplies.
 
 The deploy logs `media desk: https://<runtime host>/media-desk (wnam)` once the desk is published, and `media desk removed: …` for each part it removes when the desk is turned off. The runner needs Docker to build the image. GitHub's `ubuntu-26.04` runners have it. The desk's publication shares the deploy's limit of 300 s for each call (`tofuLimits.callSeconds` in `scripts/ci/deploy.mjs`), and the image build counts against it.

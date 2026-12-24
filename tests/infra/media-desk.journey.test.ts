@@ -3,8 +3,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { deskRequest, MediaDesk } from "../../apps/media-desk/cloudflare/desk-worker.mjs";
+import { readConfig } from "../../apps/media-desk/src/main.ts";
+import { DEFAULT_READER } from "../../apps/media-desk/src/ports.ts";
 import { declaredSecrets, readJson } from "../../infra/check-configuration.mjs";
-import { secretSchema, worldEnvironmentSchema } from "../../infra/environment-schema.ts";
+import {
+  mediaDeskDefaultReader,
+  secretSchema,
+  worldEnvironmentSchema,
+} from "../../infra/environment-schema.ts";
 import {
   mediaDeskAddresses,
   mediaDeskVars,
@@ -17,6 +23,7 @@ import {
   mediaDeskPlan,
   mediaDeskPreflight,
   removeMediaDesk,
+  removesMediaDesk,
   seedJwk,
 } from "../../scripts/ci/media-desk-deploy.mjs";
 import { environmentRefusal } from "../../scripts/world-deploy.mjs";
@@ -26,6 +33,7 @@ const slug = "clockgrove-test-world";
 const schema = worldEnvironmentSchema(slug);
 const world = { id: "clockgrove.test-world", slug };
 const fixture = () => readJson(root, "worlds/fixture/deploy/environments/development.json");
+const deskWorkerName = "clockgrove-clockgrove-test-world--development--media-desk";
 const bucket = "clockgrove-clockgrove-test-world--development--media";
 const route = (model: string) => ({ model, maxMicrousd: 50_000 });
 const making = {
@@ -182,19 +190,73 @@ describe("the deploy's check names each missing or wrong setting and its part, n
     ).toMatch(/mediaDesk\.uploads\.judgeModel/u);
   });
 
-  it("names each missing, undeclared or short secret with its parts, and never its value", async () => {
+  it("refuses the model names the desk itself would refuse at its start", async () => {
+    const made = (change: object) =>
+      withDesk({ parts: ["making"], budgetMicrousd: 1, making: { ...making, ...change } });
+    expect(mediaDeskDefaultReader).toBe(DEFAULT_READER);
+    // The reader left out is the default one, so a painter of that model is its own reader.
+    expect(await refusal(made({ painter: route(DEFAULT_READER) }))).toContain(
+      `mediaDesk.making: the making part's reader must be a different model from its painter; both are ${DEFAULT_READER}`,
+    );
+    expect(await refusal(made({ sound: route("  ") }))).toContain(
+      "mediaDesk.making.sound.model: names no model",
+    );
+    for (const field of ["describeModel", "transcribeModel", "judgeModel"])
+      expect(
+        await refusal(
+          withDesk({
+            parts: ["uploads"],
+            budgetMicrousd: 1,
+            uploads: { ...uploads, [field]: " " },
+          }),
+        ),
+      ).toContain(`mediaDesk.uploads.${field}: names no model`);
+    // What the check accepts, the desk starts with.
+    const all = await withDesk({
+      parts: ["pictures", "uploads", "making"],
+      budgetMicrousd: 1,
+      making,
+      uploads,
+    });
+    const desk = JSON.parse(deploy(schema.parse(all)).secrets.MEDIA_DESK_CONTAINER_ENV);
+    expect(readConfig(desk).making?.reader.model).toBe(DEFAULT_READER);
+  });
+
+  it("keeps the desk Worker's name from the world's own Worker", async () => {
+    const taken = async (mediaDesk: unknown) => {
+      const base = await withDesk(mediaDesk, null);
+      return { ...base, resources: { ...base.resources, worker: deskWorkerName } };
+    };
+    expect(await refusal(taken({ parts: ["pictures"] }))).toContain(
+      `resources.worker: ${deskWorkerName} is the media desk's own Worker`,
+    );
+    // Without a desk the name is the world's, but not in the deploy that removes one.
+    const off = schema.parse(await taken(undefined));
+    await expect(
+      removesMediaDesk(off, slug, "development", [{ address: mediaDeskAddresses[0] }], "token"),
+    ).rejects.toThrow(`resources.worker: ${deskWorkerName} is the media desk's own Worker`);
+  });
+
+  it("names each missing, undeclared, misdeclared or short secret with its parts, and never its value", async () => {
     const config = schema.parse(await withDesk({ parts: ["uploads"], budgetMicrousd: 1, uploads }));
     expect(mediaDeskPreflight(config, declared, env)).toEqual([]);
     const problems = mediaDeskPreflight(
       config,
       {
         ...declared,
-        secrets: declared.secrets.filter(({ name }) => name !== "MEDIA_DESK_OPENAI_API_KEY"),
+        secrets: declared.secrets
+          .filter(({ name }) => name !== "MEDIA_DESK_OPENAI_API_KEY")
+          .map((secret) =>
+            secret.name === "MEDIA_DESK_AI_GATEWAY_API_KEY"
+              ? { ...secret, consumer: "runtime/model-gateway" as const }
+              : secret,
+          ),
       },
       { ...env, MEDIA_DESK_OWNER_TOKEN: "tiny-token", MEDIA_DESK_ANTHROPIC_API_KEY: " " },
     );
     expect(problems).toEqual([
       "MEDIA_DESK_OWNER_TOKEN: shorter than 16 characters (uploads)",
+      "MEDIA_DESK_AI_GATEWAY_API_KEY: declared for runtime/model-gateway in development.secrets.json, not for media-desk (uploads)",
       "MEDIA_DESK_ANTHROPIC_API_KEY: missing from the deploy's environment (uploads)",
       "MEDIA_DESK_OPENAI_API_KEY: not declared in development.secrets.json (uploads)",
     ]);
@@ -217,6 +279,18 @@ describe("the deploy's check names each missing or wrong setting and its part, n
       "the media desk needs the permission Account › Containers: Edit",
     );
     await expect(assertContainerAccess(config, "token", token(200))).resolves.toBeUndefined();
+    // Turning a desk off needs it too: checked for a desk the state holds, before the first apply.
+    const off = schema.parse(await fixture());
+    const removes = (held: string, push: number) =>
+      removesMediaDesk(off, slug, "development", [{ address: held }], "token", token(push));
+    for (const held of mediaDeskAddresses)
+      await expect(removes(held, 403)).rejects.toThrow("Account › Containers: Edit");
+    expect(await removes(mediaDeskAddresses[0]!, 200)).toBe(true);
+    expect(await removes("neon_project.world[0]", 403)).toBe(false);
+    const run = await readFile(path.join(root, "scripts/ci/deploy.mjs"), "utf8");
+    expect(run.indexOf("await removesMediaDesk(")).toBeLessThan(
+      run.indexOf('await apply("provision"'),
+    );
   });
 });
 
@@ -322,29 +396,46 @@ describe("turning the desk off removes the running service, never the kept files
     ]);
   });
 
-  it("deletes the container and the Worker, and nothing else", async () => {
+  it("deletes the world's key, the desk Worker's own container and the Worker, and nothing else", async () => {
     const config = schema.parse(await withDesk(undefined));
     const calls: string[] = [];
     const request = async (url: string, init?: RequestInit) => {
       calls.push(
         `${init?.method ?? "GET"} ${new URL(url).pathname.replace(/^.*\/accounts\/[^/]+\//u, "")}`,
       );
+      if (url.endsWith("/secrets"))
+        return Response.json({ result: [{ name: "MEDIA_DESK_SIGNING_JWK", type: "secret_text" }] });
+      const page = new URL(url).searchParams.get("page");
+      if (page)
+        return Response.json({
+          result:
+            page === "1"
+              ? [{ id: "ns-other", script: "someone-else" }]
+              : [{ id: "ns-desk", script: deskWorkerName }],
+          result_info: { page: Number(page), per_page: 1, total_count: 2 },
+        });
       if (url.endsWith("/containers/applications"))
         return Response.json({
           result: [
-            { id: "app-1", name: "clockgrove-clockgrove-test-world--development--media-desk" },
-            { id: "app-2", name: "someone-else" },
+            { id: "app-1", name: deskWorkerName, durable_objects: { namespace_id: "ns-desk" } },
+            { id: "app-2", name: deskWorkerName, durable_objects: { namespace_id: "ns-other" } },
+            { id: "app-3", name: "someone-else" },
           ],
         });
       return new Response("{}", { status: url.includes("workers/services") ? 404 : 200 });
     };
-    expect(await removeMediaDesk(config, slug, "development", "token", request)).toEqual([
-      "container clockgrove-clockgrove-test-world--development--media-desk",
-    ]);
+    expect(await removeMediaDesk(config, slug, "development", "token", request)).toEqual({
+      removed: ["the world's MEDIA_DESK_SIGNING_JWK", `container ${deskWorkerName}`],
+      left: [`container ${deskWorkerName} (app-2)`],
+    });
     expect(calls).toEqual([
+      `GET workers/scripts/${config.resources.worker}/secrets`,
+      `DELETE workers/scripts/${config.resources.worker}/secrets/MEDIA_DESK_SIGNING_JWK`,
+      "GET workers/durable_objects/namespaces",
+      "GET workers/durable_objects/namespaces",
       "GET containers/applications",
       "DELETE containers/applications/app-1",
-      "DELETE workers/services/clockgrove-clockgrove-test-world--development--media-desk",
+      `DELETE workers/services/${deskWorkerName}`,
     ]);
   });
 

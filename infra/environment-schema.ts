@@ -71,7 +71,12 @@ const bringLimits = z.strictObject({ perVisitor: bringCount, worldTotal: bringCo
 export const mediaDeskParts = ["pictures", "uploads", "making"] as const;
 const microusd = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const microusdRate = z.number().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const makingRoute = z.strictObject({ model: safe, maxMicrousd: microusd });
+// A model's name in the desk's settings: the desk refuses a blank one at its start.
+const deskModel = safe.refine((value) => value.trim() !== "", { message: "names no model" });
+// The reader when `making.reader` names none; mirrors DEFAULT_READER in apps/media-desk/src/ports.ts
+// (tests/infra/media-desk.journey.test.ts).
+export const mediaDeskDefaultReader = "google/gemini-3-flash";
+const makingRoute = z.strictObject({ model: deskModel, maxMicrousd: microusd });
 const tokenPrice = z.strictObject({
   inputMicrousdPerToken: microusdRate,
   outputMicrousdPerToken: microusdRate,
@@ -239,20 +244,20 @@ const manifestShape = z.strictObject({
           .strictObject({
             painter: makingRoute,
             sound: makingRoute,
-            reader: z.strictObject({ model: safe.optional(), maxMicrousd: microusd }),
+            reader: z.strictObject({ model: deskModel.optional(), maxMicrousd: microusd }),
           })
           .optional(),
         uploads: z
           .strictObject({
             rekognitionRegion: safe.pipe(z.string().regex(/^[a-z]{2}(?:-[a-z]+)+-\d$/)),
-            describeModel: safe,
+            describeModel: deskModel,
             describePrice: tokenPrice,
-            transcribeModel: safe,
+            transcribeModel: deskModel,
             transcribeBilling: z.union([
               z.strictObject({ kind: z.literal("duration"), microusdPerMinute: microusdRate }),
               tokenPrice.extend({ kind: z.literal("tokens") }),
             ]),
-            judgeModel: safe,
+            judgeModel: deskModel,
             judgePriceUsdPerMtok: z.strictObject({ input: microusdRate, output: microusdRate }),
           })
           .optional(),
@@ -306,8 +311,9 @@ export function mediaDeskIssues(manifest: z.infer<typeof manifestShape>) {
     if (on(part) && desk[part] === undefined) issue(part, `missing: ${partList([part])} needs its settings`);
     if (!on(part) && desk[part] !== undefined) issue(part, `set only with ${partList([part])} on`);
   }
-  if (on("making") && desk.making && desk.making.reader.model === desk.making.painter.model)
-    issue("making", "the making part's reader must be a different model from its painter");
+  const reader = desk.making?.reader.model ?? mediaDeskDefaultReader;
+  if (on("making") && desk.making?.painter.model === reader)
+    issue("making", `the making part's reader must be a different model from its painter; both are ${reader}`);
   if (paid.length > 0 && manifest.resources.buckets.mediaDesk === undefined)
     issues.push({
       path: ["resources", "buckets", "mediaDesk"],
@@ -377,6 +383,14 @@ const schemaFor = (world: string | undefined) =>
       context.addIssue({
         code: "custom",
         message: `${guestIssuer} is the world's private-game guest issuer; no trusted issuer takes its name`,
+      });
+    // The desk's own Worker takes this name (scripts/ci/media-desk-deploy.mjs, mediaDeskWorker).
+    const deskWorker = `${resourcePrefix(world, manifest.environment)}media-desk`;
+    if (manifest.mediaDesk !== undefined && manifest.resources.worker === deskWorker)
+      context.addIssue({
+        code: "custom",
+        path: ["resources", "worker"],
+        message: `${deskWorker} is the media desk's own Worker: name the world's Worker otherwise`,
       });
     const names = Object.values(manifest.resources.queues).flatMap((queue) => [
       queue.name,

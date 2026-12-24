@@ -3,7 +3,7 @@
 // clockgrove/cave-crawl#81 does: drawn pictures and making, no uploads. Offline, as far as a deploy
 // goes without an account: the deploy's own check, its dry run of what it would create, and the desk
 // started with the command its image runs and the environment the deploy hands its container. The
-// world's signer, from what the deploy hands the world, gets a picture drawn.
+// world's signer, from what the deploy hands the world, gets a picture drawn through the client SDK.
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -18,6 +18,7 @@ import {
   mediaDeskFetch,
   mediaDeskSigner,
 } from "../../apps/runtime/src/media-desk.ts";
+import { MediaDeskPictures, MediaDeskSounds } from "../../packages/client/src/index.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 import {
   mediaDeskDeployment,
@@ -248,16 +249,37 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
         "utf8",
       ),
     );
-    const drawn = await deskFetch(`${worldConfig.url}/pictures`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${await signer.pass(scope, "player", ["picture"])}` },
-      body: JSON.stringify({ answer: answers.ada[1] }),
-    });
-    expect(drawn.status, stderr).toBe(200);
-    expect(await drawn.json()).toMatchObject({
-      type: "image/svg+xml",
-      svg: expect.stringMatching(/^<svg/u),
-    });
+    // A player's client, given the published address, asks under its path.
+    const allowed = { allowed: true } as const;
+    const refused = { allowed: false, reason: "world_disallows" } as const;
+    const settings = {
+      media: {
+        picture: allowed,
+        ambient_sound: allowed,
+        voice: refused,
+        comic_strip: refused,
+        gazette: refused,
+        video: refused,
+      },
+      mediaPass: await signer.pass(scope, "player", ["picture", "ambient_sound"]),
+    };
+    const asked: string[] = [];
+    const options = {
+      deskUrl: worldConfig.url,
+      waitMs: 30_000,
+      fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+        asked.push(String(input));
+        return deskFetch(String(input), init);
+      },
+    };
+    const pictures = new MediaDeskPictures(options);
+    pictures.useSettings(settings);
+    const picture = await pictures.picture(answers.ada[1]);
+    expect(picture?.svg, stderr).toMatch(/^<svg/u);
+    const sounds = new MediaDeskSounds(options);
+    sounds.useSettings(settings);
+    await sounds.clip(answers.ada[1]);
+    expect(asked).toEqual([`${worldConfig.url}/pictures`, `${worldConfig.url}/sounds`]);
 
     // Uploads are off on this desk, and say so.
     const upload = await deskFetch(`${worldConfig.url}/upload/intake`, { method: "POST" });

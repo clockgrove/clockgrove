@@ -23,7 +23,6 @@ import {
   awaitNeonOperations,
   deployScope,
   hostedTofuEnv,
-  mediaDeskAddresses,
   mediaDeskVars,
   ownedInventory,
   priorDatabaseCredentials,
@@ -55,6 +54,7 @@ import {
   assertMediaDeskReady,
   mediaDeskDeployment,
   removeMediaDesk,
+  removesMediaDesk,
 } from "./media-desk-deploy.mjs";
 import { assertRoutingMetadata } from "./routing-metadata.mjs";
 import { assertUnlocked, backupState, describeLock, readLock } from "./state-store.mjs";
@@ -1132,6 +1132,13 @@ export async function runDeployment() {
         };
       };
       const { inventory, credentials: priorCredentials } = await readInventory(1);
+      const removesDesk = await removesMediaDesk(
+        config,
+        world.slug,
+        target,
+        inventory,
+        env.CLOUDFLARE_API_TOKEN,
+      );
       const preserveBindings = inventory.some(
         (resource) => resource.address === "cloudflare_hyperdrive_config.world[0]",
       );
@@ -1286,17 +1293,17 @@ export async function runDeployment() {
       });
       // A desk turned off goes once the world no longer names it, before the routing plan drops
       // its route and keys; its bucket stays.
-      if (
-        !config.mediaDesk &&
-        inventory.some(({ address }) => mediaDeskAddresses.includes(address))
-      )
-        for (const removed of await removeMediaDesk(
+      if (removesDesk) {
+        const { removed, left } = await removeMediaDesk(
           config,
           world.slug,
           target,
           env.CLOUDFLARE_API_TOKEN,
-        ))
-          output.log(`media desk removed: ${removed}`);
+        );
+        for (const part of removed) output.log(`media desk removed: ${part}`);
+        for (const other of left)
+          output.log(`media desk left: ${other}, which is not the desk Worker's own`);
+      }
       await apply("routing");
       result.status = "passed";
     });
