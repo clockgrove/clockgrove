@@ -168,6 +168,9 @@ export function mediaDeskDeployment({ config, world, environment, seeds, env, pl
     url,
     region,
     world: {
+      // The world's own requests go straight to the desk's Worker: a Worker's fetch to a host in its
+      // own zone passes by that zone's Worker routes, so it would never reach the desk's address.
+      services: [{ binding: "MEDIA_DESK_SERVICE", service: name }],
       vars: { MEDIA_DESK: JSON.stringify({ url, publicKey: publicJwk(keys.desk) }) },
       secrets: { MEDIA_DESK_SIGNING_JWK: JSON.stringify(keys.world) },
     },
@@ -205,26 +208,44 @@ export function mediaDeskDeployment({ config, world, environment, seeds, env, pl
 const api = (accountId, suffix) =>
   `https://api.cloudflare.com/client/v4/accounts/${accountId}/${suffix}`;
 
-/** The account's Container applications named `name`, refusing plainly a token without access. */
-async function containerApplications(config, token, name, request) {
-  const response = await request(
-    api(config.safeIds.cloudflareAccountId, "containers/applications"),
-    { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) },
-  );
+/** One Cloudflare Containers call, refusing plainly a token without the permission. */
+async function containers(config, token, suffix, request, init = {}) {
+  const response = await request(api(config.safeIds.cloudflareAccountId, `containers/${suffix}`), {
+    ...init,
+    headers: { authorization: `Bearer ${token}`, ...init.headers },
+    signal: AbortSignal.timeout(30_000),
+  });
   assert(
     response.status !== 401 && response.status !== 403,
     `CLOUDFLARE_API_TOKEN cannot reach Cloudflare Containers (HTTP ${response.status}): the media desk needs the permission ${containerPermission}`,
   );
-  assert(response.ok, `Cloudflare Containers unavailable (HTTP ${response.status})`);
+  assert(
+    response.ok || (init.method === "DELETE" && response.status === 404),
+    `Cloudflare Containers unavailable (HTTP ${response.status})`,
+  );
+  return response;
+}
+
+/** The account's Container applications named `name`. */
+async function containerApplications(config, token, name, request) {
+  const response = await containers(config, token, "applications", request);
   const body = await response.json();
   return (Array.isArray(body) ? body : (body?.result ?? [])).filter(
     (application) => application?.name === name,
   );
 }
 
-/** Checked before anything is applied: the token may publish the desk's container. */
+/**
+ * Checked before anything is applied: the token may publish the desk's container. It asks for a
+ * credential to push an image, as Wrangler does, since a token that may only read Containers would
+ * pass any reading check and stop the deploy half way. The credential lapses unused in minutes.
+ */
 export async function assertContainerAccess(config, token, request = fetch) {
-  await containerApplications(config, token, "", request);
+  await containers(config, token, "registries/registry.cloudflare.com/credentials", request, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ expiration_minutes: 5, permissions: ["push", "pull"] }),
+  });
 }
 
 /**
@@ -237,14 +258,9 @@ export async function removeMediaDesk(config, worldSlug, environment, token, req
   const headers = { authorization: `Bearer ${token}` };
   const removed = [];
   for (const application of await containerApplications(config, token, name, request)) {
-    const response = await request(
-      api(config.safeIds.cloudflareAccountId, `containers/applications/${application.id}`),
-      { method: "DELETE", headers, signal: AbortSignal.timeout(30_000) },
-    );
-    assert(
-      response.ok || response.status === 404,
-      `media desk container not removed (HTTP ${response.status})`,
-    );
+    await containers(config, token, `applications/${application.id}`, request, {
+      method: "DELETE",
+    });
     removed.push(`container ${name}`);
   }
   const response = await request(

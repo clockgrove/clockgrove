@@ -44,7 +44,7 @@ deployment refused: mediaDesk.budgetMicrousd: missing: a media budget in µUSD, 
 media desk not ready: MEDIA_DESK_STORE_ACCESS_KEY_ID: missing from the deploy's environment (making); MEDIA_DESK_AI_GATEWAY_API_KEY: not declared in production.secrets.json (making)
 ```
 
-The deploy then asks Cloudflare whether its token can reach Containers. If it can't, it stops before anything changes, with `CLOUDFLARE_API_TOKEN cannot reach Cloudflare Containers (HTTP 403): the media desk needs the permission Account › Containers: Edit`.
+The deploy then asks Cloudflare for a five-minute credential to push an image, which it doesn't use, to learn whether its token may publish to Containers. A token that may only read Containers fails this too. If it can't, it stops before anything changes, with `CLOUDFLARE_API_TOKEN cannot reach Cloudflare Containers (HTTP 403): the media desk needs the permission Account › Containers: Edit`.
 
 `--plan` also shows a `mediaDesk` section: the desk's address, its Worker and container, their region, the bucket and its location hint, the secrets the parts use, and the token permission. OpenTofu's plan lists the desk's keys, bucket and route.
 
@@ -59,12 +59,12 @@ The world's normal deploy (`pnpm world:deploy`, run by `deploy.yml`) does all of
 1. **Keys.** OpenTofu makes two 32-byte seeds (`random_bytes.media_desk`), kept in the world's state. From them the deploy derives the world's and the desk's Ed25519 keys, in memory. The world gets its own private key as `MEDIA_DESK_SIGNING_JWK`, and the desk's public key and address in `MEDIA_DESK`. The desk gets its own private key and the world's public key. The owner copies no key from one to the other.
 2. **Bucket.** OpenTofu makes the desk's bucket, when one is named, beside the database.
 3. **Desk.** Wrangler builds the desk's image from `apps/media-desk/Dockerfile` at the pinned commit, on the deploy's runner, and pushes it to Cloudflare's registry. It publishes the desk Worker, `clockgrove-<world>--<environment>--media-desk`, with one Container (instance type `standard-1`: ½ vCPU, 4 GiB) and one Durable Object that owns it. The Worker's one secret, `MEDIA_DESK_CONTAINER_ENV`, holds the desk's whole environment: its parts, keys, store addresses, settings and the secrets its parts use.
-4. **World.** The world's Worker is published after the desk, with `MEDIA_DESK` and `MEDIA_DESK_SIGNING_JWK`.
+4. **World.** The world's Worker is published after the desk, with `MEDIA_DESK`, `MEDIA_DESK_SIGNING_JWK` and a service binding to the desk's Worker (`MEDIA_DESK_SERVICE`). The world's own requests go through the binding; players' browsers use the address.
 5. **Address.** The routing stage adds the route `<runtime host>/media-desk/*` to the desk's Worker. The desk answers at `https://<runtime host>/media-desk`, on the world's own host, so it needs no DNS record or certificate of its own.
 
-The image is built only by the deploy, never from a developer's machine. Its dependencies are installed, not bundled, so the LGPL parts that `@clockgrove/assetgrove-make`, the sound encoder and the iPhone photo reader bring stay their own replaceable packages. Their notices ship in the image under `/usr/share/doc/clockgrove-media-desk/` ([NOTICE.md](../../apps/media-desk/NOTICE.md)).
+The image is built only by the deploy, never from a developer's machine. The build reads only what the repository's root `.dockerignore` lets in. The desk's dependencies are installed, not bundled, so the LGPL parts that `@clockgrove/assetgrove-make`, the sound encoder and the iPhone photo reader bring stay their own replaceable packages. Their notices ship in the image under `/usr/share/doc/clockgrove-media-desk/` ([NOTICE.md](../../apps/media-desk/NOTICE.md)).
 
-The desk runs a single instance, because drawn pictures keep their tickets in memory. A request that finds it stopped starts it, which takes a few seconds.
+The desk runs a single instance, because drawn pictures keep their tickets in memory. A request that finds it stopped starts it, which takes a few seconds. After a deploy that changes the desk's settings, the first request ends the desk that runs with the old ones, giving it 15 seconds to finish its work, and starts it with the new.
 
 ## Where it lands, and how to check
 

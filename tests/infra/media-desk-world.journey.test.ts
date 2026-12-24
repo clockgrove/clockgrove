@@ -12,7 +12,12 @@ import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { mediaDeskConfig, mediaDeskSigner } from "../../apps/runtime/src/media-desk.ts";
+import deskWorker, { MediaDesk } from "../../apps/media-desk/cloudflare/desk-worker.mjs";
+import {
+  mediaDeskConfig,
+  mediaDeskFetch,
+  mediaDeskSigner,
+} from "../../apps/runtime/src/media-desk.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 import {
   mediaDeskDeployment,
@@ -40,6 +45,36 @@ const deskSecrets = [
 const env = Object.fromEntries(
   deskSecrets.map((secret) => [secret, `stand-in-${secret.toLowerCase()}`]),
 );
+
+/**
+ * The desk's Worker as the world's binding gives it, its container's port being the desk started
+ * here: only Cloudflare or Docker runs a container for a Durable Object. As in workerd, the port
+ * takes plain HTTP only.
+ */
+function boundDesk(deployment: ReturnType<typeof mediaDeskDeployment>, port: number) {
+  const container = {
+    running: false,
+    start() {
+      this.running = true;
+    },
+    monitor: () => new Promise<void>(() => {}),
+    getTcpPort: () => ({
+      fetch(url: string, request?: Request) {
+        const { protocol, pathname } = new URL(url);
+        expect(protocol).toBe("http:");
+        return fetch(new Request(`http://127.0.0.1:${port}${pathname}`, request));
+      },
+    }),
+  };
+  const storage = { get: async () => undefined, put: async () => undefined };
+  const vars = { ...deployment.wrangler.vars, ...deployment.secrets };
+  const object = new MediaDesk({ container, storage }, vars);
+  const env = { ...vars, MEDIA_DESK: { idFromName: String, get: () => object } };
+  return {
+    fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+      deskWorker.fetch(new Request(input, init), env),
+  };
+}
 
 /** The scratch world's repository with the desk turned on in its environment. */
 async function worldWithDesk() {
@@ -192,13 +227,14 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
 
-    // The world, from what the deploy hands it, at the local desk's address.
-    const published = JSON.parse(deployment.world.vars.MEDIA_DESK);
+    // The world, from what the deploy hands it, at the desk's published address through its binding.
     const worldConfig = mediaDeskConfig(
-      JSON.stringify({ ...published, url }),
+      deployment.world.vars.MEDIA_DESK,
       deployment.world.secrets.MEDIA_DESK_SIGNING_JWK,
     );
     if (worldConfig === undefined || worldConfig === "invalid") throw new Error("world refused");
+    expect(worldConfig.url).toBe(`https://${scratch.harbour.host}/media-desk`);
+    const deskFetch = mediaDeskFetch(boundDesk(deployment, port));
     const signer = mediaDeskSigner(worldConfig, `https://${scratch.harbour.host}`);
     const scope = {
       tenantId: "tenant",
@@ -212,7 +248,7 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
         "utf8",
       ),
     );
-    const drawn = await fetch(`${url}/pictures`, {
+    const drawn = await deskFetch(`${worldConfig.url}/pictures`, {
       method: "POST",
       headers: { authorization: `Bearer ${await signer.pass(scope, "player", ["picture"])}` },
       body: JSON.stringify({ answer: answers.ada[1] }),
@@ -224,7 +260,7 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
     });
 
     // Uploads are off on this desk, and say so.
-    const upload = await fetch(`${url}/upload/intake`, { method: "POST" });
+    const upload = await deskFetch(`${worldConfig.url}/upload/intake`, { method: "POST" });
     expect(upload.status).toBe(503);
     expect(await upload.json()).toEqual({ error: "media-part-off", part: "uploads" });
   } finally {

@@ -1233,6 +1233,7 @@ export async function runDeployment() {
         ...gateway.vars,
         ...desk?.world.vars,
       };
+      if (desk) wrangler.services = [...(wrangler.services ?? []), ...desk.world.services];
       assert.equal(
         config.authentication.providerEnvironment,
         target,

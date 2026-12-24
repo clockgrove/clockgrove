@@ -204,11 +204,19 @@ describe("the deploy's check names each missing or wrong setting and its part, n
 
   it("reports plainly a token that cannot reach Cloudflare Containers, naming the permission", async () => {
     const config = schema.parse(await withDesk({ parts: ["pictures"] }, null));
-    const answer = (status: number) => async () => new Response("[]", { status });
-    await expect(assertContainerAccess(config, "token", answer(403))).rejects.toThrow(
+    // A token that may only read Containers lists them, but gets no credential to push an image.
+    const token = (push: number) => async (url: string, init?: RequestInit) =>
+      new Response("{}", {
+        status:
+          init?.method === "POST" &&
+          url.endsWith("/containers/registries/registry.cloudflare.com/credentials")
+            ? push
+            : 200,
+      });
+    await expect(assertContainerAccess(config, "token", token(403))).rejects.toThrow(
       "the media desk needs the permission Account › Containers: Edit",
     );
-    await expect(assertContainerAccess(config, "token", answer(200))).resolves.toBeUndefined();
+    await expect(assertContainerAccess(config, "token", token(200))).resolves.toBeUndefined();
   });
 });
 
@@ -225,6 +233,10 @@ describe("the deploy makes the desk's keys, address and bucket, and tells the wo
       publicKey: { kty: "OKP", crv: "Ed25519", x: deskKey.x },
     });
     expect(JSON.parse(published.world.secrets.MEDIA_DESK_SIGNING_JWK)).toEqual(worldKey);
+    // The world's Worker is bound to the desk's: its fetch to its own host passes by the route.
+    expect(published.world.services).toEqual([
+      { binding: "MEDIA_DESK_SERVICE", service: published.name },
+    ]);
     const desk = JSON.parse(published.secrets.MEDIA_DESK_CONTAINER_ENV);
     expect(JSON.parse(desk.MEDIA_DESK_PRIVATE_JWK)).toEqual(deskKey);
     expect(JSON.parse(desk.MEDIA_DESK_WORLD_PUBLIC_JWK)).toEqual({
@@ -260,6 +272,10 @@ describe("the desk runs beside the world's database, its bucket as near as R2 al
         constraints: { regions: ["WNAM"] },
       }),
     ]);
+    // Wrangler pipes the Dockerfile to Docker, which then reads only the context's own ignore file.
+    const ignored = (await readFile(path.join(root, ".dockerignore"), "utf8")).split("\n");
+    expect(ignored.filter((line) => !line.startsWith("#"))[0]).toBe("*");
+    expect(ignored).toContain("**/node_modules");
     expect(wrangler.vars.MEDIA_DESK_LOCATION_HINT).toBe("wnam");
     expect(wrangler.placement).toEqual({ region: "aws:us-west-2" });
     // OpenTofu holds the same hint for the bucket.
@@ -333,33 +349,105 @@ describe("turning the desk off removes the running service, never the kept files
   });
 
   it("answers plainly when the desk is down, which the world reads as off", async () => {
-    const container = {
-      running: false,
-      start() {
-        this.running = true;
-      },
-      getTcpPort: () => ({
-        fetch: async () => {
-          throw new Error("connection refused");
-        },
-      }),
-    };
-    const desk = new MediaDesk(
-      { container },
-      { MEDIA_DESK_PORT: "8080", MEDIA_DESK_CONTAINER_ENV: "{}" },
-    );
-    const quiet = console.error;
-    console.error = () => {};
     vi.useFakeTimers();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const answer = desk.fetch(new Request("https://desk/upload"));
+      const answer = deskObject(fakeContainer({ up: false })).fetch(
+        new Request("https://desk/upload"),
+      );
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
       await vi.runAllTimersAsync();
       expect((await answer).status).toBe(503);
       expect(await (await answer).json()).toEqual({ error: "media-desk-down" });
     } finally {
       vi.useRealTimers();
-      console.error = quiet;
+      quiet.mockRestore();
     }
+  });
+});
+
+/**
+ * A container as workerd gives it to a Durable Object, which only Cloudflare or Docker can run: its
+ * port refuses `https:` URLs, and `running` follows a container's end only while it is monitored.
+ */
+function fakeContainer({ up = true, refusals = 0 } = {}) {
+  const ends: (() => void)[] = [];
+  const events: string[] = [];
+  return {
+    events,
+    running: false,
+    start({ env: given }: { env: { NAME?: string } }) {
+      this.running = true;
+      events.push(`start ${given.NAME}`);
+    },
+    monitor() {
+      return new Promise<void>((resolve) =>
+        ends.push(() => {
+          this.running = false;
+          resolve();
+        }),
+      );
+    },
+    signal(number: number) {
+      events.push(`signal ${number}`);
+      for (const end of ends.splice(0)) end();
+    },
+    async destroy() {
+      this.running = false;
+    },
+    getTcpPort: () => ({
+      async fetch(url: string) {
+        if (url.startsWith("https:")) throw new Error("HTTPS is not currently supported");
+        if (!up || refusals-- > 0) throw new Error("connection refused");
+        return new Response(url);
+      },
+    }),
+  };
+}
+const deskObject = (
+  container: ReturnType<typeof fakeContainer>,
+  name = "first",
+  kept = new Map<string, unknown>(),
+) =>
+  new MediaDesk(
+    {
+      container,
+      storage: {
+        get: async (key: string) => kept.get(key),
+        put: async (key: string, value: unknown) => void kept.set(key, value),
+      },
+    },
+    { MEDIA_DESK_PORT: "8080", MEDIA_DESK_CONTAINER_ENV: JSON.stringify({ NAME: name }) },
+  );
+
+describe("the desk Worker runs one desk, with the settings deployed last", () => {
+  const ask = async (desk: MediaDesk) =>
+    (await desk.fetch(new Request("https://world.test/upload"))).text();
+
+  it("starts a stopped desk once for requests that arrive together, and each waits for it", async () => {
+    const container = fakeContainer({ refusals: 1 });
+    const desk = deskObject(container);
+    expect(await Promise.all([ask(desk), ask(desk)])).toEqual([
+      "http://world.test/upload",
+      "http://world.test/upload",
+    ]);
+    expect(container.events).toEqual(["start first"]);
+    // One that stops by itself is started again.
+    container.signal(9);
+    expect(await ask(desk)).toBe("http://world.test/upload");
+    expect(container.events).toEqual(["start first", "signal 9", "start first"]);
+  });
+
+  it("restarts a running desk when a deploy changed its settings, and only then", async () => {
+    const container = fakeContainer();
+    const kept = new Map<string, unknown>();
+    await ask(deskObject(container, "first", kept));
+    await ask(deskObject(container, "first", kept));
+    expect(container.events).toEqual(["start first"]);
+    await ask(deskObject(container, "second", kept));
+    expect(container.events).toEqual(["start first", "signal 15", "start second"]);
+    // Its environment holds secrets: only a digest is stored.
+    expect([...kept.values()]).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/u)]);
   });
 });
 
