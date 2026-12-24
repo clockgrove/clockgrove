@@ -1,5 +1,5 @@
 // Sends one file with the ticket from the link to this desk, and says how its check went.
-import { answerState, describe, readTicket, say } from "/upload/say.js";
+import { answerState, describe, readTicket, say } from "./say.js";
 
 const element = (id) => document.getElementById(id);
 const status = element("status");
@@ -50,7 +50,7 @@ else {
     show({ state: "checking" });
     let answer;
     try {
-      const response = await fetch("/upload/intake", {
+      const response = await fetch("upload/intake", {
         method: "POST",
         headers: { authorization: `Bearer ${ticket}`, "content-type": "application/octet-stream" },
         body: file,

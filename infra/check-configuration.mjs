@@ -16,6 +16,7 @@ import {
   nameLimit,
   resourcePrefix,
   secretSchema,
+  mediaDeskSecretNames,
 } from "./environment-schema.ts";
 
 const rootDirectory = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -287,8 +288,9 @@ export const requiredSecrets = Object.fromEntries([
 
 /**
  * The secrets an environment declares: the catalog, plus the key of the model gateway its manifest
- * names (consumer `runtime/model-gateway`). A manifest naming none declares no gateway key.
- * @param {{ modelGateway?: keyof typeof modelGatewayCredentials }} manifest
+ * names (consumer `runtime/model-gateway`) and the media desk's secrets its parts use (consumer
+ * `media-desk`). A manifest naming none declares no gateway key.
+ * @param {{ modelGateway?: keyof typeof modelGatewayCredentials, mediaDesk?: { parts: ("pictures" | "uploads" | "making")[] } }} manifest
  */
 export function declaredSecrets(manifest) {
   return {
@@ -296,8 +298,10 @@ export function declaredSecrets(manifest) {
     ...(manifest.modelGateway === undefined
       ? {}
       : { [modelGatewayCredentials[manifest.modelGateway]]: "runtime/model-gateway" }),
-    // The world's key for what it signs to its media desk, only when the desk is on.
-    ...(manifest.mediaDesk === undefined ? {} : { MEDIA_DESK_SIGNING_JWK: "runtime/media-desk" }),
+    // The media desk's secrets its parts use, only when the desk is on.
+    ...Object.fromEntries(
+      mediaDeskSecretNames(manifest.mediaDesk?.parts ?? []).map((name) => [name, "media-desk"]),
+    ),
   };
 }
 
