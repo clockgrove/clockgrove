@@ -36,6 +36,12 @@ pack; the square is the only space with a region. The manifest lists no assets.
 - A builder may claim one of the two plots, then build from a space they own onto the next free lot
   in order (`lot-1` first), naming the exit there and the way back. Owners may describe, share and
   set who may enter their rooms.
+- An owner may give a plot or room up from anywhere, and an untended one lapses after 30 days
+  ([claims](../../packages/domain/docs/claims.md)). Building, describing, sharing, setting access,
+  making something there or `keep` by any owner starts the 30 days again; a look warns the owner
+  from 7 days before. An unowned room clears and its lot is free again, unless another room is
+  entered through it; then it stays, open to all, for any builder to claim. There are only six
+  lots, so a month without a visit frees one; both numbers are authored choices.
 - The market holds 12 river clay, 12 marsh reed and 8 rendered tallow, for the whole world.
   Recipes: a clay lamp (2 clay, 1 tallow), a reed basket (3 reed) and a dipped candle (2 tallow,
   1 reed). A maker may rename what they made.

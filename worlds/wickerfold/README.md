@@ -14,8 +14,8 @@ a crop is spent (spoiled, or picked clean with no yield to come) its owner, or a
 allow, clears the plot and plants it again from that store. A grower beside the well or a rain
 barrel refills the can they carry, up to its 10 water.
 
-Growers act only through the `wick.tend@1` capability (plot grant, water, harvest, clear and plant,
-water draw, trade offer,
+Growers act only through the `wick.tend@1` capability (plot claim, release, grant, water, harvest,
+clear and plant, water draw, trade offer,
 accept and withdraw, and boundary exchange, each bound to the acting grower). It binds no bare
 `resource.transfer`, which names no actor: goods leave a grower's basket or can only by that grower's
 own command or a trade they offered or accepted. They
@@ -32,18 +32,29 @@ The green also has four open plots that no grower owns: the Stile bed and the Ha
 (`wick.can-green-<n>`, 10 water) and empty basket (`wick.basket-green-<n>`) standing beside it,
 carried by nobody. Visitors claim one plot each, water it from its can, harvest into its basket and
 let other visitors help. Each yields 1 seed per food and starts with 1 seed, so a visitor clears a
-spent bed and plants it again, and refills its can (up to 10 water) at the well or a barrel. No
-grower can tend them. The visitor policy sets `sharedGuests`, so
+spent bed and plants it again, and refills its can (up to 10 water) at the well or a barrel. A
+grower who holds no plot may claim a free one. The visitor policy sets `sharedGuests`, so
 guests share the village, and offers two narrator voices. The green's beds are at least 10 metres
 from any grower, and a grower with no needs never seeks their cans or baskets. Unwatered, they
 grow on the rain alone, as the growers' dry crops do.
 
 Visitors trade their plot's water and food with each other, or offer it to a grower. Growers
 speak in an `interpreted` voice, and the actor-command policy `wick.actor-commands` lets a grower's
-own Talk propose `trade.accept`, its plot commands (`plot.grant`, `plot.water`, `plot.harvest`,
-`plot.clear` and `plot.plant`) and `water.draw`, one call a turn and nothing else. Watering and
+own Talk propose `trade.accept`, its plot commands (`plot.claim`, `plot.grant`, `plot.water`,
+`plot.harvest`, `plot.clear` and `plot.plant`) and `water.draw`, one call a turn and nothing else. Watering and
 harvesting through Talk move one unit. So a grower answers an offer and tends its plot only through
 its own capability. The guest MCP tools include no Talk; a world member Talks.
+
+## Claims that end
+
+A holder may give a plot up from anywhere, and an untended claim lapses after 35 days
+([claims](../../packages/domain/docs/claims.md)); any act on the plot, by its holder or a helper,
+starts the 35 days again. The holder is told from 7 days before. Either way the crop restarts from
+seed, any food on it is lost, and the plot is free. The growers' own plots follow the same rule from
+the first day. Growers do nothing until someone Talks with them, so a grower left alone for 35 days
+loses the plot. They, or another grower without one, can claim it back through Talk
+(`plot.claim`); a visitor cannot, since it has no can or basket. `plot.release` is bound to the
+capability but not offered in Talk, so no one can talk a grower out of a plot.
 
 ## Scenarios
 
@@ -75,6 +86,7 @@ All numbers are authored choices for this sample, not measurements of real crops
 | `wetnessPerWaterUnit` | 500 | A full can (10 water) brings a dry crop to 5000, growable for about a day and a half |
 | Can | 10 water, capacity 10 | One full watering per can; a draw fills it to 10 |
 | Seed | 1 per food harvested; 1 per grower's plot at the start | Enough to replant after any harvest, and once without one |
+| Claim lapse | 35 days untended, told 7 days before | Longer than the slowest crop, which ripens late in the month on one watering, and a week to come back in |
 | Draw reach | 5 m | Beside: the barrels are 4.2 m from Merrow and Ansel; no grower starts within 5 m of the well |
 | Quickcress | sprout 2 h, ripe 6 h (yield 3), spoiled 30 h | A one-day crop for the day scenario |
 | Copperbean | sprout 6 h, leafing 24 h, ripe 48 h (yield 6), spoiled 96 h | Ready in about ten days on one watering and the rain |
