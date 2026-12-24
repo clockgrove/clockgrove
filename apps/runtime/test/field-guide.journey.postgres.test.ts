@@ -1,6 +1,5 @@
 import {
   beliefPolicyOf,
-  decodeCanonicalNode,
   perceptionPolicyOf,
   rebuildActorCognition,
   relationshipPolicyOf,
@@ -11,6 +10,7 @@ import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { perceptionReplayPorts } from "../src/perceptions.js";
+import { decodeStored, storedState } from "./stored-state.js";
 import { advanceCommand, truthOf } from "./world-fixture.js";
 import { writeFixtureGuide } from "./world-owner/field-guide-writer.js";
 import {
@@ -55,10 +55,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
     await withNativeWorldOwner(
       async (owner) => {
         const actorId = "fixture.companion";
-        const state = decodeCanonicalNode(
-          JSON.parse(await owner.sql("SELECT document::text FROM clockgrove.partition_states")),
-        ) as { state: { lifecycle: { entries: unknown[] } } };
-        expect(state.state.lifecycle.entries).toContainEqual(
+        const state = decodeStored(
+          JSON.parse(
+            await owner.sql(`SELECT ${storedState()}::text FROM clockgrove.partition_states`),
+          ),
+        );
+        expect(state.state.lifecycle?.entries).toContainEqual(
           expect.objectContaining({ objectId: actorId, bornAt: 0n, stageIndex: 3 }),
         );
         const perceptionRoute = `/scene/perception-passes?${new URLSearchParams(owner.scope)}`;

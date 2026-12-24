@@ -32,6 +32,7 @@ import {
   applyMigrations,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
+import { storedState } from "./stored-state.js";
 import {
   advanceCommand,
   commandRequest,
@@ -107,7 +108,7 @@ describe("private cognition storage", () => {
     // The live state document holds no cognition; the separate record is private_cognition.
     expect(
       await truth(
-        "SELECT (document::text LIKE '%scripted:%')::text || '|' || (SELECT string_agg(privacy_class || ':' || (document::text LIKE '%scripted:cistern-memory%')::text, ',') FROM clockgrove.partition_cognition) FROM clockgrove.partition_states",
+        `SELECT (${storedState()}::text LIKE '%scripted:%')::text || '|' || (SELECT string_agg(privacy_class || ':' || (document::text LIKE '%scripted:cistern-memory%')::text, ',') FROM clockgrove.partition_cognition) FROM clockgrove.partition_states`,
       ),
     ).toBe("false|private_cognition:true");
 

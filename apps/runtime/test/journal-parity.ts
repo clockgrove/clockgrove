@@ -7,6 +7,7 @@ import {
   createPartitionSnapshot,
   decodeCanonicalNode,
   decodePartitionState,
+  decodeStateRows,
   executeWorldCommand,
   exportReplayBundle,
   JOURNAL_EVENT_REGISTRY,
@@ -814,7 +815,8 @@ async function readProjection(
     await installAuthorization(client, world.authorization);
     const result = await client.query(
       `SELECT revision::text AS revision, simulation_time::text AS simulation_time, document_version,
-              document, document_hash, state_hash, continuation_command_id
+              document, document_hash, state_hash, continuation_command_id,
+              clockgrove.read_partition_rows(tenant_id, timeline_id, partition_id) AS rows
          FROM clockgrove.partition_states
         WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
       [key.tenantId, key.timelineId, key.partitionId],
@@ -831,6 +833,7 @@ async function readProjection(
         document: row.document,
         documentHash: row.document_hash,
         stateHash: row.state_hash,
+        rows: decodeStateRows(row.rows),
         schedules,
       },
       continuation: row.continuation_command_id ?? null,

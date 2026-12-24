@@ -774,7 +774,7 @@ DECLARE
     'clockgrove.rule_firings','clockgrove.rule_pass_cursors','clockgrove.graph_evidence','clockgrove.graph_edges',
     'clockgrove.graph_nodes','clockgrove.events','clockgrove.fork_manifests','clockgrove.authority_decisions',
     'clockgrove.command_receipts','clockgrove.clock_admissions','clockgrove.partition_schedules','clockgrove.snapshots',
-    'clockgrove.artifact_references','clockgrove.partition_states','clockgrove.streams',
+    'clockgrove.artifact_references','clockgrove.partition_state_rows','clockgrove.partition_states','clockgrove.streams',
     'clockgrove.timeline_partitions','clockgrove.world_modes','clockgrove.world_memberships','clockgrove.timelines'
   ]::regclass[];
 BEGIN
@@ -813,6 +813,7 @@ BEGIN
       DELETE FROM clockgrove.partition_schedules WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
       DELETE FROM clockgrove.snapshots WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
       DELETE FROM clockgrove.artifact_references WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+      DELETE FROM clockgrove.partition_state_rows WHERE tenant_id=p_tenant AND timeline_id=p_branch;
       DELETE FROM clockgrove.partition_states WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
       DELETE FROM clockgrove.streams WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
       DELETE FROM clockgrove.timeline_partitions WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;

@@ -1,15 +1,12 @@
 import {
   computePayloadHash,
-  decodeCanonicalNode,
-  encodeCanonicalNode,
+  encodePartitionState,
   executeWorldCommand,
   inspectCommand,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
-  plainValue,
 } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
 import {
   openWakeSession,
   PostgreSqlActivations,
@@ -32,6 +29,7 @@ import { applyMigrations, withDisposableDatabase } from "../../../scripts/databa
 import { publicRecordedWhy } from "../src/inspector.js";
 import { catchUpDeath } from "../src/perceptions.js";
 import { journalRequest, openJournalDatabase, run } from "./journal-request.js";
+import { decodeStored, replaceStoredState, storedState } from "./stored-state.js";
 import {
   advanceCommand,
   commandRequest,
@@ -348,12 +346,10 @@ it("a committed death locks its sessions atomically with consumption and duplica
                 "UPDATE clockgrove.conversation_sessions SET state='deleted' WHERE session_id='death-session'",
               );
               const physical = await client.query(
-                "SELECT document FROM clockgrove.partition_states WHERE partition_id=$1",
+                `SELECT ${storedState()} AS stored FROM clockgrove.partition_states WHERE partition_id=$1`,
                 [partitionId],
               );
-              const document = plainValue(
-                decodeCanonicalNode((physical.rows[0] as { document: unknown }).document),
-              ) as { state: WorldState };
+              const document = decodeStored((physical.rows[0] as { stored: unknown }).stored);
               const state = { ...document.state };
               const owner = (entry: { objectId: string }) => entry.objectId === address.actorId;
               const survivor = (entry: { objectId: string }) => !owner(entry);
@@ -371,8 +367,10 @@ it("a committed death locks its sessions atomically with consumption and duplica
                 ],
               };
               await client.query(
-                "UPDATE clockgrove.partition_states SET document=$2::jsonb WHERE partition_id=$1",
-                [partitionId, JSON.stringify(encodeCanonicalNode({ ...document, state }))],
+                replaceStoredState(
+                  partitionId,
+                  encodePartitionState({ ...document, state, schedules: [] }),
+                ),
               );
             }
             const result = await client.query(text, values);

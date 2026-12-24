@@ -210,12 +210,13 @@ export async function sessionActorDead(
 ): Promise<boolean> {
   // Heads before states, as begin_command: the caller's later inserts key-share the heads.
   await client.query(
-    `SELECT fenced.partition_id FROM clockgrove.conversation_sessions s
+    `SELECT fenced FROM clockgrove.conversation_sessions s
     CROSS JOIN LATERAL clockgrove.lock_partition_states(s.tenant_id,s.world_id,s.timeline_id,ARRAY(
       SELECT p.partition_id FROM clockgrove.partition_states p
       WHERE (p.tenant_id,p.world_id,p.timeline_id)=(s.tenant_id,s.world_id,s.timeline_id)
-        AND (p.partition_id=s.partition_id OR p.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',s.actor_id))))))))))))
-    ))) AS fenced
+        AND (p.partition_id=s.partition_id
+          OR p.partition_id IN (SELECT clockgrove.partitions_holding(s.tenant_id,s.world_id,s.timeline_id,s.actor_id)))
+    )) AS fenced
     WHERE s.tenant_id=$1 AND s.session_id=$2`,
     [tenantId, sessionId],
   );
@@ -2169,16 +2170,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
              SELECT $8::boolean AND clockgrove.runtime_personality_scene_authorized($1,$2,$3,$5)
                AS authorized
            ) authority
-           CROSS JOIN LATERAL jsonb_array_elements(state.document->1) root(value)
-           CROSS JOIN LATERAL jsonb_array_elements(root.value->1->1) field(value)
-           CROSS JOIN LATERAL jsonb_array_elements(field.value->1->1) entity(value)
+           JOIN clockgrove.partition_state_rows entity
+             ON entity.tenant_id=state.tenant_id AND entity.timeline_id=state.timeline_id
+               AND entity.partition_id=state.partition_id AND entity.collection='thing'
+               AND entity.row_key=$6
            LEFT JOIN LATERAL jsonb_array_elements(entity.value->1) component(value)
              ON component.value->>0=ANY($7::text[])
           WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3
-            AND state.partition_id=$4 AND state.space_id=$5
-            AND root.value->>0='state' AND field.value->>0='entities'
-            AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity.value->1) identity(value)
-              WHERE identity.value->>0='objectId' AND identity.value->1->>1=$6)`,
+            AND state.partition_id=$4 AND state.space_id=$5`,
       [
         scope.tenantId,
         scope.worldId,
