@@ -155,6 +155,8 @@ On success (200) it contains `ok: true`, `spaceId`, `name`, `description`, `exit
 The anchor is read through the sequence covered by the loaded partition state.
 A missing or inaccessible location (409) returns `ok: false`, `code` and `reason`.
 An authorization refusal (403) returns `error` and `reason`.
+In `@clockgrove/client`, `WorldClient.readVisitorLook(credential, scope, signal)` gives a
+`WorldLook`, and `readGuestPerceptions` a shared guest's perceptions since their last read.
 
 Before submitting a visitor command, send `POST /v1/runtime/visitors/context` with
 the same credential, grants and observation request as look. A successful JSON
@@ -389,7 +391,8 @@ The existing `VisitorTransition` records passage memory. Comparing exposed flame
 across the complete act produces one `visitor.hearing` per changed sound and
 in-range listener, in policy order and then by the serialized tuple of persona,
 principal and membership. Its payload identifies the hearing principal, membership,
-persona and room, while envelope attribution stays with the actor. The hearing's
+persona and room and, for a sound from another room, the `exit` it was heard through then,
+while envelope attribution stays with the actor. The hearing's
 event ID can be cited by later rules.
 
 Both private types are `operator_evidence` and unavailable to actor subscriptions.
@@ -414,9 +417,14 @@ The optional `found` list pairs each new handle with its name. Optional
 In worlds with sensory rules, a successful hosted look lists the standing sounds
 currently audible in the room as `sounds` in policy order. Where standing sounds
 are declared, a successful listen also returns this list at the act’s journal cut.
-An empty list means none are audible. Hosted sensory look includes `soundChanges`
+An empty list means none are audible. Beside it `heard` gives each one's description
+(`sound`, never its ID), its `text` and, from another room, the `exit` it comes through.
+Hosted sensory look includes `soundChanges`
 in journal order through the same sequence as the room and inventory. Each
-`{ kind, text, cause, act, eventId }` explains the change inline. The `cause`
+`{ kind, text, cause, act, eventId, sound, exit? }` explains the change inline, `sound`
+and `exit` being as `heard` gave them where and when it was heard: a source carried elsewhere
+since changes neither. A hearing journaled before exits were recorded gives one only for a
+sound of a place. The `cause`
 identifies the command, `act` names the action and `eventId` cites the private
 hearing. Reading the list leaves it intact. This grants no inspector access.
 In darkness look returns `Darkness`, `It is too dark to see.` and empty exits

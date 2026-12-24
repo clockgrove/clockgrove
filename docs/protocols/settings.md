@@ -17,7 +17,7 @@ Media maps each kind (picture, ambient_sound, voice, comic_strip, gazette, video
 | Reason | Gate | Sentence for the player (`MEDIA_REFUSAL_SENTENCES`) |
 | --- | --- | --- |
 | world_disallows | the installed pack's visitor policy `allowedMedia` omits the kind (no list allows none) | This world doesn't offer this kind of media, so it comes to you in words. |
-| not_granted | the caller's token does not grant it, through the `media` fact that the world's [trusted issuers](../runbooks/runtime.md#trusted-token-issuers) map like ageVerified; a grant never widens the world's list | Your game hasn't given you this kind of media yet, so it comes to you in words. |
+| not_granted | the caller's token does not grant it, through the `media` fact that the world's [trusted issuers](../runbooks/runtime.md#trusted-token-issuers) map like ageVerified; a shared-space guest's token carries none, so theirs is the pack's [`guestMedia`](../../packages/world-pack-sdk/docs/visitors.md#guests-in-the-shared-space); a grant never widens the world's list | Your game hasn't given you this kind of media yet, so it comes to you in words. |
 | client_cannot | the caller's app cannot present it | Your app can't show this kind of media, so it comes to you in words. Open the world in an app that can, and it shows there. |
 | budget_spent | the owner's budget at the [media desk](media-desk.md#what-a-visitor-is-shown) is spent | This world has used up its media budget for now, so it comes to you in words. Try again later. |
 

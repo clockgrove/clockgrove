@@ -18,6 +18,7 @@ export {
 } from "./credentials.js";
 export { type LoopbackSceneSource, loopbackTransport } from "./loopback.js";
 export * from "./media-pictures.js";
+export * from "./media-radio.js";
 export * from "./media-sounds.js";
 export * from "./private-game-turn.js";
 export * from "./private-games.js";
@@ -72,3 +73,4 @@ export {
   type WorldAccess,
   WorldClient,
 } from "./world-client.js";
+export * from "./world-turn.js";

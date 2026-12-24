@@ -6,7 +6,12 @@ import {
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
+import {
+  createPrivateGameWorld,
+  createRoundTable,
+  createSimulatorPackPorts,
+  seedGenesis,
+} from "../src/index.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
@@ -28,7 +33,7 @@ async function lighthouse(edit: Parameters<typeof lighthouseSource>[0]) {
     state: seeded.value.bundle.state,
     policy: { ...policy, spaceDefinitions: validated.value.spaces },
   } as const;
-  return { issuer, world: createPrivateGameWorld(definition, issuer) };
+  return { definition, issuer, world: createPrivateGameWorld(definition, issuer) };
 }
 
 const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
@@ -126,7 +131,21 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
   const lit = bo.act({ kind: "light", target: hammer });
   const won = { outcome: "won", score: 2, maximumScore: 2 };
   expect(lit).toMatchObject({ ...won, turn: 5 });
-  expect(ada.read()).toMatchObject({ ...won, turn: 0, sounds: [] });
+  // Her answer tells what she heard since she last acted, and nothing of who did it or how.
+  const heardStop = {
+    kind: "sound-stopped",
+    text: "The hum stops.",
+    cause: 7,
+    position: 7,
+    sound: "A low hum.",
+    exit: "north",
+  };
+  const after = ada.read();
+  expect(after).toMatchObject({ ...won, turn: 0, sounds: [] });
+  expect(after.heardSince).toEqual([heardStop]);
+  expect(after).not.toHaveProperty("changes");
+  // Bo's own answer has it in `changes`; nobody else made him hear anything.
+  expect([lit, bo.read()].map(({ heardSince }) => heardSince)).toEqual([undefined, undefined]);
 
   // The shared record: each hearing, one point credited to Bo who stopped the hum, Ada told of the win.
   const journal = ada.snapshot().journal;
@@ -170,13 +189,11 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
     ...["joined", "action", "action", "action", "point", "action"],
     ...["hint-request", "hint", "action", "hearing", "point", "won"],
   ]);
-  const hum = { kind: "sound-stopped", text: "The hum stops.", act: "light" };
+  const hum = { kind: "sound-stopped", text: "The hum stops.", act: "light", sound: "A low hum." };
   expect(lit.changes).toEqual([{ ...hum, cause: 9, position: 10 }]);
   expect(bo.whySounds()).toEqual([{ ...hum, cause: 9, position: 10 }]);
   // Ada heard the hum stop; what Bo did to stop it is not hers to know.
-  expect(ada.whySounds()).toEqual([
-    { kind: "sound-stopped", text: "The hum stops.", cause: 7, position: 7 },
-  ]);
+  expect(ada.whySounds()).toEqual([heardStop]);
   expect(bo.why()).toEqual([
     { id: "charts", cause: 4, event: { kind: "moved", spaceId: "beacon.gallery" }, by: "guest-2" },
     { id: "quiet", cause: 10, event: stopped, by: "guest-2" },
@@ -243,6 +260,41 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
     expect(after.perceptions()).toEqual(before.perceptions());
     expect(after.hintCosts()).toEqual(before.hintCosts());
   }
+});
+
+it("a settled round's reads tell each visitor the sound changes they heard, their own too", async () => {
+  const kinds = ["light", "wait"];
+  const { definition, issuer, world } = await lighthouse((policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+    standingSounds: [
+      {
+        id: "hum",
+        spaceId: "beacon.gallery",
+        radius: 1,
+        silentWhenBurningIn: ["beacon.hall"],
+        description: "A low hum.",
+        stopped: "The hum stops.",
+        returned: "The hum returns.",
+      },
+    ],
+    game: {
+      visitors: { maximum: 2 },
+      rounds: { orders: { maximum: 2, kinds }, waitMinutes: 60 },
+    },
+  }));
+  const ada = world.start(issuer, { name: "Ada" });
+  const joined = world.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const table = createRoundTable(ada, definition, 0);
+  const wait = { kind: "wait" };
+  expect(table.order("guest-1", 1, [{ kind: "light", target: hammer }, wait], 1).ok).toBe(true);
+  expect(table.order("guest-2", 1, [wait, wait], 2).ok).toBe(true);
+  const heard = { kind: "sound-stopped", text: "The hum stops.", exit: "north" };
+  expect(ada.read().heardSince).toMatchObject([{ ...heard, act: "light" }]);
+  const [others] = joined.session.read().heardSince!;
+  expect(others).toMatchObject(heard);
+  expect(others).not.toHaveProperty("act");
 });
 
 it("refuses a second visitor in a game for one", async () => {
