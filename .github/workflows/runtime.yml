@@ -2,15 +2,18 @@ name: Runtime after merge
 
 # Tier 0 runtime (docs/runbooks/testing.md, "Test tiers", issue 1142): a pull request runs only the
 # tier 0 runtime files Vitest's module graph relates to its change (scripts/ci/change-checks.mjs),
-# so every tier 0 `test:runtime` file runs here after each push to main. It is its own workflow, as
+# so every tier 0 `test:runtime` file runs here after a push to main. It is its own workflow, as
 # tier1.yml is, because it opens an issue: a workflow that runs on pull_request keeps every job's
 # token read-only, so branch code never runs with a token that can write.
 on:
   push:
     branches: [main]
 
-# No concurrency group: every merge gets its own run, none superseded, so a red run names the merge
-# that turned it red.
+# A newer merge supersedes a waiting run, never a running one: each run tests the newest main, so a
+# red run's cause is one of the merges since the last green run.
+concurrency:
+  group: runtime-after-merge-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
