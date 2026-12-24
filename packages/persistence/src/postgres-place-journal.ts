@@ -220,6 +220,8 @@ export interface PlaceActGroup {
    * nothing of the group is written apart from the act, whose batch looks.
    */
   speculative: boolean;
+  /** Due steps of the group were lost before they were written: their caller steps them again. */
+  dropped?: boolean;
 }
 
 /** Runs `work` on a connection of its own: an owner that keeps no socket between invocations opens
@@ -383,6 +385,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
   actsWritten = 0;
   /** How many times this journal read the place from PostgreSQL. */
   loads = 0;
+  /** How many batches were refused because the place had moved on without this memory (CG040). */
+  staleBatches = 0;
 
   executeWorldCommand(
     request: JournalExecuteRequest,
@@ -690,7 +694,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
           notifier: act.notifier,
           act,
           resolve,
-          reject,
+          reject: (error) => {
+            if (act.followed && group !== undefined) group.dropped = true;
+            reject(error);
+          },
         });
       });
       if (own.pending === undefined) {
@@ -1229,6 +1236,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
   #failed(error: unknown, first: JournalExecuteRequest, acts: readonly QueuedAct[]): void {
     this.forget();
     if ((error as { code?: unknown } | null)?.code === UNDEFINED_FUNCTION) this.#unbatched = true;
+    if ((error as { code?: unknown } | null)?.code === "CG040") this.staleBatches += 1;
     const failure = placeFailure(error, first);
     for (const act of [...acts, ...this.#queue.splice(0)]) act.reject(failure);
   }

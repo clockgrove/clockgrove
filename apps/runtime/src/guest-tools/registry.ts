@@ -9,6 +9,16 @@ export interface GuestToolContext extends PrivateAnswers {
   readonly fail: (text: string) => void;
   /** One `/v1/private-games` request on this world, as the guest `token`. */
   readonly call: (path: string, token: string | undefined, init?: RequestInit) => Promise<Response>;
+  /**
+   * The caller as a program that plays for guests; undefined for an ordinary guest. `start` and
+   * `resume` play as that program's guest, or are refused when the world does not trust it.
+   */
+  readonly program:
+    | {
+        readonly start: (body: string) => Promise<Response>;
+        readonly resume: (gameId: string) => Promise<Response>;
+      }
+    | undefined;
   readonly shared: SharedPlay;
   /** The world's edition for a finished in-world day; undefined where the world serves no paper. */
   readonly gazette: (day: bigint) => Promise<GuestEdition | undefined>;

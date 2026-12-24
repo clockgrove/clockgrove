@@ -123,8 +123,8 @@ or cannot finish within its event budget, catch-up first commits one lazy advanc
 clock earns nothing; the command runs at the current time.
 
 More than 8 steps (due deadlines, continuation chunks, boundary advances), or a refused boundary
-advance, refuses the command with a retryable `503 world_catching_up` and `Retry-After`; nothing is
-recorded. A concurrent alarm's progress counts. If catch-up changed state the client relied on,
+advance, commits those steps, then answers `503 world_catching_up` with `Retry-After`; nothing else
+is recorded. A concurrent alarm's progress counts. If catch-up changed state the client relied on,
 `expected.partitionRevision` conflicts; nothing is rebased. Catch-up and the command carry the
 owner generation and policy version.
 

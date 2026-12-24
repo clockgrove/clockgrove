@@ -5,6 +5,7 @@ import {
   JournalRevisionConflictError,
   type WorldCommandJournal,
   type WorldCommandResult,
+  WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
@@ -177,7 +178,7 @@ it("finishes an immutable accepted continuation after cap reduction without admi
   });
 }, 60_000);
 
-/** A running world with a water holder, whose wall time moves on every read, and its place's journal. */
+/** A running world, by default with a water holder, whose wall time moves on every read, and its place's journal. */
 async function movingClock(
   testHooks: PostgreSqlPlaceJournalTestHooks,
   work: (world: {
@@ -187,11 +188,14 @@ async function movingClock(
     submit: (id: string, inPlace: boolean, type?: string) => Promise<WorldCommandResult["value"]>;
     /** One act straight to `journal`, at the stored time. */
     act: (journal: WorldCommandJournal, id: string) => Promise<WorldCommandResult>;
+    owner: PostgreSqlCommandOwner;
+    elapse: (ms: bigint) => void;
   }) => Promise<void>,
+  worldName = "fixture/reference",
 ) {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await applyMigrations(fixture.tools, fixture.environment);
-    const world = await testWorld("fixture/reference");
+    const world = await testWorld(worldName);
     const provisioned = await provisionTestWorld(fixture, world, "principal-moving-clock");
     const { authorization, partition } = provisioned;
     const scope = { ...partition.target, spaceId: partition.route.spaceId };
@@ -213,6 +217,10 @@ async function movingClock(
         client,
         fixture,
         journal,
+        owner,
+        elapse: (ms) => {
+          wall += ms;
+        },
         submit: async (id, inPlace, type = "world.weather.set") => {
           const payload = type === "ResumeWorld" ? { schemaVersion: 1 } : rain(id);
           const input = {
@@ -360,4 +368,112 @@ it("writes a due step with the act that follows it, however long that act takes,
     await unfollowed(() => undefined);
     expect(batches.at(-1)).toEqual(["unfollowed"]);
   });
+}, 60_000);
+
+/** Due steps on record. */
+const dueSteps = async (fixture: DatabaseFixture) =>
+  Number(
+    await truthOf(fixture)(
+      "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'trusted:advance:%'",
+    ),
+  );
+
+/** Time in which seven due steps, one less than the limit, fall due in the fixture world. */
+const SEVEN_STEPS_MS = 390_000n;
+
+it("does not charge an act for held due steps dropped because a boundary did not finish in memory", async () => {
+  await movingClock(
+    {},
+    async ({ fixture, owner, submit, elapse }) => {
+      await submit("resume", false, "ResumeWorld");
+      const first = await submit("answered", true);
+      type Turn = { group?: { speculative: boolean } };
+      const inner = owner as unknown as {
+        submitAt: (...args: unknown[]) => Promise<unknown>;
+        dueWorkInPlace: (...args: unknown[]) => Promise<unknown>;
+      };
+      const { submitAt, dueWorkInPlace } = inner;
+      const held: number[] = [];
+      let stepped = 0;
+      let faulty = false;
+      // While `faulty`, every act on the memory meets a boundary, whose advance stops just short of earned time.
+      vi.spyOn(inner, "submitAt").mockImplementation(async (...args) => {
+        const turn = (args[8] as { turn?: Turn } | undefined)?.turn;
+        const run = args[4] as { earned?: bigint } | undefined;
+        if (faulty && turn?.group && run?.earned !== undefined)
+          throw new WorldTimeWorkPendingError(run.earned);
+        return submitAt.apply(owner, args);
+      });
+      vi.spyOn(inner, "dueWorkInPlace").mockImplementation((...args) => {
+        if (faulty && args[5] === true) {
+          held.push(stepped);
+          args[3] = (args[3] as bigint) - 1n;
+        } else stepped += 1;
+        return dueWorkInPlace.apply(owner, args);
+      });
+      const late = async (id: string) => {
+        // An act that ran alone left no memory: this one loads it, and leaves the place current.
+        faulty = false;
+        expect(await submit(`loads-${id}-${held.length}`, true)).toMatchObject({
+          status: "committed",
+        });
+        elapse(SEVEN_STEPS_MS);
+        stepped = 0;
+        const before = await dueSteps(fixture);
+        faulty = true;
+        const answer = await submit(id, true).catch((error: unknown) => error);
+        return { answer, written: (await dueSteps(fixture)) - before };
+      };
+      expect((await late("answered")).answer).toEqual(first);
+      expect(held).toEqual([7]);
+      const fresh = await late("new");
+      expect(fresh.answer).toMatchObject({ status: "committed" });
+      expect(fresh.written).toBeGreaterThanOrEqual(7);
+      expect(held).toEqual([7, 7]);
+
+      // The same on a host where PostgreSQL steps spend the act's time after the first.
+      const catchUp = vi.spyOn(owner, "catchUpToEarned");
+      const alone = PostgreSqlCommandOwner.prototype.catchUpToEarned;
+      let elapsed = 0;
+      let clock: { mockRestore: () => void } | undefined;
+      catchUp.mockImplementation((...args) => {
+        if (faulty)
+          clock ??= vi.spyOn(performance, "now").mockImplementation(() => (elapsed += 600));
+        return alone.apply(owner, args);
+      });
+      try {
+        const retried = await late("answered");
+        expect(retried.answer).toEqual(first);
+        expect(retried.written).toBeGreaterThanOrEqual(1);
+        clock?.mockRestore();
+        clock = undefined;
+        const refused = await late("refused");
+        expect(refused.answer).toMatchObject({ message: "world is catching up" });
+        expect(refused.written).toBeGreaterThanOrEqual(1);
+        expect(held).toEqual([7, 7, 7, 7]);
+      } finally {
+        clock?.mockRestore();
+      }
+    },
+    "fixture",
+  );
+}, 60_000);
+
+it("writes the held due steps before a refusal for time, and answers a retry from its receipt instead", async () => {
+  await movingClock(
+    {},
+    async ({ fixture, submit, elapse }) => {
+      await submit("resume", false, "ResumeWorld");
+      const first = await submit("answered", true);
+      elapse(10n * SEVEN_STEPS_MS);
+      for (const id of ["refused", "answered"]) {
+        const before = await dueSteps(fixture);
+        const answer = await submit(id, true).catch((error: unknown) => error);
+        if (id === "answered") expect(answer).toEqual(first);
+        else expect(answer).toMatchObject({ message: "world is catching up" });
+        expect((await dueSteps(fixture)) - before).toBe(8);
+      }
+    },
+    "fixture",
+  );
 }, 60_000);

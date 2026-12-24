@@ -109,6 +109,7 @@ import {
   type HydratedWorldOwner,
   type PlaceActGroup,
   type PlaceActOptions,
+  PlaceBatchStaleError,
   type PlaceClockFacts,
   PlaceTimeStaleError,
   type PostgreSqlArtifactStore,
@@ -1101,6 +1102,18 @@ export class PostgreSqlCommandOwner {
           undefined,
           place,
         ),
+      (place) =>
+        this.submitAt(
+          input,
+          context,
+          trustedWallTime,
+          ownerGeneration,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { ...place, turn: { receiptOnly: true } },
+        ),
     );
   }
 
@@ -1112,6 +1125,8 @@ export class PostgreSqlCommandOwner {
    * On the memory the act, its due steps and its time stand or fall together: when the memory they
    * were stepped on is lost, all of it is earned again. The second time, or when a boundary cannot
    * be stepped there, the act runs as without a place: alone, its receipt first, then the boundary.
+   * With `place`, a refusal for time comes only once the due steps it stands on are written and
+   * `answered` found no receipt.
    *
    * After its boundary step the act runs at that step's time, or where the place has moved on to
    * since. Time read again then would owe another step: a water holder integrates over any span.
@@ -1123,13 +1138,30 @@ export class PostgreSqlCommandOwner {
     correlationId: RuntimeAuthorizationContext["correlationId"] | undefined,
     place: OwnedPlace | undefined,
     act: (run: ClockRun | undefined, place: OwnedPlace | undefined) => Promise<T>,
+    /** Looks for the act's first answer on committed rows; `PlaceTimeStaleError` when it has none. */
+    answered?: (place: OwnedPlace) => Promise<T>,
   ): Promise<T> {
+    /** Refuses the act for time, unless it was answered before. */
+    const refuse = async (place: OwnedPlace): Promise<T> => {
+      try {
+        if (answered) return await answered(place);
+      } catch (error) {
+        if (!(error instanceof PlaceTimeStaleError)) throw error;
+      }
+      throw new WorldCatchingUpError();
+    };
     const apart = <R>(work: () => Promise<R>) => (place ? place.journal.exclusive(work) : work());
-    const budget = newCatchUpBudget();
-    const group: PlaceActGroup = { speculative: false };
+    const budget = newCatchUpBudget(place?.journal.staleBatches);
+    const group: PlaceActGroup = { speculative: false, dropped: false };
     let alone = false;
     let lost = 0;
     let settledAt: bigint | undefined;
+    /** What the act was stepped on is gone: earn its time again, `apart` or the second time alone. */
+    const again = (apart: boolean) => {
+      alone = apart || ++lost > 1;
+      group.speculative = false;
+      settledAt = undefined;
+    };
     const wallTime = () => settledAt ?? trustedWallTime();
     try {
       for (;;) {
@@ -1138,9 +1170,11 @@ export class PostgreSqlCommandOwner {
         try {
           if (place && !alone)
             run = await this.earnedInPlace(place, scope, wallTime, budget, group);
-          run ??= await apart(() =>
-            this.catchUpToEarned(scope, wallTime(), ownerGeneration, budget, correlationId),
-          );
+          run ??= await apart(() => {
+            // The writes before this are done, and steps still held were dropped.
+            if (place) this.movedOn(place, budget, group, alone);
+            return this.catchUpToEarned(scope, wallTime(), ownerGeneration, budget, correlationId);
+          });
           attempted = performance.now();
           const basis = run?.basis;
           return await act(
@@ -1155,14 +1189,16 @@ export class PostgreSqlCommandOwner {
           // spent waiting for the database (a lone try that met a boundary and rolled back).
           if (run?.basis !== undefined && attempted !== undefined)
             budget.uncountedMs += performance.now() - attempted;
-          if (
-            error instanceof PlaceTimeStaleError ||
-            // Refused for time while its own boundary is unwritten: its receipt comes first.
-            (error instanceof WorldCatchingUpError && group.speculative)
-          ) {
-            alone = !(error instanceof PlaceTimeStaleError) || error.apart || ++lost > 1;
-            group.speculative = false;
-            settledAt = undefined;
+          if (error instanceof WorldCatchingUpError && place) {
+            if (!group.speculative) return await refuse(place);
+            // Its own boundary is unwritten: that is dropped, and the act runs alone.
+            again(true);
+            this.retried(scope);
+            continue;
+          }
+          if (place) this.movedOn(place, budget, group);
+          if (error instanceof PlaceTimeStaleError) {
+            again(error.apart);
             this.retried(scope);
             continue;
           }
@@ -1178,20 +1214,14 @@ export class PostgreSqlCommandOwner {
                 this.boundaryStep(scope, boundaryAt, ownerGeneration, budget, correlationId),
               );
             else if (!group.speculative && spent({ ...budget })) {
-              // Refused for time, unless it was answered before. Its due steps still go.
-              place.journal.release(group);
-              return await act(run, { ...place, turn: { receiptOnly: true } }).catch(
-                (missing: unknown) => {
-                  throw missing instanceof PlaceTimeStaleError
-                    ? new WorldCatchingUpError()
-                    : missing;
-                },
-              );
-            } else if (!(await this.boundaryInPlace(place, scope, boundaryAt, budget, group))) {
-              alone = true;
-              group.speculative = false;
-              settledAt = undefined;
-            }
+              // Refused for time, once its due steps are written.
+              const stale = await this.heldWritten(place, budget, group);
+              const moved = this.movedOn(place, budget, group);
+              if (stale) again(stale.apart);
+              else if (moved) settledAt = undefined;
+              else return await refuse(place);
+            } else if (!(await this.boundaryInPlace(place, scope, boundaryAt, budget, group)))
+              again(true);
             this.retried(scope, "catching_up");
           }
           // A pause or speed change between catch-up and the command: catch up again.
@@ -1822,6 +1852,8 @@ export class PostgreSqlCommandOwner {
    * is stepped into the memory and queued for the next batch, and the act that found it due steps
    * on top of it, without waiting for its write. If that write fails, the act's write fails with it,
    * and `withEarnedClock` steps both again.
+   * A refusal does wait: it is an answer, so the steps it stands on are written first, and if the
+   * place had moved on without this memory the act decides again (`movedOn`).
    * `undefined` once the memory cannot say (a step ran alone and the memory was thrown away), so the
    * caller catches up through PostgreSQL.
    */
@@ -1845,11 +1877,20 @@ export class PostgreSqlCommandOwner {
       }
       const run = this.earnedInMemory(place.journal, scope, wallTime());
       if (run !== undefined) return run;
-      if (spent(budget)) throw new WorldCatchingUpError();
+      if (spent(budget)) {
+        // A boundary nobody has checked the act's receipt for is never written for a refusal.
+        if (group.speculative) throw new WorldCatchingUpError();
+        const stale = await this.heldWritten(place, budget, group);
+        if (stale) throw stale;
+        if (!this.movedOn(place, budget, group)) throw new WorldCatchingUpError();
+        this.retried(scope);
+        continue;
+      }
       try {
-        await timedInMemory(budget, () =>
+        const { answer } = await timedInMemory(budget, () =>
           this.dueWorkInPlace(place, scope, facts, nextThrough(facts), group, false),
         );
+        budget.stepped = answer;
       } catch (error) {
         // The clock changed before the step: read the memory again and decide on what is left.
         if (!(error instanceof JournalRevisionConflictError && error.kind === "clock-policy"))
@@ -1857,6 +1898,60 @@ export class PostgreSqlCommandOwner {
         this.retried(scope);
       }
     }
+  }
+
+  /**
+   * Lets the act's held due steps go and waits until they are written. They would otherwise wait for
+   * the act, and its refusal for them. The error says they were lost instead, so the act owes them
+   * again.
+   */
+  private async heldWritten(
+    place: OwnedPlace,
+    budget: CatchUpBudget,
+    group: PlaceActGroup,
+  ): Promise<PlaceTimeStaleError | undefined> {
+    place.journal.release(group);
+    // Later acts step meanwhile and go into the next batch.
+    place.stepped?.();
+    try {
+      await budget.stepped;
+      return undefined;
+    } catch (error) {
+      const stale = error instanceof PlaceBatchStaleError;
+      if (
+        !stale &&
+        !(
+          error instanceof JournalRevisionConflictError &&
+          (error.kind === "partition" || error.kind === "clock-policy")
+        )
+      )
+        throw error;
+      group.dropped = true;
+      return new PlaceTimeStaleError(stale && error.alone);
+    } finally {
+      budget.stepped = undefined;
+    }
+  }
+
+  /**
+   * Whether steps this act counted were not work it paid for: a batch since the act began was refused
+   * as stale, so the place had moved on without the memory they were stepped on, or they were dropped
+   * before they were written. Its budget then starts afresh, once, and once more for steps dropped as
+   * the act goes on `alone`, which steps no more in memory.
+   */
+  private movedOn(
+    place: OwnedPlace,
+    budget: CatchUpBudget,
+    group: PlaceActGroup,
+    alone = false,
+  ): boolean {
+    const { staleBatches } = place.journal;
+    const { redecided } = budget;
+    if (!(group.dropped && (alone || !redecided)))
+      if (redecided || staleBatches === budget.staleBatches) return false;
+    Object.assign(budget, newCatchUpBudget(staleBatches), { redecided: true });
+    group.dropped = false;
+    return true;
   }
 
   /**
@@ -2939,13 +3034,20 @@ interface CatchUpBudget {
   slowestMs: number;
   /** Time since `startedAt` that does not count: waiting for the database while work steps in memory. */
   uncountedMs: number;
+  /** The place's `staleBatches` as the act began, and whether it has begun afresh since (`movedOn`). */
+  staleBatches: number;
+  redecided: boolean;
+  /** The answer of the last due step the act stepped in memory, until a refusal has waited for it. */
+  stepped?: Promise<unknown> | undefined;
 }
 
-const newCatchUpBudget = (): CatchUpBudget => ({
+const newCatchUpBudget = (staleBatches = 0): CatchUpBudget => ({
   used: 0,
   startedAt: performance.now(),
   slowestMs: 0,
   uncountedMs: 0,
+  staleBatches,
+  redecided: false,
 });
 
 /** Counts a step about to start and tells whether the step count or latency budget is spent. */

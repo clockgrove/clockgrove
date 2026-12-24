@@ -83,6 +83,7 @@ export default defineConfig({
             "tests/ci/doc-budgets.test.mjs",
             "tests/ci/affected.test.mjs",
             "tests/ci/schema-releases.journey.test.mjs",
+            "tests/ci/merged-upgrades.journey.test.mjs",
             "tests/ci/red-tier-report.test.mjs",
             "tests/ci/hosted-qualification.test.mjs",
             "tests/ci/workers-logs.test.mjs",

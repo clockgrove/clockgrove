@@ -2,10 +2,13 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { type PrivateGameAnswer, PrivateGameClient } from "../../../packages/client/src/index.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { createTestIssuer } from "../local/test-issuer.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
+import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { durableObjectGameSql, openGameStore } from "../src/private-game-store.js";
 import { openPrivateGames } from "../src/private-games.js";
 
@@ -71,6 +74,7 @@ it("plays damage over HTTP: agreed harm, claims, mending, the history each visit
   await writeFile(join(directory, "manifest.json"), JSON.stringify(manifest));
   const { definition } = (await privateGameDefinition(await localWorldSource(directory)))!;
   const { tenantId, worldId, timelineId } = definition.state;
+  const issuer = await createTestIssuer();
   const games = openPrivateGames({
     scope: { tenantId, worldId, timelineId },
     spaces: [...new Set(definition.policy.spaceDefinitions.map((space) => space.id))],
@@ -79,7 +83,7 @@ it("plays damage over HTTP: agreed harm, claims, mending, the history each visit
     telemetry: {} as never,
     store: openGameStore(durableObjectGameSql(storage()), Date.now),
     guest: { issuer: `${origin}/private-games`, audience: origin },
-    issuers: [],
+    issuers: [issuer.setting],
     keys: {},
     environment: "local",
   });
@@ -91,6 +95,28 @@ it("plays damage over HTTP: agreed harm, claims, mending, the history each visit
   // Bodies can be harmed here, so nobody comes in without agreeing to it.
   await expect(client.start(undefined, { name: "Ada" })).rejects.toMatchObject({ status: 400 });
   const ada = await client.start(undefined, { name: "Ada", agree: ["harm"] });
+  // A program that plays for guests passes their agreement on over /mcp.
+  const program = new Client({ name: "program", version: "1.0.0" });
+  await program.connect(
+    new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
+      requestInit: { headers: { "Clockgrove-Program": await issuer.mint("program") } },
+      fetch: async (url, init) =>
+        (await handleGuestMcpRequest(new Request(url, init), {
+          ownOrigin: origin,
+          games: fetch,
+        })) as Response,
+    }),
+  );
+  const begin = async (args: object) => {
+    const result = await program.callTool({ name: "start_game", arguments: { ...args } });
+    return JSON.parse((result.content as { text: string }[])[0]!.text);
+  };
+  expect(await begin({ name: "Di" })).toMatchObject({ status: 400, error: "harm-not-agreed" });
+  const di = await begin({ name: "Di", agree: ["harm"] });
+  expect((await client.journal(di.gameId, di.token)).journal[0]).toMatchObject({
+    kind: "started",
+    agreed: ["harm"],
+  });
   const game = ada.answer.gameId;
   const { invitation } = await client.invite(game, ada.token!);
   await expect(client.join(invitation, undefined, { name: "Bo" })).rejects.toMatchObject({

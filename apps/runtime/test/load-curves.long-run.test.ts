@@ -358,20 +358,19 @@ describe("Wave 3 load curves through the native owner (qualify:wave3:load-curves
             await configure(primary.scope, undefined, false);
             await drain(primary.scope);
             const { status, body } = await weather(primary, `load-overdue-${sleepMs}`);
-            const stepped = async () =>
-              Number(
-                await owner.sql(
-                  "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'trusted:advance:%'",
-                ),
-              );
-            // A refused command's steps are on the place's memory: its refusal waits for no write.
-            if (status !== 200) await expect.poll(stepped).toBeGreaterThanOrEqual(1);
-            const steps = await stepped();
+            const steps = Number(
+              await owner.sql(
+                "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'trusted:advance:%'",
+              ),
+            );
             const code = (body as { error?: string }).error ?? null;
             // At most the limit's steps run first. A refused command stopped at the step limit or,
             // on a slower host, earlier at the latency budget (`CATCH_UP_BUDGET_MS`); it still ran one.
             expect(steps).toBeLessThanOrEqual(OVERDUE_DEADLINE_LIMIT);
-            if (status !== 200) expect(code).toBe("world_catching_up");
+            if (status !== 200) {
+              expect(code).toBe("world_catching_up");
+              expect(steps).toBeGreaterThanOrEqual(1);
+            }
             const points = await drain(primary.scope);
             overdueInline.push({ sleepMs: Number(sleepMs), status, code, steps, points });
           }

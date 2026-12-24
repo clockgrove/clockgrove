@@ -278,8 +278,8 @@
   },
   "test/clock-boundaries.postgres.test.ts": {
     "tier": 0,
-    "seconds": 8,
-    "claim": "Finishes an accepted continuation after cap reduction without admitting its target again, answers acts on a running clock in a world with a water holder, steps an act again with the boundary it met when their write fails, answers a retry from its receipt before any boundary is written or the retry is refused for time, and writes a due step with the act that follows it"
+    "seconds": 11,
+    "claim": "Finishes an accepted continuation after cap reduction without admitting its target again, answers acts on a running clock in a world with a water holder, steps an act again with the boundary it met when their write fails, answers a retry from its receipt before any boundary is written or the retry is refused for time, writes a due step with the act that follows it, does not charge an act for held steps dropped before they were written, and writes held steps before it refuses an act for time"
   },
   "test/clock-schedule-boundaries.postgres.test.ts": {
     "tier": 0,
@@ -954,7 +954,7 @@
   "test/private-game-breakage.journey.test.ts": {
     "tier": 0,
     "seconds": 2,
-    "claim": "Over the runtime's HTTP routes, through the client, a game that harms bodies admits only players who agree; a claimed thing is hit only after its claimer's yes, breaks into pieces, mends another thing and is restored by the starter; and the history read tells each visitor only what they may know."
+    "claim": "Over the runtime's HTTP routes, through the client, a game that harms bodies admits only players who agree, over /mcp too; a claimed thing is hit only after its claimer's yes, breaks into pieces, mends another thing and is restored by the starter; and the history read tells each visitor only what they may know."
   },
   "test/hosted-shared-private-game.journey.test.ts": {
     "tier": 0,
@@ -969,7 +969,7 @@
   "test/private-game-resume.journey.postgres.test.ts": {
     "tier": 0,
     "seconds": 6,
-    "claim": "A host process starts a guest's private game with the owner's credential and keeps only its id; after the process ends, a new one resumes it as the same guest and wins, and resume refuses an ended game, another caller's game, a guest token and an untrusted credential with fixed reasons."
+    "claim": "Over /mcp, a trusted program starts a guest's private game and keeps only its id; after the process ends, a new one resumes it as the same guest and wins, and resume refuses an ended game, another program's game, a guest token and an untrusted credential with fixed reasons; the separate HTTP routes are gone."
   },
   "test/private-game-referee.journey.postgres.test.ts": {
     "tier": 0,
@@ -1398,7 +1398,7 @@
   "test/hosted-private-games.journey.test.ts": {
     "tier": 0,
     "seconds": 9,
-    "claim": "A deployed world plays its published private game to guests with its own origin's tokens, keeps their games apart and across restarts, and serves none without a definition"
+    "claim": "A deployed world plays its published private game to guests with its own origin's tokens, keeps their games apart and across restarts, resumes a trusted program's guest over /mcp, and serves none without a definition"
   },
   "test/wave5-hosted.journey.postgres.test.ts": {
     "tier": 1,

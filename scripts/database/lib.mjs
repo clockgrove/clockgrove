@@ -201,7 +201,7 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
   // Loopback TCP is reachable by every local process on a shared host, so it is never trusted.
   const password = transport === "loopback" ? randomBytes(32).toString("hex") : undefined;
   const logPath = path.join(temporaryRoot, "postgres.log");
-  const port = await availablePort();
+  let port;
   let startAttempted = false;
   let active = true;
   const stop = async () => {
@@ -262,37 +262,46 @@ export async function startPostgresCluster({ maxConnections, settings = [] } = {
         await rm(passwordFile, { force: true });
       }
     }
-    const serverOptions = [
-      "-F",
-      "-c",
-      "log_line_prefix=%m [%p] %d [%a] ",
-      "-c",
-      socketDirectory === undefined ? "listen_addresses=127.0.0.1" : "listen_addresses=",
-      "-c",
-      // Empty in loopback mode: any socket directory makes PostgreSQL create an AF_UNIX socket.
-      `unix_socket_directories=${socketDirectory ?? ""}`,
-      "-p",
-      String(port),
-      ...(maxConnections === undefined ? [] : ["-c", `max_connections=${maxConnections}`]),
-      ...settings.flatMap((setting) => ["-c", setting]),
-    ]
-      .map(shellWord)
-      .join(" ");
-    try {
-      startAttempted = true;
-      await run(tools.pg_ctl, [
-        "--pgdata",
-        dataDirectory,
-        "--log",
-        logPath,
-        "--options",
-        serverOptions,
-        "--wait",
-        "start",
-      ]);
-    } catch (error) {
-      const serverLog = await readFile(logPath, "utf8").catch(() => "PostgreSQL wrote no log");
-      throw new Error(`${error.message}\n${serverLog}`);
+    const serverOptions = () =>
+      [
+        "-F",
+        "-c",
+        "log_line_prefix=%m [%p] %d [%a] ",
+        "-c",
+        socketDirectory === undefined ? "listen_addresses=127.0.0.1" : "listen_addresses=",
+        "-c",
+        // Empty in loopback mode: any socket directory makes PostgreSQL create an AF_UNIX socket.
+        `unix_socket_directories=${socketDirectory ?? ""}`,
+        "-p",
+        String(port),
+        ...(maxConnections === undefined ? [] : ["-c", `max_connections=${maxConnections}`]),
+        ...settings.flatMap((setting) => ["-c", setting]),
+      ]
+        .map(shellWord)
+        .join(" ");
+    // Another process can take the port between the probe and the start: probe again, up to three
+    // times (decision: each collision needs another cluster starting in the same instant).
+    for (let attempt = 1; ; attempt++) {
+      port = await availablePort();
+      try {
+        startAttempted = true;
+        await run(tools.pg_ctl, [
+          "--pgdata",
+          dataDirectory,
+          "--log",
+          logPath,
+          "--options",
+          serverOptions(),
+          "--wait",
+          "start",
+        ]);
+        break;
+      } catch (error) {
+        const serverLog = await readFile(logPath, "utf8").catch(() => "PostgreSQL wrote no log");
+        const taken = serverLog.split("could not bind IPv4 address").length - 1;
+        if (attempt < 3 && taken === attempt) continue;
+        throw new Error(`${error.message}\n${serverLog}`);
+      }
     }
     const environment = clientEnvironment(socketDirectory ?? "127.0.0.1", port, password);
     await bootstrapRolesAndDatabase(tools, environment, password);
@@ -416,65 +425,110 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
   await psql(tools, environment, `CREATE DATABASE clockgrove ${databaseCreateOptions};`);
 }
 
-const schemaStamp = (digest) => `clockgrove baseline sha256:${digest}`;
+const migrationsDirectory = path.join(repositoryRoot, "db/migrations");
+/** An upgrade's file name: the UTC minute it was written, then what it does. Names sort in the order they run. */
+export const namedUpgrade = /^\d{12}(?:-[a-z0-9]+)+\.sql$/u;
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-export async function resolveSchemaRelease(found) {
-  const directory = path.join(repositoryRoot, "db/migrations");
-  const releases = JSON.parse(await readFile(path.join(directory, "releases.json"), "utf8"));
-  const current = releases.findIndex(({ baseline }) => schemaStamp(baseline) === found);
-  if (current < 0) {
-    // Limit untrusted schema comments to the deploy diagnostic budget (roleCheckFailures).
-    const version =
-      found === null ? "<missing>" : found.slice(0, 200).replace(/[^A-Za-z0-9 .:_-]/gu, "?");
-    return { refusal: `the database already holds another clockgrove schema: ${version}` };
-  }
-  return { directory, releases, current };
+/**
+ * The comment that says what a database's schema is: a digest of the baseline's files, each
+ * `[name, bytes]` in name order, as releases.json lists it for a numbered release. It leaves out the
+ * upgrades: one that changes only data leaves a database's schema, and so its stamp, as it was.
+ */
+export function schemaStamp(schemaFiles) {
+  const hash = createHash("sha256");
+  for (const [name, bytes] of schemaFiles) hash.update(`${name}\0`).update(bytes);
+  return stampOf(hash.digest("hex"));
+}
+const stampOf = (digest) => `clockgrove baseline sha256:${digest}`;
+
+/** SQL that records `upgrades` (`[name, bytes]`) as held by a database stamped `stamp`. */
+export const recordUpgrades = (upgrades, stamp) =>
+  upgrades
+    .map(
+      ([name, bytes]) =>
+        `INSERT INTO clockgrove_release.named_upgrades(name, digest, stamp) VALUES (${literal(name)}, '${sha256(bytes)}', ${literal(stamp)});\n`,
+    )
+    .join("");
+
+/** The named upgrades a database records; `read` returns the JSON `value` of a one-row query. */
+export async function recordedUpgrades(read) {
+  const exists = "to_regclass('clockgrove_release.named_upgrades') IS NOT NULL";
+  if (!(await read(`SELECT to_json(${exists}) AS value`))) return [];
+  return read(
+    "SELECT coalesce(json_agg(u ORDER BY name), '[]') AS value FROM clockgrove_release.named_upgrades u",
+  );
 }
 
-// Read and verify the entire pending suffix before executing any of it. Use the same bytes
-// for psql so the history records exactly the SQL checked against the release manifest.
-async function pendingUpgrades(found, stamp) {
-  const release = await resolveSchemaRelease(found);
-  if (release.refusal !== undefined) throw new Error(release.refusal);
-  const { directory, releases, current } = release;
-  if (schemaStamp(releases.at(-1).baseline) !== stamp)
-    throw new Error("db/schema does not match the latest database release");
-  const input = [];
-  // Releases 1–3 predate the tracking table created by upgrade 4.
-  const records = [];
-  for (let version = current + 1; version < releases.length; version++) {
-    const sql = await readFile(path.join(directory, `${version}.sql`));
-    const digest = createHash("sha256").update(sql).digest("hex");
-    if (digest !== releases[version].upgrade)
-      throw new Error(`db/migrations/${version}.sql checksum changed`);
-    input.push(sql, Buffer.from("\n;\n"));
-    records.push(
-      Buffer.from(
-        `INSERT INTO clockgrove_release.schema_upgrades(version, digest) VALUES (${version}, '${digest}');\n`,
-      ),
+/**
+ * The upgrades a database lacks, in the order they run, from its stamp and its recorded named
+ * upgrades; or the `refusal` of a database this checkout's `main` never deployed.
+ */
+export async function resolveSchemaRelease(found, recorded) {
+  // Limit untrusted schema comments to the deploy diagnostic budget (roleCheckFailures).
+  const version =
+    found === null ? "<missing>" : found.slice(0, 200).replace(/[^A-Za-z0-9 .:_-]/gu, "?");
+  const refused = { refusal: `the database already holds another clockgrove schema: ${version}` };
+  const { upgrades } = await schemaBaseline();
+  if (recorded.length > 0) {
+    const files = new Map(upgrades);
+    const known = recorded.every(
+      ({ name, digest }) => files.has(name) && sha256(files.get(name)) === digest,
     );
+    if (!known || !recorded.some(({ stamp }) => stamp === found)) return refused;
+    const held = new Set(recorded.map(({ name }) => name));
+    return { numbered: [], named: upgrades.filter(([name]) => !held.has(name)) };
   }
-  return Buffer.concat([...input, ...records]);
+  // Last deployed before named upgrades: its stamp is a numbered release's.
+  const releases = JSON.parse(
+    await readFile(path.join(migrationsDirectory, "releases.json"), "utf8"),
+  );
+  const current = releases.findIndex(({ baseline }) => stampOf(baseline) === found);
+  if (current < 0) return refused;
+  const numbered = [];
+  for (let version = current + 1; version < releases.length; version++) {
+    const sql = await readFile(path.join(migrationsDirectory, `${version}.sql`));
+    if (sha256(sql) !== releases[version].upgrade)
+      throw new Error(`db/migrations/${version}.sql checksum changed`);
+    numbered.push([version, sql]);
+  }
+  return { numbered, named: upgrades };
+}
+
+/**
+ * The SQL that runs `numbered` (`[version, bytes]`) then `named` upgrades (`[name, bytes]`) and
+ * records them under `stamp`: the same bytes that were checked, so the history says what ran.
+ */
+export function upgradeSql({ numbered, named }, stamp) {
+  // Records come last: upgrade 4 creates the numbered table and the first named upgrade the other.
+  const records = numbered.map(
+    ([version, sql]) =>
+      `INSERT INTO clockgrove_release.schema_upgrades(version, digest) VALUES (${version}, '${sha256(sql)}');\n`,
+  );
+  return Buffer.concat([
+    ...[...numbered, ...named].flatMap(([, sql]) => [sql, Buffer.from("\n;\n")]),
+    Buffer.from(records.join("") + recordUpgrades(named, stamp)),
+  ]);
 }
 
 export async function schemaBaseline() {
   const schemaDirectory = path.join(repositoryRoot, "db/schema");
   const files = (await readdir(schemaDirectory)).filter((name) => name.endsWith(".sql")).sort();
   if (files.length === 0) throw new Error("no schema baseline was found in db/schema");
-  // The baseline's digest, kept as the schema's comment: a database already holding this exact
-  // baseline is left as it is, so a redeploy of an unchanged schema succeeds.
-  const hash = createHash("sha256");
-  for (const name of files)
-    hash.update(`${name}\0`).update(await readFile(path.join(schemaDirectory, name)));
-  const stamp = schemaStamp(hash.digest("hex"));
-  return { schemaDirectory, files, stamp };
+  const read = (directory, names) =>
+    Promise.all(names.map(async (name) => [name, await readFile(path.join(directory, name))]));
+  const names = (await readdir(migrationsDirectory)).filter((name) => namedUpgrade.test(name));
+  const upgrades = await read(migrationsDirectory, names.sort());
+  // Kept as the schema's comment, which tells a database holding this baseline from any other.
+  const stamp = schemaStamp(await read(schemaDirectory, files));
+  return { schemaDirectory, files, upgrades, stamp };
 }
 
-// Fresh installs (including local-world bundles) need only the baseline. A durable deploy
-// advances a released stamp, while staging and disposable worlds recreate a different schema.
+// Fresh installs (including local-world bundles) need only the baseline. A deploy applies the
+// upgrades a database lacks, except that staging and disposable worlds recreate a different schema.
 /** @param {{recreateOtherSchema?: boolean}} options */
 export async function applyMigrations(tools, environment, options = {}) {
-  const { schemaDirectory, files, stamp } = await schemaBaseline();
+  const { schemaDirectory, files, upgrades, stamp } = await schemaBaseline();
   const availableVersion = (
     await psqlQuery(
       tools,
@@ -499,8 +553,8 @@ export async function applyMigrations(tools, environment, options = {}) {
     throw new Error(
       `database locale ${locale} is not ${databaseLocale}; recreate: CREATE DATABASE <name> ${databaseCreateOptions}`,
     );
-  if (schema && found === stamp) {
-    if (!unclaimed) return "unchanged";
+  const matches = schema && found === stamp;
+  if (matches && unclaimed) {
     await psql(
       tools,
       environment,
@@ -508,9 +562,26 @@ export async function applyMigrations(tools, environment, options = {}) {
     );
     return "claimed";
   }
-  const recreate = schema && options.recreateOtherSchema === true;
+  const recreate = schema && !matches && options.recreateOtherSchema === true;
   const upgrade = schema && !recreate;
-  const input = upgrade ? await pendingUpgrades(found, stamp) : undefined;
+  // A new installation's baseline already contains every upgrade, so it only records them.
+  let input = recordUpgrades(upgrades, stamp);
+  if (upgrade) {
+    const recorded = await recordedUpgrades(async (sql) =>
+      JSON.parse(await psqlQuery(tools, environment, sql)),
+    );
+    const { refusal, numbered, named } = await resolveSchemaRelease(found, recorded);
+    if (refusal !== undefined) {
+      // Recreatable data under the same db/schema stays, whichever upgrades its records name.
+      if (matches && options.recreateOtherSchema === true) return "unchanged";
+      throw new Error(refusal);
+    }
+    if (numbered.length + named.length === 0) {
+      if (matches) return "unchanged";
+      throw new Error("db/schema changed without an upgrade in db/migrations");
+    }
+    input = upgradeSql({ numbered, named }, stamp);
+  }
   if (!upgrade) await psql(tools, environment, "CREATE EXTENSION IF NOT EXISTS vector;");
   await verifyPgvectorVersion(tools, environment);
   await run(
@@ -535,12 +606,12 @@ export async function applyMigrations(tools, environment, options = {}) {
             END $$;`,
             "--file=-",
           ]
-        : files.map((name) => `--file=${path.join(schemaDirectory, name)}`)),
+        : [...files.map((name) => `--file=${path.join(schemaDirectory, name)}`), "--file=-"]),
       `--command=COMMENT ON SCHEMA clockgrove IS ${literal(stamp)}`,
     ],
     // The whole baseline in one transaction takes longer than the 30 s subprocess default
     // against a fresh hosted database (the staging deploy of 6fb189b stopped at ETIMEDOUT).
-    { environment, ...(input === undefined ? {} : { input }), timeoutMs: 300_000 },
+    { environment, input, timeoutMs: 300_000 },
   );
   if (upgrade) return "upgraded";
   return recreate ? "recreated" : "created";
