@@ -161,6 +161,8 @@ type PlaceClockState = Pick<
 
 interface QueuedAct {
   readonly request: JournalExecuteRequest;
+  /** Its command's bytes, as the batch sends them. */
+  readonly commandHex: string;
   readonly append: WorldCommandAppend;
   readonly fences: ActFences;
   /** The world's rows the act stepped from. */
@@ -547,12 +549,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
     const { principalId, worldMembershipId, personaId } = request.command.attribution;
-    const bytes = JSON.stringify([
-      hex(request.commandBytes),
-      principalId,
-      worldMembershipId,
-      personaId,
-    ]);
+    const commandHex = hex(request.commandBytes);
+    const bytes = JSON.stringify([commandHex, principalId, worldMembershipId, personaId]);
     let evidence: ActEvidence | undefined;
     for (let stale = false; ; ) {
       // An exact retry of an act still waiting for its answer gets that answer, however often the act
@@ -697,6 +695,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const queued = new Promise<JournalExecuteResult>((resolve, reject) => {
         this.#queue.push({
           request,
+          commandHex,
           append,
           fences,
           held,
@@ -1293,9 +1292,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
    * opens its own. `done` runs once the last queued batch is settled: no act waits for the connection
    * to close. A journal given one client holds it for each batch's one call only, so its lookups take
    * their turn between them.
+   *
+   * A committed batch's acts are answered, in order, while the next batch is written: the acts already
+   * waiting do not also wait for those answers.
    */
   async #writeQueued(done: () => void): Promise<void> {
-    if (this.#client !== undefined) return void (await this.#write(this.#open).finally(done));
+    if (this.#client !== undefined)
+      return void (await this.#write(this.#open)
+        .then((answer) => answer?.())
+        .finally(done));
     let began = false;
     try {
       await this.#open(async (client) => {
@@ -1303,10 +1308,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         for (let settled: (() => void) | undefined = done; settled !== undefined; ) {
           let next: Promise<(() => void) | undefined> | undefined;
           try {
-            let wrote: boolean;
-            do wrote = await this.#write((work) => work(client));
-            while (wrote && this.#writable() > 0);
-            if (wrote) next = this.#linger();
+            let answer: (() => Promise<void>) | undefined;
+            let answered = Promise.resolve();
+            do {
+              answer = await this.#write((work) => work(client));
+              if (answer) answered = answered.then(answer);
+              if (this.#writable() === 0) await answered;
+            } while (answer && this.#writable() > 0);
+            await answered;
+            if (answer) next = this.#linger();
           } finally {
             settled();
           }
@@ -1332,13 +1342,16 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     for (const act of [...acts, ...this.#queue.splice(0)]) act.reject(failure);
   }
 
-  /** Writes every act now queued as one batch over `connect`; `false` when it did not commit. */
-  async #write(connect: PlaceConnection): Promise<boolean> {
+  /**
+   * Writes every act now queued as one batch over `connect`. Gives what answers them once they have
+   * committed, or `undefined` when they did not and have been refused.
+   */
+  async #write(connect: PlaceConnection): Promise<(() => Promise<void>) | undefined> {
     const memory = this.#memory;
     const batch = this.#queue.splice(0, this.#writable());
     const live = batch.filter((act) => memory && act.incarnation === memory.incarnation);
     for (const act of batch) if (!live.includes(act)) act.reject(new PlaceBatchStaleError());
-    if (live.length === 0 || memory === undefined) return true;
+    if (live.length === 0 || memory === undefined) return () => Promise.resolve();
     const first = live[0]!.request;
     const started = Date.now();
     let results: JournalExecuteResult[];
@@ -1349,7 +1362,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const { meter } = live[0]!.act;
       const { rows } = await connect((client) =>
         (meter?.(client) ?? client).query(
-          `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::text) AS written`,
+          `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::json, $5::text) AS written`,
           [
             JSON.stringify({
               tenantId: first.authorization.tenantId,
@@ -1378,7 +1391,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       results = storedAnswers(live, memory.written.headSequence, rows[0]);
     } catch (error) {
       this.#failed(error, first, live);
-      return false;
+      return undefined;
     }
     // Acts queued meanwhile stepped on top of this batch: the next write starts just after it.
     memory.written = live.at(-1)!.after;
@@ -1388,6 +1401,16 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     if (this.batches.length > BATCH_HISTORY) this.batches.shift();
     this.batchesWritten += 1;
     this.actsWritten += live.length;
+    const took = Date.now() - started;
+    return () => this.#answer(live, results, took);
+  }
+
+  /** Records and answers one committed batch's acts, in the order they were stepped. */
+  async #answer(
+    live: readonly QueuedAct[],
+    results: readonly JournalExecuteResult[],
+    took: number,
+  ): Promise<void> {
     for (const act of live) {
       const point = {
         tenantId: act.request.authorization.tenantId,
@@ -1397,7 +1420,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       recordMetric(this.#metrics, {
         ...point,
         name: "journal_latency_ms",
-        value: Date.now() - started,
+        value: took,
       });
       // The rows each act wrote, as today's journal counts them; a batch has no lock wait of its own.
       const { append } = act;
@@ -1432,7 +1455,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           .catch(() => undefined);
       act.resolve(result);
     }
-    return true;
   }
 
   async #runAlone(
@@ -1594,7 +1616,9 @@ function learnedFence(acts: readonly QueuedAct[]) {
  * A visitor's right to visit is checked where an act first relies on it: the check keeps their
  * membership locked until the batch commits, so a later act need not ask again.
  */
-function encodeBatch(batch: readonly QueuedAct[]): readonly [acts: string, writes: string] {
+function encodeBatch(
+  batch: readonly QueuedAct[],
+): readonly [acts: string, writes: string, captures: string] {
   const checked = new Set<string>();
   const callers = new Map<string, number>();
   const rows = new Map<string, RowWrite>();
@@ -1624,10 +1648,10 @@ function encodeBatch(batch: readonly QueuedAct[]): readonly [acts: string, write
       command_id: commandId,
       decision_id: authorityDecision.authorityDecisionId,
     };
-    // As `insertDecisionCognitionReads` writes them: each capture's document is its JSON text.
+    // Each capture's document is JSON text already, and goes in as it is.
     for (const [draft_index, { document, hash }] of (append.utilityInputs ?? []).entries())
       captures.push(
-        JSON.stringify({ ...owner, draft_index, document: JSON.stringify(document), hash }),
+        `{"by":${by},"command_id":${JSON.stringify(commandId)},"decision_id":${JSON.stringify(owner.decision_id)},"draft_index":${draft_index},"hash":"${hash}","document":${document}}`,
       );
     for (const record of [
       ...(append.cognitionReads ?? []),
@@ -1654,8 +1678,7 @@ function encodeBatch(batch: readonly QueuedAct[]): readonly [acts: string, write
       // A row the batch itself put may never have been stored.
       rows.set(address, held?.put || held?.dropped ? { dropped: true } : {});
     }
-    for (const { table, key, value } of changed.put)
-      rows.set(JSON.stringify([table, key]), { put: [table, key, value] });
+    for (const put of changed.put) rows.set(JSON.stringify([put.table, put.key]), { put });
     for (const { scheduleId, idempotencyKey } of append.schedules?.done ?? []) {
       const occurrence = JSON.stringify([scheduleId, idempotencyKey]);
       const held = schedules.get(occurrence);
@@ -1680,22 +1703,23 @@ function encodeBatch(batch: readonly QueuedAct[]): readonly [acts: string, write
     [...rows].filter(([, row]) => kept(row)).map(([address]) => address);
   return [
     `[${acts.join(",")}]`,
-    `{"callers":[${[...callers.keys()].join(",")}],"dispatches":[${dispatches.join(",")}],"captures":[${captures.join(",")}],"records":[${records.join(",")}]${
+    `{"callers":[${[...callers.keys()].join(",")}],"dispatches":[${dispatches.join(",")}],"records":[${records.join(",")}]${
       state === undefined
         ? ""
-        : `,"state":{"revision":"${state.revision}","simulationTime":"${state.simulationTime}","document":${JSON.stringify(state.document)},"documentHash":${JSON.stringify(state.documentHash)},"stateHash":${JSON.stringify(state.stateHash)},"continuation":${encodeSchedules(last?.continuation ?? null)},"rows":{"put":${JSON.stringify([...rows.values()].flatMap(({ put }) => (put === undefined ? [] : [put])))},"removed":[${addressed((row) => !row.put && !row.dropped).join(",")}],"dropped":[${addressed((row) => row.dropped).join(",")}]},"schedules":${encodeSchedules(
+        : `,"state":{"revision":"${state.revision}","simulationTime":"${state.simulationTime}","document":${JSON.stringify(state.document)},"documentHash":${JSON.stringify(state.documentHash)},"stateHash":${JSON.stringify(state.stateHash)},"continuation":${encodeSchedules(last?.continuation ?? null)},"rows":{"put":${JSON.stringify([...rows.values()].flatMap(({ put }) => (put === undefined ? [] : [[put.table, put.key, put.value]])))},"removed":[${addressed((row) => !row.put && !row.dropped).join(",")}],"dropped":[${addressed((row) => row.dropped).join(",")}]},"schedules":${encodeSchedules(
             {
               done: written.flatMap(({ done }) => done ?? []),
               put: written.flatMap(({ put }) => put ?? []),
             },
           )}}`
     }}`,
+    `[${captures.join(",")}]`,
   ];
 }
 
 /** What a batch does to one world row: puts it, removes a stored one, or undoes its own put. */
 interface RowWrite {
-  readonly put?: readonly [table: string, key: string, value: unknown];
+  readonly put?: EncodedStateRow;
   readonly dropped?: boolean;
 }
 
@@ -1730,7 +1754,7 @@ function encodeAct(act: QueuedAct, by: number, reached: readonly ReachedVisitor[
     by,
     commandId: command.commandId,
     commandType: command.type,
-    commandBytes: hex(request.commandBytes),
+    commandBytes: act.commandHex,
     target: command.target,
     route: request.route,
     expected: Object.fromEntries(

@@ -687,7 +687,7 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
             'revision', s.revision::text, 'headSequence', h.head_sequence::text,
             'packContentHash', i.content_hash, 'continuationHash', s.continuation_hash,
             'continuationCommandId', s.continuation_command_id, 'clockPolicy', s.clock_policy::text
-          ) || '${override}'::jsonb, '${acts}'::jsonb, '{"callers":[{}],"dispatches":[]}'::jsonb)
+          ) || '${override}'::jsonb, '${acts}'::jsonb, '{"callers":[{}],"dispatches":[],"records":[]}'::jsonb, '[]'::json)
           FROM clockgrove.partition_states AS s
           JOIN clockgrove.timeline_partitions AS h USING (tenant_id, world_id, timeline_id, partition_id)
           JOIN clockgrove.streams AS t ON t.tenant_id = s.tenant_id AND t.partition_id = s.partition_id

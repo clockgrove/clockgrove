@@ -799,7 +799,7 @@ $$;
 -- checked again here: a visitor's right to act and whom it reached, a policy proposal's evidence, a
 -- brought desk item (or that an item or a Lead's perception is still not there), and the version of
 -- the learned cognition the batch's decisions read.
-CREATE FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_writes jsonb, p_failure_stage text DEFAULT NULL::text) RETURNS jsonb
+CREATE FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_writes jsonb, p_captures json, p_failure_stage text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql
     AS $$
 DECLARE
@@ -831,6 +831,8 @@ BEGIN
      OR jsonb_typeof(p_acts) IS DISTINCT FROM 'array' OR jsonb_array_length(p_acts) = 0
      OR jsonb_typeof(p_writes->'callers') IS DISTINCT FROM 'array'
      OR jsonb_typeof(p_writes->'dispatches') IS DISTINCT FROM 'array'
+     OR jsonb_typeof(p_writes->'records') IS DISTINCT FROM 'array'
+     OR json_typeof(p_captures) IS DISTINCT FROM 'array'
      OR p_place->>'generation' IS NULL OR p_place->>'revision' IS NULL
      OR p_place->>'headSequence' IS NULL
      -- Either may be null, but not missing.
@@ -1166,6 +1168,13 @@ BEGIN
     RAISE EXCEPTION 'dispatch does not reference its act''s event' USING ERRCODE = '23503';
   END IF;
 
+  -- The owner's connection keeps its plans, foreign-key checks' among them. Those made while a database
+  -- is new find any index on the tenant as good as the row's own key, and then read every row the tenant
+  -- has. So they are made afresh each time the place's journal has doubled.
+  IF floor(log(2, v_head + v_events + 1)) > floor(log(2, v_head + 1)) THEN
+    DISCARD PLANS;
+  END IF;
+
   -- The heads and the place itself move once, to where the last act left them.
   IF v_events > 0 THEN
     UPDATE clockgrove.streams AS head SET current_sequence = v_stream_head + v_events
@@ -1269,8 +1278,8 @@ BEGIN
 
   -- What the acts' routine decisions read, for each caller under the world owner's ceiling.
   FOR v_caller IN
-    SELECT DISTINCT entry->'by' FROM jsonb_array_elements(
-      coalesce(p_writes->'captures', '[]'::jsonb) || coalesce(p_writes->'records', '[]'::jsonb)) AS entry
+    SELECT to_jsonb(capture.by) FROM json_to_recordset(p_captures) AS capture(by integer)
+    UNION SELECT entry->'by' FROM jsonb_array_elements(p_writes->'records') AS entry
   LOOP
     PERFORM clockgrove.install_place_caller(p_writes#>ARRAY['callers', v_caller#>>'{}']);
     PERFORM set_config('app.privacy_ceiling', p_writes#>>ARRAY['callers', v_caller#>>'{}', 'ownerCeiling'], true),
@@ -1280,10 +1289,10 @@ BEGIN
       (tenant_id, timeline_id, partition_id, command_id, draft_index, principal_id,
        authority_decision_id, document, input_hash)
     SELECT v_tenant, v_timeline, v_partition, item.command_id, item.draft_index,
-           clockgrove.runtime_principal_id(), item.decision_id, item.document::json, item.hash
-      FROM jsonb_to_recordset(p_writes->'captures') AS item(by jsonb, command_id text,
-           decision_id text, draft_index integer, document text, hash text)
-     WHERE item.by = v_caller;
+           clockgrove.runtime_principal_id(), item.decision_id, item.document, item.hash
+      FROM json_to_recordset(p_captures) AS item(by integer, command_id text,
+           decision_id text, draft_index integer, document json, hash text)
+     WHERE item.by = (v_caller#>>'{}')::integer;
     INSERT INTO clockgrove.decision_cognition_reads
       (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,
        privacy_class, document_version, document, reads_hash, principal_id, authority_decision_id)
@@ -2393,13 +2402,13 @@ ALTER TABLE clockgrove.rule_pass_cursors ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.streams ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY tenant_isolation ON clockgrove.command_receipts USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
+CREATE POLICY tenant_isolation ON clockgrove.command_receipts USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
 
 CREATE POLICY tenant_isolation ON clockgrove.streams USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
 
-CREATE POLICY tenant_privacy_isolation ON clockgrove.event_dispatches USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class));
+CREATE POLICY tenant_privacy_isolation ON clockgrove.event_dispatches USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())) AND privacy_class = ANY ((SELECT clockgrove.runtime_privacy_classes())::text[]));
 
-CREATE POLICY tenant_privacy_isolation ON clockgrove.events USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class));
+CREATE POLICY tenant_privacy_isolation ON clockgrove.events USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())) AND privacy_class = ANY ((SELECT clockgrove.runtime_privacy_classes())::text[]));
 
 REVOKE ALL ON FUNCTION clockgrove.append_command(p_request jsonb, p_failure_stage text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.append_command(p_request jsonb, p_failure_stage text) TO clockgrove_runtime;
@@ -2407,8 +2416,8 @@ GRANT ALL ON FUNCTION clockgrove.append_command(p_request jsonb, p_failure_stage
 REVOKE ALL ON FUNCTION clockgrove.begin_command(p_command_bytes bytea, p_request jsonb, p_failure_stage text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.begin_command(p_command_bytes bytea, p_request jsonb, p_failure_stage text) TO clockgrove_runtime;
 
-REVOKE ALL ON FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_writes jsonb, p_failure_stage text) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_writes jsonb, p_failure_stage text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_writes jsonb, p_captures json, p_failure_stage text) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_writes jsonb, p_captures json, p_failure_stage text) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.install_place_caller(p_caller jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.install_place_caller(p_caller jsonb) TO clockgrove_runtime;
