@@ -733,26 +733,53 @@ when no further hint is available.
 
 ## Ask the referee
 
-A player can describe an action in free text. `game.referee({ action, toolId?, targetId? })`
-returns the menu without a turn: `{ ok: true, request: { action, tool?, target?, conditions,
-offers } }`. With words alone, the menu lists discoveries and legal marks using things
-the player sees or carries, plus discoveries still within reach, including objects found
-by touch in the dark. Either public handle can constrain the marks. Each mark then
-includes `toolId`, `targetId` and their `tool` and `target` descriptions. With both handles,
-the descriptions appear on the request and each mark needs only its grade. Private games
-exclude strikes requiring confirmation. Validate action text first, since blank, malformed,
-NUL-containing or over-512-unit UTF-16 text throws. An empty menu refuses with `no-effect`.
-`won` and `turn-limit` refuse first, then a supplied pair resolves as for `use`.
+A player can describe an action in free text, in any language. `game.referee({ action, toolId?,
+targetId? })` returns the menu without a turn: `{ ok: true, request: { action, tool?, target?,
+conditions, scene, offers } }`. `scene` names the place, the things in view or carried and the
+people there, by the handles the offers use, and in `others` what else an act names by id (a held
+piece, know-how, a visitor or thing elsewhere). `scene.exits` describes each way by what the
+visitor sees of it: where it leads if they can tell, and in the light what shuts it. A cave's
+key guard is a lock that asks for its key and its tool guard is the thing that holds the way; which
+key, where it lies and a load limit stay the guard's refusal to tell. With words alone, the offers are, in ordinary games,
+caves and expeditions alike:
+
+- `{ kind: "act", act }` for every act the player could name there before the rules decide it
+  (`move`, `pickup`, `drop`, `put`, `use`, `light`, `extinguish`, `listen`, `touch`, `wait`, `talk`,
+  `give`, `recall`, and in a cave or an expedition `deposit` and `refill`), each naming its operands
+  by the handle that act takes. An ordinary game also offers, where it has what they act on,
+  `unfasten`, `fasten`, `force`, `brace`, `hit`, `mend`, `bar`, `claim`, `allow`, `restore`, `pour`,
+  `hold`, `lift`, `leg-up`, `steady`, `accept`, `decline`, `let-go`, `teach`, `learn`, `read`,
+  `rest`, `show`, `pass`, `play`, `hush` and `shove`. `force` is offered for every way out, as a
+  brace on its far side is not seen, and `allow` for every thing the visitor claimed, wherever
+  they stand. Acts that carry the visitor's words (`say`, `whisper`, a
+  fastening's `word`, a talk's `topic`) and the app's `try` stay named actions;
+- `{ kind: "examine", sense, objectId? }` for `look`, `touch`, `smell` and `listen` at the place,
+  each thing and each person, other visitors in a cave included;
+- in an ordinary game, discoveries and legal marks using things the player sees or carries, plus
+  discoveries still within reach, including objects found by touch in the dark. Either public
+  handle constrains the marks, and then only marks are offered. Each mark then includes `toolId`,
+  `targetId` and their `tool` and `target` descriptions. With both handles, the descriptions appear
+  on the request and each mark needs only its grade.
+
+Private games exclude strikes requiring confirmation and a use or hit that would break its target. Validate action text first, since blank,
+malformed, NUL-containing or over-512-unit UTF-16 text throws. A menu with handles and no mark
+refuses with `no-effect`. A visitor who left gets `left` and no menu. `won` and `turn-limit` refuse first, then a supplied pair resolves as for
+`use`.
 
 The caller sends `{ kind: "referee", action, toolId?, targetId?, ruling }` with
 `{ kind: "none" }` or one offer, omitting descriptions. The game rebuilds the menu and
-refuses a choice outside it with `referee-unavailable` without spending a turn.
-`mark` applies a recorded strike mark and `found` makes a discovery, named in `found`.
-`none` and a ruling the rules turn down still take a turn. The answer has
-`ruling: { changed, reason, mark?, toolId?, targetId? }` with public IDs for inferred marks.
-The journal keeps the action with its proposal, the event
-`{ kind: "referee" }` and the ruling. The event never earns a point. `replay` and
-`resume` reapply the recorded proposal without a model.
+refuses a choice outside it with `referee-unavailable` without spending a turn; key order does not
+matter. `act` plays the named act exactly as `act(ruling.act)` would, and answers as it does with
+`ruling: { changed, reason, act }`; a refusal of the named act carries its own reason and takes no
+turn, and the journal records only the named act, so `replay`, `resume` and copies never ask a
+model. `examine` answers `ruling: { changed: false, reason }` with what that sense tells
+(`examineText`) and takes no turn. `none` refuses `no-effect` ("Nothing you can do here matches
+that. Try one of the actions look lists.") without a turn. `mark` applies a recorded strike mark
+and `found` makes a discovery, named in `found`; a mark or discovery the rules turn down still
+takes a turn. Their answer has `ruling: { changed, reason, mark?, toolId?, targetId? }` with public
+IDs for inferred marks. The journal keeps a mark's or discovery's action with its proposal, the
+event `{ kind: "referee" }` and the ruling. The event never earns a point. `replay` and `resume`
+reapply the recorded proposal without a model.
 
 Without a ruling, the action refuses with `referee-off`. When the caller could not get one,
 send `ruling: { refused }` with `referee-off`, `referee-budget` or `referee-unavailable`.

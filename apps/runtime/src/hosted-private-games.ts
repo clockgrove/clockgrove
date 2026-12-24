@@ -9,7 +9,7 @@ import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { durableObjectGameSql, type GameStore, openGameStore } from "./private-game-store.js";
-import { openPrivateGames, type TalkPort } from "./private-games.js";
+import { openPrivateGames, type RefereePort, type TalkPort } from "./private-games.js";
 import {
   admitDeferred,
   type CallerVerifier,
@@ -119,6 +119,11 @@ export class PrivateGameHost {
      * absent, or undefined with models off, a character answers the pack's line.
      */
     private readonly talk?: (definition: PrivateGameDefinition) => TalkPort | undefined,
+    /**
+     * Its referee for the player's own words (issue 1952), composed by the Worker; absent, or
+     * undefined with models off, referee actions are refused `referee-off`.
+     */
+    private readonly referee?: (definition: PrivateGameDefinition) => RefereePort | undefined,
   ) {}
 
   private get store() {
@@ -175,13 +180,13 @@ export class PrivateGameHost {
       environment: env.PROVIDER_ENVIRONMENT ?? "",
       ...(this.personalDetails ? { personalDetails: this.personalDetails(definition) } : {}),
     });
-    // No identity links, owner inspection, live cave choices, referee or hint judge are hosted:
-    // owner-only routes answer 501.
+    // No identity links, owner inspection, live cave choices or hint judge are hosted: owner-only
+    // routes answer 501.
     const { fetch, verifyToken } = games.bind(
       async () => undefined,
       undefined,
       undefined,
-      undefined,
+      this.referee?.(definition),
       undefined,
       this.talk?.(definition),
     );

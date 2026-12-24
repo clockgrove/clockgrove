@@ -683,10 +683,8 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
     query: VisitorPlotQuery,
   ) {
-    const { authorization, state, installed, resources, visitor } = await this.visitorRead(
-      scope,
-      context,
-    );
+    const read = await this.visitorRead(scope, context);
+    const { authorization, state, installed, resources, visitor } = read;
     return readVisitorPlot(
       this.client,
       {
@@ -697,6 +695,7 @@ export class PostgreSqlCommandOwner {
         resources,
         installed,
         personaId: visitor.personaId,
+        sight: await this.visitorSight(read),
         personaName: (id) => publicVisitor(id).name,
       },
       query,
@@ -716,13 +715,10 @@ export class PostgreSqlCommandOwner {
     return { look: await this.projectLook(read, context), stored: read.state };
   }
 
-  private async projectLook(
-    read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
-    context: TrustedExecutionContext,
-  ): Promise<VisitorLook> {
-    const { authorization, state, installed, resources, visitor } = read;
+  /** Where the visitor is, what they hold and what they have found, at the read's partition head. */
+  private async visitorSight(read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>) {
+    const { authorization, state, installed, visitor } = read;
     const { personaId } = visitor;
-    const guest = isWorldGuest(context);
     const { anchor, possessions, brought } = await currentVisitorView(
       this.client,
       authorization,
@@ -753,6 +749,19 @@ export class PostgreSqlCommandOwner {
           )
         : undefined;
     const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };
+    return { policy, anchor, possessions, observer, history, changed };
+  }
+
+  private async projectLook(
+    read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
+    context: TrustedExecutionContext,
+  ): Promise<VisitorLook> {
+    const { authorization, state, resources, visitor } = read;
+    const { personaId } = visitor;
+    const guest = isWorldGuest(context);
+    const { commons } = state.document.state;
+    const { policy, anchor, possessions, observer, history, changed } =
+      await this.visitorSight(read);
     const view = lookAsVisitor(policy, anchor, state.document.state, possessions, observer);
     if (!view.ok) return view;
     // Only a shared guest's look lists who is here: a signed-in visitor's look keeps its
@@ -2549,7 +2558,8 @@ export class PostgreSqlCommandOwner {
   }
   /**
    * Asks the space's mode and budgets, and finds its hook, before a call outside any turn: the
-   * personal-details judge's, or a private game's character's (`private_character`).
+   * personal-details judge's, or a private game's character's (`private_character`) or referee's
+   * (`private_referee`).
    */
   async personalDetailsAdmission(
     authorization: RuntimeAuthorizationContext,
