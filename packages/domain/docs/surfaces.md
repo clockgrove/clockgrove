@@ -166,7 +166,7 @@ them nothing is perceivable.
 `planSurfaceNotices(policy, state, observerId, regionId, at, environment?)` returns `SurfaceNotice`
 entries `{zoneId, signals, mark}` for an observer entering `regionId`. It returns none when the
 policy has no `senses`, the world has no surface state, or the observer is not an entity or has no
-entry. Candidate zones are hosted by `regionId`, or by an active object other than the observer
+entry. A candidate zone's host is `regionId`, or an active object other than the observer
 that is in the observer's space, not inside a container, and posed inside that region. The region is
 the range; there is no occlusion. For each candidate, in order, each channel is settled at `at`
 under the held rain. Each band containing the value that declares `senses` gives one signal

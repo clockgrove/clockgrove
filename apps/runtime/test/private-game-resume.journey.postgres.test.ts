@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,63 +13,91 @@ import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 const run = promisify(execFile);
 const jwt = /eyJ[\w-]+\.[\w-]+\.[\w-]+/u;
 
-const before = `
-import { PrivateGameClient } from "@clockgrove/client";
-const client = new PrivateGameClient(process.argv[2]);
-const { answer, identity, token } = await client.startHosted(process.env.HOST);
-const hammer = "beacon.hammer";
-const taken = await client.act(answer.gameId, token, { kind: "pickup", objectId: hammer });
-const dropped = await client.act(answer.gameId, token, { kind: "drop", objectId: hammer });
+// Each script is one process of the program: it keeps nothing but what it prints.
+const common = `
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+const { ORIGIN, HOST, PLAYER, FORGED, GAME, UNKNOWN } = process.env;
+async function connect(credential) {
+  const client = new Client({ name: "program", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", ORIGIN), {
+    requestInit: { headers: credential ? { "Clockgrove-Program": credential } : {} }
+  }));
+  const call = async (name, args) => {
+    const result = await client.callTool({ name, arguments: args });
+    return JSON.parse(result.content[0].text);
+  };
+  return { client, call };
+}
+const http = async (path, token, body) => {
+  const response = await fetch(ORIGIN + "/v1/private-games" + path, {
+    method: body ? "POST" : "GET",
+    headers: { authorization: "Bearer " + token },
+    ...(body && { body: JSON.stringify(body) })
+  });
+  return { status: response.status, value: await response.json() };
+};
+const subject = (token) => JSON.parse(Buffer.from(token.split(".")[1], "base64url")).sub;
+`;
+
+const before = `${common}
+const { call } = await connect(HOST);
+const { answer, gameId, token } = await call("start_game", {});
+const act = (action) => call("act", { gameId, token, action });
+const hammer = (await call("look", { gameId, token })).things.find(({ name }) => name === "Hammer").id;
+const taken = await act({ kind: "pickup", objectId: hammer });
+const dropped = await act({ kind: "drop", objectId: hammer });
 // A guest with assists on is resumed too: the resumed answer carries \`assists: true\`.
-await client.setAssists(answer.gameId, token, true);
+await http("/" + gameId + "/assists", token, { enabled: true });
 console.log(JSON.stringify({
-  gameId: answer.gameId, guestId: answer.guestId, subject: identity.subject,
+  gameId, guestId: answer.guestId, subject: subject(token),
   turns: [taken.turn, dropped.turn], outcomes: [taken.outcome, dropped.outcome]
 }));
+process.exit(0);
 `;
 
-const after = `
-import { PrivateGameClient } from "@clockgrove/client";
-const { HOST, PLAYER, FORGED, GAME, UNKNOWN } = process.env;
-const client = new PrivateGameClient(process.argv[2]);
-const why = (call) => call.then(() => "accepted", ({ status, reason }) => [status, reason]);
-const resumed = await client.resume(GAME, HOST);
-const won = await client.act(GAME, resumed.token, { kind: "move", exit: "north" });
-const { journal } = await client.journal(GAME, resumed.token);
-const other = await client.startHosted(PLAYER);
-const plain = await client.start();
+const after = `${common}
+const host = await connect(HOST);
+const resumed = await host.call("resume_game", { gameId: GAME });
+const { token } = resumed;
+const why = async (program, gameId) => {
+  const { ok, status, error, reason } = await program.call("resume_game", { gameId });
+  return ok === false ? [status, error, reason] : "accepted";
+};
+const player = await connect(PLAYER);
+const forged = await connect(FORGED);
+const otherCaller = await why(player, GAME);
+const guestToken = await why(await connect(token), GAME);
+const won = await host.call("act", { gameId: GAME, token, action: { kind: "move", exit: "north" } });
+const { journal } = (await http("/" + GAME + "/journal", token)).value;
+const other = await player.call("start_game", {});
+const guest = await connect();
+const plain = await guest.call("start_game", {});
+const refusedStart = await forged.call("start_game", {});
+const names = async ({ client }) => (await client.listTools()).tools.map(({ name }) => name);
 console.log(JSON.stringify({
-  resumed: [resumed.answer.guestId, resumed.identity.subject, resumed.answer.turn, resumed.assists],
+  resumed: [
+    resumed.gameId, resumed.answer.guestId, subject(token), resumed.answer.turn, resumed.assists
+  ],
   won: [won.turn, won.outcome],
   journal,
-  ended: await why(client.resume(GAME, HOST)),
-  otherHost: await why(client.resume(other.answer.gameId, HOST)),
-  otherCaller: await why(client.resume(GAME, PLAYER)),
-  guestToken: await why(client.resume(GAME, resumed.token)),
-  forged: await why(client.resume(GAME, FORGED)),
-  unknown: await why(client.resume(UNKNOWN, HOST)),
-  plain: typeof plain.token === "string" && plain.token.length > 0
+  ended: await why(host, GAME),
+  otherProgram: await why(host, other.gameId),
+  otherCaller,
+  guestToken,
+  forged: await why(forged, GAME),
+  forgedStart: [refusedStart.status, refusedStart.error],
+  unknown: await why(host, UNKNOWN),
+  guestGame: await why(host, plain.gameId),
+  offered: [(await names(host)).includes("resume_game"), (await names(guest)).includes("resume_game")],
+  routes: [
+    await http("/hosted", HOST, {}),
+    await http("/" + other.gameId + "/resume", PLAYER, {})
+  ]
 }));
+process.exit(0);
 `;
 
-// Packs @clockgrove/client as it is published and installs it beside the scripts under `work`.
-async function installPackedClient(work: string) {
-  const build = fileURLToPath(
-    new URL("../../../packages/client/release/pack.mjs", import.meta.url),
-  );
-  const { stdout } = await run(process.execPath, [build, join(work, "out")]);
-  const installed = join(work, "node_modules/@clockgrove/client");
-  await mkdir(installed, { recursive: true });
-  await run("tar", [
-    "-xzf",
-    stdout.trim().split("\n").at(-1)!,
-    "--strip-components=1",
-    "-C",
-    installed,
-  ]);
-}
-
-it("resumes a hosted guest's game in a new process and refuses everyone else", async ({
+it("resumes a program's guest over /mcp in a new process and refuses everyone else", async ({
   onTestFinished,
 }) => {
   const work = await mkdtemp(join(tmpdir(), "game-resume-"));
@@ -84,7 +112,11 @@ it("resumes a hosted guest's game in a new process and refuses everyone else", a
     },
     "cyclic",
   );
-  await installPackedClient(work);
+  // The scripts resolve the MCP client as this package does.
+  await symlink(
+    fileURLToPath(new URL("../node_modules", import.meta.url)),
+    join(work, "node_modules"),
+  );
   await writeFile(join(work, "before.mjs"), before);
   await writeFile(join(work, "after.mjs"), after);
   const forged = await new SignJWT({})
@@ -106,9 +138,9 @@ it("resumes a hosted guest's game in a new process and refuses everyone else", a
     const world = await Promise.race([ready.promise, running]);
     if (!world) throw new Error("Local world stopped before ready");
     const HOST = world.owner.credential;
-    const first = await run(process.execPath, [join(work, "before.mjs"), world.origin], {
+    const first = await run(process.execPath, [join(work, "before.mjs")], {
       cwd: work,
-      env: { ...process.env, HOST },
+      env: { ...process.env, ORIGIN: world.origin, HOST },
     });
     expect(first.stdout).not.toMatch(jwt);
     const started = JSON.parse(first.stdout);
@@ -120,10 +152,11 @@ it("resumes a hosted guest's game in a new process and refuses everyone else", a
       outcomes: ["playing", "playing"],
     });
 
-    const second = await run(process.execPath, [join(work, "after.mjs"), world.origin], {
+    const second = await run(process.execPath, [join(work, "after.mjs")], {
       cwd: work,
       env: {
         ...process.env,
+        ORIGIN: world.origin,
         HOST,
         PLAYER: world.player.credential,
         FORGED: forged,
@@ -132,17 +165,24 @@ it("resumes a hosted guest's game in a new process and refuses everyone else", a
       },
     });
     const { journal, ...resumed } = JSON.parse(second.stdout);
-    const notHost = [403, "Only the program that started this game can resume it."];
+    expect(second.stdout).not.toMatch(jwt);
+    const notHost = [403, "not-host", "Only the program that started this game can resume it."];
     expect(resumed).toEqual({
-      resumed: [started.guestId, started.subject, 2, true],
+      resumed: [started.gameId, started.guestId, started.subject, 2, true],
       won: [3, "won"],
-      ended: [409, "This game has ended."],
-      otherHost: notHost,
+      ended: [409, "game-finished", "This game has ended."],
+      otherProgram: notHost,
       otherCaller: notHost,
       guestToken: notHost,
-      forged: [401, "This world does not trust the caller."],
+      forged: [401, "untrusted-host", "This world does not trust the caller."],
+      forgedStart: [401, "untrusted-host"],
       unknown: notHost,
-      plain: true,
+      guestGame: notHost,
+      offered: [true, false],
+      routes: [
+        { status: 404, value: { error: "unknown-route" } },
+        { status: 404, value: { error: "unknown-route" } },
+      ],
     });
     expect(journal.map((entry: { kind: string }) => entry.kind)).toEqual([
       "started",

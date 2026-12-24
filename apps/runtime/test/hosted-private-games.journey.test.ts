@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { decodePrivateGameAnswer } from "../../../packages/client/src/index.js";
@@ -139,6 +140,37 @@ function client(world: World, origin: string) {
 }
 let lastSequence: string | null = null;
 
+/** One `/mcp` tool call by a program that plays for guests, on a connection of its own. */
+async function asProgram(
+  world: World,
+  origin: string,
+  credential: string,
+  tool: string,
+  args = {},
+) {
+  const mcp = new Client({ name: "program", version: "1.0.0" });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
+      requestInit: { headers: { "Clockgrove-Program": credential } },
+      fetch: async (url, init) => {
+        const request = new Request(url, init);
+        const response = await world.dispatchFetch(request.url, {
+          method: request.method,
+          headers: Object.fromEntries(request.headers),
+          ...(request.method === "POST" && { body: await request.text() }),
+        });
+        return new Response(response.body, {
+          status: response.status,
+          headers: Object.fromEntries(response.headers),
+        });
+      },
+    }),
+  );
+  const result = await mcp.callTool({ name: tool, arguments: args });
+  await mcp.close();
+  return JSON.parse((result.content as { text: string }[])[0]!.text);
+}
+
 it("serves a published private game to guests across restarts, and only on its own world", async () => {
   const [a, b] = ["https://world-a.example", "https://world-b.example"];
   let worldA = await start(a, "a");
@@ -259,11 +291,30 @@ it("serves a published private game to guests across restarts, and only on its o
     privateGamesNotServed("https://unbound.example", fetcher(unbound)),
   ]);
 
+  // A program of the world's trusted issuer, linked to no member, starts a guest's game.
+  const programs = await asProgram(worldA, a, await issuer.mint("program"), "start_game");
+
   // The game outlives the Worker: a new process over the same storage resumes it.
   const before = await call(`${id}/journal`, token);
   await stop(worldA);
   worldA = await start(a, "a", { publish: false });
   expect(await client(worldA, a)(`${id}/journal`, token)).toEqual(before);
+  const resume = async (subject: string) =>
+    asProgram(worldA, a, await issuer.mint(subject), "resume_game", { gameId: programs.gameId });
+  const resumed = await resume("program");
+  expect(resumed.answer).toEqual(programs.answer);
+  expect(decodeJwt(resumed.token)).toMatchObject({
+    iss: `${a}/private-games`,
+    sub: decodeJwt(programs.token).sub,
+  });
+  expect(await resume("another")).toMatchObject({ status: 403, error: "not-host" });
+  // The paths the MCP adapter uses inside the world are no routes of it.
+  const inside = await worldA.dispatchFetch(`${a}/internal/program-games`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${await issuer.mint("program")}` },
+    body: "{}",
+  });
+  expect(inside.ok).toBe(false);
 }, 60_000);
 
 it("retires a superseded definition's expired games at its alarm, with no request to it", async () => {

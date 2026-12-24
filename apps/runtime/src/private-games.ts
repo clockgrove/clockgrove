@@ -1166,12 +1166,17 @@ export function openPrivateGames(options: {
     // Only the local Worker forwards this request after the runtime inspector admits it.
     const worldCosts = request.method === "POST" && path === "/v1/runtime/model-costs/query";
     const list = request.method === "GET" && path === "/v1/private-games";
-    // A trusted program starts a guest's game and later resumes it as that guest (issue 1602).
-    const hostedStart = request.method === "POST" && path === "/v1/private-games/hosted";
-    const start = hostedStart || (request.method === "POST" && path === "/v1/private-games");
+    // A trusted program starts a guest's game and later resumes it as that guest (issue 1602). Only
+    // the MCP adapter sends these paths over the private games binding, as with those above.
+    const program =
+      request.method === "POST"
+        ? /^\/internal\/program-games(?:\/([^/]+)\/resume)?$/u.exec(path)
+        : null;
+    const resumedId = program?.[1];
+    const programStart = program !== null && resumedId === undefined;
+    const start = programStart || (request.method === "POST" && path === "/v1/private-games");
     const join = request.method === "POST" && path === "/v1/private-games/join";
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
-    const resume = request.method === "POST" && route?.[2] === "resume";
     const complete =
       request.method === "POST" &&
       /^\/v1\/private-games\/([^/]+)\/calls\/([1-9]\d*|[0-9a-f-]{36})\/complete$/u.exec(path);
@@ -1179,13 +1184,13 @@ export function openPrivateGames(options: {
       request.method === "POST" &&
       /^\/v1\/private-games\/([^/]+)\/invitations(\/withdraw)?$/u.exec(path);
     const id =
-      join || hostedStart
+      join || programStart
         ? undefined
         : complete
           ? complete[1]
           : invitations
             ? invitations[1]
-            : route?.[1];
+            : (resumedId ?? route?.[1]);
     const operation = start
       ? "start"
       : join
@@ -1194,7 +1199,9 @@ export function openPrivateGames(options: {
           ? invitations[2]
             ? "withdraw"
             : "invite"
-          : (route?.[2] ?? "answer");
+          : resumedId !== undefined
+            ? "resume"
+            : (route?.[2] ?? "answer");
     const read =
       request.method === "GET" &&
       [
@@ -1231,7 +1238,7 @@ export function openPrivateGames(options: {
       !join &&
       !list &&
       !worldCosts &&
-      !(id && (read || write || copy || resume || complete || invitations || departure))
+      !(id && (read || write || copy || resumedId || complete || invitations || departure))
     )
       return json({ error: "unknown-route" }, 404);
 
@@ -1261,7 +1268,7 @@ export function openPrivateGames(options: {
         );
     }
     let hosting: { host: string; subject: string } | undefined;
-    if (hostedStart || (resume && id)) {
+    if (program) {
       const notHost = () =>
         refused(
           { code: "not-host", reason: "Only the program that started this game can resume it." },
@@ -1276,10 +1283,10 @@ export function openPrivateGames(options: {
         );
       if (caller.issuer === guest.issuer) return notHost();
       const host = await viewerId(caller);
-      if (hostedStart) hosting = { host, subject: crypto.randomUUID() };
+      if (programStart) hosting = { host, subject: crypto.randomUUID() };
       else if (id) {
         // Unknown, expired and other callers' games answer alike, so none is revealed.
-        const game = store.hosted(id, host);
+        const game = store.startedBy(id, host);
         if (!game) return notHost();
         if (game.status !== "playing")
           return refused({ code: "game-finished", reason: "This game has ended." }, 409);

@@ -286,7 +286,7 @@ An operation has `op` and exactly its listed field:
 Reject unknown `op` values. Check every `set_compatibility` before patch shape.
 
 Patch a copy, setting `revision` to `toRevision`. Drop removed entities’ private cognition,
-movements, activities and hosted zones. Null their mark actor references. Omit emptied
+movements, activities and attached zones. Null their mark actor references. Omit emptied
 movement and activity lists. Validate the complete snapshot before display. Discard invalid copies and treat the stream as broken.
 
 ## Transient cue

@@ -18,8 +18,8 @@ Read [the session contract](references/session.md) and [the request contract](re
 that array with additional arguments, preserving argument boundaries. Otherwise use the installed
 `create-clockgrove`, `clockgrove`, `assetgrove` and `assetgrove-prices` on PATH.
 Resolve this skill's `scripts/session.mjs` relative to this SKILL.md, never relative to the world.
-When the person builds a program that hosts guests and must resume their games after a
-restart, read [hosted guests](references/hosted-guests.md).
+When the person builds a program that plays for guests and must resume their games after a
+restart, read [storytellers](references/storytellers.md).
 
 ## Every session and every reply
 

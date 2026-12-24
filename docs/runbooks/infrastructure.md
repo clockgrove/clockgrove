@@ -209,7 +209,7 @@ The environment's required reviewer approves the waiting job; the deploy first v
 
 ### Runner
 
-The deploy runs on a fresh GitHub-hosted `ubuntu-26.04` VM: 45-minute timeout, no cache.
+The deploy runs on a fresh GitHub `ubuntu-26.04` VM: 45-minute timeout, no cache.
 
 ### OpenTofu state
 

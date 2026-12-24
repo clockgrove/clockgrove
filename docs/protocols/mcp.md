@@ -96,6 +96,8 @@ Errors have fixed categories. Tools trigger no models or billable actions.
 
 ## Guest play
 
+A **storyteller** is the AI between a player and a world.
+
 [Hosted](private-games.md#hosted) and `pnpm dev:world` support both stateless versions.
 Bearerless `POST /mcp` skips challenges (otherwise 405 without credentials). Verify bearer/owner requests and origin. Charge one IP-budget unit/request.
 
@@ -104,6 +106,7 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
 
 - `start_game {name?}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
   ([answer](private-games.md#play), policy-dependent opening/goal).
+- `resume_game {gameId}`: [programs](private-games.md#programs-that-play-for-guests) only.
 - `join_game {invitation,name?}` likewise. [Leaders](private-games.md#leaving-and-removal) `invite`,
   `withdraw_invitation`, `remove_visitor`; anyone `leave_game`.
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](private-games.md#characters) from `after`
@@ -143,8 +146,8 @@ Errors return `{ok:false,status,error,reason?}` ([`sensitive-text`](sensitive-te
 
 Add connector `RUNTIME_ORIGIN/mcp` (no OAuth) in Claude (also mobile) Settings → Connectors.
 Start/join return the pack's [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator)
-or `null`. Follow instructed default voice. Add no facts. Quote speech exactly.
-Never invent/paraphrase player speech or mock terse input. Only player input supplies fields.
+or `null`. Follow instructed default voice. Add no facts. Quote speech exactly,
+never invent/paraphrase it or mock terse input. Only player input supplies fields.
 JSON answers use text and `structuredContent`. Even unchanged rulings disclose AI
 (`ruling`, shared `outcome.ruling`).
 
@@ -176,7 +179,7 @@ Otherwise `guests-not-shared`.
 People match private play. Calls deliver unread [descriptions](scene-protocol.md) (`perceived`)
 and `speech` (`kind`: `say`, `emote`, `whisper`). Pending/refused consume neither.
 `items` preserves engine order (`{category,text|speech,eventIds}`; joins/moves add
-`personId`,`placeId`; text names). Rejoining hosts cite eventIds, prioritizing player interests; no engine ranking/model calls.
+`personId`,`placeId`; text names). Rejoining storytellers cite eventIds, prioritizing player interests; no engine ranking/model calls.
 
 [Guest tokens](private-games.md#hosted) identify distinct journal/Why principals
 (`guest:<sha256>`) and personas (`persona-guest-…`) via `clockgrove_guest_admission` only,
@@ -228,14 +231,13 @@ and principal, membership and link revocation. Browsers require runtime origin o
 
 Worker tests (`apps/runtime/test/`)
 
-- `world-mcp-public.postgres.test.ts` — production SDK/PostgreSQL attribution, Why channel, private redaction, scope, immediate grant/link revocation.
+- `world-mcp-public.postgres.test.ts` — attribution, Why channel, private redaction, scope, immediate grant/link revocation.
 - `trusted-issuers.journey.test.ts` — token verification, challenge, metadata.
-- `guest-mcp.journey.test.ts` — hosted bearerless isolation, both versions, cave wins by `look` ids, owner refusals.
-- `guest-mcp-surface.journey.test.ts` (byte-identical to main's golden),
+- `guest-mcp.journey.test.ts` — hosted bearerless isolation, both versions, cave wins, owner refusals.
+- `guest-mcp-surface.journey.test.ts` (golden),
   `guest-shared-{join,speech,attempt,go,open,refusals}`, `guest-private-{attempt,events}`
-  `.journey.postgres.test.ts` (`guest-shared-world.ts`) — local guests and signed visitors,
-  poll/stream delivery, whispers, arrivals, private results, movement, resume, citations, limits,
-  impersonation and opt-in refusals.
+  `.journey.postgres.test.ts` — local guests and signed visitors,
+  poll/stream delivery, citations, limits, impersonation and opt-in refusals.
 
 `tests/database/authorization.sql` covers RLS and privilege attacks including principal budgets.
 

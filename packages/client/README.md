@@ -46,7 +46,7 @@ client.disconnect();
 
 Pass `() => loopbackTransport(host, scope)` to `SceneProjectionClient` for one trusted in-memory player. Like `webSocketTransport`, it implements `ProjectionSocket` with snapshots, resume/ack, bounded pending delivery and close cleanup. The structural `LoopbackSceneSource` port requires no simulator import, network, credentials, persistence or runtime HTTP commands. See [construction, commands and limits](../simulator/docs/in-page-host.md#scene-loopback).
 
-To switch worlds, disconnect and create a `SceneProjectionClient` with hosted scope, the same callback and a world-credential `sceneSocket` factory; `connect()` exchanges a ticket and opens `webSocketTransport`. Local state stays local.
+To switch worlds, disconnect and create a `SceneProjectionClient` with the hosted world's scope, the same callback and a world-credential `sceneSocket` factory; `connect()` exchanges a ticket and opens `webSocketTransport`. Local state stays local.
 
 ## Receive the feed
 
@@ -167,7 +167,7 @@ const next = await games.act(answer.gameId, token, { kind: "move", exit: "north"
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
 
-[Hosted guests](../../docs/protocols/private-games.md#hosted-guests): `startHosted(hostCredential)` starts one; store only `answer.gameId`. After a restart, `resume(gameId, hostCredential)` returns a fresh `token` for `act`. Refusals: `untrusted-host`, `not-host`, `game-finished`.
+A program that plays for guests starts and resumes their games over the world's [`/mcp`](../../docs/protocols/private-games.md#programs-that-play-for-guests), not through this client.
 
 Trusted visitors: `start(token)`. Leaders `invite`/`withdrawInvitation`/`remove`; anyone `leave`s; `join(invitation, {name})` mirrors `start`.
 
