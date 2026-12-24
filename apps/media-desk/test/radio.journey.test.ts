@@ -81,6 +81,7 @@ const MARA = { speaker: { id: "mara", name: "Mara", kind: "inhabitant" }, text: 
 async function radioDesk(
   options: {
     budget?: number;
+    checkMicrousd?: number;
     heard?: Record<string, { clear: boolean; transcript: string }>;
     set?: string;
     kept?: string;
@@ -94,7 +95,7 @@ async function radioDesk(
     sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxCostMicrousd: 20_000 },
     reader: { maxCostMicrousd: 5_000 },
     speech: { maxCostMicrousd: 5_000 },
-    check: { maxCostMicrousd: MIN_CHECK_MICROUSD },
+    check: { maxCostMicrousd: options.checkMicrousd ?? MIN_CHECK_MICROUSD },
     provider: async (call) => {
       calls.push(call);
       if (call.kind === "transcribe") {
@@ -296,6 +297,21 @@ it("stops at the owner's budget, tells the player, and play goes on in words", a
     sent: false,
     why: "budget",
   });
+  // Two lines spoken for 2,000 µUSD leave room for one check of the two: told, though the check
+  // that did go out came back unclear first.
+  const checked = await radioDesk({
+    budget: 10_000,
+    checkMicrousd: 5_000,
+    heard: {
+      "Mind the drop.": { clear: false, transcript: "" },
+      "Cave mouth: wet stone.": { clear: false, transcript: "" },
+    },
+  });
+  checked.client.sound(true);
+  expect(await checked.client.turn(now as never).play).toEqual({
+    told: MEDIA_REFUSAL_SENTENCES.budget_spent,
+  });
+  expect(checked.calls.filter(({ kind }) => kind === "transcribe")).toHaveLength(1);
   // The place's sound tells them too, whoever finds the budget spent: a sound the set lacks that
   // can't be made, the desk before it reads the request, or the Settings read.
   const told = { told: MEDIA_REFUSAL_SENTENCES.budget_spent };
@@ -570,6 +586,49 @@ it("the hum of a game played with others stops where the lantern is lit, at the 
       .filter((p) => "name" in p && p.name === HUM.text)
       .every((p) => p.start < line.start),
   ).toBe(true);
+});
+
+it("a sound another visitor stops is heard stopping by the listener, once, with nothing of who did it", async () => {
+  const { post } = await radioDesk();
+  const change = (kind: string, text: string, position: number) => ({
+    kind: `sound-${kind}`,
+    text,
+    cause: position,
+    position,
+    sound: "A low hum",
+    exit: "west",
+  });
+  const stop = change("stopped", "The hum breaks off.", 7);
+  const before = answer(0, "Cave mouth", { people: [BO], heard: [HUM], sounds: [HUM.text] });
+  const quiet = { people: [BO], heard: [], sounds: [] };
+  const now = answer(0, "Cave mouth", { ...quiet, heardSince: [stop] });
+  const { body } = await post("/radio", { answer: now, before });
+  expect(body).toMatchObject({ sent: true, words: ["The hum breaks off."] });
+  const line = body.transcript.find((l: { words?: string }) => l.words === stop.text);
+  const hum = body.transcript.filter((l: { name?: string }) => l.name === HUM.text);
+  expect(hum).toHaveLength(1);
+  expect(hum[0].start).toBe(0);
+  expect(hum[0].end).toBeCloseTo(line.start, 1);
+  // Read again, it is told already.
+  expect((await post("/radio", { answer: now, before: now })).body).toMatchObject({
+    sent: false,
+    why: "quiet",
+  });
+  // The listener's next act, even a refused one, tells first what they heard before it.
+  const back = change("returned", "The hum is back.", 8);
+  const refusal = { code: "locked", reason: "It is locked." };
+  const later = { ...quiet, heard: [HUM], sounds: [HUM.text], heardSince: [stop, back] };
+  const refused = await post("/radio", {
+    answer: answer(0, "Cave mouth", { ...later, refusal }),
+    before: now,
+  });
+  expect(refused.body.words).toEqual(["The hum is back.", "It is locked."]);
+  const own = { ...change("stopped", "The hum dies.", 10), act: "light" };
+  const acted = await post("/radio", {
+    answer: answer(1, "Cave mouth", { ...later, changes: [own] }),
+    before: now,
+  });
+  expect(acted.body.words).toEqual(["The hum is back.", "The hum dies."]);
 });
 
 it("a sound that stops as the visitor moves plays until the line that tells it; one left behind doesn't play", async () => {

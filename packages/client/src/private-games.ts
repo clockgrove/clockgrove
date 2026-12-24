@@ -704,6 +704,13 @@ export const decodePrivateGameAnswer = fields(
         { sound: string, exit: string },
       ),
     ),
+    /** The sound changes others' actions made the visitor hear since their own last action. */
+    heardSince: list(
+      fields(
+        { kind: sound, text: string, cause: nonNegativeInteger, position: nonNegativeInteger },
+        { act: choice(...actions), sound: string, exit: string },
+      ),
+    ),
   },
 );
 export type PrivateGameAnswer = ReturnType<typeof decodePrivateGameAnswer>;

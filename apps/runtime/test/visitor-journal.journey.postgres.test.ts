@@ -487,6 +487,52 @@ it("settles private hearings with the act and replays each listener at the reque
   });
 });
 
+it("a sound change keeps the exit it was heard through after its silent source is carried elsewhere", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture, "carried-hum");
+    const { submit } = world;
+    const alice = await addAlice(world);
+    const { scope, context } = await observeAsReader(world);
+    const look = () =>
+      withClient(fixture.environment, (client) =>
+        new PostgreSqlCommandOwner(client).look(scope, context),
+      );
+    // The reader stands between the hall, south, and the tower, up. The hum is a thing in the hall.
+    await submit("join");
+    await submit("north", "north", 0n);
+    await submit("alice-join", undefined, null, alice);
+    const from = (exit: string) => ({
+      heard: [{ sound: "A low hum.", text: "A low hum.", exit }],
+    });
+    expect(await look()).toMatchObject(from("south"));
+    const target = "beacon.hammer";
+    await submit("ignite", { action: { kind: "light", target } }, null, alice, "visitor.sense");
+    const stop = {
+      kind: "sound-stopped",
+      text: "The hum stops.",
+      cause: "ignite",
+      sound: "A low hum.",
+      exit: "south",
+    };
+    expect(await look()).toMatchObject({ heard: [], soundChanges: [stop] });
+    // Alice carries it, still silent, past the reader and up to the tower.
+    await submit("take", { kind: "pickup", objectId: "beacon.axe-01" }, 0n, alice);
+    await submit("alice-north", "north", 1n, alice);
+    const up = await submit("alice-up", "up", 2n, alice);
+    expect(up.value).toMatchObject({ visitorSpaceId: "beacon.tower" });
+    expect(await look()).toMatchObject({ heard: [], soundChanges: [stop] });
+    // Put out, it hums again from where it is now; the stop stays where it was heard.
+    const snuff = { action: { kind: "extinguish", target } };
+    await submit("alice-down", "down", 3n, alice);
+    await submit("alice-south", "south", 4n, alice);
+    await submit("snuff", snuff, null, alice, "visitor.sense");
+    expect(await look()).toMatchObject({
+      ...from("south"),
+      soundChanges: [stop, { kind: "sound-returned", cause: "snuff", exit: "south" }],
+    });
+  });
+});
+
 it("journals the return of a sound when a physical command covers a loose flame", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const { submit, identity, sql } = await visitorFixture(fixture, "dark");

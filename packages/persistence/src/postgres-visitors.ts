@@ -208,6 +208,8 @@ type HearingChange = (
   spaceId: SpaceId,
   /** The pack's own id of the sound, which no player is shown. */
   soundId: string,
+  /** The exit it was heard through then, where the journal recorded one. */
+  exit: string | undefined,
 ) => void;
 type SenseRow = Parameters<typeof replayVisitorSenses>[1][number] & {
   sequence: string;
@@ -252,11 +254,11 @@ async function readSenses(
         .filter((row) => personal.has(row.eventId))
         .map((row) => [row.eventId, row]),
     );
-    for (const { eventId, spaceId, soundId } of replay.hearings) {
+    for (const { eventId, spaceId, soundId, exit } of replay.hearings) {
       const change = personal.get(eventId);
       const row = positions.get(eventId);
       if (change && row)
-        onHearing(BigInt(row.sequence), BigInt(row.simulationTime), change, spaceId, soundId);
+        onHearing(BigInt(row.sequence), BigInt(row.simulationTime), change, spaceId, soundId, exit);
     }
   }
   return { senses: replay.senses, soundChanges };

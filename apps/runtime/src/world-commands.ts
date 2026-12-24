@@ -547,13 +547,23 @@ export function publicVisitor(personaId: string) {
   return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor", kind: "visitor" } as const;
 }
 
-/** What a visitor hears where they are, and each change they heard, by the sound's description. */
+/** A sound change as the journal recorded it: which sound, where it was heard and from which exit. */
+type HeardChange = {
+  readonly soundId: string;
+  readonly spaceId: SpaceId;
+  readonly exit: string | undefined;
+};
+
+/**
+ * What a visitor hears where they are, and each change they heard, by the sound's description. A
+ * change keeps the exit it was heard through then, wherever its source is now.
+ */
 function heardIn(
   policy: Parameters<typeof heardStandingSounds>[0],
   spaceId: SpaceId,
   state: WorldState,
   history: Awaited<ReturnType<typeof currentVisitorSenses>>,
-  changed: ReadonlyMap<string, { readonly soundId: string; readonly spaceId: SpaceId }>,
+  changed: ReadonlyMap<string, HeardChange>,
 ) {
   const heard = heardStandingSounds(
     policy,
@@ -561,15 +571,23 @@ function heardIn(
     new Set(burningSpaces(state, history.senses)),
     state,
   );
-  const described = new Map(policy.standingSounds?.map(({ id, description }) => [id, description]));
+  const declared = new Map(policy.standingSounds?.map((sound) => [sound.id, sound]));
   return {
     sounds: heard.map(({ text }) => text),
     heard,
     soundChanges: history.soundChanges.map((change) => {
-      const { soundId, spaceId: at } = changed.get(change.eventId) ?? {};
-      if (soundId === undefined || at === undefined) return change;
-      const sound = described.get(soundId);
-      const exit = standingSoundHeard(policy, soundId, at, state)?.exit;
+      const hearing = changed.get(change.eventId);
+      if (hearing === undefined) return change;
+      const { soundId, spaceId: at } = hearing;
+      const source = declared.get(soundId);
+      const sound = source?.description;
+      // A hearing journaled before its exit was recorded: a sound of a place is still where it was,
+      // but where a thing's sound came from then is not known.
+      const exit =
+        hearing.exit ??
+        (source?.entityId === undefined
+          ? standingSoundHeard(policy, soundId, at, state)?.exit
+          : undefined);
       return {
         ...change,
         ...(sound === undefined ? {} : { sound }),
@@ -735,7 +753,7 @@ export class PostgreSqlCommandOwner {
       simulationTime,
       anchor ?? undefined,
     );
-    const changed = new Map<string, { soundId: string; spaceId: SpaceId }>();
+    const changed = new Map<string, HeardChange>();
     const history =
       anchor !== null && usesVisitorSenses(policy)
         ? await currentVisitorSenses(
@@ -744,8 +762,8 @@ export class PostgreSqlCommandOwner {
             visitor,
             state.coveredHeadSequence,
             undefined,
-            (_sequence, _time, { eventId }, spaceId, soundId) =>
-              changed.set(eventId, { soundId, spaceId }),
+            (_sequence, _time, { eventId }, spaceId, soundId, exit) =>
+              changed.set(eventId, { soundId, spaceId, exit }),
           )
         : undefined;
     const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };

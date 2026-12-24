@@ -389,7 +389,8 @@ The existing `VisitorTransition` records passage memory. Comparing exposed flame
 across the complete act produces one `visitor.hearing` per changed sound and
 in-range listener, in policy order and then by the serialized tuple of persona,
 principal and membership. Its payload identifies the hearing principal, membership,
-persona and room, while envelope attribution stays with the actor. The hearing's
+persona and room and, for a sound from another room, the `exit` it was heard through then,
+while envelope attribution stays with the actor. The hearing's
 event ID can be cited by later rules.
 
 Both private types are `operator_evidence` and unavailable to actor subscriptions.
@@ -419,7 +420,9 @@ An empty list means none are audible. Beside it `heard` gives each one's descrip
 Hosted sensory look includes `soundChanges`
 in journal order through the same sequence as the room and inventory. Each
 `{ kind, text, cause, act, eventId, sound, exit? }` explains the change inline, `sound`
-and `exit` being as `heard` gives them where it was heard. The `cause`
+and `exit` being as `heard` gave them where and when it was heard: a source carried elsewhere
+since changes neither. A hearing journaled before exits were recorded gives one only for a
+sound of a place. The `cause`
 identifies the command, `act` names the action and `eventId` cites the private
 hearing. Reading the list leaves it intact. This grants no inspector access.
 In darkness look returns `Darkness`, `It is too dark to see.` and empty exits

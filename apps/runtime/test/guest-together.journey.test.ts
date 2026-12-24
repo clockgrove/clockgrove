@@ -185,6 +185,17 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
       sound: "A low hum.",
     },
   ]);
+  // Ada's next answer tells the sound change, from her side, and not what Bo did.
+  expect((await ada.call("look")).answer.heardSince).toEqual([
+    {
+      kind: "sound-stopped",
+      text: "The hum stops.",
+      cause: 6,
+      position: 6,
+      sound: "A low hum.",
+      exit: "seep",
+    },
+  ]);
   // Bo joining at the hut is Ada's first perception; Ada's walk away is Bo's.
   const bo2 = { id: "visitor-person-2", name: "Bo", kind: "visitor" };
   const ada1 = { id: "visitor-person-1", name: "Ada", kind: "visitor" };

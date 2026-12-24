@@ -377,6 +377,8 @@ export function createRadio(deps: RadioDeps): Radio {
         (line) => desk.checkLine(line, { signal: deadline }),
         (check) => !check.ok || check.value !== "pass",
       );
+      // The lines are checked at once: a spent budget is told whichever line's check ended first.
+      if (checks.some((check) => !check.ok && check.error === "budget")) return unsent("budget");
       for (const check of checks) {
         if (!check.ok) return failed(check.error);
         if (check.value !== "pass") return unsent("check");

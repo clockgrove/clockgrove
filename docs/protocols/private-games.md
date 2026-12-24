@@ -378,7 +378,8 @@ Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. 
 `outcome` (`playing` or `won`), `look`, `light` and `inventory`, and a private game's answer
 `moves`: how many times the player has changed place so far, which tells a light change in the
 dark from a move without naming the place. It may include `sounds`,
-`changes`, `found`, `ruling`, `refusal` and, for a pack with plain facts, `facts`: each fact the
+`changes`, `heardSince` (the sound changes others' actions made the player hear since their own last
+action, with no word of who acted), `found`, `ruling`, `refusal` and, for a pack with plain facts, `facts`: each fact the
 player's senses reach from here as `{subject, fact, senses, value, words}`, where `subject` is a
 listed thing's id, a person's id or `here` for the place, `senses` lists `sight`, `touch`, `smell`,
 `hearing` or `trying`, and `words` says it as a person would. A pack with `carrying` adds

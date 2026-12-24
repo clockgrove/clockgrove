@@ -80,8 +80,35 @@ function putDown(
 /** The light of a place too dark to see, where the answer names every place `Darkness`. */
 const DARK = "dark";
 
+type Heard = Pick<
+  NonNullable<PrivateGameAnswer["heardSince"]>[number],
+  "text" | "kind" | "sound" | "exit" | "position"
+>;
+
+/** Sound changes as lines, in the order they were heard. */
+const changeLines = (changes: readonly Heard[]): TurnLine[] =>
+  [...changes]
+    .sort((a, b) => a.position - b.position)
+    .map(({ text, kind, sound, exit }) => ({
+      text,
+      change: {
+        kind,
+        ...(sound === undefined ? {} : { sound }),
+        ...(exit === undefined ? {} : { exit }),
+      },
+    }));
+
+/** What others' actions made the visitor hear that neither the answer before nor `changes` told. */
+function heardSince(answer: PrivateGameAnswer, before: PrivateGameAnswer | undefined) {
+  const told = [...(before?.changes ?? []), ...(before?.heardSince ?? [])];
+  const last = Math.max(-1, ...told.map(({ position }) => position));
+  const own = new Set((answer.changes ?? []).map(({ position }) => position));
+  return (answer.heardSince ?? []).filter(({ position }) => position > last && !own.has(position));
+}
+
 /**
- * A private game's turn: a refusal's reason alone; else the place's description when the visitor
+ * A private game's turn: first what others' actions made the visitor hear since the answer before;
+ * then a refusal's reason alone; else the place's description when the visitor
  * arrives or looks first, the observation, each speech line, each sound change, and the test of
  * skill's words.
  */
@@ -92,7 +119,7 @@ function gameTurn(
   const view = buildView(answer, before);
   if (view === undefined) return "nothing";
   const { look } = answer;
-  const lines: TurnLine[] = [];
+  const lines: TurnLine[] = changeLines(heardSince(answer, before));
   if (answer.refusal !== undefined) lines.push({ text: answer.refusal.reason });
   else {
     const arrived =
@@ -101,17 +128,7 @@ function gameTurn(
     if (answer.observation !== undefined) lines.push({ text: answer.observation });
     for (const { speaker, text } of answer.speech ?? [])
       lines.push({ text, speaker: { name: speaker.name, kind: speaker.kind } });
-    for (const { text, kind, sound, exit } of [...(answer.changes ?? [])].sort(
-      (a, b) => a.position - b.position,
-    ))
-      lines.push({
-        text,
-        change: {
-          kind,
-          ...(sound === undefined ? {} : { sound }),
-          ...(exit === undefined ? {} : { exit }),
-        },
-      });
+    lines.push(...changeLines(answer.changes ?? []));
     if (answer.skill !== undefined) lines.push({ text: answer.skill.words });
   }
   const stayed = view.since?.from === undefined;
