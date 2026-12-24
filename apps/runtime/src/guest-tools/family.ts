@@ -62,6 +62,14 @@ export interface GuestCommons {
   readonly description: Ordered & { readonly text: string };
 }
 
+/** A committed command as the runtime answered it. */
+export interface GuestCommitted {
+  readonly value: Fields;
+  readonly events: readonly Fields[];
+  /** A reason in the world's words, never how it rules. */
+  readonly plain: (code: unknown, reason: unknown) => unknown;
+}
+
 /** What the shared tools show and say for one family of visitor act. */
 export interface GuestFamily<K extends keyof GuestFamilies = keyof GuestFamilies> {
   readonly id: K;
@@ -72,4 +80,6 @@ export interface GuestFamily<K extends keyof GuestFamilies = keyof GuestFamilies
   /** By command type. */
   readonly commands?: Readonly<Record<`visitor.${string}`, GuestCommand>>;
   readonly commons?: GuestCommons;
+  /** What a committed outcome says of its act; one whose `status` is refused is the whole answer. */
+  readonly answered?: (committed: GuestCommitted) => Fields | undefined;
 }

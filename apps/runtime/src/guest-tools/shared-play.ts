@@ -347,17 +347,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const result = canonical(body);
     const value = message(result?.value);
     if (value?.status === "committed") {
-      const event = list(result?.events).find(({ type }) => type === "visitor.referee");
-      const ruling = message(message(event?.payload)?.outcome);
-      if (ruling?.code)
-        return { status: "refused", code: ruling.code, reason: plain(ruling.code, ruling.reason) };
-      const reason = ruling && plain(ruling.code, ruling.reason);
-      return {
-        status: "committed",
-        placeId: value.visitorSpaceId,
-        ...(typeof value.brought === "string" && { thingId: value.brought }),
-        ...(ruling && { ruling: { ...ruling, reason }, text: reason }),
-      } as Fields;
+      const committed = { value, events: list(result?.events), plain };
+      const said: Fields = Object.assign(
+        {},
+        ...guestFamilies.map((family) => family.answered?.(committed)),
+      );
+      return said.status === "refused"
+        ? said
+        : { status: "committed", placeId: value.visitorSpaceId, ...said };
     }
     const declined = commandRefusal(body);
     if (declined) return declined;
