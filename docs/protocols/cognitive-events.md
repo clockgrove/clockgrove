@@ -406,3 +406,5 @@ perception.
 
 Logs, metrics and analytics name cognitive events by opaque IDs and safe categories only: type, class
 and counts. Raw perception, memory, belief or source text is never logged.
+
+[word-budget]: # (3520)

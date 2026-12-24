@@ -47,3 +47,5 @@ Follow `docs/runbooks/testing.md`. Scenario goldens and replay/parity runs prove
 ## For a kernel change, state
 
 The command and its inputs, the invariants, the deterministic transition, emitted events and schedules, replay and catch-up behaviour, the concurrency rule, and the test that proves it.
+
+[word-budget]: # (690)

@@ -198,3 +198,5 @@ dead actor.
 and `surface.repair@1` `{schemaVersion: 1, zoneId, reason}` belong to the containment command family.
 Identifiers are opaque ids; `intensity` and point coordinates use the ranges above. Scenarios decode
 `policy.surfaces` and `initialState.surfaces` with bigints as decimal strings.
+
+[word-budget]: # (1990)

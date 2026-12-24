@@ -214,3 +214,5 @@ Node tests: `pnpm --filter @clockgrove/client test`. Text parity: `pnpm test:a11
 | `test/package.journey.contract.test.ts` | The release's pack, verify and check commands. |
 
 The local-world journeys in `apps/runtime/test/` exercise this SDK against a running world ([development runbook](../../docs/runbooks/development.md#local-world)).
+
+[word-budget]: # (2230)

@@ -198,3 +198,5 @@ unique only within one call. A caller that executes firings by id must give ever
 named stream `fuzz` (seed `rule-ast-fuzz-v1`, `ruleFuzzSeed`). Every variant must be refused by
 `validateRuleDefinition` with the expected `RuleValidationError` code and path. Every valid rule's
 trace and intents must equal those a test-side interpreter derives from this document.
+
+[word-budget]: # (1710)

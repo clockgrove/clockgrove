@@ -107,3 +107,5 @@ never thrown, including from `register` and `createKernel`.
 Rules only evaluate into command intents here; see [rule evaluation](rules.md). The `executor`
 section of the [evidence reports](evidence.md#evidence-report-files) holds golden and seeded fuzz
 identities drawn from named random streams.
+
+[word-budget]: # (990)

@@ -139,3 +139,5 @@ uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
   ([scenarios](../../simulator/docs/scenarios.md#cognition)). The native owner runs them in its
   post-commit perception pass
   ([cognitive events](../../../docs/protocols/cognitive-events.md#recording-revisions)).
+
+[word-budget]: # (1190)

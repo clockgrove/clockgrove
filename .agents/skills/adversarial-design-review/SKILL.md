@@ -53,3 +53,5 @@ Recommend rejecting or deferring when the design creates conflicting authority, 
 12. Evidence that would prove the review wrong
 
 Do not recommend building competing architectures side by side unless an experiment is wanted and has a bounded decision criterion.
+
+[word-budget]: # (730)

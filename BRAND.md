@@ -124,3 +124,5 @@ If the first impression is "generic AI startup", "mobile game splash screen", "c
 ## 12. Short brand brief for generative systems
 
 > Clockgrove is a warm, persistent illustrated world filled with anthropomorphic animal inhabitants living busy everyday lives. Think of the density, charm, visual storytelling, practical little buildings and vehicles, and simultaneous neighborhood activity of a classic busy children's town illustration, translated into a modern dynamic simulation. Every character should appear to be doing something for a reason; weather, time, objects, paths, relationships, and prior events visibly affect the scene. Cozy naturalism, gentle humor, readable detail, expressive animals, no humans, no robots, no futuristic AI imagery. The world should feel clickable, inspectable, conversational, and alive beyond the current frame.
+
+[word-budget]: # (1140)

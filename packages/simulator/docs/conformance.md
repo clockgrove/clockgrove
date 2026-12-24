@@ -231,3 +231,5 @@ measures them; they are not in the bundle or the reference.
 planted defect must fail with a message naming the pack and the check: a mismatched reference (naming the
 run, the part and the kept output), a missing reference, and an engine source that uses a pack identity
 or a reference-world name.
+
+[word-budget]: # (2030)

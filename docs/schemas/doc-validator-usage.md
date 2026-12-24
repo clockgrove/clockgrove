@@ -24,3 +24,5 @@ python3 -m unittest schemas.test_doc_validator
 ```
 
 It prints `<path>: valid` or `<path>: invalid` with the errors, and exits 1 when any file is invalid.
+
+[word-budget]: # (260)

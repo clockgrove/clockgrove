@@ -365,3 +365,5 @@ CREATE ROLE clockgrove_mcp_secrets
 Fixture staging alone enables LOGIN with a dedicated generated password. Elsewhere enforce NOLOGIN and clear passwords. Only SELECT/INSERT/UPDATE on sealed `clockgrove_mcp.credentials` envelopes under forced installation/owner RLS. No plaintext, keyring, canonical access or membership for runtime, support, backup, readers or actors.
 
 Hold an exclusive session lock. Reconnect after loss/restart. Successors fence prior references, including pending OAuth connections. Prohibit transaction pooling, transparent reconnects and per-request adapters. Retain revocation tombstones for the installation’s lifetime.
+
+[word-budget]: # (4792)

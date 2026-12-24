@@ -27,3 +27,5 @@ Every change answers six questions, whoever writes it.
 6. **Sourced numbers.** Does every limit, budget, retry count or timeout cite its source, or state an explicit decision with its reason?
    - Reason: invented numbers look authoritative and get copied as requirements.
    - Good: "30 s, from the Cloudflare request limit (link)" or "decision: 3 retries, because the lease expires after 4."
+
+[word-budget]: # (430)

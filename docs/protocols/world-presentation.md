@@ -89,3 +89,5 @@ references resolved by provider adapters; they never go in world JSON.
 `{"principal":"<id>"}` or `{"role":"<role>"}`. Absent, such a write is refused
 `approver_unconfigured` ([runtime runbook](../runbooks/runtime.md)). Any other value refuses the
 composition.
+
+[word-budget]: # (750)

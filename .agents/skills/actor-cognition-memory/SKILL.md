@@ -41,3 +41,5 @@ Test behaviour: a later choice changes after an episode; contradiction revises a
 ## Output
 
 Specify perception inputs, the context manifest, the decision tier and activation policy, model and tool contracts, the proposal or change-set schema, persistence and provenance, commit-time revalidation, privacy, fallback, and the behavioural test.
+
+[word-budget]: # (720)
