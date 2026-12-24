@@ -115,19 +115,26 @@ document that doesn't link here.
 - [examples/world-packs/shared-lighthouse/README.md](../examples/world-packs/shared-lighthouse/README.md): a world open to guests
 - [packages/client/README.md](../packages/client/README.md): the client's clock and private-game calls
 - [packages/create-clockgrove/plugin/skills/make-a-world/references/storytellers.md](../packages/create-clockgrove/plugin/skills/make-a-world/references/storytellers.md): programs that play for guests
+- [packages/domain/docs/ecology.md](../packages/domain/docs/ecology.md): water settled up to now, and work done on a schedule
 - [packages/domain/docs/environment.md](../packages/domain/docs/environment.md): the length of a day and its phases
 - [packages/domain/docs/plots.md](../packages/domain/docs/plots.md): growth settled up to now
+- [packages/domain/docs/spatial.md](../packages/domain/docs/spatial.md): staying in a place for a set time
 - [packages/domain/docs/surfaces.md](../packages/domain/docs/surfaces.md): marks that heal with time
 - [packages/kernel/docs/commons.md](../packages/kernel/docs/commons.md): guests' plots, rooms and votes
+- [packages/kernel/docs/ecology.md](../packages/kernel/docs/ecology.md): the order of growth, spoilage and weather at one time
 - [packages/kernel/docs/environment.md](../packages/kernel/docs/environment.md): day, night and weather
 - [packages/kernel/docs/executor.md](../packages/kernel/docs/executor.md): acts that leave the clock where it was
+- [packages/kernel/docs/lifecycle.md](../packages/kernel/docs/lifecycle.md): births, ages and deaths that fall due
 - [packages/kernel/docs/relationships.md](../packages/kernel/docs/relationships.md): feelings that fade with time
 - [packages/kernel/docs/rules.md](../packages/kernel/docs/rules.md): the order of rules that fire at one time
 - [packages/kernel/docs/scheduler.md](../packages/kernel/docs/scheduler.md): catching up on time that has passed
 - [packages/kernel/docs/spatial-movement.md](../packages/kernel/docs/spatial-movement.md): the time a move takes
+- [packages/kernel/docs/surfaces.md](../packages/kernel/docs/surfaces.md): marks that heal as time passes, and where an advance stops
+- [packages/kernel/docs/tell.md](../packages/kernel/docs/tell.md): promises with a deadline
 - [packages/kernel/docs/together.md](../packages/kernel/docs/together.md): acts that take two
 - [packages/kernel/docs/utility-decisions.md](../packages/kernel/docs/utility-decisions.md): decisions that move the clock or leave it
 - [packages/kernel/docs/visitor-senses.md](../packages/kernel/docs/visitor-senses.md): what a visitor senses, private games included
+- [packages/kernel/docs/wellbeing.md](../packages/kernel/docs/wellbeing.md): needs that bring a decision forward
 - [packages/model-gateway/docs/model-gateway.md](../packages/model-gateway/docs/model-gateway.md): how long a Talk turn may wait for a model
 - [packages/simulator/docs/away-report.md](../packages/simulator/docs/away-report.md): what happened while a player was away
 - [packages/simulator/docs/breakage.md](../packages/simulator/docs/breakage.md): breaking and mending in private games
@@ -139,6 +146,7 @@ document that doesn't link here.
 - [packages/simulator/docs/scenarios.md](../packages/simulator/docs/scenarios.md): advancing time in a scenario
 - [packages/simulator/docs/structures.md](../packages/simulator/docs/structures.md): buildings in private games
 - [packages/simulator/docs/world-brief.md](../packages/simulator/docs/world-brief.md): authoring encounters played by turns
+- [packages/testkit/docs/soak.md](../packages/testkit/docs/soak.md): a year run day by day and in larger steps
 - [packages/world-pack-sdk/docs/collections.md](../packages/world-pack-sdk/docs/collections.md): an actor's one command a turn
 - [packages/world-pack-sdk/docs/facts.md](../packages/world-pack-sdk/docs/facts.md): plain facts, and their use in private games
 - [packages/world-pack-sdk/docs/source-and-compatibility.md](../packages/world-pack-sdk/docs/source-and-compatibility.md): a pack's clock policy
