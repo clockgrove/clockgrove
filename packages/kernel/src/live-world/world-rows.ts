@@ -241,7 +241,8 @@ export function worldStateFingerprint(state: WorldState): string {
 
 /**
  * The state value a set of rows holds, put together but not validated as a `WorldState`: for a
- * store that verifies it by its hash. Whole-state.
+ * store that verifies it by its hash. Refuses a row whose key is not the one its item gives.
+ * Whole-state.
  */
 export function worldValueFromRows(rows: Iterable<Row>): WorldState {
   let header: WorldHeader | undefined;
@@ -268,6 +269,10 @@ export function worldValueFromRows(rows: Iterable<Row>): WorldState {
   for (const collection of WORLD_ROW_COLLECTIONS) {
     if (!header.rowed.includes(collection.table)) continue;
     const held = tables.get(collection.table) ?? new Map<string, unknown>();
+    // The state drops the keys, so its hash cannot vouch for them.
+    for (const [key, item] of held)
+      if (!isRecord(item) || collection.key(item) !== key)
+        throw new RowStoreError(`a row of ${collection.table} is not keyed by its item`);
     const keys = header.ordered.includes(collection.table)
       ? rankedKeys(
           collection.table,

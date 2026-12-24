@@ -83,8 +83,9 @@ restarts only. PostgreSQL stores these rows, with the header in the partition's 
   table beside it (`perishable-rank`, say), keyed like the item, whose value is the item's position.
   The header never lists the items. A collection whose items lack a unique key stays whole in the
   header.
-- `worldStateFromRows` refuses a header naming a table no collection uses or a repeated table, rows
-  of a table the header does not name, and, for an ordered collection, ranks that are not exactly
+- `worldStateFromRows` and `worldValueFromRows` refuse a header naming a table no collection uses or
+  a repeated table, rows of a table the header does not name, a row whose key is not the one its item
+  gives (the state hash cannot show it, because the state drops the keys), and, for an ordered collection, ranks that are not exactly
   one per item numbered from 0, or that put its items in ascending key order. It sorts such a
   collection by rank.
 - `writeWorldRows(transaction, before, after)` writes the header, each item that is not the very

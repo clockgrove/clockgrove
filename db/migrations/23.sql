@@ -112,13 +112,32 @@ BEGIN
 END;
 $_$;
 
--- A canonical node as `canonicalSerialize` writes it: jsonb's own text, without its spaces.
+-- A canonical node as `canonicalSerialize` writes it: jsonb's own text, without its spaces
+-- (docs/adr/clockgrove-adr-sql-canonical-encoder.md).
 CREATE FUNCTION pg_temp.node_text(p_node jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
 BEGIN
   IF jsonb_typeof(p_node) <> 'array' THEN RETURN p_node::text; END IF;
   RETURN '[' || coalesce((SELECT string_agg(pg_temp.node_text(item), ',' ORDER BY n)
     FROM jsonb_array_elements(p_node) WITH ORDINALITY AS items(item, n)), '') || ']';
 END $$;
+
+-- The hash the application records for a document: SHA-256 of its `canonicalBytes`.
+CREATE FUNCTION pg_temp.document_hash(p_document jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT encode(sha256(convert_to(
+    '["clockgrove-canonical-v1",' || pg_temp.node_text(p_document) || ']', 'UTF8')), 'hex')
+$$;
+
+-- A string's UTF-16 code units, which order as JavaScript orders the string.
+CREATE FUNCTION pg_temp.utf16(p_text text) RETURNS integer[] LANGUAGE sql IMMUTABLE AS $$
+  SELECT array_agg(unit ORDER BY n, half)
+    FROM (SELECT n, ascii(letter) AS code
+            FROM string_to_table(p_text, NULL) WITH ORDINALITY AS letters(letter, n)) AS points
+    CROSS JOIN LATERAL (VALUES
+      (1, CASE WHEN code < 65536 THEN code ELSE 55296 + ((code - 65536) >> 10) END),
+      (2, CASE WHEN code >= 65536 THEN 56320 + ((code - 65536) & 1023) END)
+    ) AS units(half, unit)
+   WHERE unit IS NOT NULL
+$$;
 
 CREATE FUNCTION pg_temp.member(p_record jsonb, p_name text) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
   SELECT entry->1 FROM jsonb_array_elements(p_record->1) AS entry WHERE entry->>0 = p_name
@@ -151,11 +170,20 @@ DECLARE
   v_place record;
   v_ascending boolean;
 BEGIN
-  FOR v_stored IN SELECT tenant_id, timeline_id, partition_id, document FROM clockgrove.partition_states
+  FOR v_stored IN SELECT tenant_id, timeline_id, partition_id, document, document_hash FROM clockgrove.partition_states
   LOOP
-    v_state := pg_temp.member(v_stored.document, 'state');
     -- Only a test fixture's state holds no document.
-    CONTINUE WHEN v_state IS NULL;
+    CONTINUE WHEN v_stored.document = '[]';
+    -- The new hash must not vouch for a document its recorded hash refuses: that one stops the upgrade.
+    IF pg_temp.document_hash(v_stored.document) IS DISTINCT FROM v_stored.document_hash THEN
+      RAISE EXCEPTION 'stored state of partition % on timeline % does not match its document hash',
+        v_stored.partition_id, v_stored.timeline_id USING ERRCODE = 'data_corrupted';
+    END IF;
+    v_state := pg_temp.member(v_stored.document, 'state');
+    IF v_state IS NULL OR v_state->>0 IS DISTINCT FROM 'record' THEN
+      RAISE EXCEPTION 'stored document of partition % on timeline % holds no state',
+        v_stored.partition_id, v_stored.timeline_id USING ERRCODE = 'data_corrupted';
+    END IF;
     v_rowed := '[]';
     v_ordered := '[]';
     FOR v_place IN SELECT * FROM (VALUES
@@ -185,10 +213,8 @@ BEGIN
       -- A collection whose items lack a unique key stays in the header.
       CONTINUE WHEN EXISTS (SELECT 1 FROM pg_temp.keyed WHERE row_key IS NULL)
         OR (SELECT count(*) <> count(DISTINCT row_key COLLATE "C") FROM pg_temp.keyed);
-      -- JavaScript orders strings by UTF-16 unit: U+E000 to U+FFFF sort after every wider character.
       SELECT coalesce(bool_and(rank = position + 1), true) INTO v_ascending FROM (
-        SELECT position, row_number() OVER (ORDER BY
-          regexp_replace(row_key, U&'([\E000-\FFFF])', U&'\+10FFFF\\1', 'g') COLLATE "C") AS rank
+        SELECT position, row_number() OVER (ORDER BY pg_temp.utf16(row_key)) AS rank
           FROM pg_temp.keyed) AS ranked;
       INSERT INTO clockgrove.partition_state_rows
         SELECT v_stored.tenant_id, v_stored.timeline_id, v_stored.partition_id, v_place.collection,
@@ -212,8 +238,7 @@ BEGIN
         jsonb_build_array('rowed', jsonb_build_array('array', v_rowed)),
         jsonb_build_array('state', v_state))));
     UPDATE clockgrove.partition_states
-       SET document = v_document, document_hash = encode(sha256(convert_to(
-             '["clockgrove-canonical-v1",' || pg_temp.node_text(v_document) || ']', 'UTF8')), 'hex')
+       SET document = v_document, document_hash = pg_temp.document_hash(v_document)
      WHERE tenant_id = v_stored.tenant_id AND timeline_id = v_stored.timeline_id
        AND partition_id = v_stored.partition_id;
   END LOOP;
@@ -222,6 +247,8 @@ DROP TABLE IF EXISTS pg_temp.keyed;
 DROP FUNCTION pg_temp.with_member(jsonb, text, jsonb);
 DROP FUNCTION pg_temp.name_text(jsonb, text);
 DROP FUNCTION pg_temp.member(jsonb, text);
+DROP FUNCTION pg_temp.utf16(text);
+DROP FUNCTION pg_temp.document_hash(jsonb);
 DROP FUNCTION pg_temp.node_text(jsonb);
 
 ALTER TABLE clockgrove.partition_states DROP CONSTRAINT partition_states_document_version_check;

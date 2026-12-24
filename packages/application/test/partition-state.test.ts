@@ -77,6 +77,10 @@ it("reports tampered documents, state hashes, revisions and schedule rows", () =
   expect(moved).not.toEqual(thing);
   expect(reason({ ...encoded, rows: [moved!, ...ranks] })).toBe("state-hash-mismatch");
   expect(reason({ ...encoded, rows: ranks })).toBe("state-hash-mismatch");
+  // SQL finds a thing by its row's key, which the rebuilt state and its hash leave out.
+  expect(reason({ ...encoded, rows: [{ ...thing!, key: "object-2" }, ...ranks] })).toBe(
+    "malformed-document",
+  );
   expect(reason({ ...encoded, stateHash: "0".repeat(64) })).toBe("state-hash-mismatch");
   expect(reason({ ...encoded, revision: 8n })).toBe("revision-mismatch");
   const [first, second] = encoded.schedules;
