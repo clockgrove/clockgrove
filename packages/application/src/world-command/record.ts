@@ -21,7 +21,7 @@ import type {
   JournalEventDraft,
   JournalExecuteRequest,
 } from "../journal.js";
-import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
+import { computePayloadHash, sealPayload, verifyJournalRequest } from "../journal-verification.js";
 import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
@@ -316,7 +316,7 @@ export function draftOf(
     ...(ruleFiringId === undefined ? {} : { ruleFiringId }),
     policyVersions: event.policyVersions,
     privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-    payloadHash: computePayloadHash(payload),
+    payloadHash: sealPayload(payload),
     payload,
   };
 }

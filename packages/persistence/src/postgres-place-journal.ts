@@ -39,11 +39,12 @@ import {
   VISITOR_WITHDRAW,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
-import type { CommandId } from "@clockgrove/contracts";
-import { decodeResult, mapDatabaseError } from "./postgres-journal.js";
+import type { CommandId, EventEnvelope } from "@clockgrove/contracts";
+import { mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
 import { type GlancedPlace, glanceAt, type PlaceGlance } from "./postgres-place-glance.js";
 import {
+  isVisitorEvidence,
   type PlaceCaller,
   PlaceVisitors,
   type ReachedVisitor,
@@ -1323,7 +1324,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const { meter } = live[0]!.act;
       const { rows } = await connect((client) =>
         (meter?.(client) ?? client).query(
-          `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::text) AS results`,
+          `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::text) AS written`,
           [
             JSON.stringify({
               tenantId: first.authorization.tenantId,
@@ -1349,10 +1350,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           ],
         ),
       );
-      const values = (rows[0] as { results: unknown }).results;
-      if (!Array.isArray(values) || values.length !== live.length)
-        throw new TypeError("PostgreSQL returned a malformed place batch");
-      results = values.map((result) => decodeResult({ result }));
+      results = storedAnswers(live, memory.written.headSequence, rows[0]);
     } catch (error) {
       this.#failed(error, first, live);
       return false;
@@ -1697,14 +1695,19 @@ function encodeAct(act: QueuedAct, by: number, reached: readonly ReachedVisitor[
   const { command, authorityDecision } = request;
   const committed = append.outcome === "committed";
   const { caller, bringing, proposal, absent } = fences;
-  return encodeSchedules({
+  return jsonText({
     by,
     commandId: command.commandId,
     commandType: command.type,
     commandBytes: hex(request.commandBytes),
     target: command.target,
     route: request.route,
-    expected: command.expected,
+    expected: Object.fromEntries(
+      Object.entries(command.expected).map(([name, value]) => [
+        name,
+        typeof value === "bigint" ? value.toString() : value,
+      ]),
+    ),
     attribution: command.attribution,
     correlationId: command.context.correlationId,
     causationId: command.attribution.immediateCauseId,
@@ -1714,9 +1717,12 @@ function encodeAct(act: QueuedAct, by: number, reached: readonly ReachedVisitor[
     visitorDenial: append.visitorDenial,
     mobility: append.mobility,
     referee: append.referee,
-    basisRevision: act.basisRevision,
-    revision: committed ? append.state?.revision : undefined,
-    events: append.events,
+    basisRevision: act.basisRevision.toString(),
+    revision: committed ? append.state?.revision.toString() : undefined,
+    events: append.events.map((event) => ({
+      ...event,
+      simulationTime: event.simulationTime.toString(),
+    })),
     stableResult: append.stableResult,
     projectionDelta: append.projectionDelta,
     visitor: caller && {
@@ -1738,6 +1744,16 @@ function encodeAct(act: QueuedAct, by: number, reached: readonly ReachedVisitor[
         ? encodeCanonicalNode(append.clockPolicy)
         : undefined,
   });
+}
+
+/** `encodeSchedules` for a value that rarely holds a bigint: its replacer runs only for one that does. */
+function jsonText(value: unknown): string {
+  try {
+    return JSON.stringify(value);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return encodeSchedules(value);
+  }
 }
 
 function hex(bytes: Uint8Array): string {
@@ -1951,6 +1967,52 @@ function batchableAppend(request: JournalExecuteRequest, append: WorldCommandApp
 }
 
 /** The answer a lone command gives for the same append and stored result. */
+/**
+ * Each act's answer as its stored receipt reads: `commit_place_batch` builds the same envelopes from
+ * the same acts, and says only what it alone knows. Sending every receipt back would cost the owner
+ * more than writing them.
+ */
+function storedAnswers(
+  acts: readonly QueuedAct[],
+  headSequence: bigint,
+  row: unknown,
+): JournalExecuteResult[] {
+  const { streamSequence, recordedAt } = (row as { written?: Record<string, unknown> }).written ?? {};
+  if (typeof streamSequence !== "string" || typeof recordedAt !== "string")
+    throw new TypeError("PostgreSQL returned a malformed place batch");
+  let stream = BigInt(streamSequence);
+  let partition = headSequence;
+  return acts.map(({ request: { command }, append, fences }) => {
+    const { tenantId, worldId, timelineId } = command.target;
+    const { commandId } = command;
+    const events = append.events.map(({ spaceId: _, ...draft }): EventEnvelope<string, unknown> => {
+      stream += 1n;
+      partition += 1n;
+      return Object.freeze({
+        ...draft,
+        envelopeVersion: 3,
+        tenantId,
+        worldId,
+        timelineId,
+        streamSequence: stream,
+        partitionSequence: partition,
+        recordedAt,
+        commandId,
+      });
+    });
+    return {
+      receiptVersion: 2,
+      ...(append.outcome === "rejected" ? { outcome: "rejected" } : {}),
+      // The caller's own copy of the JSON the receipt stores, a bigint as its digits.
+      value: JSON.parse(encodeSchedules(append.stableResult ?? null)) as unknown,
+      projectionDelta: append.projectionDelta ?? null,
+      // A visitor's answer never says who else sensed or heard the act.
+      events:
+        fences.caller === undefined ? events : events.filter((event) => !isVisitorEvidence(event)),
+    };
+  });
+}
+
 function answerOf(act: QueuedAct, stored: JournalExecuteResult): JournalExecuteResult {
   const { append, request } = act;
   if (append.perceptions === undefined || stored.outcome === "rejected") return stored;

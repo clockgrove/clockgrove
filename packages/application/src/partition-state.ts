@@ -3,6 +3,7 @@ import { physicalWorldState } from "@clockgrove/domain";
 import type { ScheduledItem, ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import {
   canonicalBytes,
+  canonicalDocument,
   createScheduleQueue,
   RowStoreError,
   sha256Hex,
@@ -202,6 +203,7 @@ export function scheduleQueueHash(schedules: ScheduleQueue<WorldScheduledPayload
 export function encodeScheduleItem(
   item: ScheduledItem<WorldScheduledPayload>,
 ): EncodedScheduleItem {
+  const encoded = canonicalDocument(item);
   return {
     scheduleId: item.id,
     idempotencyKey: item.idempotencyKey,
@@ -213,8 +215,8 @@ export function encodeScheduleItem(
     payloadVersion: item.payloadVersion,
     catchUpClass: item.catchUpClass,
     ...(item.supersedes === undefined ? {} : { supersedes: item.supersedes }),
-    item: encodeCanonicalNode(item),
-    itemHash: sha256Hex(canonicalBytes(item)),
+    item: encoded.node,
+    itemHash: sha256Hex(encoded.bytes),
   };
 }
 
@@ -254,10 +256,11 @@ export function encodeStateDocument(
     randomState: document.randomState,
     schedulesHash: scheduleQueueHash(document.schedules),
   };
+  const { node, bytes } = canonicalDocument(value);
   return {
     documentVersion: PARTITION_STATE_DOCUMENT_VERSION,
-    document: encodeCanonicalNode(value),
-    documentHash: sha256Hex(canonicalBytes(value)),
+    document: node,
+    documentHash: sha256Hex(bytes),
     schedules: document.schedules.map(encodeScheduleItem),
   };
 }

@@ -822,7 +822,6 @@ DECLARE
   v_events integer;
   v_positions bigint[];
   v_recorded_at text;
-  v_results jsonb;
   v_fault record;
   v_matched integer;
   v_unsent integer;
@@ -1154,12 +1153,11 @@ BEGIN
       dispatch->'payload'
       FROM jsonb_array_elements(p_writes->'dispatches') AS dispatch
   )
-  SELECT jsonb_agg(result ORDER BY n), (SELECT count(*) FROM built),
+  SELECT (SELECT count(*) FROM built),
          (SELECT count(*) FROM jsonb_array_elements(p_writes->'dispatches') AS dispatch
            WHERE NOT EXISTS (SELECT 1 FROM built WHERE built.n = (dispatch->>'act')::bigint
                                AND built.draft->>'eventId' = dispatch->>'eventId'))
-    INTO v_results, v_matched, v_unsent
-    FROM decided;
+    INTO v_matched, v_unsent;
   IF v_matched <> v_events THEN
     RAISE EXCEPTION 'event draft failed authoritative route validation' USING ERRCODE = 'CG005';
   END IF;
@@ -1413,7 +1411,8 @@ BEGIN
   IF p_failure_stage = 'before-commit' THEN
     RAISE EXCEPTION 'injected failure before place batch commit';
   END IF;
-  RETURN v_results;
+  -- What only this transaction knows of the receipts it stored: the owner has the rest of each answer.
+  RETURN jsonb_build_object('streamSequence', v_stream_head::text, 'recordedAt', v_recorded_at);
 END;
 $$;
 

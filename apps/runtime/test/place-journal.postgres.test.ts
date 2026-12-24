@@ -38,6 +38,7 @@ import {
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import {
   advanceCommand,
+  byKey,
   commandCounts,
   commandRequest,
   type DatabaseFixture,
@@ -204,7 +205,7 @@ function untimed(value: unknown): string {
       ? undefined
       : typeof item === "bigint"
         ? `${item}n`
-        : item,
+        : byKey(item),
   );
 }
 

@@ -15,7 +15,7 @@ import {
 } from "@clockgrove/domain";
 import {
   type BeliefPolicy,
-  canonicalBytes,
+  canonicalDocument,
   createDeterministicIdSource,
   emptyVisitorSenses,
   executeWorldKernel,
@@ -419,6 +419,7 @@ export function runKernel(
     ),
     ...drafts,
   ];
+  const traces = canonicalDocument(retainedDrafts);
   const dispatchCounts = countDispatchIntents(dispatches);
   for (const prefix of prefixes)
     for (const channel of Object.keys(dispatchCounts) as (keyof typeof dispatchCounts)[])
@@ -526,8 +527,8 @@ export function runKernel(
         ? { utilityDecisions: encodeUtilityDecisions(result.utilityDecisions) }
         : {}),
       decisionTraces: {
-        drafts: encodeCanonicalNode(retainedDrafts),
-        hash: sha256Hex(canonicalBytes(retainedDrafts)),
+        drafts: traces.node,
+        hash: sha256Hex(traces.bytes),
       },
     },
     state: next,

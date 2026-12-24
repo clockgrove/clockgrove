@@ -38,25 +38,50 @@ export class JournalDraftRefusedError extends Error {
   }
 }
 
+/** The hash of each payload `sealPayload` froze: neither can change, so neither is worked out again. */
+const sealed = new WeakMap<object, string>();
+
 /** `sha256:` plus the lowercase hex SHA-256 of the payload's kernel canonical bytes. */
 export function computePayloadHash(payload: unknown): string {
-  return `sha256:${sha256Hex(canonicalBytes(payload))}`;
+  const known = typeof payload === "object" && payload !== null ? sealed.get(payload) : undefined;
+  return known ?? `sha256:${sha256Hex(canonicalBytes(payload))}`;
+}
+
+/** Freezes a new event's payload whole and hashes it, so its journal check need not hash it again. */
+export function sealPayload(payload: object): string {
+  const hash = computePayloadHash(payload);
+  if (isJsonData(payload)) {
+    freezeWhole(payload);
+    sealed.set(payload, hash);
+  }
+  return hash;
+}
+
+function freezeWhole(value: object): void {
+  Object.freeze(value);
+  for (const item of Object.values(value) as unknown[])
+    if (typeof item === "object" && item !== null) freezeWhole(item);
 }
 
 /**
- * The stored form of a payload is its JSON text, so a payload is only storable when its canonical
- * bytes survive that round trip. Values canonical bytes cannot encode are not storable either.
+ * The hash of a payload that may be stored. The stored form is its JSON text, so its canonical bytes
+ * must survive that round trip: those of what canonical bytes can encode but a bigint, map or set.
  */
-function isJsonStable(payload: unknown): boolean {
+function storableHash(payload: unknown): string | undefined {
   try {
-    const before = canonicalBytes(payload);
-    const stored: unknown = JSON.parse(JSON.stringify(payload));
-    const after = canonicalBytes(stored);
-    return before.length === after.length && before.every((byte, index) => byte === after[index]);
+    const hash = computePayloadHash(payload);
+    return isJsonData(payload) ? hash : undefined;
   } catch (error) {
-    if (error instanceof TypeError) return false;
+    if (error instanceof TypeError) return undefined;
     throw error;
   }
+}
+
+function isJsonData(value: unknown): boolean {
+  if (typeof value === "object" && value !== null && sealed.has(value)) return true;
+  if (typeof value === "bigint" || value instanceof Map || value instanceof Set) return false;
+  if (typeof value !== "object" || value === null) return true;
+  return (Object.values(value) as unknown[]).every(isJsonData);
 }
 
 function verifyDraft(
@@ -76,10 +101,11 @@ function verifyDraft(
     }
     throw error;
   }
-  if (!isJsonStable(draft.payload)) {
+  const hash = storableHash(draft.payload);
+  if (hash === undefined) {
     throw new JournalDraftRefusedError("payload-not-json-stable", draft.eventId);
   }
-  if (draft.payloadHash !== computePayloadHash(draft.payload)) {
+  if (draft.payloadHash !== hash) {
     throw new JournalDraftRefusedError("payload-hash-mismatch", draft.eventId);
   }
 }

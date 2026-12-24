@@ -119,7 +119,8 @@ function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefin
     return invalid("pack");
   if (
     input.policies.schemaVersion !== 1 ||
-    canonicalSerialize(input.policies.policy) !== canonicalSerialize(policy) ||
+    (input.policies.policy !== policy &&
+      canonicalSerialize(input.policies.policy) !== canonicalSerialize(policy)) ||
     input.policies.policyVersions.routine !== policy.version
   )
     return invalid("policies");
@@ -256,7 +257,8 @@ export function decodeWorldInput(input: WorldKernelInput, live: LiveState | unde
     return invalid("pack");
   if (
     input.policies.schemaVersion !== 1 ||
-    canonicalSerialize(input.policies.policy) !== canonicalSerialize(policy) ||
+    (input.policies.policy !== policy &&
+      canonicalSerialize(input.policies.policy) !== canonicalSerialize(policy)) ||
     input.policies.policyVersions.routine !== policy.version
   )
     return invalid("policies");
