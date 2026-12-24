@@ -340,7 +340,8 @@
         "@clockgrove/client#transit",
         "@clockgrove/application#transit",
         "@clockgrove/runtime#transit",
-        "create-clockgrove#transit"
+        "create-clockgrove#transit",
+        "@clockgrove/media-desk#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -415,7 +416,8 @@
         "@clockgrove/client#transit",
         "@clockgrove/application#transit",
         "@clockgrove/runtime#transit",
-        "clockgrove#transit"
+        "clockgrove#transit",
+        "@clockgrove/media-desk#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",

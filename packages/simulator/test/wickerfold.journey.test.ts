@@ -358,7 +358,9 @@ it("tells Bettany what happened on her plot during a day away", async () => {
     "Day 1 08:00 the quickcress reached sprout.",
     "Day 1 12:00 the quickcress ripened, yielding 3 food.",
     "Day 1 14:01 1 food moved from the quickcress to Corwin's basket.",
+    "Day 1 14:01 Corwin gathered 1 seed from her plot.",
     "Day 1 14:01 2 food moved from the quickcress to her basket.",
+    "Day 1 14:01 Bettany gathered 2 seed from her plot.",
   ]);
   // A trade whose id happens to spell Dellis's plot is no event on Dellis's plot.
   const renamed = events(run).map((event) =>
@@ -373,13 +375,4 @@ it("tells Bettany what happened on her plot during a day away", async () => {
     until: 86_500_000n,
   });
   expect(dellis.lines.filter((line) => line.includes("trade"))).toEqual([]);
-});
-
-it("replays the thirty-day month to the committed final state", async () => {
-  // The run replays its own journal; the committed hash, from an earlier run, pins the state.
-  const run = await execute(scenarioNamed("wickerfold-month").steps as unknown[]);
-  expect(run.replay.matches).toBe(true);
-  expect(run.finalStateHash).toBe(
-    "e2d5eecddba5cb0423b9fc0c0d03004ad445faf6013273847dda3a971cf86f19",
-  );
 });

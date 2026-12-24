@@ -1,4 +1,5 @@
 import { AnswerHistory, deskRequest } from "./answer-history.js";
+import { mediaDeskRoute } from "./media-desk-url.js";
 import type { MediaSettings } from "./media-pictures.js";
 import type { PrivateGameAnswer } from "./private-games.js";
 
@@ -17,7 +18,7 @@ export interface MediaDeskClip {
 }
 
 export interface MediaDeskSoundsOptions {
-  /** The desk's address. Absent or empty, media is off and no request is ever made. */
+  /** The desk's address, with its path if it has one. Absent or empty, media is off and no request is ever made. */
   readonly deskUrl?: string | null | undefined;
   readonly fetch?: typeof globalThis.fetch;
   /** How long to wait for a clip before giving up on it; 15 s by default. */
@@ -55,7 +56,7 @@ export class MediaDeskSounds {
     this.#url =
       options.deskUrl === undefined || options.deskUrl === null || options.deskUrl.trim() === ""
         ? undefined
-        : new URL("/sounds", options.deskUrl);
+        : mediaDeskRoute(options.deskUrl, "/sounds");
     this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.#waitMs = options.waitMs ?? MEDIA_DESK_SOUND_WAIT_MS;
     this.#returnAfterMs = options.returnAfterMs ?? MEDIA_DESK_RETURN_AFTER_MS;

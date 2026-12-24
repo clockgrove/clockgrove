@@ -10,7 +10,7 @@
 // { status, code } for one `world.weather.set` sent as client `client`; probe() for one round trip
 // that reaches the Worker but no owner; cleanUp(), which checks for itself that the world it changes
 // is marked disposable, since it also runs when marker() failed. The meters: lane.read(window) ->
-// { laneMs, dbRoundTripsPerAct, ownerDbRoundTripMs } from the runtime's own points, and providers,
+// { laneMs, dbRoundTripsPerAct, ownerDbRoundTripMs, catchUps } from the runtime's own points, and providers,
 // each { name, mark?(), read(window, { start, end }) -> { figures, leftOut } }, where
 // start and end are its mark() readings as the window opened and closed. A meter that throws is left
 // out with its reason; it never fails the measurement.
