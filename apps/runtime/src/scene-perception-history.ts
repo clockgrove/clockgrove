@@ -11,12 +11,14 @@ import {
   plainValue,
   type RuntimeAuthorizationContext,
   replayBirth,
+  replayBrought,
   replayCommons,
   replayMobility,
   replayRecordedReferee,
   replayRecordedUse,
   type StoredEvent,
   snapshotCompatibility,
+  VISITOR_BROUGHT,
   VISITOR_COMMONS,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
@@ -195,6 +197,8 @@ export async function* sceneHistory(
       state = replayMobility(state, event.payload);
     } else if (event.type === VISITOR_COMMONS) {
       state = replayCommons(state, event.payload);
+    } else if (event.type === VISITOR_BROUGHT) {
+      state = replayBrought(state, event.payload);
     } else if (physical.has(event.type)) {
       const kernelEvent = plainValue(
         decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),

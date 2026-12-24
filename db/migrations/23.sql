@@ -1,4 +1,7 @@
--- Rule replay crosses the clearing, planting and seed events of a replanted plot (#1924).
+-- Each visitor command reads the partition's brought things (issue 1930).
+CREATE INDEX events_brought_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,partition_sequence) WHERE event_type='visitor.brought';
+
+-- Rule replay folds a brought thing, as it folds every other visitor state event.
 CREATE OR REPLACE FUNCTION clockgrove.rule_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
 RETURNS TABLE(head text, entry jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -18,6 +21,7 @@ BEGIN
     CASE WHEN e.event_id IS NULL THEN NULL ELSE
       jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
       || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
+        'visitor.brought',
         'visitor.commons',
         'visitor.mobility',
         'visitor.referee',
@@ -63,10 +67,7 @@ BEGIN
         'object.created',
         'object.retired',
         'object.settled',
-        'plot.cleared',
         'plot.granted',
-        'plot.planted',
-        'plot.seeds-gathered',
         'plot.watered',
         'policy.successor-referenced',
         'policy.successor-unreferenced',
@@ -122,3 +123,5 @@ BEGIN
   ORDER BY e.partition_sequence;
 END
 $$;
+REVOKE ALL ON FUNCTION clockgrove.rule_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.rule_replay_positions(text,text,text,text,bigint,bigint) TO clockgrove_runtime;

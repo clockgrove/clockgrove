@@ -162,6 +162,7 @@ import {
   worldEventVersion,
   worldProcessDisagreement,
 } from "@clockgrove/domain";
+import { isBroughtArchetype } from "./brought.js";
 import { canonicalSerialize } from "./canonical.js";
 import { createDeterministicIdSource } from "./deterministic-id.js";
 import { createKernel, type ExecuteOptions, type Kernel, lazily } from "./execute/executor.js";
@@ -4177,7 +4178,9 @@ function registerWorldChecks(
       check: ({ state, input }) => {
         if (state.entities.length > WORLD_MAX_ENTITIES) return "state.entities";
         const index = state.entities.findIndex(
-          (entity) => !input.pack.pack.archetypes.includes(entity.archetypeId),
+          (entity) =>
+            !input.pack.pack.archetypes.includes(entity.archetypeId) &&
+            !isBroughtArchetype(entity.archetypeId),
         );
         return index < 0 ? undefined : `state.entities[${index}].archetypeId`;
       },
