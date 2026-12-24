@@ -2227,6 +2227,28 @@ export class SpaceDO extends OwnerAdapter {
       },
     );
   }
+  /**
+   * Takes a brought thing the media desk no longer keeps out of this place, admitted to the owner's
+   * lane as any command is; true once it is out.
+   */
+  async withdrawGoneMedia(scope: RuntimeScope, thing: string): Promise<boolean> {
+    const attempt = crypto.randomUUID();
+    return this.admit(
+      { kind: "command", scope, commandId: `media-gone:${attempt}` },
+      scope,
+      async () => {
+        const generation = await this.claimAlarmGeneration(scope);
+        await this.retainAlarm(scope, generation);
+        const [result, plan] = await this.withOwner(async (owner) => {
+          const result = await owner.withdrawGoneMedia(scope, thing, attempt, generation);
+          return [result, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
+        }, true);
+        this.hydrated([result]);
+        await this.reconcile(scope, generation, plan);
+        return result.outcome !== "rejected";
+      },
+    );
+  }
   /** Runs before each rule pass; production has nothing to do, a test owner injects faults. */
   protected async rulePass(): Promise<void> {}
   /** Runs after a firing's command is decided, before the firing is settled; a test owner crashes here. */

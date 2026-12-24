@@ -152,7 +152,8 @@ export async function publicPhysicalRecords(
   // Neither side shows a thing a visitor deleted since the fork.
   const { rows: withdrawn } = await db.query(
     `SELECT payload->>'objectId' AS id FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2
-      AND event_type='visitor.withdrawn' AND timeline_id IN ($3,$4)`,
+      AND event_type='visitor.withdrawn' AND timeline_id IN ($3,$4)
+     UNION SELECT clockgrove.forgotten_on_archive($1,$2,$3)`,
     [manifest.tenantId, manifest.worldId, manifest.branchTimelineId, manifest.parentTimelineId],
   );
   const gone = new Set((withdrawn as { id: string }[]).map(({ id }) => id));

@@ -118,7 +118,7 @@ async function readPossessions(
     `SELECT DISTINCT ON (${heldObject}) payload,payload_hash AS "payloadHash"
  ${lineage} AND (event_type='visitor.mobility' AND payload->>'kind'<>'crossSpace'
    OR event_type='visitor.brought')
- AND ($8::bigint IS NULL OR partition_sequence<=$8)${notWithdrawn(heldObject)}
+ AND ($8::bigint IS NULL OR partition_sequence<=$8)${notWithdrawn(scope, heldObject)}
  ORDER BY ${heldObject},partition_sequence DESC`,
     [
       scope.tenantId,
@@ -146,14 +146,25 @@ const heldObject = "coalesce(events.payload#>>'{action,objectId}',events.payload
 
 /**
  * Nothing withdrawn from this timeline, or from the one it branched from, is held or shown, at any
- * moment asked for: a deleted thing is gone from its past too.
+ * moment asked for: a deleted thing is gone from its past too. An archived branch, which can record no
+ * withdrawal, shows nothing the world forgot.
  */
-const notWithdrawn = (object: string) => ` AND NOT EXISTS (
+const notWithdrawn = ({ timelineId }: Route, object: string) => ` AND NOT EXISTS (
    SELECT 1 FROM clockgrove.events AS gone WHERE gone.tenant_id=$1 AND gone.world_id=$2
       AND gone.timeline_id IN ($3,$6) AND gone.event_type='visitor.withdrawn'
-      AND gone.payload->>'objectId'=${object})`;
+      AND gone.payload->>'objectId'=${object})${
+        isBranch(timelineId)
+          ? ` AND coalesce(${object},'')<>ALL(ARRAY(SELECT clockgrove.forgotten_on_archive($1,$2,$3)))`
+          : ""
+      }`;
 
-/** The things withdrawn from this timeline, or from the one it branched from, so no past shows them. */
+/** Only a branch is ever archived, so a live timeline's reads never ask. */
+const isBranch = (timelineId: string) => timelineId.startsWith("branch:");
+
+/**
+ * The things withdrawn from this timeline, or from the one it branched from, and those an archived
+ * branch can no longer withdraw, so no past shows them.
+ */
 export async function withdrawnThings(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -164,7 +175,8 @@ export async function withdrawnThings(
       `SELECT payload->>'objectId' AS id FROM clockgrove.events
         WHERE tenant_id=$1 AND world_id=$2 AND event_type='visitor.withdrawn'
           AND (timeline_id=$3 OR timeline_id=(SELECT parent_timeline_id FROM clockgrove.timelines
-            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3))`,
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3))
+       ${isBranch(scope.timelineId) ? "UNION SELECT clockgrove.forgotten_on_archive($1,$2,$3)" : ""}`,
       [scope.tenantId, scope.worldId, scope.timelineId],
     ),
   );
@@ -188,7 +200,7 @@ async function readBrought(
     `SELECT payload->>'objectId' AS "objectId",payload->>'mediaId' AS "mediaId",
        payload->>'mediaKind' AS "mediaKind",payload->>'personaId' AS "personaId"
      ${lineage} AND event_type='visitor.brought' AND ($8::bigint IS NULL OR partition_sequence<=$8)
-       ${notWithdrawn("events.payload->>'objectId'")}
+       ${notWithdrawn(scope, "events.payload->>'objectId'")}
      ORDER BY partition_sequence`,
     [
       scope.tenantId,
@@ -761,6 +773,24 @@ export async function lockedVisitorAnchor(
       presentPersonas: presentRecipient ? [presentRecipient.recipientPersonaId] : [],
       ...(presentRecipient ? { presentRecipient } : {}),
     },
+  };
+}
+
+/**
+ * For the world's own withdrawal of a thing whose desk item is gone, under the partition's lock: what
+ * was brought here, and whether it may be taken out.
+ */
+export async function lockedGoneThing(client: PostgreSqlClient, scope: Route, payload: unknown) {
+  const { rows } = await client.query("SELECT clockgrove.desk_withdraws($1,$2,$3) AS may", [
+    scope.tenantId,
+    scope.worldId,
+    namedThing(payload),
+  ]);
+  return {
+    brought: await readBrought(client, scope, undefined),
+    ...((rows[0] as { may: boolean }).may && {
+      withdrawal: { by: "desk" as const, held: false },
+    }),
   };
 }
 

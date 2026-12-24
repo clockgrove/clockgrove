@@ -21,6 +21,7 @@ import {
   denyDecision,
   encodeCanonicalNode,
   executeEcologyControl,
+  executeMediaWithdrawal,
   executeRuleCommand,
   executeWorldCommand,
   installedWorldBehaviorPack,
@@ -2306,6 +2307,43 @@ export class PostgreSqlCommandOwner {
         route: { partitionId: owner.partitionId, spaceId: scope.spaceId, streamId: owner.streamId },
       },
       firing,
+      {
+        journal: new PostgreSqlWorldCommandJournal(
+          this.client,
+          this.notifier,
+          {},
+          undefined,
+          { routingEpoch: owner.routingEpoch, authorityEpoch: owner.routingEpoch },
+          undefined,
+          ownerGeneration,
+          this.metrics,
+        ),
+        ...this.behaviorPorts(authorization, scope),
+      },
+    );
+  }
+
+  /**
+   * Takes a brought thing the media desk no longer keeps out of the world (issue 1930), as
+   * `submitRule` runs a firing's command: under the system principal, fenced by the generation.
+   */
+  async withdrawGoneMedia(
+    scope: RuntimeScope,
+    thing: string,
+    attempt: string,
+    ownerGeneration?: bigint,
+  ) {
+    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+    const { authorization } = owner;
+    return executeMediaWithdrawal(
+      {
+        authorization,
+        target: scope,
+        route: { partitionId: owner.partitionId, spaceId: scope.spaceId, streamId: owner.streamId },
+      },
+      decodeOpaqueId(thing, "ObjectId"),
+      attempt,
       {
         journal: new PostgreSqlWorldCommandJournal(
           this.client,

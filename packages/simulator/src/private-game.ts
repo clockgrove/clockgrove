@@ -790,14 +790,15 @@ export type GameEvent =
       readonly by?: string;
     }
   /**
-   * A thing the visitor `for` brought was deleted, by them or the world's owner: from here on it
-   * is in no turn of the game, and this entry is the cause.
+   * A thing the visitor `for` brought was deleted, by them, the world's owner, or because the media
+   * desk no longer keeps its file: from here on it is in no turn of the game, and this entry is the
+   * cause.
    */
   | {
       readonly kind: "withdrawn";
       readonly objectId: string;
       readonly mediaId: string;
-      readonly by: "bringer" | "owner";
+      readonly by: "bringer" | "owner" | "desk";
       readonly for: string;
     }
   | { readonly kind: "undo"; readonly action: number | null }
@@ -1249,10 +1250,10 @@ export interface PlayableGameSession extends PrivateGameSession {
   leave(): GameAnswer;
   /**
    * For the host only: takes the brought thing `objectId` out of every turn, once its file and
-   * words are erased, by its bringer or the world's owner. It takes no turn and is allowed in a
-   * finished game; false when the thing was never brought here or is out already.
+   * words are erased, by its bringer, the world's owner or the media `desk`. It takes no turn and
+   * is allowed in a finished game; false when the thing was never brought here or is out already.
    */
-  withdraw?(objectId: string, by: "bringer" | "owner"): boolean;
+  withdraw?(objectId: string, by: "bringer" | "owner" | "desk"): boolean;
   /** The leading visitor removes another, as if that visitor left. */
   remove(guestId: string): GameAnswer;
   /** What the visitor perceived after their own journal position `after`. */
@@ -8598,6 +8599,8 @@ export function createPrivateGameWorld(
         const present = (guest: string) => members.some((member) => member.guestId === guest);
         if (by === "owner" && present(bringer))
           tell(bringer, "The world's owner deleted something you brought. It is gone.");
+        if (by === "desk" && present(bringer))
+          tell(bringer, "The file of something you brought was deleted. It is gone.");
         if (held?.kind === "persona" && held.personaId !== bringer && present(held.personaId))
           tell(held.personaId, "Something you held is gone: it was deleted.");
         for (const member of members) {

@@ -9,6 +9,7 @@ import { createDesk, type DeskDeps } from "../src/desk.js";
 import { memoryLedger } from "../src/ledger.js";
 import type {
   ImageFindings,
+  ItemOrigin,
   Keeper,
   MediaFilters,
   MediaKeep,
@@ -53,11 +54,17 @@ export const JUDGE_MAX_MICROUSD = 30;
 export function memoryKeeper(clock: () => number = Date.now) {
   const items = new Map<
     string,
-    { kind: MediaKind; bytes: Uint8Array; at: number; finished: boolean }
+    {
+      kind: MediaKind;
+      bytes: Uint8Array;
+      at: number;
+      finished: boolean;
+      origin?: ItemOrigin | undefined;
+    }
   >();
   const keeper: Keeper = {
-    keep: async (id, kind, bytes) => {
-      items.set(id, { kind, bytes, at: clock(), finished: false });
+    keep: async (id, kind, bytes, origin) => {
+      items.set(id, { kind, bytes, at: clock(), finished: false, origin });
       return { id, kind, contentType: kind === "photo" ? "image/jpeg" : "audio/mp4" };
     },
     // A conditional commit: only what is still held is finished.
@@ -71,6 +78,11 @@ export function memoryKeeper(clock: () => number = Date.now) {
     },
     list: async () =>
       [...items].filter(([, item]) => !item.finished).map(([id, { at }]) => ({ id, at })),
+    origin: async (id) => {
+      const item = items.get(id);
+      return item?.finished ? (item.origin ?? "unknown") : undefined;
+    },
+    has: async (id) => items.get(id)?.finished === true,
     link: async (id) =>
       items.get(id)?.finished ? { url: `https://files.example/${id}`, expiresInS: 300 } : undefined,
     erase: async (id) => void items.delete(id),
@@ -78,7 +90,11 @@ export function memoryKeeper(clock: () => number = Date.now) {
   return { keeper, items };
 }
 
-export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps> = {}) {
+export async function recordedDeps(
+  scenario: string,
+  overrides: Partial<DeskDeps> = {},
+  ticketNow = Date.now,
+) {
   const delta = recorded.scenarios[scenario];
   if (delta === undefined) throw new Error(`no recorded scenario ${scenario}`);
   const answers = {
@@ -93,7 +109,7 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
   const deskKey = await generateKeyPair("EdDSA", { extractable: true });
   const worldKey = await exportJWK(world.publicKey);
   const deskPrivateKey = await exportJWK(deskKey.privateKey);
-  const tickets = createTicketBook({ worldKey, deskKey: deskPrivateKey });
+  const tickets = createTicketBook({ worldKey, deskKey: deskPrivateKey, now: ticketNow });
   const { keeper, items } = memoryKeeper();
   const deps: DeskDeps = {
     tickets,
@@ -125,7 +141,9 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
     },
     keeper: {
       ...keeper,
-      keep: async (id, kind, bytes) => (calls.push("keeper"), keeper.keep(id, kind, bytes)),
+      keep: async (id, kind, bytes, origin) => (
+        calls.push("keeper"), keeper.keep(id, kind, bytes, origin)
+      ),
     },
     ledger: memoryLedger(),
     budgetMicrousd: 1_000_000,
@@ -166,6 +184,9 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
     );
   const worldRequest = (purpose: "link" | "erase", item: string) =>
     sign({ item }, `media-${purpose}+jwt`, world.privateKey);
+  /** The world asks which of its items the desk no longer keeps. */
+  const compareRequest = (forged = false) =>
+    sign({}, "media-compare+jwt", forged ? forger.privateKey : world.privateKey);
   /** The world asks what the desk answered `sender`'s page upload with the ticket `jti`. */
   const answerRequest = (ticket: string, sender?: string, forged = false) =>
     sign({ ticket }, "media-answer+jwt", forged ? forger.privateKey : world.privateKey, sender);
@@ -180,6 +201,7 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
     worldTicket,
     worldRequest,
     answerRequest,
+    compareRequest,
     worldPass,
     worldKey,
     worldSigningKey: await exportJWK(world.privateKey),
@@ -190,8 +212,12 @@ export async function recordedDeps(scenario: string, overrides: Partial<DeskDeps
 export const OWNER_TOKEN = "owner-token-for-recorded-journeys";
 
 /** The recorded desk behind its HTTP server on port 0. */
-export async function startDesk(scenario: string, overrides: Partial<DeskDeps> = {}) {
-  const recordedSet = await recordedDeps(scenario, overrides);
+export async function startDesk(
+  scenario: string,
+  overrides: Partial<DeskDeps> = {},
+  ticketNow = Date.now,
+) {
+  const recordedSet = await recordedDeps(scenario, overrides, ticketNow);
   const desk = await createDesk(recordedSet.deps);
   const server = createDeskServer(desk, { ownerToken: OWNER_TOKEN });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

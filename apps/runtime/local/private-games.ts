@@ -28,7 +28,7 @@ export function openPrivateGames(
   const sweep = () => {
     sweeping ??= (async () => {
       store.expiry();
-      if (mediaDesk) await sweepMediaDesk(store, mediaDesk);
+      if (mediaDesk) await sweepMediaDesk(store, mediaDesk, games.forgetGone);
     })()
       // The next sweep tries again; the store keeps what is left to do.
       .catch(() => undefined)

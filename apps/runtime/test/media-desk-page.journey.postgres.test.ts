@@ -175,8 +175,8 @@ it("gives a player a once-only page link that runs out, and lets only that playe
     });
     const live = await Promise.race([ready.promise, running]);
     if (!live) throw new Error("dev:world stopped before ready");
-    // Every desk call here comes through /mcp, where the local world signs as its own origin.
-    issuer = `${live.origin}#world-${createHash("sha256").update(`${live.scope.tenantId}\0${live.scope.worldId}`).digest("hex")}`;
+    // The local world signs under one name, over /mcp as over HTTP.
+    issuer = `clockgrove-local#world-${createHash("sha256").update(`${live.scope.tenantId}\0${live.scope.worldId}`).digest("hex")}`;
 
     // The player is in an app that speaks only /mcp; the member is someone else in the world.
     const { client } = eventClient("media-page-guest");
@@ -300,7 +300,6 @@ it("gives a player a once-only page link that runs out, and lets only that playe
 
     // Issue 1930: the same rules and desk serve the world's private games, asked as the local world
     // whatever its port. There the world's owner deletes what a guest brought.
-    issuer = issuer.replace(live.origin, "clockgrove-local");
     const started = (await tool("start_game", {})).value;
     const game = { gameId: String(started.gameId), token: String(started.token) };
     const terms = (await tool("game_media", game)).value.notice as { version: string };

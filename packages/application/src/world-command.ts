@@ -765,6 +765,8 @@ async function runWorldCommand(
   ports: WorldCommandPorts,
   ruleControl?: RuleControl,
   changesetId?: string,
+  /** The brought thing the world itself takes out, its desk item gone. */
+  goneThing?: ObjectId,
 ): Promise<WorldCommandResult> {
   const { authorization, command, commandBytes, route, authorityDecision } = request;
   const visit =
@@ -775,7 +777,8 @@ async function runWorldCommand(
   const behavior =
     authorityDecision.outcome === "allow" &&
     request.clockCommand === undefined &&
-    ruleControl === undefined
+    ruleControl === undefined &&
+    goneThing === undefined
       ? await ports.behavior.behaviorFor({
           tenantId: command.target.tenantId,
           worldId: command.target.worldId,
@@ -894,6 +897,7 @@ async function runWorldCommand(
         if (ruleControl !== undefined) {
           return appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl);
         }
+        if (goneThing !== undefined) return withdrawGone(journalRequest, locked, goneThing);
         if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
         const folded: FoldedLearned =
           learning === undefined || beliefs === undefined || locked.learned === undefined
@@ -1069,6 +1073,40 @@ function visitorRefusal({ code, reason }: { code: string; reason: string }): Wor
     projectionDelta: null,
     stableResult: { status: "refused", refusal: { code, path: "payload", reason } },
   };
+}
+
+/** The world's own `visitor.withdrawn`: the journal's check says whether it may. */
+function withdrawGone(
+  request: JournalExecuteRequest,
+  locked: LockedPartitionState,
+  thing: ObjectId,
+): WorldCommandAppend {
+  if (locked.continuation !== undefined)
+    throw new WorldContinuationPendingError(
+      request.command.commandId,
+      locked.continuation.commandId,
+    );
+  const { state } = locked.document;
+  const withdrawn = withdrawThing(state, locked.brought ?? [], thing, locked.withdrawal);
+  if (!withdrawn.ok) {
+    // No visitor asked, so there is no visitor's denial to record.
+    const { visitorDenial: _, ...refused } = visitorRefusal(withdrawn);
+    return refused;
+  }
+  return appendControl(
+    request,
+    locked,
+    VISITOR_WITHDRAWN,
+    withdrawn.payload,
+    undefined,
+    withdrawn.payload.spaceId,
+    state.simulationTime,
+    undefined,
+    undefined,
+    [],
+    undefined,
+    withdrawn.next,
+  );
 }
 
 function refereeDeathEvents(
@@ -2862,6 +2900,50 @@ export function executeEcologyControl(
     payload: { schemaVersion: 1, ruleId: evidence.ruleId, evidence },
   };
   return runWorldCommand(trustedRequest(request, command), ports, control);
+}
+
+/** The world's own command that takes out a brought thing the media desk no longer keeps. */
+export const MEDIA_WITHDRAWAL = "MediaWithdrawal";
+
+/**
+ * Host-only: takes `thing` out of the world as its system principal, once its desk item is gone and
+ * its words are forgotten (issue 1930). The journal checks both under the partition's lock. `attempt`
+ * makes each try a command of its own, so one refused is not the answer for ever.
+ */
+export function executeMediaWithdrawal(
+  request: WorldPartitionRequest,
+  thing: ObjectId,
+  attempt: string,
+  ports: WorldCommandPorts,
+): Promise<WorldCommandResult> {
+  const { authorization, target } = request;
+  const { tenantId, worldId, timelineId } = target;
+  if (
+    authorization.tenantId !== tenantId ||
+    authorization.principalId !== `system:world:${worldId}`
+  )
+    throw new TypeError("media withdrawal requires the world system principal");
+  const commandId = decodeOpaqueId(`${TRUSTED_ID_PREFIX}media-gone:${attempt}`, "CommandId");
+  const command: CommandEnvelope<string, unknown> = {
+    schemaVersion: 1,
+    commandId,
+    type: MEDIA_WITHDRAWAL,
+    target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+    expected: {},
+    issuedAt: TRUSTED_COMMAND_ISSUED_AT,
+    context: {
+      version: 1,
+      correlationId: decodeOpaqueId(commandId, "CorrelationId"),
+      requestId: commandId,
+    },
+    attribution: {
+      principalId: authorization.principalId,
+      effectiveActorId: "clockgrove:media-desk",
+      causalRootActionId: decodeOpaqueId(`action:${commandId}`, "ActionId"),
+    },
+    payload: { schemaVersion: 1, thing },
+  };
+  return runWorldCommand(trustedRequest(request, command), ports, undefined, undefined, thing);
 }
 
 /** A rule firing's command as the post-commit rule pass submits it (issue 526). */

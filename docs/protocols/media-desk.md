@@ -12,7 +12,7 @@ Three Worker settings, published by the deploy when the environment's optional `
 
 A world without them, or with either unreadable, answers every media route `503 { "error": "media_desk_off" }` before reading the request, and holds nothing for the desk.
 
-The world signs as its runtime origin (`RUNTIME_ORIGIN`, set by every deploy; `clockgrove-local` in a local world without one) followed by `#world-` and the hex SHA-256 of its tenant id, a NUL and its world id. That is the `iss` of every ticket and request and the `aud` it requires of a receipt, so a receipt for one world is never accepted by another, even one with the same origin, key and members.
+The world signs as its runtime origin (`RUNTIME_ORIGIN`, set by every deploy; `clockgrove-local` in a local world, over HTTP and `/mcp` alike) followed by `#world-` and the hex SHA-256 of its tenant id, a NUL and its world id. That is the `iss` of every ticket and request and the `aud` it requires of a receipt, so a receipt for one world is never accepted by another, even one with the same origin, key and members.
 
 The world's [bringing rules](../../packages/world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings), as the deployment's cap lowers them, decide what a member may send and what stays. A kind gets a ticket only under level `words` or `full` with a rule for it (`photograph` for `photo`, `recording` for `sound`). The ticket's `keep` says what the desk may keep, from the rules when it is signed: `file` under `full`, `words` under `words`. Under `words` the desk never keeps the file: it erases every copy it made and confirms that before it answers, and its receipt says `keep: "words"`. The world records such a receipt straight as `words`, with no erase call, and gives no link for it. The rules as they are when a receipt arrives still decide what stays. A `file` receipt under `full` keeps the file. Under rules lowered to `words` since the ticket, the world has the desk erase the file, and confirm it, before it records the words; with no rule for the kind any more, it has the desk erase the file and keeps nothing, and words it already kept are forgotten. Nothing is recorded for an item until that erase is confirmed, so no item whose file the rules no longer let the world keep can be linked.
 
@@ -56,13 +56,24 @@ Whoever brought a thing, or the world's owner (a member whose role is `owner` in
    - leaves the replies in the saved chat, but out of every later prompt.
 
    Summaries that cite a forgotten memory are [withdrawn and made again](consolidation.md). The five-minute cron deletes erased artifacts the request left in the bucket and, an hour after the deletion, erases what was stored late and ends a marked turn whose owner was lost, with nobody coming back.
-3. The caller's own command `visitor.withdraw` `{ schemaVersion: 1, thing }`, a new one for each attempt, commits one public-scene `visitor.withdrawn` event, `{ objectId, mediaId, by, spaceId, revision, simulationTime }`, `by` being `bringer` or `owner`. The thing leaves the world from wherever it lies; what lay in it takes its place, and assets and authored relationships bound to it go. Sent alone, the command is refused: `unavailable` while the item is still kept, `policy-denied` for anyone else and `absent` when the thing isn't there.
+3. The caller's own command `visitor.withdraw` `{ schemaVersion: 1, thing }`, a new one for each attempt, commits one public-scene `visitor.withdrawn` event, `{ objectId, mediaId, by, spaceId, revision, simulationTime }`, `by` being `bringer`, `owner` or, when [the desk deleted the item](#when-the-desk-deletes-it), `desk`. The thing leaves the world from wherever it lies; what lay in it takes its place, and assets and authored relationships bound to it go. Sent alone, the command is refused: `unavailable` while the item is still kept, `policy-denied` for anyone else and `absent` when the thing isn't there.
 
 The answer's `thing` is `withdrawn`; `standing` when the world couldn't take it out just then (the file and words are gone; erase again takes it out); or `elsewhere` when it still stands where it was brought, in another place or timeline, where it is to be asked for. An item never brought answers `{ erased: true }` alone.
 
 The journal keeps every event: ids and a fingerprint, never the words. Replay folds the bring and the withdrawal, so state hashes and snapshots stay exact. Reads that show a past (a flashback, the journal's replay, a branch's scene and its preview's differences) leave out a thing withdrawn from that timeline or its parent. A causal chain still names its id.
 
 A private game has its own items, tickets and deletion, and its expiry erases what was brought into it ([private games](private-games/media.md)).
+
+### When the desk deletes it
+
+The desk's store of kept items is the index of them. An item can go from it without the world asking: its owner deletes it with the desk's `DELETE /owner/items/<id>`, or its file is lost. The world then deletes the item as above, words, memories and prompts included, and takes the thing out wherever it stands, on a branch too, by its own command `MediaWithdrawal`, whose event names `by` `desk`. No client can send that command. It learns of the deletion in two ways:
+
+- **The desk says so.** It posts `media-gone+jwt` to `POST /v1/runtime/media/gone`, signed with its own key: exactly `iss`, `aud` (this world), `sub` (the item's sender), `item`, `iat`, `exp` and `jti`, living 300 s. The answer is `200 { gone: true, finished }`, `finished` false for work left to the cron; `404 { error: "media_item_not_found" }` for an item the world doesn't keep; or `401` without the desk's valid message. A private game's item is known by its sender, and goes to that game. The desk tries once.
+- **The world compares.** If that message is lost, the five-minute cron asks the desk's `/items/missing` which of the world's `kept` ids it no longer has, up to 500 a pass and each about once an hour, with a `media-compare+jwt` that names no item. An item missing twice, at least ten minutes apart, is gone; one missing once may be in the middle of the world's own deletion. A desk that doesn't answer, or answers anything but a list of the ids asked, says nothing about any item, and nothing is deleted.
+
+What is gone waits in `clockgrove.media_desk_gone` until it is finished, so a failure between the steps is tried again, later each time. An item in the state `words` has no file at the desk and is never compared. A private game does the same for its own items at its Durable Object's alarm. `pnpm dev:world` compares each minute what is due.
+
+### What deleting can't undo
 
 Deleting can't undo copies in someone's own messages or saved by them, a line a character already said, or a finder's saved chat until it ends; the notice says so.
 

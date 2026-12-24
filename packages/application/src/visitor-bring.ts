@@ -56,12 +56,13 @@ export interface BroughtPayload {
 
 /**
  * The `visitor.withdrawn` payload: a deleted thing left the world, from where, and whether its
- * bringer or the world's owner took it out. Who did is the event's attribution.
+ * bringer or the world's owner took it out, or the world itself did because the `desk` no longer keeps
+ * its file. Who did is the event's attribution.
  */
 export interface WithdrawnPayload {
   readonly objectId: ObjectId;
   readonly mediaId: string;
-  readonly by: "bringer" | "owner";
+  readonly by: "bringer" | "owner" | "desk";
   readonly spaceId: SpaceId;
   readonly revision: string;
   readonly simulationTime: string;
