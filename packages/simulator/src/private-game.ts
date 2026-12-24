@@ -5685,7 +5685,12 @@ export function createPrivateGameWorld(
       const answer = read();
       const shown = shownThings(answer).find((entry) => entry.shown === thing);
       const chain = lineage(book, shown?.entity ?? thing);
-      const steps = book.changes.filter((change) => chain.has(change.thing)).map(whyStep);
+      const changes = book.changes.filter((change) => chain.has(change.thing));
+      const steps = changes.map(whyStep);
+      // A thing their answer doesn't show must be one they saw change. A step further up its chain
+      // is no proof they know of it: they may have seen the crack and not the pieces.
+      if (!shown && !steps.some((step, i) => step.kind !== "missed" && changes[i]!.thing === thing))
+        return undefined;
       if (shown) {
         const condition = answer.facts?.find(
           (fact) => fact.subject === shown.shown && fact.fact === "condition",
@@ -5702,7 +5707,7 @@ export function createPrivateGameWorld(
       // With the thing out of view the chain ends at the last step they perceived: that anything
       // happened to it since is not theirs to know.
       const last = steps.findLastIndex((step) => step.kind !== "missed");
-      return last < 0 ? undefined : clonePlain({ thing, steps: steps.slice(0, last + 1) });
+      return clonePlain({ thing, steps: steps.slice(0, last + 1) });
     }
     function thingHistory(objectId?: string): ThingHistory {
       const { book } = current();

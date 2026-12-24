@@ -219,6 +219,18 @@ it("goes by what the player perceived, not by what they may read, and tells noth
   expect(await hammer.strip).toBeNull();
 });
 
+it("doesn't tell a player who saw only the crack that the chair broke, or into what", async () => {
+  const { ada, bo } = await (await lighthouse())();
+  await ada.act({ kind: "pickup", objectId: HAMMER });
+  await ada.act(HIT);
+  await bo.act({ kind: "move", exit: "north" });
+  const before = await bo.why(CHAIR);
+  expect(before.steps).toMatchObject([{ kind: "change", outcome: "The Chair cracked." }]);
+  await ada.act(HIT);
+  await expect(bo.why(BOARD)).rejects.toMatchObject({ status: 404 });
+  expect(await bo.why(CHAIR)).toEqual(before);
+});
+
 it("gives the same chain in words when a strip fails its check, the budget stops it or it isn't allowed", async () => {
   const { ada, bo } = await (await lighthouse())();
   await ada.act({ kind: "pickup", objectId: HAMMER });
