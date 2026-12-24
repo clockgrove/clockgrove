@@ -73,11 +73,13 @@ function grown(size: number): PrivateGameDefinition {
 async function play(definition: PrivateGameDefinition) {
   const db = new DatabaseSync(":memory:");
   const writes: (readonly [sql: string, ...params: SqlValue[]])[] = [];
+  const rowReads: string[] = [];
   const statements = new Map<string, StatementSync>();
   const sql: GameSql = {
     exec: (text) => db.exec(text),
     query(text, ...params) {
       if (!/^\s*SELECT/u.test(text)) writes.push([text, ...params]);
+      else if (text.includes("game_rows")) rowReads.push(text);
       let statement = statements.get(text);
       if (!statement) statements.set(text, (statement = db.prepare(text)));
       return statement.all(...params) as Record<string, SqlValue>[];
@@ -121,8 +123,8 @@ async function play(definition: PrivateGameDefinition) {
         ],
       );
   return {
-    db,
     rows,
+    rowReads,
     writes,
     guestId: answer.guestId as string,
     journal: () => store.inspectJournal(answer.gameId)!,
@@ -139,6 +141,8 @@ it("writes one act's own rows, and the same bytes, however many things the game 
     expect(game.rows().filter(([table]) => table === "thing")).toHaveLength(size);
     game.writes.length = 0;
     expect((await game.act(pickup)).refusal).toBeUndefined();
+    // An act takes no stored row back in, to check or rebuild it: it only writes its own.
+    expect(game.rowReads).toEqual([]);
     const written = game.writes.filter(([text]) => text.includes("game_rows"));
     for (const [, , table, key] of written)
       expect([`thing ${HAMMER}`, `${POSSESSION_TABLE} ${HAMMER}`, "world header"]).toContain(
@@ -177,7 +181,7 @@ it("answers a game's looks from the live world its last act left", async () => {
   }
 });
 
-it("keeps the world the journal replays to, through acts, undo and rows stored whole again", async () => {
+it("keeps the world the journal replays to, through acts and undo", async () => {
   const definition = grown(128);
   const game = await play(definition);
   const world = createPrivateGameWorld(definition, {
@@ -207,8 +211,6 @@ it("keeps the world the journal replays to, through acts, undo and rows stored w
   expect(agrees()).toBe(0);
   await game.control("undo");
   expect(agrees()).toBe(1);
-  // A game stored before games had rows gets them all with its next act.
-  game.db.exec("DELETE FROM game_rows");
   await game.act({ kind: "drop", objectId: HAMMER });
   expect(agrees()).toBe(0);
 });

@@ -1,6 +1,5 @@
 import { encodeCanonicalNode, evaluateDeliveryPolicy } from "@clockgrove/application";
 import type { DeliveryDecision, RunView } from "@clockgrove/contracts";
-import { WORLD_HEADER_KEY, WORLD_HEADER_TABLE } from "@clockgrove/kernel";
 import type { GameAnswer, GameEvent, GameRows, GameStanding } from "@clockgrove/simulator";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { base64url } from "jose";
@@ -527,9 +526,6 @@ export function openGameStore(db: GameSql, now: () => number) {
   const guestAction = first(
     "SELECT request, bytes, listener, answer, holder, claimed_until FROM guest_actions WHERE owner = ? AND key = ?",
   );
-  const rowValue = first(
-    "SELECT value FROM game_rows WHERE game_id = ? AND collection = ? AND row_key = ?",
-  );
   const putRow = statement(`
     INSERT INTO game_rows VALUES (?, ?, ?, ?)
     ON CONFLICT (game_id, collection, row_key) DO UPDATE SET value = excluded.value
@@ -537,27 +533,14 @@ export function openGameStore(db: GameSql, now: () => number) {
   const dropRow = statement(
     "DELETE FROM game_rows WHERE game_id = ? AND collection = ? AND row_key = ?",
   );
-  const dropRows = statement("DELETE FROM game_rows WHERE game_id = ?");
   // A world's values hold bigints, which only the canonical node's JSON keeps.
   const rowText = (value: unknown) => JSON.stringify(encodeCanonicalNode(value));
   function putRows(id: string, rows: GameRows) {
     for (const [table, key, value] of rows.all()) putRow(id, table, key, rowText(value));
   }
-  /**
-   * Writes the rows an act changed. The rows must hold the world the act started from: a game
-   * stored before games had rows, or one this engine replays differently, has them written whole.
-   */
+  /** Writes only the rows an act changed; the journal saved with them is what a game resumes from. */
   function keepRows(id: string, rows: GameRows) {
-    const changes = rows.changes();
-    if (!changes.length) return;
-    const holds = ({ table, key, before }: (typeof changes)[number]) =>
-      rowValue(id, table, key)?.value === (before === undefined ? undefined : rowText(before));
-    if (!rowValue(id, WORLD_HEADER_TABLE, WORLD_HEADER_KEY) || !changes.every(holds)) {
-      dropRows(id);
-      putRows(id, rows);
-      return;
-    }
-    for (const { table, key, after } of changes)
+    for (const { table, key, after } of rows.changes())
       if (after === undefined) dropRow(id, table, key);
       else putRow(id, table, key, rowText(after));
   }
