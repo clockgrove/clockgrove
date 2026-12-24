@@ -443,6 +443,11 @@ it("a scene protocol or successor vocabulary change needs its specification chan
       assertProjectionContracts(await contractSources(directory), pinned);
     };
     await checks();
+    // The specification is checked out with CRLF, which is no edit of it.
+    git("config", "core.autocrlf", "true");
+    await rm(path.join(directory, SCENE_SPEC));
+    git("checkout", "--", SCENE_SPEC);
+    expect(await readFile(path.join(directory, SCENE_SPEC), "utf8")).toContain("\r\n");
     // A pinned source outside the contracts, one inside, and a new scene file no list names.
     for (const [name, text, refusal] of [
       ["packages/client/src/scene-stream.ts", "export const added = 1;", "scene-stream.ts changed"],

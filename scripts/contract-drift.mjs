@@ -223,9 +223,11 @@ function comparisonBase(root, base = baseCommit(root)) {
     );
   return base;
 }
-async function specificationChanged(root, base) {
-  const text = await readFile(path.join(root, SCENE_SPEC), "utf8");
-  return textsAt(root, base, [SCENE_SPEC])[SCENE_SPEC] !== text;
+// Compared as the blob git would store: a checkout's line-ending conversion is no edit.
+function specificationChanged(root, base) {
+  const blob = gitOutput(root, ["hash-object", `--path=${SCENE_SPEC}`, SCENE_SPEC]);
+  const before = gitOutput(root, ["ls-tree", base, "--", SCENE_SPEC]);
+  return !before.toString().includes(blob.toString().trim());
 }
 async function changedPinnedSources(root, base) {
   const before = textsAt(root, base, PINNED_SOURCES);
@@ -247,9 +249,7 @@ async function changedPinnedSources(root, base) {
 export async function reviewedVocabularyDigest(root, declaredBase) {
   const base = comparisonBase(root, declaredBase);
   return successorVocabularyDigest(
-    (await specificationChanged(root, base))
-      ? await contractSources(root)
-      : contractSourcesAt(root, base),
+    specificationChanged(root, base) ? await contractSources(root) : contractSourcesAt(root, base),
   );
 }
 // Names each contract whose meaning differs from the base, so no contract change is silent, and
@@ -272,7 +272,7 @@ export async function checkContractDrift(root, declaredBase) {
   if (changed.length && process.env.GITHUB_ACTIONS === "true")
     console.log(`::notice title=Contracts changed::${changed.join(", ")}`);
   const pinned = await changedPinnedSources(root, base);
-  if (pinned.length && !(await specificationChanged(root, base)))
+  if (pinned.length && !specificationChanged(root, base))
     throw new Error(
       `scene protocol specification drift: ${pinned.join(", ")} changed but ${SCENE_SPEC} did not; update ${SCENE_SPEC} for the change`,
     );
