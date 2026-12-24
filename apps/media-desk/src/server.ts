@@ -118,8 +118,24 @@ function field(body: Record<string, unknown> | undefined, name: string): string 
   return typeof value === "string" ? value : "";
 }
 
+/** The parts of the desk an owner turns on separately. */
+export const DESK_PARTS = ["pictures", "uploads", "making"] as const;
+export type DeskPart = (typeof DESK_PARTS)[number];
+
 /** An owner token shorter than this is refused: it guards the counts and appeal decisions. */
 export const MIN_OWNER_TOKEN_LENGTH = 16;
+
+/** The part a route belongs to; the owner's counts and the budget belong to the whole desk. */
+function partOf(method: string | undefined, path: string): DeskPart | undefined {
+  // Sounds are mixed, free, from the look file, as pictures are drawn from it.
+  if (method === "POST" && (path === "/pictures" || path === "/sounds")) return "pictures";
+  if (method === "POST" && (path === "/paintings" || path === "/strips")) return "making";
+  if (path === "/upload" || path.startsWith("/upload/")) return "uploads";
+  if (path === "/intake" || path === "/links" || path === "/erase") return "uploads";
+  if (path === "/appeals" || ID.test(path)) return "uploads";
+  if (path === "/owner/appeals" || OWNER_DECIDE.test(path)) return "uploads";
+  return undefined;
+}
 
 export function createDeskServer(
   desk: Desk,
@@ -128,6 +144,8 @@ export function createDeskServer(
     readonly pictures?: Pictures;
     readonly paintings?: Paintings;
     readonly sounds?: Sounds;
+    /** The parts that are on; all of them unless named. */
+    readonly parts?: ReadonlySet<DeskPart>;
   },
 ): Server {
   if (
@@ -142,6 +160,12 @@ export function createDeskServer(
   };
 
   const page = loadUploadPage();
+  const parts = options.parts ?? new Set(DESK_PARTS);
+  // A part that is off says so plainly, and reads nothing the sender sent.
+  const off = (response: ServerResponse, part: DeskPart) => {
+    response.setHeader("connection", "close");
+    send(response, 503, { error: "media-part-off", part });
+  };
 
   async function intake(
     request: IncomingMessage,
@@ -274,6 +298,8 @@ export function createDeskServer(
   async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const path = new URL(request.url ?? "/", "http://desk").pathname;
     const method = request.method;
+    const part = partOf(method, path);
+    if (part !== undefined && !parts.has(part)) return off(response, part);
     if (method === "POST" && path === "/intake") return intake(request, response);
     if (method === "POST" && path === "/upload/intake") return intake(request, response, true);
     if (method === "POST" && path === "/upload/answer") {
