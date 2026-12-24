@@ -55,6 +55,7 @@ const shared = {
       "../../tests/ci/tier-headers.test.mjs",
       "../../tests/ci/doc-budgets.test.mjs",
       "../../tests/ci/affected.test.mjs",
+      "../../tests/ci/golden-inputs.test.mjs",
       "../../tests/ci/schema-releases.journey.test.mjs",
       "../../tests/ci/red-tier-report.test.mjs",
       "../../tests/ci/hosted-qualification.test.mjs",

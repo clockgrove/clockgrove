@@ -15,6 +15,7 @@ import {
 } from "@clockgrove/contracts";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { decodeWorldLook, worldTurnRecord } from "../../../packages/client/src/index.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { visitorSource } from "./visitor-fixture.js";
 import { advanceCommand } from "./world-fixture.js";
@@ -156,6 +157,10 @@ it("replays personal discoveries and hearing evidence after shared light changes
     };
     await submit("join", "join", {});
     await submit("guest-join", "join", {}, 200, null, guest);
+    // The look names each sound by its description, never its id, and so does each change.
+    const heardHere = sounds.map((sound) => ({ sound, text: sound, exit: "north" }));
+    const described = (list: readonly object[]) =>
+      list.map((change) => ({ ...change, sound: "A low hum.", exit: "north" }));
     const dark = {
       ok: true,
       spaceId: "beacon.hall",
@@ -165,6 +170,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
       entities: [],
       inventory: [],
       sounds,
+      heard: heardHere,
       soundChanges: [],
     };
     expect(await look()).toEqual(dark);
@@ -226,6 +232,17 @@ it("replays personal discoveries and hearing evidence after shared light changes
       expect(lit).toMatchObject({ events: [], value: { soundChanges: stop } });
       const view = await look();
       expect(view).toMatchObject({ name: "Lighthouse hall", sounds: [], soundChanges: stop });
+      // The client SDK makes of the look what the media desk is sent of this turn: its own changes.
+      const turn = { look: decodeWorldLook(view) };
+      expect(worldTurnRecord(turn, { look: decodeWorldLook(dark) })).toMatchObject({
+        place: { id: "beacon.hall", name: "Lighthouse hall" },
+        heard: [],
+        lines: stop.map(({ kind, text }) => ({
+          text,
+          change: { kind, sound: "A low hum.", exit: "north" },
+        })),
+      });
+      expect(worldTurnRecord(turn, turn).lines).toEqual([]);
       expect(view).toHaveProperty(
         "entities",
         expect.arrayContaining([
@@ -316,11 +333,11 @@ it("replays personal discoveries and hearing evidence after shared light changes
       expect(await look()).toEqual({
         ...dark,
         inventory: [axe.id],
-        soundChanges: [...stop, ...resume],
+        soundChanges: described([...stop, ...resume]),
       });
       expect(await look(guest)).toEqual({
         ...dark,
-        soundChanges: [...guestStop, ...changes(false, 1)],
+        soundChanges: described([...guestStop, ...changes(false, 1)]),
       });
     } finally {
       listener.socket.close();

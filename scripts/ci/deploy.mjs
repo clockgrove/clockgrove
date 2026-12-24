@@ -53,8 +53,10 @@ import {
   assertContainerAccess,
   assertMediaDeskReady,
   mediaDeskDeployment,
+  mediaDeskWorldFiles,
   removeMediaDesk,
   removesMediaDesk,
+  withMediaDeskFiles,
 } from "./media-desk-deploy.mjs";
 import { assertRoutingMetadata } from "./routing-metadata.mjs";
 import { assertUnlocked, backupState, describeLock, readLock } from "./state-store.mjs";
@@ -1087,9 +1089,10 @@ export async function runDeployment() {
     const pack = await assertProvisionableWorld(world.directory);
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
     const gateway = modelGatewaySecrets(config, declarations, env);
-    // Every missing desk setting or secret is named before anything is applied, and the token's
-    // reach to Cloudflare Containers is checked.
+    // Every missing desk setting or secret, and a look file or sound set the desk would refuse, is
+    // named before anything is applied, and the token's reach to Cloudflare Containers is checked.
     assertMediaDeskReady(config, declarations, env);
+    const deskFiles = await mediaDeskWorldFiles(config, world.directory);
     if (config.mediaDesk) await assertContainerAccess(config, env.CLOUDFLARE_API_TOKEN);
     const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
     const issuerKeys = trustedIssuerKeys(
@@ -1198,6 +1201,7 @@ export async function runDeployment() {
             env,
             placement: wrangler.placement,
             root,
+            files: deskFiles,
           })
         : undefined;
       const rolePasswords = restrictedRolePasswords(credentials, config);
@@ -1275,7 +1279,9 @@ export async function runDeployment() {
       // The desk first, so the world never names a desk that is not there; its route follows in
       // the routing stage.
       if (desk) {
-        await publishMediaDesk(phase, wranglerBin, work, desk);
+        await withMediaDeskFiles(root, deskFiles, () =>
+          publishMediaDesk(phase, wranglerBin, work, desk),
+        );
         output.log(`media desk: ${desk.url} (${desk.region.hint})`);
       }
       await publishWorker(phase, wranglerBin, wranglerFile, {
