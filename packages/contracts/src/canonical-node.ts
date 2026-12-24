@@ -103,6 +103,22 @@ export function encodeCanonicalNodeJson(value: unknown): string {
   return encodeJson(value, new Set());
 }
 
+/**
+ * `encodeCanonicalNodeJson(node)` of a node `encodeCanonicalNode` made, which holds only arrays, strings
+ * and booleans: a payload that carries a node is itself encoded, and its node needs no checks again.
+ */
+export function encodeCanonicalNodeOfNodeJson(node: CanonicalNode): string {
+  let text = '["array",[';
+  for (let index = 0; index < node.length; index += 1) {
+    const item = node[index];
+    if (index > 0) text += ",";
+    if (typeof item === "string") text += `["string",${JSON.stringify(item)}]`;
+    else if (typeof item === "boolean") text += item ? '["boolean",true]' : '["boolean",false]';
+    else text += encodeCanonicalNodeOfNodeJson(item as CanonicalNode);
+  }
+  return `${text}]]`;
+}
+
 const frozenJson = new WeakMap<object, string>();
 
 function settled(item: unknown): boolean {

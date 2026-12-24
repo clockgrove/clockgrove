@@ -119,7 +119,7 @@ describe("the row store's running fingerprint", () => {
     expect(seen.size).toBe(changes.length + 1);
   });
 
-  it("reports what an act read and changed, hashes only those rows, and undoes it", () => {
+  it("reports what an act read and changed, hashes none of what it undoes, and undoes it", () => {
     const steps = [128, 12_800].map((size) => {
       const store = RowStore.from(
         Array.from({ length: size }, (_, index) => ["thing", `t${index}`, { at: index }] as const),
@@ -153,8 +153,8 @@ describe("the row store's running fingerprint", () => {
       };
     });
     expect(steps).toEqual([
-      { reads: 2, writes: 3, hashed: 3, restored: 3 },
-      { reads: 2, writes: 3, hashed: 3, restored: 3 },
+      { reads: 2, writes: 3, hashed: 1, restored: 3 },
+      { reads: 2, writes: 3, hashed: 1, restored: 3 },
     ]);
   });
 

@@ -2,10 +2,13 @@ import type { CognitiveEventDraft, EventId, EventTypeRegistry } from "@clockgrov
 import {
   cognitiveEventProblem,
   EventTypeResolutionError,
+  encodeCanonicalNode,
+  encodeCanonicalNodeJson,
+  encodeCanonicalNodeOfNodeJson,
   isCognitiveEventType,
   resolveEventType,
 } from "@clockgrove/contracts";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { canonicalBytes, canonicalTextBytes, sha256Hex } from "@clockgrove/kernel";
 
 import type {
   Journal,
@@ -47,14 +50,26 @@ export function computePayloadHash(payload: unknown): string {
   return known ?? `sha256:${sha256Hex(canonicalBytes(payload))}`;
 }
 
-/** Freezes a new event's payload whole and hashes it, so its journal check need not hash it again. */
-export function sealPayload(payload: object): string {
-  const hash = computePayloadHash(payload);
-  if (isJsonData(payload)) {
-    freezeWhole(payload);
-    sealed.set(payload, hash);
-  }
-  return hash;
+/**
+ * The payload of a new kernel event, frozen whole, with the text `beside` it, and its hash, so its
+ * journal check need not hash it again. Its node is encoded for the hash as it was made.
+ */
+export function sealKernelPayload(
+  event: unknown,
+  beside: Readonly<Record<string, string>>,
+): { readonly payload: Readonly<Record<string, unknown>>; readonly hash: string } {
+  const kernelEvent = encodeCanonicalNode(event);
+  const payload = { kernelEvent, ...beside };
+  const fields = Object.keys(payload)
+    .sort()
+    .map(
+      (key) =>
+        `[${JSON.stringify(key)},${key === "kernelEvent" ? encodeCanonicalNodeOfNodeJson(kernelEvent) : encodeCanonicalNodeJson(beside[key])}]`,
+    );
+  const hash = `sha256:${sha256Hex(canonicalTextBytes(`["record",[${fields.join(",")}]]`))}`;
+  freezeWhole(payload);
+  sealed.set(payload, hash);
+  return { payload, hash };
 }
 
 function freezeWhole(value: object): void {

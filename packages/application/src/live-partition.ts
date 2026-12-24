@@ -10,9 +10,10 @@ import {
   type WorldHold,
   type WorldVersion,
 } from "@clockgrove/kernel";
-import { encodeCanonicalNode } from "./canonical-node.js";
+import { type CanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import {
   type EncodedPartitionState,
+  type EncodedStateRow,
   encodePartitionRows,
   encodePartitionState,
   encodeStateDocument,
@@ -28,6 +29,19 @@ export interface LivePartitionCommit {
 }
 
 type Beside = Omit<PartitionStateDocument, "state">;
+
+/** A changed row, encoded when first read: a batch stores only the last of a row's changes. */
+function putRow(table: string, key: string, row: unknown): EncodedStateRow {
+  let value: CanonicalNode | undefined;
+  return {
+    table,
+    key,
+    get value() {
+      value ??= encodeCanonicalNode(row);
+      return value;
+    },
+  };
+}
 
 /**
  * One partition its owner keeps in memory between acts, with its world live (issue 1964): the kernel
@@ -156,7 +170,7 @@ export class LivePartition {
       },
       rowChanges: {
         put: changed.flatMap(({ table, key, after }) =>
-          after === undefined ? [] : [{ table, key, value: encodeCanonicalNode(after) }],
+          after === undefined ? [] : [putRow(table, key, after)],
         ),
         removed: changed.flatMap(({ table, key, after }) =>
           after === undefined ? [{ table, key }] : [],

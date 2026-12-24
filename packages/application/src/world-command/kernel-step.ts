@@ -161,11 +161,16 @@ export function runKernel(
       },
     };
   }
-  const run: WorldKernel =
+  /** `trial`: only asks a live world, writing nothing to it. */
+  const run: (...args: [...Parameters<WorldKernel>, trial?: true]) => ReturnType<WorldKernel> =
     world === undefined
-      ? kernel
-      : (input) => {
-          const outcome = executeWorldKernel(input, { mode: "production", live: world });
+      ? (input) => kernel(input)
+      : (input, trial) => {
+          const outcome = executeWorldKernel(input, {
+            mode: "production",
+            live: world,
+            ...(trial ? { trial } : {}),
+          });
           // Only a live world that does not hold its own state is refused there: a defect of the
           // owner's memory, never the command's answer.
           if (!outcome.ok && outcome.error.path.startsWith("options.live"))
@@ -250,29 +255,24 @@ export function runKernel(
   if (open === undefined && runAt !== undefined && runAt > state.simulationTime) {
     // A pure lazy advance probes the span: with only `time.advanced` in it, no boundary lies there
     // and the command's own events carry canonical time to `runAt`.
-    const trial = world?.hold();
-    let probe: ReturnType<WorldKernel>;
-    try {
-      probe = run(
-        inputOf(
-          {
-            ...command,
-            commandId: decodeOpaqueId(`${command.commandId}:time`, "CommandId"),
-            type: "world.advance",
-            expected: { partitionRevision: state.revision },
-            payload: {
-              schemaVersion: 1,
-              targetTime: runAt,
-              ...DUE_WORK_ADVANCE_BUDGET,
-              lazy: true,
-            },
-          } as CommandEnvelope<string, unknown>,
-          state,
-        ),
-      );
-    } finally {
-      trial?.undo();
-    }
+    const probe = run(
+      inputOf(
+        {
+          ...command,
+          commandId: decodeOpaqueId(`${command.commandId}:time`, "CommandId"),
+          type: "world.advance",
+          expected: { partitionRevision: state.revision },
+          payload: {
+            schemaVersion: 1,
+            targetTime: runAt,
+            ...DUE_WORK_ADVANCE_BUDGET,
+            lazy: true,
+          },
+        } as CommandEnvelope<string, unknown>,
+        state,
+      ),
+      true,
+    );
     // Work due by then is pending too, though a lazy advance passes over it: another writer may
     // have left some since `runAt` was decided.
     if (

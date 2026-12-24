@@ -717,7 +717,7 @@ export function executeWorldKernel(
       evidenceDrafts: result.evidenceDrafts,
       updatedRandomState: result.updatedRandomState,
       state: onPlace ? (undefined as unknown as WorldState) : result.state,
-      ...(result.access === undefined ? {} : { access: readBefore(tried, result.access) }),
+      ...("access" in result ? { access: undefined as unknown as RowAccessReport } : {}),
       ...(extra.utilityDecisions ? { utilityDecisions: extra.utilityDecisions } : {}),
       ...(extra.utilityInputs ? { utilityInputs: extra.utilityInputs } : {}),
       schedules: extra.schedules,
@@ -745,15 +745,21 @@ export function executeWorldKernel(
             }),
           }),
     };
+    const access =
+      "access" in result
+        ? { access: () => readBefore(tried, result.access as RowAccessReport) }
+        : ({} as Readonly<Record<string, never>>);
     const built: WorldKernelOutcome = Object.freeze({
       ok: true,
       result: onPlace
         ? lazily<WorldKernelResult>(
             fields as WorldKernelResult,
-            { state: () => result.state, projectionDelta: () => result.projectionDelta },
+            { ...access, state: () => result.state, projectionDelta: () => result.projectionDelta },
             { place: placeBefore as WorldState },
           )
-        : Object.freeze(fields),
+        : "access" in result
+          ? lazily<WorldKernelResult>(fields as WorldKernelResult, access)
+          : Object.freeze(fields),
     });
     if (onPlace && checked) {
       const whole = onWhole();

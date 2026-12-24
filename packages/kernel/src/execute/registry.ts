@@ -166,6 +166,8 @@ export interface NamedCheck<TSubject> {
 
 export class CheckRegistry<TSubject> {
   readonly #checks = new Map<string, NamedCheck<TSubject>>();
+  /** `ordered` for each command type asked about since the last registration. */
+  readonly #ordered = new Map<string, readonly NamedCheck<TSubject>[]>();
 
   register(check: NamedCheck<TSubject>): RegistrationResult {
     const candidate = check as Partial<NamedCheck<TSubject>> | null;
@@ -180,15 +182,21 @@ export class CheckRegistry<TSubject> {
     const key = versionKey(candidate.name, candidate.version);
     if (this.#checks.has(key)) return registrationRefusal("duplicate-registration", key);
     this.#checks.set(key, Object.freeze({ ...check }));
+    this.#ordered.clear();
     return REGISTERED;
   }
 
   /** Checks applicable to a command, in canonical `name@version` UTF-16 order. */
   ordered(commandType: string): readonly NamedCheck<TSubject>[] {
-    return [...this.#checks.entries()]
-      .filter(([, c]) => c.commands === undefined || c.commands.includes(commandType))
-      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-      .map(([, c]) => c);
+    let ordered = this.#ordered.get(commandType);
+    if (ordered === undefined) {
+      ordered = [...this.#checks.entries()]
+        .filter(([, c]) => c.commands === undefined || c.commands.includes(commandType))
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        .map(([, c]) => c);
+      this.#ordered.set(commandType, ordered);
+    }
+    return ordered;
   }
 
   identity(): readonly (readonly [string, number])[] {

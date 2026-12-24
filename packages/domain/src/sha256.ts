@@ -66,7 +66,7 @@ function digestBlocks(state: Int32Array, bytes: Uint8Array, end: number): void {
       const b = words[index - 2]!;
       const small0 = ((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3);
       const small1 = ((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10);
-      words[index] = (((words[index - 16]! + small0) | 0) + ((words[index - 7]! + small1) | 0)) | 0;
+      words[index] = (small0 + small1 + words[index - 16]! + words[index - 7]!) | 0;
     }
     let a = state[0]!;
     let b = state[1]!;
@@ -76,20 +76,32 @@ function digestBlocks(state: Int32Array, bytes: Uint8Array, end: number): void {
     let f = state[5]!;
     let g = state[6]!;
     let h = state[7]!;
-    for (let index = 0; index < 64; index += 1) {
-      const big1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
-      const first =
-        (((h + big1) | 0) + ((((e & f) ^ (~e & g)) + constants[index]!) | 0) + words[index]!) | 0;
-      const big0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
-      const second = (big0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
-      h = g;
-      g = f;
-      f = e;
-      e = (d + first) | 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (first + second) | 0;
+    // Four rounds a turn: each names the working variables one place on instead of moving all eight.
+    for (let index = 0; index < 64; index += 4) {
+      h = (h + big1(e) + (g ^ (e & (f ^ g))) + constants[index]! + words[index]!) | 0;
+      d = (d + h) | 0;
+      h = (h + big0(a) + ((a & b) | (c & (a | b)))) | 0;
+      g = (g + big1(d) + (f ^ (d & (e ^ f))) + constants[index + 1]! + words[index + 1]!) | 0;
+      c = (c + g) | 0;
+      g = (g + big0(h) + ((h & a) | (b & (h | a)))) | 0;
+      f = (f + big1(c) + (e ^ (c & (d ^ e))) + constants[index + 2]! + words[index + 2]!) | 0;
+      b = (b + f) | 0;
+      f = (f + big0(g) + ((g & h) | (a & (g | h)))) | 0;
+      e = (e + big1(b) + (d ^ (b & (c ^ d))) + constants[index + 3]! + words[index + 3]!) | 0;
+      a = (a + e) | 0;
+      e = (e + big0(f) + ((f & g) | (h & (f | g)))) | 0;
+      const a4 = a;
+      const b4 = b;
+      const c4 = c;
+      const d4 = d;
+      a = e;
+      b = f;
+      c = g;
+      d = h;
+      e = a4;
+      f = b4;
+      g = c4;
+      h = d4;
     }
     state[0] = state[0]! + a;
     state[1] = state[1]! + b;
@@ -100,4 +112,12 @@ function digestBlocks(state: Int32Array, bytes: Uint8Array, end: number): void {
     state[6] = state[6]! + g;
     state[7] = state[7]! + h;
   }
+}
+
+function big0(a: number): number {
+  return ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+}
+
+function big1(e: number): number {
+  return ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
 }

@@ -80,6 +80,11 @@ export interface ExecuteOptions<TState = unknown> {
    * transaction, and moves it on only when the act is kept; a refused act puts the rows back.
    */
   readonly live?: LiveRows<TState>;
+  /**
+   * With `live`: only asks what the act would do. Its result holds the events and the state they
+   * make; no row is written, and the checks of the state after the act are left to the act itself.
+   */
+  readonly trial?: true;
 }
 
 export interface KernelExecution<TState, TEvent extends DraftEvent, TExtra>
@@ -214,6 +219,16 @@ function deriveVersions(input: ExecutorInput, type: string, version: number): Ke
 }
 
 function freezeRandomState(state: NamedRandomState): NamedRandomState {
+  if (
+    Object.isFrozen(state) &&
+    Object.values(state).every(
+      (stream) =>
+        Object.isFrozen(stream) &&
+        Object.isFrozen(stream.algorithm) &&
+        Object.isFrozen(stream.state),
+    )
+  )
+    return state;
   return Object.freeze(
     Object.fromEntries(
       Object.entries(state).map(([name, stream]) => [
@@ -467,19 +482,40 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
     if (events.length === 0 && registration.idempotentNoOp !== true)
       throw signal("empty-result", "events");
 
-    // Authoritative state: only the emitted events, applied in emitted order.
-    let final = state;
-    events.forEach((event, index) => {
-      const reducer = definition.reducers.lookup(event.type, event.schemaVersion);
-      if (reducer === undefined) throw signal("unknown-event-version", `events[${index}].type`);
-      try {
-        final = reducer(final, event);
-      } catch {
-        throw signal("reducer-failed", `events[${index}]`);
-      }
-    });
+    // Authoritative state: only the emitted events, applied in emitted order, which is what
+    // `working` is. Outside production they are applied once more, to the events as they now stand.
+    let final = working;
+    if (mode !== "production") {
+      final = state;
+      events.forEach((event, index) => {
+        const reducer = definition.reducers.lookup(event.type, event.schemaVersion);
+        if (reducer === undefined) throw signal("unknown-event-version", `events[${index}].type`);
+        try {
+          final = reducer(final, event);
+        } catch {
+          throw signal("reducer-failed", `events[${index}]`);
+        }
+      });
+    }
 
     if (snapshot() !== before) throw signal("mutation-detected", "input");
+
+    if (live !== undefined && options.trial === true) {
+      if (place !== undefined) {
+        handed = true;
+        place.release();
+      }
+      return Object.freeze({
+        events: Object.freeze(events),
+        scheduleMutations: Object.freeze([...(output.scheduleMutations ?? [])]),
+        projectionDelta: Object.freeze(definition.deriveDelta(state, final)),
+        decisionDrafts: Object.freeze([...(output.decisionDrafts ?? [])]),
+        evidenceDrafts: Object.freeze([...(output.evidenceDrafts ?? [])]),
+        updatedRandomState: freezeRandomState(output.randomState ?? input.randomState),
+        state: final,
+        extra: output.extra,
+      });
+    }
 
     let staged: StagedRows | undefined;
     let whole: StagedPlace<TState>["state"] | undefined;
@@ -540,18 +576,23 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
         updatedRandomState: freezeRandomState(output.randomState ?? input.randomState),
         state: final,
         extra: output.extra,
-        ...(staged === undefined ? {} : { access: staged.report() }),
       };
       const after = whole;
-      result =
-        after === undefined
-          ? Object.freeze(fields)
-          : lazily(fields, {
-              state: after,
-              ...(derived.delta === final
-                ? { projectionDelta: () => Object.freeze({ ...derived, delta: after() }) }
-                : {}),
-            });
+      if (staged === undefined) result = Object.freeze(fields);
+      else {
+        const report = staged.report();
+        result = lazily<KernelExecution<TState, TEvent, TExtra>>(
+          { ...fields, access: report },
+          {
+            // Sorted and compared only if someone reads it.
+            access: () => Object.freeze({ reads: report.reads, writes: report.writes }),
+            ...(after === undefined ? {} : { state: after }),
+            ...(after !== undefined && derived.delta === final
+              ? { projectionDelta: () => Object.freeze({ ...derived, delta: after() }) }
+              : {}),
+          },
+        );
+      }
     } catch (error) {
       const refused = error instanceof RefusalSignal ? error : signal("invalid-input", "input");
       if (staged !== undefined) refused.access = staged.rollback();

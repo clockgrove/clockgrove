@@ -2665,7 +2665,8 @@ export function runWorld(
   let keptRandom: NamedRandomState = input.randomState;
   for (const entry of randomLog)
     if (entry.dispatched || entry.time <= finalTime) keptRandom = entry.random;
-  const inputIdentity = spec.inputIdentity(keptRandom);
+  // Only a continuation names it, and only a stopped call has one.
+  const inputIdentity = complete ? "" : spec.inputIdentity(keptRandom);
   return Object.freeze({
     scheduleMutations: Object.freeze(scheduleMutations),
     decisionDrafts: Object.freeze(keptDrafts),
