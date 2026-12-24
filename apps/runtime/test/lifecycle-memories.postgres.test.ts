@@ -85,6 +85,11 @@ it("death retains private provenance while policy controls historical participan
           WHERE tenant_id='${tenantId}' AND world_id='${worldId}' AND timeline_id='${timelineId}'
             AND event_type='lifecycle.died' AND payload->>'lifecycleActorId'='${actorId}'`),
         ).toContain("events_lifecycle_death");
+        expect(
+          await sql(`SET enable_seqscan=off; EXPLAIN (COSTS OFF) SELECT 1 FROM clockgrove.partition_state_rows
+          WHERE tenant_id='${tenantId}' AND timeline_id='${timelineId}' AND partition_id='${partitionId}'
+            AND collection='thing' AND row_key='${actorId}'`),
+        ).toMatch(/partition_state_rows_pkey[\s\S]*row_key = /u);
       }
       const system = {
         tenantId: decodeOpaqueId(tenantId, "TenantId"),
