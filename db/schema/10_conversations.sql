@@ -1252,6 +1252,7 @@ CREATE TABLE clockgrove.channel_bindings (
     channel text NOT NULL,
     thread_id text NOT NULL,
     privacy_class text DEFAULT 'conversation'::text NOT NULL,
+    unnamed boolean DEFAULT false NOT NULL,
     CONSTRAINT channel_bindings_channel_check CHECK (((octet_length(channel) >= 1) AND (octet_length(channel) <= 256))),
     CONSTRAINT channel_bindings_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
     CONSTRAINT channel_bindings_thread_id_check CHECK (((octet_length(thread_id) >= 1) AND (octet_length(thread_id) <= 1024)))
@@ -1600,6 +1601,8 @@ ALTER TABLE ONLY clockgrove.world_offers
 CREATE INDEX actor_mute_changes_principal_changed_at ON clockgrove.actor_mute_changes USING btree (tenant_id, principal_id, changed_at);
 
 CREATE INDEX actor_mute_changes_tenant_changed_at ON clockgrove.actor_mute_changes USING btree (tenant_id, changed_at);
+
+CREATE UNIQUE INDEX channel_bindings_unnamed_thread ON clockgrove.channel_bindings USING btree (tenant_id, world_id, timeline_id, principal_id, thread_id) WHERE unnamed;
 
 CREATE INDEX conversation_participants_principal ON clockgrove.conversation_participants USING btree (tenant_id, principal_id, session_id);
 

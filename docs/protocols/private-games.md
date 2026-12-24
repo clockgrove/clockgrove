@@ -327,8 +327,8 @@ off until they turn it on. `GET /v1/private-games/{gameId}/news` answers their o
 | `kinds` | The kinds they want, from `offered`; needed to turn it on. |
 | `timeZone` | Their IANA time zone, or null. |
 | `quietHours` | Null, or `{startMinute, endMinute}` from their local midnight. Needs a time zone. Equal values disable it. |
-| `limit` | The most signals this game ever sends them, 1 to 256 (default 14: one a day for a guest game's 14 idle days). |
-| `handle` | Null, or where their app wants signals: opaque text of at most 256 bytes, never read by the world. |
+| `limit` | The most signals this game ever sends them, 1 to 256 (default 14: one a day for a guest game's 14 idle days). It cannot go below `used`. |
+| `handle` | Null, or where their app wants signals: opaque text of at most 256 bytes, [screened](sensitive-text.md) as all text is and otherwise never read. |
 | `used` | Signals sent or waiting so far. Read-only. |
 | `offered` | The kinds this world has, as `{kind, description}`. Read-only. |
 
@@ -345,8 +345,8 @@ when they leave it.
 The store's `signal(gameId, viewer, kind, eventId)` decides whether they may be told of one event.
 The engine's [delivery policy](channels.md#governed-outbound-delivery) (`evaluateDeliveryPolicy`)
 decides, with the agreement as its consent, so a signal in quiet hours is `delayed`. Ask again with
-the same `eventId` to settle it. Approved and delayed signals count toward `limit`; refused ones do
-not. Nothing sends signals yet.
+the same `eventId` to settle it. If the agreement changed meanwhile it is refused for good, as
+`consent_changed`. Approved and delayed signals count toward `limit`; refused ones do not. Nothing sends signals yet.
 
 ## List retained games
 

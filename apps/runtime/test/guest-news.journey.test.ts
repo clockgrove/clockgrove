@@ -17,8 +17,7 @@ import { openPrivateGames } from "../src/private-games.js";
 const WORLD = "https://news.example";
 const DAY = 24 * 60 * 60 * 1000;
 const ZONE = "Pacific/Chatham";
-// Digits a payment-card screen would refuse, were the handle read as words.
-const HANDLE = "+4111111111111111@any-app.example";
+const HANDLE = "+15550100@any-app.example";
 type Body = Record<string, unknown>;
 
 async function serve(onTestFinished: (cleanup: () => Promise<void>) => void, visitors: number) {
@@ -145,6 +144,17 @@ it("keeps one agreement per visitor and decides every signal by it", async ({ on
   // Quiet hours end at 07:00 there, 17:15 UTC.
   clock.now = Date.parse("2027-01-10T17:14:00Z");
   expect(signal(ada, "letter", "two")[0]).toBe("delayed");
+  // Both units are spent or held, so the limit cannot drop below them, and nothing else changes.
+  expect(await refused({ limit: 1, handle: "elsewhere" })).toContain(
+    "already sent or is holding 2",
+  );
+  expect(await call("news", mine)).toMatchObject({ limit: 2, handle: HANDLE });
+  // A handle is screened as any other text is: a card number is refused and never kept.
+  expect(
+    await call("news", { ...mine, handle: "+4111111111111111@any-app.example" }),
+  ).toMatchObject({ error: "sensitive-text", category: "payment-card" });
+  // Sending the same choices again changes nothing, so what waits still goes out.
+  await call("news", { ...mine, ...agreed });
   clock.now = Date.parse("2027-01-10T17:15:00Z");
   expect(signal(ada, "letter", "two")).toEqual(["approved", "allowed", "recorded", HANDLE]);
   expect(signal(ada, "letter", "three")[1]).toBe("budget_exhausted");
@@ -182,8 +192,19 @@ it("keeps one agreement per visitor and decides every signal by it", async ({ on
     ).toEqual(["game_news"]);
   }
 
+  // What waits was agreed to under his earlier choices: opting out and back in refuses it for good.
+  const choices = { on: true, kinds: ["visitor"], timeZone: ZONE, quietHours, handle: "first" };
+  await call("news", { ...his, ...choices });
+  clock.now = Date.parse("2027-01-11T08:15:00Z");
+  expect(signal(bo, "visitor", "held")).toEqual(["delayed", "quiet_hours", "recorded", null]);
+  await call("news", { ...his, on: false });
+  await call("news", { ...his, on: true, handle: "second" });
+  clock.now = Date.parse("2027-01-11T17:15:00Z");
+  expect(signal(bo, "visitor", "held")).toEqual(["rejected", "consent_changed", "recorded", null]);
+  expect(signal(bo, "visitor", "held")[2]).toBe("deduplicated");
+  expect((await call("news", his)).used).toBe(0);
+
   // A visitor who leaves takes theirs along; the game's end takes the rest.
-  await call("news", { ...his, on: true, kinds: ["visitor"] });
   expect(signal(bo, "visitor", "five")[0]).toBe("approved");
   await call("leave_game", his);
   const viewers = (table: string) => db.prepare(`SELECT DISTINCT viewer FROM ${table}`).all();

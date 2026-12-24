@@ -1526,16 +1526,13 @@ export function openPrivateGames(options: {
           if (typeof value.invitation === "string") invitation = value.invitation;
       } catch {}
     }
-    const change = news && request.method === "POST" ? parseNewsChange(text ?? "[]") : undefined;
-    // Nor is a news handle: an address or token its app chose, kept for the visitor alone.
     const sensitive = await screenSensitiveText(
-      sentTexts(request, text, searchParams).filter(
-        (sent) => sent !== invitation && sent !== change?.handle,
-      ),
+      sentTexts(request, text, searchParams).filter((sent) => sent !== invitation),
       authoredValues,
     );
     if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
     if (news && id) {
+      const change = request.method === "POST" ? parseNewsChange(text ?? "[]") : undefined;
       if (request.method === "POST" && !change)
         return json(
           { error: text === undefined ? "request-too-large" : "invalid-body" },

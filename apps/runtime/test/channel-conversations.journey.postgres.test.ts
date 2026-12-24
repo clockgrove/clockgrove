@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import {
   decodeBrowserScope,
   decodeConversationSession,
@@ -251,6 +252,28 @@ it.skipIf(!isNativeWorldOwnerChild())(
       `)
         ).trim(),
       ).toBe(`${handle}/0`);
+
+      // A thread opened before the upgrade without naming a channel is stored as `browser`. Run the
+      // released upgrade over such rows: a retry that names none still reaches the same session.
+      const create = (fields: object) =>
+        post("/v1/runtime/conversations/create", { actorId: "fixture.keeper", ...fields });
+      const before = [];
+      for (const threadId of ["kept", "gone"])
+        before.push(
+          decodeConversationSession((await create({ channel: "browser", threadId })).body)
+            .sessionId,
+        );
+      await owner.sql(`ALTER TABLE clockgrove.channel_bindings DROP COLUMN unnamed;
+        ${await readFile(new URL("../../../db/migrations/28.sql", import.meta.url), "utf8")}`);
+      for (const channel of [{}, { channel: "browser" }])
+        expect(
+          decodeConversationSession((await create({ ...channel, threadId: "kept" })).body)
+            .sessionId,
+        ).toBe(before[0]);
+      await post("/v1/runtime/conversations/delete", { sessionId: before[1] });
+      expect((await create({ threadId: "gone" })).body).toMatchObject({
+        error: "channel_thread_reused",
+      });
       const agent = (fields: object) =>
         post("/actor-agent", {
           scope: owner.scope,

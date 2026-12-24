@@ -36,7 +36,7 @@ Internal calls use `runtime_principal`.
 
 | Route | Channel fields |
 | --- | --- |
-| `POST /v1/runtime/conversations/create` | `channel` (default `default`), `threadId` (omitted opens a new thread). An explicit retry returns the same session. |
+| `POST /v1/runtime/conversations/create` | `channel` (default `default`), `threadId` (omitted opens a new thread). Explicit retries keep their session across upgrades. |
 | `/v1/runtime/talk` | `ingress`: source assertion, empty `mediaReferences`, `replyMetadata` (`{messageId}` or null), `authorityMode: "member"`. Channel and thread come from the stored session. |
 | `/v1/runtime/say` | `channel` (default `default`), `threadId` (default the actor ID), `ingress`. Private reply targets are refused. |
 

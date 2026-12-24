@@ -314,7 +314,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS game_news_signals (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-      viewer TEXT NOT NULL, event_id TEXT NOT NULL, decision TEXT NOT NULL,
+      viewer TEXT NOT NULL, event_id TEXT NOT NULL, version INTEGER NOT NULL, decision TEXT NOT NULL,
       PRIMARY KEY (game_id, viewer, event_id)
     ) STRICT;
   `);
@@ -599,21 +599,20 @@ export function openGameStore(db: GameSql, now: () => number) {
   const keepNews = statement(`
     INSERT INTO game_news VALUES (?, ?, 1, ?) ON CONFLICT (game_id, viewer) DO UPDATE
     SET version = version + 1, agreement = excluded.agreement
+    WHERE agreement <> excluded.agreement
   `);
   const forgetNews = statement("DELETE FROM game_news WHERE game_id = ? AND viewer = ?");
-  const signalCount = first(
-    "SELECT count(*) AS used FROM game_news_signals WHERE game_id = ? AND viewer = ?",
-  );
+  const signalCount = first(`
+    SELECT count(*) AS used FROM game_news_signals
+    WHERE game_id = ? AND viewer = ? AND decision ->> 'status' <> 'rejected'
+  `);
   const signalRow = first(
-    "SELECT decision FROM game_news_signals WHERE game_id = ? AND viewer = ? AND event_id = ?",
+    "SELECT version, decision FROM game_news_signals WHERE game_id = ? AND viewer = ? AND event_id = ?",
   );
   const keepSignal = statement(`
-    INSERT INTO game_news_signals VALUES (?, ?, ?, ?)
+    INSERT INTO game_news_signals VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (game_id, viewer, event_id) DO UPDATE SET decision = excluded.decision
   `);
-  const forgetSignal = statement(
-    "DELETE FROM game_news_signals WHERE game_id = ? AND viewer = ? AND event_id = ?",
-  );
   const forgetSignals = statement("DELETE FROM game_news_signals WHERE game_id = ? AND viewer = ?");
   const newsOf = (id: string, viewer: string) => {
     const row = newsRow(id, viewer);
@@ -1123,7 +1122,8 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (!player) return undefined;
         recordActivity(id, player.status);
         if (change) {
-          const next = changedNews(newsOf(id, viewer).agreement, change, offered);
+          const { agreement, used } = newsOf(id, viewer);
+          const next = changedNews(agreement, change, offered, used);
           if (typeof next === "string") return next;
           keepNews(id, viewer, JSON.stringify(next));
         }
@@ -1135,8 +1135,9 @@ export function openGameStore(db: GameSql, now: () => number) {
      * Whether the world may tell `viewer` now that `eventId`, news of `kind`, happened while they
      * were away. The engine's delivery policy decides, reading their agreement as its consent.
      * Approved and delayed signals count toward the limit; ask again with the same `eventId` to
-     * settle a delayed one under the agreement as it then stands. An approved one answers
-     * `deduplicated` when asked again, so it is sent once. `handle` comes only with an approval.
+     * settle a delayed one, which is refused for good if the agreement changed since it was held.
+     * A settled one answers `deduplicated` when asked again, so it is sent once. `handle` comes only
+     * with an approval under the agreement as it stands.
      */
     signal(
       id: string,
@@ -1149,15 +1150,18 @@ export function openGameStore(db: GameSql, now: () => number) {
     } {
       return access((time) => {
         const { agreement, version, used } = newsOf(id, viewer);
-        const held = signalRow(id, viewer, eventId)?.decision;
-        const before = held ? (JSON.parse(String(held)) as DeliveryDecision) : undefined;
-        if (before?.status === "approved")
-          return { ...before, disposition: "deduplicated", handle: agreement.handle };
+        const held = signalRow(id, viewer, eventId);
+        const before = held && (JSON.parse(String(held.decision)) as DeliveryDecision);
+        const asked = held ? Number(held.version) : version;
+        const handleFor = ({ status }: DeliveryDecision) =>
+          status === "approved" && asked === version ? agreement.handle : null;
+        if (before && before.status !== "delayed")
+          return { ...before, disposition: "deduplicated", handle: handleFor(before) };
         let decision = evaluateDeliveryPolicy(
           {
             policyVersion: "delivery-policy-v1",
             reason: { kind: "subscription", id: eventId },
-            consentVersion: version,
+            consentVersion: asked,
             urgency: "normal",
             quietHoursBehavior: "delay",
           },
@@ -1166,13 +1170,9 @@ export function openGameStore(db: GameSql, now: () => number) {
         );
         if (decision.status !== "rejected" && !before && used >= agreement.limit)
           decision = { ...decision, status: "rejected", reason: "budget_exhausted" };
-        if (decision.status === "rejected") forgetSignal(id, viewer, eventId);
-        else keepSignal(id, viewer, eventId, JSON.stringify(decision));
-        return {
-          ...decision,
-          disposition: "recorded",
-          handle: decision.status === "approved" ? agreement.handle : null,
-        };
+        if (before || decision.status !== "rejected")
+          keepSignal(id, viewer, eventId, asked, JSON.stringify(decision));
+        return { ...decision, disposition: "recorded", handle: handleFor(decision) };
       });
     },
     complete(

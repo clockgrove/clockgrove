@@ -28,7 +28,7 @@ export function offeredNews(game: PrivateGameDefinition["policy"]["game"]): News
 
 /** Decision (issue 2085): one signal a day over the 14 idle days a guest's game is kept. */
 const DEFAULT_LIMIT = 14;
-/** The simulator's active-turn limit; it bounds a game's stored signals too. */
+/** The simulator's active-turn limit. */
 export const MAX_NEWS_LIMIT = 256;
 
 /** What a visitor agreed to, kept beside their game and never in its journal. */
@@ -94,11 +94,12 @@ export function parseNewsChange(text: string): NewsChange | undefined {
   }
 }
 
-/** `agreement` with `change` made, or the plain reason it cannot be. */
+/** `agreement` with `change` made, or the plain reason it cannot be; `used` signals are spent or held. */
 export function changedNews(
   agreement: NewsAgreement,
   change: NewsChange,
   offered: readonly NewsKind[],
+  used: number,
 ): NewsAgreement | string {
   const next = {
     ...agreement,
@@ -109,6 +110,8 @@ export function changedNews(
   if (next.kinds.some((kind) => !offered.includes(kind)))
     return `This world offers these kinds of news: ${offered.join(", ") || "none"}.`;
   if (next.on && next.kinds.length === 0) return "Choose at least one kind of news.";
+  if (next.limit < used)
+    return `This game has already sent or is holding ${used} signals, so the limit cannot be lower.`;
   if (next.quietHours && next.timeZone === null) return "Quiet hours need your time zone.";
   try {
     validateDeliveryConsent(newsConsent(next, "turn", 0, 0));
