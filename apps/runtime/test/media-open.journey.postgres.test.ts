@@ -151,9 +151,9 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
 
     const post = poster(live.origin);
     const scope = live.scope;
-    const known = await (
+    const known = (await (
       await post("/v1/runtime/visitors/context", { version: 1, ...scope }, ada.token)
-    ).json();
+    ).json()) as Body;
     const drop = { kind: "mobility", action: { kind: "drop", objectId: thingId } };
     const { body } = visitorRequest(scope as never, known as never, drop as never);
     // The client's own commands leave nothing down yet, so the revision a move needs is added here.
@@ -265,9 +265,8 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
     const feed = await fetch(`${live.origin}/v1/private-games/${cy.gameId}/perceptions`, {
       headers: { authorization: `Bearer ${cy.token}` },
     });
-    expect(
-      (await feed.json()).perceptions.map(({ perception }: Body) => perception),
-    ).toContainEqual(
+    const { perceptions } = (await feed.json()) as Body;
+    expect(perceptions.map(({ perception }: Body) => perception)).toContainEqual(
       expect.objectContaining({
         kind: "media",
         words: WORDS,
