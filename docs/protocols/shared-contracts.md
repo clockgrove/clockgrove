@@ -259,3 +259,5 @@ The engine refers to assets by id only. A world pack's `assets` entries are exac
 no asset manifest, style profile, model, audio or material contract. What an asset looks like, its
 files, style, licence and review belong to the client that draws it
 ([SDK source](../../packages/world-pack-sdk/docs/source-and-compatibility.md)).
+
+[word-budget]: # (1980)

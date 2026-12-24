@@ -198,3 +198,5 @@ Accept an image when most answers are yes:
 8. Could I select a character or object and ask "what are you doing?" or "why?"
 9. Does it feel like a persistent living world rather than a cute picture of animals?
 10. Are there **no humans and no robots**? (This one must be yes.)
+
+[word-budget]: # (1900)

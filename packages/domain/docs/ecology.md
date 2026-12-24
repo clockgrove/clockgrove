@@ -118,3 +118,5 @@ resource or carried through containment. Headroom and perishable-batch rules sti
 A paying boundary's export names `paymentObjectId`, another holder of the actor's, and journals
 `resource.boundary-paid@1` crediting quantity times `perUnit` from the purse
 ([finite boundary trips](../../kernel/docs/containment.md#finite-boundary-trips)).
+
+[word-budget]: # (930)

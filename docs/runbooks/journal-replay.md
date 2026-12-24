@@ -215,3 +215,5 @@ Journal parity (`apps/runtime/test/journal-parity.ts`) runs committed scenarios 
 - `test:db` fails when a scenario under `worlds/<pack>/scenarios/` is neither in `SCENARIOS` nor in `SCENARIO_EXCLUSIONS`.
 
 The [rule projection](../protocols/rules.md#physical-rule-replay) reads private positions without content.
+
+[word-budget]: # (2520)

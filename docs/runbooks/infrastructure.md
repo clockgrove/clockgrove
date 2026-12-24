@@ -331,3 +331,5 @@ Budget refusals report `failed` (reason `budget`), timeouts `unknown` (reason `t
 Nonzero exit marks both a state-changing phase (`mayChangeState` in `scripts/ci/evidence.mjs`) and deployment `unknown`.
 
 Support, backup, model, Turnstile, Access and observability secrets are declared but not yet consumed.
+
+[word-budget]: # (3868)

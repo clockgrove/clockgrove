@@ -42,3 +42,5 @@ The validator accepts the recorded score instead of recomputing it when the cite
 4, the reason is the perception's role and `modelVersion` is not `none`. `rebuildActorCognition`
 takes the actor's recorded scores and positions (`recordedSalienceScores`) and re-forms those
 episodes with no model call, each where it was stored (`placeScoredEpisodes`).
+
+[word-budget]: # (400)

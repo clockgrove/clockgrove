@@ -120,3 +120,5 @@ Optional `utility.familySafety` requires repertoire and lifecycle: `{dependentSt
 maxParentDistance, refugeObjectId, rainIntensityAtLeast}`. Stages are nonempty, sorted, unique
 lifecycle stage names. Distance is a nonnegative fixed-point bigint; refuge an ObjectId;
 rain threshold integer basis points 1..10000. The decoder reads distance as a decimal string.
+
+[word-budget]: # (990)

@@ -341,3 +341,5 @@ snapshot, never a patch over the old audience's state. A resume after such a cha
 After memory loss the attachment's `acknowledgedAudienceHash` stands in for the lost ledger, so a
 change during eviction still forces the snapshot. A restored attachment without one patches, and
 the client's reset on a changed hash fences it.
+
+[word-budget]: # (2840)

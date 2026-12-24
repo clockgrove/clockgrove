@@ -1390,8 +1390,8 @@ it("writes the Wave 0 manifest once with a sha256sum-readable digest", () =>
     expect((await readFile(file)).equals(bytes)).toBe(true);
   }));
 
-// Word budgets (scripts/doc-word-budgets.json): each listed doc stays within its `wc -w` count.
+// Word budgets: each document with a `[word-budget]` line stays within it, counted as `wc -w` counts.
 // `pnpm check` runs the same check first (scripts/check-doc-budgets.mjs).
-it("every listed doc stays within its word budget", () => {
+it("every doc with a word budget stays within its word budget", () => {
   expect(overBudget(root)).toEqual([]);
 });

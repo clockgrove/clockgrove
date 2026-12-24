@@ -670,3 +670,5 @@ Models and tool results cannot set this or decide approval or resolution. The co
 pending approvals with their preview and the session's unresolved uncertainty, even if the model
 fails; the operator view shows routed approvals and uncertainty. The actor's reply cites its tool
 call, uncertain or not.
+
+[word-budget]: # (4785)

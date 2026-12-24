@@ -71,3 +71,5 @@ record's seed, with no checks and no retries, and writes the same files. It refu
 when the pack's generator, the pack or the remade world differs. A record without its fields refuses
 at `record`. Usage errors exit 2: neither or both of `--seed` and `--record` (`MALFORMED_VALUE`), and
 an existing `--out` (`OUT_EXISTS`).
+
+[word-budget]: # (660)

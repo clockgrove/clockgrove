@@ -34,3 +34,5 @@ Players can mute, block and report an actor's proactive contact, and report publ
 ## Not player content
 
 Development tools are not player content: Pendulum, coding agents, and models that help write code, docs or tests. Assets those tools make for players are pre-generated content.
+
+[word-budget]: # (560)

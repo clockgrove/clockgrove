@@ -195,3 +195,5 @@ is a runtime status: clients show it without the actor's portrait or voice. The 
 the reason; the turn still completes.
 
 See the [shared grounding contract](answer-grounding.md).
+
+[word-budget]: # (1580)

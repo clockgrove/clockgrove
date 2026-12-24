@@ -131,3 +131,5 @@ Rejected fork receipts retain the decision and reason for retries, except `fork_
   replay end. Fork retries return `timeline_missing`. Authorized delivery replay and usage
   reconciliation preserve their original evidence. Live fork receipts and pinned snapshots survive.
   [Retention](../../db/retention.json)
+
+[word-budget]: # (1200)

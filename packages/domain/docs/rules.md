@@ -63,3 +63,5 @@ expression's type.
 - No intents, or more than `maxFanout`: `rule.intents`.
 - An uncatalogued command: `rule.intents[i].commandType`.
 - Too many nodes or too deep: the first node past the bound.
+
+[word-budget]: # (540)

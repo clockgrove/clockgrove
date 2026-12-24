@@ -104,3 +104,5 @@ Frozen, returned, never thrown.
 The wellbeing bodies are in `wellbeing-node.json` and `wellbeing-workers.json`, the summary in
 `comparison.json` (see [evidence report files](evidence.md#evidence-report-files)). Death from
 health is in [lifecycle](lifecycle.md).
+
+[word-budget]: # (940)

@@ -85,3 +85,5 @@ CLOCKGROVE_CREDENTIAL=<player credential> pnpm text-client --tenant <id> --world
 ## License
 
 [MIT](LICENSE). The Clockgrove name and logo are trademarks, [not covered by it](assets/brand/clockgrove/README.md). [provenance.json](provenance.json) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) record content that is not original Clockgrove work.
+
+[word-budget]: # (800)

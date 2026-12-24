@@ -311,3 +311,5 @@ Lone/stationary/stopped-walk arrivals retain ordinary consumption.
 Spoilage, yield and water integration precede allocation. One frozen allocation serves event-budget
 planning and emission. Existing attributed `resource.consumed`/`needs.relieved` events conserve and
 replay stock; no persistent reservations or retries.
+
+[word-budget]: # (2360)

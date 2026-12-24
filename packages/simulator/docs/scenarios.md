@@ -389,3 +389,5 @@ The optional bounded fixture resident-arrival workload uses `world.entity.create
 lifespan, resources and routines. Every advance variant splits at identical arrivals. Catch-up and
 fast-forward durations include all kernel work, including authoring. Results include the workload and
 actual creation attribution; immigrants receive no invented scripted cognition or provider calls.
+
+[word-budget]: # (3540)

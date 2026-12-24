@@ -35,3 +35,5 @@ The cursor skips completed steps and must be an integer within the plan length
 `compilePinnedWorldPackUpgrade` verifies the candidate pin, plans from the installed version,
 and compiles v1 authoring steps through domain validation. It retains both artifact references
 and migration identities. Other commands are refused; preview and promotion remain application work.
+
+[word-budget]: # (270)

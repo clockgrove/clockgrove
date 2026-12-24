@@ -191,3 +191,5 @@ content when nonempty. `WorldPackBuild.source` is the input with that record as 
 hash. Validation fills classified entries' `surface` into definitions and overrides, and exposes the
 record as `materialClasses`; provisioning keeps it so installed definitions get the same surface.
 Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).
+
+[word-budget]: # (1450)
