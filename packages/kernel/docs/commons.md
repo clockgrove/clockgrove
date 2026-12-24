@@ -109,7 +109,7 @@ the visitor's anchor. The look lists the made objects in its space as
 ## Visitor plots
 
 Visitors also farm open plots: they claim one, water, harvest, clear and
-plant it again, fill its can, and let a neighbour help.
+plant it again, fill its can, and let a neighbour, visitor or willing grower, help.
 `decideVisitorPlot` decides those actions against the world state, not the commons state; see
 [open plots and visitors](../../domain/docs/plots.md#open-plots-and-visitors).
 
@@ -125,8 +125,11 @@ clearing or planting fact's `growth` records `growingMs`,
 `wetnessRemainder` and `integratedAt` as decimal strings, as the journal stores no bigints;
 replay reads them back as bigints. Guests read their plot with `shared_plot {plotId?, since?}` ([MCP](../../../docs/protocols/mcp.md)),
 served by `POST /v1/runtime/visitors/plot`. Only the holder or a helper may read it; otherwise it
-answers `not-yours`. Without `plotId`, a persona holding no plot gets `{plot: null, open}`: each
-open plot as `{id, name, placeId, free}`, so a guest learns the ids to claim. It lists only a plot
+answers `not-yours`. Without `plotId`, a persona holding no plot gets `{plot: null, open, growers}`:
+each open plot as `{id, name, placeId, free}`, so a guest learns the ids to claim, and each grower's
+plot the policy shows as `{id, name, placeId, growerId}`. Any visitor standing where a grower's plot
+grows reads it by its id (`not-here` elsewhere): `{plot: {id, name, grower, crop}, report}`, reported
+since the day began. It lists only a plot
 whose crop grows in a space of the installed visitor policy and whose crop, can and basket are its
 entities (`discoverableOpenPlots`). Otherwise it returns
 `{plot: {id, name, holder, helpers, crop: {id, stage, food, wetness}, water, food, seeds, fallow}, sources, report: {since, lines}}`.
