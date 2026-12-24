@@ -14,7 +14,7 @@ World provisioning and runtime no-op share two functions through `clockgrove.exe
 | --- | --- |
 | `clockgrove.begin_command` | Validates request and decision (`JournalAuthorityDecisionMismatchError`, `JournalRouteNotFoundError`). Creates or locks the receipt and compares bytes; a decided command returns `{status: 'decided', result}`. Records the decision; a deny rejects the receipt and stops. Locks partition then stream heads in lexical order, checks expected revisions, returns `{status: 'begun', aggregate}`. One open command per transaction. |
 | `clockgrove.append_command` | Requires drafts inside the decision and lock set. Allocates sequences, appends version-2 events, writes partition state, schedules, continuation and dispatch intent, and commits the receipt. |
-| `clockgrove.commit_place_batch` | One statement for `PostgreSqlPlaceJournal`'s batch: fences generation, head and policy (`CG040`), then runs each act as its caller (`CG041`: decided); rule controls lock the world. |
+| `clockgrove.commit_place_batch` | `PostgreSqlPlaceJournal`'s batch: fences generation, head, policy, learned versions, visitors reached (`CG040`), runs each act as its caller (`CG041`: alone); rule controls lock the world. |
 
 No model, MCP, R2, Queue, telemetry or network call runs inside a transaction. External effects exist only as outbox intent. The adapter commits before best-effort notification.
 
