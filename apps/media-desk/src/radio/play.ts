@@ -114,12 +114,12 @@ export function wantsOf(
   const lineOf = (sound: string, kind: string) =>
     script.findIndex((line) => line.change?.sound === sound && line.change.kind === kind);
   const heard = new Map((answer.heard ?? []).map((entry) => [entry.sound, entry]));
-  const stayed = view.since?.from === undefined;
-  const earlier = stayed ? (before?.heard ?? []) : [];
+  const earlier = before?.heard ?? [];
   for (const entry of [...heard.values(), ...earlier.filter(({ sound }) => !heard.has(sound))]) {
     const stopped = lineOf(entry.sound, "sound-stopped");
     const started = lineOf(entry.sound, "sound-returned");
-    // A sound heard before and not now, with no line telling it, is not in this turn.
+    // A sound heard before and not now, with no line telling it, is not in this turn: the visitor
+    // walked out of its reach. One told stopping plays until its line, on a move too.
     if (!heard.has(entry.sound) && stopped === -1) continue;
     const key = radio.sounds.get(entry.sound) ?? `heard:${entry.sound}`;
     wants.push({
@@ -145,6 +145,7 @@ export function wantsOf(
       from: 0,
     });
   }
+  const stayed = view.since?.from === undefined;
   const fastened = new Map((before?.fastenings ?? []).map((entry) => [entry.target, entry]));
   const door = (answer.fastenings ?? []).some((entry) => {
     const was = fastened.get(entry.target)?.condition;

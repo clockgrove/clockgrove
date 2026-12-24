@@ -295,3 +295,27 @@ it("a shared game's hum stops where the lantern is lit, at the line that tells i
       .every((p) => p.start < line.start),
   ).toBe(true);
 });
+
+it("a sound that stops as the visitor moves plays until the line that tells it; one left behind doesn't play", async () => {
+  const { post, mixes } = await radioDesk();
+  const ringing = { sound: "Ringing", text: "Ringing" };
+  const stop = {
+    kind: "sound-stopped",
+    text: "Quiet.",
+    cause: 1,
+    act: "move",
+    position: 3,
+    sound: "Ringing",
+  };
+  const before = answer(1, "Cave mouth", { heard: [ringing, HUM], sounds: ["Ringing", HUM.text] });
+  const now = answer(2, "Dry hall", { heard: [], sounds: [], changes: [stop] });
+  const { body } = await post("/radio", { answer: now, before });
+  expect(body.words).toEqual(["Dry hall: wet stone.", "Quiet."]);
+  const line = body.transcript.find((l: { words?: string }) => l.words === "Quiet.");
+  const heard = body.transcript.filter((l: { name?: string }) => l.name === "Ringing");
+  expect(heard).toHaveLength(1);
+  expect(heard[0].start).toBe(0);
+  expect(heard[0].end).toBeCloseTo(line.start, 1);
+  // No line tells of the hum: the visitor only walked away from it.
+  expect(mixes[0]!.parts.some((p) => "name" in p && p.name === HUM.text)).toBe(false);
+});

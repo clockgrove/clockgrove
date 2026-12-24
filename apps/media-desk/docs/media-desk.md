@@ -495,7 +495,7 @@ A voice is a style, one of `alloy`, `echo`, `fable`, `onyx`, `nova` and `shimmer
 `wantsOf` (`src/radio/play.ts`) takes, from the record and the answer alone:
 
 - the place's own sound (`places.<name>.ambience`), under everything;
-- each standing sound the answer's `heard` names, panned by the exit it comes through (east right, west left, the diagonals half way, others in the middle) and at twice the distance (6 dB quieter) from another place. One that stops this turn plays until the line telling it, and one that starts plays from that line;
+- each standing sound the answer's `heard` names, panned by the exit it comes through (east right, west left, the diagonals half way, others in the middle) and at twice the distance (6 dB quieter) from another place. One that stops this turn plays until the line telling it, also when the visitor moved that turn, and one that starts plays from that line;
 - footsteps on the floor when the visitor arrives, a door when a fastening in view changed, and, for each thing carried before and in view now, `drop.<material>.<floor>`.
 
 A place with no sound of its own where nothing is heard is silent. Footsteps, a door and a drop sound first, and the first line comes 0.3 s after the longest of them (0.3 s alone without them), and the place keeps sounding a second after the last line. These are decisions.
