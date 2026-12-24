@@ -2,6 +2,7 @@
 
 /** The world's route for the desk's message. */
 export const GONE_PATH = "/v1/runtime/media/gone";
+// Decision: the owner waits at most 10 s for the world; the world's next comparison is the retry.
 const TELL_TIMEOUT_MS = 10_000;
 
 /** Sends the signed message to `world`, the `iss` of its tickets; true once the world took it. */

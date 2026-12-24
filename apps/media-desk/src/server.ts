@@ -15,7 +15,7 @@ export const STRIP_JSON_LIMIT = 1024 * 1024;
 const ID = /^\/appeals\/([0-9a-f-]{36})$/;
 const OWNER_ITEM = /^\/owner\/items\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 const ITEM_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-/** The most items a world compares in one request. */
+/** Decision: a world compares at most 50 items a request, each a few store reads, to end in time. */
 export const MAX_COMPARED = 50;
 const OWNER_DECIDE = /^\/owner\/appeals\/([0-9a-f-]{36})$/;
 
