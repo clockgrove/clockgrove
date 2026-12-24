@@ -1405,7 +1405,13 @@ function runKernel(
         state,
       ),
     );
-    if (!probe.ok || probe.result.events.some((event) => event.type !== "time.advanced"))
+    // Work due by then is pending too, though a lazy advance passes over it: another writer may
+    // have left some since `runAt` was decided.
+    if (
+      !probe.ok ||
+      probe.result.events.some((event) => event.type !== "time.advanced") ||
+      schedules.some((item) => item.dueAt <= runAt)
+    )
       throw new WorldTimeWorkPendingError(runAt);
     state = createWorldState({ ...state, simulationTime: runAt as SimTimeMs });
     moved = true;
