@@ -9,7 +9,6 @@ import {
   configTimeouts,
   fileBudgetSeconds,
   overrunFails,
-  TIER_LIST,
   tierEntry,
   timeLimitsFail,
 } from "./test-tiers.mjs";
@@ -41,11 +40,11 @@ afterAll(({}, suite) => {
   const seconds = (performance.now() - started) / 1000;
   const filepath = suite.file?.filepath ?? suite.filepath;
   const file = path.relative(root, filepath).replaceAll("\\", "/");
-  // A file outside the checkout (a test's own temporary fixture) has no tier list.
+  // A file outside the checkout (a test's own temporary fixture) has no tier.
   const entry = file.startsWith("../") ? undefined : tierEntry(filepath);
   if (!entry && !file.startsWith("../"))
     throw new Error(
-      `${file} has no tier: list it, with its tier and claim, in its package's ${TIER_LIST} (docs/runbooks/testing.md)`,
+      `${file} has no tier: give it test-tier, test-seconds and test-claim header lines (docs/runbooks/testing.md)`,
     );
   if (LONG_RUN_FILE.test(file)) return;
   const budget = fileBudgetSeconds(file, entry?.tier, budgets);
