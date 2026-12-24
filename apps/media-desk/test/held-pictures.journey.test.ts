@@ -89,8 +89,12 @@ const thing = (name: string, container?: string): Thing => ({
 });
 
 it("tells a thing moved between holders as a change, and a group's shared handle once", () => {
-  const since = (then: Thing[], now: Thing[], carried: Thing[] = []) => {
-    const made = createPictures(undefined).picture(answerWith(now), answerWith(then, carried), []);
+  const since = (then: Thing[], now: Thing[], before: Thing[] = [], after: Thing[] = []) => {
+    const made = createPictures(undefined).picture(
+      answerWith(now, after),
+      answerWith(then, before),
+      [],
+    );
     if (typeof made === "string") throw new Error(made);
     return made.alt.split("Since your last look: ")[1];
   };
@@ -100,10 +104,10 @@ it("tells a thing moved between holders as a change, and a group's shared handle
     thing("Hammer", "Chest"),
     thing("Hammer", "Box"),
   ];
-  expect(since([chest, box, loose], [chest, box, inChest])).toBe("Hammer is now held by Chest.");
-  expect(since([chest, box, inChest], [chest, box, inBox])).toBe("Hammer is now held by Box.");
+  expect(since([chest, box, loose], [chest, box, inChest])).toBe("now held by Chest: Hammer.");
+  expect(since([chest, box, inChest], [chest, box, inBox])).toBe("now held by Box: Hammer.");
   expect(since([chest, box, inChest], [chest, box, loose])).toBe(
-    "Hammer is no longer held by Chest.",
+    "no longer held by Chest: Hammer.",
   );
   // The Chest was only found now: the Hammer may have been in it all along.
   expect(since([loose], [chest, inChest])).toBe("now in view: Chest.");
@@ -112,6 +116,32 @@ it("tells a thing moved between holders as a change, and a group's shared handle
   expect(since([chest, tools[1]!], [chest, ...tools], [thing("Tools")])).toBe(
     "you put down Tools.",
   );
+  // Others move Tools about: where some of them lie is told, never which.
+  const [tool, stowed, boxed] = [...tools, thing("Tools", "Box")] as [Thing, Thing, Thing];
+  const both = [chest, box];
+  const inHand = [thing("Tools")];
+  const some = (then: Thing[], now: Thing[], before?: Thing[], after?: Thing[]) =>
+    since([...both, ...then], [...both, ...now], before, after);
+  expect(some([tool], [tool, stowed])).toBe("now held by Chest: Tools.");
+  expect(some([tool, stowed], [tool])).toBe("no longer held by Chest: Tools.");
+  expect(some([tool, stowed], [tool, boxed])).toBe(
+    "now held by Box: Tools, no longer held by Chest: Tools.",
+  );
+  expect(some([stowed], [boxed])).toBe("now held by Box: Tools.");
+  expect(some([stowed], [tool, stowed])).toBe("now lying loose: Tools.");
+  expect(some([tool, stowed], [stowed])).toBe("no longer lying loose: Tools.");
+  expect(some([tool, stowed], [tool, stowed])).toBe("nothing changed.");
+  // One stays in the hands while another is laid down, stowed or taken away.
+  expect(some([], [tool], inHand, inHand)).toBe("now lying loose: Tools.");
+  expect(some([], [stowed], inHand, inHand)).toBe("now held by Chest: Tools.");
+  expect(some([tool], [], inHand, inHand)).toBe("no longer lying loose: Tools.");
+  // The visitor's own hands say it already, but not which holder.
+  expect(some([tool, stowed], [stowed], [], inHand)).toBe("you took Tools.");
+  expect(some([tool], [tool, stowed], inHand)).toBe(
+    "you put down Tools, now held by Chest: Tools.",
+  );
+  // The Chest was only found now: Tools may have been in it all along.
+  expect(since([tool], [chest, tool, stowed])).toBe("now in view: Chest.");
 });
 
 /** The things' tokens in the look file's picture of that answer. */

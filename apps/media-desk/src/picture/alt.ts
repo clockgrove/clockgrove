@@ -64,7 +64,8 @@ export function changesIn(since: NonNullable<View["since"]>, light: Light): stri
     ...things("now in view:", since.appeared),
     ...things("no longer in view:", since.gone),
     ...since.held.map(
-      ({ name, by, now }) => `${name} is ${now ? "now" : "no longer"} held by ${by}`,
+      ({ name, by, now }) =>
+        `${now ? "now" : "no longer"} ${by === undefined ? "lying loose" : `held by ${by}`}: ${name}`,
     ),
     ...things("left:", since.left),
     ...things("now with you:", since.joined),

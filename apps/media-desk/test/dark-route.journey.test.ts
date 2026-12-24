@@ -324,3 +324,65 @@ it("calls a thing named in an offer no news once it is accepted", async () => {
     /You carry: Hammer\. .*Since your last look: you now have Hammer\.$/u,
   );
 });
+
+it("tells a group's thing another visitor stowed as a change, without which, and paints the return", async () => {
+  const { world, issuer } = await worldOf(
+    await lighthouseSource((policy) => ({
+      ...policy,
+      game: { visitors: { maximum: 2 } },
+      spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
+      entities: policy.entities.map((item) => ({
+        ...item,
+        ...([HAMMER, "beacon.axe-01", "beacon.axe-02"].includes(item.id) && { group: "tools" }),
+        ...(item.id === "beacon.glass" && { light: true as const }),
+      })),
+      mobility: {
+        ...policy.mobility!,
+        archetypes: policy.mobility!.archetypes.map((archetype) =>
+          archetype.id === "beacon.chest-kind"
+            ? { ...archetype, container: { open: true } }
+            : archetype,
+        ),
+      },
+    })),
+  );
+  const ada = world.start(issuer, { name: "Ada" });
+  const joined = world.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const act = (action: Parameters<typeof ada.act>[0]) =>
+    expect(ada.act(action).refusal, JSON.stringify(action)).toBeUndefined();
+  act({ kind: "light", target: "beacon.glass" });
+  const before = told(joined.session.read());
+  const hammer = decodeOpaqueId("visitor-object-5", "ObjectId");
+  act({ kind: "extinguish", target: "beacon.glass" });
+  act({ kind: "pickup", objectId: hammer });
+  act({ kind: "put", objectId: hammer, containerId: CHEST });
+  act({ kind: "light", target: "beacon.glass" });
+  const answer = told(joined.session.read());
+
+  const [alt] = altsOf([before, answer]);
+  expect(alt).toMatch(/Here: [^.]*tools[^.]*tools \(held by Chest\)/u);
+  expect(alt).toMatch(/Since your last look: now held by Chest: tools\.$/u);
+  expect(alt).not.toContain("Hammer");
+
+  const recorded = await recordedDeps("clear");
+  const desk = await createDesk(recorded.deps);
+  const paintings = createPaintings({
+    desk,
+    look: undefined,
+    shelf: { read: async () => undefined, put: async () => undefined },
+  });
+  const back = async (then: typeof answer) => {
+    const body = { answer, before: then, asked: "return" };
+    const shown = await paintings.paint(
+      { world: "world-1", holder: "member-1" },
+      body,
+      new AbortController().signal,
+    );
+    return typeof shown !== "string" && "why" in shown ? shown.why : shown;
+  };
+  // This desk has no painter, so a painting that was asked for comes back drawn for that reason.
+  expect(await back(before)).not.toBe("unchanged");
+  expect(await back(answer)).toBe("unchanged");
+  await desk.close();
+});

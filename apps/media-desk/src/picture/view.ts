@@ -64,11 +64,15 @@ export interface View {
     readonly appeared: readonly { readonly id: string; readonly name: string }[];
     /** Things seen or carried then and neither now. */
     readonly gone: readonly { readonly id: string; readonly name: string }[];
-    /** Things in view then and now that another thing in view now holds (`now`) or let go of. */
+    /**
+     * Handles shown then and now with things in view that another thing (`by`) now holds (`now`)
+     * or no longer does; without `by`, that now lie loose or no longer do. A group's things share
+     * one handle, so it tells of some of them, not which.
+     */
     readonly held: readonly {
       readonly id: string;
       readonly name: string;
-      readonly by: string;
+      readonly by?: string;
       readonly now: boolean;
     }[];
     /** People present then and not now. */
@@ -154,26 +158,35 @@ const once = (entries: readonly Named[]) =>
   [...new Map(entries.map(({ id, name }) => [id, name]))].map(([id, name]) => ({ id, name }));
 
 /**
- * Things in view both then and now whose holder changed. An answer names no holder the visitor has
- * not found, so one counts only when both answers show it; a handle several things share tells
- * nothing of any one of them.
+ * Where the things of each handle shown both times lay then and lie now, when that differs: what
+ * holds them, or loose. A group's things share a handle, so this says where some of them are and
+ * never which. An answer names no holder the visitor has not found, so a holder counts only when
+ * both answers show it. `handled` are the things put down or taken: that is said already, so only
+ * a holder that differs beside others in view is added to it.
  */
-function heldSince(last: Now, current: Now) {
-  const only = (entries: readonly Entry[], id: string) => {
-    const [entry, another] = entries.filter((other) => other.id === id);
-    return another === undefined ? entry : undefined;
-  };
+function heldSince(last: Now, current: Now, handled: readonly Named[]) {
   const shows = ({ things, carried }: Now, id: string) =>
     [...things, ...carried].some((entry) => entry.id === id);
-  return current.things.flatMap(({ id, name, container: to }) => {
-    const then = only(last.things, id);
-    if (then === undefined || only(current.things, id) === undefined) return [];
-    const from = then.container;
-    if (from?.id === to?.id) return [];
-    if (to !== undefined) return shows(last, to.id) ? [{ id, name, by: to.name, now: true }] : [];
-    return from !== undefined && shows(current, from.id)
-      ? [{ id, name, by: from.name, now: false }]
-      : [];
+  // Each holder's name by its id; loose things under no id.
+  const places = ({ things }: Now, id: string) =>
+    new Map(things.flatMap((e) => (e.id === id ? [[e.container?.id, e.container?.name]] : [])));
+  return once([...current.things, ...last.things]).flatMap(({ id, name }) => {
+    if (!shows(last, id) || !shows(current, id)) return [];
+    const [then, here] = [places(last, id), places(current, id)];
+    const moved = handled.some((entry) => entry.id === id);
+    if (moved && (then.size === 0 || here.size === 0)) return [];
+    const differs = [
+      ...[...here].flatMap(([at, by]) => (then.has(at) ? [] : [{ at, by, now: true }])),
+      ...[...then].flatMap(([at, by]) => (here.has(at) ? [] : [{ at, by, now: false }])),
+    ];
+    const held = differs.filter(({ at }) => at !== undefined);
+    // Loose or not follows from a holder that differs, or from the visitor's own hands.
+    if (held.length === 0 && !moved) return differs.map(({ now }) => ({ id, name, now }));
+    // Out of the one place into another: where they lie now says they left the other.
+    const went = then.size === 1 && here.size === 1 && held.some(({ now }) => now);
+    return held.flatMap(({ at, by, now }) =>
+      (now || !went) && shows(now ? last : current, at!) ? [{ id, name, by: by!, now }] : [],
+    );
   });
 }
 
@@ -269,7 +282,7 @@ export function buildView(
       gained: came.filter(not(reachable)).map(named),
       appeared: moved ? [] : once(current.things.filter(not(shownBefore))),
       gone: once(gone),
-      held: renamed ? [] : heldSince(last, current),
+      held: renamed ? [] : heldSince(last, current, [...more, ...fewer]),
       left: last.people.filter(({ id }) => !present.has(id)).map(named),
       joined: moved ? [] : current.people.filter(not(among(last.people))).map(named),
     },
