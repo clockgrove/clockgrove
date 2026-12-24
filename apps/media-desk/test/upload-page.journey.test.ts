@@ -60,7 +60,8 @@ describe("the upload page works once for one player, says what happens and holds
       expect(element.attrs.filter((entry) => entry.name.startsWith("on"))).toEqual([]);
       expect(Number(attr(element, "tabindex") ?? 0)).toBeLessThanOrEqual(0);
       const source = attr(element, "src") ?? attr(element, "href");
-      if (source !== undefined) expect(source).toMatch(/^\/upload\/[a-z]+\.(css|js)$/);
+      // Relative to the page, so it works where the desk answers under a prefix (`/media-desk/`).
+      if (source !== undefined) expect(source).toMatch(/^upload\/[a-z]+\.(css|js)$/);
     }
     const inputs = named("input");
     expect(inputs.map((input) => [attr(input, "type"), attr(input, "id")])).toEqual([

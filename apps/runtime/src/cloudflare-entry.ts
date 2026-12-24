@@ -205,7 +205,9 @@ import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-cloc
 import { composeMcpOperator } from "./mcp-composition.js";
 import {
   type MediaDeskPort,
+  type MediaDeskService,
   mediaDeskConfig,
+  mediaDeskFetch,
   mediaDeskSigner,
   PostgreSqlMediaItems,
   PostgreSqlMediaTickets,
@@ -500,7 +502,7 @@ function mediaDeskPort(
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaTickets(client)),
       ),
-    fetch: (input, init) => fetch(input, init),
+    fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
   };
 }
 
@@ -1963,6 +1965,8 @@ export interface RuntimeEnvironment {
   readonly BRING_MEDIA?: string;
   /** The optional media desk: "" or `{ url, publicKey }` (docs/protocols/media-desk.md). */
   readonly MEDIA_DESK?: string;
+  /** The desk's own Worker, bound by the deploy that runs it; without it the desk is fetched by URL. */
+  readonly MEDIA_DESK_SERVICE?: MediaDeskService;
   /** The world's private Ed25519 JWK, with which it signs what it asks of the media desk. */
   readonly MEDIA_DESK_SIGNING_JWK?: string;
   /**
