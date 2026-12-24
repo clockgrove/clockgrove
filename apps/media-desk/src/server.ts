@@ -245,7 +245,7 @@ export function createDeskServer(
       response.setHeader("connection", "close");
       return send(response, 400, { error: "invalid-answer" });
     }
-    const made = pictures.picture(body.answer, body.before);
+    const made = pictures.picture(body.answer, body.before, body.seen);
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
     if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
     send(response, 200, { type: "image/svg+xml", svg: made.svg, alt: made.alt, view: made.view });
@@ -268,7 +268,7 @@ export function createDeskServer(
       ? await paintings.strip(passHolder, { panels: body.panels, before: body.before }, gone.signal)
       : await paintings.paint(
           passHolder,
-          { answer: body.answer, before: body.before, asked: body.asked },
+          { answer: body.answer, before: body.before, seen: body.seen, asked: body.asked },
           gone.signal,
         );
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
@@ -306,7 +306,7 @@ export function createDeskServer(
       response.setHeader("connection", "close");
       return send(response, 400, { error: "invalid-answer" });
     }
-    const made = await sounds.clip(body.answer, body.before);
+    const made = await sounds.clip(body.answer, body.before, body.seen);
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
     if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
     if (made === "busy") return send(response, 429, { error: "busy" });

@@ -375,7 +375,9 @@ The usual authentication, body size and game capacity limits apply.
 ## Play
 
 Append the following paths to `/v1/private-games/{gameId}`. Responses are JSON. Of these play requests, send the JSON body shown below or an empty object for other POSTs. A game answer contains `gameId`, `guestId`, `turn`, `score`,
-`outcome` (`playing` or `won`), `look`, `light` and `inventory`. It may include `sounds`,
+`outcome` (`playing` or `won`), `look`, `light` and `inventory`, and a private game's answer
+`moves`: how many times the player has changed place so far, which tells a light change in the
+dark from a move without naming the place. It may include `sounds`,
 `changes`, `found`, `ruling`, `refusal` and, for a pack with plain facts, `facts`: each fact the
 player's senses reach from here as `{subject, fact, senses, value, words}`, where `subject` is a
 listed thing's id, a person's id or `here` for the place, `senses` lists `sight`, `touch`, `smell`,

@@ -2,7 +2,7 @@
 // test-seconds: 1
 // test-claim: A thing a visitor put in a holder is in the picture's record with that holder,
 //  drawn on the holder's token, named with it in the alt text, and never called no longer in
-//  view.
+//  view; it is not new to the visitor who held it, and a thing moved between holders is a change.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,10 @@ const inkDir = here("fixtures/pictures/ink/picture");
 const { before, after } = JSON.parse(
   await readFile(here("fixtures/pictures/held-answers.json"), "utf8"),
 ) as { before: unknown; after: unknown };
+
+/** The picture's words in order, its wrapped lines joined. */
+const textOf = (svg: string) =>
+  [...svg.matchAll(/<text [^>]*>([^<]*)</gu)].map(([, words]) => words).join(" ");
 
 /** Each image in the picture, named by the look file's key for its bytes, at its centre. */
 async function tokens(svg: string): Promise<[string, number, number][]> {
@@ -42,18 +46,17 @@ async function tokens(svg: string): Promise<[string, number, number][]> {
 }
 
 it("shows a thing put in a holder with that holder, in the record, the picture and the alt text", async () => {
-  const made = createPictures(await readLook(inkDir)).picture(after, before);
+  const made = createPictures(await readLook(inkDir)).picture(after, before, []);
   if (typeof made === "string") throw new Error(made);
   expect(made.view.things.at(-1)).toEqual({
     id: "beacon.hammer",
     name: "Hammer",
-    new: true,
     holder: { id: "beacon.chest", name: "Chest" },
   });
   expect(made.view.carried).toEqual([]);
   expect(made.view.since?.gone).toEqual([]);
-  expect(made.alt).toContain("Hammer (held by Chest, new)");
-  expect(made.alt).toContain("Since your last look: nothing changed.");
+  expect(made.alt).toContain("Hammer (held by Chest)");
+  expect(made.alt).toContain("Since your last look: you put down Hammer.");
   expect(made.alt).not.toContain("no longer in view");
 
   // The eight loose things fill the eight slots, the Chest sixth; the Hammer sits on the Chest.
@@ -63,12 +66,12 @@ it("shows a thing put in a holder with that holder, in the record, the picture a
   expect(drawn[8]).toEqual(["thing", x, y - 14]);
   expect(made.svg).not.toContain(">+1<");
 
-  const plain = createPictures(undefined).picture(after, before);
+  const plain = createPictures(undefined).picture(after, before, []);
   if (typeof plain === "string") throw new Error(plain);
-  expect(plain.alt).toContain("Hammer (held by Chest, new)");
+  expect(plain.alt).toContain("Hammer (held by Chest)");
   expect(plain.alt).not.toContain("no longer in view");
   // The plain map has room for four of the nine things: the held one is among them.
-  expect(plain.svg).toContain(">Hammer (held by Chest, new)<");
+  expect(textOf(plain.svg)).toContain("Hammer (held by Chest)");
   expect(plain.svg).toContain(">+5 more<");
 });
 
@@ -83,6 +86,62 @@ const thing = (name: string, container?: string): Thing => ({
   name,
   description: `A ${name}.`,
   ...(container && { container: { id: `beacon.${container.toLowerCase()}`, name: container } }),
+});
+
+it("tells a thing moved between holders as a change, and a group's shared handle once", () => {
+  const since = (then: Thing[], now: Thing[], before: Thing[] = [], after: Thing[] = []) => {
+    const made = createPictures(undefined).picture(
+      answerWith(now, after),
+      answerWith(then, before),
+      [],
+    );
+    if (typeof made === "string") throw new Error(made);
+    return made.alt.split("Since your last look: ")[1];
+  };
+  const [chest, box] = [thing("Chest"), thing("Box")];
+  const [loose, inChest, inBox] = [
+    thing("Hammer"),
+    thing("Hammer", "Chest"),
+    thing("Hammer", "Box"),
+  ];
+  expect(since([chest, box, loose], [chest, box, inChest])).toBe("now held by Chest: Hammer.");
+  expect(since([chest, box, inChest], [chest, box, inBox])).toBe("now held by Box: Hammer.");
+  expect(since([chest, box, inChest], [chest, box, loose])).toBe(
+    "no longer held by Chest: Hammer.",
+  );
+  // The Chest was only found now: the Hammer may have been in it all along.
+  expect(since([loose], [chest, inChest])).toBe("now in view: Chest.");
+  // One of two Tools held in the hands goes down; the other lay in the Chest already.
+  const tools = [thing("Tools"), thing("Tools", "Chest")];
+  expect(since([chest, tools[1]!], [chest, ...tools], [thing("Tools")])).toBe(
+    "you put down Tools.",
+  );
+  // Others move Tools about: where some of them lie is told, never which.
+  const [tool, stowed, boxed] = [...tools, thing("Tools", "Box")] as [Thing, Thing, Thing];
+  const both = [chest, box];
+  const inHand = [thing("Tools")];
+  const some = (then: Thing[], now: Thing[], before?: Thing[], after?: Thing[]) =>
+    since([...both, ...then], [...both, ...now], before, after);
+  expect(some([tool], [tool, stowed])).toBe("now held by Chest: Tools.");
+  expect(some([tool, stowed], [tool])).toBe("no longer held by Chest: Tools.");
+  expect(some([tool, stowed], [tool, boxed])).toBe(
+    "now held by Box: Tools, no longer held by Chest: Tools.",
+  );
+  expect(some([stowed], [boxed])).toBe("now held by Box: Tools.");
+  expect(some([stowed], [tool, stowed])).toBe("now lying loose: Tools.");
+  expect(some([tool, stowed], [stowed])).toBe("no longer lying loose: Tools.");
+  expect(some([tool, stowed], [tool, stowed])).toBe("nothing changed.");
+  // One stays in the hands while another is laid down, stowed or taken away.
+  expect(some([], [tool], inHand, inHand)).toBe("now lying loose: Tools.");
+  expect(some([], [stowed], inHand, inHand)).toBe("now held by Chest: Tools.");
+  expect(some([tool], [], inHand, inHand)).toBe("no longer lying loose: Tools.");
+  // The visitor's own hands say it already, but not which holder.
+  expect(some([tool, stowed], [stowed], [], inHand)).toBe("you took Tools.");
+  expect(some([tool], [tool, stowed], inHand)).toBe(
+    "you put down Tools, now held by Chest: Tools.",
+  );
+  // The Chest was only found now: Tools may have been in it all along.
+  expect(since([tool], [chest, tool, stowed])).toBe("now in view: Chest.");
 });
 
 /** The things' tokens in the look file's picture of that answer. */
@@ -113,7 +172,7 @@ it("gives every held thing its line on the plain map, past the box's room too", 
     answerWith([thing("Chest"), ...held.map((name) => thing(name, "Chest"))]),
   );
   if (typeof made === "string") throw new Error(made);
-  for (const name of held) expect(made.svg).toContain(`${name} (held by Chest)<`);
+  for (const name of held) expect(textOf(made.svg)).toContain(`${name} (held by Chest)`);
   expect(made.svg).toContain(">+1 more<");
 });
 

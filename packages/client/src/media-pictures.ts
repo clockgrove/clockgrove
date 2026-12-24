@@ -1,4 +1,5 @@
 import type { SettingsView } from "@clockgrove/contracts/client";
+import { AnswerHistory, deskRequest } from "./answer-history.js";
 import { mediaDeskRoute } from "./media-desk-url.js";
 import type { PrivateGameAnswer, PrivateGameWhyChain } from "./private-games.js";
 import { WHY_PANELS, whyPanels } from "./why-chain.js";
@@ -85,6 +86,7 @@ export class MediaDeskPictures {
   readonly #waitMs: number;
   readonly #paintWaitMs: number;
   #settings: MediaSettings | undefined;
+  readonly #history = new AnswerHistory();
   // The painting under way, dropped when the visitor takes another turn.
   #painting: AbortController | undefined;
 
@@ -113,6 +115,9 @@ export class MediaDeskPictures {
    * With `asked`, a look or a return, the desk is asked for a checked painting, and the drawn
    * picture comes instead when it can't give one. A later turn drops a painting not yet come: that
    * turn's picture is then `null`, so a turn gets one picture, never two.
+   * Hand it every answer, from the visitor's first: what each showed is remembered for this game
+   * and visitor, so nothing shown on an earlier turn is drawn as new. When turns are missing (the
+   * app was reloaded, say), nothing is.
    */
   turn(
     answer: PrivateGameAnswer,
@@ -130,18 +135,26 @@ export class MediaDeskPictures {
   ): { readonly answer: PrivateGameAnswer; readonly picture: Promise<Shown | null> } {
     this.#painting?.abort();
     this.#painting = undefined;
+    const seen = this.#history.add(answer, before);
     return {
       answer,
       picture:
-        asked === undefined ? this.picture(answer, before) : this.#paint(answer, before, asked),
+        asked === undefined
+          ? this.picture(answer, before, seen)
+          : this.#paint(answer, before, seen, asked),
     };
   }
 
+  /**
+   * The picture of `answer`, given the answer before and `seen`, the ids every earlier answer
+   * showed. Without `seen`, nothing is drawn as new.
+   */
   async picture(
     answer: PrivateGameAnswer,
     before?: PrivateGameAnswer,
+    seen?: readonly string[],
   ): Promise<MediaDeskPicture | null> {
-    const body = before === undefined ? { answer } : { answer, before };
+    const body = deskRequest(answer, before, seen);
     const picture = await this.#ask("/pictures", body, AbortSignal.timeout(this.#waitMs));
     return picture === null || !("svg" in picture) ? null : picture;
   }
@@ -195,16 +208,17 @@ export class MediaDeskPictures {
   async #paint(
     answer: PrivateGameAnswer,
     before: PrivateGameAnswer | undefined,
+    seen: readonly string[] | undefined,
     asked: MediaDeskAsked,
   ): Promise<Shown | null> {
     const dropped = new AbortController();
     this.#painting = dropped;
-    const body = { answer, ...(before === undefined ? {} : { before }), asked };
+    const body = { ...deskRequest(answer, before, seen), asked };
     const signal = AbortSignal.any([dropped.signal, AbortSignal.timeout(this.#paintWaitMs)]);
     const painting = await this.#ask("/paintings", body, signal);
     if (this.#painting === dropped) this.#painting = undefined;
     if (dropped.signal.aborted) return null;
-    return painting ?? (await this.picture(answer, before));
+    return painting ?? (await this.picture(answer, before, seen));
   }
 
   /** What the desk sent, unless this app takes descriptions and it came without one. */

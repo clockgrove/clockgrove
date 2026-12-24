@@ -886,6 +886,12 @@ type SeenLook = Extract<VisitorLook, { ok: true }>;
 
 export interface GameAnswer extends Guest {
   readonly turn: number;
+  /**
+   * In a private game: how many times this visitor has changed place over the turns so far. Two
+   * answers with the same count were given in the same place, dark or not; it says nothing of
+   * which place. Caves and expeditions, which always name the place, omit it.
+   */
+  readonly moves?: number;
   readonly score: number;
   readonly maximumScore?: number;
   readonly rank?: string;
@@ -2983,6 +2989,19 @@ export function createPrivateGameWorld(
         sharedOf(helping, guestId),
       );
     }
+    /** How many times this visitor's place changed over the turns up to the one viewed. */
+    function moves() {
+      const last = viewing ?? (departed ? turns.indexOf(departed.turn) : turns.length - 1);
+      let count = 0;
+      let at: SpaceId | undefined;
+      for (const turn of last < 0 ? turns : turns.slice(0, last + 1)) {
+        const place = turn.places.get(guestId);
+        if (place === undefined) continue;
+        if (at !== undefined && place !== at) count += 1;
+        at = place;
+      }
+      return count;
+    }
     /** What a visitor in the light can read here of what others did. */
     function tracesAt(spaceId: string): NonNullable<GameAnswer["traces"]>[number][] {
       const { prints, forced } = word();
@@ -3047,6 +3066,7 @@ export function createPrivateGameWorld(
         gameId,
         guestId,
         turn: turns.filter((turn) => turn.actor === guestId).length,
+        moves: moves(),
         score,
         ...(points.length && { maximumScore }),
         ...(rank && { rank }),
