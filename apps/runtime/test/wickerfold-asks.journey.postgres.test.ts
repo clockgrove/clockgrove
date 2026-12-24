@@ -39,6 +39,11 @@ const water = (plot: string) => ({
 });
 
 function answer(asked: string, prompt: string) {
+  if (asked.includes("Who can hear us"))
+    return {
+      reply: /in a private conversation/u.test(prompt) ? "Only we two." : "Anyone near us.",
+      command: null,
+    };
   if (asked.includes("water your plot")) return act("Gladly.", water("bettany"));
   if (asked.includes("water Dellis's plot")) return act("At once.", water("dellis"));
   const tradeId = /Offer (visitor-offer-\d+) to you/u.exec(prompt)?.[1];
@@ -73,6 +78,9 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       const asker = (await call("shared_join")).value;
       const talk = async (text: string, token = asker.token) =>
         (await call("shared_talk", { token, personId: "wick.bettany", text })).value;
+
+      // She knows that what a guest and she say is said aloud.
+      expect((await talk("Who can hear us?")).outcome.reply.text).toBe("Anyone near us.");
 
       // She does what she may, and declines by the world's rules what is not hers to do.
       const watered = await talk("Please water your plot.");
@@ -117,6 +125,34 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       const silenced = (await talk(HELLO, muted.token)).outcome;
       expect(silenced.status).toBe("refused");
       expect(silenced.reply).toBeUndefined();
+
+      // An operator mutes her: the guest is told, and nothing is said in her name.
+      const mute = (on: boolean) =>
+        sql(`INSERT INTO clockgrove.actor_mutes VALUES ('${tenantId}','${worldId}',
+            '${world.scope.timelineId}','wick.bettany','',${on},
+            (SELECT principal_id FROM clockgrove.world_memberships WHERE principal_id LIKE 'guest:%' LIMIT 1),
+            1,now())
+          ON CONFLICT (tenant_id,world_id,timeline_id,actor_id,session_id) DO UPDATE SET muted=${on}`);
+      const answers = () =>
+        sql(`SELECT count(*) FROM clockgrove.events WHERE event_type='VisitorSpeech'
+          AND payload->>'speakerActorId'='wick.bettany'`);
+      const conversation = (state: string) =>
+        sql(`UPDATE clockgrove.conversation_sessions SET state='${state}'
+          WHERE actor_id='wick.bettany'`);
+      await mute(true);
+      const before = await answers();
+      // Her mute holds too when the turn is refused for another cause before the mute is read.
+      for (const state of ["active", "archived"]) {
+        await conversation(state);
+        expect((await talk(HELLO)).outcome).toMatchObject({
+          status: "committed",
+          reply: null,
+          code: "conversation_muted",
+        });
+      }
+      await conversation("active");
+      expect(await answers()).toBe(before);
+      await mute(false);
 
       // Past the owner's budget she gives her author's plain line, aloud, and asks no model.
       const budget = {

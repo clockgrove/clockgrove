@@ -24,6 +24,24 @@ import { visitorPolicyOf } from "./visitors.js";
 const DEFAULT_PLAIN_LINE = "I can't talk just now.";
 /** What a resident says when the world refused what it tried: its own words said it would. */
 export const DECLINED_LINE = "I can't do that.";
+/** What a guest is told when its words were not said, so no one near it heard them. */
+export const UNHEARD_REASON = "Your words were not said or kept. Try again later.";
+/** What a guest is told when an operator's moderation refused the turn: no resident speaks for it. */
+const MODERATION_REASONS: Readonly<Partial<Record<string, string>>> = {
+  conversation_muted: "This world's operator has muted them, so they cannot answer.",
+  principal_suspended:
+    "This world's operator has suspended you from talking with its residents, so they do not answer.",
+  principal_rate_limited:
+    "This world's operator has limited how often you may talk with its residents. Try again later.",
+  principal_warned:
+    "This world's operator warns you about how you talk with its residents. They did not answer this; if it goes on, you may be suspended.",
+};
+
+/** The reason a refused turn gives the guest when moderation refused it; none for any other cause. */
+export const moderationReason = (code: string | undefined) =>
+  code !== undefined && Object.hasOwn(MODERATION_REASONS, code)
+    ? MODERATION_REASONS[code]
+    : undefined;
 /** The longest line of visitor speech (`validSpeechText`). */
 const LINE_LIMIT = 512;
 /**

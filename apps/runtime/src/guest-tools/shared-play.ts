@@ -498,11 +498,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           status: "committed",
           talkId,
           reply: reply ? { speaker: resident, text: reply.text } : null,
+          ...(answer.code !== undefined && { code: answer.code }),
           ...(answer.reason !== undefined && { reason: answer.reason }),
           ...(answer.act !== undefined && { act: answer.act }),
           ...(answer.disclosure !== undefined && { disclosure: answer.disclosure }),
         },
-        "visitor.say",
+        // Words that were not said are not told back as said.
+        answer.said === null ? undefined : "visitor.say",
         { text },
       );
     }
