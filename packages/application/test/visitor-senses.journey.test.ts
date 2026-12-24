@@ -10,12 +10,17 @@ import {
 } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
 import {
+  countListingSteps,
   decideVisitorAction,
   decideVisitorMobility,
   emptyVisitorSenses,
+  hidesVisitorItems,
+  indexVisitorMap,
   type MobilityState,
   resolveVisitorTarget,
   type VisitorMap,
+  visitorHandle,
+  visitorItemsOf,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
@@ -25,6 +30,7 @@ import {
   replayVisitorSenses,
   settleVisitorSenses,
   visitorSoundChanges,
+  withBrought,
   witnessedVisit,
 } from "../src/index.js";
 
@@ -318,4 +324,34 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
   expect(() =>
     replayVisitorSenses(actor, [{ ...journal.at(-1)!, commandId: "other" as CommandId }]),
   ).toThrow();
+});
+
+it("indexes only what was brought, however many things the pack describes", () => {
+  const brought = ["one", "two"].map((id) => ({
+    objectId: id as ObjectId,
+    mediaId: id,
+    mediaKind: "photo" as const,
+  }));
+  const ids = ["two", "far-7", "one", "hidden-key", "nowhere"];
+  const counted = [128, 1_280, 12_800, 50_000].map((size) => {
+    const pack: VisitorMap = {
+      ...policy,
+      entities: [
+        ...policy.entities,
+        ...Array.from({ length: size }, (_, index) => label(`far-${index}`)),
+      ],
+    };
+    indexVisitorMap(pack);
+    const { result, steps } = countListingSteps(() => {
+      const map = withBrought(pack, brought as never);
+      return { map, items: visitorItemsOf(map, ids), hides: hidesVisitorItems(map) };
+    });
+    expect(result.items.map(({ id }) => id)).toEqual(["hidden-key", "far-7", "one", "two"]);
+    expect(result.hides).toBe(true);
+    // A thing keeps its handle, and the pack's own map knows nothing of what was brought.
+    expect(visitorHandle(result.map, result.items[0]!)).toBe("visitor-object-2");
+    expect(visitorItemsOf(pack, ids).map(({ id }) => id)).toEqual(["hidden-key", "far-7"]);
+    return steps;
+  });
+  for (const steps of counted) expect(steps).toEqual(counted[0]);
 });

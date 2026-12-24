@@ -252,7 +252,10 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   indexes of its bindings and facts). A visitor's act finds what the pack says
   of a thing, the conditions on its state, the players its media name, and whether senses matter at
   all, through the same indexes. They are kept by the
-  pack's own lists, so a map made around those lists for one act finds them again. The ordinary
+  pack's own lists, so a map made around those lists for one act finds them again. A photo or
+  recording a visitor brings extends the index and never makes the pack be walked again: a private
+  game adds it to its own list (`addVisitorItem`), and the runtime makes a list whose index lies over
+  the pack's (`withVisitorItems`). The ordinary
   `lookAsVisitor` keeps taking the possessions list and indexes it once per list.
 - In the runtime, a visitor's look is answered by the owner of their space (`SpaceDO.lookAround`),
   without waiting for its turn among acts. It reads the place the owner's journal keeps for its acts

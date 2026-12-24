@@ -8,6 +8,7 @@ import {
   broughtObjectId,
   type VisitorMap,
   withoutThing as without,
+  withVisitorItems,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "./partition-state.js";
 
@@ -268,6 +269,9 @@ const broughtMaps = new WeakMap<VisitorMap, WeakMap<readonly BroughtThing[], Vis
 function mapWithBrought(policy: VisitorMap, brought: readonly BroughtThing[]): VisitorMap {
   return {
     ...policy,
-    entities: [...policy.entities, ...brought.map((thing) => broughtItem(policy.bringing, thing))],
+    entities: withVisitorItems(
+      policy.entities,
+      brought.map((thing) => broughtItem(policy.bringing, thing)),
+    ),
   };
 }

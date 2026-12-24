@@ -2,8 +2,10 @@
 // test-seconds: 2
 // test-claim: A thing put in an open container shows in each player's look with what holds it,
 //  after a win too; a shut container, the dark or another place hides it, and taking it back
-//  leaves its holder alone in the look
+//  leaves its holder alone in the look; bringing a photo takes the same steps whatever the pack
+//  describes elsewhere
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import { countListingSteps } from "@clockgrove/kernel";
 import {
   buildWorldPack,
   decodeResource,
@@ -34,6 +36,12 @@ const chestLock = {
   word: "mariner",
   withstands: 30,
 };
+const BRINGING = {
+  level: "full",
+  search: "room",
+  photograph: { becomes: "a print", needsLight: true, perVisitor: 3, worldTotal: 9 },
+  filters: { violence: false, hate: false, badLanguage: null },
+} as const;
 let order: string[] = [];
 type Policy = ReturnType<typeof parseVisitorPolicy>;
 
@@ -45,6 +53,7 @@ async function lighthouse({
   win = false,
   lit = [] as string[],
   tools = false,
+  elsewhere = 0,
 } = {}) {
   const source = await lighthouseSource((policy: Policy) => ({
     ...policy,
@@ -92,7 +101,20 @@ async function lighthouse({
   const world = createPrivateGameWorld(
     {
       state: seeded.value.bundle.state,
-      policy: { ...policy, spaceDefinitions: validated.value.spaces },
+      policy: {
+        ...policy,
+        ...(elsewhere && {
+          bringing: BRINGING,
+          entities: [
+            ...policy.entities,
+            ...Array.from({ length: elsewhere }, (_, index) => {
+              const id = `far-${index}`;
+              return { id, name: id, description: id };
+            }),
+          ],
+        }),
+        spaceDefinitions: validated.value.spaces,
+      },
     },
     issuer,
   );
@@ -199,4 +221,22 @@ it("names no grouped light in the dark, nor a holder the dark hides", async () =
   const plain = await lighthouse({ dark: true, lit: ["beacon.hammer"] });
   expect(named(stow(plain.ada))).toEqual([["Hammer", undefined]]);
   expect(named(plain.bo.read())).toEqual([["Hammer", undefined]]);
+});
+
+it("brings photos in the same steps, however many things the pack describes elsewhere", async () => {
+  const counted: unknown[] = [];
+  for (const elsewhere of [128, 1_280, 12_800, 50_000]) {
+    const { ada } = await lighthouse({ elsewhere });
+    const bring = (item: string) =>
+      countListingSteps(() =>
+        done(ada, { kind: "bring", item, media: { kind: "photo", wordsSha256: "0".repeat(64) } }),
+      );
+    const brought = [bring("photo-1"), bring("photo-2")];
+    expect(brought.map(({ result }) => result.inventory.map(({ name }) => name))).toEqual([
+      ["Print"],
+      ["Print", "Print"],
+    ]);
+    counted.push(brought.map(({ steps }) => steps));
+  }
+  for (const steps of counted) expect(steps).toEqual(counted[0]);
 });

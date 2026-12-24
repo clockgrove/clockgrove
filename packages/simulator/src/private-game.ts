@@ -6,6 +6,7 @@ import {
 } from "@clockgrove/contracts";
 import { createWorldState, validateWorldState, type WorldState } from "@clockgrove/domain";
 import {
+  addVisitorItem,
   audibleStandingSounds,
   BROUGHT_ARCHETYPES,
   type BroughtKind,
@@ -60,6 +61,8 @@ import {
   visitorInView,
   visitorInventory,
   visitorItem,
+  visitorItemById,
+  visitorItemsOf,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
   wayHelpDenial,
@@ -1870,8 +1873,7 @@ export function createPrivateGameWorld(
   // Nothing breaks in a cave or an expedition, so there no thing has pieces.
   const breaks = !authored.game?.cave && !authored.game?.expedition;
   const derived = derivePieces(authored.entities, (breaks && authored.facts) || [], bodies);
-  // Replaced, never changed, when a visitor brings a thing: the kernel keeps indexes by policy.
-  let policy: typeof authored = derived.added.length
+  const policy: typeof authored = derived.added.length
     ? {
         ...authored,
         entities: [
@@ -1891,6 +1893,8 @@ export function createPrivateGameWorld(
       }
     : authored;
   indexVisitorMap(policy);
+  // This world's own list: a visitor's brought thing is added to it, and to its index.
+  const described = policy.entities as (typeof policy.entities)[number][];
   const { points = [], win, ranks = [], skillTests = [] } = policy.game ?? {};
   const values = new Map(points.map(({ id, value }) => [id, value ?? 1]));
   const maximumScore =
@@ -1904,13 +1908,11 @@ export function createPrivateGameWorld(
   const holdingRules = policy.game?.holdings;
   const dealer =
     holdingRules && holdingDealer(holdingRules, definition.randomState, options?.dealt);
-  const entityOf = (id: string | undefined) => policy.entities.find((item) => item.id === id);
+  const entityOf = (id: string | undefined) =>
+    id === undefined ? undefined : visitorItemById(policy, id);
   /** Names a brought thing in the policy; it is in a game only while that game's state holds it. */
   function admit(thing: Parameters<typeof broughtItem>[1]) {
-    if (entityOf(thing.objectId)) return;
-    policy = { ...policy, entities: [...policy.entities, broughtItem(policy.bringing, thing)] };
-    // Its list of things is new, so it is indexed here, as the pack was when it loaded.
-    indexVisitorMap(policy);
+    if (!entityOf(thing.objectId)) addVisitorItem(described, broughtItem(policy.bringing, thing));
   }
   /** `turn` without the brought thing `objectId`, wherever it names it. */
   function withoutBrought(turn: Turn, objectId: string): Turn {
@@ -3603,7 +3605,7 @@ export function createPrivateGameWorld(
       );
       // A group's handle burns when any of its lights here does.
       const lights = new Map<string, boolean>();
-      for (const item of policy.entities) {
+      for (const item of visitorItemsOf(policy, here.keys())) {
         const entity = here.get(item.id);
         if (!item.light || !entity) continue;
         const view = visitorItem(policy, visitor, item, true);
@@ -3618,7 +3620,6 @@ export function createPrivateGameWorld(
       const shown = new Set<string>(look.entities.map(({ id }) => placed(id)));
       const contained: Entry[] = [];
       const inView = visitorInView(policy, { state, possessions }, { personaId }, spaceId);
-      const items = new Map(policy.entities.map((item) => [item.id as string, item]));
       // How this answer names a thing in view. The dark leaves only what the visitor carries and
       // an ungrouped light in an open container.
       const nameOf = (item: (typeof policy.entities)[number]) => {
@@ -3626,13 +3627,13 @@ export function createPrivateGameWorld(
         if (!seen || (dark && !seen.held && (seen.loose || !item.light || item.group))) return;
         return visitorItem(policy, visitor, item, !dark);
       };
-      for (const item of policy.entities) {
+      for (const item of visitorItemsOf(policy, inView?.keys() ?? [])) {
         const seen = inView?.get(item.id);
         if (!seen || seen.loose || seen.held) continue;
         const view = nameOf(item);
         if (!view) continue;
         const parent = seen.entity.containment?.containerId;
-        const holder = parent && items.get(parent);
+        const holder = entityOf(parent);
         const shows = holder ? nameOf(holder) : undefined;
         if (shown.has(placed(view.id, shows?.id))) continue;
         shown.add(placed(view.id, shows?.id));
@@ -3928,18 +3929,21 @@ export function createPrivateGameWorld(
           .filter((entity) => entity.spaceId === before.spaceId)
           .map((entity) => entity.objectId),
       );
-      const taken = new Set(policy.entities.flatMap((item) => [item.id, item.name]));
+      // Read only once a thing here needs a handle of its own.
+      let taken: ReadonlySet<string> | undefined;
       const issued = new Map<string, ObjectId>();
-      policy.entities.forEach((item, index) => {
-        if (!here.has(item.id) || (lit && item.group) || !(protectedItems || item.light)) return;
+      for (const item of visitorItemsOf(policy, here)) {
+        if ((lit && item.group) || !(protectedItems || item.light)) continue;
         const view = visitorItem(policy, visitor, item, lit);
-        if (!view) return;
+        if (!view) continue;
         const resolved = resolveVisitorTarget(policy, before, visitor, view.id);
-        if (resolved.ok && resolved.objectId === item.id) return;
+        if (resolved.ok && resolved.objectId === item.id) continue;
+        taken ??= new Set(policy.entities.flatMap(({ id, name }) => [id, name]));
+        const index = policy.entities.indexOf(item);
         let handle = `visitor-object-${index}`;
         for (let n = 1; taken.has(handle); n++) handle = `visitor-object-${index}-${n}`;
         issued.set(handle, decodeOpaqueId(item.id, "ObjectId"));
-      });
+      }
       const lost = new Set<string>();
       for (const [handle, id] of issued) {
         const resolved = resolveVisitorTarget(policy, before, { ...visitor, issued }, handle);
