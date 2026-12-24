@@ -59,6 +59,11 @@ export * from "./postgres-object-history.js";
 export * from "./postgres-partition-cognition.js";
 export * from "./postgres-perceptions.js";
 export * from "./postgres-pilot-budget.js";
+export {
+  type GlancedPlace,
+  LookedPlace,
+  type PlaceGlance,
+} from "./postgres-place-glance.js";
 export * from "./postgres-place-journal.js";
 export * from "./postgres-policy-bindings.js";
 export * from "./postgres-policy-retirements.js";

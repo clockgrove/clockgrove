@@ -1,6 +1,6 @@
 // test-tier: 0
-// test-seconds: 5
-// test-claim: an act on a partition its owner keeps live gives what the same act gives on the decoded partition, and a refused or thrown one leaves the live world as it was; so does a visitor's act between them, a strike that marks a thing included, whichever of them opens the world; an act on a place with sounds and shelters puts no whole state together
+// test-seconds: 6
+// test-claim: an act on a partition its owner keeps live gives what the same act gives on the decoded partition, and a refused or thrown one leaves the live world as it was; so does a visitor's act between them, a strike that marks a thing included, whichever of them opens the world; an act on a place with sounds and shelters puts no whole state together, nor does a visitor's, nor an act that may not touch what a visitor holds, however many things are elsewhere
 import { createWorldState, parseSpatialRegion } from "@clockgrove/domain";
 import {
   observeWholeWorldChecks,
@@ -71,7 +71,10 @@ const perception = {
   },
 };
 const visitorPolicy = {
-  entities: [{ id: "den-mouth" }, { id: "nailed-down" }],
+  entities: [
+    { id: "den-mouth", name: "Den" },
+    { id: "nailed-down", name: "Board" },
+  ],
   mobility: {
     archetypes: [
       { id: "reference.shelter", mobility: "space" },
@@ -153,6 +156,7 @@ async function step(
       ...(visits && {
         visitors: {
           contentHash: behavior.contentHash,
+          spaceDefinitions: [{ id: den.spaceId, frame }],
           policy: { spaces: [{ id: den.spaceId, exits: [] }], ...policy },
         },
       }),
@@ -349,7 +353,7 @@ it("settles sounds, the graph and where a thing was from the place an act touche
   };
   const live = new LivePartition(document);
   const policy = {
-    entities: [{ id: "stone" }],
+    entities: [{ id: "stone", name: "Stone" }],
     spaces: [{ id: den.spaceId, exits: [] }],
     standingSounds: [
       {
@@ -383,4 +387,125 @@ it("settles sounds, the graph and where a thing was from the place an act touche
   expect(rest.startingThings!.get("stone")!.pose.coordinates).toEqual([x! + 9n, y!]);
   live.settle(true);
   expect(encodePartitionState(live.document)).toEqual(decoded);
+});
+
+it("steps a visitor's hands, and what may not be taken from them, by the things there alone", async () => {
+  const loose = { mobility: "world" };
+  const stone = {
+    objectId: "stone",
+    archetypeId: "reference.weather@1",
+    spaceId: den.spaceId,
+    pose: { ...den.pose, coordinates: [den.pose.coordinates[0]! + 9n, den.pose.coordinates[1]!] },
+    containment: { kind: "object", capacity: 1 },
+    physics,
+  };
+  /** A pack describing the stone, the bag and `far` things elsewhere, each reading of one counted. */
+  let inspected = 0;
+  const describing = (far: number) => ({
+    entities: [
+      { id: "stone", name: "Stone" },
+      { id: "bag", name: "Bag" },
+      ...Array.from({ length: far }, (_, index) => ({
+        name: "Far",
+        get id() {
+          inspected += 1;
+          return `zz-${String(index).padStart(5, "0")}`;
+        },
+      })),
+    ],
+    spaces: [{ id: den.spaceId, exits: [] }],
+    mobility: {
+      archetypes: [{ id: "reference.weather", ...loose, container: { open: true } }],
+      acceptsGifts: [],
+      bindings: [
+        {
+          policyId: "carry",
+          policyVersion: "1",
+          scopeType: "world",
+          scopeId: "world",
+          rules: Object.fromEntries(
+            ["pickup", "drop", "moveWithinSpace", "removeFromContainer"].map((rule) => [
+              rule,
+              "allow",
+            ]),
+          ),
+        },
+      ],
+    },
+  });
+  const hand = (kind: string, containerId?: string): Act => [
+    "visitor.mobility",
+    {
+      schemaVersion: 1,
+      action: { kind, objectId: "stone", ...(containerId === undefined ? {} : { containerId }) },
+    },
+  ];
+  const put: Act = ["containment.put", { schemaVersion: 1, objectId: "stone", containerId: "bag" }];
+  const unpacked = hand("removeFromContainer", "bag");
+  const nothing: readonly object[] = [];
+  const held = [{ objectId: "stone", holder: { kind: "persona", personaId: visitor.personaId } }];
+  const counted: unknown[] = [];
+  for (const far of [16, 1_600]) {
+    let document: LivePartition["document"] = {
+      state: createWorldState({
+        ...birth,
+        entities: [
+          ...start.entities,
+          stone,
+          { ...stone, objectId: "bag" },
+          ...Array.from({ length: far }, (_, index) => ({
+            ...stone,
+            objectId: `zz-${String(index).padStart(5, "0")}`,
+            spaceId: `far-${index % 4}`,
+          })),
+        ],
+      } as never),
+      schedules: base.schedules,
+      randomState: serializeNamedRandomState(base.randomState),
+    };
+    const live = new LivePartition(document);
+    const policy = describing(far);
+    const steps: unknown[] = [];
+    for (const [index, [act, possessions, outcome]] of (
+      [
+        [hand("pickup"), nothing, "committed"],
+        [hand("pickup"), held, "rejected"],
+        [put, held, "rejected"],
+        [settle("den-mouth", 2), held, "rejected"],
+        [hand("drop"), held, "committed"],
+        [put, nothing, "committed"],
+        [unpacked, nothing, "committed"],
+      ] as const
+    ).entries()) {
+      const facts = { holdings: { possessions, presentPersonas: [] } };
+      const plain = await step(`hand-${index}`, act, document, undefined, { policy, facts });
+      const before = live.steps();
+      inspected = 0;
+      const { state, rowChanges, perceiverSpaces, ...rest } = await step(
+        `hand-${index}`,
+        act,
+        // The live world's own state is not read: it would be put together.
+        document,
+        live,
+        { policy, facts },
+      );
+      live.settle(rest.outcome === "committed");
+      const { state: decoded, ...expected } = plain;
+      expect(rest).toEqual(expected);
+      expect(`${index} ${rest.outcome}`).toBe(`${index} ${outcome}`);
+      const after = live.steps()!;
+      expect(after.materialized).toBe(0);
+      // The pack was indexed by the first act: no act reads what it says of the things elsewhere.
+      expect(inspected).toBe(0);
+      if (before) steps.push([after.reads - before.reads, after.hashed - before.hashed]);
+      if (decoded === undefined) continue;
+      expect(state!.stateHash).toBe(decoded.stateHash);
+      // Who holds a thing is the possessions' to say; where it stands is its own row's.
+      const moved = act === put || act === unpacked;
+      expect(rowChanges!.put.map(({ key }) => key)).toEqual(moved ? ["stone"] : []);
+      document = decodePartitionState(decoded);
+    }
+    counted.push(steps);
+  }
+  expect(counted[1]).toEqual(counted[0]);
 });

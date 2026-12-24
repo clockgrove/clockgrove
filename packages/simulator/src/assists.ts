@@ -12,6 +12,7 @@ import {
   visitorHandle,
   visitorInView,
   visitorItem,
+  visitorItemsOf,
 } from "@clockgrove/kernel";
 import type { GameAction, GameAnswer, PrivateGameDefinition } from "./private-game.js";
 
@@ -118,8 +119,7 @@ export function sceneItems(
       .map((entity) => entity.objectId),
   );
   const lit = !visitorDark(policy, look.spaceId, state, visitor.senses);
-  return policy.entities.flatMap((item) => {
-    if (!local.has(item.id)) return [];
+  return visitorItemsOf(policy, local).flatMap((item) => {
     const view = visitorItem(policy, visitor, item, lit);
     // In the light a group reads as one thing, unless this one was shown to the visitor.
     if (view && view.id !== visitorHandle(policy, item)) return [];

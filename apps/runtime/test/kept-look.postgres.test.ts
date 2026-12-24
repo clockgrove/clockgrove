@@ -1,0 +1,265 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: A visitor's look answered from the place its owner keeps is the look of the whole partition read from PostgreSQL, in the dark and the light, after every kind of visitor act and for each visitor, and reads no partition row; it waits for the write of the acts it shows and of no later one, never shows one whose write failed, and reads the place whole once when another writer moved it
+import { KeptState, LivePartition } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { type PostgreSqlClient, PostgreSqlPlaceJournal } from "@clockgrove/persistence";
+import { expect, it, vi } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { KeptLooks } from "../src/kept-looks.js";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { testPlayerCaller } from "./trusted-context.js";
+import { visitorFixture } from "./visitor-fixture.js";
+import { type DatabaseFixture, withClient } from "./world-fixture.js";
+
+type Visitors = Awaited<ReturnType<typeof visitorFixture>>;
+
+it("looks at the place its owner keeps, reading no partition row", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture, "dark-carrying");
+    const { sql, submit, target, route, identity, authorization } = world;
+    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','alice');
+      INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+      SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',roles,grants,privacy_ceiling,now()
+        FROM clockgrove.world_memberships WHERE principal_id='reader'`);
+    const alice: Visitors["identity"] = {
+      principalId: decodeOpaqueId("alice", "PrincipalId"),
+      worldMembershipId: decodeOpaqueId("alice-member", "WorldMembershipId"),
+      personaId: decodeOpaqueId("alice-persona", "WorldPersonaId"),
+    };
+    const { tenantId, worldId, timelineId } = target;
+    const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
+    const contextOf = (visitor: Visitors["identity"]) =>
+      constructTrustedExecutionContext({
+        version: 1,
+        ...scope,
+        ...visitor,
+        ...testPlayerCaller,
+        roles: ["member"],
+        grants: ["runtime:world-command", "runtime:world-observe"],
+        privacyCeiling: authorization.privacyCeiling,
+        correlationId: "look",
+        requestId: "look",
+        codeVersion: "test",
+        protocolVersion: 1,
+      });
+    await withClient(fixture.environment, async (raw: PostgreSqlClient) => {
+      let whole = 0;
+      const client: PostgreSqlClient = {
+        query: (text, values) => {
+          if (text.includes("read_partition_rows")) whole += 1;
+          return raw.query(text, values);
+        },
+      };
+      let hold: Promise<void> | undefined;
+      const journal = new PostgreSqlPlaceJournal((work) => withClient(fixture.environment, work), {
+        ownerGeneration: 0n,
+        testHooks: { beforeWrite: async () => hold },
+      });
+      let acts: PostgreSqlPlaceJournal | undefined = journal;
+      const kept = new KeptLooks(() => acts);
+      const owner = new PostgreSqlCommandOwner(client);
+      const act = (
+        key: string,
+        input?: string | object,
+        type?: string,
+        visitor = identity,
+        through = journal.forAct({}),
+      ) => submit(key, input, null, visitor, type, undefined, through);
+      const revision = async () =>
+        BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
+      const carry = async (key: string, action: object, visitor = identity) =>
+        submit(key, action, await revision(), visitor, undefined, undefined, journal);
+      /** Both visitors' looks from the kept place, each the look of the whole partition. */
+      const looks = async (rowsRead = 0) => {
+        const seen = [];
+        for (const visitor of [identity, alice]) {
+          const context = contextOf(visitor);
+          const before = whole;
+          const look = await owner.look(scope, context, kept);
+          expect(whole - before).toBe(rowsRead);
+          expect(look).toEqual(await owner.look(scope, context));
+          seen.push(look);
+        }
+        return seen;
+      };
+
+      // Nobody has joined: the place is read whole, as there is none to keep.
+      await looks(1);
+      await act("join");
+      await act("alice-join", undefined, undefined, alice);
+      const sense = (kind: string, objectId?: string) => ({
+        action: { kind, ...(objectId && { target: objectId }) },
+      });
+      const [dark] = await looks();
+      expect(dark).toMatchObject({ name: "Darkness", entities: [] });
+      await act("hear", sense("listen"), "visitor.sense");
+      await act("alice-hears", sense("listen"), "visitor.sense", alice);
+      await looks();
+      await act("light", sense("light", "beacon.hammer"), "visitor.sense");
+      const [lit] = await looks();
+      expect(lit).not.toMatchObject({ name: "Darkness" });
+      expect(lit).toHaveProperty("soundChanges.length", 1);
+      const axe = "visitor-object-9";
+      await carry("take", { kind: "pickup", objectId: axe });
+      expect((await looks())[0]).toMatchObject({ inventory: [axe] });
+      await carry("give", {
+        kind: "give",
+        objectId: axe,
+        recipient: { kind: "persona", personaId: alice.personaId },
+      });
+      expect((await looks())[1]).toMatchObject({ inventory: [expect.any(String)] });
+      await act("north", "north");
+      expect((await looks())[0]).toMatchObject({ spaceId: "beacon.gallery" });
+
+      // Every look so far read the partition's things through the place, never put together whole.
+      const glanced = vi.spyOn(LivePartition.prototype, "glance");
+      await looks();
+      const live = glanced.mock.contexts[0] as LivePartition;
+      const { materialized } = live.steps()!;
+      await owner.look(scope, contextOf(identity), kept);
+      expect(live.steps()!.materialized).toBe(materialized);
+      glanced.mockRestore();
+
+      // An act in memory whose write is held is shown only once it is committed.
+      const gate = Promise.withResolvers<void>();
+      hold = gate.promise;
+      const stepped = Promise.withResolvers<void>();
+      const snuffing = act(
+        "snuff",
+        sense("extinguish", "beacon.hammer"),
+        "visitor.sense",
+        alice,
+        journal.forAct({ stepped: () => stepped.resolve() }),
+      );
+      await stepped.promise;
+      let answered = false;
+      const waiting = owner.look(scope, contextOf(alice), kept).finally(() => {
+        answered = true;
+      });
+      await sql("SELECT pg_sleep(0.3)");
+      expect(answered).toBe(false);
+      hold = undefined;
+      gate.resolve();
+      expect((await snuffing).outcome).toBe("committed");
+      expect(await waiting).toMatchObject({ name: "Darkness" });
+
+      // Later acts written on the same connection do not keep a look waiting for them.
+      const [first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const committed = vi.spyOn(kept, "committed");
+      const walking = async (key: string, exit: string) => {
+        const inMemory = Promise.withResolvers<void>();
+        const through = journal.forAct({ stepped: () => inMemory.resolve() });
+        const answer = act(key, exit, undefined, identity, through);
+        await inMemory.promise;
+        return { answer };
+      };
+      hold = first.promise;
+      const earlier = await walking("back-south", "south");
+      const between = owner.look(scope, contextOf(alice), kept);
+      await vi.waitFor(() => expect(committed).toHaveBeenCalledTimes(1));
+      const later = await walking("north-again", "north");
+      hold = second.promise;
+      first.resolve();
+      expect(await between).toMatchObject({ name: "Darkness" });
+      hold = undefined;
+      second.resolve();
+      await Promise.all([earlier.answer, later.answer]);
+
+      // A step held for the act that follows it is waited for too, and the place is not read whole.
+      const group = { speculative: false };
+      const heldStep = Promise.withResolvers<void>();
+      const holding = act(
+        "held-light",
+        sense("light", "beacon.hammer"),
+        "visitor.sense",
+        alice,
+        journal.forAct({ group, followed: true, stepped: () => heldStep.resolve() }),
+      );
+      await heldStep.promise;
+      const wholeBefore = whole;
+      const held = owner.look(scope, contextOf(alice), kept);
+      await vi.waitFor(() => expect(committed).toHaveBeenCalledTimes(2));
+      journal.release(group);
+      expect(await held).not.toMatchObject({ name: "Darkness" });
+      expect(whole).toBe(wholeBefore);
+      expect((await holding).outcome).toBe("committed");
+      committed.mockRestore();
+      await act("snuff-again", sense("extinguish", "beacon.hammer"), "visitor.sense", alice);
+
+      // An act whose write fails never happened, and the look that waited for it does not show it.
+      const failing = Promise.withResolvers<void>();
+      hold = failing.promise;
+      const lighting = Promise.withResolvers<void>();
+      const lost = act(
+        "light-lost",
+        sense("light", "beacon.hammer"),
+        "visitor.sense",
+        alice,
+        journal.forAct({ stepped: () => lighting.resolve() }),
+      ).catch((error: unknown) => error);
+      await lighting.promise;
+      const unshown = owner.look(scope, contextOf(alice), kept);
+      hold = undefined;
+      failing.reject(new Error("the write is lost"));
+      expect(await lost).toMatchObject({ message: "the write is lost" });
+      expect(await unshown).toMatchObject({ name: "Darkness" });
+
+      // Another writer commits first, taking the sequence and revision a held act expects: the look
+      // of who lost the axe waits for that act's write, which fails, and shows what was committed.
+      const pickUp = { kind: "pickup", objectId: axe };
+      await carry("alice-drops", { ...pickUp, kind: "drop" }, alice);
+      await act("south-for-axe", "south");
+      await act("hear-axe", sense("listen"), "visitor.sense");
+      const racing = Promise.withResolvers<void>();
+      hold = racing.promise;
+      const expected = await revision();
+      const reached = Promise.withResolvers<void>();
+      const losing = submit(
+        "lost-take",
+        pickUp,
+        expected,
+        identity,
+        undefined,
+        undefined,
+        journal.forAct({ stepped: () => reached.resolve() }),
+      ).catch((error: unknown) => error);
+      await reached.promise;
+      expect((await submit("won-take", pickUp, expected, alice)).outcome).toBe("committed");
+      let shown = false;
+      const loser = owner.look(scope, contextOf(identity), kept).finally(() => {
+        shown = true;
+      });
+      await sql("SELECT pg_sleep(0.3)");
+      expect(shown).toBe(false);
+      hold = undefined;
+      racing.resolve();
+      expect(await loser).toMatchObject({ inventory: [] });
+      await losing;
+      await looks();
+
+      // Another writer moved the place on: the acts' memory is behind, and one look reads the place
+      // whole. The looks after it read what that look kept.
+      await submit("elsewhere", sense("light", "beacon.hammer"), null, alice, "visitor.sense");
+      const before = whole;
+      const context = contextOf(alice);
+      const again = await owner.look(scope, context, kept);
+      expect(whole - before).toBe(1);
+      expect(again).not.toMatchObject({ name: "Darkness" });
+      await looks();
+      // The next act reloads the acts' memory, and looks come from it again.
+      await act("snuff-last", sense("extinguish", "beacon.hammer"), "visitor.sense", alice);
+      expect((await looks())[1]).toMatchObject({ name: "Darkness" });
+      const lookedPlace = vi.spyOn(KeptState.prototype, "glance");
+      await looks();
+      expect(lookedPlace).not.toHaveBeenCalled();
+      lookedPlace.mockRestore();
+      // An owner whose acts' memory is gone keeps what a look read whole.
+      acts = undefined;
+      await owner.look(scope, context, kept);
+      await looks();
+    });
+  });
+});

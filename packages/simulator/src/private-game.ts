@@ -7,6 +7,7 @@ import {
 } from "@clockgrove/contracts";
 import { createWorldState, validateWorldState, type WorldState } from "@clockgrove/domain";
 import {
+  addVisitorItem,
   audibleStandingSounds,
   BROUGHT_ARCHETYPES,
   type BroughtKind,
@@ -34,7 +35,9 @@ import {
   type HelpKind,
   heardStandingSounds,
   helperDenial,
+  indexVisitorMap,
   isBroughtArchetype,
+  issuedVisitorHandle,
   type LadenEffects,
   type LiveDecisionRecord,
   LOAD_WORDS,
@@ -61,6 +64,8 @@ import {
   visitorInView,
   visitorInventory,
   visitorItem,
+  visitorItemById,
+  visitorItemsOf,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
   wayHelpDenial,
@@ -1907,8 +1912,7 @@ export function createPrivateGameWorld(
   // Nothing breaks in a cave or an expedition, so there no thing has pieces.
   const breaks = !authored.game?.cave && !authored.game?.expedition;
   const derived = derivePieces(authored.entities, (breaks && authored.facts) || [], bodies);
-  // Replaced, never changed, when a visitor brings a thing: the kernel keeps indexes by policy.
-  let policy: typeof authored = derived.added.length
+  const policy: typeof authored = derived.added.length
     ? {
         ...authored,
         entities: [
@@ -1927,6 +1931,9 @@ export function createPrivateGameWorld(
         }),
       }
     : authored;
+  indexVisitorMap(policy);
+  // This world's own list: a visitor's brought thing is added to it, and to its index.
+  const described = policy.entities as (typeof policy.entities)[number][];
   const { points = [], win, ranks = [], skillTests = [] } = policy.game ?? {};
   const values = new Map(points.map(({ id, value }) => [id, value ?? 1]));
   const maximumScore =
@@ -1940,11 +1947,11 @@ export function createPrivateGameWorld(
   const holdingRules = policy.game?.holdings;
   const dealer =
     holdingRules && holdingDealer(holdingRules, definition.randomState, options?.dealt);
-  const entityOf = (id: string | undefined) => policy.entities.find((item) => item.id === id);
+  const entityOf = (id: string | undefined) =>
+    id === undefined ? undefined : visitorItemById(policy, id);
   /** Names a brought thing in the policy; it is in a game only while that game's state holds it. */
   function admit(thing: Parameters<typeof broughtItem>[1]) {
-    if (!entityOf(thing.objectId))
-      policy = { ...policy, entities: [...policy.entities, broughtItem(policy.bringing, thing)] };
+    if (!entityOf(thing.objectId)) addVisitorItem(described, broughtItem(policy.bringing, thing));
   }
   /** `turn` without the brought thing `objectId`, wherever it names it. */
   function withoutBrought(turn: Turn, objectId: string): Turn {
@@ -3204,8 +3211,8 @@ export function createPrivateGameWorld(
         senses = replayVisitorSense(senses, { kind: "discovered", personaId: by, objectId });
     }
     const shown = shared
-      ? policy.entities.flatMap(({ id, discoverBy }) => {
-          if (!discoverBy || !carried.has(decodeOpaqueId(id, "ObjectId"))) return [];
+      ? visitorItemsOf(policy, carried.keys()).flatMap(({ id, discoverBy }) => {
+          if (!discoverBy) return [];
           const seed = state.entities.find(({ objectId }) => objectId === id);
           const now = turn.state.entities.find(({ objectId }) => objectId === id);
           return seed && now && now.spaceId !== seed.spaceId ? [now.objectId] : [];
@@ -3551,7 +3558,7 @@ export function createPrivateGameWorld(
     }
     function publicId(id: string) {
       const { spaceId, state, senses } = current();
-      const item = policy.entities.find((item) => item.id === id);
+      const item = entityOf(id);
       if (!item?.discoverBy && !item?.group) return decodeOpaqueId(id, "ObjectId");
       // Only a discovered individual can have been held or scored.
       return visitorItem(
@@ -3582,7 +3589,7 @@ export function createPrivateGameWorld(
       const lit = !visitorDark(policy, spaceId, state, senses);
       const entries: GameAnswer["inventory"][number][] = [];
       for (const id of visitorInventory(possessions, personaId)) {
-        const item = policy.entities.find((item) => item.id === id);
+        const item = entityOf(id);
         if (!item) continue;
         const view = visitorItem(policy, { personaId, senses }, item, lit);
         if (!view) continue;
@@ -3637,7 +3644,7 @@ export function createPrivateGameWorld(
       );
       // A group's handle burns when any of its lights here does.
       const lights = new Map<string, boolean>();
-      for (const item of policy.entities) {
+      for (const item of visitorItemsOf(policy, here.keys())) {
         const entity = here.get(item.id);
         if (!item.light || !entity) continue;
         const view = visitorItem(policy, visitor, item, true);
@@ -3652,7 +3659,6 @@ export function createPrivateGameWorld(
       const shown = new Set<string>(look.entities.map(({ id }) => placed(id)));
       const contained: Entry[] = [];
       const inView = visitorInView(policy, { state, possessions }, { personaId }, spaceId);
-      const items = new Map(policy.entities.map((item) => [item.id as string, item]));
       // How this answer names a thing in view. The dark leaves only what the visitor carries and
       // an ungrouped light in an open container.
       const nameOf = (item: (typeof policy.entities)[number]) => {
@@ -3660,13 +3666,13 @@ export function createPrivateGameWorld(
         if (!seen || (dark && !seen.held && (seen.loose || !item.light || item.group))) return;
         return visitorItem(policy, visitor, item, !dark);
       };
-      for (const item of policy.entities) {
+      for (const item of visitorItemsOf(policy, inView?.keys() ?? [])) {
         const seen = inView?.get(item.id);
         if (!seen || seen.loose || seen.held) continue;
         const view = nameOf(item);
         if (!view) continue;
         const parent = seen.entity.containment?.containerId;
-        const holder = parent && items.get(parent);
+        const holder = entityOf(parent);
         const shows = holder ? nameOf(holder) : undefined;
         if (shown.has(placed(view.id, shows?.id))) continue;
         shown.add(placed(view.id, shows?.id));
@@ -3962,18 +3968,15 @@ export function createPrivateGameWorld(
           .filter((entity) => entity.spaceId === before.spaceId)
           .map((entity) => entity.objectId),
       );
-      const taken = new Set(policy.entities.flatMap((item) => [item.id, item.name]));
       const issued = new Map<string, ObjectId>();
-      policy.entities.forEach((item, index) => {
-        if (!here.has(item.id) || (lit && item.group) || !(protectedItems || item.light)) return;
+      for (const item of visitorItemsOf(policy, here)) {
+        if ((lit && item.group) || !(protectedItems || item.light)) continue;
         const view = visitorItem(policy, visitor, item, lit);
-        if (!view) return;
+        if (!view) continue;
         const resolved = resolveVisitorTarget(policy, before, visitor, view.id);
-        if (resolved.ok && resolved.objectId === item.id) return;
-        let handle = `visitor-object-${index}`;
-        for (let n = 1; taken.has(handle); n++) handle = `visitor-object-${index}-${n}`;
-        issued.set(handle, decodeOpaqueId(item.id, "ObjectId"));
-      });
+        if (resolved.ok && resolved.objectId === item.id) continue;
+        issued.set(issuedVisitorHandle(policy, item), decodeOpaqueId(item.id, "ObjectId"));
+      }
       const lost = new Set<string>();
       for (const [handle, id] of issued) {
         const resolved = resolveVisitorTarget(policy, before, { ...visitor, issued }, handle);
@@ -4676,7 +4679,7 @@ export function createPrivateGameWorld(
         },
       ) {
         // Private games have no confirmation step for irreversible strikes.
-        const rule = policy.entities.find((item) => item.id === pair.targetId);
+        const rule = entityOf(pair.targetId);
         if (rule?.irreversible || rule?.irreversibleUses?.includes("strike")) return;
         // A mark is a strike, so it takes the know-how a strike on the target takes.
         if (lacking(before, holderOf({ guestId }), "strike", pair.targetId)) return;
@@ -4705,8 +4708,8 @@ export function createPrivateGameWorld(
         menu = choices;
         marks(pair, choices);
         descriptions = {
-          tool: describe(policy.entities.find((item) => item.id === pair.toolId)!),
-          target: describe(policy.entities.find((item) => item.id === pair.targetId)!),
+          tool: describe(entityOf(pair.toolId)!),
+          target: describe(entityOf(pair.targetId)!),
         };
       } else {
         menu = visitorRefereeDiscoveryChoices(policy, before, visitor);
@@ -4716,7 +4719,7 @@ export function createPrivateGameWorld(
           views.set(item.id, item);
         for (const discovery of visitor.senses.discoveries) {
           if (discovery.personaId !== personaId) continue;
-          const rule = policy.entities.find((entity) => entity.id === discovery.objectId);
+          const rule = entityOf(discovery.objectId);
           if (!rule) continue;
           const view = visitorItem(policy, visitor, rule, light !== "dark");
           if (view && !views.has(view.id)) views.set(view.id, view);
@@ -4724,7 +4727,7 @@ export function createPrivateGameWorld(
         const things = [...views.values()].flatMap((item) => {
           const resolved = resolve(item.id);
           if (!resolved.ok) return [];
-          const rule = policy.entities.find((entity) => entity.id === resolved.objectId);
+          const rule = entityOf(resolved.objectId);
           return [{ item, id: resolved.objectId, rule }];
         });
         for (const tool of things) {
@@ -4793,7 +4796,7 @@ export function createPrivateGameWorld(
         const tool = resolve(act.toolId);
         const target = resolve(act.targetId);
         if (!tool.ok || !target.ok) return false;
-        const rule = policy.entities.find((item) => item.id === target.objectId);
+        const rule = entityOf(target.objectId);
         if (rule?.irreversible || rule?.irreversibleUses?.includes(act.use)) return true;
         const result = decideVisitorUse(policy, before, visitorOf(before), {
           ...act,
@@ -6253,9 +6256,7 @@ export function createPrivateGameWorld(
             !result.facts.some((fact) => fact.kind === "light-changed")
           ) {
             const target = resolveVisitorTarget(policy, before, visitor, action.target);
-            const { name } = policy.entities.find(
-              (item) => target.ok && item.id === target.objectId,
-            )!;
+            const { name } = entityOf(target.ok ? target.objectId : undefined)!;
             return {
               ok: false,
               code: "light-unchanged",
@@ -6764,7 +6765,7 @@ export function createPrivateGameWorld(
           // A hidden thing this visitor has not found is never called back, so a recall tells
           // them nothing of it.
           const known = (objectId: string) =>
-            !policy.entities.some(({ id, discoverBy }) => id === objectId && discoverBy) ||
+            !entityOf(objectId)?.discoverBy ||
             before.senses.discoveries.some(
               (found) => found.personaId === personaId && found.objectId === objectId,
             );
@@ -6795,7 +6796,7 @@ export function createPrivateGameWorld(
           const pick = (among: readonly (readonly [string, WorldPersonaId])[]) =>
             among.find(([objectId]) => objectId === input.objectId) ??
             among.find(([objectId]) => {
-              const item = policy.entities.find(({ id }) => id === objectId);
+              const item = entityOf(objectId);
               return item !== undefined && item.name.trim().toLowerCase() === wanted;
             });
           // A game saved before a recall kept unfound hidden things back replays its recalls of
@@ -7488,7 +7489,7 @@ export function createPrivateGameWorld(
           : undefined;
       if (
         recalledThing !== undefined &&
-        policy.entities.some(({ id, discoverBy }) => id === recalledThing && discoverBy) &&
+        entityOf(recalledThing)?.discoverBy &&
         !current().senses.discoveries.some(
           (found) => found.personaId === personaId && found.objectId === recalledThing,
         )
@@ -7510,8 +7511,7 @@ export function createPrivateGameWorld(
         }
       const id = [...touched(entry.event, entry.facts)].find((id) => mine.has(id));
       // A thing this visitor never found is "something" they are told changed, never its name.
-      const item =
-        id === undefined || !found(id) ? undefined : policy.entities.find((item) => item.id === id);
+      const item = id === undefined || !found(id) ? undefined : entityOf(id);
       return told(didTo(item, entry.event, entry.facts));
     }
     /** The standing sound changes an act by this visitor, journaled at `cause`, makes each member hear. */
@@ -7621,7 +7621,7 @@ export function createPrivateGameWorld(
       for (const [other, spaceId] of moves)
         causes.push({ cause, event: { kind: "moved", spaceId }, by: other });
       if (event.kind === "recalled" && members.some((member) => member.guestId === event.from)) {
-        const item = policy.entities.find(({ id }) => id === event.objectId)!;
+        const item = entityOf(event.objectId)!;
         const thing = reading(item);
         journal.push({
           kind: "recalled",

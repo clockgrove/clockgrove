@@ -90,6 +90,11 @@ export interface VisitorMap {
       readonly mediaId?: string;
     };
   })[];
+  /**
+   * What visitors brought into a hosted world (`broughtItem`), as if it followed `entities`. It is
+   * a list of its own so that a new one never copies the pack's; the index of a map's items covers both.
+   */
+  readonly brought?: VisitorMap["entities"];
 }
 
 /** Facts recorded for one persona in a single timeline, in journal order. */

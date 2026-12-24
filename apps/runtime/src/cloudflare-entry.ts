@@ -353,6 +353,7 @@ import {
   PostgreSqlCommandOwner,
   unwrapWorldCommandRpc,
   type WorldCommandInput,
+  WorldOwnerUnavailableError,
   worldAuthorization,
 } from "./world-commands.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
@@ -1726,6 +1727,25 @@ async function submitOwnedWorldCommand(
   );
 }
 
+/** A live world's look, from the space owner that keeps its place in memory. */
+async function lookFromOwner(
+  env: Pick<RuntimeEnvironment, "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT">,
+  scope: RuntimeScope,
+  context: TrustedContext,
+) {
+  const route = await runtimeRouteName("space", scope);
+  return unwrapWorldCommandRpc(
+    await callWorldOwner(() =>
+      durableObject(env, env.SPACE_DO, route).lookAround!(
+        scope,
+        context,
+        currentTrace()?.traceId,
+        currentTrace()?.spanId,
+      ),
+    ),
+  );
+}
+
 /** Sets offers (0086); the engine never calls their checkout URL, so they need no secret. */
 export function composeWorldOffers(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
@@ -2225,6 +2245,7 @@ export interface RuntimeEnvironment {
           | "runtimeState"
           | "fetch"
           | "advanceLocalClock"
+          | "lookAround"
           | "withdrawGoneMedia"
         >
       >
@@ -4020,8 +4041,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       },
       worldCommands: {
         look: async (scope, context) => {
-          if (scope.timelineId.startsWith("branch:"))
-            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          if (!scope.timelineId.startsWith("branch:"))
+            try {
+              return await lookFromOwner(env, scope, context);
+            } catch (error) {
+              // A look only reads, so with its owner out of reach it reads PostgreSQL itself.
+              if (!(error instanceof WorldOwnerUnavailableError)) throw error;
+            }
+          else await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.look(scope, context),
           );

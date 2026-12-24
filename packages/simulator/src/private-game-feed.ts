@@ -1,6 +1,12 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import { type VisitorMap, type VisitorSenses, visitorDark, visitorItem } from "@clockgrove/kernel";
+import {
+  type VisitorMap,
+  type VisitorSenses,
+  visitorDark,
+  visitorItem,
+  visitorItemById,
+} from "@clockgrove/kernel";
 import { forcingHeard, forcingWords } from "./fastenings.js";
 import type {
   PrivateGameLight,
@@ -165,7 +171,7 @@ export function witnessNamed(
   const now = placeLight(policy, here, after);
   const lit = was !== "dark" || now !== "dark";
   const thing = (id: string) => {
-    const item = policy.entities.find((item) => item.id === id);
+    const item = visitorItemById(policy, id);
     const view =
       item &&
       visitorItem(policy, { personaId: observer.personaId, senses: after.senses }, item, lit);

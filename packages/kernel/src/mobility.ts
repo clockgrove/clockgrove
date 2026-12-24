@@ -13,7 +13,7 @@ import {
   VISITOR_BODY_KIND,
   wayDenial,
 } from "./carrying.js";
-import { type VisitorSenses, visitorTargetDenial } from "./visitor-senses.js";
+import { type VisitorSenses, visitorItemById, visitorTargetDenial } from "./visitor-senses.js";
 
 type Holder =
   | { readonly kind: "persona"; readonly personaId: WorldPersonaId }
@@ -146,13 +146,42 @@ export function visitorInventory(possessions: readonly Possession[], personaId: 
     .sort();
 }
 
+interface PlacedBinding {
+  readonly binding: Binding;
+  readonly position: number;
+}
+type BindingIndex = ReadonlyMap<
+  Binding["scopeType"],
+  ReadonlyMap<string, readonly PlacedBinding[]>
+>;
+const bindingIndexes = new WeakMap<readonly Binding[], BindingIndex>();
+
+/** A pack's bindings by scope, built once per pack, so an act reads only those on what it touches. */
+function bindingsOf(bindings: readonly Binding[]): BindingIndex {
+  const index = bindingIndexes.get(bindings);
+  if (index !== undefined) return index;
+  const built = new Map<Binding["scopeType"], Map<string, PlacedBinding[]>>();
+  for (const [position, binding] of bindings.entries()) {
+    const scopes = built.get(binding.scopeType) ?? new Map<string, PlacedBinding[]>();
+    built.set(binding.scopeType, scopes);
+    scopes.set(binding.scopeId, [...(scopes.get(binding.scopeId) ?? []), { binding, position }]);
+  }
+  bindingIndexes.set(bindings, built);
+  return built;
+}
+
+/** Builds the index of a pack's bindings; `indexVisitorMap` calls it. */
+export function indexVisitorBindings({ mobility }: Pick<InstalledMap, "mobility">): void {
+  if (mobility !== undefined) bindingsOf(mobility.bindings);
+}
+
 function resolve(
   policy: InstalledMap,
   visitor: Visitor,
   action: MobilityAction,
   objects: readonly WorldEntity[],
 ) {
-  const bindings = policy.mobility?.bindings ?? [];
+  const bindings = bindingsOf(policy.mobility?.bindings ?? []);
   const spaces = new Map<string, Map<number, InstalledSpace>>();
   for (const space of policy.spaceDefinitions) {
     const versions = spaces.get(space.id) ?? new Map<number, InstalledSpace>();
@@ -180,9 +209,12 @@ function resolve(
     includeAncestry(visitor.spaceId) &&
     (action.kind !== "crossSpace" || includeAncestry(action.spaceId));
   const matching = (type: Binding["scopeType"], ids: readonly string[]) =>
-    bindings.filter((b) => b.scopeType === type && ids.includes(b.scopeId));
+    [...new Set(ids)]
+      .flatMap((id) => bindings.get(type)?.get(id) ?? [])
+      .sort((left, right) => left.position - right.position)
+      .map(({ binding }) => binding);
   const chain = [
-    ...bindings.filter((b) => b.scopeType === "world"),
+    ...matching("world", [...(bindings.get("world")?.keys() ?? [])]),
     ...matching(
       "space",
       [...rooms].map((room) => room.id),
@@ -285,7 +317,7 @@ export function decideVisitorMobility(
   const local = (entity: WorldEntity) =>
     entity.spaceId === spaceId &&
     (!entity.lifecycle || entity.lifecycle.status === "active") &&
-    policy.entities.some(({ id }) => id === entity.objectId);
+    visitorItemById(policy, entity.objectId) !== undefined;
   const profile = (entity: WorldEntity) =>
     mobility?.archetypes.find(({ id }) => id === archetype(entity));
   if (
