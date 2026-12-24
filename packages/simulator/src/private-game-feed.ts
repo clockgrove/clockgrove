@@ -76,7 +76,15 @@ export type WitnessedDeed =
   | { readonly kind: "claim" | "restore"; readonly objectId: string }
   /** `subject` names the exit ("the way north") or the thing as the actor saw it. */
   | { readonly kind: "unfasten" | "fasten" | "force"; readonly subject: string }
-  | { readonly kind: "brace"; readonly objectId: string; readonly exit: string };
+  | { readonly kind: "brace"; readonly objectId: string; readonly exit: string }
+  /** A held piece shown or passed to one visitor; `piece` is its reading, for that visitor only. */
+  | {
+      readonly kind: "show" | "pass";
+      readonly piece: string;
+      readonly recipient: PrivateGamePerson;
+    }
+  /** A held piece played for everyone at the place. */
+  | { readonly kind: "play"; readonly piece: string };
 
 interface World {
   readonly state: WorldState;
@@ -112,7 +120,7 @@ export function placeLight(
   return visitorDark(policy, spaceId, state, senses) ? "dark" : "lantern";
 }
 
-const BECAME: Readonly<Record<string, string>> = {
+export const BECAME: Readonly<Record<string, string>> = {
   marked: "was marked",
   cracked: "cracked",
   broken: "broke",
@@ -217,6 +225,20 @@ export function witnessNamed(
             ? { kind: "speech", speaker: person, text: deed.text, private: true }
             : { kind: "act", person, text: `${who} whispered to ${deed.recipient.name}.` },
       });
+    else if (deed.kind === "show" || deed.kind === "pass") {
+      const verb = deed.kind === "show" ? "showed" : "passed";
+      seen.push({
+        perception: {
+          kind: "act",
+          person,
+          text:
+            observer.id === deed.recipient.id
+              ? `${who} ${verb} you ${deed.piece}.`
+              : `${who} ${verb} ${deed.recipient.name} something hidden.`,
+        },
+      });
+    } else if (deed.kind === "play")
+      seen.push({ perception: { kind: "act", person, text: `${who} played ${deed.piece}.` } });
     else if (lit) {
       const text = told();
       const became = changed.flatMap(({ objectId, step }) => {

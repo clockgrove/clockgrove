@@ -18,6 +18,7 @@ export type { CaveEvent } from "./cave.js";
 export type { SharedMember } from "./cave-game.js";
 export type { CaveChooser, CaveRecord } from "./cave-session.js";
 export { GENESIS_BUNDLE_KIND, SIMULATOR_VERSION } from "./constants.js";
+export type { ElementChange } from "./elements.js";
 export type {
   ExpeditionAction,
   ExpeditionEvent,
@@ -84,6 +85,8 @@ export {
   type SkillTry,
   type ThingChange,
   type ThingHistory,
+  type WhyChain,
+  type WhyStep,
 } from "./private-game.js";
 export {
   CHARACTER_MEMORY_LINES,
@@ -102,6 +105,7 @@ export {
   type WitnessedDeed,
   witness,
 } from "./private-game-feed.js";
+export type { DealStart } from "./private-game-holdings.js";
 export {
   createRoundTable,
   type OrderOutcome,

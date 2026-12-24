@@ -114,7 +114,7 @@ Refusals: `not-held` (the tool must be carried), `target-unreachable`, `same-obj
 
 Every change cites the act that caused it: its position in the game's journal, its kind and the
 acting visitor. The change also records:
-- how it happened: `blow`, `fall`, `load`, `wear`, `mend` or `restore`;
+- how it happened: `blow`, `fall`, `load`, `wear`, `mend`, `restore` or `fire`;
 - the steps it moved between;
 - for a break, the pieces it left and what spilled;
 - for a mend, the thing it used up.
@@ -128,6 +128,8 @@ change in the game.
 - **Who reads every change:** the visitor who started the game, and a thing's claimer for that
   thing. A claimer keeps the claim while the thing lies broken. Their `cause` is the position in
   `snapshot().journal`.
+- **A fire** ([fire](private-game.md#fire-water-heat-and-cold)): `by` is who set it, absent when the
+  author did. Only the visitor who started the game and the thing's claimer read it.
 - **Any other visitor:** their own changes, and another's only if, when it happened, their
   perception of the act named the thing. That perception keeps the ids it named in its journal
   entry (`named`), and `pieces`, `spilled` and `used` list only those. A grouped thing seen in the
@@ -136,6 +138,18 @@ change in the game.
   later never names a past change. They also get `shows`, the condition words the thing shows
   them now.
 
+`session.whyChain(thing)` tells the same chain as the reader perceived it, oldest step first, for a
+[Why strip](../../../apps/media-desk/docs/media-desk.md#why-strips). `thing` is the id their answer
+shows, or the pack id of a thing they saw change; for any other it is undefined.
+
+- **A change** they saw happen, or made where they could see, is
+  `{ kind: "change", before, act, outcome, thing, things, people }`: "The Chair was whole.", "Bo hit
+  the Chair with the Hammer.", "The Chair cracked." The reader is "You".
+- **A step they did not perceive** is `{ kind: "missed" }` and nothing else. The game's starter and
+  the thing's claimer are no exception, and hearing of it in talk changes nothing.
+- **The thing now**, when it is in view, ends the chain: `{ kind: "now", text, thing }`. Out of view,
+  the chain ends at the last change they perceived, so it never says that more has happened.
+
 Onlookers who can see the act read it in their feed: "Bo hit the Chair with the Hammer. The Chair
 cracked."
 
@@ -143,7 +157,8 @@ cracked."
 
 In a game someone joined, a visitor damages a thing another visitor claimed only after the
 claimer `allow`s them. Damage means hitting it, hitting with it, dropping it, loading it, mending
-with it, or a `use` that marks or breaks it, and anything else is refused `not-yours`. The visitor who started the game, the world's
+with it, a `use` that marks or breaks it, or [fire, water or heat](private-game.md#fire-water-heat-and-cold)
+they set going, and anything else is refused `not-yours`. The visitor who started the game, the world's
 owner, may `restore` any broken thing. It returns where it broke, in the condition it had just
 before, with its claim and its claimer's allowances, and every remaining piece of it goes,
 wherever it is. It goes back into what held it only if that is still in the same place, neither

@@ -57,6 +57,7 @@ export {
   type VisitorRefusal,
   visitorRequest,
 } from "./visitor-commands.js";
+export * from "./why-chain.js";
 export {
   ApiRefusal,
   CLIENT_RESULT_CODES,

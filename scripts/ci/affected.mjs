@@ -7,7 +7,7 @@
 // affects every package; a change no task reads (a workflow, an agent skill, a wave plan), none.
 // Usage: node scripts/ci/affected.mjs <base> [<head>]; prints `<suite>=true|false` per suite.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -68,6 +68,44 @@ export function affectedSuites(packages, changed = [], rootInputs = testRootInpu
       suite,
       readByTests || readers.some((reader) => packages.includes(reader)),
     ]),
+  );
+}
+
+/** The names of the workspace packages with a `test` script. */
+export function testPackages(directory = root) {
+  return ["packages", "apps", "templates"].flatMap((parent) =>
+    readdirSync(path.join(directory, parent)).flatMap((name) => {
+      const manifest = path.join(directory, parent, name, "package.json");
+      if (!existsSync(manifest)) return [];
+      const { name: packageName, scripts } = JSON.parse(readFileSync(manifest, "utf8"));
+      return scripts?.test ? [packageName] : [];
+    }),
+  );
+}
+
+/**
+ * The packages whose `test` a change can affect: those Turborepo names, those whose tasks turbo.json
+ * says read an affected package or a changed root path, and the ones Turborepo never caches (their
+ * tests read the whole checkout). A root path every package's tests read affects them all.
+ */
+export function affectedTests(
+  packages,
+  changed,
+  all = testPackages(),
+  turbo = JSON.parse(readFileSync(path.join(root, "turbo.json"), "utf8")),
+) {
+  if (changed.some((file) => matches(file, testRootInputs(turbo)))) return all;
+  return all.filter((name) =>
+    [`${name}#check`, `${name}#test`].some((id) => {
+      const task = turbo.tasks[id] ?? {};
+      const inputs = testRootInputs({ tasks: { test: task } });
+      return (
+        packages.includes(name) ||
+        (id.endsWith("#test") && task.cache === false) ||
+        (task.dependsOn ?? []).some((on) => packages.includes(on.split("#transit")[0])) ||
+        changed.some((file) => matches(file, inputs))
+      );
+    }),
   );
 }
 
