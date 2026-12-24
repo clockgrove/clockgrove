@@ -1,7 +1,13 @@
 // Who left a photo, recording or film a visitor has in reach, and when, from the world's own
 // recorded events (issue 1931): the one that last put it down and the one that brought it in.
 
-import { leftSentence, nameReading, resolveVisitorTarget, visitorHandle } from "@clockgrove/kernel";
+import {
+  leftSentence,
+  nameReading,
+  resolveVisitorTarget,
+  visitorHandle,
+  visitorItemById,
+} from "@clockgrove/kernel";
 import { thingLeavings } from "@clockgrove/persistence";
 import { behaviorPolicy, type VisitorPlotRead } from "./visitor-plot.js";
 
@@ -43,7 +49,7 @@ export async function readVisitorLeft(
     target,
   );
   if (!resolved.ok) return { ok: false, error: resolved.code, reason: resolved.reason } as const;
-  const item = policy.entities.find(({ id }) => id === resolved.objectId);
+  const item = visitorItemById(policy, resolved.objectId);
   if (!item?.media)
     return {
       ok: false,
