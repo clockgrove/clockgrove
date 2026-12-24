@@ -29,21 +29,21 @@ Assetgrove initialization is invoked from the scaffolder's own exact dependency.
 Its official CLI runner executes offline doctor, checks readiness, then runs init in one isolated
 subprocess, loading the command graph once while retaining the sanitized Git environment. A failed
 doctor stops before init. Initialization uses the official tolerant pack context only after this gate, so developer settings naming an optional pack installed in another world cannot block a new free world. Missing optional packs stay visible in doctor output; settings are never rewritten.
-Before forecasting in a second world, the skill restores an already-enabled missing search pack
-with `npm install --ignore-scripts --save-dev @clockgrove/assetgrove-search@<version>`, using
-the world's pinned Assetgrove version (0.3.10 for both packages in this release), and commits its
+Before forecasting in a second world, the skill restores an already-enabled missing add-on
+with `npm install --ignore-scripts --save-dev @clockgrove/assetgrove-<name>@<version>`, using
+the world's pinned Assetgrove version, which Assetgrove's own add-ons share, and commits its
 dependency files. This changes no developer settings and runs no setup or model download.
 The skill's `scripts/budget-estimate.mjs` resolves settings through the installed Assetgrove
 CLI. If providers are absent, it copies the settings into a disposable external context with an
-estimate-only gateway route, preserving the real state directory, caps and enabled packs. It
+estimate-only gateway route, preserving the real state directory, caps and enabled add-ons. It
 invokes only the real read-only `estimate`, never creates an executable plan or changes the
 original settings, and removes that context on success or failure. Configured providers remain
-authoritative. Thus fresh or search-only settings can forecast a world budget without a key;
+authoritative. Thus fresh settings can forecast a world budget without a key;
 the combined settings confirmation remains later, and the approved forecast is recomputed there.
-Estimates keep strict pack loading. The packaged `extensions add` dispatch tolerates missing
-packs so the official installer remains reachable; its settings confirmation is unchanged.
-The combined search/caps/provider-limit confirmation and model setup remain after publication,
-before the key and the first paid forecast. The ordinary Assetgrove CLI retains every command and exit code. The world also
+Estimates keep strict add-on loading. The packaged `extensions add`, `look sample` and
+`bible preview` tolerate a missing add-on, as Assetgrove's own `doctor` does; the settings
+confirmation of `extensions add` is unchanged. The one confirmation of caps and provider limit
+(`settings change`) comes after publication, before the key and the first paid forecast. The ordinary Assetgrove CLI retains every command and exit code. The world also
 installs that exact version from its vendored `assetgrove-<version>.tgz`, including bundled runtime
 dependencies, so the key recipe's local server binary exists without a registry lookup.
 The scaffold creates that archive from its already installed exact Assetgrove runtime with
@@ -59,9 +59,10 @@ contains portable `<configDir>`, `<stateDir>` and `<game>` placeholders, never m
 The reader uses the pinned Assetgrove settings resolver to expand the current developer’s paths,
 including overrides, without rerunning init or changing the edited profile. Never commit the
 resolved output; run the reader again after cloning or changing settings.
-The registration steps launch `node <world>/.clockgrove/key-recipe.mjs --mcp`. This wrapper
-changes to the world root before starting the pinned server, so optional packs resolve from
-that world even when the harness starts in its parent workspace. The agent obtains running
+The person runs Assetgrove's own `keys` command from the world root, which asks for the key
+without echo and registers `node <world>/node_modules/@clockgrove/assetgrove/dist/cli.js mcp`.
+Inside a world, that entry point changes to the world root before starting the server, so
+add-ons resolve from that world even when the harness starts in its parent workspace. The agent obtains running
 spend totals through the server's `spend` tool (`action: status`, absolute profile path), whose
 server-side access remains available while the prescribed sandbox denies direct shell reads
 of the developer settings and ledger.
@@ -87,6 +88,16 @@ The release bundles the official pinned Assetgrove CLI with esbuild and retains 
 files and emitted dependency licence notices. Module-relative asset URLs keep their original
 package locations after bundling. This avoids distributing thousands of unused SDK source files;
 initialization still executes Assetgrove's own CLI. Playwright remains its original distribution.
+Assetgrove declares Node 26 as its floor. The bundle is compiled for Node 24 and its staged
+manifest declares the starter's own `engines`, so `doctor` accepts Node 24; CI makes and runs a
+world there. Assetgrove's optional peer packages (the ElevenLabs SDK, the MP4 encoder, storage
+SDKs) are not shipped: the command that needs one names its install line.
+
+Three dependencies have LGPL parts: `@audio/encode-mp3` (LAME, LGPL-2.0-or-later), `libheif-js`
+(libheif, LGPL-3.0-or-later) and `mpg123-decoder` (mpg123, LGPL-2.1-only, inside an MIT wrapper).
+Each ships as its own unmodified package in Assetgrove's `node_modules`, loaded as a module and
+replaceable, never bundled into other code. Their notices and licence texts are in the packages
+and in Assetgrove's `THIRD_PARTY_NOTICES.txt`.
 
 ## Private publishing
 

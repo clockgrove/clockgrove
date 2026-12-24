@@ -7,7 +7,8 @@ General Public License "version 3 of the License, or (at your option) any later 
 ([heif.h](https://github.com/strukturag/libheif/blob/master/libheif/heif.h)). Its licence text is in
 [licenses/libheif-js-LICENSE.txt](licenses/libheif-js-LICENSE.txt).
 
-Only this optional app depends on it. No package the engine publishes contains it. The supply-chain
+Besides this optional app, the `create-clockgrove` starter ships it, inside Assetgrove and also as its
+own package. No other package the engine publishes contains it. The supply-chain
 scan takes it as a recorded exception for exactly `libheif-js@1.23.7` (`correctedLicenses` in
 `scripts/supply-chain.mjs`); any other version fails the scan until someone reviews it again.
 
@@ -15,8 +16,8 @@ scan takes it as a recorded exception for exactly `libheif-js@1.23.7` (`correcte
 
 `@clockgrove/assetgrove-make` 1.3.0, the library the desk makes pictures and sound through, brings two
 packages with LGPL parts. Each stays its own unmodified package in the desk's `node_modules`, loaded as
-a module and replaceable, never bundled into Clockgrove's code. Only this optional app depends on them:
-the engine, the world and the game clients don't.
+a module and replaceable, never bundled into Clockgrove's code. The `create-clockgrove` starter ships
+them the same way inside Assetgrove. The engine and the game clients don't depend on them.
 
 - [`@audio/encode-mp3`](https://github.com/audiojs/encode/tree/main/packages/encode-mp3) 2.0.2
   declares `MIT AND LGPL-2.0-or-later AND Apache-2.0`. Its LGPL part is

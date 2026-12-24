@@ -1,11 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 
-it("scaffolds another free world when search is enabled only in the first world", async () => {
+it("scaffolds another free world when an add-on is installed only in the first world", async () => {
   const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "optional-world-"));
   const settings = path.join(scratch, "config/settings.json");
   const env = {
@@ -57,20 +57,41 @@ it("scaffolds another free world when search is enabled only in the first world"
         "Fixture author",
       ]);
     expect(create("first")).toContain("World created and quest replay passed");
-    const search = path.dirname(
-      createRequire(import.meta.url).resolve("@clockgrove/assetgrove-search/package.json"),
+    const icons = path.dirname(
+      createRequire(import.meta.url).resolve("@clockgrove/assetgrove-icons/package.json"),
     );
     await symlink(
-      search,
-      path.join(scratch, "first/node_modules/@clockgrove/assetgrove-search"),
+      icons,
+      path.join(scratch, "first/node_modules/@clockgrove/assetgrove-icons"),
       "dir",
     );
-    config.extensions.push("@clockgrove/assetgrove-search");
+    config.extensions.push("@clockgrove/assetgrove-icons");
     await writeFile(settings, JSON.stringify(config));
     const before = await readFile(settings, "utf8");
-    const assetgrove = path.join(scratch, "node_modules/.bin/assetgrove");
+    expect(create("second")).toContain("World created and quest replay passed");
+    const world = path.join(scratch, "second");
+    // The second world's own Assetgrove, with an add-on in the settings that this world lacks.
+    const inWorld = (...args: string[]) => {
+      const result = spawnSync(path.join(world, "node_modules/.bin/assetgrove"), args, {
+        cwd: world,
+        env,
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      expect(result.error).toBeUndefined();
+      return result.stdout;
+    };
+    const { dependencies } = JSON.parse(
+      await readFile(path.resolve(import.meta.dirname, "../package.json"), "utf8"),
+    );
+    expect(inWorld("--version").trim()).toBe(dependencies["@clockgrove/assetgrove"]);
+    expect(JSON.parse(inWorld("extensions", "--json")).error.code).toBe("extension_unavailable");
+    // The name is refused before the registry is read, once the add-on context has loaded.
+    expect(JSON.parse(inWorld("extensions", "add", "../outside", "--json")).error.code).toBe(
+      "invalid_input",
+    );
     const measured = JSON.parse(
-      run(assetgrove, [
+      inWorld(
         "look",
         "sample",
         "--image",
@@ -78,7 +99,7 @@ it("scaffolds another free world when search is enabled only in the first world"
         "--segment",
         "none",
         "--json",
-      ]),
+      ),
     );
     expect(measured.exitCode).toBe(0);
     expect(measured.measured).toMatchObject({ width: 192, height: 192 });
@@ -91,22 +112,14 @@ it("scaffolds another free world when search is enabled only in the first world"
       }),
     );
     const preview = JSON.parse(
-      run(assetgrove, [
-        "bible",
-        "preview",
-        "--look",
-        look,
-        "--style-preset",
-        "cozy-storybook",
-        "--json",
-      ]),
+      inWorld("bible", "preview", "--look", look, "--style-preset", "cozy-storybook", "--json"),
     );
     expect(preview.exitCode).toBe(0);
     expect(preview.fromLook).toContain("tokens.palette");
-    expect(create("second")).toContain("World created and quest replay passed");
+    expect(create("third")).toContain("World created and quest replay passed");
     expect(await readFile(settings, "utf8")).toBe(before);
     expect(
-      JSON.parse(await readFile(path.join(scratch, "second/.assetgrove/profile.json"), "utf8"))
+      JSON.parse(await readFile(path.join(scratch, "third/.assetgrove/profile.json"), "utf8"))
         .format,
     ).toBe("assetgrove-target-profile/2");
   } finally {
