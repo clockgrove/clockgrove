@@ -165,6 +165,25 @@ it("tells a grower the ids and state its own tending commands need, and a strang
   ]);
 });
 
+it("warns a grower that its own claim is about to lapse, and once it has, what it may claim", async () => {
+  const told = async (days: bigint, hidden: string[] = []) => {
+    const state = await stateAt(days * 86_400_000n);
+    const { tenantId, worldId, timelineId } = state;
+    const scope = { tenantId, worldId, timelineId, spaceId: "wick.village" };
+    const scene = livingSceneOf(scope as Parameters<typeof livingSceneOf>[0], state);
+    const entities = scene.entities.filter((entity) => !hidden.includes(entity.objectId));
+    return describeScene({ ...scene, entities }, state, { actorId: "wick.bettany", policy })
+      .digest.split("\n")
+      .filter((line) => /claim/u.test(line));
+  };
+  expect(await told(28n)).toEqual([]);
+  // It knows its own claim even when it cannot see its plot.
+  expect(await told(30n, ["wick.crop-bettany"])).toEqual([
+    "The claim on your plot wick.plot-bettany lapses at Day 36 00:01 unless it is tended.",
+  ]);
+  expect(await told(36n)).toContain("Plot wick.plot-bettany has no holder; you may claim it.");
+});
+
 it("lists and resolves a well only as the visitor's own senses show it", async () => {
   const state = await stateAt(200_000n);
   type Sight = Parameters<typeof visiblePlotSources>[3];
