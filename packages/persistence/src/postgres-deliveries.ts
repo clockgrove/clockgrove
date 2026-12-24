@@ -18,6 +18,7 @@ import type {
   DeliveryResult,
   PreviewInboxPage,
 } from "@clockgrove/contracts";
+import { MAX_CHANNEL_OCTETS } from "@clockgrove/contracts";
 import { ACTOR_MUTED, actorMuted } from "./postgres-actor-mutes.js";
 import { sessionActorDead } from "./postgres-conversations.js";
 import { admitPreviewActivity } from "./postgres-preview-activity.js";
@@ -48,6 +49,8 @@ const id = (value: unknown) =>
   value.trim() === value &&
   new TextEncoder().encode(value).length > 0 &&
   new TextEncoder().encode(value).length <= 1024;
+const channel = (value: unknown) =>
+  id(value) && new TextEncoder().encode(value as string).length <= MAX_CHANNEL_OCTETS;
 const exact = (value: object, names: readonly string[]) =>
   Object.keys(value).length === names.length && Object.keys(value).every((k) => names.includes(k));
 function validateRequest(r: DeliveryRequested): void {
@@ -94,7 +97,7 @@ function validateRequest(r: DeliveryRequested): void {
       r.dedupeKey,
       r.budgetReservation.id,
     ].every(id) ||
-    !["browser", "cli", "fake"].includes(r.channelBinding.channel) ||
+    !channel(r.channelBinding.channel) ||
     !["event", "goal", "promise", "subscription", "response"].includes(r.reason.kind) ||
     !["normal", "urgent"].includes(r.urgency) ||
     !["delay", "silent", "reject"].includes(r.quietHoursBehavior) ||
@@ -396,7 +399,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
       ...target,
       recipientPrincipalId: a.principalId,
       channelBinding: {
-        channel: row.channel as DeliveryRequested["channelBinding"]["channel"],
+        channel: String(row.channel),
         threadId: String(row.thread_id),
       },
       reason: { kind: "response", id: messageId },
@@ -525,7 +528,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
         ...target,
         recipientPrincipalId: a.participant.principalId,
         channelBinding: {
-          channel: content.channel as DeliveryRequested["channelBinding"]["channel"],
+          channel: String(content.channel),
           threadId: String(content.thread_id),
         },
         reason: (row.reason as { kind: string; promiseId?: string; eventId?: string }).promiseId

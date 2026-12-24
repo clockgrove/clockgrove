@@ -1,4 +1,5 @@
-import type { RunView } from "@clockgrove/contracts";
+import { evaluateDeliveryPolicy } from "@clockgrove/application";
+import type { DeliveryDecision, RunView } from "@clockgrove/contracts";
 import type { GameAnswer, GameEvent, GameStanding } from "@clockgrove/simulator";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { base64url } from "jose";
@@ -7,6 +8,14 @@ import { type CostRow, costTotals } from "./cost-totals.js";
 import { type callRecord, completion } from "./private-game-calls.js";
 
 import { GAME_EVENT_PAGE, type GameEventQuery } from "./private-game-events.js";
+import {
+  changedNews,
+  type NewsAgreement,
+  type NewsChange,
+  type NewsKind,
+  NO_NEWS,
+  newsConsent,
+} from "./private-game-news.js";
 
 type Call = ReturnType<typeof callRecord>;
 
@@ -298,6 +307,16 @@ export function openGameStore(db: GameSql, now: () => number) {
       game_id TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
       host TEXT NOT NULL, subject TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS game_news (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      viewer TEXT NOT NULL, version INTEGER NOT NULL, agreement TEXT NOT NULL,
+      PRIMARY KEY (game_id, viewer)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS game_news_signals (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      viewer TEXT NOT NULL, event_id TEXT NOT NULL, version INTEGER NOT NULL, decision TEXT NOT NULL,
+      PRIMARY KEY (game_id, viewer, event_id)
+    ) STRICT;
   `);
   db.query(
     "INSERT OR IGNORE INTO issuer VALUES (1, ?)",
@@ -574,6 +593,35 @@ export function openGameStore(db: GameSql, now: () => number) {
     }
   }
 
+  const newsRow = first(
+    "SELECT version, agreement FROM game_news WHERE game_id = ? AND viewer = ?",
+  );
+  const keepNews = statement(`
+    INSERT INTO game_news VALUES (?, ?, 1, ?) ON CONFLICT (game_id, viewer) DO UPDATE
+    SET version = version + 1, agreement = excluded.agreement
+    WHERE agreement <> excluded.agreement
+  `);
+  const forgetNews = statement("DELETE FROM game_news WHERE game_id = ? AND viewer = ?");
+  const signalCount = first(`
+    SELECT count(*) AS used FROM game_news_signals
+    WHERE game_id = ? AND viewer = ? AND decision ->> 'status' <> 'rejected'
+  `);
+  const signalRow = first(
+    "SELECT version, decision FROM game_news_signals WHERE game_id = ? AND viewer = ? AND event_id = ?",
+  );
+  const keepSignal = statement(`
+    INSERT INTO game_news_signals VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (game_id, viewer, event_id) DO UPDATE SET decision = excluded.decision
+  `);
+  const forgetSignals = statement("DELETE FROM game_news_signals WHERE game_id = ? AND viewer = ?");
+  const newsOf = (id: string, viewer: string) => {
+    const row = newsRow(id, viewer);
+    return {
+      version: Number(row?.version ?? 0),
+      agreement: row ? (JSON.parse(String(row.agreement)) as NewsAgreement) : NO_NEWS,
+      used: Number(signalCount(id, viewer)?.used),
+    };
+  };
   const callAudit = statement("INSERT INTO game_call_audit VALUES (?, ?, ?, ?, ?, ?)");
   return {
     key,
@@ -1051,9 +1099,80 @@ export function openGameStore(db: GameSql, now: () => number) {
           if (!save(id, prior, player.status, caller, answer, standing, journal, own, departed))
             throw new Error("Game changed inside its transaction");
           forgetMember(id, departed);
+          forgetNews(id, departed);
+          forgetSignals(id, departed);
         }
         recordActivity(id, player.status);
         return log(id, caller, call, response);
+      });
+    },
+    /**
+     * `viewer`'s own agreement to be told of news in game `id`, after making `change` when given;
+     * the plain reason when it cannot be made, undefined when they are not a member. It lives beside
+     * the game, never in its journal or call records, and goes when the game or its member does.
+     */
+    news(
+      id: string,
+      viewer: string,
+      offered: readonly NewsKind[],
+      change?: NewsChange,
+    ): { agreement: NewsAgreement; used: number } | string | undefined {
+      return access((time) => {
+        const player = load(time, id, viewer);
+        if (!player) return undefined;
+        recordActivity(id, player.status);
+        if (change) {
+          const { agreement, used } = newsOf(id, viewer);
+          const next = changedNews(agreement, change, offered, used);
+          if (typeof next === "string") return next;
+          keepNews(id, viewer, JSON.stringify(next));
+        }
+        const { agreement, used } = newsOf(id, viewer);
+        return { agreement, used };
+      });
+    },
+    /**
+     * Whether the world may tell `viewer` now that `eventId`, news of `kind`, happened while they
+     * were away. The engine's delivery policy decides, reading their agreement as its consent.
+     * Approved and delayed signals count toward the limit; ask again with the same `eventId` to
+     * settle a delayed one, which is refused for good if the agreement changed since it was held.
+     * A settled one answers `deduplicated` when asked again, so it is sent once. `handle` comes only
+     * with an approval under the agreement as it stands.
+     */
+    signal(
+      id: string,
+      viewer: string,
+      kind: NewsKind,
+      eventId: string,
+    ): DeliveryDecision & {
+      disposition: "recorded" | "deduplicated";
+      handle: string | null;
+    } {
+      return access((time) => {
+        const { agreement, version, used } = newsOf(id, viewer);
+        const held = signalRow(id, viewer, eventId);
+        const before = held && (JSON.parse(String(held.decision)) as DeliveryDecision);
+        const asked = held ? Number(held.version) : version;
+        const handleFor = ({ status }: DeliveryDecision) =>
+          status === "approved" && asked === version ? agreement.handle : null;
+        if (before && before.status !== "delayed")
+          return { ...before, disposition: "deduplicated", handle: handleFor(before) };
+        let decision = evaluateDeliveryPolicy(
+          {
+            policyVersion: "delivery-policy-v1",
+            reason: { kind: "subscription", id: eventId },
+            consentVersion: asked,
+            urgency: "normal",
+            quietHoursBehavior: "delay",
+          },
+          version ? newsConsent(agreement, kind, version, used) : undefined,
+          new Date(time),
+        );
+        if (decision.status !== "rejected" && !before && used >= agreement.limit)
+          decision = { ...decision, status: "rejected", reason: "budget_exhausted" };
+        if (before || decision.status !== "rejected")
+          keepSignal(id, viewer, eventId, asked, JSON.stringify(decision));
+        return { ...decision, disposition: "recorded", handle: handleFor(decision) };
       });
     },
     complete(

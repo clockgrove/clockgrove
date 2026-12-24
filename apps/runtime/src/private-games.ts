@@ -44,6 +44,7 @@ import {
 } from "./personal-details.js";
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import { gameEventQuery } from "./private-game-events.js";
+import { NEWS_KINDS, offeredNews, parseNewsChange } from "./private-game-news.js";
 import {
   type GameStore,
   type GuestActionStep,
@@ -1351,6 +1352,9 @@ export function openPrivateGames(options: {
     // A visitor leaves a shared game, or the leading visitor removes another.
     const departure =
       request.method === "POST" && (operation === "leave" || operation === "remove");
+    // A visitor's own agreement to be told of news while they are away (issue 2085).
+    const news =
+      (request.method === "GET" || request.method === "POST") && operation === "news" && !!id;
     const write =
       request.method === "POST" &&
       ["act", "undo", "start-over", "restart", "calls", "hint", "assists"].includes(operation);
@@ -1364,7 +1368,7 @@ export function openPrivateGames(options: {
       !join &&
       !list &&
       !worldCosts &&
-      !(id && (read || write || copy || resume || complete || invitations || departure))
+      !(id && (read || write || copy || resume || complete || invitations || departure || news))
     )
       return json({ error: "unknown-route" }, 404);
 
@@ -1527,6 +1531,23 @@ export function openPrivateGames(options: {
       authoredValues,
     );
     if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
+    if (news && id) {
+      const change = request.method === "POST" ? parseNewsChange(text ?? "[]") : undefined;
+      if (request.method === "POST" && !change)
+        return json(
+          { error: text === undefined ? "request-too-large" : "invalid-body" },
+          text === undefined ? 413 : 400,
+        );
+      const offered = offeredNews(options.definition.policy.game);
+      const kept = store.news(id, owner, offered, change);
+      if (!kept) return missing();
+      if (typeof kept === "string") return refused({ code: "news-refused", reason: kept }, 400);
+      return json({
+        ...kept.agreement,
+        used: kept.used,
+        offered: offered.map((kind) => ({ kind, description: NEWS_KINDS[kind] })),
+      });
+    }
     if (complete && id) {
       const target = ACTION_ID.test(complete[2]!) ? complete[2]! : Number(complete[2]);
       let value: ReturnType<typeof completion>;

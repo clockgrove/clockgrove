@@ -307,8 +307,8 @@ The persona feed resolves live `visitor.use` sounds from target to listener anch
 of projection visibility, omitting participant IDs. Public `visitor.referee` events qualify only
 for changed marks, using their event IDs as sound sources.
 
-Display at most `expiresAt` minus `sentAt` from client arrival, regardless of skew.
-Ignore duplicates throughout that interval without extending it. Retain keys across reconnects
+Display at most `expiresAt` minus `sentAt` from client arrival, ignoring skew.
+Ignore duplicates throughout without extending it. Retain keys across reconnects
 until scene discard (final status or client disconnect).
 
 Pack [manifest](../../packages/world-pack-sdk/docs/source-and-compatibility.md)
@@ -341,6 +341,7 @@ their authorized view. Controls lack projection revisions.
 Returning acknowledges a perception. Any exception (including `SceneCompatibilityError`) resumes
 replay after the previous acknowledgement on reconnect. `describeSpace()` reports request
 transmission. Native delivery uses the [persona feed](perception-feed.md). Loopback lacks personas.
+HTTP: [`readVisitorLook`, `readGuestPerceptions`](visitor-anchors.md).
 
 ### Recovery and disconnect
 
@@ -533,7 +534,7 @@ Identical retries replay stored receipts.
 `POST /v1/runtime/say` makes an actor speak a scripted public line; it is not private Talk. Body:
 `version` `1`, the four scope IDs, `messageId` (1 to 1024 UTF-8 bytes, no outer whitespace, fresh),
 `actorId` (must declare a conversation mode), `text` (not blank, at most 1024 UTF-8 bytes), and
-optional `channel`, `threadId`, `ingress` (for channel adapters).
+optional `channel` (opaque), `threadId`, `ingress` (channel adapters).
 
 `200` answers `{type: "public_say", speech, attribution, audience?}`:
 

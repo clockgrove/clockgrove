@@ -224,8 +224,9 @@ async function main([phase, ...args]) {
 }
 
 if (import.meta.main) {
-  main(process.argv.slice(2)).catch(() => {
-    // Provider and database errors can include connection details.
+  main(process.argv.slice(2)).catch((error) => {
+    // Staging's provider and database errors can include connection details; a local fixture's have none.
+    if (process.env.CLOCKGROVE_CLOUD_ENVIRONMENT === undefined) console.error(error);
     console.error(
       "Wave 5 qualification failed. Check the fixture, dispatch order and staging deploy.",
     );

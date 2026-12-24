@@ -328,7 +328,7 @@ import { admitSpaceSpend } from "./usage-admission.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
 import type { refereeModel } from "./visitor-referee.js";
-import { allowedMediaOf, bringingOf } from "./visitors.js";
+import { allowedMediaOf, bringingOf, guestMediaOf } from "./visitors.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
@@ -3483,6 +3483,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       // timeline, so a branch read routes and materializes nothing.
       allowedMedia: async (scope, context) =>
         allowedMediaOf(await installedPolicies(scope, context)),
+      guestMedia: async (scope, context) => guestMediaOf(await installedPolicies(scope, context)),
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {

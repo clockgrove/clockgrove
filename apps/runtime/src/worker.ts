@@ -84,6 +84,7 @@ import {
   ContractDecodeError,
   type CreatePreviewPair,
   capBringing,
+  DEFAULT_CHANNEL,
   type DecisionCognitionRequest,
   type DecisionCognitionView,
   type DecisionCounterfactualRequest,
@@ -427,6 +428,11 @@ export interface RuntimeOwnerBindings {
   readonly safetyRules?: readonly SafetyRuleName[] | "invalid";
   /** The installed pack's allowed media kinds, read on each Settings read; absent, the world declares none. */
   readonly allowedMedia?: (
+    scope: RuntimeScope,
+    context: TrustedContext,
+  ) => Promise<readonly MediaKind[]>;
+  /** The media kinds the installed pack grants a shared-space guest, whose token carries no grant. */
+  readonly guestMedia?: (
     scope: RuntimeScope,
     context: TrustedContext,
   ) => Promise<readonly MediaKind[]>;
@@ -2487,7 +2493,7 @@ export class RuntimeWorker {
   }
 
   /**
-   * Each media kind gated by the installed pack, the token's grant, what the caller's app presents
+   * Each media kind gated by the installed pack, the caller's grant, what the caller's app presents
    * and the desk's budget, computed on every read; with the desk on and some kind allowed, the
    * world's signed pass for the desk to check before it makes anything.
    */
@@ -2497,7 +2503,10 @@ export class RuntimeWorker {
     context: TrustedContext,
   ): Promise<{ media: MediaEntitlements; mediaPass?: string }> {
     const allowed = (await this.bindings.allowedMedia?.(scope, context)) ?? [];
-    const granted = context.facts.media;
+    // No issuer grants a guest anything: the world's owner does, in the pack.
+    const granted = isGuestPrincipal(context.principalId)
+      ? await this.bindings.guestMedia?.(scope, context)
+      : context.facts.media;
     const before = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
     const open = MEDIA_KINDS.filter((kind) => before[kind].allowed);
     const desk = this.bindings.mediaDesk;
@@ -3041,7 +3050,7 @@ export class RuntimeWorker {
           scope: say.scope,
           actorId: say.actorId,
           participants: [{ principalId: context.principalId, personaId }],
-          channel: say.channel ?? "browser",
+          channel: say.channel ?? DEFAULT_CHANNEL,
           threadId: say.threadId ?? say.actorId,
           action: "say",
           privacyPolicy: "public_scene",

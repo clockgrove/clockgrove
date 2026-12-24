@@ -189,6 +189,8 @@ export interface VisitorPolicy {
   };
   /** Media kinds the world allows visitors; absent allows none. */
   readonly allowedMedia?: readonly MediaKind[];
+  /** The kinds of `allowedMedia` granted to shared-space guests, whose token carries no grant. */
+  readonly guestMedia?: readonly MediaKind[];
   /** What visitors may bring in as photographs and recordings; absent, visitors bring nothing. */
   readonly bringing?: BringingPolicy;
   readonly game?: PrivateGameRules;
@@ -218,7 +220,7 @@ function presentation(value: unknown, path: string): NonNullable<VisitorPolicy["
   return { voice, media: allowed };
 }
 
-function allowedMedia(value: unknown, path: string): readonly MediaKind[] {
+function mediaKinds(value: unknown, path: string): readonly MediaKind[] {
   const kinds = list(value, path).map((item, i) => {
     if (!MEDIA_KINDS.includes(item as MediaKind))
       fail("INVALID_POLICY", `${path}[${i}]`, `expected one of ${MEDIA_KINDS.join(", ")}`);
@@ -479,6 +481,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       "narrator",
       "gazette",
       "allowedMedia",
+      "guestMedia",
       "bringing",
     ],
     path,
@@ -652,7 +655,10 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       ? { presentation: presentation(policy.presentation, `${path}.presentation`) }
       : {}),
     ...(Object.hasOwn(policy, "allowedMedia")
-      ? { allowedMedia: allowedMedia(policy.allowedMedia, `${path}.allowedMedia`) }
+      ? { allowedMedia: mediaKinds(policy.allowedMedia, `${path}.allowedMedia`) }
+      : {}),
+    ...(Object.hasOwn(policy, "guestMedia")
+      ? { guestMedia: mediaKinds(policy.guestMedia, `${path}.guestMedia`) }
       : {}),
     ...(standingSounds && { standingSounds }),
     ...(Object.hasOwn(policy, "narrator")
