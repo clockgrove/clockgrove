@@ -2,6 +2,7 @@ import { type CaveRules, parseCave } from "./cave.js";
 import { fail } from "./errors.js";
 import { type Fastening, parseFastenings } from "./fastenings.js";
 import { parseRounds, type RoundRules } from "./rounds.js";
+import { parseStructure, type StructurePart } from "./structures.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
 import type { VisitorPolicy } from "./visitor-policy.js";
 
@@ -151,6 +152,8 @@ export interface PrivateGameRules {
   /** Bodies may be harmed; each player must agree to it when they start or join. */
   readonly harm?: true;
   readonly fastenings?: readonly Fastening[];
+  /** Parts that hold each other up; take one away and what it carried may fall. */
+  readonly structure?: readonly StructurePart[];
   readonly knowHow?: readonly KnowHowRule[];
   readonly tiredness?: TirednessRule;
   readonly holdings?: PrivateGameHoldings;
@@ -579,6 +582,7 @@ export function parseGame(
       "rounds",
       "harm",
       "fastenings",
+      "structure",
       "knowHow",
       "tiredness",
       "holdings",
@@ -810,6 +814,9 @@ export function parseGame(
     ...(skillTests && { skillTests }),
     ...(Object.hasOwn(game, "fastenings") && {
       fastenings: parseFastenings(game.fastenings, `${path}.fastenings`, visitor),
+    }),
+    ...(Object.hasOwn(game, "structure") && {
+      structure: parseStructure(game.structure, `${path}.structure`, visitor),
     }),
     ...(knowHow && { knowHow }),
     ...(tiredness && { tiredness }),

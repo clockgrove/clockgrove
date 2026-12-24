@@ -1633,6 +1633,9 @@ CREATE INDEX cognitive_events_episode_source ON clockgrove.cognitive_events USIN
 
 CREATE INDEX cognitive_events_episode_cadence ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, simulation_time DESC) WHERE (event_type = 'EpisodeRecorded'::text);
 
+-- The version of an actor's learned cognition: its newest event that changes what a decision reads.
+CREATE INDEX cognitive_events_learned_version ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, actor_sequence DESC) WHERE (event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'EpisodeAccessibilityChanged'::text, 'EpisodeRecorded'::text]));
+
 CREATE INDEX cognitive_events_relationship_history ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'relationshipId'::text)), (((payload ->> 'revision'::text))::integer)) WHERE ((event_type = 'RelationshipRevised'::text) AND (schema_version = 1));
 
 CREATE INDEX actor_relationships_retrieval ON clockgrove.actor_relationships (tenant_id, world_id, timeline_id, actor_id, to_actor_id) INCLUDE (magnitude) WHERE relationship_type IN ('familiarity', 'affection');

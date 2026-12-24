@@ -304,7 +304,7 @@ export interface DamageChange {
   readonly act: string;
   /** A thing's pack id, or a visitor's person handle for a body. */
   readonly thing: string;
-  readonly how: "blow" | "fall" | "load" | "wear" | "mend" | "restore" | "fire";
+  readonly how: "blow" | "fall" | "load" | "wear" | "mend" | "restore" | "fire" | "collapse";
   readonly from: string;
   readonly to: string;
   /** What a break left in the thing's place, and what spilled from inside it. */
@@ -312,6 +312,11 @@ export interface DamageChange {
   readonly spilled?: readonly string[];
   /** The thing a mend used up. */
   readonly used?: string;
+  /** In a collapse: the thing whose change came just before this one; absent for the act's own. */
+  readonly after?: string;
+  /** For a part that fell: the part it came to rest on (absent: the ground), and its place. */
+  readonly on?: string;
+  readonly place?: string;
 }
 
 /**
@@ -339,6 +344,8 @@ export interface DamageBook<Entity> {
   readonly allowed: ReadonlyMap<string, readonly string[]>;
   readonly bodies: ReadonlyMap<string, "bruised" | "hurt">;
   readonly wrecks: ReadonlyMap<string, Wreck<Entity>>;
+  /** The structure's parts that fell, each as it stood; they stay down until put back. */
+  readonly fallen: ReadonlyMap<string, Entity>;
   readonly changes: readonly DamageChange[];
 }
 
@@ -350,6 +357,7 @@ export function emptyBook<Entity>(): DamageBook<Entity> {
     allowed: new Map(),
     bodies: new Map(),
     wrecks: new Map(),
+    fallen: new Map(),
     changes: [],
   };
 }

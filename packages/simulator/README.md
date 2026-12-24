@@ -19,6 +19,7 @@ scenarios and check committed packs, headlessly through the `clockgrove` CLI.
 - [Private games](docs/private-game.md) via `createPrivateGameWorld`.
 - [Rounds](docs/rounds.md) via `createRoundTable`.
 - [Breakage](docs/breakage.md): things crack, break and are mended.
+- [Structures](docs/structures.md): parts hold each other up, or fall.
 - [In-page host](docs/in-page-host.md): bounded command submission, detached snapshots, loopback scene setup and single-player limits.
 - [Genesis](docs/genesis.md): genesis bundles, seeding and seed projection.
 - [Verification](docs/verification.md): genesis bundle checks.

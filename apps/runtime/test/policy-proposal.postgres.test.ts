@@ -15,8 +15,8 @@ import {
 import {
   PostgreSqlArtifactStore,
   PostgreSqlConversationStore,
+  PostgreSqlPlaceJournal,
   PostgreSqlRunRecorder,
-  PostgreSqlWorldCommandJournal,
   WebCryptoKeyring,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -150,8 +150,9 @@ it("authorizes only the recorded actor policy proposal and journals its private 
         evaluations.push(await record(wake));
       expect(await record("covered", alternate)).toEqual(evaluations[0]);
       const owner = new PostgreSqlCommandOwner(client);
+      const journal = new PostgreSqlPlaceJournal(client, { ownerGeneration: 0n });
       const ports = {
-        journal: new PostgreSqlWorldCommandJournal(client),
+        journal,
         behavior: provisioned.behavior,
       };
       const commands = new Map<string, ReturnType<typeof advanceCommand>>();
@@ -208,6 +209,11 @@ it("authorizes only the recorded actor policy proposal and journals its private 
       expect(
         (await run(evaluations[2]!.evaluationId, undefined, "fixture.companion")).outcome,
       ).toBe("rejected");
+      // Every decided act, the accepted proposal with its private citation too, went in a batch.
+      const decided = await truthOf(fixture)(
+        "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id NOT LIKE 'trusted:%'",
+      );
+      expect(String(journal.actsWritten)).toBe(decided);
       const citation = await withClientTransaction(client, { authorization }, async () =>
         client.query(
           `SELECT document FROM clockgrove.decision_cognition_reads WHERE command_id=$1`,
