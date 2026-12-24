@@ -1,5 +1,7 @@
-import { fail } from "./errors.js";
-import { exact, nonNegativeInteger } from "./validation/shape.js";
+import { fail } from "../../errors.js";
+import { exact, nonNegativeInteger } from "../../validation/shape.js";
+import { code } from "../parsing.js";
+import type { GameSubject } from "../subject.js";
 
 /** The visitor actions a round's orders may contain. */
 export const ROUND_ORDER_KINDS = [
@@ -39,7 +41,12 @@ export interface RoundRules {
   readonly missing: "hold" | "leave";
 }
 
-const code = "INVALID_POLICY";
+declare module "../subject.js" {
+  interface PrivateGameRules {
+    /** Secret orders settled together, round by round; an ordinary game only. */
+    readonly rounds?: RoundRules;
+  }
+}
 
 function choice<T extends string>(
   value: unknown,
@@ -95,3 +102,5 @@ export function parseRounds(value: unknown, path: string): RoundRules {
     missing: choice(raw.missing, `${path}.missing`, ["hold", "leave"], "hold"),
   };
 }
+
+export const rounds: GameSubject<"rounds"> = { order: 110, parse: parseRounds };

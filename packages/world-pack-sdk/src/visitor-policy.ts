@@ -9,13 +9,10 @@ import {
 import { parseBringing } from "./bringing-policy.js";
 import { type CommonsPolicy, parseCommonsPolicy } from "./commons-policy.js";
 import { fail } from "./errors.js";
-import {
-  characterEntityMovable,
-  movableCharacterMessage,
-  type PrivateGameRules,
-  parseGame,
-  uses,
-} from "./game.js";
+import { uses } from "./game/acts.js";
+import type { PrivateGameRules } from "./game/subject.js";
+import { characterEntityMovable, movableCharacterMessage } from "./game/subjects/characters.js";
+import { parseGame } from "./game.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
 import { validatePhrase } from "./perception-description.js";
 import { deepFreeze } from "./validation/collections.js";
