@@ -1,18 +1,15 @@
 // test-tier: 0
 // test-seconds: 20
 // test-claim: a place owner's act writes the same bytes at 128, 1,280, 12,800 and 50,000 things, and puts no whole state together
-import { encodePartitionState, executeWorldCommand, LivePartition } from "@clockgrove/application";
-import type { WorldEntity } from "@clockgrove/domain";
+import { executeWorldCommand, LivePartition } from "@clockgrove/application";
 import { PostgreSqlPlaceJournal } from "@clockgrove/persistence";
 import { expect, it, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
-import { replaceStoredState } from "./stored-state.js";
+import { grownWorld, LAMP, replaceStoredState, settleLamp } from "./stored-state.js";
 import {
-  advanceCommand,
   commandRequest,
   type DatabaseFixture,
-  kernelModel,
   provisionTestWorld,
   testWorld,
   truthOf,
@@ -26,7 +23,6 @@ vi.mock(import("@clockgrove/domain"), async (original) => ({
   WORLD_MAX_THINGS: 50_000 as never,
 }));
 const PRINCIPAL = "principal-thing-rows";
-const LAMP = "beacon.lamp";
 
 /** Every row the transactions since `first` wrote, as `table bytes`: what each row holds, unpacked. */
 async function written(sql: (query: string) => Promise<string>, first: string) {
@@ -46,53 +42,16 @@ async function actAt(size: number): Promise<string[]> {
     const provisioned = await provisionTestWorld(fixture, world, PRINCIPAL);
     const { partitionId } = provisioned.partition.route;
     const sql = truthOf(fixture);
-    const { state, schedules, random } = kernelModel(world);
-    const lamp = {
-      ...state.entities.find((entity) => entity.objectId === LAMP)!,
-      physics: { movable: true, mass: 5, material: "brass", shape: "box", breakable: false },
-    } as WorldEntity;
-    const far = Array.from(
-      { length: size - state.entities.length },
-      (_, index) =>
-        ({
-          ...lamp,
-          objectId: `far.${String(index).padStart(5, "0")}`,
-          spaceId: "beacon.store",
-          pose: { ...lamp.pose, frameId: "beacon.store" },
-        }) as WorldEntity,
-    );
-    const grown = encodePartitionState({
-      state: {
-        ...state,
-        entities: [...state.entities.map((e) => (e.objectId === LAMP ? lamp : e)), ...far],
-      },
-      schedules,
-      randomState: random,
-    });
-    await sql(`SET session_replication_role = replica; ${replaceStoredState(partitionId, grown)}`);
+    const { state, stored } = grownWorld(world, size);
+    await sql(`SET session_replication_role = replica; ${replaceStoredState(partitionId, stored)}`);
     const begun = vi.spyOn(LivePartition.prototype, "begin");
     await withClient(fixture.environment, async (client) => {
       const journal = new PostgreSqlPlaceJournal(client, { ownerGeneration: 0n });
-      const settle = (id: string, x: string, revision: bigint) => {
-        const base = advanceCommand(world, id, 0n, revision);
-        return executeWorldCommand(
-          commandRequest(provisioned, {
-            ...base,
-            type: "object.move_within_space",
-            attribution: {
-              ...base.attribution,
-              principalId: PRINCIPAL,
-              effectiveActorId: PRINCIPAL,
-            },
-            payload: {
-              schemaVersion: 1,
-              objectId: LAMP,
-              pose: { frameId: "frame-hall", frameVersion: 1, coordinates: [x, "100"] },
-            },
-          } as typeof base),
+      const settle = (id: string, x: string, revision: bigint) =>
+        executeWorldCommand(
+          commandRequest(provisioned, settleLamp(world, PRINCIPAL, id, x, revision)),
           { journal, behavior: provisioned.behavior },
         );
-      };
       // The first act reads the place and makes its world live; the next finds it so.
       expect((await settle("settle-lamp-1", "305", state.revision)).value).toMatchObject({
         status: "committed",
