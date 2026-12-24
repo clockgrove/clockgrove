@@ -69,9 +69,11 @@ export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
 export type {
   GameFact,
+  HoldingPiece,
   KnowHowCause,
   KnowHowRule,
   PrivateGameCharacter,
+  PrivateGameHoldings,
   PrivateGameRules,
   SkillAct,
   SkillOutcome,
