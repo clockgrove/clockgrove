@@ -40,9 +40,9 @@ export interface Form {
 export const MAX_PAINTED_WORDS = 64;
 /** Decision: a form of a busy place, every piece in a line of JSON, stays far under this. */
 export const READ_TOKENS = 4096;
-const CANT_TELL = "cant-tell";
+export const CANT_TELL = "cant-tell";
 
-const tidy = (words: string) => words.normalize("NFC").trim();
+export const tidy = (words: string) => words.normalize("NFC").trim();
 const order = (pieces: readonly PaintPiece[]) =>
   [...pieces].sort((a, b) => {
     const [x, y] = [JSON.stringify(canonical(a)), JSON.stringify(canonical(b))];
@@ -56,7 +56,7 @@ const canonical = (piece: PaintPiece): PaintPiece => ({
   ...(piece.holder === undefined ? {} : { holder: tidy(piece.holder) }),
 });
 
-function words(text: string): string {
+export function words(text: string): string {
   const tidied = tidy(text);
   if (tidied === "" || tidied.length > MAX_PAINTED_WORDS)
     throw new Error("A painted name is 1 to 64 characters");
@@ -142,7 +142,7 @@ export function factsPrompt(facts: Facts): string {
   ].join("\n");
 }
 
-async function png(media: { readonly bytes: Uint8Array; readonly type: string }) {
+export async function png(media: { readonly bytes: Uint8Array; readonly type: string }) {
   if (media.type === "image/png") return media.bytes;
   return new Uint8Array(await sharp(Buffer.from(media.bytes)).png().toBuffer());
 }
