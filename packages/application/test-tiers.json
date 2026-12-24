@@ -62,7 +62,7 @@
   "test/visitor-senses.journey.test.ts": {
     "tier": 0,
     "seconds": 0.1,
-    "claim": "Replays private discoveries and passages and attributes each listener’s hearing to the act moving a flame"
+    "claim": "Replays private discoveries and passages and attributes each listener’s hearing to the act moving a flame; what visitors brought is indexed without the rest of the pack"
   },
   "test/world-command-authorization.test.ts": {
     "tier": 0,

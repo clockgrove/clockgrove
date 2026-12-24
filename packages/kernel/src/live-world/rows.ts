@@ -3,7 +3,10 @@ import { FINGERPRINT_MODULUS, fingerprintHex, rowDigest } from "./fingerprint.js
 /** One row's address: its table and its key within that table. */
 export type RowAddress = readonly [table: string, key: string];
 
-/** What one transaction read and which rows it left changed, each sorted by table, then key. */
+/**
+ * What one transaction read and which rows it left changed, each sorted by table, then key. An act
+ * on the whole state read every row; its `reads` are listed when someone first asks for them.
+ */
 export interface RowAccessReport {
   readonly reads: readonly RowAddress[];
   readonly writes: readonly RowAddress[];
@@ -105,6 +108,34 @@ export interface RowHold {
    * that is refused because it is not the innermost restores nothing and tells it nothing.
    */
   readonly undo: (restored?: (rows: readonly RowChange[]) => void) => void;
+}
+
+/** A report whose reads are listed, sorted, the first time someone asks for them. */
+export function accessReport(
+  reads: () => Iterable<RowAddress>,
+  writes: readonly RowAddress[],
+): RowAccessReport {
+  let listed: readonly RowAddress[] | undefined;
+  return Object.freeze({
+    get reads() {
+      listed ??= sortAddresses(reads());
+      return listed;
+    },
+    writes,
+  });
+}
+
+/** `report` with the rows read by an attempt that came before it in the same act. */
+export function readBefore(
+  tried: RowAccessReport | undefined,
+  report: RowAccessReport,
+): RowAccessReport {
+  if (tried === undefined) return report;
+  return accessReport(() => {
+    const seen = new AddressMap<true>();
+    for (const [table, key] of [...tried.reads, ...report.reads]) seen.set(table, key, true);
+    return seen.addresses();
+  }, report.writes);
 }
 
 type HeldRows = AddressMap<{ readonly before: Row | undefined }>;
@@ -314,6 +345,7 @@ export class RowStore {
           held.set(table, key, { before });
       },
       row: (table, key) => this.#tables.get(table)?.get(key),
+      addresses: () => [...this.#tables].map(([table, rows]) => [table, [...rows.keys()]] as const),
       digest: (table, key) => this.#tables.get(table)?.get(key)?.digest,
       close: () => {
         this.#open = undefined;
@@ -360,6 +392,8 @@ export class RowStore {
   }
 }
 
+type EveryAddress = readonly (readonly [table: string, keys: readonly string[]])[];
+
 interface StoreAccess {
   readonly read: (table: string, key: string) => unknown;
   readonly write: (table: string, key: string, value: unknown) => void;
@@ -367,6 +401,8 @@ interface StoreAccess {
   /** Tells the open hold of a row a kept transaction wrote, and what it was before. */
   readonly kept: (table: string, key: string, before: Row | undefined) => void;
   readonly row: (table: string, key: string) => Row | undefined;
+  /** Every row's key, table by table, as they stand now. */
+  readonly addresses: () => EveryAddress;
   readonly digest: (table: string, key: string) => bigint | undefined;
   readonly close: () => void;
 }
@@ -381,6 +417,8 @@ export class RowTransaction {
   readonly #reads = new AddressMap<true>();
   readonly #written = new AddressMap<true>();
   readonly #undo: Undo[] = [];
+  /** Every row there was when the act read the whole state. */
+  #whole: EveryAddress | undefined;
   #closed = false;
 
   constructor(store: StoreAccess) {
@@ -392,6 +430,15 @@ export class RowTransaction {
     this.#live();
     this.#reads.set(name(table, "table"), name(key, "key"), true);
     return this.#store.read(table, key);
+  }
+
+  /**
+   * Records that the act read the whole state, so its report names every row there is now. The
+   * values were read when the whole state was put together, so no step is counted here.
+   */
+  readWhole(): void {
+    this.#live();
+    this.#whole ??= this.#store.addresses();
   }
 
   /** Puts `value` at the row; `undefined` deletes it. */
@@ -456,10 +503,18 @@ export class RowTransaction {
     const changed = this.#undo
       .filter((undo) => undo.before?.digest !== this.#store.digest(undo.table, undo.key))
       .map((undo) => [undo.table, undo.key] as const);
-    return Object.freeze({
-      reads: sortAddresses(this.#reads.addresses()),
-      writes: sortAddresses(changed),
-    });
+    const writes = sortAddresses(changed);
+    const whole = this.#whole;
+    if (whole === undefined)
+      return Object.freeze({ reads: sortAddresses(this.#reads.addresses()), writes });
+    // The rows it also read one by one: those it compared before writing, some not there before.
+    const others = [...this.#reads.addresses()];
+    return accessReport(() => {
+      const every = new AddressMap<true>();
+      for (const [table, keys] of whole) for (const key of keys) every.set(table, key, true);
+      for (const [table, key] of others) every.set(table, key, true);
+      return every.addresses();
+    }, writes);
   }
 
   #live(): void {

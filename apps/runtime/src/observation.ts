@@ -64,7 +64,13 @@ import {
   type WorldState,
   worldEventFeedCategory,
 } from "@clockgrove/domain";
-import { canonicalBytes, lookAsVisitor, sha256Hex, visitorItem } from "@clockgrove/kernel";
+import {
+  canonicalBytes,
+  lookAsVisitor,
+  sha256Hex,
+  usesVisitorSenses,
+  visitorItem,
+} from "@clockgrove/kernel";
 import {
   type HydratedWorldOwner,
   type PostgreSqlBranchTimelines,
@@ -102,7 +108,7 @@ import {
   sceneHierarchyOf,
 } from "./scene-navigation.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
-import { usesVisitorSenses, visitorPolicyOf } from "./visitors.js";
+import { visitorPolicyOf } from "./visitors.js";
 import { assertWorldCommandContext, PostgreSqlCommandOwner } from "./world-commands.js";
 
 /** The installed behavior policy of the scene's world. */
