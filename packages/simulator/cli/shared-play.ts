@@ -8,7 +8,7 @@ import {
 } from "../src/index.js";
 import { holderOf } from "../src/private-game.js";
 import { helpKey } from "../src/private-game-together.js";
-import { actions, sensesKey } from "../src/walkthrough.js";
+import { actions, daysKey, sensesKey } from "../src/walkthrough.js";
 import { failed, succeed } from "./envelope.js";
 
 type Play = ReturnType<ReturnType<typeof createPrivateGameWorld>["sharedPlay"]>;
@@ -110,6 +110,9 @@ export function checkSharedPlay(
       taught,
       // Asks and help in force: who lifts with whom, holds or steadies for whom.
       helpKey(turn.helping),
+      daysKey(policy, turn.day ?? 0),
+      // A character whose help a departure ended stands where it helped until the next turn.
+      [...(turn.stayed ?? [])].sort(),
     ]);
   };
 

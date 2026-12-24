@@ -99,15 +99,17 @@ Errors have fixed categories. Tools trigger no models or billable actions.
 [Hosted](private-games.md#hosted) and `pnpm dev:world` support both stateless versions.
 Bearerless `POST /mcp` skips challenges (otherwise 405 without credentials). Verify bearer/owner requests and origin. Charge one IP-budget unit/request.
 
-Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-only twins
-(`_meta.ui.visibility=["app"]`) from models. Game credentials apply.
+Later tools take `{gameId,token}`. Reads preserve turn/journal. Hide app-only twins
+(`_meta.ui.visibility=["app"]`) from models.
 
 - `start_game {name?}` posts `/v1/private-games` for `{gameId,token,narrator,opening?,goal?,answer,howTo,suggestions}`
   ([answer](private-games.md#play), policy-dependent opening/goal).
 - `join_game {invitation,name?}` likewise. [Leaders](private-games.md#leaving-and-removal) `invite`,
   `withdraw_invitation`, `remove_visitor`; anyone `leave_game`.
+- `make_pass {token,gameId?}`, then [elsewhere](private-games.md#carry-on-in-another-app)
+  `use_pass {pass,endOld?}`, like `join_game` or `shared_join`.
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](private-games.md#characters) from `after`
-  (initially 0). `waitMs` 0–30000 (default 0). Timeout returns `{perceptions:[]}`.
+  (default 0). `waitMs`: 0–30000 (default 0). Timeout: `{perceptions:[]}`.
 - `view_perceptions`: app-only `wait_for_perceptions`.
 - `look` extends `GET .../{gameId}/look` with `{answer,place,exits,things,people,actions}`.
   Place/exits have `{id,name,description}` (move by exit id), other people `{id,name,kind}`
@@ -115,7 +117,7 @@ Later tools take `{gameId,token}`. Reads preserve turn and journal. Hide app-onl
 - `view_state`: app-only `look`.
 - `act {action,key?}` returns world text or `refusal:{code,reason}`. Unlisted thing ids
   (including hints, excluding gifts) trigger pre-dispatch `unknown-id`.
-  Actions: `deposit`, `talk {characterId,topic?}`, `say {text}`, `give {characterId,objectId}`,
+  Actions: `deposit`, `talk {characterId,topic?}`/`shove`/`hush`, `say {text}`, `give {characterId,objectId}`,
   `wait` and [fastening](private-games.md) acts. Engine refusals cover talk/gifts (`unknown-character`, `not-held`).
   Send unlisted actions verbatim via `{kind:"attempt",text,toolId?,targetId?}`. No direct `referee`.
   Repeating `key?` replays its answer; another action: 409 `key-reused`.
@@ -138,14 +140,14 @@ Turn-free puzzle reads add only `observation` from unchanged answers.
 Even in darkness, `status`/`inventory` target `you` (`characterId=answer.guestId`) in `people`.
 `examine` answers any id `look` names.
 
-Secret single-game tokens expire after 14 idle days (other games unknown).
+Secret tokens; games expire after 14 idle days.
 Errors return `{ok:false,status,error,reason?}` ([`sensitive-text`](sensitive-text.md) adds `category`). Winning `look`/`act` append `You have won.`
 
 Add connector `RUNTIME_ORIGIN/mcp` (no OAuth) in Claude (also mobile) Settings → Connectors.
 Start/join return the pack's [narrator](../../packages/world-pack-sdk/docs/visitors.md#narrator)
-or `null`. Follow instructed default voice. Add no facts. Quote speech exactly.
+or `null`. Follow instructed default voice. Quote speech exactly, adding no facts.
 Never invent/paraphrase player speech or mock terse input. Only player input supplies fields.
-JSON answers use text and `structuredContent`. Even unchanged rulings disclose AI
+Answers use text and `structuredContent`. All rulings disclose AI
 (`ruling`, shared `outcome.ruling`).
 
 ## Guest shared play

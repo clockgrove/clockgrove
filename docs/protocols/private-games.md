@@ -61,7 +61,8 @@ Any private game can have characters, a cave's beside its own hermit and tinker,
 expedition's beside its light and treasure. A pack's
 [visitor policy](../../packages/world-pack-sdk/docs/visitors.md) declares `game.characters`. Each
 character stands at its place. `people` lists those in the player's place as `kind: "inhabitant"`,
-and `talk` is offered there. In a pack without characters, `talk` is refused `unknown-character`.
+and `talk`, `hush` and `shove` are offered there. In a pack without characters, each is refused
+`unknown-character`.
 
 `talk` takes `characterId` and `topic`, the player's question in plain words of at most 1000
 characters; a longer one is refused `invalid-action`. Talking to a character in the player's place
@@ -85,6 +86,13 @@ asked while the model answered (an undo, or another visitor's turn there), the a
 In a cave, a pack character's talk follows the same path and leaves the cave as it was:
 the tinker does not walk. A character there sees an act in its room when the room is daylit or
 a visitor's lantern burns there, and otherwise hears it. Every visitor in its room hears the reply.
+
+`shove` pushes the character `characterId` here, a deed it and whoever else saw it remember, and
+`hush` asks it not to tell anyone what it knows of the player; its `speech` says whether it will.
+Each takes one turn and calls no model. A character may [act on what it
+believes](../../packages/simulator/docs/private-game.md#word-of-deeds) in a talk: the journaled
+`reply` then carries `act`, and `fetched` for a fetch. A thing a character guards is refused
+`guarded`. A cave or an expedition has neither act.
 
 Every answer lists `people`: each person the player perceives now, as `{id, name, kind}` with
 `kind` `visitor` or `inhabitant`, never the player (`[]` in packs without characters). An
@@ -151,6 +159,35 @@ restarts that interval, including a refused action. At the next authenticated pr
 access in that world, the server deletes expired games and their journals before serving
 the request. Inspection by another viewer does not extend the lifetime. Expired games
 receive the same responses as unknown games.
+
+### Carry on in another app
+
+A guest can go on as the same visitor in another app, or play from two at once, with a pass: five
+plain words that work once, for ten minutes. An invitation lets its holder join as a new visitor.
+A pass lets its holder carry on as the one who asked, so show it to that player alone.
+
+- `POST /v1/private-games/passes` with the guest's token and `{"gameId"?}` answers
+  `{pass, expiresAt}` (ISO time). With `gameId` the pass carries them into that game; without it,
+  into the world's shared space ([guest shared play](mcp.md#guest-shared-play)). Each guest has one
+  live pass, so a new one replaces the last. Only a digest is stored. Refusals: 401
+  `invalid-token`; 403 `not-a-guest` for a visitor of another trusted issuer, who signs in to the
+  other app instead; 404 `unknown-game` for a game they are not in; 403 `guests-not-shared`
+  without `gameId` in a world that does not let guests share its space.
+- `POST /v1/private-games/carry-on` with `{"pass", "endOld"?}` and no credential answers a game's
+  pass with what [joining](#play-together) answers, for the same visitor where they stand now: the
+  same `identity` and a new `token`. It answers the shared space's pass with
+  `{token, scope, narrator}`, as `POST /v1/private-games/guest` does. Letter case, spaces and
+  punctuation between the words do not matter. A used, replaced, expired or unknown pass, or one to
+  a game its visitor is no longer in, answers the same 403
+  `{"error":"pass-refused","reason":"This pass can't be used."}`.
+
+The token that asked for the pass keeps working. `"endOld": true` ends that token, and no other of
+the visitor's: from then on it answers 401 `invalid-token` everywhere, the shared space included.
+Carrying on counts as the visitor's access: it restarts the 14-day interval and records a call. A
+finished game can still be carried on, to read it. The client calls are
+`PrivateGameClient.pass(gameId, token)`, with `undefined` for the shared space, and
+`PrivateGameClient.carryOn(pass, {endOld?})`, which answers either shape: `answer` marks a game's,
+`scope` the shared space's.
 
 ### Hosted guests
 
@@ -481,6 +518,7 @@ Use public handles for objects. All operands are strings.
 | listen, touch | none |
 | referee | action (free text), optional toolId, optional targetId |
 | talk | characterId, optional topic |
+| shove, hush | characterId |
 | say | text (at most 1000 characters) |
 | whisper | personId, text (at most 1000 characters) |
 | give | objectId, characterId |
@@ -774,7 +812,8 @@ is journaled without the topic, with the pack's line as `budget` or `failed`, an
 asked.
 
 Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
-as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `game_activity`,
+as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `guest_passes`,
+`ended_tokens`, `game_activity`,
 `game_calls`, `game_call_viewers`, `game_call_audit` and `read_audit`.
 There is one per world and published definition, named by the sha256 of the definition's
 bytes. Games persist across Worker restarts and redeploys of the same pack. A deploy whose
