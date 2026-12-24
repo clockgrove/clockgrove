@@ -1,6 +1,7 @@
-// A document split into pages, `docs/x.md` with pages `docs/x/*.md`, lists them: one line per page,
-// `- [the page's title](x/page.md)`, sorted by file name. A new subject is a new page and its line,
-// so unrelated changes meet in neither. Any `x.md` beside a directory `x` that holds Markdown files
+// A document split into pages, `docs/x.md` with pages `docs/x/*.md`, ends with a `## Pages` section
+// that lists them: one line per page, `- [the page's title](x/page.md)`, sorted by file name, and
+// nothing else but the word budget. A new subject is a new page and its line, so unrelated changes
+// meet in neither. Any `x.md` beside a directory `x` that holds Markdown files
 // is such a document.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -21,11 +22,14 @@ export function documentationPageProblems(files, read) {
       const title = /^# (.+)$/mu.exec(read(page))?.[1];
       return `- [${title}](${directory}/${path.posix.basename(page)})`;
     });
-    const listed = read(document)
-      .split("\n")
-      .filter((line) => line.startsWith("- [") && line.includes(`](${directory}/`));
+    // Every line of the section counts, so no other spelling of a link can hide an entry.
+    const lines = read(document).split("\n");
+    const heading = lines.indexOf("## Pages");
+    const listed = lines
+      .slice(heading === -1 ? lines.length : heading + 1)
+      .filter((line) => line.trim() !== "" && !line.startsWith("[word-budget]:"));
     if (listed.join("\n") === expected.join("\n")) return [];
-    return [`${document}: its list of pages must be exactly\n${expected.join("\n")}`];
+    return [`${document}: its last section, ## Pages, must be exactly\n${expected.join("\n")}`];
   });
 }
 

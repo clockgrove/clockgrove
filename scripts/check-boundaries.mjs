@@ -1075,19 +1075,22 @@ function assertDocumentationLinkFixturesAreRejected() {
 }
 
 function assertDocumentationPageFixturesAreRejected() {
-  const problemsWith = (...list) => {
+  const opening = ["# Game", "", "See [news](game/news.md).", ""];
+  const budget = "[word-budget]: # (20)";
+  const problemsIn = (...lines) => {
     const documents = new Map([
-      ["docs/game.md", ["# Game", "", "See [news](game/news.md).", "", ...list].join("\n")],
+      ["docs/game.md", lines.join("\n")],
       ["docs/game/acts.md", "# Acts"],
       ["docs/game/news.md", "# News while away"],
       ["docs/other.md", "# Other"],
     ]);
     return documentationPageProblems(new Set(documents.keys()), (file) => documents.get(file));
   };
+  const problemsWith = (...list) => problemsIn(...opening, "## Pages", "", ...list, "", budget);
   const acts = "- [Acts](game/acts.md)";
   const news = "- [News while away](game/news.md)";
   assert.deepEqual(problemsWith(acts, news), [], "a complete, sorted page list must pass");
-  const refused = [`docs/game.md: its list of pages must be exactly\n${acts}\n${news}`];
+  const refused = [`docs/game.md: its last section, ## Pages, must be exactly\n${acts}\n${news}`];
   for (const [fault, ...list] of [
     ["a missing page", acts],
     ["a page that is gone", acts, "- [Gone](game/gone.md)", news],
@@ -1095,8 +1098,17 @@ function assertDocumentationPageFixturesAreRejected() {
     ["an unsorted list", news, acts],
     ["another title", acts, "- [News](game/news.md)"],
     ["two pages on a line", `${acts} ${news}`],
+    ["a page listed again as ./", acts, "- [Acts](./game/acts.md)", news],
+    ["a page listed again through ..", acts, news, "- [Acts](../docs/game/acts.md)"],
+    ["a page listed again under another bullet", acts, news, "* [Acts](game/acts.md)"],
+    ["a page listed again under a later heading", acts, news, "", "## More", "", acts],
   ])
     assert.deepEqual(problemsWith(...list), refused, `the page list check must refuse ${fault}`);
+  assert.deepEqual(
+    problemsIn(...opening, acts, news),
+    refused,
+    "the page list check must refuse a list without its ## Pages heading",
+  );
 }
 
 function assertEnvironmentExampleFixturesAreRejected() {
