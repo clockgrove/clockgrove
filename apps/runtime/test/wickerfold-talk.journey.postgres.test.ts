@@ -2,16 +2,17 @@
 // test-seconds: 35
 // test-claim: A Wickerfold guest greets a grower through /mcp and HTTP and asks about the well: she
 //  answers from what another guest whispered to her, a grower who was not told does not know until he
-//  hears her say it, and whoever is near perceives both lines; no guest can speak as a resident.
+//  hears her say it, and whoever is near, signed in or not, perceives both lines; no guest can speak as a resident.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { type VisitorAction, visitorRequest } from "../../../packages/client/src/index.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
-import { guestScope, poster, visitor } from "./guest-shared-world.js";
+import { eventClient, guestScope, poster, visitor } from "./guest-shared-world.js";
 import { growersModel, serving, wickerfold } from "./wickerfold-world.js";
 
 const NEWS = "The well has run sweet since the thaw.";
@@ -46,24 +47,21 @@ it("answers a guest who asks a grower about the well from what that grower has h
       expect(asker.look.actions).toContainEqual({ kind: "talk", personId: "wick.bettany" });
 
       // One guest whispers to Bettany what no one else in the village hears.
-      const context = await post(
-        "/v1/runtime/visitors/context",
-        { version: 1, ...scope },
-        teller.token,
-      );
-      const identity = await context.json();
-      const line = (action: object) => {
+      const visit = async (credential: string, action: object) => {
+        const seen = { version: 1, ...scope };
+        const context = await post("/v1/runtime/visitors/context", seen, credential);
+        const identity = await context.json();
         const { body } = visitorRequest(scope as never, identity, action as VisitorAction);
-        return post("/v1/runtime/commands", body, teller.token);
+        return post("/v1/runtime/commands", body, credential);
       };
       const recipient = { kind: "character", characterId: "wick.bettany" };
-      const whispered = await line({ kind: "whisper", text: NEWS, recipient });
+      const whispered = await visit(teller.token, { kind: "whisper", text: NEWS, recipient });
       expect([whispered.status, await whispered.text()]).toEqual([
         200,
         expect.stringContaining('"committed"'),
       ]);
       // A guest can never speak as a resident itself.
-      const forged = await line({
+      const forged = await visit(teller.token, {
         kind: "answer",
         text: "I sell my plot.",
         actorId: "wick.bettany",
@@ -90,6 +88,17 @@ it("answers a guest who asks a grower about the well from what that grower has h
       const nothing = "I have heard nothing of it.";
       const heard = `I was told: ${NEWS}`;
       expect((await talk(WELL, corwin.id)).outcome.reply.text).toBe(nothing);
+      // A signed-in visitor listens on its own feed.
+      const { credential } = world.owner;
+      expect((await visit(credential, { kind: "join" })).status).toBe(200);
+      const signed = eventClient("signed");
+      onTestFinished(() => signed.client.close());
+      await signed.client.connect(
+        new StreamableHTTPClientTransport(new URL(world.mcpUrl), {
+          authProvider: { token: async () => credential },
+        }),
+      );
+      const hears = await signed.listen("visitor.speech", scope, "poll");
       expect((await talk(WELL)).outcome).toEqual({
         status: "committed",
         talkId: expect.any(String),
@@ -97,6 +106,8 @@ it("answers a guest who asks a grower about the well from what that grower has h
         reply: { speaker: bettany, text: heard },
         disclosure: expect.any(String),
       });
+      await hears({ kind: "say", speakerId: asker.personaId, text: WELL }, false);
+      await hears({ kind: "say", speakerId: bettany.id, text: heard });
       await remembers(corwin.id, heard);
       expect((await talk(WELL, corwin.id)).outcome.reply.text).toBe(`Bettany says: ${NEWS}`);
       // The guest standing by perceives both lines of each talk, each by its own speaker.
