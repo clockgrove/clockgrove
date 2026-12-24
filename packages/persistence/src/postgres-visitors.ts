@@ -118,7 +118,7 @@ async function readPossessions(
     `SELECT DISTINCT ON (${heldObject}) payload,payload_hash AS "payloadHash"
  ${lineage} AND (event_type='visitor.mobility' AND payload->>'kind'<>'crossSpace'
    OR event_type='visitor.brought')
- AND ($8::bigint IS NULL OR partition_sequence<=$8)${notWithdrawn(heldObject)}
+ AND ($8::bigint IS NULL OR partition_sequence<=$8)${notWithdrawn(scope, heldObject)}
  ORDER BY ${heldObject},partition_sequence DESC`,
     [
       scope.tenantId,
@@ -149,11 +149,17 @@ const heldObject = "coalesce(events.payload#>>'{action,objectId}',events.payload
  * moment asked for: a deleted thing is gone from its past too. An archived branch, which can record no
  * withdrawal, shows nothing the world forgot.
  */
-const notWithdrawn = (object: string) => ` AND NOT EXISTS (
+const notWithdrawn = ({ timelineId }: Route, object: string) => ` AND NOT EXISTS (
    SELECT 1 FROM clockgrove.events AS gone WHERE gone.tenant_id=$1 AND gone.world_id=$2
       AND gone.timeline_id IN ($3,$6) AND gone.event_type='visitor.withdrawn'
-      AND gone.payload->>'objectId'=${object})
-   AND coalesce(${object},'')<>ALL(ARRAY(SELECT clockgrove.forgotten_on_archive($1,$2,$3)))`;
+      AND gone.payload->>'objectId'=${object})${
+        isBranch(timelineId)
+          ? ` AND coalesce(${object},'')<>ALL(ARRAY(SELECT clockgrove.forgotten_on_archive($1,$2,$3)))`
+          : ""
+      }`;
+
+/** Only a branch is ever archived, so a live timeline's reads never ask. */
+const isBranch = (timelineId: string) => timelineId.startsWith("branch:");
 
 /**
  * The things withdrawn from this timeline, or from the one it branched from, and those an archived
@@ -170,7 +176,7 @@ export async function withdrawnThings(
         WHERE tenant_id=$1 AND world_id=$2 AND event_type='visitor.withdrawn'
           AND (timeline_id=$3 OR timeline_id=(SELECT parent_timeline_id FROM clockgrove.timelines
             WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3))
-       UNION SELECT clockgrove.forgotten_on_archive($1,$2,$3)`,
+       ${isBranch(scope.timelineId) ? "UNION SELECT clockgrove.forgotten_on_archive($1,$2,$3)" : ""}`,
       [scope.tenantId, scope.worldId, scope.timelineId],
     ),
   );
@@ -194,7 +200,7 @@ async function readBrought(
     `SELECT payload->>'objectId' AS "objectId",payload->>'mediaId' AS "mediaId",
        payload->>'mediaKind' AS "mediaKind",payload->>'personaId' AS "personaId"
      ${lineage} AND event_type='visitor.brought' AND ($8::bigint IS NULL OR partition_sequence<=$8)
-       ${notWithdrawn("events.payload->>'objectId'")}
+       ${notWithdrawn(scope, "events.payload->>'objectId'")}
      ORDER BY partition_sequence`,
     [
       scope.tenantId,
