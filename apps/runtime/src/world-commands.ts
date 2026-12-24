@@ -97,6 +97,7 @@ import {
   executeWorldKernel,
   type HeardSound,
   heardStandingSounds,
+  indexVisitorMap,
   lookAsVisitor,
   sha256Hex,
   standingSoundHeard,
@@ -656,7 +657,9 @@ export class PostgreSqlCommandOwner {
     const installed = installedVisitors(resources);
     if (!installed.policy.carrying) return installed;
     const facts = await this.reader.installedFacts(authorization, scope, resources);
-    return facts.length ? { ...installed, facts } : installed;
+    if (!facts.length) return installed;
+    indexVisitorMap({ ...installed.policy, facts });
+    return { ...installed, facts };
   }
   private async visitorRead(scope: RuntimeScope, context: TrustedExecutionContext) {
     assertWorldCommandContext(context, scope);

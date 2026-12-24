@@ -1,17 +1,19 @@
 // test-tier: 0
-// test-seconds: 3
-// test-claim: a replayed region entry or weather change, a place that only asks about a resident,
+// test-seconds: 5
+// test-claim: a replayed region entry, promise or weather change, a place that only asks about a resident,
 //   and a visitor's use of a thing or a player read nothing of the things elsewhere, at any size
-import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { ObjectId, SimTimeMs, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   createWorldState,
   reduceWorldEvent,
   type WorldEntity,
   type WorldEvent,
   type WorldState,
+  worldEventVersion,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
+  countListingSteps,
   decideVisitorMedia,
   decideVisitorUse,
   emptyVisitorSenses,
@@ -130,6 +132,87 @@ it("reads a resident elsewhere with their shelter, never with what else is under
   }
 });
 
+it("replays a promise to someone elsewhere, and a choice of food there, without reading their room", async () => {
+  const needs = {
+    hunger: 0,
+    wetness: 0,
+    integratedAt: 0n as SimTimeMs,
+    hungerRemainder: 0n,
+    wetnessRemainder: 0n,
+  };
+  const far = { spaceId: "far" as SpaceId };
+  const base = await spatialFixture([
+    mover("elder", [0n, 0n], { needs }),
+    mover("young", [0n, 0n], { needs, ...far }),
+    mover("dish", [0n, 0n], { resource: { kind: "food", quantity: 2 }, ...far }),
+  ]);
+  const start = base.partition.state;
+  const walk = await spatialFixture([mover("elder", [0n, 0n])]);
+  const started = executeWorldKernel(
+    movementInput(walk, "movement.start", startPayload("elder", toPose(4000n, 0n))),
+    { mode: "production" },
+  );
+  if (!started.ok) throw new Error(started.error.path);
+  const envelope = started.result.events[0]!;
+  const promise = (promiseId: string) => ({
+    promiseId,
+    promisorId: "elder",
+    recipientId: "young",
+    text: "Meet at the porch",
+    createdAt: start.simulationTime,
+    deadline: start.simulationTime + 1000n,
+  });
+  const events = (
+    [
+      ["social.promised", promise("kept"), 0n],
+      ["social.promised", promise("broken"), 0n],
+      ["social.promised", promise("late"), 0n],
+      ["social.promise-kept", promise("kept"), 0n],
+      ["social.promise-broken", promise("broken"), 0n],
+      ["social.told", { recipientId: "young", subjectId: "dish", relation: "shelters" }, 0n],
+      [
+        "routine.selected",
+        { objectId: "elder", action: { kind: "seek-food", targetObjectId: "dish" } },
+        0n,
+      ],
+      ["social.promise-expired", promise("late"), 1000n],
+    ] as const
+  ).map(
+    ([type, payload, after], index) =>
+      ({
+        ...envelope,
+        schemaVersion: worldEventVersion(type),
+        type,
+        payload,
+        attribution: { ...envelope.attribution, effectiveActorId: "elder" },
+        simulationTime: start.simulationTime + after,
+        sourceRevision: start.revision + BigInt(index),
+        revision: start.revision + BigInt(index + 1),
+      }) as unknown as WorldEvent,
+  );
+  const people = [
+    ["thing", "elder"],
+    ["thing", "young"],
+    ["world", "header"],
+  ];
+  const withDish = [["thing", "dish"], ...people];
+  for (const size of SIZES) {
+    const world = filled(start, mover("beside", [0n, 0n], far), size);
+    const live = LiveWorld.from(world);
+    for (const event of events) {
+      const chosen = event.type === "routine.selected";
+      const reads = live.replay(event).reads;
+      // Once chosen, the food is read as what someone's action names, wherever it is.
+      expect(reads, event.type).toEqual(
+        chosen || event.type === "social.promise-expired" ? withDish : people,
+      );
+    }
+    expect(live.steps().materialized).toBe(0);
+    if (size === SIZES[0])
+      expect(live.stateHash).toBe(worldStateFingerprint(events.reduce(reduceWorldEvent, world)));
+  }
+});
+
 const label = (id: string) => ({ id, name: id, description: id });
 const zone = "zone" as SpaceId;
 const visitor = { personaId: "ada" as WorldPersonaId, spaceId: zone, senses: emptyVisitorSenses };
@@ -158,10 +241,15 @@ it("opens a box and plays a tape without reading what the pack says of things el
   const { partition } = await spatialFixture(here.map((id) => mover(id, [0n, 0n], { physics })));
   const current: MobilityState = { state: partition.state, possessions: [] };
   const reason = "It is stuck.";
+  const played: unknown[] = [];
   for (const size of SIZES) {
     const far = Array.from({ length: size }, (_, index) => farId(index));
     const things = counted<VisitorMap["entities"][number]>([
-      ...far.map(label),
+      // Each thing elsewhere plays its own recording, so all of them are players of the pack.
+      ...far.map((id) => ({
+        ...label(id),
+        media: { kind: "recording" as const, transcript: "Far.", playerId: id },
+      })),
       { ...label("key"), toolUses: ["open", "strike"] },
       { ...label("box"), targetUses: ["open"], visitorUses: ["open"] },
       { ...label("tape"), media: { kind: "recording", transcript: "Hello.", playerId: "deck" } },
@@ -193,8 +281,12 @@ it("opens a box and plays a tape without reading what the pack says of things el
     });
     const play = (target: string) => decideVisitorMedia(policy, current, visitor, target);
     expect(play("tape")).toMatchObject({ ok: true, media: { text: "Hello." } });
-    expect(play("reel")).toMatchObject({ ok: true, media: { text: "Any." } });
+    // A recording for any player tries those in reach alone, not every one the pack has.
+    const reel = countListingSteps(() => play("reel"));
+    expect(reel.result).toMatchObject({ ok: true, media: { text: "Any." } });
+    played.push(reel.steps);
     expect(play("mute")).toMatchObject({ ok: false, code: "no-player" });
     expect([things.seen.read, rules.seen.read]).toEqual([0, 0]);
   }
+  for (const steps of played) expect(steps).toEqual(played[0]);
 });

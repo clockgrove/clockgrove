@@ -252,7 +252,7 @@ const conditionIndexes = new WeakMap<
   readonly Condition[],
   ReadonlyMap<string, readonly Condition[]>
 >();
-const playerIndexes = new WeakMap<VisitorMap["entities"], readonly Item[]>();
+const playerIndexes = new WeakMap<VisitorMap["entities"], ReadonlySet<string>>();
 
 function indexedItems({ entities }: Pick<VisitorMap, "entities">): ItemIndex {
   const index = op(itemIndexes.get(entities));
@@ -373,8 +373,8 @@ function itemsById(policy: VisitorMap): ReadonlyMap<string, readonly Item[]> {
   return index;
 }
 
-/** The pack's items that some medium names as its player, in pack order; listed once per pack. */
-export function visitorMediaPlayers(policy: Pick<VisitorMap, "entities">): readonly Item[] {
+/** The things some medium of the pack names as its player; listed once per pack. */
+function mediaPlayers(policy: Pick<VisitorMap, "entities">): ReadonlySet<string> {
   let players = op(playerIndexes.get(policy.entities));
   if (!players) {
     const ids = new Set<string>();
@@ -382,26 +382,40 @@ export function visitorMediaPlayers(policy: Pick<VisitorMap, "entities">): reado
       visit();
       if (media?.playerId !== undefined) op(ids.add(media.playerId));
     }
-    players = policy.entities.filter((item) => {
-      visit();
-      return op(ids.has(item.id));
-    });
+    players = ids;
     op(playerIndexes.set(policy.entities, players));
   }
   return players;
 }
 
 /**
- * Builds a pack's indexes (its spaces, its items by thing and in pack order, its conditions by thing
- * and the players its media name), once per pack. They belong to the pack, not to any state: a host builds them when it loads the pack, and a
- * look that finds them missing builds them itself.
+ * The pack's items within the visitor's reach that some medium names as its player, in pack order:
+ * found among the things in reach, so the pack's players elsewhere are never tried.
  */
-export function indexVisitorMap(policy: VisitorMap): void {
+export function visitorPlayersInReach(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+): readonly Item[] {
+  const players = mediaPlayers(policy);
+  const near: string[] = [];
+  for (const id of reachable(policy, current, visitor, true)?.keys() ?? []) {
+    visit();
+    if (op(players.has(id))) near.push(id);
+  }
+  return visitorItemsOf(policy, near);
+}
+
+/**
+ * Builds what a look finds a pack's descriptions through: its spaces, its items by thing and in pack
+ * order, its conditions by thing and the players its media name. `indexVisitorMap` calls it.
+ */
+export function indexVisitorDescriptions(policy: VisitorMap): void {
   indexedItems(policy);
   indexedSpaces(policy);
   itemsById(policy);
   visitorConditionsOf(policy, "");
-  visitorMediaPlayers(policy);
+  mediaPlayers(policy);
 }
 
 /** The pack's space `id`, found through the pack's index. */

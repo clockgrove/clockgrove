@@ -170,6 +170,11 @@ function bindingsOf(bindings: readonly Binding[]): BindingIndex {
   return built;
 }
 
+/** Builds the index of a pack's bindings; `indexVisitorMap` calls it. */
+export function indexVisitorBindings({ mobility }: Pick<InstalledMap, "mobility">): void {
+  if (mobility !== undefined) bindingsOf(mobility.bindings);
+}
+
 function resolve(
   policy: InstalledMap,
   visitor: Visitor,

@@ -65,6 +65,7 @@ export * from "./systems/wellbeing/index.js";
 export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
+export * from "./visitor-indexes.js";
 export * from "./visitor-media.js";
 export * from "./visitor-plots.js";
 export * from "./visitor-referee.js";

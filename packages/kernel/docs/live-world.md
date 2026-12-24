@@ -91,7 +91,8 @@ restarts only. PostgreSQL stores these rows, with the header in the partition's 
 
 - One header row, `world`/`header`, holds the rest of the state, the tables its collections went
   to (`rowed`), and which of them a policy orders (`ordered`): those whose items are not in
-  ascending key order. Each item of such a collection gets a rank row of its own as well, in the
+  ascending key order. Carried records sort by holder, then channel, which their JSON keys follow
+  unless a name holds a space, `!`, `"`, `\` or a character JSON escapes. Each item of such a collection gets a rank row of its own as well, in the
   table beside it (`perishable-rank`, say), keyed like the item, whose value is the item's position.
   The header never lists the items. A collection whose items lack a unique key stays whole in the
   header.
@@ -171,7 +172,7 @@ live world only when its state came from elsewhere, such as a restart.
 A live world keeps indexes beside its rows (`PlaceIndexes` in `src/live-world/indexes.ts`): things
 by space, by the shelter they stand in (`locationId`) and by the container holding them, asset
 bindings by the thing they bind, carried surface records by the thing carrying them, shelters with a
-declared cover by their space, and every actor, portal, plant, perishable and water holder. The row store tells them of every row it places, by building, a write or a
+declared cover by their space, carried records whose key may sort apart from them, and every actor, portal, plant, perishable and water holder. The row store tells them of every row it places, by building, a write or a
 rollback, so they always agree with the rows. A write keeps its undo entry before the row is
 placed, so a write that fails part way is still put back by a rollback. Each lookup and each entry
 moved is counted.
@@ -197,7 +198,9 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
 - A collection a policy keeps in its own order (perishables, say) keeps that order in the place:
   the place reads the ranks of the items it holds and sorts by them, and never reads or hashes the
   others. Writing the header rehashes no order. An act that adds, removes or reorders items of such
-  a collection runs whole, and writes only the ranks that changed.
+  a collection runs whole, and writes only the ranks that changed. So does one that adds a carried
+  record while its key, or that of any record held, may sort apart from the record
+  (`sortsAsItsKey`), because only the whole state says whether ranks are then needed.
 - When the place is not a valid state on its own (a reference out of it that validation follows),
   `live.place` gives the whole state, marked `whole`, in the same transaction, so the access report
   keeps what the attempt read. The act then runs on the whole state, with the same result.
@@ -232,7 +235,9 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   whole state, and its access report keeps what the first try read. A pack with declared processes looks
   over the whole state.
 - `live.replay(event)` applies one journaled event. `time.advanced` reads and writes the header alone.
-  The events in `REPLAYED_ON_A_PLACE` read the header and the place of the things they name: all
+  The events in `REPLAYED_ON_A_PLACE` read the header and the place of the things they happen to. What
+  they only ask about (whom a promise is to, the target of a choice) is read without its room, as is
+  everything a social event names. They are all
   but a birth, which may move the dead out of a full world, and the edits an author makes to the
   world itself (its entities, portals, spaces, rules and assets). A change of weather names no thing,
   and the surface zones it settles are in the header. Those others, or one the place cannot take, run
@@ -243,7 +248,8 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   takes `holders`, a lookup from thing to holder (`HolderLookup`) that whoever owns the possessions
   keeps, changing only the entries an act changed; the look reads only the holders of the things in
   view. It finds the pack's items for the things in view through the pack's own indexes, built once
-  per pack (`indexVisitorMap`, when a host loads the pack). A visitor's act finds what the pack says
+  per pack (`indexVisitorMap`, called where the runtime and a private game load the pack, with the
+  indexes of its bindings and facts). A visitor's act finds what the pack says
   of a thing, the conditions on its state, the players its media name, and whether senses matter at
   all, through the same indexes. They are kept by the
   pack's own lists, so a map made around those lists for one act finds them again. The ordinary

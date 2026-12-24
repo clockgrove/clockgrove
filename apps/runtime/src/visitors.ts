@@ -1,5 +1,6 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
 import type { BringingPolicy, MediaKind } from "@clockgrove/contracts";
+import { indexVisitorMap } from "@clockgrove/kernel";
 import type { InstalledWorldResources } from "@clockgrove/persistence";
 import {
   decodeResource,
@@ -40,7 +41,9 @@ export function installedVisitors(installed: InstalledWorldResources): Installed
   for (const resource of installed.resources) {
     if (resource.kind !== "policies") continue;
     const policy = visitorPolicyOf([decodeResource(resource.content, resource.path)]);
-    if (policy)
+    if (policy) {
+      // The pack is indexed as it is loaded, so not even the first act on a kept world walks it.
+      indexVisitorMap(policy);
       return {
         contentHash: installed.contentHash,
         policy,
@@ -55,6 +58,7 @@ export function installedVisitors(installed: InstalledWorldResources): Installed
             return { id, version, frame, parent: parent ?? null };
           }),
       };
+    }
   }
   throw new AuthorizationRefusedError(VISITOR_DENIED);
 }

@@ -3,6 +3,7 @@
 // pack's policies through the production `bringingOf`.
 
 import { type BringingCap, decodeOpaqueId, decodeSettingsView } from "@clockgrove/contracts";
+import { countListingSteps, visitorConditionsOf, visitorItemById } from "@clockgrove/kernel";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import { decodeResource, encodeResource, validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it, vi } from "vitest";
@@ -11,7 +12,7 @@ import {
   sha256Hex,
 } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
-import { allowedMediaOf, bringingOf } from "../src/visitors.js";
+import { allowedMediaOf, bringingOf, installedVisitors } from "../src/visitors.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
 import { authenticationFixture } from "./auth-fixture.js";
 
@@ -139,4 +140,37 @@ it("reports the pack's bringing rules lowered, never raised, by the deployment c
 
   expect((await post(sources.full, undefined, { search: "room" })).status).toBe(400);
   expect(getSpace).not.toHaveBeenCalled();
+});
+
+it("indexes the visitor policy as it is loaded, so the first act walks none of the pack", async () => {
+  const policy = decodeResource((await pack()).resources[POLICY]!, POLICY) as {
+    entities: { id: string }[];
+  };
+  const { id } = policy.entities[0]!;
+  const reason = "It is stuck.";
+  for (const size of [128, 12_800]) {
+    const far = Array.from({ length: size }, (_, index) => ({
+      ...policy.entities[0]!,
+      id: `far-${index}`,
+    }));
+    const content = encodeResource({
+      ...policy,
+      entities: [...far, ...policy.entities],
+      stateConditions: [...far, { id }].map((item) => ({
+        entityId: item.id,
+        state: "opened",
+        dark: true,
+        reason,
+      })),
+    });
+    const { policy: loaded } = installedVisitors({
+      contentHash: "0".repeat(64),
+      resources: [{ kind: "policies", id: "visitors", version: 1, path: POLICY, content }],
+    } as unknown as Parameters<typeof installedVisitors>[0]);
+    const first = countListingSteps(() => [
+      visitorItemById(loaded, id)?.id,
+      visitorConditionsOf(loaded, id).length,
+    ]);
+    expect(first).toEqual({ result: [id, 1], steps: { visited: 0, lookups: 4 } });
+  }
 });

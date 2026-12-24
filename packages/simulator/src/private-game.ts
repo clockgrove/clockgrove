@@ -27,6 +27,7 @@ import {
   type HelpKind,
   heardStandingSounds,
   helperDenial,
+  indexVisitorMap,
   type LadenEffects,
   type LiveDecisionRecord,
   LOAD_WORDS,
@@ -1801,6 +1802,7 @@ export function createPrivateGameWorld(
         }),
       }
     : authored;
+  indexVisitorMap(policy);
   const { points = [], win, ranks = [], skillTests = [] } = policy.game ?? {};
   const values = new Map(points.map(({ id, value }) => [id, value ?? 1]));
   const maximumScore =

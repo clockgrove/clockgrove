@@ -8,7 +8,7 @@ import {
   visitorItem,
   visitorItemById,
   visitorItemsOf,
-  visitorMediaPlayers,
+  visitorPlayersInReach,
 } from "./visitor-senses.js";
 import type { VisitorMap } from "./visitors.js";
 
@@ -56,7 +56,7 @@ export function decideVisitorMedia(
     const players =
       media.playerId !== undefined
         ? visitorItemsOf(policy, [media.playerId])
-        : visitorMediaPlayers(policy);
+        : visitorPlayersInReach(policy, current, visitor);
     const playable = players.some((player) => {
       const reached = resolveVisitorTarget(policy, current, visitor, visitorHandle(policy, player));
       return reached.ok && reached.objectId === player.id && works(player.id);

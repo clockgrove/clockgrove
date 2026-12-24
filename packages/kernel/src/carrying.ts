@@ -133,6 +133,11 @@ function factOf(policy: CarryingMap, subject: string, fact: string) {
   return index.get(subject)?.get(fact);
 }
 
+/** Builds the index of a pack's facts; `indexVisitorMap` calls it. */
+export function indexVisitorFacts(policy: CarryingMap): void {
+  factOf(policy, "", "");
+}
+
 /** The body of a kind: two hands and ordinary strength unless its facts say otherwise. */
 export function bodyOf(policy: CarryingMap, kind: string): Body {
   const hands = factOf(policy, kind, "hands");

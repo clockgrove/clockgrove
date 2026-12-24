@@ -1,4 +1,4 @@
-import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
+import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import {
   createWorldState,
   decodeWorldScenario,
@@ -10,6 +10,7 @@ import {
   surfaceValueAt,
   validateSurfacePolicy,
   validateWorldBehaviorPack,
+  type WorldEvent,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { canonicalSerialize } from "../src/canonical.js";
@@ -716,6 +717,74 @@ it("wears a porch and tracks mud onto it as an actor walks in, one entry per reg
     [{ objectId: "subject", channel: "mud", amount: 3 }],
   ]);
   expect(events.reduce(reduceWorldEvent, world.state).surfaces).toEqual(final);
+
+  // A thing elsewhere already carries mud, whose row key sorts before the walker's though their id
+  // sorts after it. The walker's new record keeps the world's order all the same.
+  const {
+    needs: _needs,
+    selectedAction: _action,
+    ...plain
+  } = world.state.entities.find((entity) => entity.objectId === "subject")!;
+  const crowded = createWorldState({
+    ...world.state,
+    entities: [
+      ...world.state.entities,
+      { ...plain, objectId: "subject!" as ObjectId, spaceId: "elsewhere" as SpaceId },
+    ],
+    surfaces: {
+      ...world.state.surfaces!,
+      carried: [{ objectId: "subject!" as ObjectId, channel: "mud", amount: 2 }],
+    },
+  });
+  const live = LiveWorld.from(crowded);
+  for (const event of events) live.replay(event);
+  const whole = events.reduce(reduceWorldEvent, crowded);
+  expect(whole.surfaces!.carried.map((entry) => entry.objectId)).toEqual(["subject", "subject!"]);
+  expect(live.stateHash).toBe(worldStateFingerprint(whole));
+  expect(live.state).toEqual(whole);
+});
+
+it("replays mud picked up in two rooms to the whole world's hash, whatever the holders are called", async () => {
+  const ids = ["a", "a!", "a b", 'a"', "a\\", "a\ud800", "ab", "b"] as ObjectId[];
+  const base = await surfaceWorld();
+  const { needs: _needs, ...plain } = base.state.entities.find((e) => e.objectId === "subject")!;
+  const start = createWorldState({
+    ...base.state,
+    entities: [
+      ...base.state.entities,
+      ...ids.map((objectId, index) => ({
+        ...plain,
+        objectId,
+        spaceId: `room-${index}` as SpaceId,
+      })),
+    ],
+  });
+  const picked = run(base, "surface.interact", interact("bed", "tread")).events[0]!;
+  // Each holder picks mud up in turn, in an order that adds before and after those there already.
+  for (const order of [ids, [...ids].reverse()]) {
+    const live = LiveWorld.from(start);
+    let whole = start;
+    for (const [amount, actorId] of [...order, ...order].entries()) {
+      const event = {
+        ...picked,
+        payload: { ...picked.payload, actorId, carried: [{ channel: "mud", amount: amount + 1 }] },
+        sourceRevision: whole.revision,
+        revision: whole.revision + 1n,
+      } as unknown as WorldEvent;
+      live.replay(event);
+      whole = reduceWorldEvent(whole, event);
+      expect(live.stateHash, actorId).toBe(worldStateFingerprint(whole));
+    }
+    expect(live.state).toEqual(whole);
+  }
+  // Holders with ordinary names are read alone.
+  const live = LiveWorld.from(start);
+  for (const actorId of ["b", "a", "ab"])
+    live.replay({
+      ...picked,
+      payload: { ...picked.payload, actorId },
+    } as unknown as WorldEvent);
+  expect(live.steps().materialized).toBe(0);
 });
 
 it("drains what a dying actor carries in the same instant, right after its death", async () => {

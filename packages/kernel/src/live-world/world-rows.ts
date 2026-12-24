@@ -7,7 +7,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { fingerprintOfRows } from "./fingerprint.js";
-import { type IndexSteps, PlaceIndexes, type PlaceIndexName } from "./indexes.js";
+import { type IndexSteps, PlaceIndexes, type PlaceIndexName, sortsAsItsKey } from "./indexes.js";
 import {
   type RowAccessReport,
   type RowChange,
@@ -720,7 +720,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "weather.transitioned",
 ]);
 
-/** The payload fields in which those events name things. */
+/** The payload fields in which those events name the things they happen to, read with their place. */
 const REPLAYED_THINGS = [
   "objectId",
   "locationId",
@@ -729,6 +729,19 @@ const REPLAYED_THINGS = [
   "toContainerId",
   "fromObjectId",
   "toObjectId",
+  "portalId",
+  "plantId",
+  "playerId",
+  "residentId",
+  "playerTo",
+  "residentTo",
+] as const;
+
+/**
+ * The payload fields in which those events name a thing they only ask about: whether it is there, or
+ * what it carries on its own record. It may be anywhere, so its room is never read.
+ */
+const REPLAYED_REFERENCES = [
   "consumerId",
   "sourceObjectId",
   "childId",
@@ -737,13 +750,39 @@ const REPLAYED_THINGS = [
   "granteeActorId",
   "promisorId",
   "recipientId",
-  "portalId",
-  "plantId",
-  "playerId",
-  "residentId",
-  "playerTo",
-  "residentTo",
 ] as const;
+
+/** Whether an event changes the header alone, so every thing it names is only asked about. */
+const asksOnly = (type: string): boolean =>
+  type.startsWith("social.") || type === "confrontation.started" || type === "confrontation.opened";
+
+/** What a replayed event reads: its things with their place, and what it only asks about. */
+function replaySeeds(event: WorldEvent): PlaceSeeds {
+  const payload = event.payload as Readonly<Record<string, unknown>>;
+  // A routine's choice names its target, which may be anywhere, within the action chosen; and a
+  // creation what holds or shelters the thing within the thing made.
+  const { action, object } = payload;
+  // Someone crossing a portal changes only themselves.
+  const crosses = event.type === "movement.portal-crossed";
+  const ids = (values: readonly unknown[]): string[] =>
+    values.filter((id): id is string => typeof id === "string");
+  const things = ids([
+    ...REPLAYED_THINGS.map((name) => (name === "portalId" && crosses ? undefined : payload[name])),
+    ...(isRecord(object)
+      ? [
+          object.objectId,
+          object.locationId,
+          isRecord(object.containment) ? object.containment.containerId : undefined,
+        ]
+      : []),
+  ]);
+  const referenced = ids([
+    ...REPLAYED_REFERENCES.map((name) => payload[name]),
+    crosses ? payload.portalId : undefined,
+    isRecord(action) ? action.targetObjectId : undefined,
+  ]);
+  return asksOnly(event.type) ? { referenced: [...things, ...referenced] } : { things, referenced };
+}
 
 /**
  * A world's state kept live by its owner, with its rows, their running fingerprint and their place
@@ -1025,26 +1064,11 @@ export class LiveWorld implements LiveRows<WorldState> {
       return this.#onHeader((state) => advanceWorldClock(state, event));
     if (!REPLAYED_ON_A_PLACE.has(event.type))
       return this.adopt(reduceWorldEvent(this.state, event));
-    const payload = event.payload as Readonly<Record<string, unknown>>;
-    // A routine's choice names its target within the action chosen, and a creation what holds or
-    // shelters the thing within the thing made.
-    const { action, object } = payload;
-    const things = [
-      ...REPLAYED_THINGS.map((name) => payload[name]),
-      isRecord(action) ? action.targetObjectId : undefined,
-      ...(isRecord(object)
-        ? [
-            object.objectId,
-            object.locationId,
-            isRecord(object.containment) ? object.containment.containerId : undefined,
-          ]
-        : []),
-    ].filter((id): id is string => typeof id === "string");
     const transaction = this.#rows.begin();
     let view: PlaceView | undefined;
     let next: WorldState | undefined;
     try {
-      view = this.#read(transaction, { things });
+      view = this.#read(transaction, replaySeeds(event));
       if (view !== undefined) next = reduceWorldEvent(view.state, event);
     } catch {
       // The place cannot take the event: the whole state does, in the same transaction.
@@ -1086,6 +1110,8 @@ export class LiveWorld implements LiveRows<WorldState> {
             version = StateVersion.of(next);
           } else {
             const { header, changes } = placeChanges(view, next);
+            if (this.#mayNeedRanks(changes.get("surface-carried")))
+              throw new NotOnAPlace("a new carried record may need the collection ranked");
             for (const [table, rows] of changes)
               for (const [key, value] of rows) transaction.write(table, key, value);
             transaction.write(WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header);
@@ -1100,6 +1126,21 @@ export class LiveWorld implements LiveRows<WorldState> {
         });
       },
     });
+  }
+
+  /**
+   * Whether a place's changes add a carried record whose row key may sort apart from the record,
+   * against one it holds or one elsewhere: only the whole state says whether ranks are then needed.
+   */
+  #mayNeedRanks(carried: ReadonlyMap<string, unknown> | undefined): boolean {
+    for (const [key, item] of carried ?? [])
+      if (
+        isRecord(item) &&
+        this.#rows.value("surface-carried", key) === undefined &&
+        (!sortsAsItsKey(item) || this.#indexes.has("unsorted", "unsorted"))
+      )
+        return true;
+    return false;
   }
 
   #read(transaction: RowTransaction, seeds: PlaceSeeds): PlaceView | undefined {

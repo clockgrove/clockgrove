@@ -38,7 +38,27 @@ const PLACE_INDEXES = Object.freeze({
   subject: { table: "asset-binding", field: (item) => item.subjectId },
   /** Carried surface records by the thing carrying them. */
   holder: { table: "surface-carried", field: (item) => item.objectId },
+  /**
+   * Carried surface records whose row key may sort apart from the record, under the one value
+   * `"unsorted"`: while one is held, a new record may need the whole collection ranked.
+   */
+  unsorted: {
+    table: "surface-carried",
+    field: (item) => (sortsAsItsKey(item) ? undefined : "unsorted"),
+  },
 } satisfies Record<string, PlaceIndex>);
+
+/**
+ * Records are kept in order of holder, then channel, and rows in order of their JSON key. The two
+ * agree for names whose characters all sort after the closing quote and are written as they are.
+ */
+const plainInJson = (name: unknown): boolean =>
+  typeof name === "string" && JSON.stringify(name) === `"${name}"` && !/[ !]/u.test(name);
+
+/** Whether a carried record's row key sorts among other such keys as the record does. */
+export function sortsAsItsKey(item: Readonly<Record<string, unknown>>): boolean {
+  return plainInJson(item.objectId) && plainInJson(item.channel);
+}
 
 export type PlaceIndexName = keyof typeof PLACE_INDEXES;
 
@@ -101,6 +121,12 @@ export class PlaceIndexes {
   keys(name: PlaceIndexName, value: string): readonly string[] {
     this.#lookups += 1;
     return [...(this.#entries.get(name)!.get(value) ?? [])];
+  }
+
+  /** Whether any row's indexed field is `value`. */
+  has(name: PlaceIndexName, value: string): boolean {
+    this.#lookups += 1;
+    return this.#entries.get(name)!.has(value);
   }
 
   steps(): IndexSteps {
