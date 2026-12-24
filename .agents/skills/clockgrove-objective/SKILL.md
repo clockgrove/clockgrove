@@ -11,7 +11,7 @@ Authority is `AGENTS.md`, then `docs/runbooks/development.md`, `testing.md` and 
 
 Install first: `pnpm install --frozen-lockfile --ignore-scripts`. If an install script not approved under `allowBuilds` runs, stop and report. Work in the checkout you were given; create no extra git worktrees, since pnpm installs in each.
 
-Then, in order, on one frozen candidate:
+While you work, run only what covers your change: `pnpm format`, `pnpm --filter <package> run check` for each package you touch, and the test files your change touches. Pendulum's own pass and CI run the whole list once, so don't repeat it:
 
 ```
 pnpm format                      # Biome write; pnpm check only verifies
@@ -22,7 +22,6 @@ pnpm run db:verify
 pnpm run verify:docs             # ADR and wave-plan metadata; needs python3
 ```
 
-- The whole `pnpm run test:runtime` runs nightly in Qualification; before you push, run only the files your change touches, as `AGENTS.md` says.
 - `scripts/ci/toolchain.sh postgresql pgvector` installs the PostgreSQL 18 toolchain on Ubuntu 26.04.
 - Do not edit the bodies of the `check`, `test`, `test:db`, `test:runtime` or `verify:docs` scripts.
 - `verify:supply-chain` reads the npm registry and is not a validation command here.
@@ -33,7 +32,7 @@ pnpm run verify:docs             # ADR and wave-plan metadata; needs python3
 
 - Unit tests are scaffolding: write them while building, delete them before handoff. New unit-test files are allowed only under `unitTestAreas` in `scripts/test-budget.json`.
 - Lasting tests: one integration test per acceptance claim through the real path (native owner, PostgreSQL, HTTP), asserting exact values. Name them `*.postgres.test.ts`, `*.long-run.test.ts` or `*.journey.*.test.ts`. Goldens and the `tests/database/` attack suite also stay.
-- Every Vitest timeout is at least 30,000 ms. A test file stays within its tier's limit in `scripts/test-file-limit.json`: 30 s for tier 0, which pull requests run, and 60 s for tiers 1 and 2, unless the file has an owner-approved allowance there. Long runs (`*.long-run.test.*`) are exempt (docs/runbooks/testing.md, "Test tiers").
+- Every Vitest timeout is at least 30,000 ms. Aim for its tier's budget in `scripts/test-file-limit.json`: 30 s for tier 0, which pull requests run, and 60 s for tiers 1 and 2. Going over is reported, not failed. Long runs (`*.long-run.test.*`) are exempt (docs/runbooks/testing.md, "Test tiers").
 - Budget: `node scripts/check-test-budget.mjs`, run by `pnpm check`. Net test lines (added minus deleted) may not exceed added production lines plus `testLineAllowance` (300). Aim for about half.
 - Without `origin/main`, run it with `CONTRACT_BASE_COMMIT=<40-hex base commit>`.
 - Only the owner adds a `testLineExceptions` entry. Never add one, raise the allowance or edit `scripts/test-budget.json`. Over budget means smaller tests.

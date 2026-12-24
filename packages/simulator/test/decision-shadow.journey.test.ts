@@ -88,7 +88,7 @@ it.concurrent("runs the supported CLI on a selected external pack with models of
     });
     expect(report.reference).toMatchObject({ total: 3, correct: 0, accuracy: null });
     expect(report.finalStateHash).toBe(
-      "345f88348fbe6f72e34dcb605a88b2da4b50bf479b8fafbc378fdc8c366bee15",
+      "1c490a8a1494a2433ed1e9dd16e21e35055f8fcf8c825275aaeb2eb4694caba6",
     );
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -197,7 +197,7 @@ it.concurrent("scores labelled fixture state variations through a scripted provi
   expect(report.measuredCostMicrousd).toBe(0);
   expect(report.replay.matches).toBe(true);
   expect(report.finalStateHash).toBe(
-    "77e1e0c06245dc5a0683b0e9e5a00c8d41bf2a42ac2926c5999550e43b2ff715",
+    "180948ec2bf2fb2d336b4cc83f4a8f4683e4189a7021a882a8a8bbefbef6f5b2",
   );
 });
 

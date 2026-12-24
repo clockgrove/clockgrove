@@ -186,7 +186,7 @@ it("limits each activation to four attempts and admits horizon once under its ca
 });
 it("starts no next attempt at the 250 ms activation cutoff", async () => {
   const { owner } = await alarmFixture();
-  vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValueOnce(249).mockReturnValue(250);
+  vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(250);
   await owner.alarm();
   expect(clock.advance.mock.calls.map((call) => call[2]?.admit)).toEqual([true]);
 });
@@ -417,7 +417,7 @@ it("stops after a refused command instead of repeating the rejected target in th
     },
   ]);
 });
-it("counts mailbox waiting against the activation cutoff before attempting work", async () => {
+it("starts only its first attempt when mailbox waiting spent the activation cutoff", async () => {
   const { owner, storage } = await alarmFixture();
   const planningEntered = Promise.withResolvers<void>();
   const releasePlanning = Promise.withResolvers<void>();
@@ -432,7 +432,8 @@ it("counts mailbox waiting against the activation cutoff before attempting work"
   const queuedAlarm = owner.alarm();
   releasePlanning.resolve();
   await Promise.all([waitingControl, queuedAlarm]);
-  expect(clock.advance.mock.calls).toEqual([]);
+  // However long it waited, an activation moves the place on (issue 1968): its first attempt starts.
+  expect(clock.advance.mock.calls.map((call) => call[2]?.admit)).toEqual([true]);
   expect(storage.setAlarm.mock.calls.at(-1)).toEqual([12345]);
 });
 it("measures an alarm queued behind a running entry against its own mark", async () => {
@@ -476,6 +477,80 @@ it("measures an alarm queued behind a running entry against its own mark", async
       point.name === "alarm_lateness_ms" ? [[point.label, point.value]] : [],
     ),
   ).toEqual([["recovery", 0]]);
+});
+it("keeps a recovery wake while a later act of the place is in flight, and plans once the last settles", async () => {
+  // Issue 1968: on a paused place an act's write commits while a ResumeWorld that has set its
+  // recovery alarm is not yet in the memory the act's plan reads. That plan finds nothing to wake.
+  const { owner, storage } = await alarmFixture();
+  vi.spyOn(Date, "now").mockReturnValue(0);
+  const target = {
+    tenantId: scope.tenantId,
+    worldId: scope.worldId,
+    timelineId: scope.timelineId,
+    kind: "world",
+    id: scope.worldId,
+  } as const;
+  const control = (type: "PauseWorld" | "ResumeWorld"): WorldCommandInput => ({
+    scope,
+    epochs: { routingEpoch: 1n, authorityEpoch: 1n },
+    clockCommand: decodeClockCommand(type, { schemaVersion: 1 }),
+    command: decodeCommandEnvelope(
+      {
+        schemaVersion: 1,
+        commandId: `in-flight-${type}`,
+        type,
+        target: { version: 1, ...target },
+        expected: {},
+        issuedAt: "2026-10-01T00:00:00.000Z",
+        context: { version: 1, correlationId: "in-flight", requestId: `in-flight-${type}` },
+        attribution: { effectiveActorId: "alarm-test", causalRootActionId: "in-flight" },
+        payload: { schemaVersion: 1 },
+      },
+      target,
+      (value) => value,
+    ),
+  });
+  const earlierWritten = Promise.withResolvers<void>();
+  const laterSubmitted = Promise.withResolvers<void>();
+  const laterWritten = Promise.withResolvers<void>();
+  const committed = (input: WorldCommandInput) => ({
+    commandId: input.command.commandId,
+    outcome: "committed" as const,
+    events: [],
+    value: {
+      status: "committed" as const,
+      revision: "0",
+      simulationTime: "0",
+      complete: true,
+      eventCount: 0,
+      stateHash: "unchanged-by-control",
+    },
+  });
+  clock.submit
+    .mockImplementationOnce(async (input, _context, _time, _generation, place) => {
+      place?.stepped?.();
+      await earlierWritten.promise;
+      return committed(input);
+    })
+    .mockImplementationOnce(async (input) => {
+      laterSubmitted.resolve();
+      await laterWritten.promise;
+      return committed(input);
+    });
+  clock.plan
+    .mockResolvedValueOnce({ policyVersion: 7n, nextAlarmAt: null })
+    .mockResolvedValueOnce({ policyVersion: 8n, nextAlarmAt: 23456 });
+  const earlier = owner.submitWorldCommand(control("PauseWorld"), context);
+  const later = owner.submitWorldCommand(control("ResumeWorld"), context);
+  await laterSubmitted.promise;
+  earlierWritten.resolve();
+  await earlier;
+  // The earlier act's reconciliation leaves the recovery wake the later act set.
+  expect(storage.deleteAlarm).not.toHaveBeenCalled();
+  expect(storage.setAlarm.mock.calls).toEqual([[1_000], [1_000], [1_000]]);
+  laterWritten.resolve();
+  await later;
+  expect(storage.setAlarm.mock.calls.at(-1)).toEqual([23456]);
 });
 it.each(["activation", "cleanup"] as const)(
   "fences delayed old %s; the superseded instance stays fenced and never overwrites the newer alarm",

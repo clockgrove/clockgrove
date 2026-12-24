@@ -1,4 +1,9 @@
-import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
+import {
+  type BringingPolicy,
+  decodeOpaqueId,
+  type ObjectId,
+  type SpaceId,
+} from "@clockgrove/contracts";
 import type { CommonsPolicy, WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "./live-world/world-rows.js";
 import type { Possession, VisitorMobility } from "./mobility.js";
@@ -50,12 +55,18 @@ export interface VisitorMap {
         readonly width?: "tight" | "ordinary" | "wide";
         readonly bears?: number;
         readonly climb?: true;
+        /** Out of one person's reach: it takes a leg up (together.md). */
+        readonly high?: true;
+        /** It will not hold still for one person: someone must steady it (together.md). */
+        readonly steady?: true;
       };
     }[];
     readonly dark?: boolean;
     readonly lights?: readonly string[];
     readonly denyEntry?: string;
   })[];
+  /** What visitors may bring into the world, from the pack's visitor policy. */
+  readonly bringing?: BringingPolicy;
   readonly entities: readonly (Description & {
     readonly light?: boolean;
     readonly discoverBy?: "listen" | "touch";

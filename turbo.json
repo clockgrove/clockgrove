@@ -21,7 +21,8 @@
     "TMPDIR",
     "CLOCKGROVE_TEST_TIMINGS_DIR",
     "CLOCKGROVE_TEST_TIMINGS_LANE",
-    "GITHUB_JOB"
+    "GITHUB_JOB",
+    "GITHUB_STEP_SUMMARY"
   ],
   "tasks": {
     "transit": {
@@ -141,7 +142,7 @@
       "outputs": []
     },
     "@clockgrove/runtime#check": {
-      "dependsOn": ["transit", "@clockgrove/client#transit"],
+      "dependsOn": ["transit", "@clockgrove/client#transit", "@clockgrove/media-desk#transit"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
@@ -339,7 +340,8 @@
         "@clockgrove/client#transit",
         "@clockgrove/application#transit",
         "@clockgrove/runtime#transit",
-        "create-clockgrove#transit"
+        "create-clockgrove#transit",
+        "@clockgrove/media-desk#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -414,7 +416,8 @@
         "@clockgrove/client#transit",
         "@clockgrove/application#transit",
         "@clockgrove/runtime#transit",
-        "clockgrove#transit"
+        "clockgrove#transit",
+        "@clockgrove/media-desk#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",

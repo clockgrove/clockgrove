@@ -230,6 +230,11 @@ const recordedMetrics = { writeDataPoint: (point: unknown) => void metricPoints.
  * restart (`replace`) starts empty.
  */
 const ownerMetricPoints = new Map<string, InMemoryRuntimeMetrics>();
+function ownerPoints(id: string): InMemoryRuntimeMetrics {
+  let recorded = ownerMetricPoints.get(id);
+  if (recorded === undefined) ownerMetricPoints.set(id, (recorded = new InMemoryRuntimeMetrics()));
+  return recorded;
+}
 
 /** Existing store hooks interrupt actual native attempts, rather than simulating a Workflow. */
 export class NativeProvisioningStore extends PostgreSqlWorldProvisioningStore {
@@ -305,6 +310,17 @@ export class WorldProvisioningWorkflow extends ProductionWorldProvisioningWorkfl
 export class WorldCatchUpWorkflow extends ProductionWorldCatchUpWorkflow {
   protected override stepConfig() {
     return nativeBirthStepConfig(super.stepConfig());
+  }
+  private owner = "";
+  /** Its points join its owner's, so `/owner-metrics` drains both. */
+  protected override get metrics(): RuntimeMetrics {
+    return ownerPoints(this.owner);
+  }
+  override async run(...[event, step]: Parameters<ProductionWorldCatchUpWorkflow["run"]>) {
+    const { tenantId, worldId, timelineId, spaceId } = event.payload;
+    const name = await stableRuntimeRouteName("space", [tenantId, worldId, timelineId, spaceId]);
+    this.owner = this.env.SPACE_DO.idFromName(name).toString();
+    return super.run(event, step);
   }
 }
 
@@ -1339,6 +1355,21 @@ export class SpaceDO extends ProductionSpaceDO {
     this.placeKill = stage === "before-write" || stage === "after-commit" ? stage : null;
     return { stage: this.placeKill };
   }
+  /** Holds a place batch open before its write, once `skip` more batches are written. */
+  private placeHold: { skip: number; held: boolean; gate: PromiseWithResolvers<void> } | undefined;
+  async placeHoldTest(skip: number | null) {
+    if (skip === null) this.placeHold?.gate.resolve();
+    this.placeHold =
+      skip === null ? undefined : { skip, held: false, gate: Promise.withResolvers<void>() };
+    return { armed: skip !== null };
+  }
+  /** Whether the hold keeps a batch open now, and whether an entry has the lane meanwhile. */
+  async placeHeldTest() {
+    const { active, depth } = this.mailboxState();
+    return { held: this.placeHold?.held ?? false, active: active?.kind ?? null, depth };
+  }
+  /** The command IDs of each place batch written since the last read of them. */
+  private placeBatches: string[][] = [];
   protected override placeJournalHooks() {
     const kill = (stage: "before-write" | "after-commit") => async () => {
       if (this.placeKill !== stage) return;
@@ -1346,7 +1377,23 @@ export class SpaceDO extends ProductionSpaceDO {
       this.state.abort(`native kill ${stage}`);
       throw new Error(`native kill ${stage}`);
     };
-    return { beforeWrite: kill("before-write"), afterCommit: kill("after-commit") };
+    return {
+      beforeWrite: async (ids: readonly string[]) => {
+        this.placeBatches.push([...ids]);
+        await kill("before-write")();
+        const hold = this.placeHold;
+        if (hold !== undefined && hold.skip-- === 0) {
+          hold.held = true;
+          await hold.gate.promise;
+        }
+      },
+      afterCommit: kill("after-commit"),
+    };
+  }
+  /** How often the place's memory was read, and the batches written since the last call. */
+  async placeMemoryTest() {
+    const journal = (this as unknown as { place?: { journal: { loads: number } } }).place?.journal;
+    return { loads: journal?.loads ?? 0, batches: this.placeBatches.splice(0) };
   }
   private ruleSettleFault = false;
   private rulePassFault = false;
@@ -1683,11 +1730,7 @@ export class SpaceDO extends ProductionSpaceDO {
   }
   /** This owner's points in the isolate, so an evicted incarnation's points reach the drain. */
   private get recorded(): InMemoryRuntimeMetrics {
-    const id = this.state.id.toString();
-    let recorded = ownerMetricPoints.get(id);
-    if (recorded === undefined)
-      ownerMetricPoints.set(id, (recorded = new InMemoryRuntimeMetrics()));
-    return recorded;
+    return ownerPoints(this.state.id.toString());
   }
   private readonly observed: RuntimeMetrics = {
     record: (point) => {
@@ -2066,6 +2109,9 @@ export default {
       pathname === "/scene/perception-passes" ||
       pathname === "/scene/rule-fault" ||
       pathname === "/scene/place-kill" ||
+      pathname === "/scene/place-memory" ||
+      pathname === "/scene/place-hold" ||
+      pathname === "/scene/place-held" ||
       pathname === "/scene/rule-passes" ||
       pathname === "/scene/storage" ||
       pathname === "/scene/restore"
@@ -2095,6 +2141,12 @@ export default {
         return Response.json(
           await space.perceptionFaultTest(url.searchParams.get("on") === "true"),
         );
+      if (pathname === "/scene/place-memory") return Response.json(await space.placeMemoryTest());
+      if (pathname === "/scene/place-hold") {
+        const skip = url.searchParams.get("skip");
+        return Response.json(await space.placeHoldTest(skip === null ? null : Number(skip)));
+      }
+      if (pathname === "/scene/place-held") return Response.json(await space.placeHeldTest());
       if (pathname === "/scene/place-kill")
         return Response.json(await space.placeKillTest(url.searchParams.get("stage")));
       if (pathname === "/scene/rule-fault")

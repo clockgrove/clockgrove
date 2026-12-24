@@ -2,6 +2,8 @@ import {
   type AuthoringWorkflowRequest,
   type AuthoringWorkflowView,
   type BrowserScope,
+  type ClientForm,
+  type ClientPresents,
   type ClientViewTrace,
   type ClientViewTraceRequest,
   COMMAND_RECEIPT_STATUSES,
@@ -458,7 +460,11 @@ export class WorldClient {
   private async readObservation<T extends BrowserScope>(
     endpoint: ObservationEndpoint,
     credential: CredentialProvider,
-    request: BrowserScope & { readonly readThroughEventId?: EventId },
+    request: BrowserScope & {
+      readonly readThroughEventId?: EventId;
+      readonly presents?: ClientPresents;
+      readonly forms?: readonly ClientForm[];
+    },
     signal: AbortSignal,
     decode: (value: unknown) => T,
     trace: CallTrace,
@@ -494,9 +500,16 @@ export class WorldClient {
       return value;
     });
   }
+  /**
+   * `presents` says what this app can show; without it every media kind reads as text only. `forms`
+   * says whether it presents choices and takes a description with each picture.
+   */
   readSettings(
     credential: CredentialProvider,
-    scope: BrowserScope,
+    scope: BrowserScope & {
+      readonly presents?: ClientPresents;
+      readonly forms?: readonly ClientForm[];
+    },
     signal: AbortSignal,
     options?: TraceOptions,
   ) {

@@ -21,6 +21,13 @@ export interface Piece {
   readonly bytes: Uint8Array;
 }
 
+/** A sound the look file gives a fact. */
+export interface LookSound {
+  readonly key: string;
+  readonly path: string;
+  readonly bytes: Uint8Array;
+}
+
 export interface Look {
   readonly kind: LookKind;
   readonly style: string;
@@ -40,6 +47,8 @@ export interface Look {
     readonly carried: readonly Point[];
   };
   readonly pieces: ReadonlyMap<string, Piece>;
+  /** Which sound stands for which fact; empty when the world sends no sound. */
+  readonly sounds: ReadonlyMap<string, LookSound>;
 }
 
 /** The pieces every look file must give: the place by its light, a neighbour, and every token. */
@@ -62,6 +71,13 @@ export const MAX_PIECE_BYTES = 256 * 1024;
 export const MAX_SIDE = 2048;
 
 export const LOOK_FILE = "look.json";
+
+/** The light beds a look file with any sound gives, so every clip has a ten-second bed. */
+export const BED_SOUNDS = ["light.daylight", "light.lantern", "light.dark"] as const;
+/** The other facts a sound can stand for, besides `thing:<id>`. */
+export const EFFECT_SOUNDS = ["person.visitor", "person.inhabitant", "new"] as const;
+/** Decision: ten seconds of 24 kHz sound is far under 2 MiB in any format the mixer reads. */
+export const MAX_SOUND_BYTES = 2 * 1024 * 1024;
 
 export class LookError extends Error {}
 
@@ -101,6 +117,14 @@ function points(value: unknown, path: string, min: number, max: number): readonl
 function exact(value: Record<string, unknown>, path: string, keys: readonly string[]): void {
   for (const key of Object.keys(value))
     if (!keys.includes(key)) fail(`${path}.${key}`, "is not a look file field");
+}
+
+function inside(value: unknown, path: string): { path: string; clean: string } {
+  const file = text(value, path);
+  const clean = normalize(file);
+  if (isAbsolute(file) || clean.startsWith("..") || clean.split(sep).includes(".."))
+    fail(path, "must be a path inside the picture directory");
+  return { path: file, clean };
 }
 
 function pieceType(path: string, bytes: Uint8Array): Piece["type"] {
@@ -150,6 +174,7 @@ export async function parseLook(
     "places",
     "slots",
     "pieces",
+    "sounds",
   ]);
   const kind = root.kind;
   if (kind !== "board" && kind !== "map" && kind !== "card")
@@ -167,16 +192,30 @@ export async function parseLook(
   const pieces = new Map<string, Piece>();
   for (const [key, path] of Object.entries(pieceSource).sort(([a], [b]) => (a < b ? -1 : 1))) {
     text(key, `pieces key`, 128);
-    const file = text(path, `pieces.${key}`);
-    const clean = normalize(file);
-    if (isAbsolute(file) || clean.startsWith("..") || clean.split(sep).includes(".."))
-      fail(`pieces.${key}`, "must be a path inside the picture directory");
+    const { path: file, clean } = inside(path, `pieces.${key}`);
     const bytes = new Uint8Array(await read(clean));
     if (bytes.length === 0 || bytes.length > MAX_PIECE_BYTES)
       fail(`pieces.${key}`, `must be 1 byte to ${MAX_PIECE_BYTES} bytes`);
     pieces.set(key, { key, path: file, type: pieceType(file, bytes), bytes });
   }
   for (const key of REQUIRED_PIECES) if (!pieces.has(key)) fail(`pieces.${key}`, "is missing");
+
+  const sounds = new Map<string, LookSound>();
+  const soundSource = root.sounds === undefined ? {} : object(root.sounds, "sounds");
+  for (const [key, path] of Object.entries(soundSource).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const known =
+      (BED_SOUNDS as readonly string[]).includes(key) ||
+      (EFFECT_SOUNDS as readonly string[]).includes(key) ||
+      (key.startsWith("thing:") && key.length > 6 && key.length <= 256);
+    if (!known) fail(`sounds.${key}`, "is not a fact a sound can stand for");
+    const file = inside(path, `sounds.${key}`);
+    const bytes = new Uint8Array(await read(file.clean));
+    if (bytes.length === 0 || bytes.length > MAX_SOUND_BYTES)
+      fail(`sounds.${key}`, `must be 1 byte to ${MAX_SOUND_BYTES} bytes`);
+    sounds.set(key, { key, path: file.path, bytes });
+  }
+  if (sounds.size > 0)
+    for (const key of BED_SOUNDS) if (!sounds.has(key)) fail(`sounds.${key}`, "is missing");
 
   const placeSource = object(root.places, "places");
   const places = new Map<string, LookPlace>();
@@ -214,5 +253,6 @@ export async function parseLook(
       carried: points(slotSource.carried, "slots.carried", 0, MAX_SIDE),
     },
     pieces,
+    sounds,
   };
 }

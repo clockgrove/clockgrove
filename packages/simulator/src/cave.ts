@@ -24,18 +24,11 @@ export interface CaveState {
   readonly homeDrops?: number;
   readonly collected: readonly string[];
   readonly won: boolean;
-}
-
-export interface CaveRenewal {
-  readonly kind: "renewal";
-  readonly rule: "per-visitor";
-  readonly actor: string;
-  readonly cause: "first-accepted-command";
-  readonly turn: number;
+  /** Things lying where a visitor who left the game held them: anyone at home can recall them, and the tinker leaves them be. */
+  readonly left?: readonly string[];
 }
 
 export type CaveEvent =
-  | CaveRenewal
   | Exchange
   | Corner
   | ReturnType<typeof answer>
@@ -48,7 +41,7 @@ export type CaveEvent =
     }
   | { kind: "walk"; actorId: string; place: string }
   | { kind: "deposit"; itemId: string; actor: string }
-  | { kind: "recall"; itemId: string; holder: string };
+  | { kind: "recall"; itemId: string; holder?: string };
 
 // In shared exploration, movement and conversation project to the same board
 // as waiting. Only one visitor needs to wait or recall at home.
@@ -259,16 +252,17 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
         }
         if (!shared || shared.recall)
           s.locations.forEach((loc, i) => {
-            if (typeof loc !== "object" || !("holder" in loc) || loc.holder === actor) return;
             const id = items[i]!.id;
+            const holder = typeof loc === "object" && "holder" in loc ? loc.holder : undefined;
+            if (holder === actor || (holder === undefined && !s.left?.includes(id))) return;
             const exchanged = s.collected.includes(id);
             moves.push({
               action: `recall ${name(id)}`,
               key: `recall:${id}`,
-              move: { actor: loc.holder, place: home },
+              ...(holder !== undefined && { move: { actor: holder, place: home } }),
               item: { index: i, to: exchanged ? { room: tinker.choir } : floor(id) },
-              event: { kind: "recall", holder: loc.holder, itemId: id },
-              message: `${capitalized(reading.thing(id))} returns to ${exchanged ? choir : "its starting place"}. Its holder returns home.`,
+              event: { kind: "recall", itemId: id, ...(holder !== undefined && { holder }) },
+              message: `${capitalized(reading.thing(id))} returns to ${exchanged ? choir : "its starting place"}.${holder === undefined ? "" : " Its holder returns home."}`,
             });
           });
       }
@@ -339,13 +333,19 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
         });
     }
     events.push({ kind: "walk", actorId: tinker.actorId, place });
+    // Taken or recalled, a thing is no longer lying where a visitor left it.
+    const moved = m.item && items[m.item.index]!.id;
+    const left = s.left?.filter((id) => id !== moved);
     let exchange: Exchange | undefined;
     if (
       place !== home &&
       place !== tinker.choir &&
       trinkets.some(({ i }) => locations[i] === "tinker")
     ) {
-      const nearby = sounding.filter(({ i }) => loose(locations[i]!, place));
+      // What a leaver held waits to be recalled: traded away, it could strand whoever stays.
+      const nearby = sounding.filter(
+        ({ item, i }) => loose(locations[i]!, place) && !left?.includes(item.id),
+      );
       if (nearby.length)
         exchange = yield* collect(
           tinker,
@@ -372,6 +372,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       lit:
         m.action === "light" ||
         (s.lit && m.action !== "extinguish" && m.item?.index !== index.get(lightId)),
+      ...(left?.length && { left }),
       collected: exchange ? [...s.collected, exchange.itemId] : s.collected,
       opened: m.open === undefined ? s.opened : [...s.opened, m.open].sort((a, b) => a - b),
       won: treasures.every((id) => {
@@ -382,10 +383,12 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     return { state, events, message: m.message, ok: true } as const;
   }
 
+  /** `visitor` is the acting visitor's name, as the characters know them. */
   function* steps(
     state: CaveState,
     text: string,
     actor: string,
+    visitor: string,
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (state.won) return { ok: false, reason: "All treasures are home." };
     const { visible, moves, place } = menu(state, actor);
@@ -395,7 +398,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       state,
       moves.find((m) => normalize(m.action) === parsed.command),
       place,
-      actor,
+      visitor,
     );
   }
   /**
@@ -406,6 +409,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     state: CaveState,
     key: string,
     actor: string,
+    visitor: string,
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (state.won) return { ok: false, reason: "All treasures are home." };
     const { moves, place } = menu(state, actor);
@@ -413,14 +417,14 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
       state,
       moves.find((m) => m.key === key),
       place,
-      actor,
+      visitor,
     );
   }
   function* chosen(
     state: CaveState,
     move: Move | undefined,
     place: string,
-    actor: string,
+    visitor: string,
   ): Generator<LiveDecisionPoint, CaveTurn, string> {
     if (!move || move.reason)
       return { ok: false, reason: move?.reason ?? "You cannot do that here." };
@@ -431,7 +435,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     if (move.event?.kind === "speech") {
       const event = yield* converse(
         hermit,
-        actor,
+        visitor,
         move.item?.to === "hermit" || slot(state, hermit.forkId) === "hermit",
       );
       return yield* advance(state, { ...move, event, message: event.message });
@@ -439,7 +443,7 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     return yield* advance(state, move);
   }
   function turn(state: CaveState, text: string, actor = "solo"): CaveTurn {
-    return fixed(steps(state, text, actor));
+    return fixed(steps(state, text, actor, "Visitor 1"));
   }
   function* transitions(
     state: CaveState,
@@ -537,7 +541,6 @@ export function bindCave({ state: seed, policy }: PrivateGameDefinition, home: S
     ]);
   }
   return {
-    renewal: rules.renewal,
     /** The refusal for entering the dark without a burning light. */
     darkness,
     initial,

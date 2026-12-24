@@ -1,0 +1,169 @@
+// The farm as sound: ten seconds mixed from the record a picture is drawn from and the look file's
+// sounds, with a transcript naming the fact each sound stands for.
+import type { MixedClip, Mixer, MixPart } from "../ports.js";
+import { LIGHT, person, seen } from "./alt.js";
+import { BED_SOUNDS, type Look, type LookSound } from "./look.js";
+import { buildView, decodeAnswer, decodeSeen, type SeenThing, type View } from "./view.js";
+
+/** Decision (#1948): ten seconds tell a returning player how their world is. */
+export const CLIP_SECONDS = 10;
+/** Decision: a bed this close to ten seconds is ten seconds; a resampled file ends a frame short. */
+export const BED_TOLERANCE_S = 0.05;
+/** Decision: an effect is a short cue; four of them, two seconds apart, end by nine seconds. */
+export const EFFECT_MAX_S = 2;
+export const EFFECT_STARTS = [1, 3, 5, 7] as const;
+/** Decision: one small service; a mix measured well under a second gets ten. */
+export const MIX_DEADLINE_MS = 10_000;
+/** Decision: mixing is CPU work in the desk's one process, so two run at once. */
+export const MIXES_AT_ONCE = 2;
+
+export interface ClipLine {
+  readonly start: number;
+  readonly end: number;
+  /** The fact the sound stands for. */
+  readonly words: string;
+}
+
+export interface Clip {
+  readonly view: View;
+  readonly type: string;
+  readonly bytes: Uint8Array;
+  readonly transcript: readonly ClipLine[];
+}
+
+export class SoundError extends Error {}
+
+/** A chosen sound: the look file's key, and the part that places it in the clip. */
+export interface Chosen {
+  readonly key: string;
+  readonly part: MixPart;
+}
+
+function names(entries: readonly { readonly name: string }[]): string {
+  return entries.map(({ name }) => name).join(", ");
+}
+
+/**
+ * The sounds for one record, in the clip's order: the bed for the light, then up to four effects:
+ * anything new, an inhabitant, another visitor, then things in view and carried with a sound of
+ * their own. Each part's name is the fact, in the alt text's words.
+ */
+export function chooseSounds(view: View, sounds: ReadonlyMap<string, LookSound>): Chosen[] {
+  const bed = `light.${view.light}`;
+  const chosen: Chosen[] = [
+    {
+      key: bed,
+      part: {
+        id: "bed",
+        file: "bed",
+        role: "bed",
+        start: 0,
+        name: `You are in ${view.place}, ${LIGHT[view.light]}.`,
+      },
+    },
+  ];
+  const effects: { key: string; name: string }[] = [];
+  const fresh = [...view.things, ...view.carried, ...view.people].filter((entry) => entry.new);
+  if (fresh.length > 0)
+    effects.push({ key: "new", name: `New since your last look: ${names(fresh)}.` });
+  for (const kind of ["inhabitant", "visitor"] as const) {
+    const present = view.people.filter((entry) => entry.kind === kind);
+    if (present.length > 0)
+      effects.push({ key: `person.${kind}`, name: `With you: ${present.map(person).join(", ")}.` });
+  }
+  const thing = (where: string) => (entry: SeenThing) =>
+    effects.push({ key: `thing:${entry.id}`, name: `${where}: ${seen(entry)}.` });
+  view.things.forEach(thing("Here"));
+  view.carried.forEach(thing("You carry"));
+  for (const effect of effects.filter(({ key }) => sounds.has(key))) {
+    const index = chosen.length - 1;
+    const start = EFFECT_STARTS[index];
+    if (start === undefined) break;
+    chosen.push({
+      key: effect.key,
+      part: {
+        id: `effect-${index + 1}`,
+        file: `effect-${index + 1}`,
+        role: "effect",
+        start,
+        name: effect.name,
+      },
+    });
+  }
+  return chosen;
+}
+
+export interface Sounds {
+  /**
+   * The clip for this visitor's answer, given their previous answer and `seen` as a picture is.
+   * `invalid` when either is not an answer a guest gets or they are two visitors'; `nothing` when the answer shows no place;
+   * `busy` while the desk is mixing as many as it may.
+   */
+  clip(
+    answer: unknown,
+    before?: unknown,
+    seen?: unknown,
+  ): Promise<Clip | "invalid" | "nothing" | "busy">;
+}
+
+/**
+ * Sounds for a world, or undefined when its look file gives none: that world sends no sound. Each
+ * file is measured first: the beds must be ten seconds and the effects at most two.
+ */
+export async function createSounds(
+  look: Look | undefined,
+  mixer: Mixer,
+): Promise<Sounds | undefined> {
+  if (look === undefined || look.sounds.size === 0) return undefined;
+  const sounds = look.sounds;
+  for (const sound of sounds.values()) {
+    const seconds = await mixer.seconds(sound.bytes, {
+      signal: AbortSignal.timeout(MIX_DEADLINE_MS),
+    });
+    const bed = (BED_SOUNDS as readonly string[]).includes(sound.key);
+    if (bed && Math.abs(seconds - CLIP_SECONDS) > BED_TOLERANCE_S)
+      throw new SoundError(`look.json sounds.${sound.key}: must play for ${CLIP_SECONDS} seconds`);
+    if (!bed && seconds > EFFECT_MAX_S)
+      throw new SoundError(
+        `look.json sounds.${sound.key}: must play for at most ${EFFECT_MAX_S} seconds`,
+      );
+  }
+  let mixing = 0;
+  return {
+    async clip(answer, before, seen) {
+      let view: View | undefined;
+      try {
+        view = buildView(
+          decodeAnswer(answer),
+          before === undefined ? undefined : decodeAnswer(before),
+          decodeSeen(seen),
+        );
+      } catch {
+        return "invalid";
+      }
+      if (view === undefined) return "nothing";
+      if (mixing >= MIXES_AT_ONCE) return "busy";
+      mixing += 1;
+      let mixed: MixedClip;
+      try {
+        const chosen = chooseSounds(view, sounds);
+        const files = new Map(
+          chosen.map(({ key, part }) => [part.file, (sounds.get(key) as LookSound).bytes]),
+        );
+        mixed = await mixer.mix(
+          chosen.map(({ part }) => part),
+          files,
+          { signal: AbortSignal.timeout(MIX_DEADLINE_MS) },
+        );
+      } finally {
+        mixing -= 1;
+      }
+      return {
+        view,
+        type: mixed.mediaType,
+        bytes: mixed.bytes,
+        transcript: mixed.transcript.map(({ start, end, name }) => ({ start, end, words: name })),
+      };
+    },
+  };
+}

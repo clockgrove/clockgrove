@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 3
+// test-claim: Parts of a building hold each other up: taking out the right post warns whoever could
+//   tell, then brings what it carried down in a fixed order, each fall naming the one before it
+//   back to the act
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,

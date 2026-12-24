@@ -5,7 +5,9 @@ import {
   decisionAlias,
   hintSpoilerDecision,
   InMemoryModelBudget,
-  OPUS_5_5_PRICE,
+  PPLX_DECIDER_MODEL,
+  PPLX_DECIDER_PRICE_CEILING,
+  privateRefereeAlias,
   visitorRefereeDecision,
 } from "@clockgrove/model-gateway";
 import type { HintScreen, RefereeMenu, RefereeRuling } from "@clockgrove/simulator";
@@ -36,11 +38,7 @@ export function refereeDecisions(
   capMicrousd: number,
   log?: (message: string) => void,
 ): (menu: RefereeMenu) => Promise<RefereeRuling> {
-  const alias = decisionAlias({
-    alias: "private.referee",
-    model: "anthropic/claude-opus-5.5",
-    priceUsdPerMTok: OPUS_5_5_PRICE,
-  });
+  const alias = privateRefereeAlias();
   // The referee's reservations and settlements are marked so the host tells its spend apart.
   const refereeSpend = (request: Request) => {
     if (new URL(request.url).origin !== "https://spend") return spend(request);
@@ -65,10 +63,24 @@ export function refereeDecisions(
       },
     },
   });
+  return gatewayReferee(gateway, alias.alias, scope);
+}
+
+/**
+ * Asks `gateway` for one label of the menu's closed choice and maps it back to the offer it names;
+ * a label the menu never offered, a menu too large to ask about, or a failed call, is `referee-unavailable`.
+ */
+export function gatewayReferee(
+  gateway: Pick<ReturnType<typeof createModelGateway>, "decide">,
+  alias: string,
+  scope: { tenantId: string; worldId: string },
+): (menu: RefereeMenu) => Promise<RefereeRuling> {
   return async (menu) => {
     const decision = visitorRefereeDecision(menu);
+    // A menu too large to ask about even by ids and names is refused without a model call.
+    if (!decision) return { refused: "referee-unavailable" };
     const result = await gateway.decide({
-      alias: alias.alias,
+      alias,
       callId: randomUUID(),
       // No guest id or token reaches the model.
       attribution: {
@@ -80,8 +92,13 @@ export function refereeDecisions(
       state: decision.state,
       question: decision.question,
     });
+    // A label maps back to the very offer the menu holds, so its act is the game's own action.
     if (result.status === "completed")
-      return decision.proposal(result.value.label) ?? { refused: "referee-unavailable" };
+      return (
+        (decision.proposal(result.value.label) as RefereeRuling | undefined) ?? {
+          refused: "referee-unavailable",
+        }
+      );
     return result.code === "spend-cap-reached" || result.code === "budget_exceeded"
       ? { refused: "referee-budget" }
       : { refused: "referee-unavailable" };
@@ -97,8 +114,8 @@ export function hintDecisions(
 ): (screen: HintScreen) => Promise<boolean | undefined> {
   const alias = decisionAlias({
     alias: "private.hint",
-    model: "anthropic/claude-opus-5.5",
-    priceUsdPerMTok: OPUS_5_5_PRICE,
+    model: PPLX_DECIDER_MODEL,
+    priceUsdPerMTok: PPLX_DECIDER_PRICE_CEILING,
   });
   const gateway = createModelGateway({
     aliases: [],

@@ -22,7 +22,7 @@ import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
  */
 export async function caveFixture(
   trap = false,
-  variant?: "stairs" | "fork" | "recall-trap" | "spent-pin" | "renewal" | "two-gates" | "renamed",
+  variant?: "stairs" | "fork" | "recall-trap" | "spent-pin" | "two-gates" | "renamed",
 ) {
   const { source } = await loadPack(join(import.meta.dirname, "fixtures/expedition"));
   const { manifest, resources } = source;
@@ -58,7 +58,7 @@ export async function caveFixture(
     resources[path] = bytes;
     manifest.actors.push({ id, path, version: 1, sha256: await sha256Hex(bytes) });
   }
-  const stone = variant === "renewal" ? "humming stone" : "singing stone";
+  const stone = "singing stone";
   const entities = actors.map(([name]) => ({
     id: `cave.${name}`,
     name: name === "stone" ? stone : name === "slate" ? "grey stone" : name,
@@ -68,7 +68,6 @@ export async function caveFixture(
     ...((name === "stone" || name === "slate") && { group: "stone" }),
   }));
   const cave = {
-    ...(variant === "renewal" && { renewal: "per-visitor" }),
     goal: `Bring the ${stone} home.`,
     lightId: `cave.${lamp}`,
     items: [

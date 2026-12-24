@@ -1,6 +1,7 @@
 // The whole client-facing protocol (the contracts package's client entry), so a client host depends on
 // this package alone; the published package carries it compiled in.
 export * from "@clockgrove/contracts/client";
+export { AnswerHistory, idsShown, sameVisitor } from "./answer-history.js";
 export {
   type ConvergenceState,
   initialConvergence,
@@ -17,6 +18,7 @@ export {
 } from "./credentials.js";
 export { type LoopbackSceneSource, loopbackTransport } from "./loopback.js";
 export * from "./media-pictures.js";
+export * from "./media-sounds.js";
 export * from "./private-game-turn.js";
 export * from "./private-games.js";
 export * from "./reruns.js";
@@ -56,6 +58,7 @@ export {
   type VisitorRefusal,
   visitorRequest,
 } from "./visitor-commands.js";
+export * from "./why-chain.js";
 export {
   ApiRefusal,
   CLIENT_RESULT_CODES,

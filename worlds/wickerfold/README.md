@@ -9,7 +9,13 @@ put both in the grower's inventory. Crops grow while their owners are away, ripe
 yield, and spoil if nobody harvests them. Neighbours help under a plot grant, trade over the fence,
 and sell produce to the Lowwater Exchange, a finite market beyond the map that pays in water.
 
-Growers act only through the `wick.tend@1` capability (plot grant, water and harvest, trade offer,
+A harvest also yields seed into the plot's store, and each grower's plot starts with one seed. Once
+a crop is spent (spoiled, or picked clean with no yield to come) its owner, or a neighbour they
+allow, clears the plot and plants it again from that store. A grower beside the well or a rain
+barrel refills the can they carry, up to its 10 water.
+
+Growers act only through the `wick.tend@1` capability (plot grant, water, harvest, clear and plant,
+water draw, trade offer,
 accept and withdraw, and boundary exchange, each bound to the acting grower). It binds no bare
 `resource.transfer`, which names no actor: goods leave a grower's basket or can only by that grower's
 own command or a trade they offered or accepted. They
@@ -43,8 +49,10 @@ only through its own capability. The guest MCP tools include no Talk; a world me
   Lowwater Exchange for 9 water. Then the weathervane reads a cloudburst (rain 10000), which the
   rule records an intent to ease.
 - `wickerfold-month`: every grower waters their own plot once, then the village is left for ten
-  days. The copperbean growers harvest 6 each and sell 4 each at the Exchange. Then the month runs
-  out. Quickcress spoils unharvested and the moonmarrows ripen. Its replay must match.
+  days. The copperbean growers harvest 6 each (gathering 6 seed), sell 4 each at the Exchange, then
+  clear, replant and water their plots. Merrow and Ansel refill their cans at the barrels beside
+  them and water again. On day 20 the quickcress growers clear their spoiled beds and plant their
+  starting seed. Then the month runs out and the moonmarrows ripen. Its replay must match.
 - `long-runs/long-run-30-days`: thirty days of rain-only growth, in daily live steps and as one
   aggregate, which must match.
 
@@ -61,7 +69,9 @@ All numbers are authored choices for this sample, not measurements of real crops
 | `dryingPerInterval` | 7000 (1400 a day when dry) | Three dry days undo the rain, so wetness does not build up over the month |
 | `wetThreshold` | 3000 | A crop grows only while its wetness is at least this |
 | `wetnessPerWaterUnit` | 500 | A full can (10 water) brings a dry crop to 5000, growable for about a day and a half |
-| Can | 10 water | One full watering per can |
+| Can | 10 water, capacity 10 | One full watering per can; a draw fills it to 10 |
+| Seed | 1 per food harvested; 1 per grower's plot at the start | Enough to replant after any harvest, and once without one |
+| Draw reach | 5 m | Beside: the barrels are 4.2 m from Merrow and Ansel; no grower starts within 5 m of the well |
 | Quickcress | sprout 2 h, ripe 6 h (yield 3), spoiled 30 h | A one-day crop for the day scenario |
 | Copperbean | sprout 6 h, leafing 24 h, ripe 48 h (yield 6), spoiled 96 h | Ready in about ten days on one watering and the rain |
 | Moonmarrow | sprout 12 h, leafing 48 h, ripe 96 h (yield 10), spoiled 168 h | A slow crop that ripens late in the month |

@@ -16,6 +16,7 @@ async function environment(): Promise<Record<string, string>> {
   const world = await generateKeyPair("EdDSA", { extractable: true });
   const desk = await generateKeyPair("EdDSA", { extractable: true });
   return {
+    MEDIA_DESK_PARTS: "pictures,uploads",
     MEDIA_DESK_HOLD_URI: "s3://owner-bucket/media-desk/hold?region=eu-west-1",
     MEDIA_DESK_KEEP_URI: "s3://owner-bucket/media-desk/kept?region=eu-west-1",
     MEDIA_DESK_STORE_ACCESS_KEY_ID: fake("MEDIA_DESK_STORE_ACCESS_KEY_ID"),
@@ -48,9 +49,32 @@ const complete = await environment();
 describe("the desk's configuration is checked before it starts", () => {
   it("reads a complete environment, with the transcription billing it declares", async () => {
     const config = readConfig(await environment());
-    expect(config.transcribe.billing).toEqual({ kind: "duration", microusdPerMinute: 6000 });
+    expect(config.uploads?.transcribe.billing).toEqual({
+      kind: "duration",
+      microusdPerMinute: 6000,
+    });
     expect(config.budgetMicrousd).toBe(5_000_000);
     expect(config.port).toBe(8080);
+  });
+
+  it("turns making on only when set, and refuses to start with the painter as reader", () => {
+    expect(readConfig(complete).making).toBeUndefined();
+    const route = (model: string) => ({ model, maxMicrousd: 50_000 });
+    const making = (reader: object) =>
+      readConfig({
+        ...complete,
+        MEDIA_DESK_PARTS: "uploads,making",
+        MEDIA_DESK_MAKING: JSON.stringify({
+          painter: route("openai/gpt-image-2.6-sunburst"),
+          sound: route("elevenlabs/eleven-text-to-sound-v3"),
+          reader,
+        }),
+      }).making;
+    expect(making({ maxMicrousd: 5_000 })?.reader).toEqual({
+      model: "google/gemini-3-flash",
+      maxCostMicrousd: 5_000,
+    });
+    expect(() => making(route("openai/gpt-image-2.6-sunburst"))).toThrow(/different model/);
   });
 
   it("refuses a missing or empty secret, naming it and never its value", async () => {
@@ -64,7 +88,9 @@ describe("the desk's configuration is checked before it starts", () => {
       return undefined;
     })();
     expect(error).toBeInstanceOf(ConfigError);
-    expect(error?.message).toBe("Missing or empty: AWS_SECRET_ACCESS_KEY, OPENAI_API_KEY");
+    expect(error?.message).toBe(
+      "Missing or empty: AWS_SECRET_ACCESS_KEY (uploads), OPENAI_API_KEY (uploads)",
+    );
   });
 
   it.each([
@@ -118,7 +144,7 @@ describe("the desk's configuration is checked before it starts", () => {
     );
     await expect(openDeskStore(pathToFileURL(dir).href, { share: false })).resolves.toBeDefined();
     // A bucket store opens offline with the desk's store key, and can share.
-    const { storeKey } = readConfig(complete);
+    const storeKey = readConfig(complete).store?.key ?? { id: "", secret: "" };
     const bucket = await openBlobStore(complete.MEDIA_DESK_KEEP_URI as string, {
       credentialSources: [
         {

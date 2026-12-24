@@ -54,8 +54,10 @@ import {
   confrontationRefusal,
   coverIntervals,
   createWorldState,
+  cropSpent,
   currentInside,
   type DecisionTrace,
+  declaredPlantsAmong,
   decodeAuthoredMove,
   decodeAuthoredRain,
   decodeAuthoredRule,
@@ -68,6 +70,8 @@ import {
   type EcologyPolicy,
   EnvironmentValidationError,
   ecologyDisagreement,
+  ecologyPlaceDisagreement,
+  ecologySpoils,
   entityIsActive,
   environmentDisagreement,
   expectedCrossings,
@@ -89,6 +93,7 @@ import {
   movementCompletionTime,
   type NamedRandomState,
   nextProcessTime,
+  type PlotClearPayload,
   type PlotGrantPayload,
   type PlotHarvestPayload,
   type PlotUse,
@@ -112,6 +117,7 @@ import {
   plotDisagreement,
   portalIsOpen,
   positionAt,
+  prepareEcologyPolicy,
   purchaseCommandId,
   RESOURCE_KINDS,
   ROUTINE_REPERTOIRE_KINDS,
@@ -141,6 +147,7 @@ import {
   validateWorldBehaviorPack,
   validateWorldState,
   visitorTradeHolder,
+  type WaterDrawPayload,
   WORLD_COMMAND_DEFINITIONS,
   WORLD_MAX_ENTITIES,
   type WorldBehaviorPack,
@@ -155,6 +162,7 @@ import {
   worldEventVersion,
   worldProcessDisagreement,
 } from "@clockgrove/domain";
+import { isBroughtArchetype } from "./brought.js";
 import { canonicalSerialize } from "./canonical.js";
 import { createDeterministicIdSource } from "./deterministic-id.js";
 import { createKernel, type ExecuteOptions, type Kernel, lazily } from "./execute/executor.js";
@@ -164,6 +172,7 @@ import {
   RefusalSignal,
   type RegistrationResult,
   refusal,
+  registrationRefusal,
 } from "./execute/refusal.js";
 import {
   CheckRegistry,
@@ -172,6 +181,7 @@ import {
   type HandlerContext,
   type HandlerOutput,
   type InvariantContext,
+  type NamedCheck,
   type PreconditionContext,
 } from "./execute/registry.js";
 import { lifecycleScheduleId, lifecycleSuccessorId } from "./lifecycle/ids.js";
@@ -183,12 +193,13 @@ import {
   planLifecycleAt,
 } from "./lifecycle/plan.js";
 import type { RowAccessReport } from "./live-world/rows.js";
-import type {
-  LivePlace,
-  LiveRows,
-  PlaceSeeds,
-  StagedPlace,
-  StagedRows,
+import {
+  type LivePlace,
+  type LiveRows,
+  LiveWorld,
+  type PlaceSeeds,
+  type StagedPlace,
+  type StagedRows,
 } from "./live-world/world-rows.js";
 import { EventRegistry, ReducerRegistry } from "./reducers/registry.js";
 import { PORTAL_OWNER, registerWorldReducers, WORLD_OWNER } from "./reducers/world.js";
@@ -601,6 +612,20 @@ function surfaceChecked(type: string): boolean {
  */
 let activeSurfaceStates: Map<bigint, WorldState> | undefined;
 
+/**
+ * Whether the act being executed runs on a place, part of the live world, rather than on the whole
+ * state. A check that would compare a whole declared list with the state then compares only what the
+ * place holds; the whole comparison runs when a world is born or restarted (`checkWholeWorld`).
+ */
+let activePlace = false;
+
+/**
+ * Whether the state checks are running over a world with no behaviour policy (`checkWholeWorld` with
+ * a `PolicyFreePack`). Such a world runs no acts, so nothing will integrate its actors' needs later:
+ * they must already be integrated through its clock. An act's checks keep lazy integration.
+ */
+let activeActless = false;
+
 function withProcessVerdicts<T>(
   verdicts: Map<CommandId, ValidatedProcessVerdict> | undefined,
   run: () => T,
@@ -736,6 +761,20 @@ export function createWorldSchedules(
   );
 }
 
+/**
+ * The packs validated whole already, each with what an act reads of its ecology prepared. A pack is
+ * immutable once validated, so an act validates and prepares each pack once, not once per act, and
+ * its cost never grows with what the pack declares (#1964). `checkWholeWorld` validates whole again.
+ */
+const validatedPacks = new WeakSet<WorldBehaviorPack>();
+
+function validatePackOnce(pack: WorldBehaviorPack): void {
+  if (validatedPacks.has(pack)) return;
+  validateWorldBehaviorPack(pack);
+  prepareEcologyPolicy(pack.policy.ecology);
+  validatedPacks.add(pack);
+}
+
 /** Full-input validation that precedes the registry-driven checks; refusals are `invalid-input`. */
 let decisionRegistry: CatchUpRegistry | undefined;
 
@@ -782,9 +821,7 @@ function partitionState(input: WorldKernelInput, live: LiveState | undefined): W
 /**
  * The place an act reads, for the acts that read only the things they name and those things'
  * place: moving an object within its space (#1964). A pack with declared processes may react
- * anywhere, and `ecology.state-matches-policy@1` compares the whole of the pack's declared plants,
- * perishables and water holders with the state, so those packs' acts run on the whole state until
- * that check reads only what an act touched (#1964, i10).
+ * anywhere, so its acts run on the whole state.
  */
 function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
   const stimulus = input.input;
@@ -792,7 +829,7 @@ function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
   const command = stimulus.command as { readonly type: string; readonly payload: unknown };
   if (command.type !== "object.move_within_space") return undefined;
   const policy = input.pack.pack.policy;
-  if ((policy.processes?.length ?? 0) > 0 || policy.ecology !== undefined) return undefined;
+  if ((policy.processes?.length ?? 0) > 0) return undefined;
   const objectId = (command.payload as { readonly objectId?: unknown }).objectId;
   if (typeof objectId !== "string") return undefined;
   // The decision queue is checked whole, so each thing a scheduled item names is read too.
@@ -806,7 +843,15 @@ function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
         : undefined;
     if (typeof payload?.objectId === "string") named.push(payload.objectId);
   }
-  return { things: [objectId], named };
+  // Confrontations are checked whole with each act: each origin is read with its space, and each
+  // place an outcome sends someone to is read too. Their actors are read with every actor.
+  const things = [objectId];
+  for (const declaration of policy.confrontations ?? []) {
+    things.push(declaration.at);
+    for (const outcome of Object.values(declaration.outcomes))
+      named.push(outcome.playerTo, outcome.residentTo);
+  }
+  return { things, named };
 }
 
 function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefined): WorldState {
@@ -822,7 +867,7 @@ function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefin
   const pack = input.pack.pack;
   const policy = pack.policy;
   try {
-    validateWorldBehaviorPack(pack);
+    validatePackOnce(pack);
   } catch (error) {
     return error instanceof EnvironmentValidationError
       ? invalid(`pack.pack.${error.path}`, error.check)
@@ -937,7 +982,7 @@ function decodeWorldInput(input: WorldKernelInput, live: LiveState | undefined):
   const pack = input.pack.pack;
   const policy = pack.policy;
   try {
-    validateWorldBehaviorPack(pack);
+    validatePackOnce(pack);
   } catch (error) {
     return error instanceof EnvironmentValidationError
       ? invalid(`pack.pack.${error.path}`, error.check)
@@ -3869,9 +3914,35 @@ function worldPayload(context: WorldPrecondition): WorldCommandPayload {
   return context.payload as WorldCommandPayload;
 }
 
+/**
+ * A world check. One not tied to commands checks a whole state, as `checkWholeWorld` runs it, so it
+ * says whether it reads the pack's behaviour policy (`readsPolicy`): a world with no policy runs
+ * those that do not (`worldStateChecks({ policyFree: true })`).
+ */
+type WorldCheck<TSubject> = NamedCheck<TSubject> &
+  (
+    | { readonly commands: readonly string[]; readonly readsPolicy?: undefined }
+    | { readonly commands?: undefined; readonly readsPolicy: boolean }
+  );
+
+/** The world kernel's checks: it refuses a check not tied to commands that leaves out `readsPolicy`. */
+class WorldCheckRegistry<TSubject> extends CheckRegistry<TSubject> {
+  override register(check: WorldCheck<TSubject>): RegistrationResult {
+    const candidate = check as Partial<NamedCheck<TSubject>> | null;
+    if (
+      candidate !== null &&
+      typeof candidate === "object" &&
+      candidate.commands === undefined &&
+      typeof candidate.readsPolicy !== "boolean"
+    )
+      return registrationRefusal("missing-registration-part", "check.readsPolicy");
+    return super.register(check);
+  }
+}
+
 function registerWorldChecks(
-  preconditions: CheckRegistry<WorldPrecondition>,
-  invariants: CheckRegistry<WorldInvariantSubject>,
+  preconditions: WorldCheckRegistry<WorldPrecondition>,
+  invariants: WorldCheckRegistry<WorldInvariantSubject>,
 ): RegistrationResult {
   const results = [
     preconditions.register({
@@ -3900,11 +3971,13 @@ function registerWorldChecks(
     preconditions.register({
       name: "process.state-matches-policy",
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => worldProcessDisagreement(input.pack.pack.policy, state),
     }),
     invariants.register({
       name: "process.journaled-commands",
       version: 1,
+      readsPolicy: true,
       check: ({ initial, state, events }) =>
         activePolicy === undefined
           ? undefined
@@ -3913,41 +3986,55 @@ function registerWorldChecks(
     preconditions.register({
       name: SURFACE_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => surfaceDisagreement(input.pack.pack.policy, state),
     }),
     invariants.register({
       name: SURFACE_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state }) =>
         activePolicy === undefined ? undefined : surfaceDisagreement(activePolicy, state),
     }),
     invariants.register({
       name: "surface.journaled",
       version: 1,
+      readsPolicy: true,
       check: ({ initial, events }) => surfaceJournalDisagreement(initial, events),
     }),
     preconditions.register({
       name: ENVIRONMENT_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => environmentDisagreement(input.pack.pack.policy, state),
     }),
     invariants.register({
       name: ENVIRONMENT_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state }) =>
         activePolicy === undefined ? undefined : environmentDisagreement(activePolicy, state),
     }),
     preconditions.register({
       name: ECOLOGY_CHECK,
       version: 1,
-      check: ({ state, input }) => ecologyDisagreement(input.pack.pack.policy, state),
+      readsPolicy: true,
+      check: ({ state, input }) =>
+        (activePlace ? ecologyPlaceDisagreement : ecologyDisagreement)(
+          input.pack.pack.policy,
+          state,
+        ),
     }),
     invariants.register({
       name: ECOLOGY_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ initial, state, events }) => {
         if (activePolicy === undefined) return undefined;
-        const disagreement = ecologyDisagreement(activePolicy, state);
+        const disagreement = (activePlace ? ecologyPlaceDisagreement : ecologyDisagreement)(
+          activePolicy,
+          state,
+        );
         if (disagreement !== undefined) return disagreement;
         const weatherIndex = events.findIndex(
           (event) =>
@@ -3982,9 +4069,7 @@ function registerWorldChecks(
         const stages = new Map(
           initial.ecology?.plants.map((plant) => [plant.objectId, plant.stage]),
         );
-        const spoiling = activePolicy.ecology?.plants.some((plant) =>
-          plant.stages.some((stage) => stage.spoils === true),
-        );
+        const spoiling = ecologySpoils(activePolicy.ecology);
         // The reducer pins a spoiled quantity to the food held; this catches an omitted one.
         let held = spoiling ? initial : undefined;
         for (const [index, event] of events.entries()) {
@@ -4024,28 +4109,33 @@ function registerWorldChecks(
     preconditions.register({
       name: WELLBEING_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => wellbeingDisagreement(input.pack.pack.policy, state),
     }),
     invariants.register({
       name: WELLBEING_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state }) =>
         activePolicy === undefined ? undefined : wellbeingDisagreement(activePolicy, state),
     }),
     preconditions.register({
       name: LIFECYCLE_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => lifecycleDisagreement(input.pack.pack.policy, state),
     }),
     invariants.register({
       name: LIFECYCLE_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state }) =>
         activePolicy === undefined ? undefined : lifecycleDisagreement(activePolicy, state),
     }),
     invariants.register({
       name: "lifecycle.successor-distinct",
       version: 1,
+      readsPolicy: false,
       check: ({ state, events }) => {
         const index = events.findIndex(
           (event) =>
@@ -4059,11 +4149,13 @@ function registerWorldChecks(
     preconditions.register({
       name: PLAN_MATCHES_ACTION_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => utilityPlanDisagreement(input.pack.pack.policy, state),
     }),
     invariants.register({
       name: PLAN_MATCHES_ACTION_CHECK,
       version: 1,
+      readsPolicy: true,
       check: ({ state }) =>
         activePolicy === undefined ? undefined : utilityPlanDisagreement(activePolicy, state),
     }),
@@ -4082,10 +4174,13 @@ function registerWorldChecks(
     preconditions.register({
       name: "world.entity-budget-and-pinned-archetypes",
       version: 1,
+      readsPolicy: false,
       check: ({ state, input }) => {
         if (state.entities.length > WORLD_MAX_ENTITIES) return "state.entities";
         const index = state.entities.findIndex(
-          (entity) => !input.pack.pack.archetypes.includes(entity.archetypeId),
+          (entity) =>
+            !input.pack.pack.archetypes.includes(entity.archetypeId) &&
+            !isBroughtArchetype(entity.archetypeId),
         );
         return index < 0 ? undefined : `state.entities[${index}].archetypeId`;
       },
@@ -4137,12 +4232,14 @@ function registerWorldChecks(
     invariants.register({
       name: "world.actor-bound",
       version: 1,
+      readsPolicy: false,
       check: ({ state }) =>
         actorCount(state) > LIFECYCLE_MAX_ENTRIES ? "state.entities" : undefined,
     }),
     preconditions.register({
       name: "world.need-remainders-within-denominator",
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => {
         const interval = input.pack.pack.policy.decisionIntervalMs;
         const index = state.entities.findIndex(
@@ -4157,6 +4254,7 @@ function registerWorldChecks(
     invariants.register({
       name: "world.state-valid",
       version: 1,
+      readsPolicy: false,
       check: ({ state }) => {
         try {
           validateWorldState(state);
@@ -4169,23 +4267,29 @@ function registerWorldChecks(
     invariants.register({
       name: "world.revision-counts-events",
       version: 1,
+      readsPolicy: false,
       check: ({ initial, state, events }) =>
         state.revision === initial.revision + BigInt(events.length) ? undefined : "state.revision",
     }),
     invariants.register({
       name: "world.simulation-time-monotonic",
       version: 1,
+      readsPolicy: false,
       check: ({ initial, state }) =>
         state.simulationTime >= initial.simulationTime ? undefined : "state.simulationTime",
     }),
+    // Needs are integrated lazily, so an act's state may hold them behind its clock, never ahead.
+    // A world with no behaviour policy runs no acts: at its birth and restart they must be up to it.
     invariants.register({
       name: "world.needs-integrated-through-now",
       version: 1,
+      readsPolicy: false,
       check: ({ state }) => {
         const index = state.entities.findIndex(
           (entity) =>
             entity.needs !== undefined &&
             (entity.needs.integratedAt > state.simulationTime ||
+              (activeActless && entity.needs.integratedAt < state.simulationTime) ||
               entity.needs.hungerRemainder < 0n ||
               entity.needs.wetnessRemainder < 0n),
         );
@@ -4848,8 +4952,8 @@ function buildWorldKernel(): WorldKernelCreation {
   >();
   const events = new EventRegistry();
   const reducers = new ReducerRegistry<WorldState, WorldEvent>();
-  const preconditions = new CheckRegistry<WorldPrecondition>();
-  const invariants = new CheckRegistry<WorldInvariantSubject>();
+  const preconditions = new WorldCheckRegistry<WorldPrecondition>();
+  const invariants = new WorldCheckRegistry<WorldInvariantSubject>();
   for (const { type, version } of WORLD_COMMAND_DEFINITIONS) {
     // Advancing to the current time with nothing due is a declared idempotent no-op.
     const registered = commands.register(worldCommand(type, version, type === "world.advance"));
@@ -5579,6 +5683,235 @@ function checkRegisteredWorldInvariants(
   }
 }
 
+/** The checks an input's state passes when it is decoded, before the registered checks. */
+const INPUT_STATE_CHECKS = [
+  "input.state-valid",
+  "input.pack-valid",
+  "input.confrontations-match-policy",
+  "input.scripted-cognition-matches-policy",
+  "input.decision-queue",
+] as const;
+
+/** A command type no check names, so `ordered` gives only the checks of every command. */
+const EVERY_COMMAND = "";
+
+const wholeWorldListeners = new Set<(check: string, things: number) => void>();
+
+/**
+ * Reports each check `checkWholeWorld` runs, with the number of things it ran over, until the
+ * returned function is called. For tests and measurements; it decides nothing.
+ */
+export function observeWholeWorldChecks(
+  listener: (check: string, things: number) => void,
+): () => void {
+  const own = (check: string, things: number) => listener(check, things);
+  wholeWorldListeners.add(own);
+  return () => {
+    wholeWorldListeners.delete(own);
+  };
+}
+
+/**
+ * A pack with no behaviour policy: only its pinned archetypes (`name@version`). Its world runs no
+ * acts, so the state checks that apply to it are those registered with `readsPolicy: false`.
+ */
+export type PolicyFreePack = Readonly<{ archetypes: readonly string[]; policy?: undefined }>;
+
+const policyFree = (pack: WorldBehaviorPack | PolicyFreePack): pack is PolicyFreePack =>
+  pack.policy === undefined;
+
+/**
+ * Every check that reads a world's state, by name: the input checks on a decoded state, then each
+ * registered precondition and invariant not tied to particular commands (`name@version`). A check
+ * tied to a command checks that act, not the world, and runs with each act. For a world with no
+ * behaviour policy (`policyFree`), those of them that read no policy.
+ */
+export function worldStateChecks(options?: { readonly policyFree?: boolean }): readonly string[] {
+  if (!WORLD_KERNEL.ok) return [];
+  const definition = WORLD_KERNEL.kernel.definition;
+  const free = options?.policyFree === true;
+  const registered = [
+    ...definition.preconditions.ordered(EVERY_COMMAND),
+    ...definition.invariants.ordered(EVERY_COMMAND),
+  ]
+    .filter((check) => !free || check.readsPolicy === false)
+    .map((check) => `${check.name}@${check.version}`);
+  return Object.freeze(
+    free ? ["input.state-valid", ...registered] : [...INPUT_STATE_CHECKS, ...registered],
+  );
+}
+
+/**
+ * Runs every state check (`worldStateChecks`) over the whole of `state`, as an act's input would be
+ * checked and as its result would be, with no events. An act on a place checks only its place, so
+ * this runs where the whole world is in hand: when a pack's seed world is built (genesis, which a
+ * world's birth runs too) and when an owner opens a live world on a restart (`openLiveWorld`).
+ * `schedules`, when given, is the world's decision queue, checked against its actors. A pack with no
+ * behaviour policy (`PolicyFreePack`) runs the checks that read no policy. Total: the first refusal
+ * is returned, never thrown.
+ */
+export function checkWholeWorld(
+  state: WorldState,
+  pack: WorldBehaviorPack | PolicyFreePack,
+  schedules?: readonly unknown[],
+): Refusal | undefined {
+  if (!WORLD_KERNEL.ok) return WORLD_KERNEL.error;
+  let things = 0;
+  const ran = (check: string): void => {
+    for (const listener of wholeWorldListeners) listener(check, things);
+  };
+  let whole: WorldState;
+  try {
+    whole = createWorldState(state);
+  } catch (error) {
+    return refusal(
+      "invalid-input",
+      error instanceof EnvironmentValidationError ? `partition.${error.path}` : "partition.state",
+    );
+  }
+  things = whole.entities.length;
+  ran("input.state-valid");
+  if (policyFree(pack)) return checkRegistered(whole, pack, [], true, ran);
+  try {
+    validateWorldBehaviorPack(pack);
+    prepareEcologyPolicy(pack.policy.ecology);
+    validatedPacks.add(pack);
+  } catch (error) {
+    return error instanceof EnvironmentValidationError
+      ? refusal("invalid-input", `pack.pack.${error.path}`, error.check)
+      : refusal("invalid-input", "pack.pack");
+  }
+  ran("input.pack-valid");
+  const policy = pack.policy;
+  const encounterProblem = confrontationDisagreement(policy, whole);
+  if (encounterProblem !== undefined)
+    return refusal("invalid-input", `partition.${encounterProblem}`);
+  ran("input.confrontations-match-policy");
+  const scriptedProblem = scriptedCognitionDisagreement(policy, whole);
+  if (scriptedProblem !== undefined)
+    return refusal("invalid-input", `partition.${scriptedProblem}`);
+  ran("input.scripted-cognition-matches-policy");
+  if (schedules !== undefined) {
+    try {
+      validateDecisionQueue(
+        whole,
+        createScheduleQueue(schedules as readonly ScheduledItem<WorldScheduledPayload>[]),
+        livingActorsOf(whole),
+      );
+    } catch {
+      return refusal("invalid-input", "schedules");
+    }
+    ran("input.decision-queue");
+  }
+  return checkRegistered(whole, pack, schedules ?? [], false, ran);
+}
+
+/**
+ * Runs the registered state checks (when `free`, only those that read no policy) over `whole` as an
+ * act's input and its result would be checked, with no events; the first refusal is returned.
+ */
+function checkRegistered(
+  whole: WorldState,
+  pack: WorldBehaviorPack | PolicyFreePack,
+  schedules: readonly unknown[],
+  free: boolean,
+  ran: (check: string) => void,
+): Refusal | undefined {
+  if (!WORLD_KERNEL.ok) return WORLD_KERNEL.error;
+  const definition = WORLD_KERNEL.kernel.definition;
+  const policy = pack.policy;
+  const command = Object.freeze({
+    commandId: "whole-world" as CommandId,
+    type: EVERY_COMMAND,
+    payload: Object.freeze({}),
+  }) as unknown as WorldPrecondition["command"];
+  const input = Object.freeze({
+    pack: Object.freeze({ pack }),
+    schedules,
+  }) as unknown as WorldKernelInput;
+  const context: WorldPrecondition = Object.freeze({
+    input,
+    command,
+    payload: command.payload,
+    state: whole,
+    versions: undefined as unknown as WorldPrecondition["versions"],
+  });
+  const subject = Object.freeze({ payload: {}, initial: whole, state: whole, events: [] });
+  const previousSurfaceStates = activeSurfaceStates;
+  const previousPlace = activePlace;
+  const previousActless = activeActless;
+  activeSurfaceStates = undefined;
+  activePlace = false;
+  activeActless = free;
+  try {
+    return withProcessVerdicts(undefined, () =>
+      withActivePolicy(policy, () => {
+        for (const precondition of definition.preconditions.ordered(EVERY_COMMAND)) {
+          const name = `${precondition.name}@${precondition.version}`;
+          if (free && precondition.readsPolicy !== false) continue;
+          let offending: string | undefined;
+          try {
+            offending = precondition.check(context);
+          } catch {
+            return refusal("check-error", "precondition", name);
+          }
+          if (offending !== undefined) return refusal("precondition-failed", offending, name);
+          ran(name);
+        }
+        for (const invariant of definition.invariants.ordered(EVERY_COMMAND)) {
+          const name = `${invariant.name}@${invariant.version}`;
+          if (free && invariant.readsPolicy !== false) continue;
+          let offending: string | undefined;
+          try {
+            offending = invariant.check(subject);
+          } catch {
+            return refusal("check-error", "invariant", name);
+          }
+          if (offending !== undefined) return refusal("invariant-violated", offending, name);
+          ran(name);
+        }
+        return undefined;
+      }),
+    );
+  } finally {
+    activeSurfaceStates = previousSurfaceStates;
+    activePlace = previousPlace;
+    activeActless = previousActless;
+  }
+}
+
+/** A world a state check refuses, so its live world was not opened; `refusal` says which. */
+export class WholeWorldRefused extends Error {
+  constructor(readonly refusal: Refusal) {
+    super(`the world is refused at ${refusal.path}${refusal.check ? ` (${refusal.check})` : ""}`);
+    this.name = "WholeWorldRefused";
+  }
+}
+
+/**
+ * Opens a live world on a restart: from a state, or from rows such as a snapshot's, that its owner
+ * did not keep live. Every state check runs over the whole of it once (`checkWholeWorld`), since
+ * the acts that follow on a place check only their place. Throws `WholeWorldRefused`.
+ */
+export function openLiveWorld(
+  source: WorldState | Parameters<typeof LiveWorld.fromRows>[0],
+  pack: WorldBehaviorPack | PolicyFreePack,
+  schedules?: readonly unknown[],
+): LiveWorld {
+  let live: LiveWorld;
+  try {
+    live =
+      Symbol.iterator in Object(source)
+        ? LiveWorld.fromRows(source as Parameters<typeof LiveWorld.fromRows>[0])
+        : LiveWorld.from(source as WorldState);
+  } catch {
+    throw new WholeWorldRefused(refusal("invalid-input", "partition.state"));
+  }
+  const refused = checkWholeWorld(live.state, pack, schedules);
+  if (refused !== undefined) throw new WholeWorldRefused(refused);
+  return live;
+}
+
 /**
  * The existing pure transition seam, specialized to the first physical-behavior capability and
  * routed through the production registry, executor, reducers and invariants. Total: refusals are
@@ -5643,6 +5976,7 @@ export function executeWorldKernel(
                     const place = placeOf(seeds);
                     if (place === undefined) return undefined;
                     onPlace = place.whole !== true;
+                    activePlace = onPlace;
                     return Object.freeze({
                       state: place.state,
                       ...(place.whole === true ? { whole: true } : {}),
@@ -5678,6 +6012,8 @@ export function executeWorldKernel(
         : undefined;
     const previousSurfaceStates = activeSurfaceStates;
     activeSurfaceStates = policy?.surfaces === undefined ? undefined : new Map();
+    const previousPlace = activePlace;
+    activePlace = false;
     let outcome;
     try {
       outcome = withProcessVerdicts(verdicts, () =>
@@ -5685,6 +6021,7 @@ export function executeWorldKernel(
       );
     } finally {
       activeSurfaceStates = previousSurfaceStates;
+      activePlace = previousPlace;
     }
     if (!outcome.ok) {
       if (onPlace && checked) {
@@ -5912,12 +6249,14 @@ function plantAt(
 /**
  * The continuous values at `through`, derived with the same lazy integration the kernel journals
  * (needs, wellbeing, plant growth). Pure: it reads the state and writes nothing, so it is a view,
- * never canonical state.
+ * never canonical state. `only`, when given, limits it to those things: an act on a place settles
+ * only the things it moves, and a plant elsewhere is not in its state.
  */
 export function worldContinuousAt(
   state: WorldState,
   policy: WorldBehaviorPolicy,
   through: SimTimeMs,
+  only?: ReadonlySet<string>,
 ) {
   const at = through > state.simulationTime ? through : state.simulationTime;
   const environment = policy.environment;
@@ -5928,7 +6267,9 @@ export function worldContinuousAt(
     rain: number,
     to: SimTimeMs,
   ): WorldNeeds => integrateNeedsWith(needs, protection, rain, to, policy);
-  const actors = livingActorsOf(state);
+  const actors = livingActorsOf(state).filter(
+    (actor) => only === undefined || only.has(actor.objectId),
+  );
   return Object.freeze({
     simulationTime: at,
     needs: actors.map((actor) =>
@@ -5958,7 +6299,10 @@ export function worldContinuousAt(
     plants:
       environment === undefined || policy.ecology === undefined
         ? []
-        : policy.ecology.plants.flatMap((plant) => {
+        : (only === undefined
+            ? policy.ecology.plants
+            : declaredPlantsAmong(policy.ecology, only)
+          ).flatMap((plant) => {
             const next = plantAt(
               state,
               plant.objectId,
@@ -6651,7 +6995,12 @@ function runComponentEdit(context: WorldContext, change: AuthoredComponentChange
       (change.type === "clockgrove.shelter" && e.locationId === change.objectId),
   );
   if (affected.length) {
-    const continuous = worldContinuousAt(state, input.pack.pack.policy, state.simulationTime);
+    const continuous = worldContinuousAt(
+      state,
+      input.pack.pack.policy,
+      state.simulationTime,
+      new Set(affected.map((entity) => entity.objectId)),
+    );
     for (const occupant of affected) settleOccupant(state, continuous, emit, occupant);
   }
   const projectLocations = () => {
@@ -6679,7 +7028,12 @@ function runContainmentCommand(
       input.pack.pack.policy.utility !== undefined,
       placed,
     );
-    const continuous = worldContinuousAt(state, input.pack.pack.policy, state.simulationTime);
+    const continuous = worldContinuousAt(
+      state,
+      input.pack.pack.policy,
+      state.simulationTime,
+      new Set(changes.map(({ occupant }) => occupant.objectId)),
+    );
     for (const { occupant, locationId } of changes) {
       settleOccupant(state, continuous, emit, occupant);
       emitOccupantLocation(context, emit, occupant.objectId, locationId);
@@ -6704,7 +7058,12 @@ function runContainmentCommand(
         true,
       );
       if (changes.length) {
-        const continuous = worldContinuousAt(state, input.pack.pack.policy, state.simulationTime);
+        const continuous = worldContinuousAt(
+          state,
+          input.pack.pack.policy,
+          state.simulationTime,
+          new Set(changes.map(({ occupant }) => occupant.objectId)),
+        );
         for (const { occupant } of changes) settleOccupant(state, continuous, emit, occupant);
       }
       emit({ type: "object.settled", payload: withoutVersion(move) });
@@ -6854,14 +7213,8 @@ function runContainmentCommand(
       const policy = input.pack.pack.policy;
       const plantId = plotNamed(policy, p.plotId)!.plantId;
       // Growth and wetness settle to the command instant before the water lands.
-      const growth = worldContinuousAt(state, policy, state.simulationTime).plants.find(
-        (entry) => entry.objectId === plantId,
-      );
-      if (growth !== undefined)
-        emit({
-          type: "growth.integrated",
-          payload: { ...growth, integratedAt: state.simulationTime },
-        });
+      const growth = plotGrowthAt(state, policy, plantId);
+      if (growth !== undefined) emit({ type: "growth.integrated", payload: growth });
       const before = state.ecology!.plants.find((entry) => entry.objectId === plantId)!;
       emit({
         type: "plot.watered",
@@ -6876,10 +7229,42 @@ function runContainmentCommand(
       });
       break;
     }
-    case "plot.harvest":
+    case "plot.harvest": {
+      const p = payload as PlotHarvestPayload;
+      const plot = plotNamed(input.pack.pack.policy, p.plotId)!;
       emit({
         type: "resource.transferred",
-        payload: harvestTransfer(input.pack.pack.policy, payload as PlotHarvestPayload),
+        payload: harvestTransfer(input.pack.pack.policy, p),
+      });
+      if (plot.seedsPerFood !== undefined)
+        emit({
+          type: "plot.seeds-gathered",
+          payload: {
+            plotId: p.plotId,
+            actorId: p.actorId as ObjectId,
+            plantId: plot.plantId as ObjectId,
+            quantity: p.quantity * plot.seedsPerFood,
+          },
+        });
+      break;
+    }
+    case "plot.clear":
+    case "plot.plant": {
+      const p = payload as PlotClearPayload;
+      const plantId = plotNamed(input.pack.pack.policy, p.plotId)!.plantId as ObjectId;
+      // Growth settles to the command instant, so the crop is judged and restarted from there.
+      const growth = plotGrowthAt(state, input.pack.pack.policy, plantId);
+      if (growth !== undefined) emit({ type: "growth.integrated", payload: growth });
+      emit({
+        type: type === "plot.clear" ? "plot.cleared" : "plot.planted",
+        payload: { plotId: p.plotId, actorId: p.actorId as ObjectId, plantId },
+      });
+      break;
+    }
+    case "water.draw":
+      emit({
+        type: "resource.transferred",
+        payload: drawTransfer(state, input.pack.pack.policy, payload as WaterDrawPayload),
       });
       break;
     case "purchase.grant":
@@ -6922,6 +7307,7 @@ function runContainmentCommand(
     type === "object.give" ||
     type === "plot.harvest" ||
     type === "plot.water" ||
+    type === "water.draw" ||
     type === "trade.accept"
   ) {
     for (const objectId of impossibleSelections(final, new Set(), {
@@ -7108,8 +7494,8 @@ function movingEventAuthority(
 }
 
 function registerMovementChecks(
-  preconditions: CheckRegistry<WorldPrecondition>,
-  invariants: CheckRegistry<WorldInvariantSubject>,
+  preconditions: WorldCheckRegistry<WorldPrecondition>,
+  invariants: WorldCheckRegistry<WorldInvariantSubject>,
 ): RegistrationResult {
   /** `portal.use` moves its actor like `movement.start`, so it shares the movement invariants. */
   const moving = [...MOVEMENT_COMMAND_TYPES, "portal.use"] as const;
@@ -7173,6 +7559,7 @@ function registerMovementChecks(
     invariants.register({
       name: "movement.crossings-consistent",
       version: 1,
+      readsPolicy: false,
       check: ({ state }) => {
         for (const entity of state.entities) {
           if (entity.movement === undefined) continue;
@@ -7289,8 +7676,8 @@ function removedEntityDisagreement(initial: WorldState, state: WorldState): bool
  * portal that is not open, so actors cross only through open portals.
  */
 function registerPortalChecks(
-  preconditions: CheckRegistry<WorldPrecondition>,
-  invariants: CheckRegistry<WorldInvariantSubject>,
+  preconditions: WorldCheckRegistry<WorldPrecondition>,
+  invariants: WorldCheckRegistry<WorldInvariantSubject>,
 ): RegistrationResult {
   const results = [
     ...PORTAL_CHECKS.map((name: PortalCheck) =>
@@ -7325,6 +7712,7 @@ function registerPortalChecks(
     invariants.register({
       name: "portal.transit-open",
       version: 1,
+      readsPolicy: false,
       check: ({ state }) => {
         for (const entity of state.entities) {
           if (entity.movement === undefined) continue;
@@ -7561,6 +7949,86 @@ export function wateredWetness(
     clamp(BigInt(wetness) + BigInt(quantity) * BigInt(policy.plots!.wetnessPerWaterUnit)),
   );
 }
+/** The plant's `growth.integrated` payload at the command instant, or undefined when settled. */
+function plotGrowthAt(state: WorldState, policy: WorldBehaviorPolicy, plantId: string) {
+  const growth = worldContinuousAt(state, policy, state.simulationTime).plants.find(
+    (entry) => entry.objectId === plantId,
+  );
+  return growth === undefined ? undefined : { ...growth, integratedAt: state.simulationTime };
+}
+/** A vessel's draw capacity: its declared one, or less when it is also a smaller ecology water holder. */
+function vesselCapacity(policy: WorldBehaviorPolicy, vesselObjectId: string): number {
+  const declared = policy.plots!.water!.vessels.find(
+    (vessel) => vessel.objectId === vesselObjectId,
+  )!.capacity;
+  const holder = policy.ecology?.waterHolders?.find((entry) => entry.objectId === vesselObjectId);
+  return holder === undefined ? declared : Math.min(declared, holder.capacity);
+}
+/** A draw fills the vessel as far as the source and the vessel's capacity allow. */
+function drawTransfer(state: WorldState, policy: WorldBehaviorPolicy, payload: WaterDrawPayload) {
+  const held = (id: string) =>
+    state.entities.find((entry) => entry.objectId === id)?.resource?.quantity ?? 0;
+  const capacity = vesselCapacity(policy, payload.vesselObjectId);
+  return {
+    fromObjectId: payload.sourceObjectId as ObjectId,
+    toObjectId: payload.vesselObjectId as ObjectId,
+    kind: "water" as const,
+    quantity: Math.min(held(payload.sourceObjectId), capacity - held(payload.vesselObjectId)),
+  };
+}
+/**
+ * The first `water.*` check a `water.draw` fails ([plots](../../domain/docs/plots.md#drawing-water)):
+ * a declared source and a declared vessel the actor carries, the actor beside the source, water in
+ * the source and room in the vessel.
+ */
+function waterRefusal(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  type: string,
+  payload: unknown,
+  effectiveActorId: string | undefined,
+): { readonly path: string; readonly check: string } | undefined {
+  if (type !== "water.draw") return undefined;
+  const p = payload as WaterDrawPayload;
+  const water = policy.plots?.water;
+  const source = state.entities.find((entry) => entry.objectId === p.sourceObjectId);
+  if (
+    water === undefined ||
+    !water.sources.includes(p.sourceObjectId) ||
+    source === undefined ||
+    !active(source) ||
+    source.resource?.kind !== "water"
+  )
+    return { path: "payload.sourceObjectId", check: "water.source@1" };
+  const actor = state.entities.find((entry) => entry.objectId === p.actorId);
+  if (
+    actor === undefined ||
+    actor.needs === undefined ||
+    !active(actor) ||
+    actor.movement?.status === "active"
+  )
+    return { path: "payload.actorId", check: "water.actor@1" };
+  if (effectiveActorId !== p.actorId)
+    return { path: "attribution.effectiveActorId", check: "water.actor@1" };
+  const vessel = water.vessels.find((entry) => entry.objectId === p.vesselObjectId);
+  const holder = heldBy(state, p.vesselObjectId, actor.objectId);
+  if (vessel === undefined || holder === undefined || holder.resource?.kind !== "water")
+    return { path: "payload.vesselObjectId", check: "water.vessel@1" };
+  if (
+    actor.containment?.containerId !== undefined ||
+    source.containment?.containerId !== undefined ||
+    actor.spaceId !== source.spaceId ||
+    actor.pose.frameId !== source.pose.frameId ||
+    actor.pose.frameVersion !== source.pose.frameVersion ||
+    distanceFloor(actor.pose.coordinates, source.pose.coordinates) > BigInt(water.reach)
+  )
+    return { path: "payload.actorId", check: "water.reach@1" };
+  if (source.resource.quantity === 0)
+    return { path: "payload.sourceObjectId", check: "water.empty@1" };
+  if (holder.resource.quantity >= vesselCapacity(policy, vessel.objectId))
+    return { path: "payload.vesselObjectId", check: "water.full@1" };
+  return undefined;
+}
 function harvestTransfer(policy: WorldBehaviorPolicy, payload: PlotHarvestPayload) {
   return {
     fromObjectId: plotNamed(policy, payload.plotId)!.plantId as ObjectId,
@@ -7595,13 +8063,26 @@ function plotRefusal(
   effectiveActorId: string | undefined,
 ): { readonly path: string; readonly check: string } | undefined {
   if (type === "resource.transfer" || type === "object.give") {
-    const from = (payload as { fromObjectId: string }).fromObjectId;
+    const { fromObjectId: from, toObjectId: to } = payload as {
+      fromObjectId: string;
+      toObjectId: string;
+    };
+    // Only its crop's growth puts food on a plot's plant, so harvested seed is always grown.
+    if (policy.plots?.entries.some((entry) => entry.plantId === to) === true)
+      return { path: "payload.toObjectId", check: "plot.crop@1" };
     const plot = policy.plots?.entries.find((entry) => entry.plantId === from);
     return plot === undefined || plotAllows(policy, state, plot.id, effectiveActorId, "harvest")
       ? undefined
       : { path: "uses.harvest", check: "plot.permission@1" };
   }
-  if (type !== "plot.grant" && type !== "plot.water" && type !== "plot.harvest") return undefined;
+  if (
+    type !== "plot.grant" &&
+    type !== "plot.water" &&
+    type !== "plot.harvest" &&
+    type !== "plot.clear" &&
+    type !== "plot.plant"
+  )
+    return undefined;
   const p = payload as PlotGrantPayload & PlotWaterPayload & PlotHarvestPayload;
   const plot = plotNamed(policy, p.plotId);
   const plant = state.entities.find((entry) => entry.objectId === plot?.plantId);
@@ -7624,11 +8105,24 @@ function plotRefusal(
       ? { path: "payload.granteeActorId", check: "plot.actor@1" }
       : undefined;
   }
-  const use: PlotUse = type === "plot.water" ? "water" : "harvest";
+  const use = type.slice("plot.".length) as PlotUse;
   if (!plotAllows(policy, state, plot.id, p.actorId, use))
     return { path: `uses.${use}`, check: "plot.permission@1" };
   if (actor.containment?.containerId !== undefined || actor.spaceId !== plant.spaceId)
     return { path: "payload.actorId", check: "plot.reach@1" };
+  const cursor = state.plots?.find((entry) => entry.plotId === plot.id);
+  if (type === "plot.harvest" && cursor?.fallow === true)
+    return { path: "payload.plotId", check: "plot.fallow@1" };
+  if (type === "plot.clear") {
+    if (cursor?.fallow === true) return { path: "payload.plotId", check: "plot.fallow@1" };
+    return cropSpent(policy, state, plot.plantId)
+      ? undefined
+      : { path: "payload.plotId", check: "plot.spent@1" };
+  }
+  if (type === "plot.plant") {
+    if (cursor?.fallow !== true) return { path: "payload.plotId", check: "plot.occupied@1" };
+    return (cursor.seeds ?? 0) < 1 ? { path: "payload.plotId", check: "plot.seed@1" } : undefined;
+  }
   const key = type === "plot.water" ? "fromObjectId" : "toObjectId";
   const holder = heldBy(state, p[key], actor.objectId);
   if (holder?.resource?.kind !== (use === "water" ? "water" : "food"))
@@ -7640,7 +8134,11 @@ function plotRefusal(
   const transfer = { schemaVersion: 1 as const, ...harvestTransfer(policy, p) };
   if (transferBatchPath(state, transfer) !== undefined)
     return { path: "payload.toObjectId", check: "plot.holder@1" };
-  return transferAvailablePath(state, transfer) === undefined
+  if (transferAvailablePath(state, transfer) !== undefined)
+    return { path: "payload.quantity", check: "plot.quantity@1" };
+  // The seed the harvest gathers must still fit the plot's store.
+  return plot.seedsPerFood === undefined ||
+    Number.isSafeInteger((cursor?.seeds ?? 0) + p.quantity * plot.seedsPerFood)
     ? undefined
     : { path: "payload.quantity", check: "plot.quantity@1" };
 }
@@ -7656,8 +8154,12 @@ function plotJournalDisagreement(
     (event) =>
       event.type === "plot.granted" ||
       event.type === "plot.watered" ||
+      event.type === "plot.cleared" ||
+      event.type === "plot.planted" ||
+      event.type === "plot.seeds-gathered" ||
       (event.type === "resource.transferred" &&
-        plantPlot(event.payload.fromObjectId) !== undefined),
+        (plantPlot(event.payload.fromObjectId) !== undefined ||
+          plantPlot(event.payload.toObjectId) !== undefined)),
   );
   if (policy === undefined || !relevant)
     return relevant
@@ -7685,9 +8187,30 @@ function plotJournalDisagreement(
         wetness !== wateredWetness(policy, entry.wetness, ordinary.quantity)
       )
         problem ??= "payload.wetness";
+    } else if (event.type === "plot.cleared" || event.type === "plot.planted") {
+      const { plantId, ...ordinary } = event.payload;
+      const command = event.type === "plot.cleared" ? "plot.clear" : "plot.plant";
+      problem = plotRefusal(state, policy, command, ordinary, actor)?.path;
+      if (plotNamed(policy, ordinary.plotId)?.plantId !== plantId) problem ??= "payload.plantId";
+    } else if (event.type === "plot.seeds-gathered") {
+      // Seed follows, in the same command, the harvest transfer it was gathered from.
+      const harvest = events[index - 1];
+      const plot = plotNamed(policy, event.payload.plotId);
+      if (
+        plot?.seedsPerFood === undefined ||
+        harvest?.type !== "resource.transferred" ||
+        harvest.payload.fromObjectId !== plot.plantId ||
+        event.payload.plantId !== plot.plantId ||
+        event.payload.actorId !== actor ||
+        event.payload.quantity !== harvest.payload.quantity * plot.seedsPerFood
+      )
+        problem = "payload.quantity";
+      else if (state.plots?.find((entry) => entry.plotId === plot.id)?.fallow === true)
+        problem = "payload.plotId";
     } else if (event.type === "resource.transferred") {
       const plot = plantPlot(event.payload.fromObjectId);
-      if (plot !== undefined && !plotAllows(policy, state, plot.id, actor, "harvest"))
+      if (plantPlot(event.payload.toObjectId) !== undefined) problem = "payload.toObjectId";
+      else if (plot !== undefined && !plotAllows(policy, state, plot.id, actor, "harvest"))
         problem = "attribution.effectiveActorId";
     }
     if (problem !== undefined) return `events[${index}].${problem}`;
@@ -8110,8 +8633,8 @@ function boundaryJournalDisagreement(
 }
 
 function registerContainmentChecks(
-  preconditions: CheckRegistry<WorldPrecondition>,
-  invariants: CheckRegistry<WorldInvariantSubject>,
+  preconditions: WorldCheckRegistry<WorldPrecondition>,
+  invariants: WorldCheckRegistry<WorldInvariantSubject>,
 ): RegistrationResult {
   const registerPre = (name: string, check: (context: WorldPrecondition) => string | undefined) =>
     preconditions.register({
@@ -8165,7 +8688,10 @@ function registerContainmentChecks(
     "resource.transfer": ["resource.transferred"],
     "plot.grant": ["plot.granted"],
     "plot.water": ["growth.integrated", "plot.watered"],
-    "plot.harvest": ["resource.transferred"],
+    "plot.harvest": ["resource.transferred", "plot.seeds-gathered"],
+    "plot.clear": ["growth.integrated", "plot.cleared"],
+    "plot.plant": ["growth.integrated", "plot.planted"],
+    "water.draw": ["resource.transferred"],
     "trade.offer": ["trade.offered"],
     "trade.accept": ["resource.transferred", "trade.settled"],
     "trade.withdraw": ["trade.withdrawn"],
@@ -8201,6 +8727,7 @@ function registerContainmentChecks(
     preconditions.register({
       name: "boundary.state-matches-policy",
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => boundaryExchangeDisagreement(input.pack.pack.policy, state),
     }),
     ...["surface.zone", "surface.interaction", "surface.actor", "surface.reach"].map((name) =>
@@ -8234,6 +8761,7 @@ function registerContainmentChecks(
     preconditions.register({
       name: "plots.state-matches-policy",
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => plotDisagreement(input.pack.pack.policy, state),
     }),
     ...[
@@ -8244,6 +8772,11 @@ function registerContainmentChecks(
       "plot.plot",
       "plot.quantity",
       "plot.reach",
+      "plot.spent",
+      "plot.fallow",
+      "plot.occupied",
+      "plot.seed",
+      "plot.crop",
     ].map((name) =>
       registerPre(name, ({ state, payload, input, command }) => {
         const refused = plotRefusal(
@@ -8257,14 +8790,35 @@ function registerContainmentChecks(
         return refused?.check === `${name}@1` ? refused.path : undefined;
       }),
     ),
+    ...[
+      "water.source",
+      "water.actor",
+      "water.vessel",
+      "water.reach",
+      "water.empty",
+      "water.full",
+    ].map((name) =>
+      registerPre(name, ({ state, payload, input, command }) => {
+        const refused = waterRefusal(
+          state,
+          input.pack.pack.policy,
+          command.type,
+          payload,
+          (input.attribution as { effectiveActorId?: string } | undefined)?.effectiveActorId,
+        );
+        return refused?.check === `${name}@1` ? refused.path : undefined;
+      }),
+    ),
     invariants.register({
       name: "plots.journaled",
       version: 1,
+      readsPolicy: true,
       check: ({ initial, state, events }) => plotJournalDisagreement(initial, state, events),
     }),
     preconditions.register({
       name: "trades.state-matches-policy",
       version: 1,
+      readsPolicy: true,
       check: ({ state, input }) => tradeDisagreement(input.pack.pack.policy, state),
     }),
     ...[
@@ -8290,6 +8844,7 @@ function registerContainmentChecks(
     invariants.register({
       name: "trades.journaled",
       version: 1,
+      readsPolicy: true,
       check: ({ initial, state, events }) => tradeJournalDisagreement(initial, state, events),
     }),
     registerPre("boundary.exchange", ({ state, payload, input, command }) =>
@@ -8305,12 +8860,14 @@ function registerContainmentChecks(
     invariants.register({
       name: "boundary.journaled-exchange",
       version: 1,
+      readsPolicy: true,
       check: ({ initial, state, events, payload }) =>
         boundaryJournalDisagreement(initial, state, events, payload),
     }),
     invariants.register({
       name: "resource.closed-world",
       version: 1,
+      readsPolicy: false,
       check: ({ events }) => {
         const index = events.findIndex(
           (event) =>
@@ -8511,6 +9068,7 @@ function registerContainmentChecks(
     invariants.register({
       name: "containment.structure",
       version: 1,
+      readsPolicy: false,
       check: ({ state }) => {
         const byId = entitiesById(state.entities);
         const sound = new Set<WorldEntity>();
@@ -8552,6 +9110,7 @@ function registerContainmentChecks(
     invariants.register({
       name: "object.immutable-scope",
       version: 1,
+      readsPolicy: false,
       check: ({ initial, state }) => {
         for (const key of ["tenantId", "worldId", "timelineId", "partitionId"] as const)
           if (initial[key] !== state[key]) return `state.${key}`;
@@ -8566,6 +9125,7 @@ function registerContainmentChecks(
     invariants.register({
       name: "object.lifecycle",
       version: 1,
+      readsPolicy: false,
       check: ({ initial, state }) => {
         const initialById = entitiesById(initial.entities);
         const activeParents = new Set<string>();
@@ -8597,6 +9157,7 @@ function registerContainmentChecks(
     invariants.register({
       name: RESOURCE_CONSERVATION_INVARIANT,
       version: RESOURCE_CONSERVATION_VERSION,
+      readsPolicy: false,
       check: ({ initial, state, events }) => {
         const changes = emptyResourceQuantityChanges();
         addResourceQuantityChanges(changes, events);

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { build } from "esbuild";
 
@@ -44,6 +44,9 @@ const configuration = [
   /^infra\/opentofu\/.*(?:\.tf(?:\.json)?|\.terraform\.lock\.hcl)$/u,
   /^infra\/environments\/.*\.json$/u,
   /^worlds\/fixture\/(?:deploy|resources)\/.*\.json$/u,
+  // The media desk's image, which a world's deploy builds (docs/runbooks/media-desk-deploy.md).
+  /^\.dockerignore$/u,
+  /^apps\/media-desk\/(?:Dockerfile|package\.json|NOTICE\.md|cloudflare\/.+|licenses\/.+|src\/.+)$/u,
 ];
 
 // Vitest resolves one config per packages/* project before filtering to cloud.
@@ -62,6 +65,28 @@ function* workspaceConfigs(files) {
     const config = projectConfigs.find((name) => tracked.has(directory + name));
     if (config) yield directory + config;
   }
+}
+
+// A root test's own tier header (scripts/test-tiers.mjs, which the release fixture does not copy).
+const TIER_HEADER = "^//\\s*test-(tier|seconds|claim|reason):";
+const ROOT_TEST = /^tests\/.*\.test\.[cm]?[jt]sx?$/u;
+
+/** Each root test's leading comment at `revision` when it holds a tier header, as `file\0lines`. */
+function tierHeaders(root, revision) {
+  const git = (args) =>
+    spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const search = git(["grep", "-l", "-E", TIER_HEADER, revision, "--", "tests/"]);
+  // git grep exits 1 when nothing matches.
+  if (search.status !== 0 && search.status !== 1) throw new Error(search.stderr);
+  return search.stdout
+    .split("\n")
+    .map((line) => line.slice(revision.length + 1))
+    .filter((file) => ROOT_TEST.test(file))
+    .map((file) => {
+      const lines = git(["show", `${revision}:${file}`]).stdout.split("\n");
+      const end = lines.findIndex((line) => !/^\s*(?:\/\/.*|#!.*)?$/u.test(line));
+      return `${file}\0${lines.slice(0, end === -1 ? lines.length : end).join("\n")}`;
+    });
 }
 
 export async function deployDigest(root, revision) {
@@ -97,5 +122,7 @@ export async function deployDigest(root, revision) {
   for (const [index, file] of files.entries())
     if (inputs.has(file) || data.has(file) || configuration.some((pattern) => pattern.test(file)))
       hash.update(records[index]).update("\0");
+  // A root test's own tier header is data like tests/test-tiers.json (scripts/test-tiers.mjs).
+  for (const header of tierHeaders(root, revision)) hash.update(header).update("\0");
   return hash.digest("hex");
 }

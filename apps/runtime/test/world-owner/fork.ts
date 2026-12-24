@@ -23,6 +23,9 @@ export async function consumeFixtureMeal(
   at: bigint,
 ) {
   const timeline = decodeOpaqueId(timelineId, "TimelineId");
+  // The command before this one owes a rule pass, whose firings move the revision read below.
+  const passes = `/scene/rule-passes?${new URLSearchParams({ ...owner.scope, timelineId })}`;
+  expect((await owner.request(passes, null)).body).toEqual({ settled: true });
   const command = advanceCommand(
     owner.world,
     commandId,

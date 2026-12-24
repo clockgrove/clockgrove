@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: Over the runtime's HTTP routes, through the client, a visitor who could tell is
+//   warned before bringing parts down, and the history read tells what fell, in what order and
+//   where it came to rest, from acts alone.
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

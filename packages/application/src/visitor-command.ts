@@ -40,6 +40,7 @@ import {
 } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
 import {
+  VISITOR_BRING,
   VISITOR_COMMONS,
   VISITOR_PLAY,
   VISITOR_REFEREE,
@@ -110,6 +111,7 @@ export function isVisitorCommand(type: string) {
     type === VISITOR_REFEREE ||
     type === VISITOR_COMMONS ||
     type === VISITOR_PLAY ||
+    type === VISITOR_BRING ||
     speechKind(type) !== undefined ||
     type === "visitor.mobility" ||
     type === "visitor.join" ||
@@ -424,6 +426,9 @@ export function replayCommons(state: WorldState, payload: unknown): WorldState {
   }
 }
 
+/** A media desk item id: a lowercase UUID. */
+export const MEDIA_ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
 /** Only the authenticated persona may act. The journal also checks current membership under lock. */
 export function visitorAction(
   request: WorldCommandRequest,
@@ -444,6 +449,8 @@ export function visitorAction(
   readonly speech?: Speech;
   readonly commons?: VisitorCommonsAction;
   readonly play?: { readonly target: string };
+  /** The media desk item, which the player passed, to bring into their hands. */
+  readonly bring?: { readonly item: string };
 } {
   const {
     command,
@@ -531,6 +538,19 @@ export function visitorAction(
         anchor === null
           ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
           : { ok: true, spaceId: anchor, transition: null, play };
+    }
+    if (
+      command.type === VISITOR_BRING &&
+      Object.keys(payload).length === 2 &&
+      "item" in payload &&
+      typeof payload.item === "string" &&
+      MEDIA_ITEM_ID.test(payload.item)
+    ) {
+      const bring = { item: payload.item };
+      return (anchor) =>
+        anchor === null
+          ? { ok: false, code: "not-joined", reason: "Join as a visitor first." }
+          : { ok: true, spaceId: anchor, transition: null, bring };
     }
     const confirmation =
       (command.type === VISITOR_REFEREE || command.type === VISITOR_USE) &&

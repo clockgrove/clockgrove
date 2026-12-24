@@ -7,7 +7,8 @@ import {
   SCENARIO_LIMITS,
 } from "../src/index.js";
 import { holderOf } from "../src/private-game.js";
-import { actions, sensesKey } from "../src/walkthrough.js";
+import { helpKey } from "../src/private-game-together.js";
+import { actions, daysKey, sensesKey } from "../src/walkthrough.js";
 import { failed, succeed } from "./envelope.js";
 
 type Play = ReturnType<ReturnType<typeof createPrivateGameWorld>["sharedPlay"]>;
@@ -71,9 +72,18 @@ export function checkSharedPlay(
     const loose = turn.possessions.flatMap((held) =>
       held.holder.kind === "persona" ? [] : [canonicalSerialize(held)],
     );
+    // Who last carried each thing decides whether it can be called back: a present visitor, or
+    // one who has left. A thing lying just as the game began gains nothing from a recall.
+    const carried = [...(turn.carried ?? [])].filter(([objectId]) => {
+      const now = turn.state.entities.find((entity) => entity.objectId === objectId);
+      return !now || entityKey(now) !== seeds.get(objectId);
+    });
+    const lastCarried = (guest: string) =>
+      carried.flatMap(([objectId, by]) => (by === guest ? [objectId] : [])).sort();
     const visitors = guests.map((guest) =>
       canonicalSerialize([
         identity(guest),
+        lastCarried(guest),
         turn.places.get(guest)!,
         turn.possessions
           .flatMap(({ objectId, holder }) =>
@@ -95,11 +105,22 @@ export function checkSharedPlay(
       [...turn.senses.burning].sort(),
       turn.earned.map(({ id }) => id).sort(),
       turn.outcome,
+      carried.flatMap(([objectId, by]) => (guests.includes(by) ? [] : [objectId])).sort(),
       visitors.sort(),
       taught,
+      // Asks and help in force: who lifts with whom, holds or steadies for whom.
+      helpKey(turn.helping),
+      daysKey(policy, turn.day ?? 0),
+      // A character whose help a departure ended stands where it helped until the next turn.
+      [...(turn.stayed ?? [])].sort(),
     ]);
   };
 
+  const seeds = new Map(
+    play
+      .initial(names[0]!)
+      .turn.state.entities.map((entity) => [entity.objectId, entityKey(entity)]),
+  );
   const nodes = new Map<string, Node>();
   // Positions by the fewest turns found to them: a join or a departure takes no turn.
   const buckets: Node[][] = [];
@@ -145,10 +166,14 @@ export function checkSharedPlay(
           ...play.rulings(position, visitor),
           ...play.gifts(position, visitor),
         ];
-        if (snapshot.spaceId === play.entry)
+        if (snapshot.spaceId === play.entry) {
           for (const { objectId, holder } of turn.possessions)
             if (holder.kind === "persona" && holder.personaId !== visitor)
               candidates.push({ kind: "recall", objectId });
+          // A thing whose last carrier has left, wherever it lies.
+          for (const [objectId, by] of turn.carried ?? [])
+            if (!guests.includes(by)) candidates.push({ kind: "recall", objectId });
+        }
         for (const action of candidates) {
           const next = play.act(position, visitor, action);
           if (!next) continue;
@@ -389,6 +414,8 @@ function told(policy: PrivateGameDefinition["policy"], step: Step) {
         return `recalls ${name(action.objectId)}`;
       case "give":
         return `gives ${name(action.objectId)} to ${action.characterId}`;
+      case "accept":
+        return `says yes to ${action.personId}`;
       case "put":
         return `puts ${name(action.objectId)} in ${name(action.containerId)}`;
       case "use":

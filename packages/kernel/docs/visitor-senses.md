@@ -25,7 +25,10 @@ Use `resolveVisitorTarget` for public names and handles before mobility or use d
 Pass the same senses to those decisions. Protected handles use the entity's position
 in the installed policy. While lit, members of a `group` show as one entity with the
 group's name and its first member's description, and cannot be targeted individually. Private names, IDs and handles of undiscovered
-members remain unknown. Public operands can reach contents through open, accessible
+members remain unknown. A thing listed in the senses' `shown` reads as an ordinary thing
+in the light, its name and handle included, for every visitor, even a member of a `group`; in the dark it stays hidden from
+those who have not found it. A shared private game lists there each hidden thing a visitor
+carried out of its seed room while it lies outside it. Public operands can reach contents through open, accessible
 containers. Lighting and discovery still require exposed objects.
 
 For `standingSounds`, `audibleStandingSounds` follows outgoing exits through accessible
@@ -35,6 +38,8 @@ objects. A fixed sound uses its `spaceId`. For a distant sound, append the pack'
 `fromByExit` phrase for the first exit on a shortest open route from listener to
 source. Ties follow exit order. Without a route or matching phrase, or at the
 source, use the description alone.
+`standingSoundHeard` gives one sound's description as a listener in a place hears it by
+that rule, whether or not it sounds now, or undefined beyond its radius.
 
 Compare sets of `burningSpaces` immediately before and after each act with
 `standingSoundChanges`, supplying the corresponding states as `{ before, after }`.

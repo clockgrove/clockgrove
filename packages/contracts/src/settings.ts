@@ -2,7 +2,14 @@ import { type BringingView, decodeBringingView } from "./bringing.js";
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import type { DeliveryConsent } from "./deliveries.js";
 import { decodeOpaqueId } from "./ids.js";
-import { decodeMediaEntitlements, type MediaEntitlements } from "./media.js";
+import {
+  CLIENT_PRESENTS,
+  type ClientForm,
+  type ClientPresents,
+  decodeClientForms,
+  decodeMediaEntitlements,
+  type MediaEntitlements,
+} from "./media.js";
 import { decodePrivacyCeiling, type PrivacyCeiling } from "./privacy.js";
 import {
   array,
@@ -17,6 +24,12 @@ import {
 
 export interface SettingsRequest extends BrowserScope {
   readonly version: 1;
+}
+/** The Settings read: what the caller's app presents, `text` when it says nothing. */
+export interface SettingsReadRequest extends SettingsRequest {
+  readonly presents?: ClientPresents;
+  /** The other forms the app does well; none when it says nothing. */
+  readonly forms?: readonly ClientForm[];
 }
 export interface SettingsTargetRequest extends SettingsRequest {
   readonly actorId: string;
@@ -35,6 +48,13 @@ export interface SettingsView extends SettingsRequest {
         };
   };
   readonly media: MediaEntitlements;
+  /**
+   * The world's signed copy of the kinds allowed, for its media desk to check before it makes
+   * anything. Present only when the desk is on and some kind is allowed.
+   */
+  readonly mediaPass?: string;
+  /** The forms the caller's app named in this read; absent when it named none. */
+  readonly forms?: readonly ClientForm[];
   /** Absent when the world's pack declares nothing about bringing. */
   readonly bringing?: BringingView;
 }
@@ -62,10 +82,16 @@ function scope(v: Record<string, unknown>): SettingsRequest {
     }),
   };
 }
-export function decodeSettingsRequest(value: unknown): SettingsRequest {
+export function decodeSettingsRequest(value: unknown): SettingsReadRequest {
   const v = record(value, "settings");
-  exactKeys(v, scopeKeys, [], "settings");
-  return scope(v);
+  exactKeys(v, scopeKeys, ["presents", "forms"], "settings");
+  return {
+    ...scope(v),
+    ...("presents" in v
+      ? { presents: literal(v.presents, CLIENT_PRESENTS, "settings.presents") }
+      : {}),
+    ...("forms" in v ? { forms: decodeClientForms(v.forms, "settings.forms") } : {}),
+  };
 }
 function target(v: Record<string, unknown>): SettingsTargetRequest {
   return {
@@ -81,7 +107,12 @@ export function decodeSettingsTargetRequest(value: unknown): SettingsTargetReque
 }
 export function decodeSettingsView(value: unknown): SettingsView {
   const v = record(value, "settings");
-  exactKeys(v, [...scopeKeys, "privacyCeiling", "safety", "media"], ["bringing"], "settings");
+  exactKeys(
+    v,
+    [...scopeKeys, "privacyCeiling", "safety", "media"],
+    ["mediaPass", "forms", "bringing"],
+    "settings",
+  );
   const safety = record(v.safety, "settings.safety");
   exactKeys(safety, ["rules", "freeText"], [], "settings.safety");
   const rules =
@@ -117,6 +148,8 @@ export function decodeSettingsView(value: unknown): SettingsView {
     privacyCeiling: decodePrivacyCeiling(v.privacyCeiling),
     safety: { rules, freeText },
     media: decodeMediaEntitlements(v.media, "settings.media"),
+    ...("mediaPass" in v ? { mediaPass: string(v.mediaPass, "settings.mediaPass") } : {}),
+    ...("forms" in v ? { forms: decodeClientForms(v.forms, "settings.forms") } : {}),
     ...("bringing" in v ? { bringing: decodeBringingView(v.bringing, "settings.bringing") } : {}),
   };
 }

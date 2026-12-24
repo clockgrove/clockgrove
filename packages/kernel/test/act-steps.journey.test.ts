@@ -16,14 +16,18 @@ import {
   type LiveWorldSteps,
   lookAsVisitor,
   lookAsVisitorOnLiveWorld,
+  openLiveWorld,
   type Possession,
   RowStore,
   type VisitorMap,
   type WorldKernelInput,
   worldRows,
+  worldStateFingerprint,
 } from "../src/index.js";
 import { containmentFixture, containmentInput } from "./containment.scenario.js";
+import { SCRIPTED_SPEC, utilityWorld } from "./decisions.scenario.js";
 import { BATCH_SPEC, CEDAR_SPEC, ecologyWorld } from "./ecology.scenario.js";
+import type { EnvironmentWorld } from "./environment.scenario.js";
 import { scenarioInput, scenarios } from "./weather-needs.scenario.js";
 
 const SIZES = [128, 1_280, 12_800, 50_000] as const;
@@ -312,6 +316,7 @@ it("acts on a place agree with the whole world over a long random run", async ()
   expect(kept).toBeGreaterThan(40);
   expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(live.state)));
   expect(LiveWorld.from(live.state).fingerprint).toBe(live.fingerprint);
+  expect(live.stateHash).toBe(worldStateFingerprint(live.state));
   // The place indexes still find exactly each space's things, with every actor.
   for (const space of [
     "zone",
@@ -384,58 +389,269 @@ it("a collection a policy orders keeps its order on a place", async () => {
   place.release();
 });
 
-it("a pack that declares ecology runs its acts on the whole state, as the whole kernel does", async () => {
-  const world = await ecologyWorld(CEDAR_SPEC);
-  const sample = world.state.entities.find(
-    (entity) => entity.needs === undefined && entity.resource === undefined,
-  )!;
+/**
+ * A movable stone added in a space of its own, and a visitor's move of it there, one step along x.
+ * `hutThere` adds a shelter in that space where the move ends, so the stone comes under it, and
+ * moves the world's person, if it has one, there too, further along x (`lodgerAt`). `moving` makes the visitor's
+ * move of any thing there to the given coordinates.
+ */
+function elsewhereMove(world: EnvironmentWorld, hutThere = false) {
+  const plain = (entity: WorldState["entities"][number]) => entity.needs === undefined;
+  const {
+    resource: _resource,
+    shelter: _shelter,
+    locationId: _location,
+    ...sample
+  } = world.state.entities.find((entity) => plain(entity) && entity.resource === undefined) ??
+  world.state.entities.find(plain)!;
   const stone = {
     ...sample,
     objectId: "stone",
     spaceId: "elsewhere",
     physics: { movable: true, mass: 320, material: "granite", shape: "sphere", breakable: false },
   };
-  const live = LiveWorld.from(
-    createWorldState({ ...world.state, entities: [...world.state.entities, stone] } as WorldState),
-  );
+  const [x, y] = stone.pose.coordinates;
+  const shelter = world.state.entities.find((entity) => entity.shelter !== undefined);
+  const person = world.state.entities.find((entity) => entity.needs !== undefined);
+  // Far enough along x that the hut, where it starts, does not cover the lodger.
+  const lodgerOffset = 2n * (shelter?.shelter?.coverRadius ?? 0n) + 2n;
+  const hut =
+    hutThere && shelter !== undefined
+      ? [
+          {
+            ...shelter,
+            objectId: "hut",
+            spaceId: "elsewhere",
+            physics: { ...stone.physics, mass: 900, material: "wood", shape: "box" },
+            pose: { ...shelter.pose, coordinates: [x! + 1n, y!] },
+          },
+        ]
+      : [];
+  // The world's person, when it has one, stands there too, in no shelter.
+  const placed = (entity: WorldState["entities"][number]) => {
+    if (!hutThere || entity !== person) return entity;
+    const { locationId: _held, ...rest } = entity;
+    return {
+      ...rest,
+      spaceId: "elsewhere",
+      pose: { ...stone.pose, coordinates: [x! + 1n + lodgerOffset, y!] },
+    };
+  };
+  const state = createWorldState({
+    ...world.state,
+    entities: [...world.state.entities.map(placed), stone, ...hut],
+  } as WorldState);
   const attribution = decodeAttributionEnvelope({
     ...world.template.attribution,
     principalId: "visitor",
     effectiveActorId: "visitor",
   });
   const { authorityDecisionId: _decision, ...intent } = attribution;
-  const [x, y] = stone.pose.coordinates;
-  const input = containmentInput(
-    {
-      ...world.template,
-      attribution,
-      authorizedSpaceId: "elsewhere" as SpaceId,
-      partition: { ...world.template.partition, revision: live.state.revision, state: live.state },
-      simulationTime: live.state.simulationTime,
-    },
-    "object.move_within_space",
-    {
-      schemaVersion: 1,
-      objectId: "stone",
-      pose: {
-        frameId: stone.pose.frameId,
-        frameVersion: stone.pose.frameVersion,
-        coordinates: [String(x! + 1n), String(y!)],
+  const moving = (from: WorldState, objectId: string, [toX, toY]: readonly bigint[]) => {
+    const input = containmentInput(
+      {
+        ...world.template,
+        attribution,
+        authorizedSpaceId: "elsewhere" as SpaceId,
+        partition: { ...world.template.partition, revision: from.revision, state: from },
+        simulationTime: from.simulationTime,
       },
-    },
-    "stone",
-  );
-  if (input.input.kind !== "command") throw new Error("command required");
-  const move = {
-    ...input,
-    input: { ...input.input, command: { ...input.input.command, attribution: intent } },
+      "object.move_within_space",
+      {
+        schemaVersion: 1,
+        objectId,
+        pose: {
+          frameId: stone.pose.frameId,
+          frameVersion: stone.pose.frameVersion,
+          coordinates: [String(toX!), String(toY!)],
+        },
+      },
+      `${objectId}-${String(from.revision)}`,
+    );
+    if (input.input.kind !== "command") throw new Error("command required");
+    return {
+      ...input,
+      input: { ...input.input, command: { ...input.input.command, attribution: intent } },
+    };
   };
+  return {
+    state,
+    move: moving(state, "stone", [x! + 1n, y!]),
+    moving,
+    at: [x!, y!] as const,
+    lodgerAt: [x! + 1n + lodgerOffset, y!] as const,
+    person: person?.objectId,
+  };
+}
+
+/** `move` naming `live`'s state, for an act on that live world. */
+const naming = <T extends { readonly partition: object }>(move: T, live: LiveWorld): T => ({
+  ...move,
+  partition: { ...move.partition, state: live.current },
+});
+
+it("a pack that declares ecology runs an act elsewhere on its place, checking only the place's records", async () => {
+  const world = await ecologyWorld(CEDAR_SPEC);
+  const { state, move } = elsewhereMove(world);
+  const live = LiveWorld.from(state);
   const whole = executeWorldKernel(move, { mode: "production" });
   if (!whole.ok) throw new Error(`${whole.error.path}`);
-  const onLive = executeWorldKernel(move, { mode: "production", live });
+  const declared = world.template.pack.pack.policy.ecology!;
+  expect(declared.plants.length + declared.perishables.length).toBeGreaterThan(0);
+  const onLive = executeWorldKernel(naming(move, live), { mode: "production", live });
   if (!onLive.ok) throw new Error(`${onLive.error.path}`);
+  expect(live.steps().materialized).toBe(0);
+  const { access, ...kept } = onLive.result;
+  same(kept, whole.result);
+  // Test mode runs the act on the whole state too and refuses it if the two differ.
+  const checked = LiveWorld.from(state);
+  expect(executeWorldKernel(naming(move, checked), { mode: "test", live: checked })).toMatchObject({
+    ok: true,
+  });
+  // It ran on its place: the only ecology rows read are those of the place's own things, and no
+  // declared plant, perishable or water holder elsewhere is read.
+  const ecologyTables = ["plant", "perishable", "water"];
+  const things = access!.reads.filter(([table]) => table === "thing").map(([, key]) => key);
+  const records = access!.reads.filter(([table]) => ecologyTables.includes(table));
+  expect(records.length).toBeGreaterThan(0);
+  expect(records.filter(([, key]) => !things.includes(key))).toEqual([]);
+  const elsewhere = [...declared.plants, ...declared.perishables, ...(declared.waterHolders ?? [])];
+  expect(elsewhere.filter((item) => things.includes(item.objectId))).toEqual([]);
+});
+
+it("a move under a shelter on its place settles only what it moved, with the declared plants elsewhere", async () => {
+  const world = await ecologyWorld({ ...CEDAR_SPEC, actors: [["forager", null]] });
+  const { state, move, moving, at, lodgerAt, person } = elsewhereMove(world, true);
+  const whole = executeWorldKernel(move, { mode: "production" });
+  if (!whole.ok) throw new Error(`${whole.error.path}`);
+  // The stone came under the hut: its occupancy changed, so the act settled what moved.
+  expect(
+    whole.result.events.some(
+      (event) =>
+        event.type === "location.changed" &&
+        (event.payload as { objectId: string; locationId: string | null }).locationId === "hut",
+    ),
+  ).toBe(true);
+  const live = LiveWorld.from(state);
+  const onLive = executeWorldKernel(naming(move, live), { mode: "production", live });
+  if (!onLive.ok) throw new Error(`${onLive.error.path}`);
+  expect(live.steps().materialized).toBe(0);
+  const { access, ...kept } = onLive.result;
+  same(kept, whole.result);
+  // No declared plant, all of them in another space, was read.
+  const things = access!.reads.filter(([table]) => table === "thing").map(([, key]) => key);
+  const plants = world.template.pack.pack.policy.ecology!.plants;
+  expect(plants.filter((plant) => things.includes(plant.objectId))).toEqual([]);
+
+  // The hut itself then moves, on the same live world, and comes to have someone inside. A shelter
+  // with an occupant cannot move (\`planSettlement\` refuses it), so the stone first moves back out.
+  let before = whole.result.state;
+  const acts = [
+    ["stone", at],
+    ["hut", lodgerAt],
+  ] as const;
+  for (const [objectId, to] of acts) {
+    const next = moving(before, objectId, to);
+    const wholeNext = executeWorldKernel(next, { mode: "production" });
+    if (!wholeNext.ok) throw new Error(`${objectId}: ${wholeNext.error.path}`);
+    const was = live.steps().materialized;
+    const liveNext = executeWorldKernel(naming(next, live), { mode: "production", live });
+    if (!liveNext.ok) throw new Error(`${objectId}: ${liveNext.error.path}`);
+    // The act put no whole state together; comparing its result below does.
+    expect(live.steps().materialized).toBe(was);
+    const { access: read, ...keptNext } = liveNext.result;
+    same(keptNext, wholeNext.result);
+    const touched = read!.reads.filter(([table]) => table === "thing").map(([, key]) => key);
+    expect(plants.filter((plant) => touched.includes(plant.objectId))).toEqual([]);
+    before = wholeNext.result.state;
+  }
+  // The person, with needs, is under the hut now.
+  const lodger = before.entities.find((entity) => entity.objectId === person);
+  expect(lodger?.needs).toBeDefined();
+  expect(lodger?.locationId).toBe("hut");
+});
+
+it("an unrelated move reads no ecology declaration, from the first act on, with 1 or 64 cedars elsewhere", async () => {
+  const reads: number[] = [];
+  // With `hut`, the move ends under a shelter, so the act settles what it moved.
+  for (const [hut, cedars] of [
+    [false, 1],
+    [false, 64],
+    [true, 1],
+    [true, 64],
+  ] as const) {
+    // A sheltered cedar, so the world has a shelter to copy for the hut.
+    const cedar = CEDAR_SPEC.plants[1]!;
+    const world = await ecologyWorld({
+      ...CEDAR_SPEC,
+      plants: Array.from({ length: cedars }, (_, index) => ({
+        ...cedar,
+        objectId: `cedar-${String(index).padStart(2, "0")}`,
+      })),
+    });
+    const { state, move } = elsewhereMove(world, hut);
+    // Each read of a declared list's item is counted.
+    let read = 0;
+    const counted = <T extends readonly unknown[]>(items: T): T =>
+      new Proxy(items, {
+        get(target, key, receiver) {
+          if (typeof key === "string" && /^\d+$/u.test(key)) read += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    const pack = move.pack.pack;
+    const ecology = pack.policy.ecology!;
+    const watched = {
+      ...pack,
+      policy: {
+        ...pack.policy,
+        ecology: {
+          ...ecology,
+          plants: counted(ecology.plants),
+          perishables: counted(ecology.perishables),
+          ...(ecology.waterHolders === undefined
+            ? {}
+            : { waterHolders: counted(ecology.waterHolders) }),
+        },
+      },
+    };
+    // The world is opened as on a restart: every check runs whole, and the policy is prepared.
+    const live = openLiveWorld(state, watched, world.schedules as readonly unknown[]);
+    read = 0;
+    const outcome = executeWorldKernel(
+      { ...naming(move, live), pack: { ...move.pack, pack: watched } },
+      { mode: "production", live },
+    );
+    if (!outcome.ok) throw new Error(`${outcome.error.path}`);
+    expect(live.steps().materialized).toBe(0);
+    if (hut)
+      expect(
+        outcome.result.events.some(
+          (event) =>
+            event.type === "location.changed" &&
+            (event.payload as { locationId: string | null }).locationId === "hut",
+        ),
+      ).toBe(true);
+    reads.push(read);
+  }
+  expect(reads).toEqual([0, 0, 0, 0]);
+});
+
+it("an act on a place reads the things the scripted record names, and agrees with the whole kernel", async () => {
+  const world = await utilityWorld({ ...SCRIPTED_SPEC, perishables: [["far-bin", 100_000, 0]] });
+  expect(world.state.scriptedCognition?.entries.length).toBeGreaterThan(0);
+  const { state, move } = elsewhereMove(world);
+  const whole = executeWorldKernel(move, { mode: "production" });
+  if (!whole.ok) throw new Error(`${whole.error.path}`);
+  const live = openLiveWorld(state, move.pack.pack, world.schedules as readonly unknown[]);
+  const onLive = executeWorldKernel(naming(move, live), { mode: "production", live });
+  if (!onLive.ok) throw new Error(`${onLive.error.path}`);
+  expect(live.steps().materialized).toBe(0);
   const { access: _access, ...kept } = onLive.result;
   same(kept, whole.result);
+  // The running state hash leaves the private record out, as the hash from scratch does.
+  expect(live.stateHash).toBe(worldStateFingerprint(whole.result.state));
+  expect(live.stateHash).not.toBe(live.fingerprint);
 });
 
 it("an unrelated move takes the same steps with 128 and 50,000 records a policy orders elsewhere", async () => {

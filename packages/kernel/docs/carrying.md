@@ -50,6 +50,14 @@ in plain words.
 
 The containment `capacity` count still applies.
 
+## Brought things
+
+A photo or recording a player brought ([media desk](../../../docs/protocols/media-desk.md#bringing-it-into-the-world))
+has the engine's archetype `clockgrove.brought-photo@1` or `clockgrove.brought-sound@1` (`src/brought.ts`).
+With no mobility archetype of the pack's for it, its ceiling is `world`, not `anchored`: it goes
+wherever the world's mobility bindings let a thing go. It has no `mass` fact, so it weighs
+nothing.
+
 ## Ways
 
 An exit's `way` is `{width?, bears?, climb?}`; a missing `way` is ordinary width, bears anything
@@ -62,6 +70,8 @@ this order:
 3. **Tight ways.** A heavy load cannot squeeze through a `tight` way (`too-laden`). Nor can any
    held thing of armful size or more (`too-wide`).
 4. **Bearing.** The carried mass may not pass `bears`: `too-heavy-for-way`.
+
+A thing borne by two counts half for each bearer ([together](together.md#shared-loads)).
    `wayBears(way, carried)` is this rule alone. The cave game's `maximumLoad` guard reads it too.
 
 ## Refusals

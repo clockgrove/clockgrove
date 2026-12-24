@@ -33,14 +33,30 @@ type VisitorVariant =
   | "dark"
   | "media"
   | "pebble-day"
-  | "pebble-dark";
+  | "pebble-dark"
+  | "bringing";
 
 /** Share the installed policy between direct journal and native Worker journeys. */
 export async function visitorSource(variant?: VisitorVariant, soundCount = 1) {
   const source = await buildVisitorWorldSource(variant === "sight" || variant === "sound");
   const pebble = variant === "pebble-day" || variant === "pebble-dark";
   const dark = variant === "dark" || variant === "media";
-  if (variant === "sensory-targets" || dark || pebble) {
+  if (variant === "bringing") {
+    // Members may bring a photo that becomes a print and a recording that becomes a cassette.
+    const path = "policies/visitors.json";
+    const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+    const bytes = encodeResource({
+      ...visitors,
+      bringing: {
+        level: "words",
+        photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 9 },
+        recording: { becomes: "a cassette", needsPlayer: false, perVisitor: 3, worldTotal: 9 },
+      },
+    });
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  } else if (variant === "sensory-targets" || dark || pebble) {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const bytes = encodeResource({

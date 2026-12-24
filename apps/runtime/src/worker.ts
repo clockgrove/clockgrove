@@ -47,6 +47,7 @@ import {
   safeMcpNetworkRefusal,
   speechReceipt,
   TokenRefusedError,
+  VISITOR_BRING,
   VISITOR_HEARING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
@@ -72,6 +73,7 @@ import {
   type BringingPolicy,
   type BrowserScope,
   type ChangeViewedSpace,
+  type ClientPresents,
   type ClientViewTrace,
   CONNECTION_TICKET_ROUTE,
   type CommandId,
@@ -152,6 +154,8 @@ import {
   type IngestionRequestInput,
   IngestionSourceTooLargeError,
   type LivingScene,
+  MEDIA_KINDS,
+  type MediaEntitlements,
   type MediaKind,
   mediaEntitlements,
   type PairedPreviewAdvanceRequest,
@@ -176,6 +180,8 @@ import {
   SCENE_PROTOCOL,
   SCENE_TICKET_PREFIX,
   type SceneInterest,
+  type SettingsReadRequest,
+  type SettingsRequest,
   type SettingsTargetRequest,
   type StartAuthoringWorkflowRequest,
   type UsageAdmissionHookRegistration,
@@ -290,6 +296,7 @@ import {
 import {
   answerMedia,
   decodeMediaRequest,
+  deskBudgetSpent,
   MEDIA_ROUTES,
   type MediaDeskPort,
   type MediaRoute,
@@ -1762,8 +1769,11 @@ export class RuntimeWorker {
           // The attribution's causal IDs are the caller's own too, and the journal keeps them.
           const { causalRootActionId, immediateCauseId } = input.command.attribution;
           const causes = [causalRootActionId, ...(immediateCauseId ? [immediateCauseId] : [])];
+          // A bring names a desk item by its random id, which is no text of the caller's.
+          const said =
+            input.command.type === VISITOR_BRING ? [] : stringLeaves(input.command.payload);
           const texts = [
-            ...stringLeaves(input.command.payload),
+            ...said,
             ...stringLeaves(input.command.context),
             input.command.commandId,
             ...causes,
@@ -1773,7 +1783,7 @@ export class RuntimeWorker {
           // A referee attempt and a sense are answered to their sender alone; other text is heard.
           // Metadata is judged unless it is a generated ID, and is always heard: the command ID
           // names the events, and the cause of a sound, that others are delivered.
-          const payload = stringLeaves(input.command.payload);
+          const payload = said;
           const metadata = [
             ...stringLeaves(input.command.context).filter((leaf) => !CONTEXT_KEYS.has(leaf)),
             input.command.commandId,
@@ -2472,6 +2482,27 @@ export class RuntimeWorker {
     }
   }
 
+  /**
+   * Each media kind gated by the installed pack, the token's grant, what the caller's app presents
+   * and the desk's budget, computed on every read; with the desk on and some kind allowed, the
+   * world's signed pass for the desk to check before it makes anything.
+   */
+  private async mediaRead(
+    scope: SettingsRequest,
+    presents: ClientPresents,
+    context: TrustedContext,
+  ): Promise<{ media: MediaEntitlements; mediaPass?: string }> {
+    const allowed = (await this.bindings.allowedMedia?.(scope, context)) ?? [];
+    const granted = context.facts.media;
+    const before = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
+    const open = MEDIA_KINDS.filter((kind) => before[kind].allowed);
+    const desk = this.bindings.mediaDesk;
+    if (open.length === 0 || desk === undefined || desk === "invalid") return { media: before };
+    if (await deskBudgetSpent(desk, scope, context.principalId))
+      return { media: mediaEntitlements(allowed, granted, { presents, budgetSpent: true }) };
+    return { media: before, mediaPass: await desk.signer.pass(scope, context.principalId, open) };
+  }
+
   private async settings(request: Request, note: RequestNote, path: string): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
@@ -2497,8 +2528,9 @@ export class RuntimeWorker {
         const bringing = await this.bindings.bringing?.(input, context);
         const cap = this.bindings.bringingCap;
         const bringingCap = cap === "invalid" ? { level: "off" as const } : cap;
+        const { presents, forms, ...scope } = input as SettingsReadRequest;
         result = {
-          ...input,
+          ...scope,
           privacyCeiling: context.privacyCeiling,
           safety: {
             rules,
@@ -2509,10 +2541,8 @@ export class RuntimeWorker {
                   ? { status: "refused", rule: refusal.rule, claim: refusal.claim }
                   : { status: "allowed" },
           },
-          media: mediaEntitlements(
-            (await this.bindings.allowedMedia?.(input, context)) ?? [],
-            context.facts.media,
-          ),
+          ...(await this.mediaRead(scope, presents ?? "text", context)),
+          ...(forms?.length ? { forms } : {}),
           ...(bringing ? { bringing: capBringing(bringing, bringingCap) } : {}),
         };
       } else {

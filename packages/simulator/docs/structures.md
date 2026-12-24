@@ -20,9 +20,10 @@ so a mended or worn part weighs what it weighs now. A structure has at most 64 p
 
 ## Settling
 
-A part stands while it is in the world, not carried and not fallen. When an act takes a standing
-part away (a blow or a pack's `use` breaks it, a mend uses it up, a visitor takes it up), the
-structure settles, one fall at a time:
+A part stands while it is in the world, not carried, fallen, broken or burned to ash. When an act
+takes a standing part away (a blow or a pack's `use` breaks it, a mend uses it up, a visitor takes it
+up), or [fire](private-game.md#fire-water-heat-and-cold) burns one away, the structure settles, one
+fall at a time:
 
 1. **Loads.** Each standing part's load is its own mass and what the parts it holds pass down. A
    part shares its load equally among what holds it now, in whole grams, the remainder to the first
@@ -63,6 +64,10 @@ citing the act like every change: `how: "collapse"`, from `standing` to `fallen`
 and so on, to the act. "Why is the floor down there?" gives the floor's fall, the beam it came
 after, the post before that, and the blow that broke the post. A reader other than the game's
 starter or a thing's claimer is told `after` and `on` only when they could name those parts.
+`session.whyChain(thing)` walks the same way back in words, each step only as the reader perceived it.
+
+What a fire brings down follows the burned part's `fire` change, and `by` is who set the fire. Like
+the burning itself, only the starter and a thing's claimer read it.
 
 ## The warning
 
@@ -71,10 +76,13 @@ them, it is refused once with `would-fall`, if they could tell: they can see the
 takes away. The reason names what would fall and on whom: "That would bring the beam and the floor
 down on you and Bo. Do it again to go ahead." The journal keeps the warning as a `warned` entry of
 the actor's own. When the same act is that visitor's next act or warning since any undo or start
-over, it goes ahead. Replay plays the warning again, so a resumed game honours it.
+over, it goes ahead. Replay plays the warning again, so a resumed game honours it. A
+[test of skill](private-game.md#tests-of-skill) is warned of as its act, whatever result it claims.
+In the player's own words, a blow that would take a part away is never offered, as no breaking blow is.
 
 Someone who could not tell is not warned: a visitor above who breaks a floor that falls on people
-below, out of sight, brings it down at once. Falls harm no bodies.
+below, out of sight, brings it down at once. A fire burns a part through some turns after it is lit,
+so what it brings down comes with no warning. Falls harm no bodies.
 
 ## Consent
 
@@ -84,3 +92,7 @@ part strike one, needs that claimer's `allow`, as damaging it does. Without it t
 their act takes away and the claimed part, hears why: "That would bring down the beam a, which is
 Bo's; they have not let you." One who could not tell hears only "That can't be done.", naming
 nothing they have not seen.
+
+A fire is held to the same rule. Holding a flame to a part that would catch, when its loss would bring
+down or strike another's claimed part, is refused the same way, and a fire that visitor lit or carried
+there never catches on such a part.
