@@ -28,10 +28,10 @@ import type { RuntimeScope } from "./types.js";
 import { PostgreSqlCommandOwner, worldAuthorization } from "./world-commands.js";
 
 export const PRIVATE_WORLD_ROUTES = {
-  "/v1/runtime/worlds/start": "start",
-  "/v1/runtime/worlds/enter": "enter",
-  "/v1/runtime/worlds/invite": "invite",
-  "/v1/runtime/worlds/rule": "rule",
+  "/v1/runtime/private-worlds/start": "start",
+  "/v1/runtime/private-worlds/enter": "enter",
+  "/v1/runtime/private-worlds/invite": "invite",
+  "/v1/runtime/private-worlds/rule": "rule",
 } as const;
 export type PrivateWorldAction = (typeof PRIVATE_WORLD_ROUTES)[keyof typeof PRIVATE_WORLD_ROUTES];
 

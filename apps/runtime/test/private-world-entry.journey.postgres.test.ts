@@ -90,7 +90,7 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   const begin = async (entry: string) =>
     (
       await post(
-        "/v1/runtime/worlds/start",
+        "/v1/runtime/private-worlds/start",
         { version: 1, ...world.scope, key: entry, entry },
         credential,
       )
@@ -98,7 +98,7 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   const alone = await begin("one");
   expect(alone.invitation).toBeUndefined();
   const invited = await post(
-    "/v1/runtime/worlds/invite",
+    "/v1/runtime/private-worlds/invite",
     { version: 1, ...alone.world },
     credential,
   );

@@ -46,7 +46,7 @@ defineSharedTool({
   run: async (shared, { token: resume, entry, key: chosen }) => {
     const { token, town } = await townGuest(shared, resume);
     return carrying(token, async () => {
-      const started = await shared.required("runtime", "/v1/runtime/worlds/start", token, {
+      const started = await shared.required("runtime", "/v1/runtime/private-worlds/start", token, {
         version: 1,
         ...town,
         key: chosen ?? crypto.randomUUID(),
@@ -74,7 +74,7 @@ defineSharedTool({
   run: async (shared, { token: resume, invitation, worldId }) => {
     const { token, town } = await townGuest(shared, resume);
     return carrying(token, async () => {
-      const entered = await shared.required("runtime", "/v1/runtime/worlds/enter", token, {
+      const entered = await shared.required("runtime", "/v1/runtime/private-worlds/enter", token, {
         version: 1,
         ...town,
         ...(invitation !== undefined && { invitation }),
@@ -97,7 +97,7 @@ defineSharedTool({
     "Get a new invitation to the world you started, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Anyone who has its words may enter.",
   properties: { token: text, kind: kind("play", "watch") },
   run: async ({ required, scopeOf }, { token, kind: as }) =>
-    required("runtime", "/v1/runtime/worlds/invite", token, {
+    required("runtime", "/v1/runtime/private-worlds/invite", token, {
       version: 1,
       ...(await scopeOf(token!)),
       ...(as !== undefined && { kind: as }),

@@ -25,7 +25,7 @@ export async function startPrivateWorld(town: NativeWorldOwner) {
       grants=ARRAY(SELECT DISTINCT unnest(grants||'{runtime:world-observe,runtime:world-command,runtime:world-inspect}'))
       WHERE principal_id='principal-runtime'`);
   const started = await town.request(
-    "/v1/runtime/worlds/start",
+    "/v1/runtime/private-worlds/start",
     { version: 1, ...town.scope, key: "mine", entry: "one" },
     PERSON,
   );

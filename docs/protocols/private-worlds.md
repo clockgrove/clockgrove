@@ -14,7 +14,7 @@ person may keep and when an idle one is deleted: [kept worlds](kept-worlds.md).
 Each body has `version: 1`, a scope and the fields below. The caller needs `runtime:world-command` in
 the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`, the private world's.
 
-| `POST /v1/runtime/worlds/…` | Fields | Answer |
+| `POST /v1/runtime/private-worlds/…` | Fields | Answer |
 | --- | --- | --- |
 | `start` | `key`, `entry?` | `world` (its scope), `as`, `entry`, `invitation` |
 | `enter` | `invitation` or `privateWorldId` | `world`, `as`, `entry` |

@@ -74,7 +74,12 @@ const BIRTH_TABLES = [
   "pack_births",
 ];
 /** Kept worlds and their rule (#2164): only functions read them, never the runtime itself. */
-const KEPT_WORLD_TABLES = ["world_start_rules", "kept_worlds", "expired_objects"];
+const KEPT_WORLD_TABLES = [
+  "world_start_rules",
+  "kept_worlds",
+  "expired_objects",
+  "world_invitations",
+];
 const SNAPSHOT_TABLES = [
   "clockgrove.worlds",
   "clockgrove.timelines",

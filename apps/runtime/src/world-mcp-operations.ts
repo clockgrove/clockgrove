@@ -85,7 +85,7 @@ export async function operateWorldMcpTool(
   try {
     const action = privateWorldTool(name);
     const path = action
-      ? `/v1/runtime/worlds/${action}`
+      ? `/v1/runtime/private-worlds/${action}`
       : name === "runtime_state"
         ? "/v1/runtime/runtime-state"
         : "/v1/runtime/actions";
