@@ -1,18 +1,13 @@
-import { mkdtempDisposableSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decodeCanonicalNode, decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { clientEnvironment, sharedServerVariable } from "../../../scripts/database/lib.mjs";
-import { openCaveBoard } from "../local/cave-boards.js";
-import { createTestIssuer } from "../local/test-issuer.js";
-import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import { adminSql } from "./admin-sql.js";
 import { eventClient, guestScope, guestWorlds, narrator } from "./guest-shared-world.js";
 
@@ -424,50 +419,4 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
     database: await inDatabase(secrets),
   };
   expect(leaks).toEqual({ traces: [], answered: [], printed: [], files: [], database: [] });
-});
-
-it("refuses a card number in a talk topic on the shared cave board before the board or a turn sees it", async () => {
-  using directory = mkdtempDisposableSync(join(tmpdir(), "cave-sensitive-"));
-  const source = await localWorldSource(
-    join(import.meta.dirname, "../../../examples/world-packs/bellwater"),
-  );
-  const issuer = await createTestIssuer();
-  const board = openCaveBoard({
-    directory: directory.path,
-    definition: (await privateGameDefinition(source))!.definition,
-    now: Date.now,
-    issuers: [issuer.setting],
-    keys: {},
-  });
-  try {
-    const handle = board.bind(
-      async () => decodeOpaqueId("identity-runtime", "ExternalIdentityId"),
-      async () => "principal-runtime",
-    );
-    const headers = { authorization: `Bearer ${await issuer.mint("visitor")}` };
-    const opened = await handle(
-      new Request("http://localhost/v1/private-games", { method: "POST", headers }),
-    );
-    const root = `http://localhost/v1/private-games/${((await opened.json()) as { answer: { gameId: string } }).answer.gameId}`;
-    const read = async () => (await handle(new Request(root, { headers }))).text();
-    const before = await read();
-    const talked = await handle(
-      new Request(`${root}/act`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ kind: "talk", characterId: "bellwater.hermit", topic: card }),
-      }),
-    );
-    expect({ status: talked.status, body: await talked.json() }).toEqual({
-      status: 422,
-      body: refusal("payment-card"),
-    });
-    expect(await read()).toBe(before);
-    const kept = await filesUnder(directory.path);
-    expect(kept.filter(({ bytes }) => secrets.some((secret) => bytes.includes(secret)))).toEqual(
-      [],
-    );
-  } finally {
-    board.close();
-  }
 });

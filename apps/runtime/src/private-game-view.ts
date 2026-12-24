@@ -32,8 +32,6 @@ type PlayerAnswer = {
     keyof GameAnswer,
     | "look"
     | "speech"
-    | "credit"
-    | "burningLanterns"
     | "lightLeft"
     | "ruling"
     | "facts"
@@ -49,7 +47,6 @@ type PlayerAnswer = {
 } & {
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
   speech?: NonNullable<GameAnswer["speech"]>;
-  credit?: number;
   facts?: NonNullable<GameAnswer["facts"]>;
   knowHow?: ReturnType<typeof knowHowRecord>[];
   tiredness?: NonNullable<GameAnswer["tiredness"]>;
@@ -60,7 +57,6 @@ type PlayerAnswer = {
   together?: NonNullable<GameAnswer["together"]>;
   /** The player's own pieces, and what the pack lets them tell of the others'. */
   holding?: NonNullable<GameAnswer["holding"]>;
-  burningLanterns?: readonly string[];
   narrator?: Narrator;
   ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
   look:
@@ -104,6 +100,8 @@ type Named = {
   article?: string;
   description: string;
   lit?: boolean;
+  /** A thing in an open container: what holds it. */
+  container?: { id: string; name: string; proper?: true; article?: string };
 };
 
 const named = <T extends Omit<Named, "lit">>(entry: T): Named & Pick<T, "id"> => ({
@@ -112,6 +110,13 @@ const named = <T extends Omit<Named, "lit">>(entry: T): Named & Pick<T, "id"> =>
   ...nameReading(entry),
   description: entry.description,
   ...("lit" in entry && typeof entry.lit === "boolean" && { lit: entry.lit }),
+  ...(entry.container && {
+    container: {
+      id: entry.container.id,
+      name: entry.container.name,
+      ...nameReading(entry.container),
+    },
+  }),
 });
 
 type KnowHowRecord = NonNullable<GameAnswer["knowHow"]>[number];
@@ -141,8 +146,6 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     changes: answer.changes,
     found: answer.found,
     explanations: answer.explanations,
-    ...(answer.credit === undefined ? {} : { credit: answer.credit }),
-    ...(answer.burningLanterns === undefined ? {} : { burningLanterns: answer.burningLanterns }),
     ...(answer.lightLeft === undefined ? {} : { lightLeft: answer.lightLeft }),
     refusal: answer.refusal && playerRefusal(answer.refusal),
     people: answer.people,

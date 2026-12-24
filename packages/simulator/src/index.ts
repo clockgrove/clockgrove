@@ -15,8 +15,8 @@ export {
 } from "./breakage.js";
 export { decodeCanonicalBytes } from "./canonical-decode.js";
 export type { CaveEvent } from "./cave.js";
-export type { SharedMember } from "./cave-game.js";
-export type { CaveChooser, CaveRecord } from "./cave-session.js";
+export type { CaveMemberSession } from "./cave-game.js";
+export type { CaveChooser, CaveRecord, CharacterContext } from "./cave-session.js";
 export { GENESIS_BUNDLE_KIND, SIMULATOR_VERSION } from "./constants.js";
 export type { ElementChange } from "./elements.js";
 export type {
@@ -85,6 +85,8 @@ export {
   type SkillTry,
   type ThingChange,
   type ThingHistory,
+  type WhyChain,
+  type WhyStep,
 } from "./private-game.js";
 export {
   CHARACTER_MEMORY_LINES,

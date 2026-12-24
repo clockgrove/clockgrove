@@ -138,6 +138,18 @@ change in the game.
   later never names a past change. They also get `shows`, the condition words the thing shows
   them now.
 
+`session.whyChain(thing)` tells the same chain as the reader perceived it, oldest step first, for a
+[Why strip](../../../apps/media-desk/docs/media-desk.md#why-strips). `thing` is the id their answer
+shows, or the pack id of a thing they saw change; for any other it is undefined.
+
+- **A change** they saw happen, or made where they could see, is
+  `{ kind: "change", before, act, outcome, thing, things, people }`: "The Chair was whole.", "Bo hit
+  the Chair with the Hammer.", "The Chair cracked." The reader is "You".
+- **A step they did not perceive** is `{ kind: "missed" }` and nothing else. The game's starter and
+  the thing's claimer are no exception, and hearing of it in talk changes nothing.
+- **The thing now**, when it is in view, ends the chain: `{ kind: "now", text, thing }`. Out of view,
+  the chain ends at the last change they perceived, so it never says that more has happened.
+
 Onlookers who can see the act read it in their feed: "Bo hit the Chair with the Hammer. The Chair
 cracked."
 
