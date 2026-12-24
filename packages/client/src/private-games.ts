@@ -876,6 +876,8 @@ function yes(value: unknown, path: string): true {
 }
 export const decodePrivateGameWithdrawal = fields({ withdrawn: yes });
 export type PrivateGameWithdrawal = ReturnType<typeof decodePrivateGameWithdrawal>;
+export const decodePrivateGamePass = fields({ pass: string, expiresAt: string });
+export type PrivateGamePass = ReturnType<typeof decodePrivateGamePass>;
 export const decodePrivateGameLeave = fields({ left: yes });
 export type PrivateGameLeave = ReturnType<typeof decodePrivateGameLeave>;
 export const decodePrivateGameRemoval = fields({ removed: yes });
@@ -1310,6 +1312,32 @@ export class PrivateGameClient {
       "POST",
       { invitation: string(invitation, "invitation") },
     );
+  }
+  /**
+   * Ask for a pass: a few words that let the guest `token` names go on in this game from another
+   * app, once, until `expiresAt`. Show them to that player alone; a new pass replaces the last.
+   */
+  pass(
+    gameId: string,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGamePass> {
+    return this.request(options, "/passes", token, decodePrivateGamePass, "POST", {
+      gameId: string(gameId, "gameId"),
+    });
+  }
+  /**
+   * Go on in the game a pass names as the visitor who asked for it, with a new guest token. Theirs
+   * from the other app keeps working unless `endOld`.
+   */
+  carryOn(
+    pass: string,
+    { endOld, ...options }: PrivateGamePlayerOptions & { readonly endOld?: boolean } = {},
+  ): PlayerResult<PrivateGameStart> {
+    return this.request(options, "/carry-on", undefined, decodePrivateGameStart, "POST", {
+      pass: string(pass, "pass"),
+      ...(endOld !== undefined && { endOld }),
+    });
   }
   /**
    * Leave a game others joined: what the visitor held lies where they stood, the game goes on and
