@@ -279,9 +279,13 @@ it("deletes the worlds idle for longer than the rule allows and no others", asyn
     ) as Record<string, number>;
     return [...worlds.keys()].map((name) => all[idOf(name)] ?? 0);
   };
+  /** The bytes of every Clockgrove table. PostgreSQL's own catalogs grow with its statistics. */
   const size = async () => {
     await truth("VACUUM FULL");
-    return Number(await truth("SELECT pg_database_size(current_database())"));
+    return Number(
+      await truth(`SELECT sum(pg_total_relation_size(oid)) FROM pg_class
+        WHERE relkind = 'r' AND relnamespace::regnamespace::text LIKE 'clockgrove%'`),
+    );
   };
   const [rowsBefore, sizeBefore] = [await rows(), await size()];
   expect(await expire()).toEqual({ worlds: 3, objects: 0 });
@@ -290,7 +294,8 @@ it("deletes the worlds idle for longer than the rule allows and no others", asyn
   expect(await rows()).toEqual(
     [...worlds.keys()].map((name, at) => (gone.includes(name) ? 0 : rowsBefore[at])),
   );
-  expect(await size()).toBeLessThan(sizeBefore);
+  // A statistics worker's snapshot holds back deleted rows for as long as it is open.
+  await expect.poll(size, { timeout: 30_000 }).toBeLessThan(sizeBefore);
   // A world left over still plays, and the person may start the deleted one's case afresh.
   await act(worlds.get("guest-waiting")!, "still-here", 200_000n);
   expect((await born("idle-guest-idle", "cy", true)).worldId).toBe(idOf("guest-idle"));
