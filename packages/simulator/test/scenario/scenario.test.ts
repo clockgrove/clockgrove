@@ -63,6 +63,11 @@ describe("runScenario refusals", () => {
         manifest.policies = (manifest.policies as { id: string }[]).filter(
           (entry) => entry.id !== "sec.behavior",
         );
+        // Such a world runs no acts, so it is born with its keepers' needs up to its clock.
+        const needs = docs["traits/needs.json"] as {
+          components: Record<string, { state: Record<string, unknown> }>;
+        };
+        needs.components["clockgrove.needs"]!.state.integratedAt = SECTION_EPOCH;
       },
     });
     expect(await refusalOf({ artifact, source, scenario: scenario() })).toEqual({

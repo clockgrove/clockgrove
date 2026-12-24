@@ -258,8 +258,8 @@ export async function replayToSequence(
 }
 
 /**
- * Whether a replay reached a recorded state hash: its physical hash, or the whole-state hash a state
- * recorded before issue 483 carries (`worldStateHashMatches`).
+ * Whether a replay reached a recorded state hash: its state hash, or a hash in a form recorded before
+ * issue 1964 or issue 483 (`worldStateHashMatches`).
  */
 export function replayReached(result: PartitionReplayResult, recorded: string): boolean {
   return worldStateHashMatches(result.state, recorded);

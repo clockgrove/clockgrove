@@ -32,6 +32,9 @@ const journal = (
   ["command_schedules_written", family, schedules],
   ["command_dispatches_written", family, dispatches],
 ];
+/** A batched act's points (`postgres-place-journal.ts`): one batch call, so no lock wait of its own. */
+const batched = (family: string, events: number, schedules: number, dispatches: number) =>
+  journal(family, events, schedules, dispatches).filter(([name]) => name !== "lock_wait_ms");
 /** The points of one settled mailbox entry: wait, service and its resource counters. */
 const settled = (
   kind: string,
@@ -98,7 +101,9 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         )
           .split(",")
           .map(Number);
-        // Transactions and statements are literal: the claim adds 4 and 19 to the first entry. Each
+        // Transactions and statements are literal: the claim adds 4 and 19 to the first entry. The
+        // clock commands go into the place's batches (issue 1968). Each act's entry counts the
+        // place's load it starts (1 and 11) and the batch call it leads (1 and 1). Each
         // kernel transaction reads the partition's private cognition record as the world owner: one
         // SELECT between two transaction-local set_config calls, 3 statements (issue 483). The alarm's
         // and catch-up step's routine decisions read the scripted memory, so each writes one more
@@ -106,10 +111,10 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         const points = await drain();
         expect(points).toEqual([
           ["owner_initializations", "rehydrated", 1],
-          ...journal("clock", policy!, 0, 0),
-          ...settled("command", 1, 0, policy!, [7, 40]),
-          ...journal("clock", resume!, 0, 0),
-          ...settled("command", 1, 0, resume!, [3, 25]),
+          ...batched("clock", policy!, 0, 0),
+          ...settled("command", 0, 0, 0, [7, 31]),
+          ...batched("clock", resume!, 0, 0),
+          ...settled("command", 0, 0, 0, [1, 1]),
           ...settled("reconcile-alarm", 0, 0, 0, [1, 5]),
           ["alarm_lateness_ms", "planned", any],
           ["projection_lag_ms", "partition-state", 1_100_000, 1_100_000],
@@ -156,8 +161,8 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         await owner.hibernateSpace();
         expect(await drain()).toEqual([
           ["owner_initializations", "rehydrated", 1],
-          ...journal("clock", 1, 0, 0),
-          ...settled("command", 1, 0, 1, [7, 40]),
+          ...batched("clock", 1, 0, 0),
+          ...settled("command", 0, 0, 0, [7, 31]),
         ]);
       });
     },
@@ -186,11 +191,55 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         };
         const [[, loading]] = (await act("quiet-loads")) as [[number, number]];
         expect(loading).toBeGreaterThan(0);
-        expect(await act("quiet-in-memory")).toEqual([[0, 0]]);
+        // Its one round trip is its batch: one statement, its own transaction.
+        expect(await act("quiet-in-memory")).toEqual([[1, 1]]);
         // What an act slower than its recovery alarm meets: that alarm, delivered behind it.
         expect((await owner.request("/advance-clock", owner.scope)).status).toBe(200);
         expect(await sql("alarm")).toEqual([[0, 0]]);
-        expect(await act("quiet-after-alarm")).toEqual([[0, 0]]);
+        expect(await act("quiet-after-alarm")).toEqual([[1, 1]]);
+      });
+    },
+    60_000,
+  );
+
+  it.skipIf(!isNativeWorldOwnerChild())(
+    "steps the due work a running world leaves, from its acts and its alarm, on the place's memory, which it reads once",
+    async () => {
+      await withNativeWorldOwner(async (owner) => {
+        // Decision of 2026-12-23: on a running world each act leaves its characters' reactions due
+        // at its own time, and the act after it, or the alarm, finds them due.
+        const query = new URLSearchParams(owner.scope).toString();
+        const memory = async () =>
+          (await owner.request(`/scene/place-memory?${query}`, null)).body as {
+            loads: number;
+            batches: string[][];
+          };
+        const acts = new Set<string>();
+        const act = async (key: string) => {
+          const command = {
+            ...advanceCommand(owner.world, key, 0n, null),
+            type: "world.weather.set",
+            payload: { schemaVersion: 2, rainIntensity: 1000 + acts.size * 1000 },
+          };
+          acts.add(command.commandId);
+          expect((await owner.submit(command)).status).toBe(200);
+        };
+        // Due work: what a batch holds beside the client acts.
+        const due = (batches: string[][]) => batches.flat().filter((id) => !acts.has(id));
+        await new AutonomousScenarioDriver(owner, "restart", Promise.resolve()).start();
+        await configureAutonomousOwner(owner, 1_000_000_000n, 4, false);
+        await memory();
+        for (let index = 0; index < 6; index += 1) await act(`running-${index}`);
+        const fromActs = await memory();
+        expect(due(fromActs.batches).length).toBeGreaterThan(0);
+        // A minute later the alarm finds the reactions due and steps them on the memory too.
+        await configureAutonomousOwner(owner, 1_000_060_000n, 4, false);
+        expect((await owner.request("/advance-clock", owner.scope)).status).toBe(200);
+        const fromAlarm = await memory();
+        expect(due(fromAlarm.batches).length).toBeGreaterThan(0);
+        await act("running-after-alarm");
+        // The clock commands loaded the place; nothing since read it again.
+        expect((await memory()).loads).toBe(1);
       });
     },
     60_000,

@@ -229,7 +229,8 @@ its kind, enqueue order and time, deadline and start time, plus:
 Mailbox order is admission order only; PostgreSQL assigns canonical order at commit.
 
 - **Place batches.** A live place's client act, once stepped into memory (`PostgreSqlPlaceJournal`),
-  frees the lane but keeps its slot and deadline until its batch commits. Other entries wait for it.
+  frees the lane but keeps its slot and deadline until its batch commits. Clock and rule controls,
+  and due work an act or alarm finds, batch. Other entries wait.
 
 - **Depth.** A client request beyond `maxDepth` client entries (active included) is refused 503
   `owner_mailbox_full`, as `admission` shows; `depth` counts all.
@@ -237,18 +238,18 @@ Mailbox order is admission order only; PostgreSQL assigns canonical order at com
   `owner_mailbox_expired` (no kernel call, no write). One already running answers 503
   `owner_mailbox_timeout` but runs on and may commit; its exact retry returns the stored receipt. If it
   then fails, the owner logs `world_owner_failed`.
-- **Cancellation.** Only the deadline drop cancels. A started entry runs to its journal outcome even if
-  the caller disconnects. No settled entry strands its successors.
+- **Cancellation.** Only the deadline drop cancels. A started entry runs to its journal outcome,
+  caller or not, and strands no successor.
 - **Clock work** has no deadline and takes no client slot: a 503 from the engine's clock is
-  false back-pressure. A request joins a waiting entry of its kind and target: at most one alarm,
-  reconciliation per scope, and catch-up prepare and step per run wait.
+  false back-pressure. A request joins a waiting entry of its kind and target: one alarm,
+  reconciliation per scope, and catch-up prepare and step per run wait at most.
 - **Retry hint.** Every mailbox answer carries `Retry-After` and `retryAfterSeconds`.
 - **State.** Depth, oldest age, active entry and admission state (`open` or `full`) live in memory
-  (`mailboxState()`), never persisted; a replaced owner starts empty. Wait and service time are the
-  `mailbox_wait_ms` and `mailbox_service_ms` [metrics](#metrics).
+  (`mailboxState()`), never persisted; a replaced owner starts empty. Wait and service time are
+  [metrics](#metrics).
 
-The bounds are `SPACE_MAILBOX_BOUNDS`. The [load curves](#runtime-budgets-and-load-curves) measure
-where each trips.
+The bounds are `SPACE_MAILBOX_BOUNDS`; the [load curves](#runtime-budgets-and-load-curves) measure
+them.
 
 | Bound | Default | Source |
 | --- | --- | --- |
@@ -714,7 +715,7 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | Metric | Emitted at | Label | `value` / `count` |
 | --- | --- | --- | --- |
 | `journal_latency_ms` | world-command transaction end (`postgres-world-command.ts`) | family: `world`, `clock`, `autonomous` | ms / 0 |
-| `lock_wait_ms` | `begin_command` round trip | family | ms / 0 |
+| `lock_wait_ms` | `begin_command` round trip (unbatched) | family | ms / 0 |
 | `command_events_written` | each command whose step committed (committed or rejected) | family | events / kernel inputs dispatched (none for clock or rejected commands) |
 | `command_projection_rows_written` | as above | family | 1, or 0 when rejected / 0 |
 | `command_schedules_written` | as above | family | schedule rows completed plus put / 0 |
@@ -741,7 +742,7 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | `mailbox_service_ms` | as above | entry kind | start-to-settle ms / 0 |
 | `activation_commands` | as above | entry kind | transactions run / autonomous ones |
 | `activation_journal_ms` | as above | entry kind | summed `journal_latency_ms` / events |
-| `activation_db_transactions` | as above | entry kind | `BEGIN`s / statements sent |
+| `activation_db_transactions` | as above, place journal connections included | entry kind | transactions (`BEGIN`s and lone statements) / statements sent |
 
 - Metrics add no queries/round trips. Alarm lateness reads local-storage `clock-alarm-at`, stored
   beside the owner’s alarm.

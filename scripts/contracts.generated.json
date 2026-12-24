@@ -22,7 +22,7 @@
 
     "channels.ts": "8606814b06b231f896a88935b3070a0d5abf2bb4b713dacb2bfb06f630e1a9d6",
 
-    "client.ts": "f9e2f0f05da37626f5c8b358172f947aa106a7afc19a5f6d0b74f0d9984808cf",
+    "client.ts": "4da2f75f65d5e444145c76167c24443110d5bf83516b2a0d5146b977fb71236e",
 
     "cognition.ts": "4ca0ea77a9c229eb30e05ec3de62d92754042e03b98935b0aa2c9f7d76630ed6",
 
@@ -66,7 +66,7 @@
 
     "learning.ts": "b32275a7e62f8a73a302980947d4a1d108673dfb52a4f48999e52ce7582b58ce",
 
-    "media.ts": "2d810454ccafa6511fa359e54cc4ee970a2f63e54ebcaf4796397f6b7069647d",
+    "media.ts": "8e24d0790b8d7767d51dce4f751930af33abca574379cb2df979d94dead05dfe",
 
     "narrator.ts": "697dac82a4da523b716e1cdc6e45404376ede965fb7d030bc8fc317e384ca877",
 
@@ -108,7 +108,7 @@
 
     "scene-wire.ts": "f812a9900e4dadd3d991a07de8a10085b355600edb14361d441cd45a40d2e80f",
 
-    "settings.ts": "5b393181825fb6f114a3536ec3e351fd983135cc3cf2e171681c587cee63dd47",
+    "settings.ts": "ebeaf1b7f04cecc32589bb65d2b013e8bd6ea4b15c430b2bc5fcff2a75254cf4",
 
     "spatial-units.ts": "09b7b35d8f9524b55be43f301d23500b3107dfe21bd0b76321b0e4bef2016248",
 
@@ -132,7 +132,7 @@
   },
 
   "sceneSpecification": {
-    "document": "b4e19c56308a3fd69e1f90c54eb4b2ebe8a502545b2ae6c9a1d694a2dcc5c7ea",
+    "document": "5c9c6daeef7efb154df78c85bbfebb34b63ab5bbb7b2930707ac47ea70f86b30",
 
     "sources": {
       "packages/contracts/schema/scene-connection.mjs": "3245579fc650dc4d89b7788cb3f9ec1079addc7f7c6e8c5f50aeff57389bfc9f",
@@ -165,7 +165,7 @@
 
       "packages/client/src/scene-stream.ts": "098092c995203b229660685f5510de039003dbbb9451b935b2944553bc7c505d",
 
-      "packages/client/src/world-client.ts": "76a4bf4861e60807d1b8d0dab08e1ddea70bd9b7008d86d4c309d7c06d6a7860"
+      "packages/client/src/world-client.ts": "90d0422118e7ab586d20c48bbe35e2216a6f2f480a2759d75eb3888659dcc597"
     }
   },
 

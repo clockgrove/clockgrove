@@ -1,4 +1,5 @@
 import { CompositionError } from "@clockgrove/domain";
+import { type ElementClassRecord, sortMaterials, unsortedMaterials } from "./elements.js";
 import { WorldPackError, type WorldPackIssue } from "./errors.js";
 import { type PlainFactRecord, proposeFacts } from "./facts.js";
 import {
@@ -30,9 +31,13 @@ export interface WorldPackBuild {
    * `source` carries it as the manifest's `facts`.
    */
   readonly facts: readonly PlainFactRecord[];
+  /** The element class of each material the facts name; `source` carries it as `elementClasses`. */
+  readonly elementClasses: readonly ElementClassRecord[];
+  /** The materials the facts name that no class sorts: the element rules leave them alone. */
+  readonly unsortedMaterials: readonly string[];
   /**
-   * The source this artifact was built from: the input with `manifest.materialClasses` and
-   * `manifest.facts` set to the recorded classes and facts. Store and seed this one; rebuilding it decides nothing and gives this artifact.
+   * The source this artifact was built from: the input with `manifest.materialClasses`,
+   * `manifest.facts` and `manifest.elementClasses` set to the recorded classes and facts. Store and seed this one; rebuilding it decides nothing and gives this artifact.
    */
   readonly source: unknown;
   /** The exact canonical bytes whose SHA-256 values are recorded in the artifact. */
@@ -78,6 +83,7 @@ async function assemble(
   pack: ValidatedWorldPack,
   materialClasses: readonly MaterialClassRecord[],
   facts: readonly PlainFactRecord[],
+  elementClasses: readonly ElementClassRecord[],
   source: unknown,
   ports: WorldPackPorts,
 ): Promise<WorldPackBuild> {
@@ -130,6 +136,7 @@ async function assemble(
     behaviorPolicy: pack.behaviorPolicy,
     ...(materialClasses.length ? { materialClasses } : {}),
     ...(facts.length ? { facts } : {}),
+    ...(elementClasses.length ? { elementClasses } : {}),
   });
   const artifact: WorldPackArtifactRef = Object.freeze({
     packId: pack.id,
@@ -145,7 +152,9 @@ async function assemble(
     artifact,
     materialClasses: Object.freeze(materialClasses.map((entry) => Object.freeze({ ...entry }))),
     facts: deepFreeze(facts.map((entry) => ({ ...entry }))),
-    source: recordedSource(source, materialClasses, facts),
+    elementClasses: deepFreeze(elementClasses.map((entry) => ({ ...entry }))),
+    unsortedMaterials: Object.freeze(unsortedMaterials(facts, elementClasses)),
+    source: recordedSource(source, materialClasses, facts, elementClasses),
     bytes: Object.freeze({
       artifact: ports.canonicalBytes(artifact),
       content: content.bytes,
@@ -157,15 +166,16 @@ async function assemble(
 }
 
 /**
- * `source` with its manifest's `materialClasses` and `facts` replaced by the records that are not
- * empty; as it is when both are empty.
+ * `source` with its manifest's `materialClasses`, `facts` and `elementClasses` replaced by the
+ * records that are not empty; as it is when all are empty.
  */
 function recordedSource(
   source: unknown,
   record: readonly MaterialClassRecord[],
   facts: readonly PlainFactRecord[],
+  elementClasses: readonly ElementClassRecord[],
 ): unknown {
-  if (record.length === 0 && facts.length === 0) return source;
+  if (record.length === 0 && facts.length === 0 && elementClasses.length === 0) return source;
   const { manifest, ...rest } = source as { manifest: Record<string, unknown> };
   return {
     ...rest,
@@ -173,6 +183,9 @@ function recordedSource(
       ...manifest,
       ...(record.length ? { materialClasses: record.map((entry) => ({ ...entry })) } : {}),
       ...(facts.length ? { facts: facts.map((entry) => ({ ...entry })) } : {}),
+      ...(elementClasses.length
+        ? { elementClasses: elementClasses.map((entry) => ({ ...entry })) }
+        : {}),
     },
   };
 }
@@ -190,9 +203,10 @@ export async function buildWorldPack(
       ports.materialDecision,
     );
     const facts = await proposeFacts(validated.factSubjects, validated.facts, ports.factProposal);
+    const elementClasses = await sortMaterials(facts, validated.elementClasses, ports.materialSort);
     return {
       ok: true,
-      value: await assemble(validated.pack, materialClasses, facts, source, ports),
+      value: await assemble(validated.pack, materialClasses, facts, elementClasses, source, ports),
     };
   } catch (error) {
     return refusal(error);

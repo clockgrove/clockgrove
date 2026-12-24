@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 6
+// test-claim: A player's own bring puts their desk-passed photo into their hands as a new thing,
+//  once, which they then put down, pick up, hide in a container, take out and give; replay from
+//  birth holds it; and the journal records only its id, the media id, the bringer, the place and
+//  the words' SHA-256, so the words, a file name and the file's bytes are found in no table but
+//  the words' own row, no snapshot and no log.
 import { createHash } from "node:crypto";
 import {
   broughtObjectId,

@@ -69,6 +69,11 @@
     "seconds": 1,
     "claim": "A private game's character, in an ordinary game or a cave, stands in its place and answers talk only from what it perceived, changing nothing and replaying without a model"
   },
+  "test/elements.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "Rain, wading, pouring, sun and fire move what things are made of; fire is the author's switch, spreads, burns to ash and goes out in water; pours conserve every measure; a lit lantern softens wax; a burning place reaches those who could perceive it"
+  },
   "test/plain-facts.journey.test.ts": {
     "tier": 0,
     "seconds": 1,
@@ -355,9 +360,29 @@
     "seconds": 7,
     "claim": "A Wickerfold visitor plants a spent open plot again, and each plot's can and basket stay its own and in place"
   },
+  "test/rounds.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A pack declares rounds; visitors' orders stay secret until the round settles, change or withdraw until everyone commits or time is up, settle together by the pack's sequence and clash rule whatever their arrival order, explain themselves to each visitor, and survive a restart while days pass at no cost"
+  },
   "test/know-how.journey.test.ts": {
     "tier": 0,
     "seconds": 3,
     "claim": "People grow only by know-how with a cause, taught, read or worked out, and a pack's tiredness stops work but never walking, talking or looking, for visitors and characters alike"
+  },
+  "test/together.journey.test.ts": {
+    "tier": 0,
+    "seconds": 4,
+    "claim": "Two people lift a thing too heavy for one and carry it as one until either lets go, give a leg up, hold and steady, only on the other's yes to that very ask; a character helps by the same rules or refuses in its own words; a friend leaving sets the thing down; what two carry cannot be called back, a way bears all of it, and the win search takes help"
+  },
+  "test/whole-state-checks.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Every check that reads a world's state runs over the whole of it when a pack's seed world is built, which a world's birth runs too, and when a live world is opened on a restart, which refuses a world one check refuses"
+  },
+  "test/skill-test.journey.test.ts": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "A test of skill lets the player's app pick only among the results the rules worked out first, records its claim, gives the fair result without an app, refuses ranked games and taking from another visitor, and winnability counts the good result while requiring a fair-only win"
   }
 }

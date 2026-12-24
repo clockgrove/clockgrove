@@ -98,6 +98,14 @@ allow a win within the [turn limit](#turns-and-history) when reached by its shor
 Walking back, repeating an action or any other cycle only spends turns, so it never traps
 the player. Undo and restart are outside the check.
 
+With [tests of skill](#tests-of-skill), the search also claims a good and a poor try of every act,
+so a point only a good try earns counts as attainable and no result may trap the player. It then
+searches fair results alone, as a player without an app plays: that play must win, with no trap,
+or the check fails with `UNREACHABLE_GOAL` or `TRAPPED` at path `game.skillTests`. The
+walkthrough is that fair play, and so is every hint. The shared search plays fair results. Every act a
+test covers is a candidate action of both searches, a listen or touch included, even where no
+hidden thing asks for it.
+
 The check treats two positions as the same when nothing that can still affect winning differs.
 The kernel remembers the passages a visitor walked through for one reason. It lets the visitor
 take an unlit exit of a dark room they crossed before. The check keeps only the set of such exits
@@ -223,6 +231,36 @@ left holding the gift lantern gets "guest-2 can never reach mouth.".
 }
 ```
 
+## Tests of skill
+
+A pack's [tests of skill](../../world-pack-sdk/docs/visitors.md#tests-of-skill) let a player's
+app report how a try went. Only the players of a private game take them: its starter and those it
+invites.
+
+- `game.skillTest(action)` works out, without a turn, what each result of the test `action` takes
+  would cause: `{ ok: true, test: { id, does, results } }`, each result as `{ happens, words,
+  points, won }`, the ids of the points it would earn and whether it would win, counting the
+  standing sounds the act would stop or start. The rules decide the
+  act first, so an act they refuse (a desk out of reach, an arrow and a wall) answers their refusal
+  and no result.
+- The app sends `{ kind: "try", result, action }` with `result` `good`, `fair` or `poor`. The game
+  decides `action` by the rules exactly as if it were sent alone, then applies that result: a result
+  that does not happen spends the turn and changes nothing. The answer carries `skill: { test,
+  result, source, happens, words }`.
+- An act a test covers, sent without a try, takes the `fair` result: a player without an app that
+  runs the test still plays. `source` is then `fair-default`.
+- A claim on an act no test covers is refused `no-skill-test`, a result other than the three
+  `unknown-skill-result`, and a claim whose act would move or change a thing another visitor holds
+  `skill-not-yours`. None takes a turn.
+
+The journal keeps the act as the rules decided it, its event (the result's
+`{ kind: "skill", test, result }` when the act did not happen), and
+`skill: { test, result, source, by }`. `source` is `app-claim` when the result is the claim of the
+app of the visitor `by`, and `fair-default` otherwise. Replay, resume and a runtime's copy or
+shared replay read the claim from the journal (`journaledAction(entry)`). A character who saw a
+try that did not happen remembers a try that came to nothing, never the act. A claim of a good try every turn earns no more than the good result allows, and each point
+pays once.
+
 ## Play by sound and touch
 
 Use the pack's [visitor senses](../../kernel/docs/visitor-senses.md) with the same game session.
@@ -280,6 +318,72 @@ afterwards adds its secret mass, size, material and condition to that answer onl
 starts with the thing's or the place's description, and `touch`, `smell` and `listen` say
 "You feel nothing more.", "You smell nothing." or "You hear nothing." when they reach none.
 It returns undefined for a subject not in the answer and never tells a tried fact.
+
+## Fire, water, heat and cold
+
+In an ordinary game, every thing whose `material` fact has an
+[element class](../../world-pack-sdk/docs/facts.md#element-classes) (or that declares `capacity`,
+`wetness` or `heat`) has a wetness, `dry`, `damp` or `soaked`, and a heat, `frozen`, `cold`,
+`warm`, `hot`, `burning` or `charred`. Things start dry and cold unless the author declares
+otherwise. Each accepted action of any visitor is one turn of the elements; `wait` takes a turn
+while something would move on its own and is refused `policy-denied` otherwise.
+
+The material's class decides how it takes water and fire. It is what the pack build recorded or the
+author set, never read from the material's words; a material without one is left alone. Characters
+are bodies, not things. A `sealed` `wetness` or `heat` never changes, a holder whose `holds` or
+`amount` is sealed refuses `pour` with `sealed`, and a thing whose `condition` or `mass` is sealed
+never catches fire.
+
+| Cause | Effect |
+| --- | --- |
+| A place's `sky` is `rain` | Things not in a container: absorbent soaked, porous a step wetter, others damp; puts a fire out |
+| A place's `water` is `shallow` or `deep` | Carried things damp in shallow water, soaked in deep; things lying in it soaked; puts a fire out |
+| `pour` water onto a thing | Absorbent and porous soaked, others damp; puts a fire out |
+| A place's `sky` is `sun` | Things not in a container a step drier and a step warmer, up to warm |
+| A fire at the same place | A step drier and a step warmer, up to warm |
+| A fire touching it, or a lit light or fire held to it | A step drier and hot; a hot thing nothing heats cools to warm next turn |
+
+Fire is off unless the visitor policy's `game.fire` is `true`. With it on, a dry fuel that a fire
+touches, or that a lit light or burning thing is held to, catches; a wet one only dries. A thing
+touches its container, what it holds, what lies beside it in the same container and what the same
+visitor carries. A fire that catches spreads from the next turn. A fuel that has burned its turns
+is ash: one hundredth of its `mass` stays (at least 1 g) and the rest is recorded as leaving, as
+smoke and heat. With fire off, a declared `burning` starts `hot`.
+
+Ash lies where the thing was, or in the hand that held it, and what the thing held lies loose. Ash
+is refused `burned-away` as a tool, container, light, brace or page. The burning is a change on
+[the thing's record](breakage.md#the-record-and-the-chain) (`how: "fire"`, `to: "ash"`), and the
+visitor who started the game can `restore` it: whole, dry, and as warm as it was before it caught.
+
+A holder that breaks, burns or is used up spills what it held where it was, on record, and comes
+back empty if restored. The pieces of a broken thing start as wet, as hot and as far burned as it was.
+
+In a [shared game](breakage.md#shared-games) a thing another visitor claimed takes no harm from what
+a visitor without the claimer's yes set going. Holding a flame to it, pouring onto it (unless it is
+burning) or pouring out of it is refused `not-yours`. A fire that visitor lit or carried there, and
+the sun, rain or water they carried the thing into, leave it as it is. Water still puts it out.
+
+A holder is a thing with a `capacity`; it holds `water`, `oil` or `grain`. `{ kind: "pour",
+objectId, into? }` pours a carried holder into another holder within reach, the excess spilling
+on the ground, onto another thing, or onto the ground without `into`. Liquids soak in where they
+spill; grain lies there. It is refused `not-carried`, `not-a-holder`, `empty`, `sealed` or `mixed`
+(the other holder holds another substance), taking no turn. `{ kind: "hold", objectId, targetId }`
+holds a carried thing to another (with a `personId` it [asks a person](#together) to hold it); with neither a lit light nor a fire, or a target with no
+material, it is refused `no-effect`. Neither earns a point.
+
+An action's journal entry carries `matter`, what its turn changed in the world's stuff:
+`{ kind: "caught", objectId }`, `{ kind: "put-out", objectId, by: "water" | "rain" }`,
+`{ kind: "burned", objectId, ashGrams?, goneGrams? }`, `{ kind: "poured", from, into,
+substance, amount }` and `{ kind: "spilled", from, onto, spaceId, substance, amount, soaked }`
+(`onto` a thing or `"ground"`). The measures in holders plus those recorded spilled always make
+the start. Answers tell the states under `facts`: `wetness` and `heat` once declared or moved,
+by touch, soaked, frozen, burning and charred also by sight, burning and charred by smell, and
+wax when hot as "It is hot and has gone soft." by sight and touch; a holder's `holds` and `amount`.
+
+A visitor at a burning place gets `{ kind: "fire", sense, text }` in their feed as it begins:
+"A fire burns here.", "You smell smoke." and "You hear a fire crackle."; one exit away, the glow,
+smoke and crackle come through that exit ("Firelight flickers through the way to the south.").
+Only the senses the `visitor` body has.
 
 ## Fastenings
 
@@ -407,7 +511,8 @@ changes: taking or being given it there finds nothing. A thing inside a carried 
 carried by whoever carries the container. Resume and replay rebuild who
 last carried each thing and what is shown from the journal. From the first join on, each `action`,
 `hint-request` and `point` entry carries `by: guestId`, the starter's earlier ones too. A point pays once for the game.
-Its entry and `why()` carry `by`: the visitor who acted, a sound point too. A sound point's
+Its entry and `why()` carry `by`: the visitor who acted, a sound point too. One carried along
+or given a leg up by another's turn crossed too: a `moved` point or win counts for them. A sound point's
 cause is that visitor's own hearing of the change, or their action when they did not hear it. Every visitor in range of a sound change gets a `hearing` entry in the
 pack's words.
 
@@ -442,7 +547,8 @@ journalled as `{ kind: "perception", cause, for, perception }` and read back fro
 - At a lit place (lit before or after the act), another's arrival and leaving give
   `{ kind: "arrived" | "left", person }`. Taking, dropping, putting, giving, lighting,
   putting out and using give `{ kind: "act", person, text }`, for example "Bo put the Hammer
-  in the Chest.", "Bo gave the Hammer to Cal." or, to Cal, "Bo gave you the Hammer.". Things
+  in the Chest.", "Bo offered the Hammer to Cal." or, to Cal, "Bo offers you the Hammer. You can
+  accept or decline.". Words told to the person a together act concerns reach them anywhere. Things
   are named as the viewer knows them, or "something". In the dark none of these come.
 - `say { text }` (refused `policy-denied` with no one else in the game now) reaches everyone at
   the speaker's place, lit or dark, as `{ kind: "speech", speaker, text }`.
@@ -450,8 +556,16 @@ journalled as `{ kind: "perception", cause, for, perception }` and read back fro
   with `private: true`; the others there get "Bo whispered to Cal.", never the words. A handle
   that is no other visitor is refused `unknown-character`, one elsewhere `not-present`.
 - `give { objectId, characterId }` naming a character is refused `unknown-character`.
-- `give { objectId, characterId }` with a visitor's handle hands a carried thing to them, under
-  the pack's `give` binding. The event is `{ kind: "gave", objectId, characterId }`.
+- `give { objectId, characterId }` with a visitor's handle offers them a carried thing: an ask
+  ([together](#together)) with `help: "give"`, which the giver keeps holding. What is not held, the
+  pack's `give` binding denies or is too much for them is refused at once, and so is a thing
+  borne with another or held for one (`busy`), at the offer and at the yes. Only their `accept`
+  with `help: "give"` and the `objectId` hands it over, decided again then: both there, the giver
+  holding it, the binding and their body. That event is `{ kind: "received", objectId, from }`.
+  A thing taken in the light that they never found, they find by taking it, so they can set it
+  down; taken in the dark, it stays unfound.
+  The ask lapses when either moves away or leaves, or the giver no longer holds it. Not waiting for
+  a yes: drop it, and the other can pick it up.
 - When another's act changes the light where the visitor stands, the act's entry is followed
   by `{ kind: "light", light, text }`: "Light reaches you now." or "It is dark here now.". A
   burning light lights its place for everyone there, whoever carries it.
@@ -459,6 +573,8 @@ journalled as `{ kind: "perception", cause, for, perception }` and read back fro
 `witness(policy, observer, act)` works this out for any observer `{ personaId, spaceId, id? }`.
 `session.feedFor(observer)` applies it to every active turn, so a character standing at a
 place gets the same feed a visitor there would.
+
+To have visitors give orders in secret and settle them together, see [rounds](rounds.md).
 
 The host applies actions one at a time, each answered to its sender. Suppose another visitor's
 action has since made yours impossible. Your action is decided at the turn of your last action
@@ -491,6 +607,59 @@ From the first join, `undo()` and `startOver()` return the current answer with
 leave. After a win, actions are refused `won` with "The game is over: it was won." `resume`
 and `replay` rebuild every visitor from the journal. Resuming returns the starter's session,
 which only reads if the starter has left; reach present visitors with `visitor(guestId)`.
+
+### Together
+
+Visitors in one place can do what one cannot, by the rules of
+[together](../../kernel/docs/together.md). Each act names a person by their id in `people`:
+another visitor's handle, or a character's id.
+
+- `{ kind: "lift", objectId, personId }`: lift a loose thing with them.
+- `{ kind: "hold", objectId, personId }`: have them hold a thing you carry.
+- `{ kind: "leg-up", exit, personId }`: have them give you a leg up through a `high` way.
+- `{ kind: "steady", exit, personId }`: have them steady a `steady` way.
+
+Asking another visitor changes nothing of theirs. It records your one open ask, which replaces
+any earlier one, and their feed gets an `act` such as "Ada asks you to help lift the Chest. You
+can accept or decline." They answer `{ kind: "decline", personId }`, or `{ kind: "accept",
+personId, help }` with the ask's `objectId` or `exit`, as their `together` lists it. A thing they
+never found is listed by the ask's own handle, `ask-` and the turn it was put, so a yes binds to that
+ask alone; a refused yes then gives only its first sentence, never the thing's name. A yes to an
+ask since changed is refused `not-asked`. Only a yes does what was asked: it is their own turn, so the
+journal replays it. Before it takes, the ask is checked against the helper's body, the asker's share and
+the way. A failing ask or yes is refused, for example `cannot-help` ("Bo needs both hands free to
+give a leg up.") or `busy`. An ask lapses when either of you moves away or leaves.
+
+A character answers at once. It refuses `declined` with its pack's `declines` line for the help
+that line names ("The Pilot will not: My back is not what it was."). Otherwise it helps when its
+kind's body can. A character never leaves its place, so a move while you lift with one is refused
+`stays`.
+
+A lift goes to the asker's hands, and the partner bears half. Either one's `move` takes both: the
+way must take each bearer's load and bear all they carry, and no one crossing steadies it. The
+partner's feed says "Ada carried the Chest through the
+way north with you." Others see both arrive and leave. A held thing is in the helper's hands. A leg up
+takes the asker through the way while the helper stays. A steadied way holds while the helper
+stands at it, with one hand that takes nothing else. A hold changes hands under the pack's `give`
+rule. A gift counts what the recipient bears and steadies. No one can `recall` a thing borne together
+or held for another: it is refused `unavailable`. Others read a thing in a together act as they
+know it, or "something".
+
+`{ kind: "let-go" }` ends everything you are part of and withdraws your ask, and the others are
+told. A lifted thing is set down where you stand, even where the policy denies `drop`. A held
+thing goes back to its owner when they stand there and can carry it with the hands they keep
+free, and is set down otherwise.
+With nothing to let go of, it is refused `not-together`. A visitor leaving, or removed by the
+leading visitor, sets down what they bore or held, and what others held for them. A partner left behind reads "Bo left: the
+Chest is set down."
+
+Each answer lists the visitor's part in `together`, as `{ kind, person, help, objectId?, exit?,
+text }`, the thing by this visitor's handle, or "something" with no `objectId` when they never
+found it. `asked` is
+an ask waiting on them, `asking` is their own, and `with` is help in force ("You carry the Chest
+with Ada."). A pickup that is too much, where nothing else would work, names someone there who
+could lift it with them: "You could ask Bo to help lift it." The win search tries a leg up, a
+steadied way, a lift of what is too much for one, a yes and letting go, with whoever is there.
 
 ## Find a way back or list actions
 
@@ -590,6 +759,11 @@ Every player's word in it, in the question and the memories, follows `NO_AUTHORI
 `memories` hold what the character itself perceived, named as it could tell it: a thing it never
 discovered is "something". In a shared game it names each visitor, and a gift's recipient, by
 their public name on one line in double quotes.
+A character hears a standing sound stop or return as a visitor in its place would, by the same
+radius and route, whoever's act caused it: one line, "I heard a sound stop: " or "I heard a sound
+start again: ", then the sound as `sounds` would describe it there, with its `fromByExit` phrase,
+and the pack's `stopped` or `returned` text, after what it perceived of that act. A change out of
+its earshot leaves nothing. The line never names the cause; the turns rebuild it on replay.
 
 The caller then sends `{ kind: "talk", characterId, topic?, answer? }`. `answer` is the model's
 `{ text }` or `{ refused: "budget" | "failed" }`. The game trims the text, collapses its

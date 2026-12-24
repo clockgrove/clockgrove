@@ -321,7 +321,7 @@
         },
         {
           "name": "act",
-          "description": "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or another visitor (by its id in people), teach know-how you hold (by its id in knowHow) to a person here or learn it from a character here, read a thing that holds know-how, rest a turn where tiredness counts, call back with kind recall at the world's entry a thing another visitor holds (by its name), or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+          "description": "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or offer it to another visitor (by its id in people; they take it only with accept and help give), teach know-how you hold (by its id in knowHow) to a person here or learn it from a character here, read a thing that holds know-how, rest a turn where tiredness counts, call back with kind recall at the world's entry a thing another visitor holds (by its name), wait a turn, pour a carried holder (into another holder or onto a thing, or onto the ground without into), or hold a carried thing such as a lit light to another thing with objectId and targetId. Together with a person in people: lift (a thing too heavy for one) or hold (a carried thing) with objectId and personId, leg-up or steady with exit and personId; that person answers decline with your personId, or accept with your personId and the help and objectId or exit their together lists, and let-go ends it. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -639,6 +639,171 @@
                       "kind",
                       "objectId",
                       "characterId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "lift",
+                          "hold"
+                        ]
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId",
+                      "personId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "hold"
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "targetId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId",
+                      "targetId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "pour"
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "into": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "leg-up",
+                          "steady"
+                        ]
+                      },
+                      "exit": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "exit",
+                      "personId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "accept"
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "help": {
+                        "type": "string",
+                        "enum": [
+                          "lift",
+                          "hold",
+                          "leg-up",
+                          "steady",
+                          "give"
+                        ]
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "exit": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "personId",
+                      "help"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "decline"
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "personId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "let-go"
+                      }
+                    },
+                    "required": [
+                      "kind"
                     ],
                     "additionalProperties": false
                   },
@@ -1160,6 +1325,171 @@
                       "kind",
                       "objectId",
                       "characterId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "lift",
+                          "hold"
+                        ]
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId",
+                      "personId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "hold"
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "targetId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId",
+                      "targetId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "pour"
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "into": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "leg-up",
+                          "steady"
+                        ]
+                      },
+                      "exit": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "exit",
+                      "personId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "accept"
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "help": {
+                        "type": "string",
+                        "enum": [
+                          "lift",
+                          "hold",
+                          "leg-up",
+                          "steady",
+                          "give"
+                        ]
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "exit": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "personId",
+                      "help"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "decline"
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "personId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "let-go"
+                      }
+                    },
+                    "required": [
+                      "kind"
                     ],
                     "additionalProperties": false
                   },
@@ -2024,6 +2354,64 @@
           },
           "annotations": {
             "readOnlyHint": true
+          }
+        },
+        {
+          "name": "shared_media_page",
+          "description": "A link to a one-time upload page for one photo (`kind: photo`) or recording (`kind: sound`), for when your app can't send a file: open `pageUrl` in a browser or on your phone, where the page says where the file goes and who will see it, and send one file or make one on the spot. The link works once, only for you, and runs out after `expiresInS` seconds. Then ask `shared_media_bring` with its `ticketId` to bring the file into this world once it has passed. Before your first link, read `notice` from `shared_media` and pass its `version` as `agree` to say yes to it.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "photo",
+                  "sound"
+                ]
+              },
+              "agree": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "The `version` of the notice `shared_media` shows, to say yes to it first."
+              }
+            },
+            "required": [
+              "token",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "readOnlyHint": false
+          }
+        },
+        {
+          "name": "shared_media_bring",
+          "description": "Brings into this world the file you sent through the upload page of `shared_media_page`, once the media desk has passed it, and says where it stands: `ticket.state` is `checking` (not sent or not checked yet: ask again in a moment), `passed` (it is in the world: `ticket.item`, with its `words` and what was `kept`, `file` or only `words`), `refused` (with the `reason`) or `unchecked` (it couldn't be checked, or the link ran out: `outcome` `expired`). Only your own tickets; asking again answers the same.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ticketId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "token",
+              "ticketId"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "readOnlyHint": false
           }
         }
       ],
@@ -2611,7 +2999,7 @@
         },
         {
           "name": "act",
-          "description": "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or another visitor (by its id in people), teach know-how you hold (by its id in knowHow) to a person here or learn it from a character here, read a thing that holds know-how, rest a turn where tiredness counts, call back with kind recall at the world's entry a thing another visitor holds (by its name), or wait a turn. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+          "description": "Take one typed action using ids from look. Talk to a character with an optional topic, say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or offer it to another visitor (by its id in people; they take it only with accept and help give), teach know-how you hold (by its id in knowHow) to a person here or learn it from a character here, read a thing that holds know-how, rest a turn where tiredness counts, call back with kind recall at the world's entry a thing another visitor holds (by its name), wait a turn, pour a carried holder (into another holder or onto a thing, or onto the ground without into), or hold a carried thing such as a lit light to another thing with objectId and targetId. Together with a person in people: lift (a thing too heavy for one) or hold (a carried thing) with objectId and personId, leg-up or steady with exit and personId; that person answers decline with your personId, or accept with your personId and the help and objectId or exit their together lists, and let-go ends it. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2929,6 +3317,171 @@
                       "kind",
                       "objectId",
                       "characterId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "lift",
+                          "hold"
+                        ]
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId",
+                      "personId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "hold"
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "targetId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId",
+                      "targetId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "pour"
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "into": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "leg-up",
+                          "steady"
+                        ]
+                      },
+                      "exit": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "exit",
+                      "personId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "accept"
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "help": {
+                        "type": "string",
+                        "enum": [
+                          "lift",
+                          "hold",
+                          "leg-up",
+                          "steady",
+                          "give"
+                        ]
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "exit": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "personId",
+                      "help"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "decline"
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "personId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "let-go"
+                      }
+                    },
+                    "required": [
+                      "kind"
                     ],
                     "additionalProperties": false
                   },
@@ -3450,6 +4003,171 @@
                       "kind",
                       "objectId",
                       "characterId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "lift",
+                          "hold"
+                        ]
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId",
+                      "personId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "hold"
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "targetId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId",
+                      "targetId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "pour"
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "into": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "leg-up",
+                          "steady"
+                        ]
+                      },
+                      "exit": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "exit",
+                      "personId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "accept"
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "help": {
+                        "type": "string",
+                        "enum": [
+                          "lift",
+                          "hold",
+                          "leg-up",
+                          "steady",
+                          "give"
+                        ]
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "exit": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "personId",
+                      "help"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "decline"
+                      },
+                      "personId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "personId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "let-go"
+                      }
+                    },
+                    "required": [
+                      "kind"
                     ],
                     "additionalProperties": false
                   },
@@ -4314,6 +5032,64 @@
           },
           "annotations": {
             "readOnlyHint": true
+          }
+        },
+        {
+          "name": "shared_media_page",
+          "description": "A link to a one-time upload page for one photo (`kind: photo`) or recording (`kind: sound`), for when your app can't send a file: open `pageUrl` in a browser or on your phone, where the page says where the file goes and who will see it, and send one file or make one on the spot. The link works once, only for you, and runs out after `expiresInS` seconds. Then ask `shared_media_bring` with its `ticketId` to bring the file into this world once it has passed. Before your first link, read `notice` from `shared_media` and pass its `version` as `agree` to say yes to it.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "photo",
+                  "sound"
+                ]
+              },
+              "agree": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "The `version` of the notice `shared_media` shows, to say yes to it first."
+              }
+            },
+            "required": [
+              "token",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "readOnlyHint": false
+          }
+        },
+        {
+          "name": "shared_media_bring",
+          "description": "Brings into this world the file you sent through the upload page of `shared_media_page`, once the media desk has passed it, and says where it stands: `ticket.state` is `checking` (not sent or not checked yet: ask again in a moment), `passed` (it is in the world: `ticket.item`, with its `words` and what was `kept`, `file` or only `words`), `refused` (with the `reason`) or `unchecked` (it couldn't be checked, or the link ran out: `outcome` `expired`). Only your own tickets; asking again answers the same.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ticketId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "token",
+              "ticketId"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "readOnlyHint": false
           }
         }
       ]

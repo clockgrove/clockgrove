@@ -156,14 +156,14 @@ Otherwise `guests-not-shared`.
 - `shared_join {token?}` joins/resumes with `{token,personaId,narrator,look,perceived,speech,items,howTo,suggestions}`.
   Pass `token` thereafter. Suggestions include `placeId`.
 - `shared_look {placeId?}` lists place, exits, things, people, actions by id.
-- `shared_go {exit,key?}` moves.
+- `shared_go {exit,key?}`.
 - `shared_attempt {text,key?}` (referee, verbatim input).
 - `shared_say`/`shared_emote {text,key?}` (aloud/attributed).
 - `shared_whisper {personId,text,key?}` (confirms listener name).
-- `shared_wait {placeId?}` waits.
+- `shared_wait {placeId?}`.
 - `shared_commons {kind,...}` [builds/makes/votes/farms/trades](../../packages/kernel/docs/commons.md#on-a-live-world).
 - `shared_bring {item,key?}` [brings](media-desk.md#bringing-it-into-the-world) a passed file.
-- `shared_media` reads your [media desk](media-desk.md#before-the-first-ticket-and-following-it) notice, yes and tickets.
+- `shared_media`/`shared_media_page`/`shared_media_bring`: [media desk](media-desk.md#the-upload-page) notice, tickets, page link, passed file; never files.
 - `shared_plot {plotId?,since?}` reads [your plot](../../packages/kernel/docs/commons.md#visitor-plots) or open plots.
 - `shared_retry {retry}` accepts that guest’s exact command within five minutes (else `invalid-retry`).
 - `shared_open {eventIds,day?}` returns perceived `events` as

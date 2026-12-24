@@ -92,7 +92,9 @@ async function world(
   const validated = await validateWorldPack(source, packPorts);
   if (!validated.ok) throw new Error(JSON.stringify(validated.error));
   let serial = 0;
-  const issuer = { issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }) };
+  const issuer = {
+    issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }),
+  };
   const { state } = seeded.value.bundle;
   const definition = {
     state: { ...state, entities: state.entities.map(place) },
@@ -125,7 +127,11 @@ it("breaks things by blow, load, fall and wear into pieces that add up, mends wi
   // A blow moves the settle by the hammer's mass and hardness against oak: two steps, then broken.
   play(session, { kind: "hit", toolId: hammer, targetId: "beacon.chair" });
   expect(told(session.read(), "beacon.chair", "condition")?.words).toBe("It is cracked.");
-  const broke = play(session, { kind: "hit", toolId: hammer, targetId: "beacon.chair" });
+  const broke = play(session, {
+    kind: "hit",
+    toolId: hammer,
+    targetId: "beacon.chair",
+  });
   expect(here(broke)).not.toContain("beacon.chair");
   expect(here(broke)).toEqual(
     expect.arrayContaining(["beacon.chair.piece-1", "beacon.chair.piece-2", "beacon.chair.heap"]),
@@ -153,10 +159,18 @@ it("breaks things by blow, load, fall and wear into pieces that add up, mends wi
   play(session, { kind: "pickup", objectId: glass });
   play(session, { kind: "bar", objectId: board, targetId: id("beacon.chest") });
   expect(
-    session.act({ kind: "put", objectId: glass, containerId: id("beacon.chest") }).refusal,
+    session.act({
+      kind: "put",
+      objectId: glass,
+      containerId: id("beacon.chest"),
+    }).refusal,
   ).toEqual({ code: "barred", reason: "The Chest is barred by the board." });
   play(session, { kind: "pickup", objectId: board });
-  play(session, { kind: "put", objectId: glass, containerId: id("beacon.chest") });
+  play(session, {
+    kind: "put",
+    objectId: glass,
+    containerId: id("beacon.chest"),
+  });
 
   // A blow cracks the wicker chest; the heavy axe's load breaks it, and what it held spills.
   play(session, { kind: "hit", toolId: hammer, targetId: "beacon.chest" });
@@ -172,7 +186,11 @@ it("breaks things by blow, load, fall and wear into pieces that add up, mends wi
   expect(here(spilled)).not.toContain("beacon.chest");
 
   // Loose matter breaks into one heap of all of it.
-  const grain = play(session, { kind: "hit", toolId: hammer, targetId: "beacon.axe-01" });
+  const grain = play(session, {
+    kind: "hit",
+    toolId: hammer,
+    targetId: "beacon.axe-01",
+  });
   expect(here(grain).filter((thing) => thing.startsWith("beacon.axe-01"))).toEqual([
     "beacon.axe-01.heap",
   ]);
@@ -210,7 +228,11 @@ it("breaks things by blow, load, fall and wear into pieces that add up, mends wi
   for (let blow = 0; blow < 7; blow++)
     play(session, { kind: "hit", toolId: lath, targetId: "beacon.desk" });
   expect(told(session.read(), lath, "condition")?.words).toBe("It is whole.");
-  const worn = play(session, { kind: "hit", toolId: lath, targetId: "beacon.desk" });
+  const worn = play(session, {
+    kind: "hit",
+    toolId: lath,
+    targetId: "beacon.desk",
+  });
   expect(told(worn, lath, "condition")?.words).toBe("It is marked.");
   expect(told(worn, "beacon.desk", "condition")?.words).toBe("It is mended.");
 
@@ -278,7 +300,12 @@ it("keeps masses whole and splits by material", async () => {
     piecesOf({ id: "pot", name: "Pot", mass: 999, material: "clay" }, 0).map((p) => p.mass),
   ).toEqual([300, 300, 300, 99]);
   expect(piecesOf({ id: "sand", name: "Sand", mass: 700, material: "sand" }, 0)).toEqual([
-    expect.objectContaining({ id: "sand.heap", name: "heap", mass: 700, heap: true }),
+    expect.objectContaining({
+      id: "sand.heap",
+      name: "heap",
+      mass: 700,
+      heap: true,
+    }),
   ]);
   const hammer = { mass: 3000, material: "ash and iron" };
   expect(blowSteps(hammer, { mass: 30000, material: "oak" })).toBe(2);
@@ -339,7 +366,11 @@ it("guards claimed things in a shared game, keeps every break on record and lets
   });
   expect(owner.read().hurt).toBeUndefined();
   expect(
-    owner.act({ kind: "allow", objectId: id(chair), personId: "visitor-person-2" }).refusal,
+    owner.act({
+      kind: "allow",
+      objectId: id(chair),
+      personId: "visitor-person-2",
+    }).refusal,
   ).toBeUndefined();
   play(other, { kind: "hit", toolId: hammer, targetId: chair });
   expect(
@@ -395,7 +426,10 @@ it("guards claimed things in a shared game, keeps every break on record and lets
 });
 
 it("harms a body only where the author declared it and every player agreed on joining", async () => {
-  const { world: game, issuer } = await world({ visitors: { maximum: 2 }, harm: true });
+  const { world: game, issuer } = await world({
+    visitors: { maximum: 2 },
+    harm: true,
+  });
   expect(game.agreementRefusal()).toEqual({
     code: "harm-not-agreed",
     reason: "Bodies can be harmed in this game; agree to that to join it.",
@@ -450,21 +484,33 @@ it("weighs a mend into the pieces, loads any mass, keeps seals, secrets and cont
   play(session, { kind: "pickup", objectId: hammer! });
 
   // A character is a body, never a thing: no blow breaks it into pieces.
-  const keeper = session.act({ kind: "hit", toolId: hammer!, targetId: "beacon.master" });
+  const keeper = session.act({
+    kind: "hit",
+    toolId: hammer!,
+    targetId: "beacon.master",
+  });
   expect(keeper.refusal?.code).toBe("no-harm");
   expect(here(session.read())).toContain("beacon.master");
 
   // A load is its mass, though nothing says what the axe is made of: 21 kg strains the chest.
   play(session, { kind: "pickup", objectId: axe! });
-  const loaded = play(session, { kind: "put", objectId: axe!, containerId: chest! });
+  const loaded = play(session, {
+    kind: "put",
+    objectId: axe!,
+    containerId: chest!,
+  });
   expect(told(loaded, "beacon.chest", "condition")?.words).toBe("It is marked.");
 
   // What holds things is emptied before it is used up in a mend.
   play(session, { kind: "pickup", objectId: glass! });
   play(session, { kind: "put", objectId: glass!, containerId: chest! });
   expect(
-    session.act({ kind: "mend", targetId: chair!, materialId: chest!, toolId: hammer! }).refusal
-      ?.code,
+    session.act({
+      kind: "mend",
+      targetId: chair!,
+      materialId: chest!,
+      toolId: hammer!,
+    }).refusal?.code,
   ).toBe("not-empty");
 
   // Barred, the chest keeps the glass from every blow, claim and mend.
@@ -478,12 +524,21 @@ it("weighs a mend into the pieces, loads any mass, keeps seals, secrets and cont
 
   // The author sealed the desk's condition: no mend changes it.
   expect(
-    session.act({ kind: "mend", targetId: desk!, materialId: chair!, toolId: hammer! }).refusal
-      ?.code,
+    session.act({
+      kind: "mend",
+      targetId: desk!,
+      materialId: chair!,
+      toolId: hammer!,
+    }).refusal?.code,
   ).toBe("sealed");
 
   // The 30 kg desk mends the 6 kg chair; lifted, it tells its secret condition as it is now.
-  play(session, { kind: "mend", targetId: chair!, materialId: desk!, toolId: hammer! });
+  play(session, {
+    kind: "mend",
+    targetId: chair!,
+    materialId: desk!,
+    toolId: hammer!,
+  });
   const lifted = play(session, { kind: "pickup", objectId: chair! });
   expect(told(lifted, "beacon.chair", "condition")?.words).toBe("It is mended.");
   const fell = play(session, { kind: "drop", objectId: chair! });
@@ -492,7 +547,11 @@ it("weighs a mend into the pieces, loads any mass, keeps seals, secrets and cont
 
   // At 36 kg the fall marks it, and a blow breaks it. Its pieces share the 36 kg: two 14.4 kg
   // boards and 7.2 kg of splinters.
-  const broke = play(session, { kind: "hit", toolId: hammer!, targetId: "beacon.chair" });
+  const broke = play(session, {
+    kind: "hit",
+    toolId: hammer!,
+    targetId: "beacon.chair",
+  });
   expect(
     ["beacon.chair.piece-1", "beacon.chair.piece-2", "beacon.chair.heap"].map(
       (piece) => told(broke, piece, "mass")?.words,
@@ -512,15 +571,73 @@ it("weighs what a visitor carries as it is now: a mended thing's pieces load by 
   const [hammer, chair, desk] = ["beacon.hammer", "beacon.chair", "beacon.desk"].map(id);
   play(session, { kind: "pickup", objectId: hammer! });
   // The 30 kg desk mends the 6 kg chair to 36 kg; broken, each board weighs 14.4 kg, not 2.4 kg.
-  play(session, { kind: "mend", targetId: chair!, materialId: desk!, toolId: hammer! });
+  play(session, {
+    kind: "mend",
+    targetId: chair!,
+    materialId: desk!,
+    toolId: hammer!,
+  });
   let answer = session.read();
   for (let blow = 0; blow < 4 && here(answer).includes("beacon.chair"); blow += 1)
-    answer = play(session, { kind: "hit", toolId: hammer!, targetId: "beacon.chair" });
+    answer = play(session, {
+      kind: "hit",
+      toolId: hammer!,
+      targetId: "beacon.chair",
+    });
   expect(here(answer)).toContain("beacon.chair.piece-1");
   play(session, { kind: "drop", objectId: hammer! });
-  const lifted = play(session, { kind: "pickup", objectId: id("beacon.chair.piece-1") });
+  const lifted = play(session, {
+    kind: "pickup",
+    objectId: id("beacon.chair.piece-1"),
+  });
   expect(lifted.load?.band).toBe("heavy");
   expect(game.replay(session.snapshot().journal)).toEqual(session.snapshot());
+});
+
+it("lets go of a held thing that a mend made heavier by its weight now", async () => {
+  const { world: game, issuer } = await world(
+    { visitors: { maximum: 2 } },
+    [
+      fact("beacon.axe-01", "mass", 12000),
+      fact("beacon.chair", "condition", "cracked"),
+      fact("beacon.chair", "size", "hand"),
+      fact("beacon.desk", "mass", 12000),
+    ],
+    undefined,
+    true,
+  );
+  const ada = game.start(issuer, { name: "Ada" });
+  const joined = game.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const bo = joined.session;
+  const [axe, chair, desk, hammer] = [
+    "beacon.axe-01",
+    "beacon.chair",
+    "beacon.desk",
+    "beacon.hammer",
+  ].map(id);
+  // Ada hands Bo the 6 kg chair to hold and takes up the 12 kg axe.
+  play(ada, { kind: "pickup", objectId: chair! });
+  play(ada, { kind: "hold", objectId: chair!, personId: "visitor-person-2" });
+  play(bo, {
+    kind: "accept",
+    personId: "visitor-person-1",
+    help: "hold",
+    objectId: chair!,
+  });
+  play(ada, { kind: "pickup", objectId: axe! });
+  // Bo mends it with the 12 kg desk: 18 kg now, and with the axe too much for Ada.
+  play(bo, { kind: "pickup", objectId: hammer! });
+  play(bo, {
+    kind: "mend",
+    targetId: chair!,
+    materialId: desk!,
+    toolId: hammer!,
+  });
+  play(bo, { kind: "let-go" });
+  expect(ada.read().inventory.map(({ id }) => id)).toEqual([axe]);
+  expect(ada.read().load?.band).not.toBe("too-much");
+  expect(here(bo.read())).toContain("beacon.chair");
 });
 
 it("guards a pack's own strikes, keeps a claim through a break and back, and puts a thing back only where there is room", async () => {
@@ -537,7 +654,12 @@ it("guards a pack's own strikes, keeps a claim through a break and back, and put
     "beacon.glass",
     "beacon.chair",
   ].map(id);
-  const strike = { kind: "use", toolId: hammer!, targetId: glass!, use: "strike" } as const;
+  const strike = {
+    kind: "use",
+    toolId: hammer!,
+    targetId: glass!,
+    use: "strike",
+  } as const;
 
   // A pack's own strike on a thing another claimed needs their yes, like a blow.
   play(ada, { kind: "claim", objectId: glass! });
@@ -631,7 +753,11 @@ it("tells a visitor who saw a named thing crack of the change, with both conditi
   play(ada, { kind: "hit", toolId: hammer, targetId: "beacon.chair" });
   expect(JSON.stringify(bo.perceptions())).toContain("Chair cracked.");
   expect(bo.thingHistory!("beacon.chair").changes).toEqual([
-    expect.objectContaining({ thing: "beacon.chair", from: "whole", to: "cracked" }),
+    expect.objectContaining({
+      thing: "beacon.chair",
+      from: "whole",
+      to: "cracked",
+    }),
   ]);
 });
 
@@ -654,7 +780,12 @@ it("breaks a claimed thing by a pack's own strike only with the claimer's yes, i
   play(bo, { kind: "pickup", objectId: hammer! });
 
   // Bo's strike on Ada's glass is refused; with her yes it leaves pieces whose masses add up.
-  const strike = { kind: "use", toolId: hammer!, targetId: glass!, use: "strike" } as const;
+  const strike = {
+    kind: "use",
+    toolId: hammer!,
+    targetId: glass!,
+    use: "strike",
+  } as const;
   expect(bo.act(strike).refusal?.code).toBe("not-yours");
   play(ada, { kind: "allow", objectId: glass!, personId: "visitor-person-2" });
   const struck = play(bo, strike);
@@ -671,7 +802,12 @@ it("breaks a claimed thing by a pack's own strike only with the claimer's yes, i
   expect(pieces.reduce((sum, { value }) => sum + (value as number), 0)).toBe(200);
   const broke = ada.thingHistory!("beacon.glass").changes.at(-1);
   expect(broke).toEqual(
-    expect.objectContaining({ act: "use", how: "blow", to: "broken", by: "visitor-person-2" }),
+    expect.objectContaining({
+      act: "use",
+      how: "blow",
+      to: "broken",
+      by: "visitor-person-2",
+    }),
   );
   expect(broke?.pieces).toEqual(pieces.map(({ subject }) => subject));
   play(ada, { kind: "restore", objectId: "beacon.glass" });
@@ -679,12 +815,22 @@ it("breaks a claimed thing by a pack's own strike only with the claimer's yes, i
   expect(here(ada.read())).not.toContain(pieces[0]!.subject);
 
   // A stronger mark on Ada's marked desk is damage: refused without her yes, recorded with it.
-  const mark = { kind: "use", toolId: hammer!, targetId: desk!, use: "strike" } as const;
+  const mark = {
+    kind: "use",
+    toolId: hammer!,
+    targetId: desk!,
+    use: "strike",
+  } as const;
   expect(bo.act(mark).refusal?.code).toBe("not-yours");
   play(ada, { kind: "allow", objectId: desk!, personId: "visitor-person-2" });
   play(bo, mark);
   expect(ada.thingHistory!("beacon.desk").changes).toEqual([
-    expect.objectContaining({ act: "use", how: "blow", from: "marked", to: "marked" }),
+    expect.objectContaining({
+      act: "use",
+      how: "blow",
+      from: "marked",
+      to: "marked",
+    }),
   ]);
   expect(game.replay(ada.snapshot().journal)).toEqual(ada.snapshot());
 });
@@ -697,7 +843,12 @@ it("refuses a pack's own strike on a thing whose condition the author sealed, ch
   const [hammer, glass] = ["beacon.hammer", "beacon.glass"].map(id);
   play(ada, { kind: "pickup", objectId: hammer! });
   const before = ada.snapshot();
-  const struck = ada.act({ kind: "use", toolId: hammer!, targetId: glass!, use: "strike" });
+  const struck = ada.act({
+    kind: "use",
+    toolId: hammer!,
+    targetId: glass!,
+    use: "strike",
+  });
   expect(struck.refusal?.code).toBe("sealed");
   expect(ada.snapshot()).toEqual(before);
   expect(here(ada.read())).toContain("beacon.glass");
@@ -709,9 +860,19 @@ it("keeps a pack's mark on the condition that mending and blows read", async () 
   const ada = game.start(issuer, { name: "Ada" });
   const [hammer, desk, chair] = ["beacon.hammer", "beacon.desk", "beacon.chair"].map(id);
   play(ada, { kind: "pickup", objectId: hammer! });
-  const marked = play(ada, { kind: "use", toolId: hammer!, targetId: desk!, use: "strike" });
+  const marked = play(ada, {
+    kind: "use",
+    toolId: hammer!,
+    targetId: desk!,
+    use: "strike",
+  });
   expect(told(marked, "beacon.desk", "condition")?.words).toBe("It is marked.");
-  const mended = play(ada, { kind: "mend", targetId: desk!, materialId: chair!, toolId: hammer! });
+  const mended = play(ada, {
+    kind: "mend",
+    targetId: desk!,
+    materialId: chair!,
+    toolId: hammer!,
+  });
   expect(told(mended, "beacon.desk", "condition")?.words).toBe("It is mended.");
   expect(ada.thingHistory!("beacon.desk").changes.map(({ from, to }) => `${from} ${to}`)).toEqual([
     "whole marked",
@@ -764,7 +925,12 @@ it("refuses a mend that would make a held or contained thing too heavy", async (
     "beacon.chair",
     "beacon.desk",
   ].map(id);
-  const mend = { kind: "mend", targetId: chair!, materialId: desk!, toolId: hammer! } as const;
+  const mend = {
+    kind: "mend",
+    targetId: chair!,
+    materialId: desk!,
+    toolId: hammer!,
+  } as const;
   play(ada, { kind: "pickup", objectId: hammer! });
   play(ada, { kind: "pickup", objectId: chair! });
   expect(ada.act(mend).refusal?.code).toBe("too-much");
@@ -785,7 +951,10 @@ it("keeps no grouped thing's own id in what a visitor saw", async () => {
         ? {
             ...entity,
             containment: {
-              ...(entity.containment ?? { kind: "object" as const, capacity: 1 }),
+              ...(entity.containment ?? {
+                kind: "object" as const,
+                capacity: 1,
+              }),
               containerId: id("beacon.chest"),
             },
           }
@@ -799,7 +968,11 @@ it("keeps no grouped thing's own id in what a visitor saw", async () => {
   play(ada, { kind: "pickup", objectId: hammer });
   let answer = ada.read();
   for (let blow = 0; blow < 4 && here(answer).includes("beacon.chest"); blow += 1)
-    answer = play(ada, { kind: "hit", toolId: hammer, targetId: "beacon.chest" });
+    answer = play(ada, {
+      kind: "hit",
+      toolId: hammer,
+      targetId: "beacon.chest",
+    });
   expect(here(answer)).not.toContain("beacon.chest");
   // Bo saw the chest break and names it, but cannot tell which bauble spilled.
   const broke = bo.thingHistory!("beacon.chest").changes.at(-1);
@@ -824,7 +997,11 @@ it("names no grouped thing seen cracking in the light", () => {
   const space = decodeOpaqueId("hall", "SpaceId");
   const seen = witnessNamed(
     policy,
-    { personaId: decodeOpaqueId("bo", "WorldPersonaId"), spaceId: space, id: "bo" },
+    {
+      personaId: decodeOpaqueId("bo", "WorldPersonaId"),
+      spaceId: space,
+      id: "bo",
+    },
     {
       person: { id: "ada", name: "Ada", kind: "visitor" },
       from: space,
@@ -852,7 +1029,11 @@ it("tells fastening deeds through the named feed: a forced way names no thing, a
   const seen = (deed: Parameters<typeof witnessNamed>[2]["deed"]) =>
     witnessNamed(
       policy,
-      { personaId: decodeOpaqueId("bo", "WorldPersonaId"), spaceId: space, id: "bo" },
+      {
+        personaId: decodeOpaqueId("bo", "WorldPersonaId"),
+        spaceId: space,
+        id: "bo",
+      },
       {
         person: { id: "ada", name: "Ada", kind: "visitor" },
         from: space,
@@ -864,12 +1045,18 @@ it("tells fastening deeds through the named feed: a forced way names no thing, a
     );
   const forced = seen({ kind: "force", subject: "the way north" });
   expect(forced.map(({ perception }) => perception)).toEqual([
-    expect.objectContaining({ kind: "act", text: "Ada forced the way north open." }),
+    expect.objectContaining({
+      kind: "act",
+      text: "Ada forced the way north open.",
+    }),
   ]);
   expect(forced.flatMap(({ named }) => named ?? [])).toEqual([]);
   const braced = seen({ kind: "brace", objectId: "chair", exit: "north" });
   expect(braced.map(({ perception }) => perception)).toEqual([
-    expect.objectContaining({ kind: "act", text: "Ada set the Chair against the way north." }),
+    expect.objectContaining({
+      kind: "act",
+      text: "Ada set the Chair against the way north.",
+    }),
   ]);
   expect(braced.flatMap(({ named }) => named ?? [])).toEqual(["chair"]);
 });
@@ -878,10 +1065,20 @@ it("repairs a pack's mark when mending, so the next strike marks it again", asyn
   const { world: game, issuer } = await world({}, [fact("beacon.desk", "condition", "whole")]);
   const ada = game.start(issuer, { name: "Ada" });
   const [hammer, desk, chair] = ["beacon.hammer", "beacon.desk", "beacon.chair"].map(id);
-  const strike = { kind: "use", toolId: hammer!, targetId: desk!, use: "strike" } as const;
+  const strike = {
+    kind: "use",
+    toolId: hammer!,
+    targetId: desk!,
+    use: "strike",
+  } as const;
   play(ada, { kind: "pickup", objectId: hammer! });
   play(ada, strike);
-  play(ada, { kind: "mend", targetId: desk!, materialId: chair!, toolId: hammer! });
+  play(ada, {
+    kind: "mend",
+    targetId: desk!,
+    materialId: chair!,
+    toolId: hammer!,
+  });
   const desk_ = ordinarySnapshot(ada.snapshot()).state.entities.find(
     ({ objectId }) => objectId === desk,
   );
@@ -912,7 +1109,10 @@ it("never names an undiscovered holder when refusing a mend", async () => {
         ? {
             ...entity,
             containment: {
-              ...(entity.containment ?? { kind: "object" as const, capacity: 1 }),
+              ...(entity.containment ?? {
+                kind: "object" as const,
+                capacity: 1,
+              }),
               containerId: id("beacon.chest"),
             },
           }
@@ -921,7 +1121,12 @@ it("never names an undiscovered holder when refusing a mend", async () => {
   const ada = game.start(issuer, { name: "Ada" });
   const [hammer, chair, desk] = ["beacon.hammer", "beacon.chair", "beacon.desk"].map(id);
   play(ada, { kind: "pickup", objectId: hammer! });
-  const mended = ada.act({ kind: "mend", targetId: chair!, materialId: desk!, toolId: hammer! });
+  const mended = ada.act({
+    kind: "mend",
+    targetId: chair!,
+    materialId: desk!,
+    toolId: hammer!,
+  });
   expect(mended.refusal?.code).toBe("does-not-fit");
   expect(mended.refusal?.reason.toLowerCase()).not.toContain("chest");
 });
@@ -994,10 +1199,19 @@ it("braces a door with a piece by the mass it has now, not the pack's", async ()
   const [hammer, chair, desk] = ["beacon.hammer", "beacon.chair", "beacon.desk"].map(id);
   play(ada, { kind: "pickup", objectId: hammer! });
   // The 140 kg desk mends the 6 kg chair; broken, each board weighs 58.4 kg, not 2.4 kg.
-  play(ada, { kind: "mend", targetId: chair!, materialId: desk!, toolId: hammer! });
+  play(ada, {
+    kind: "mend",
+    targetId: chair!,
+    materialId: desk!,
+    toolId: hammer!,
+  });
   let answer = ada.read();
   for (let blow = 0; blow < 4 && here(answer).includes("beacon.chair"); blow += 1)
-    answer = play(ada, { kind: "hit", toolId: hammer!, targetId: "beacon.chair" });
+    answer = play(ada, {
+      kind: "hit",
+      toolId: hammer!,
+      targetId: "beacon.chair",
+    });
   const board = id("beacon.chair.piece-1");
   play(bo, { kind: "move", exit: "north" });
   play(ada, { kind: "pickup", objectId: board });
@@ -1026,13 +1240,22 @@ it("loosens a tie whose end breaks, and mends with nothing tied to another thing
   play(ada, { kind: "pickup", objectId: hammer! });
   // The chair chained to the axe is not used up in a mend: the chain would hold nothing.
   expect(
-    ada.act({ kind: "mend", targetId: desk!, materialId: chair!, toolId: hammer! }).refusal?.code,
+    ada.act({
+      kind: "mend",
+      targetId: desk!,
+      materialId: chair!,
+      toolId: hammer!,
+    }).refusal?.code,
   ).toBe("fastened");
   expect(ada.act({ kind: "pickup", objectId: axe! }).refusal?.code).toBe("fastened");
   // Broken into pieces, the chair holds the axe no more.
   let answer = ada.read();
   for (let blow = 0; blow < 4 && here(answer).includes("beacon.chair"); blow += 1)
-    answer = play(ada, { kind: "hit", toolId: hammer!, targetId: "beacon.chair" });
+    answer = play(ada, {
+      kind: "hit",
+      toolId: hammer!,
+      targetId: "beacon.chair",
+    });
   expect(here(answer)).not.toContain("beacon.chair");
   play(ada, { kind: "pickup", objectId: axe! });
   expect(game.replay(ada.snapshot().journal)).toEqual(ada.snapshot());

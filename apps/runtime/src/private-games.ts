@@ -6,7 +6,7 @@ import {
   type RunInspectRequest,
   type RunWalk,
 } from "@clockgrove/contracts";
-import { type LiveDecisionRecord, sha256Hex } from "@clockgrove/kernel";
+import { HELP_KINDS, type HelpKind, type LiveDecisionRecord, sha256Hex } from "@clockgrove/kernel";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
   type CaveChooser,
@@ -18,6 +18,7 @@ import {
   type GameEvent,
   type HintScreen,
   type HintVerdict,
+  journaledAction,
   ownJournal,
   type PrivateGameDefinition,
   type RefereeMenu,
@@ -109,7 +110,7 @@ const rules = new Map(
     "already-opened": "Closed target required",
     "unknown-character": "Known character",
     "not-present": "Character present",
-    declined: "Character accepts the gift",
+    declined: "Character accepts the gift or the ask",
     "board-changed": "Unchanged game during a character's choice",
     confirm: "Confirmation of a fatal action",
     "no-effect": "Supported referee effect",
@@ -125,6 +126,9 @@ const rules = new Map(
     apart: "Fastened things together",
     "unknown-exit": "Exit from the current room",
     "not-at-entry": "Calling things back at the world's entry",
+    "no-skill-test": "Declared test of skill",
+    "unknown-skill-result": "Good, fair or poor try",
+    "skill-not-yours": "A try takes nothing from another visitor",
     "no-matter": "A thing with a mass and a material",
     "not-damaged": "Damage to mend",
     "wrong-material": "Mending material of the thing's kind",
@@ -141,6 +145,23 @@ const rules = new Map(
     "not-owner": "Claimer or game starter",
     "not-broken": "Broken thing to restore",
     "no-harm": "Bodies unharmed",
+    "too-laden": "A heavy load on a climb or a tight way",
+    "too-wide": "A way's width",
+    "no-footing": "Firm ground for a cart",
+    "too-heavy-for-way": "What a way bears",
+    "out-of-reach": "A high way takes a leg up",
+    unsteady: "A loose way takes someone steadying it",
+    "cannot-help": "A helper's body can give the help",
+    busy: "One lift at a time",
+    "no-need": "Help a way needs",
+    "not-asked": "An open ask to answer",
+    "not-together": "Help to let go of",
+    stays: "A character keeps to its place",
+    "not-carried": "Carry what you pour or hold",
+    "not-a-holder": "A holder to pour from",
+    empty: "A holder with something in it",
+    mixed: "One substance in a holder",
+    "burned-away": "A thing not burned to ash",
   }),
 );
 
@@ -190,6 +211,18 @@ export function examination(value: unknown): Examination | undefined {
   };
 }
 
+/** The acts a test of skill can cover: a player's own plain act. */
+const triable = new Set([
+  "move",
+  "pickup",
+  "drop",
+  "put",
+  "use",
+  "listen",
+  "touch",
+  "light",
+  "extinguish",
+]);
 /** Each damage act's fields besides `kind`. */
 const damageActs = {
   hit: ["toolId", "targetId"],
@@ -207,11 +240,29 @@ export function agreement(value: unknown): readonly "harm"[] | undefined {
 }
 
 /** One structured private-game action, or undefined. */
+/** Whether `value[field]` is a nonempty string. */
+function named<F extends string>(value: object, field: F): value is Record<F, string> {
+  return (
+    field in value &&
+    typeof (value as Record<F, unknown>)[field] === "string" &&
+    (value as Record<F, string>)[field] !== ""
+  );
+}
+
 export function action(value: unknown): GameAction | undefined {
   if (!value || typeof value !== "object" || !("kind" in value)) return;
   const fields = Object.keys(value).length;
   const { kind } = value;
   switch (kind) {
+    case "try": {
+      // The player's app claims how a test of skill went; the game decides what that may cause.
+      if (fields !== 3 || !("result" in value) || !("action" in value)) return;
+      const { result } = value;
+      if (result !== "good" && result !== "fair" && result !== "poor") return;
+      const tried = action(value.action);
+      if (!tried || !triable.has(tried.kind) || tried.kind === "try") return;
+      return { kind, result, action: tried };
+    }
     case "move":
       if (fields === 2 && "exit" in value && typeof value.exit === "string" && value.exit)
         return { kind, exit: value.exit };
@@ -260,6 +311,16 @@ export function action(value: unknown): GameAction | undefined {
             use,
           };
       }
+      return;
+    case "pour":
+      if (fields === 2 && "objectId" in value)
+        return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId") };
+      if (fields === 3 && "objectId" in value && "into" in value)
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          into: decodeOpaqueId(value.into, "ObjectId"),
+        };
       return;
     case "talk":
       if (
@@ -312,7 +373,50 @@ export function action(value: unknown): GameAction | undefined {
         };
       return;
     case "wait":
+    case "let-go":
       return fields === 1 ? { kind } : undefined;
+    case "lift":
+    case "hold":
+      // Held to another thing, a lit light say, rather than by a person.
+      if (kind === "hold" && fields === 3 && "objectId" in value && "targetId" in value)
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          targetId: decodeOpaqueId(value.targetId, "ObjectId"),
+        };
+      if (fields === 3 && "objectId" in value && named(value, "personId"))
+        return {
+          kind,
+          objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          personId: value.personId,
+        };
+      return;
+    case "leg-up":
+    case "steady":
+      if (fields === 3 && named(value, "exit") && named(value, "personId"))
+        return { kind, exit: value.exit, personId: value.personId };
+      return;
+    case "decline":
+      if (fields === 2 && named(value, "personId")) return { kind, personId: value.personId };
+      return;
+    case "accept": {
+      // A yes names the ask it agrees to: its help, and the thing or the way it is about.
+      if (!named(value, "personId") || !named(value, "help")) return;
+      // `give`: a yes to a gift another visitor offered.
+      const help = value.help as HelpKind | "give";
+      if (help !== "give" && !HELP_KINDS.includes(help)) return;
+      const about = help === "lift" || help === "hold" || help === "give" ? "objectId" : "exit";
+      if (fields === 3) return { kind, personId: value.personId, help };
+      if (fields !== 4 || !named(value, about)) return;
+      return about === "objectId"
+        ? {
+            kind,
+            personId: value.personId,
+            help,
+            objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+          }
+        : { kind, personId: value.personId, help, exit: value.exit };
+    }
     // An exit here by its name, or a thing by its handle; a word is one short spoken line.
     case "unfasten":
     case "fasten": {
@@ -449,7 +553,7 @@ function replayPrefix(
         break;
       case "action": {
         // A cave's recorded character choices, made again on menus regenerated for the guest.
-        const answer = game.act(entry.action, entry.decisions, !turns);
+        const answer = game.act(journaledAction(entry), entry.decisions, !turns);
         turns?.set(index + 1, answer);
         const { refusal } = answer;
         if (refusal && !expectedRefusal(entry.event, refusal.code))
@@ -705,7 +809,7 @@ export function openPrivateGames(options: {
             throw new Error("Inconsistent hint request");
           break;
         case "action": {
-          const answer = as(entry.by).act(entry.action, entry.decisions);
+          const answer = as(entry.by).act(journaledAction(entry), entry.decisions);
           if ((entry.by ?? starter) === viewer) answers.push(answer);
           break;
         }

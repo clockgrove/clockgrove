@@ -1,7 +1,8 @@
 // Issue 1482: a world pack declares the media kinds it allows, a game grants kinds to a visitor
 // through a trusted issuer's token claim, and the visitor's Settings read reports each kind as
-// allowed or refused with its reason. A real `RuntimeWorker` over the production trusted-issuer
-// provider reads the installed fixture pack's policies through the production `allowedMediaOf`.
+// allowed or refused with its reason, from an app that presents both pictures and sound. A real
+// `RuntimeWorker` over the production trusted-issuer provider reads the installed fixture pack's
+// policies through the production `allowedMediaOf`.
 
 import { decodeOpaqueId, decodeSettingsView } from "@clockgrove/contracts";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
@@ -115,7 +116,7 @@ it("reports media entitlements from the installed pack and the visitor's token",
       new Request("http://runtime.test/v1/runtime/settings", {
         method: "POST",
         headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-        body: JSON.stringify({ version: 1, ...SCOPE }),
+        body: JSON.stringify({ version: 1, ...SCOPE, presents: "both" }),
       }),
     );
     expect(response.status).toBe(200);

@@ -139,6 +139,9 @@ export async function privateGameDefinition(
         ...parseVisitorPolicy(policy),
         spaceDefinitions: validated.value.spaces,
         ...(validated.value.facts ? { facts: validated.value.facts } : {}),
+        ...(validated.value.elementClasses
+          ? { elementClasses: validated.value.elementClasses }
+          : {}),
       },
     };
     return { definition, digest: sha256Hex(serializePrivateGameDefinition(definition)) };

@@ -16,7 +16,8 @@
   `.targetObjectId` for an entry naming no usable actor or target.
 - `INVALID_SEED_COMMAND` at `manifest.seedCommands[<index>].payload`: the payload is not plain data (for
   example a function) or its `schemaVersion` differs from the seed version. Raised before any kernel call.
-- `INVALID_INITIAL_STATE`: the initial state or schedules cannot be built. With a `lifecycle` policy also
+- `INVALID_INITIAL_STATE`: the initial state or schedules cannot be built, or the seeded world fails a
+  state check (`checkWholeWorld`) at `manifest`. With a `lifecycle` policy also
   under `manifest.actors[<index>]`: `#lifecycle` (a needs actor without a lifecycle seed),
   `#lifecycle.parentIds` (a parent that is not another declared needs actor) and `#lifecycle.bornAt`
   (after the clock epoch).
