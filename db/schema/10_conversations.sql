@@ -130,7 +130,9 @@ BEGIN
     PERFORM 1 FROM clockgrove.lock_partition_states(NEW.tenant_id, NEW.world_id, NEW.timeline_id, ARRAY(
       SELECT physical.partition_id FROM clockgrove.partition_states AS physical
       WHERE physical.tenant_id=NEW.tenant_id AND physical.world_id=NEW.world_id
-        AND physical.timeline_id=NEW.timeline_id AND (physical.partition_id=NEW.partition_id OR physical.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',NEW.actor_id)))))))))))) )));
+        AND physical.timeline_id=NEW.timeline_id AND (physical.partition_id=NEW.partition_id OR EXISTS (SELECT 1 FROM clockgrove.partition_state_rows AS held
+          WHERE (held.tenant_id,held.timeline_id,held.partition_id)=(physical.tenant_id,physical.timeline_id,physical.partition_id)
+            AND held.collection='thing' AND held.row_key=NEW.actor_id))));
     IF clockgrove.actor_death_recorded(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.actor_id) THEN
       RAISE EXCEPTION 'a dead actor cannot start a session' USING ERRCODE = 'CG023';
     END IF;

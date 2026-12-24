@@ -81,6 +81,8 @@ export const RUNTIME_METRIC_LABELS = {
   projection_lag_ms: ["partition-state"],
   alarm_lateness_ms: ["planned", "recovery"],
   alarm_batch_ms: ["drained", "refused", "continued", "catch-up"],
+  /** Each execution of the durable catch-up Workflow, recorded by the Workflow as it starts. */
+  catch_up_starts: ["workflow"],
   catch_up_step_ms: ["continue", "complete", "superseded", "failed"],
   owner_initializations: ["rehydrated", "reconciled", "unchanged"],
   mailbox_wait_ms: OWNER_ENTRY_KINDS,

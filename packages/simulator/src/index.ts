@@ -76,9 +76,12 @@ export {
   type PrivateGameSession,
   type PrivateGameSnapshot,
   type PrivateGameSpeech,
+  REFEREE_SENSES,
   type RefereeMenu,
   type RefereeProposal,
   type RefereeRuling,
+  type RefereeScene,
+  type RefereeSense,
   type SkillConsequence,
   type SkillPreview,
   type SkillRecord,
@@ -141,3 +144,12 @@ export {
 export type { InMemorySceneObserver, InMemorySceneSource } from "./scene-projection.js";
 export type { VerifyResult } from "./verify.js";
 export { verifyGenesisBundle } from "./verify.js";
+export {
+  type Belief,
+  type BeliefSource,
+  type DeedKind,
+  type Doer,
+  type Standing,
+  WORD_ACTS,
+  type WordAct,
+} from "./word.js";

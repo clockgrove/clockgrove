@@ -2,6 +2,7 @@ import type {
   EncodedPartitionCognition,
   EncodedPartitionState,
   EncodedScheduleItem,
+  EncodedStateRow,
   EncodedWorldContinuation,
   EventlessContinuationCommit,
   InstalledVisitorPolicy,
@@ -31,6 +32,7 @@ import {
   decodeCanonicalNode,
   decodeGenesisClockPolicy,
   decodePartitionState,
+  decodeStateRows,
   decodeTimelineClockPolicy,
   decodeWorldContinuation,
   encodeCanonicalNode,
@@ -44,6 +46,7 @@ import {
   PartitionStateIntegrityError,
   RefereePrepared,
   recordMetric,
+  stateRowChanges,
   UtilityPrepared,
   VISITOR_HEARING,
   VISITOR_SENSE,
@@ -196,6 +199,7 @@ function decodeStoredPartitionState(
     document,
     documentHash: text(aggregate, "documentHash"),
     stateHash: text(aggregate, "stateHash"),
+    rows: decodeStateRows(aggregate.rows),
     schedules,
   };
   const { packContentHash, packId, packVersion } = aggregate;
@@ -219,8 +223,14 @@ function decodeStoredPartitionState(
   };
 }
 
-export function encodeAppend(request: JournalExecuteRequest, append: WorldCommandAppend): string {
+/** Encodes `append` for `append_command`; `held` is the world's rows as stored before the act. */
+export function encodeAppend(
+  request: JournalExecuteRequest,
+  append: WorldCommandAppend,
+  held: readonly EncodedStateRow[],
+): string {
   const state = append.state;
+  const changed = state === undefined ? undefined : stateRowChanges(held, state.rows);
   return encodeSchedules({
     commandId: request.command.commandId,
     outcome: append.outcome,
@@ -240,6 +250,11 @@ export function encodeAppend(request: JournalExecuteRequest, append: WorldComman
             document: state.document,
             documentHash: state.documentHash,
             stateHash: state.stateHash,
+            // Only the rows the act changed are sent and written, so a commit follows the act's size.
+            rows: {
+              put: changed?.put.map(({ table, key, value }) => [table, key, value]),
+              removed: changed?.removed.map(({ table, key }) => [table, key]),
+            },
             continuation: append.continuation ?? null,
           },
           schedules: append.schedules ?? { done: [], put: [] },
@@ -472,7 +487,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           timelineId: request.command.target.timelineId,
           partitionId: route.partitionId,
         };
-        let visitor: Pick<LockedPartitionState, "holdings" | "visitorAnchor"> | undefined;
+        let visitor:
+          | Pick<LockedPartitionState, "holdings" | "visitorAnchor" | "brought" | "bringing">
+          | undefined;
         if (isVisitorCommand(request.command.type)) {
           const { worldMembershipId, personaId } = request.command.attribution;
           if (!worldMembershipId || !personaId)
@@ -879,7 +896,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         }
         const appendCommand = () =>
           this.client.query(`SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`, [
-            encodeAppend(request, append),
+            encodeAppend(
+              request,
+              append,
+              decodeStateRows(record(opened.aggregate, "partition state").rows),
+            ),
             appendStage,
           ]);
         const privateVisitorFacts = append.events.some(
@@ -996,7 +1017,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   spaceId: route.spaceId,
                 },
                 simulationTime: state.simulationTime,
-                document: state.document,
+                rows: state.rows,
               },
             }),
       };

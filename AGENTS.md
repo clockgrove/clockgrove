@@ -17,7 +17,7 @@ Start from the Documentation map and read only the contract for the package or s
 - `packages/testkit`: [fixture soak qualification](packages/testkit/docs/soak.md).
 - `packages/world-pack-sdk`: [source and compatibility](packages/world-pack-sdk/docs/source-and-compatibility.md), [ecology envelopes](packages/world-pack-sdk/docs/ecology-envelopes.md), [visitor policy](packages/world-pack-sdk/docs/visitors.md), [plain facts](packages/world-pack-sdk/docs/facts.md), [collections](packages/world-pack-sdk/docs/collections.md), [migrations](packages/world-pack-sdk/docs/migrations.md), [hashing and output](packages/world-pack-sdk/docs/hashing-and-output.md), [refusal codes](packages/world-pack-sdk/docs/refusal-codes.md), [fixtures](packages/world-pack-sdk/docs/fixtures.md), [decision points](packages/world-pack-sdk/docs/decision-points.md), [world generators](packages/world-pack-sdk/docs/world-generators.md).
 - `apps/runtime`: [README](apps/runtime/README.md), [runtime runbook](docs/runbooks/runtime.md), [private games](docs/protocols/private-games.md), [runtime world commands](docs/protocols/runtime-world-commands.md), [sensitive text](docs/protocols/sensitive-text.md), [world observation](docs/protocols/living-yard-observation.md), [gazette](docs/protocols/gazette.md), [journal and replay](docs/runbooks/journal-replay.md), [infrastructure](docs/runbooks/infrastructure.md), [rules on a live world](docs/protocols/rules.md).
-- `apps/media-desk`: [media desk](apps/media-desk/docs/media-desk.md), [world side](docs/protocols/media-desk.md).
+- `apps/media-desk`: [desk](apps/media-desk/docs/media-desk.md), [world side](docs/protocols/media-desk.md), [deploy](docs/runbooks/media-desk-deploy.md).
 - Conversations and runs: [conversations](docs/protocols/conversations.md), [turn fibers](docs/protocols/conversation-fibers.md), [runs](docs/protocols/runs.md), [context assembly](docs/protocols/context-assembly.md), [channels](docs/protocols/channels.md).
 - Game targets: [engine-neutral contract](docs/protocols/game-target.md), [web template](templates/game-target/README.md).
 - World inputs: [world inputs and asset ids](docs/protocols/world-presentation.md).
@@ -74,6 +74,7 @@ Start from the Documentation map and read only the contract for the package or s
 - Waves, checkpoints and qualification follow the [incremental-delivery ADR](docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md). Closed child issues are not Objective evidence: verify the capability against the wave contracts.
 - Compare immutable artifacts, deterministic replay and literal citations exactly. Compare other outcomes through declared semantic invariants; timestamps and host paths are not correctness requirements.
 - Keep implemented, integrated, locally accepted and fully qualified evidence distinct in GitHub. A checkpoint is not a release.
+- A change adds no entry to a file that unrelated changes also add to when the item can carry it itself. A list that must exist is sorted and checked against what it lists.
 
 <!-- BEGIN:turborepo-agent-rules -->
 

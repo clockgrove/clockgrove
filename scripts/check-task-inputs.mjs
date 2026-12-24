@@ -73,6 +73,14 @@ function files(root) {
 
 // Turbo's globs match dot files, as Node's do not; hide the dots from both sides.
 const undot = (value) => value.replace(/(^|\/|!)\./gu, "$1_dot_");
+/** `find`, remembering its answer for each argument. */
+const remembered = (find) => {
+  const known = new Map();
+  return (each) => {
+    if (!known.has(each)) known.set(each, find(each));
+    return known.get(each);
+  };
+};
 const matches = (file, patterns) => {
   file = undot(file);
   const globs = patterns.map(undot);
@@ -164,11 +172,9 @@ function vitestGlobs(text) {
   return globs;
 }
 
-export async function taskInputProblems(root, given) {
-  const config = given ?? JSON.parse(await readFile(path.join(root, "turbo.json"), "utf8"));
-  const globals = [...IMPLICIT_GLOBALS, ...(config.globalDependencies ?? [])];
+/** What the repository's files name and which package each belongs to, whatever turbo.json says. */
+async function survey(root) {
   const all = files(root);
-  const problems = [];
 
   // Every file outside the package tree and each directory above it: what a literal can name there.
   const outside = new Set();
@@ -193,32 +199,6 @@ export async function taskInputProblems(root, given) {
       if (byName.has(name)) closure(byName.get(name), seen);
     return seen;
   };
-  const definition = (directory, task) =>
-    config.tasks[`${packages.get(directory).name}#${task}`] ?? config.tasks[task];
-  // A task's hash covers the files of every package reached through a `transit` it depends on,
-  // and `test` inherits its `check`'s.
-  const reached = (directory, task) => {
-    const covered = new Set(closure(directory));
-    for (const dependency of definition(directory, task)?.dependsOn ?? []) {
-      const transit = dependency.match(/^(.+)#transit$/u)?.[1];
-      if (transit && byName.has(transit))
-        for (const each of closure(byName.get(transit))) covered.add(each);
-      if (dependency === "check" && task !== "check")
-        for (const each of reached(directory, "check")) covered.add(each);
-    }
-    return covered;
-  };
-  const inputs = (directory, task) =>
-    (definition(directory, task).inputs ?? ["$TURBO_DEFAULT$"]).map((glob) => {
-      const negated = glob.startsWith("!");
-      const body = negated ? glob.slice(1) : glob;
-      if (body === "$TURBO_DEFAULT$") return `${directory}/**`;
-      const resolved = body.startsWith("$TURBO_ROOT$/")
-        ? body.slice("$TURBO_ROOT$/".length)
-        : posix.normalize(posix.join(directory, body));
-      return negated ? `!${resolved}` : resolved;
-    });
-
   // Files each package's tasks read: its own for `check` (the compiler sees every one), for
   // `test` less the tests its vitest config excludes, and for `test` the test files that config
   // includes from outside the package.
@@ -270,6 +250,11 @@ export async function taskInputProblems(root, given) {
   // Each read keeps the chain of files that leads to it.
   const FOLLOWED = /\.(ts|tsx|mts|cts|mjs|cjs|js|jsx)$/u;
   const RESOLVE = ["", ".ts", ".mts", ".mjs", ".js", ".tsx", "/index.ts", "/index.mjs"];
+  const rootFileOf = remembered((candidate) =>
+    RESOLVE.map((suffix) => `${candidate}${suffix}`).find(
+      (each) => FOLLOWED.test(each) && allFiles.has(each) && named.has(each),
+    ),
+  );
   const packageReads = new Map();
   const readsOf = (file, seen = new Set()) => {
     if (packageReads.has(file)) return packageReads.get(file);
@@ -294,9 +279,7 @@ export async function taskInputProblems(root, given) {
         if (VITEST_CONFIG.test(file) && TEST_FILE.test(candidate)) continue;
         if (outside.has(candidate) && !reads.has(`/${candidate}`))
           reads.set(`/${candidate}`, { candidate, via: [file] });
-        const rootFile = RESOLVE.map((suffix) => `${candidate}${suffix}`).find(
-          (each) => FOLLOWED.test(each) && allFiles.has(each) && named.has(each),
-        );
+        const rootFile = rootFileOf(candidate);
         if (!rootFile || rootFile === file) continue;
         for (const [each, read] of readsOf(rootFile, seen))
           if (!reads.has(each)) reads.set(each, { ...read, via: [file, ...read.via] });
@@ -319,6 +302,40 @@ export async function taskInputProblems(root, given) {
     ]),
   );
 
+  return { packages, byName, closure, owners, readsOf, loaded };
+}
+
+export async function taskInputProblems(root, given, surveyed) {
+  const config = given ?? JSON.parse(await readFile(path.join(root, "turbo.json"), "utf8"));
+  const { packages, byName, closure, owners, readsOf, loaded } = surveyed ?? (await survey(root));
+  const globals = [...IMPLICIT_GLOBALS, ...(config.globalDependencies ?? [])];
+  const problems = [];
+  const definition = (directory, task) =>
+    config.tasks[`${packages.get(directory).name}#${task}`] ?? config.tasks[task];
+  // A task's hash covers the files of every package reached through a `transit` it depends on,
+  // and `test` inherits its `check`'s.
+  const reached = (directory, task) => {
+    const covered = new Set(closure(directory));
+    for (const dependency of definition(directory, task)?.dependsOn ?? []) {
+      const transit = dependency.match(/^(.+)#transit$/u)?.[1];
+      if (transit && byName.has(transit))
+        for (const each of closure(byName.get(transit))) covered.add(each);
+      if (dependency === "check" && task !== "check")
+        for (const each of reached(directory, "check")) covered.add(each);
+    }
+    return covered;
+  };
+  const inputs = (directory, task) =>
+    (definition(directory, task).inputs ?? ["$TURBO_DEFAULT$"]).map((glob) => {
+      const negated = glob.startsWith("!");
+      const body = negated ? glob.slice(1) : glob;
+      if (body === "$TURBO_DEFAULT$") return `${directory}/**`;
+      const resolved = body.startsWith("$TURBO_ROOT$/")
+        ? body.slice("$TURBO_ROOT$/".length)
+        : posix.normalize(posix.join(directory, body));
+      return negated ? `!${resolved}` : resolved;
+    });
+
   const tasks = new Map();
   for (const [file, owned] of owners)
     for (const { directory, task } of owned) {
@@ -334,6 +351,12 @@ export async function taskInputProblems(root, given) {
       ...(task === "test" ? inputs(directory, "check") : []),
     ];
     const hashed = [...globals, ...globs];
+    const isInput = remembered(
+      (candidate) => matches(candidate, globs) || matches(`${candidate}/x`, globs),
+    );
+    const isHashed = remembered(
+      (candidate) => matches(candidate, hashed) || matches(`${candidate}/x`, hashed),
+    );
     const { name } = packages.get(directory);
     const readers = [
       ...own.map((file) => ({ file, through: "" })),
@@ -349,14 +372,14 @@ export async function taskInputProblems(root, given) {
     for (const { file, through } of readers)
       for (const [target, { candidate, via }] of readsOf(file)) {
         if (target.startsWith("/")) {
-          if (!matches(candidate, hashed) && !matches(`${candidate}/x`, hashed))
+          if (!isHashed(candidate))
             problems.push(
               `${via.join(" -> ")}${through} reads ${candidate}: add it to the inputs of ${name}#${task}`,
             );
           continue;
         }
         if (covered.has(target)) continue;
-        if (matches(candidate, globs) || matches(`${candidate}/x`, globs)) continue;
+        if (isInput(candidate)) continue;
         problems.push(
           `${via.join(" -> ")}${through} reads ${candidate}: add "${packages.get(target).name}#transit" to the dependsOn of ${name}#check`,
         );
@@ -448,14 +471,14 @@ function unhashed(root, config) {
  * The check's own controls: without a declaration, a read made through a root script a task runs,
  * or through the code of a package it depends on, must be refused.
  */
-async function assertReadsAreFollowed(root, config) {
+async function assertReadsAreFollowed(root, config, surveyed) {
   const changed = structuredClone(config);
   for (const name of DROPPED_INPUT.tasks)
     changed.tasks[name].inputs = changed.tasks[name].inputs.filter(
       (glob) => glob !== DROPPED_INPUT.input,
     );
   assert(
-    (await taskInputProblems(root, changed)).some((problem) =>
+    (await taskInputProblems(root, changed, surveyed)).some((problem) =>
       problem.startsWith(DROPPED_INPUT.problem),
     ),
     `without ${DROPPED_INPUT.input} in ${DROPPED_INPUT.tasks.join(" and ")}, the check must refuse "${DROPPED_INPUT.problem}…"`,
@@ -464,7 +487,7 @@ async function assertReadsAreFollowed(root, config) {
     const changed = structuredClone(config);
     const task = changed.tasks[control.task];
     task.dependsOn = task.dependsOn.filter((each) => !control.drop.includes(each));
-    const problems = await taskInputProblems(root, changed);
+    const problems = await taskInputProblems(root, changed, surveyed);
     assert(
       problems.some((problem) => problem.startsWith(control.problem)),
       `without ${control.drop.join(", ")} on ${control.task}, the check must refuse "${control.problem}…"`,
@@ -473,14 +496,15 @@ async function assertReadsAreFollowed(root, config) {
 }
 
 export async function checkTaskInputs(root) {
-  const problems = await taskInputProblems(root);
+  const surveyed = await survey(root);
+  const problems = await taskInputProblems(root, undefined, surveyed);
   assert.deepEqual(
     problems,
     [],
     `Turbo task inputs (docs/runbooks/testing.md):\n${problems.join("\n")}`,
   );
   const config = JSON.parse(await readFile(path.join(root, "turbo.json"), "utf8"));
-  await assertReadsAreFollowed(root, config);
+  await assertReadsAreFollowed(root, config, surveyed);
   // A document and a workflow no task reads: changing either must change no task's hash.
   const unread = unhashed(root, config);
   await assertTaskHashesFollowInputs(root, [

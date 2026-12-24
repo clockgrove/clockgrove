@@ -92,6 +92,18 @@ export interface PrivateGameCharacter {
     readonly help: readonly ("lift" | "leg-up" | "hold" | "steady")[];
     readonly line: string;
   };
+  /** In an ordinary game: the things and places it owns; a deed against them is against it. */
+  readonly owns?: readonly string[];
+  /** In an ordinary game: its day, each place it keeps for some turns, in order, repeating. */
+  readonly rounds?: readonly { readonly placeId: string; readonly turns: number }[];
+  /** In an ordinary game: its trust in other characters, in basis points; 5000 for one unlisted. */
+  readonly trusts?: Readonly<Record<string, number>>;
+}
+
+/** When rain falls on an ordinary game: for `lasts` turns of every `every`, from the first. */
+export interface GameRain {
+  readonly every: number;
+  readonly lasts: number;
 }
 
 const HELP = ["lift", "leg-up", "hold", "steady"] as const;
@@ -142,6 +154,7 @@ export interface PrivateGameRules {
   readonly knowHow?: readonly KnowHowRule[];
   readonly tiredness?: TirednessRule;
   readonly holdings?: PrivateGameHoldings;
+  readonly rain?: GameRain;
 }
 
 /** One piece a visitor can hold unseen: a card, a role, a sealed bid. */
@@ -343,17 +356,20 @@ function parseCharacters(
   hidden: ReadonlySet<string>,
   described: readonly MovableEntity[],
   knowHow: ReadonlySet<string>,
+  ordinary = false,
 ): PrivateGameCharacter[] {
   const raw = list(value, path);
   if (!raw.length || raw.length > CHARACTERS_CEILING)
     fail(code, path, `expected 1 to ${CHARACTERS_CEILING} characters`);
   const seen = new Set<string>();
-  return raw.map((entry, i) => {
+  const parsed = raw.map((entry, i) => {
     const at = `${path}[${i}]`;
     const character = exact(
       entry,
       ["id", "placeId", "persona", "speech", "unavailable"],
-      ["knew", "knows", "declines"],
+      ordinary
+        ? ["knew", "knows", "declines", "owns", "rounds", "trusts"]
+        : ["knew", "knows", "declines"],
       at,
       code,
     );
@@ -374,6 +390,40 @@ function parseCharacters(
       if (lines.length > KNEW_LIMIT)
         fail(code, `${at}.knew`, `expected at most ${KNEW_LIMIT} lines`);
       knew = lines.map((line, j) => bounded(line, `${at}.knew[${j}]`, LINE_LIMIT));
+    }
+    const owns = Object.hasOwn(character, "owns")
+      ? list(character.owns, `${at}.owns`).map((owned, j) => {
+          const where = `${at}.owns[${j}]`;
+          const ownedId = text(owned, where, code);
+          if (!entities.has(ownedId) && !spaces.has(ownedId))
+            fail(code, where, "expected a thing or a place");
+          return ownedId;
+        })
+      : undefined;
+    if (owns && new Set(owns).size !== owns.length) fail(code, `${at}.owns`, "duplicate owned id");
+    const rounds = Object.hasOwn(character, "rounds")
+      ? list(character.rounds, `${at}.rounds`).map((round, j) => {
+          const where = `${at}.rounds[${j}]`;
+          const keeps = exact(round, ["placeId", "turns"], [], where, code);
+          return {
+            placeId: reference(keeps.placeId, `${where}.placeId`, spaces),
+            turns: positive(keeps.turns, `${where}.turns`),
+          };
+        })
+      : undefined;
+    if (rounds && rounds[0]?.placeId !== placeId)
+      fail(code, `${at}.rounds`, "expected a day that begins at the character's placeId");
+    if (rounds && rounds.reduce((sum, round) => sum + round.turns, 0) > ROUNDS_LIMIT)
+      fail(code, `${at}.rounds`, `expected a day of at most ${ROUNDS_LIMIT} turns`);
+    let trusts: Record<string, number> | undefined;
+    if (Object.hasOwn(character, "trusts")) {
+      if (!isRecord(character.trusts)) fail(code, `${at}.trusts`, "expected an object");
+      trusts = {};
+      for (const [other, value] of Object.entries(character.trusts)) {
+        const amount = nonNegativeInteger(value, `${at}.trusts.${other}`, code);
+        if (amount > 10000) fail(code, `${at}.trusts.${other}`, "expected at most 10000");
+        trusts[other] = amount;
+      }
     }
     const knows = Object.hasOwn(character, "knows")
       ? list(character.knows, `${at}.knows`).map((raw, j) => {
@@ -409,8 +459,28 @@ function parseCharacters(
       ...(knows && { knows }),
       unavailable: bounded(character.unavailable, `${at}.unavailable`, LINE_LIMIT),
       ...(declines && { declines }),
+      ...(owns && { owns }),
+      ...(rounds && { rounds }),
+      ...(trusts && { trusts }),
     };
   });
+  parsed.forEach((character, i) => {
+    for (const other of Object.keys(character.trusts ?? {}))
+      if (other === character.id || !seen.has(other))
+        fail(code, `${path}[${i}].trusts.${other}`, "expected another character");
+  });
+  return parsed;
+}
+
+/** A day is the game's own turn limit at most, so every round is kept at least once. */
+const ROUNDS_LIMIT = 256;
+
+function parseRain(value: unknown, path: string): GameRain {
+  const rain = exact(value, ["every", "lasts"], [], path, code);
+  const every = positive(rain.every, `${path}.every`);
+  const lasts = positive(rain.lasts, `${path}.lasts`);
+  if (lasts > every) fail(code, `${path}.lasts`, "expected at most every");
+  return { every, lasts };
 }
 
 export function parseGame(
@@ -421,7 +491,7 @@ export function parseGame(
   sounds: ReadonlySet<string>,
   visitor: Pick<VisitorPolicy, "spaces" | "entities" | "entrySpaceId">,
 ): PrivateGameRules {
-  const characters = (raw: unknown, knowHow: ReadonlySet<string> = new Set()) =>
+  const characters = (raw: unknown, knowHow: ReadonlySet<string> = new Set(), ordinary = false) =>
     parseCharacters(
       raw,
       `${path}.characters`,
@@ -430,6 +500,7 @@ export function parseGame(
       new Set(visitor.entities.flatMap((item) => (item.discoverBy || item.group ? [item.id] : []))),
       visitor.entities,
       knowHow,
+      ordinary,
     );
   if (isRecord(value) && Object.hasOwn(value, "cave")) {
     // A cave may seat several visitors, as any private game may.
@@ -512,6 +583,7 @@ export function parseGame(
       "tiredness",
       "holdings",
       "fire",
+      "rain",
     ],
     path,
     code,
@@ -733,7 +805,7 @@ export function parseGame(
     ...(Object.hasOwn(game, "rounds") && { rounds: parseRounds(game.rounds, `${path}.rounds`) }),
     ...(Object.hasOwn(game, "harm") && { harm: harmRule(game.harm, `${path}.harm`) }),
     ...(Object.hasOwn(game, "characters") && {
-      characters: characters(game.characters, knowHowIds),
+      characters: characters(game.characters, knowHowIds, true),
     }),
     ...(skillTests && { skillTests }),
     ...(Object.hasOwn(game, "fastenings") && {
@@ -744,6 +816,7 @@ export function parseGame(
     ...(Object.hasOwn(game, "holdings") && {
       holdings: parseHoldings(game.holdings, `${path}.holdings`, fact),
     }),
+    ...(Object.hasOwn(game, "rain") && { rain: parseRain(game.rain, `${path}.rain`) }),
   };
 }
 

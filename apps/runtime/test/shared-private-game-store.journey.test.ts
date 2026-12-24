@@ -15,7 +15,7 @@ import { createTestIssuer, type TestIssuer } from "../local/test-issuer.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { durableObjectGameSql, openGameStore } from "../src/private-game-store.js";
-import { openPrivateGames } from "../src/private-games.js";
+import { openPrivateGames, type RefereePort, type TalkPort } from "../src/private-games.js";
 
 const origin = "https://shared.example";
 const HOUR = 60 * 60 * 1000;
@@ -62,6 +62,7 @@ async function world(
   rules: object = {},
   sqlite = storage(),
   owner?: TestIssuer,
+  ports: { referee?: RefereePort; talk?: TalkPort } = {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), "shared-private-game-store-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
@@ -95,7 +96,9 @@ async function world(
     async () => (owner ? ("owner" as never) : undefined),
     owner && (async () => ({ principalId: "owner", conversation: true, privateCognition: true })),
     undefined,
-    referee,
+    ports.referee ?? referee,
+    undefined,
+    ports.talk,
   );
   const call = async (route: string, token?: string, body?: object) => {
     const response = await fetch(
@@ -419,6 +422,47 @@ it("keeps a talk's question and answer once in the game's row, however many hear
       ]),
     );
   }
+});
+
+it("asks the character for a talk the referee chose from free words, as for the named talk", async ({
+  onTestFinished,
+}) => {
+  const pilot = {
+    id: "beacon.pilot",
+    placeId: "beacon.gallery",
+    persona: "The harbour pilot, who watches the gallery.",
+    speech: "Short and gruff.",
+    unavailable: "The Pilot only grunts.",
+  };
+  const chosen = { kind: "talk", characterId: "beacon.pilot" } as const;
+  const asked: unknown[] = [];
+  const { call, row } = await world(
+    1,
+    onTestFinished,
+    { characters: [pilot] },
+    undefined,
+    undefined,
+    {
+      referee: async () => ({ kind: "act", act: chosen }),
+      talk: async (request) => {
+        asked.push(request);
+        return { text: "Fog by dawn." };
+      },
+    },
+  );
+  const ada = (await call("", undefined, {})).body;
+  const id = `/${ada.answer.gameId}`;
+  expect((await call(`${id}/act`, ada.token, { kind: "move", exit: "north" })).status).toBe(200);
+  const action = "ask the pilot what the weather will do";
+  const talked = await call(`${id}/act`, ada.token, { kind: "referee", action });
+  expect(talked.status).toBe(200);
+  expect(asked).toHaveLength(1);
+  expect(talked.body.speech.map(({ text }: { text: string }) => text)).toEqual(["Fog by dawn."]);
+  expect(talked.body.ruling).toMatchObject({ changed: true, act: chosen });
+  // The journal keeps the talk and its reply, so replay never asks the character again.
+  const state = row(ada.answer.gameId);
+  expect(state).toContain("Fog by dawn.");
+  expect(state).not.toContain(action);
 });
 
 async function holdingRules() {

@@ -81,7 +81,7 @@ import { PostgreSqlPerceptionStore } from "./postgres-perceptions.js";
 import { admitPreviewActivity } from "./postgres-preview-activity.js";
 import { PostgreSqlRuleFiringStore } from "./postgres-rule-firings.js";
 import { PostgreSqlRuleReplayReader } from "./postgres-rule-replay.js";
-import { insertInitialSchedules } from "./postgres-schedules.js";
+import { insertInitialSchedules, insertStateRows } from "./postgres-schedules.js";
 import { PostgreSqlSnapshotStore } from "./postgres-snapshots.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import {
@@ -1585,6 +1585,7 @@ export class PostgreSqlBranchTimelines {
         JSON.stringify(clockPolicy),
       ],
     );
+    await insertStateRows(this.client, { ...scope, partitionId: head.partitionId }, stored.rows);
     await insertInitialSchedules(this.client, { ...scope, spaceId: head.spaceId }, schedules);
     return {
       partitionId: head.partitionId,

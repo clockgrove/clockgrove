@@ -1,10 +1,10 @@
-import { decodeCanonicalNode, openConsolidation, runConsolidation } from "@clockgrove/application";
+import { openConsolidation, runConsolidation } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { WorldState } from "@clockgrove/domain";
 import { expect } from "vitest";
 import { withConsolidationPorts } from "../../../apps/runtime/src/consolidation.js";
 import { CAPABILITY } from "../../../apps/runtime/test/research-node-fixture.js";
+import { decodeStored, storedState } from "../../../apps/runtime/test/stored-state.js";
 import {
   authoringBranches,
   authoringFixture,
@@ -34,9 +34,9 @@ export async function withNorthStarObservers<T>(
     if (!active) return;
     if (drain) await new NativeDriver(owner, Promise.resolve(), true).settle();
     const document = await owner.sql(
-      `SELECT document::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
+      `SELECT ${storedState()}::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
     );
-    const { state } = decodeCanonicalNode(JSON.parse(document)) as { state: WorldState };
+    const { state } = decodeStored(JSON.parse(document));
     await ready(undefined, state);
     expect(projections[1]).toEqual(projections[0]);
     if (rainIntensity !== undefined)

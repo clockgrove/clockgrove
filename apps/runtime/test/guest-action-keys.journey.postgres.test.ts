@@ -18,6 +18,11 @@ const reused = {
   reason: "This key was already used for a different action; send a new key for a new action.",
 };
 const none = { changed: false, reason: "That action has no supported effect here.", disclosure };
+// In a private game, no act fits: a plain answer, and no turn spent.
+const noAct = {
+  code: "no-effect",
+  reason: "Nothing you can do here matches that. Try one of the actions look lists.",
+};
 
 it("answers a private game's keyed act once, across concurrent repeats and a restart, and refuses its key for another action", {
   timeout: 240_000,
@@ -57,11 +62,11 @@ it("answers a private game's keyed act once, across concurrent repeats and a res
   expect(two).toEqual(one);
   expect(one.structured).toMatchObject({ turn: 1, ruling: { ...mark, ...pair } });
   const unkeyed = await act(first.call, attempt);
-  expect(unkeyed.structured).toMatchObject({ turn: 2, ruling: none });
+  expect(unkeyed.structured).toMatchObject({ turn: 1, refusal: noAct });
 
   const golden = { kind: "attempt", text: gold };
   const ruled = await act(first.call, golden, "gold-1");
-  expect(ruled.structured).toMatchObject({ turn: 3 });
+  expect(ruled.structured).toMatchObject({ turn: 1 });
   const settled = (await recap(first.call)).value;
   await first.close();
   const second = await start("keys", true);
@@ -69,7 +74,7 @@ it("answers a private game's keyed act once, across concurrent repeats and a res
   expect((await recap(second.call)).value).toEqual(settled);
 
   const moved = await act(second.call, moveNorth, "north-1");
-  expect(moved.structured).toMatchObject({ turn: 4 });
+  expect(moved.structured).toMatchObject({ turn: 2 });
   const after = (await recap(second.call)).value;
   const again = await act(second.call, moveNorth, "north-1");
   expect(again).toEqual(moved);

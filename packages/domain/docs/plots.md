@@ -1,12 +1,12 @@
 # Plots
 
-A plot is an [ecology](ecology.md) plant. An owned plot's owner, an actor, may water and harvest it
-and grant those uses to other actors. An open plot has no owner: visitors farm it
+A plot is an [ecology](ecology.md) plant. An owned plot's owner, an actor, may water, harvest,
+clear and plant it and grant those uses to other actors. An open plot has no owner: visitors farm it
 ([open plots and visitors](#open-plots-and-visitors)).
 
 ## Policy and state
 
-Optional `WorldBehaviorPolicy.plots` is `{schemaVersion: 1, wetnessPerWaterUnit, entries}`:
+Optional `WorldBehaviorPolicy.plots` is `{schemaVersion: 1, wetnessPerWaterUnit, entries, water?}`:
 
 | Field | Contract |
 | --- | --- |
@@ -16,10 +16,15 @@ Optional `WorldBehaviorPolicy.plots` is `{schemaVersion: 1, wetnessPerWaterUnit,
 | `plantId` | a declared ecology plant, unique across plots |
 | `ownerActorId` | an actor (an entity with needs) at genesis; later it may die and leave the state |
 | `waterObjectId`, `foodObjectId` | open plots only, and then both: the plot's can and basket |
+| `seedsPerFood` | optional positive safe integer: seed a harvest adds to the plot's store per food unit |
+| `seeds` | optional positive safe integer: the plot's seed store at genesis |
+| `water` | optional `{reach, sources, vessels}`: see [drawing water](#drawing-water) |
 
 `WorldState.plots` is present exactly when the policy has plots: one `{plotId, grants}` per plot in
 policy order, starting with no grants. `grants` holds at most 64 `{actorId, uses}`, sorted by actor
-id, never the owner. `uses` is a nonempty, sorted, duplicate-free list of `harvest` and `water`.
+id, never the owner. `uses` is a nonempty, sorted, duplicate-free list of `clear`, `harvest`,
+`plant` and `water`. An entry may add `seeds`, the plot's seed store (absent when empty; genesis
+copies the policy's `seeds`), and `fallow: true` once cleared and until planted again.
 
 - `validatePlots(value, ecology)` and `validatePlotState` throw at `policy.plots...` or
   `state.plots...`.
@@ -37,11 +42,14 @@ that is not walking.
 | --- | --- | --- |
 | `plot.grant` | `{plotId, actorId, granteeActorId, uses}` | `plot.granted@1` with the same fields, `uses` sorted |
 | `plot.water` | `{plotId, actorId, fromObjectId, quantity}` | `growth.integrated@1` when unsettled, then `plot.watered@1` |
-| `plot.harvest` | `{plotId, actorId, toObjectId, quantity}` | the ordinary `resource.transferred@1` from the plant |
+| `plot.harvest` | `{plotId, actorId, toObjectId, quantity}` | the ordinary `resource.transferred@1` from the plant, then `plot.seeds-gathered@1` when the plot declares `seedsPerFood` |
+| `plot.clear` | `{plotId, actorId}` | `growth.integrated@1` when unsettled, then `plot.cleared@1` |
+| `plot.plant` | `{plotId, actorId}` | `growth.integrated@1` when unsettled, then `plot.planted@1` |
+| `water.draw` | `{actorId, sourceObjectId, vesselObjectId}` | the ordinary `resource.transferred@1` from the source to the vessel |
 
 - Only the owner grants. A grant replaces the grantee's uses; empty `uses` revokes them.
-- Watering and harvesting need the owner or a grant of that use. The actor must stand, uncontained,
-  in the plant's space. The holder must be the actor or carried by it: water for watering, food for
+- Watering, harvesting, clearing and planting need the owner or a grant of that use. The actor must
+  stand, uncontained, in the plant's space. The holder must be the actor or carried by it: water for watering, food for
   harvesting.
 - `plot.watered@1` carries `{plotId, actorId, fromObjectId, plantId, quantity, wetness}`. The
   reducer debits the water and sets the plant's settled wetness to `wetness`: the old wetness plus
@@ -49,8 +57,27 @@ that is not walking.
   At the cap it clears `wetnessRemainder`, as the integrator does at saturation.
   Conservation counts the water as a checked removal.
 - A harvest keeps the transfer rules: availability, headroom and the perishable single batch.
+  `plot.seeds-gathered@1` carries `{plotId, actorId, plantId, quantity}`, the harvested food times
+  `seedsPerFood`; its reducer adds it to the plot's store. Seed is never a resource kind: it lives
+  only in the store, so the genesis stock, gathered seed and planting are its only causes.
+- Clearing needs a planted plot (not `fallow`) whose crop is spent: its plant holds no food and has
+  no yielding stage after its settled stage, so a spoiled or fully picked crop. `plot.cleared@1`
+  carries `{plotId, actorId, plantId}` and marks the plot `fallow`.
+- Planting needs a `fallow` plot with seed in its store. `plot.planted@1` carries
+  `{plotId, actorId, plantId}`; its reducer takes one seed, removes `fallow` and restarts the
+  settled plant at its first stage with no growing time. Its later food is that stage's yield.
+  A fallow plant keeps its growth bookkeeping and has no yield left to give.
 - Any `resource.transfer` or `object.give` out of a plot's plant is refused unless the effective
-  actor is the owner or granted `harvest`. A declared process never is.
+  actor is the owner or granted `harvest`. A declared process never is. One into a plot's plant is
+  always refused (`plot.crop@1`): only its crop's growth puts food there, so harvested seed is
+  always grown.
+- Harvesting a `fallow` plot is refused (`plot.fallow@1`), and so is a harvest whose gathered seed
+  would take the store past the largest safe integer (`plot.quantity@1`).
+
+An AI grower proposes these through its Talk when the pack's actor-command policy lists them
+([capabilities](../../../docs/protocols/capabilities.md)). Its scene then names each plot it owns or
+helps on with the crop's state and seed, what it carries, and the water sources, each only when it
+perceives that crop, thing or source in the scene.
 
 ## Refusals
 
@@ -64,12 +91,43 @@ Refusals are returned `precondition-failed` values with a distinct check:
 | `plot.permission@1` | `uses.water` or `uses.harvest` | the owner has not allowed this use |
 | `plot.reach@1` | `payload.actorId` | not in the plot's space |
 | `plot.holder@1` | `payload.fromObjectId`, `payload.toObjectId` | not the actor's own holder of that kind, or a full perishable |
-| `plot.quantity@1` | `payload.quantity` | not enough water or food, or no headroom |
+| `plot.quantity@1` | `payload.quantity` | not enough water or food, or no headroom (in the holder or the seed store) |
+| `plot.spent@1` | `payload.plotId` | clearing a crop that still holds food or has yield to come |
+| `plot.fallow@1` | `payload.plotId` | clearing or harvesting a plot already clear |
+| `plot.occupied@1` | `payload.plotId` | planting a plot that has a crop |
+| `plot.seed@1` | `payload.plotId` | planting with an empty seed store |
+| `plot.crop@1` | `payload.toObjectId` | a transfer or give into a plot's plant |
 
 `describePlotRefusal(policy, context, refusal)` turns a `plot.*` refusal into one English sentence
 naming the plot, its owner and what is missing, for example "Plot Hazel Row belongs to actor.x, who
 has not allowed you to harvest it." `context` is the command payload: its `plotId`, or a
-transfer's `fromObjectId`. Other refusals give `undefined`.
+transfer's `fromObjectId`. Other refusals give `undefined`. A live world records a refused `plot.*`
+or `water.draw` command's sentence as the refusal's `reason` (`describeTendingRefusal`), and a
+Talk's command summary says it, cut to 256 octets.
+
+## Drawing water
+
+`policy.plots.water` is `{reach, sources, vessels}`: `reach`, a positive safe integer in spatial
+units; `sources`, at most 64 unique object ids (wells, barrels); `vessels`, at most 64
+`{objectId, capacity}` with unique ids, none a source. At genesis each source and vessel is a water
+holder that is not an actor (`plotOwnerDisagreement`).
+
+`water.draw` moves `min(source quantity, capacity − vessel quantity)` water from the source to the
+vessel as one `resource.transferred@1`, so the source goes down by what the vessel gains. A vessel
+that is also an ecology water holder draws to the lower of its two capacities. Capacity limits only
+the draw; other water may still reach the vessel. Checks, in order:
+
+| Check | Path | Meaning |
+| --- | --- | --- |
+| `water.source@1` | `payload.sourceObjectId` | not a declared source, inactive or not water |
+| `water.actor@1` | `payload.actorId`, `attribution.effectiveActorId` | not an active, unmoving actor acting for itself |
+| `water.vessel@1` | `payload.vesselObjectId` | not a declared vessel the actor carries |
+| `water.reach@1` | `payload.actorId` | contained, in another space or frame, or farther than `reach` (floor distance) |
+| `water.empty@1` | `payload.sourceObjectId` | the source holds no water |
+| `water.full@1` | `payload.vesselObjectId` | the vessel is at or over its (lower) capacity |
+
+`describeWaterRefusal(payload, refusal)` gives one English sentence for each, for example
+"wick.barrel-lane is empty."; other refusals give `undefined`.
 
 ## Open plots and visitors
 
@@ -96,27 +154,34 @@ The kernel's `decideVisitorPlot(policy, state, {personaId, spaceId}, action)` re
 | `{kind: "plot-claim", plotId}` | `{action: "plot-claim", personaId, plotId}` |
 | `{kind: "plot-allow", plotId, personaId, uses}` | `{action: "plot-allow", personaId, plotId, helperPersonaId, uses}` |
 | `{kind: "plot-water", plotId, quantity}` | `{action: "plot-water", personaId, plotId, plantId, fromObjectId, quantity, wetness, growth}` |
-| `{kind: "plot-harvest", plotId, quantity}` | `{action: "plot-harvest", personaId, plotId, plantId, toObjectId, quantity}` |
+| `{kind: "plot-harvest", plotId, quantity}` | `{action: "plot-harvest", personaId, plotId, plantId, toObjectId, quantity, seeds?}` |
+| `{kind: "plot-clear", plotId}` | `{action: "plot-clear", personaId, plotId, plantId, growth}` |
 | `{kind: "plot-plant", plotId}` | `{action: "plot-plant", personaId, plotId, plantId, growth}` |
+| `{kind: "plot-fill", plotId, sourceObjectId}` | `{action: "plot-fill", personaId, plotId, fromObjectId, toObjectId, quantity}` |
 
 - A persona holds at most one plot. Claiming needs the visitor where the plant grows.
 - Only the holder allows. `uses` is sorted and deduplicated; empty `uses` revokes.
-- The holder may water and harvest. A helper may do what its `uses` allow. Both must stand in the
-  plant's space.
+- The holder may water, harvest, clear and plant. A helper may do what its `uses` allow; `water`
+  also allows filling the can. Both must stand in the plant's space.
 - Watering takes from the plot's can and settles as `plot.water` does. `growth` is the
   `growth.integrated@1` payload at `state.simulationTime`, or null when already settled.
 - Harvesting moves food from the plant to the plot's basket under the `plot.harvest` transfer
-  rules.
-- Watering and harvesting first check again that the can or basket is in place, as at genesis.
-- Only the holder plants, and only a spent crop: one holding no food with no yielding stage left.
-  Its growth settles to `state.simulationTime` (`growth`, as for watering) and restarts at the
-  first stage with no growing time. The food it later yields is that stage's journaled yield.
+  rules. `seeds` is the seed it adds to the plot's store, the quantity times `seedsPerFood`; it is
+  absent when the plot yields none. A `fallow` plot has nothing to harvest.
+- Watering, harvesting and filling first check again that the can or basket is in place, as at genesis.
+- Clearing needs a spent crop and planting a `fallow` plot with seed in its store, exactly as
+  `plot.clear` and `plot.plant` do. Growth settles to `state.simulationTime` first (`growth`, as for
+  watering).
+- Filling moves `min(source quantity, capacity − can quantity)` from a declared source to the plot's
+  can, a declared vessel, as `water.draw` does. A visitor has a place but no position in it, so
+  beside a source means in its space; `reach` bounds actors only.
 
 ### Applying
 
 `applyVisitorPlotFact(state, fact)` replays a fact without policy. Water runs the
-`growth.integrated` and `plot.watered` reducers; harvest runs the `resource.transferred` reducer;
-planting runs `growth.integrated` and resets the plant's `stage` and `growingMs` to 0.
+`growth.integrated` and `plot.watered` reducers; harvest runs `resource.transferred`, then
+`plot.seeds-gathered` for its `seeds`; filling runs `resource.transferred`; clearing and planting run
+`growth.integrated`, then `plot.cleared` or `plot.planted`.
 Revision and simulation time are unchanged. A fact that cannot apply throws
 `DomainValidationError` at `fact...`.
 
@@ -131,11 +196,18 @@ Revision and simulation time are unchanged. A fact that cannot apply throws
 | `not-here` | the visitor is not where the plant grows |
 | `not-holder` | only the holder may allow |
 | `invalid-helper` | the helper is the holder or not a valid persona id |
-| `invalid-uses` | a use other than `harvest` or `water` |
+| `invalid-uses` | a use other than `clear`, `harvest`, `plant` or `water` |
 | `helpers-full` | the plot already has 64 helpers |
 | `not-allowed` | no holder yet, or the holder has not allowed this use |
 | `invalid-quantity` | not a positive safe integer |
 | `short` | the can or the plant holds less than asked |
-| `full` | the basket cannot take the harvest |
+| `full` | the basket or seed store cannot take the harvest, or the can is full |
 | `misplaced` | the can or basket has left the plant's space or is carried by an actor |
-| `growing` | the crop still holds food or has a yielding stage to come |
+| `growing` | clearing a crop that still holds food or has a yielding stage to come |
+| `fallow` | clearing or harvesting a plot already clear |
+| `occupied` | planting a plot that has a crop |
+| `no-seed` | planting with an empty seed store |
+| `not-source` | not a declared source, inactive or not water |
+| `not-vessel` | the plot's can is not a declared vessel |
+| `too-far` | the source is in another space or contained |
+| `empty` | the source holds no water |

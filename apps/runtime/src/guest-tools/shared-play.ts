@@ -327,6 +327,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       return {
         status: "committed",
         placeId: value.visitorSpaceId,
+        ...(typeof value.brought === "string" && { thingId: value.brought }),
         ...(ruling && { ruling: { ...ruling, reason }, text: reason }),
       } as Fields;
     }

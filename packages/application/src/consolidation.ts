@@ -39,8 +39,8 @@ import {
   freezeConsolidationManifest,
   sha256Hex,
 } from "@clockgrove/kernel";
-import type { CanonicalNode } from "./canonical-node.js";
 import type { ShadowDecider } from "./decision-shadow.js";
+import type { EncodedStateRow } from "./partition-state.js";
 
 /**
  * Consolidation jobs (`docs/protocols/consolidation.md`): a bounded, replayable job over a frozen
@@ -68,7 +68,8 @@ export type ConsolidationJobScope = ConsolidationScope | SharedConsolidationScop
 export interface ConsolidationCadenceCommit {
   readonly scope: Omit<ConsolidationScope, "actorId">;
   readonly simulationTime: bigint;
-  readonly document: CanonicalNode;
+  /** The committed state's rows, where the perceivers' places are read. */
+  readonly rows: readonly EncodedStateRow[];
 }
 
 export type ConsolidationJobRecord = ConsolidationJobScope & {

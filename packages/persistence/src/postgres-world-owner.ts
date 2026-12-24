@@ -351,6 +351,8 @@ export class PostgreSqlWorldOwnerReader {
                 state.covered_head_sequence::text AS "coveredHeadSequence",
                 state.simulation_time::text AS "simulationTime",
                 state.document_version AS "documentVersion", state.document,
+                clockgrove.read_partition_rows(state.tenant_id, state.timeline_id,
+                  state.partition_id) AS rows,
                 state.fork_head_sequence IS NOT NULL AS from_fork,
                 state.document_hash AS "documentHash", state.state_hash AS "stateHash",
                 installation.content_hash AS "packContentHash",

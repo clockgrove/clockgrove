@@ -92,6 +92,10 @@ function sentence(event: AwayReportEvent, match: string, name: (id: unknown) => 
       return `${name(field(p, "actorId"))} claimed ${name(field(p, "plotId") ?? match)}.`;
     case "plot.planted":
       return `${name(field(p, "actorId"))} planted ${name(field(p, "plotId") ?? match)} again.`;
+    case "plot.cleared":
+      return `${name(field(p, "actorId"))} cleared ${name(field(p, "plotId") ?? match)}.`;
+    case "plot.seeds-gathered":
+      return `${name(field(p, "actorId"))} gathered ${count(field(p, "quantity")) ?? "some"} seed from ${name(field(p, "plotId") ?? match)}.`;
     case "plot.granted": {
       const uses = field(p, "uses");
       const list = Array.isArray(uses) ? uses.map(String) : [];
