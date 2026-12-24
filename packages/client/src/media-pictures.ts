@@ -1,4 +1,5 @@
 import type { SettingsView } from "@clockgrove/contracts/client";
+import { mediaDeskRoute } from "./media-desk-url.js";
 import type { PrivateGameAnswer, PrivateGameWhyChain } from "./private-games.js";
 import { WHY_PANELS, whyPanels } from "./why-chain.js";
 
@@ -35,7 +36,7 @@ export interface MediaDeskWhyStrip {
 export type MediaDeskAsked = "look" | "return";
 
 export interface MediaDeskPicturesOptions {
-  /** The desk's address. Absent or empty, media is off and no request is ever made. */
+  /** The desk's address, with its path if it has one. Absent or empty, media is off and no request is ever made. */
   readonly deskUrl?: string | null | undefined;
   readonly fetch?: typeof globalThis.fetch;
   /** How long to wait for a picture before giving up on it; 5 s by default. */
@@ -75,7 +76,6 @@ export type MediaSettings = Pick<SettingsView, "media" | "mediaPass">;
  * down, refuses or is slower than `waitMs`.
  */
 export class MediaDeskPictures {
-  readonly #url: URL | undefined;
   readonly #desk: string | undefined;
   readonly #fetch: typeof globalThis.fetch;
   readonly #waitMs: number;
@@ -89,7 +89,8 @@ export class MediaDeskPictures {
       options.deskUrl === undefined || options.deskUrl === null || options.deskUrl.trim() === ""
         ? undefined
         : options.deskUrl;
-    this.#url = this.#desk === undefined ? undefined : new URL("/pictures", this.#desk);
+    // An address that is no URL is refused here, not at the first picture.
+    if (this.#desk !== undefined) mediaDeskRoute(this.#desk, "/pictures");
     this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.#waitMs = options.waitMs ?? MEDIA_DESK_PICTURE_WAIT_MS;
     this.#paintWaitMs = options.paintWaitMs ?? MEDIA_DESK_PAINTING_WAIT_MS;
@@ -202,20 +203,20 @@ export class MediaDeskPictures {
     return painting ?? (await this.picture(answer, before));
   }
 
-  async #ask(path: string, body: object, signal: AbortSignal): Promise<Shown | null> {
+  async #ask(path: `/${string}`, body: object, signal: AbortSignal): Promise<Shown | null> {
     return shown(await this.#post(path, body, signal));
   }
 
   async #post(
-    path: string,
+    path: `/${string}`,
     body: object,
     signal: AbortSignal,
     kind: "picture" | "comic_strip" = "picture",
   ): Promise<unknown> {
     const pass = this.#settings?.media[kind].allowed ? this.#settings.mediaPass : undefined;
-    if (this.#desk === undefined || this.#url === undefined || pass === undefined) return null;
+    if (this.#desk === undefined || pass === undefined) return null;
     try {
-      const response = await this.#fetch(new URL(path, this.#desk), {
+      const response = await this.#fetch(mediaDeskRoute(this.#desk, path), {
         method: "POST",
         headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" },
         body: JSON.stringify(body),
