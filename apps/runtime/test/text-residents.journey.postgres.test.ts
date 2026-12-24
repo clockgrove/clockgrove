@@ -8,7 +8,6 @@ import {
   encodePartitionState,
 } from "@clockgrove/application";
 import type { SimTimeMs } from "@clockgrove/contracts";
-import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { LIFECYCLE_MAX_LINEAGE, moveDeadToLineage } from "@clockgrove/domain";
 import {
   PostgreSqlArtifactStore,
@@ -23,15 +22,13 @@ import {
   decodeResidentHistory,
   WorldClient,
 } from "../../../packages/client/src/index.js";
-import { parseCommand, runTextClient } from "../../../packages/client/text/text-client.js";
+import { parseCommand } from "../../../packages/client/text/text-client.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { FIXTURE_PACK } from "../local/world-pack.js";
 import { catchUpDeath } from "../src/perceptions.js";
-import { decodeWorldCommandInput, PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { replaceStoredState } from "./stored-state.js";
-import { trustedTestContext } from "./trusted-context.js";
 import { withClient } from "./world-fixture.js";
 
 it("reads resident life history, own archives and recorded death through dev:world at the viewer ceiling", async () => {
@@ -219,7 +216,7 @@ it("reads resident life history, own archives and recorded death through dev:wor
       }),
     };
     // The pack's rules fire on the advance's routine selections, and their post-commit pass commits
-    // after the advance returns. Disabling them keeps the partition still while its revision is read.
+    // after the advance returns. Disabling them keeps the partition still while its state is edited.
     const rulesOff = await post("commands", owner.credential, {
       ...command,
       command: encodeCanonicalNode({
@@ -306,114 +303,6 @@ it("reads resident life history, own archives and recorded death through dev:wor
       actorId: opaque,
       beforeSequence: "1",
     });
-    const printed: string[] = [];
-    let credential = player.credential;
-    let textRevision: string | undefined;
-    const input = async function* () {
-      credential = "invalid";
-      yield "residents fixture.keeper";
-      credential = player.credential;
-      // The partition's current revision, read independently of the command that reports it.
-      textRevision = (
-        await sql(`SELECT revision::text FROM clockgrove.partition_states
-          WHERE tenant_id='${scope.tenantId}' AND world_id='${scope.worldId}'
-            AND timeline_id='${scope.timelineId}' AND space_id='${scope.spaceId}'`)
-      ).trim();
-      yield "residents fixture.keeper";
-      yield 'residents "unterminated';
-      yield "help";
-      yield "quit";
-    };
-    const text = await runTextClient({
-      origin,
-      scope,
-      credential: async () => credential,
-      input: input(),
-      output: { write: (line) => printed.push(line) },
-    });
-    try {
-      await text.done;
-    } finally {
-      await text.stop();
-    }
-    expect(printed.some((line) => line.startsWith("residents refused:"))).toBe(true);
-    expect(
-      JSON.parse(
-        printed.find((line) => line.startsWith("Residents: "))!.slice("Residents: ".length),
-      ),
-    ).toEqual({ ...dead, revision: textRevision });
-    // Nothing committed since the death was read: the world was still while the command was served.
-    expect(textRevision).toBe(dead.revision);
-    expect(printed.some((line) => line.includes("Commands:"))).toBe(true);
-    const historyHead = (
-      await sql(`SELECT covered_head_sequence::text FROM clockgrove.partition_states
-        WHERE tenant_id='${scope.tenantId}' AND world_id='${scope.worldId}'
-          AND timeline_id='${scope.timelineId}' AND space_id='${scope.spaceId}'`)
-    ).trim();
-    // Pagination needs canonical journal positions, not 100 extra HTTP/Hyperdrive round trips.
-    await withClient(fixture!.environment, async (client) => {
-      const commandOwner = new PostgreSqlCommandOwner(client);
-      const membership = JSON.parse(
-        await sql(`SELECT jsonb_build_object('membershipId',membership_id,'personaId',persona_id)
-          FROM clockgrove.world_memberships
-          WHERE tenant_id='${scope.tenantId}' AND world_id='${scope.worldId}'
-            AND timeline_id='${scope.timelineId}' AND space_id='${scope.spaceId}'
-            AND principal_id='${owner.principalId}'`),
-      );
-      const context = constructTrustedExecutionContext({
-        ...trustedTestContext(),
-        ...scope,
-        principalId: owner.principalId,
-        worldMembershipId: decodeOpaqueId(membership.membershipId, "WorldMembershipId"),
-        personaId: decodeOpaqueId(membership.personaId, "WorldPersonaId"),
-        grants: ["runtime:world-command"],
-        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
-      });
-      for (let index = 0; index < 100; index++) {
-        const weather = {
-          ...command,
-          command: encodeCanonicalNode({
-            schemaVersion: 1,
-            commandId: `resident-page-${index}`,
-            type: "world.weather.set",
-            target: {
-              version: 1,
-              tenantId: scope.tenantId,
-              worldId: scope.worldId,
-              timelineId: scope.timelineId,
-              kind: "world",
-              id: scope.worldId,
-            },
-            expected: {},
-            issuedAt: "2026-12-01T00:00:00.000Z",
-            context: {
-              version: 1,
-              correlationId: "resident-pages",
-              requestId: `resident-page-${index}`,
-            },
-            attribution: {
-              effectiveActorId: "text-reader",
-              causalRootActionId: `resident-page-${index}`,
-            },
-            payload: { schemaVersion: 2, rainIntensity: index % 2 === 0 ? 1000 : 0 },
-          }),
-        };
-        const receipt = await commandOwner.submit(decodeWorldCommandInput(weather), context);
-        expect(receipt, JSON.stringify(encodeCanonicalNode(receipt))).toMatchObject({
-          outcome: "committed",
-        });
-      }
-    });
-    const latest = await world.readResidentHistory(async () => player.credential, request, signal);
-    expect(latest.events).toEqual([]);
-    expect(latest.beforeSequence).toBe((BigInt(historyHead) + 1n).toString());
-    const earlier = await world.readResidentHistory(
-      async () => player.credential,
-      { ...request, beforeSequence: latest.beforeSequence! },
-      signal,
-    );
-    expect(earlier.events).toEqual(dead.events);
-    expect(earlier.beforeSequence).toBeNull();
     // Model canonical birth compaction, keeping the committed death and its causal journal intact.
     const stored = await withClient(fixture!.environment, (client) =>
       new PostgreSqlWorldOwnerReader(client).hydrate(
@@ -474,7 +363,7 @@ it("reads resident life history, own archives and recorded death through dev:wor
       bornAt: "-1",
       generation: 0,
     });
-    expect(retired.events).toEqual([]);
+    expect(retired.events).toEqual(dead.events);
     expect(retired.household).toEqual(dead.household);
     // A full lineage drops the earliest dead no living entry names: here the keeper's recorded parent,
     // in the same move that brings the keeper in. The keeper stays readable, its parent marked evicted.

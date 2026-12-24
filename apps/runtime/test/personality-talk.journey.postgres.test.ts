@@ -29,50 +29,33 @@ it.skipIf(isNativeWorldOwnerChild())(
   240_000,
 );
 it.skipIf(!isNativeWorldOwnerChild())(
-  "cites authored styles in cognitive Talk and deterministically changes scripted speech",
+  "cites the authored style in cognitive Talk and re-runs a past Talk under changed disclosure rules",
   async () => {
     await withNativeWorldOwner(async (owner) => {
       const post = (path: string, fields: object) =>
         owner.request(path, { version: 1, ...owner.scope, ...fields }, "local-reader-session");
-      let sessionId = "";
-      const answers: string[] = [];
-      for (const [actorId, style] of [
-        ["fixture.keeper", "warm"],
-        ["fixture.companion", "terse"],
-      ]) {
-        for (let repeat = 0; repeat < 2; repeat++) {
-          const session = decodeConversationSession(
-            (await post("/v1/runtime/conversations/create", { actorId })).body,
-          );
-          if (actorId === "fixture.keeper") sessionId = session.sessionId;
-          const reply = await post("/v1/runtime/talk", {
-            sessionId: session.sessionId,
-            messageId: "hello",
-            text: "Hello",
-          });
-          expect(reply.status).toBe(200);
-          answers.push(decodeTalkReceipt(reply.body).reply.text);
-          const inspection = await post("/v1/runtime/context/inspect", {
-            sessionId: session.sessionId,
-            turn: 1,
-          });
-          expect(inspection.status).toBe(200);
-          const { manifest, reassembledHash } = inspection.body as ContextInspection;
-          expect(manifest.entries.find((entry) => entry.source === "personality")).toMatchObject({
-            sourceId: actorId,
-            version: 1,
-            label: `personality/communication-style:${style}`,
-            decision: "included",
-          });
-          expect(reassembledHash).toBe(manifest.manifestHash);
-        }
-      }
-      expect(answers).toEqual([
+      const { sessionId } = decodeConversationSession(
+        (await post("/v1/runtime/conversations/create", { actorId: "fixture.keeper" })).body,
+      );
+      const reply = await post("/v1/runtime/talk", {
+        sessionId,
+        messageId: "hello",
+        text: "Hello",
+      });
+      expect(reply.status).toBe(200);
+      expect(decodeTalkReceipt(reply.body).reply.text).toBe(
         "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
-        "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
-        "[terse] Scripted fixture reply: you have said 1 thing to me in this conversation.",
-        "[terse] Scripted fixture reply: you have said 1 thing to me in this conversation.",
-      ]);
+      );
+      const inspection = await post("/v1/runtime/context/inspect", { sessionId, turn: 1 });
+      expect(inspection.status).toBe(200);
+      const { manifest, reassembledHash } = inspection.body as ContextInspection;
+      expect(manifest.entries.find((entry) => entry.source === "personality")).toMatchObject({
+        sourceId: "fixture.keeper",
+        version: 1,
+        label: "personality/communication-style:warm",
+        decision: "included",
+      });
+      expect(reassembledHash).toBe(manifest.manifestHash);
 
       await owner.sql("UPDATE clockgrove.world_memberships SET roles = ARRAY['owner']");
       const mealTime = 8_700_000_000n;

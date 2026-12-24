@@ -116,7 +116,7 @@ it("lets a starter invite, a named guest join once, and each visitor play and re
       const loser = mine.refusal ? mine : theirs;
       expect(other.inventory.map(({ name }) => name)).toEqual(["Hammer"]);
       expect(loser.refusal?.reason).toBe(
-        `That object is not available at that location. Since you last looked, ${taker} took the Hammer.`,
+        `Since you last looked, ${taker} took the Hammer. That object is not available at that location.`,
       );
       // Two different acts at once are both applied, each once.
       const [listened, moved] = await Promise.all([
