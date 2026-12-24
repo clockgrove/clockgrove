@@ -184,6 +184,7 @@ export function validateWellbeingState(
       previous = id;
       continue;
     }
+    const frozen = Object.isFrozen(entry);
     const record = exactObject(
       entry,
       [
@@ -214,11 +215,12 @@ export function validateWellbeingState(
     const time = record.integratedAt;
     if (typeof time !== "bigint" || time < 0n || time > MAX_SIM_TIME)
       fail(`${at}.integratedAt`, "expected nonnegative signed-64-bit simulation milliseconds");
-    if (Object.isFrozen(entry)) validEntries.add(entry as object);
+    if (frozen) validEntries.add(entry as object);
   }
 }
 
-// Frozen entries that passed every per-entry check; their fields are primitives and cannot change.
+// Entries frozen before they were read that passed every per-entry check; their fields are
+// primitives and cannot change.
 const validEntries = new WeakSet<object>();
 
 /** The comfort and sorted causes in force for the given need values (the one derivation rule). */

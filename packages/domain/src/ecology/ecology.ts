@@ -325,14 +325,11 @@ export function validateEcologyPolicy(
   }
 }
 
-// Frozen entries that passed; their fields are primitives, so they cannot change or fail later.
+// Entries frozen before they were read that passed; their fields are primitives, so they cannot
+// change or fail later.
 const validWaterStates = new WeakSet<object>();
 const validPerishableStates = new WeakSet<object>();
 const validPlantStates = new WeakSet<object>();
-
-function remember(known: WeakSet<object>, entry: unknown): void {
-  if (Object.isFrozen(entry)) known.add(entry as object);
-}
 
 /** Validates the shape of an untrusted ecology state record; throws `EcologyValidationError`. */
 export function validateEcologyState(
@@ -348,6 +345,7 @@ export function validateEcologyState(
       MAX_ECOLOGY_ENTRIES,
     ).entries()) {
       if (validWaterStates.has(value as object)) continue;
+      const frozen = Object.isFrozen(value);
       const at = `${path}.waterHolders[${index}]`;
       const entry = exactObject(
         value,
@@ -362,7 +360,7 @@ export function validateEcologyState(
       ] as const)
         if (typeof entry[key] !== "bigint" || entry[key] < 0n || entry[key] >= limit)
           fail(`${at}.${key}`, "expected a nonnegative bigint within range");
-      remember(validWaterStates, value);
+      if (frozen) validWaterStates.add(value as object);
     }
   for (const [index, entry] of list(
     root.perishables,
@@ -371,13 +369,14 @@ export function validateEcologyState(
     MAX_ECOLOGY_ENTRIES,
   ).entries()) {
     if (validPerishableStates.has(entry as object)) continue;
+    const frozen = Object.isFrozen(entry);
     const at = `${path}.perishables[${index}]`;
     const holder = exactObject(entry, ["objectId", "arrivedAt"], at);
     name(holder.objectId, `${at}.objectId`);
     const arrived = holder.arrivedAt;
     if (arrived !== null && (typeof arrived !== "bigint" || arrived < 0n || arrived > MAX_SIM_TIME))
       fail(`${at}.arrivedAt`, "expected null or a nonnegative bigint time");
-    remember(validPerishableStates, entry);
+    if (frozen) validPerishableStates.add(entry as object);
   }
   for (const [index, entry] of list(
     root.plants,
@@ -386,6 +385,7 @@ export function validateEcologyState(
     MAX_ECOLOGY_ENTRIES,
   ).entries()) {
     if (validPlantStates.has(entry as object)) continue;
+    const frozen = Object.isFrozen(entry);
     const at = `${path}.plants[${index}]`;
     const plant = exactObject(
       entry,
@@ -413,7 +413,7 @@ export function validateEcologyState(
       plant.integratedAt > MAX_SIM_TIME
     )
       fail(`${at}.integratedAt`, "expected a nonnegative bigint time");
-    remember(validPlantStates, entry);
+    if (frozen) validPlantStates.add(entry as object);
   }
 }
 

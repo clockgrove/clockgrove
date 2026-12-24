@@ -108,10 +108,11 @@ export function immutableCopy<T>(value: T, path = "value"): T {
     ancestors.add(input);
     const names = Object.getOwnPropertyNames(input);
     const keys = (isArray ? names.filter((key) => key !== "length") : names).sort(compareUtf16);
-    if (isArray && !denseIndices(names, input.length)) {
+    const length = isArray ? input.length : 0;
+    if (isArray && !denseIndices(names, length)) {
       if (
-        keys.length !== input.length ||
-        keys.some((key) => !/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= input.length)
+        keys.length !== length ||
+        keys.some((key) => !/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= length)
       )
         fail(current, "expected dense array");
     }

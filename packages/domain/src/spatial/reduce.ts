@@ -192,6 +192,8 @@ export function validateEntityMovement(
   owned?: (value: object) => boolean,
 ): void {
   const movement = entity.movement;
+  // One read: the regions remembered below are the regions checked, even for a caller's Proxy.
+  const regions = state.spatialRegions;
   if (entity.settledDwells !== undefined) {
     const key = `${path}.settledDwells`;
     if (
@@ -199,12 +201,12 @@ export function validateEntityMovement(
       !entity.physics?.movable ||
       !Array.isArray(entity.settledDwells) ||
       !entity.settledDwells.length ||
-      entity.settledDwells.length > (state.spatialRegions?.length ?? 0)
+      entity.settledDwells.length > (regions?.length ?? 0)
     )
       fail(key, "expected bounded dwell evidence for a settled object");
     const inside = new Set(
       regionsContaining(
-        (state.spatialRegions ?? []).filter((region) => region.dwell),
+        (regions ?? []).filter((region) => region.dwell),
         entity.pose.frameId,
         entity.pose.frameVersion,
         entity.pose.coordinates,
@@ -228,7 +230,7 @@ export function validateEntityMovement(
   if (
     checked !== undefined &&
     checked.frame === frame &&
-    checked.regions === state.spatialRegions &&
+    checked.regions === regions &&
     checked.record.frameId === entity.pose.frameId &&
     checked.record.frameVersion === entity.pose.frameVersion &&
     sameCoordinates(entity.pose.coordinates, checked.where)
@@ -246,7 +248,7 @@ export function validateEntityMovement(
     fail(`${path}.movement.segment.startTime`, "must not exceed the state simulation time");
   if (record.endedAt !== undefined && record.endedAt > state.simulationTime)
     fail(`${path}.movement.endedAt`, "must not exceed the state simulation time");
-  const expected = expectedCrossings(record, state.spatialRegions ?? []);
+  const expected = expectedCrossings(record, regions ?? []);
   const limit =
     record.status === "completed"
       ? record.endedAt!
@@ -269,12 +271,8 @@ export function validateEntityMovement(
       : positionAt(record.segment, record.endedAt!);
   if (!sameCoordinates(pose, where))
     fail(`${path}.pose.coordinates`, "must match the movement record");
-  if (
-    owned?.(movement) &&
-    owned(frame) &&
-    (state.spatialRegions === undefined || owned(state.spatialRegions))
-  )
-    checkedMovements.set(movement, { frame, regions: state.spatialRegions, record, where });
+  if (owned?.(movement) && owned(frame) && (regions === undefined || owned(regions)))
+    checkedMovements.set(movement, { frame, regions, record, where });
 }
 
 function requireEntity(state: WorldState, objectId: string): WorldEntity {

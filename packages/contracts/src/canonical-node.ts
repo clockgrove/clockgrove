@@ -132,6 +132,8 @@ function encodeJson(value: unknown, ancestors: Set<object>): string {
   if (ancestors.has(value)) throw new TypeError("canonical values cannot contain cycles");
   ancestors.add(value);
   try {
+    // Asked before any read, so remembered text is always the text of a value that cannot change.
+    let cacheable = Object.isFrozen(value);
     const prototype: unknown = Object.getPrototypeOf(value);
     if (Array.isArray(value)) {
       const keys = Reflect.ownKeys(value);
@@ -139,7 +141,6 @@ function encodeJson(value: unknown, ancestors: Set<object>): string {
         throw new TypeError("canonical arrays must be dense plain arrays without extra properties");
       }
       const items: string[] = [];
-      let cacheable = Object.isFrozen(value);
       for (let index = 0; index < value.length; index += 1) {
         const item = dataProperty(value, String(index));
         items.push(encodeJson(item, ancestors));
@@ -180,7 +181,6 @@ function encodeJson(value: unknown, ancestors: Set<object>): string {
     if (keys.some((key) => typeof key !== "string")) {
       throw new TypeError("canonical records cannot have symbol keys");
     }
-    let cacheable = Object.isFrozen(value);
     const fields = (keys as string[]).sort(compare).map((key) => {
       const item = dataProperty(value, key);
       const text = `[${JSON.stringify(key)},${encodeJson(item, ancestors)}]`;
