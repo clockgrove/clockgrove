@@ -15,9 +15,8 @@ import type { NoSound, SetSound, SoundSource } from "./set.js";
 export const AI_LABEL = "Made by AI.";
 /** Decision: speech, its checks and the mix of one turn take well under a minute. */
 export const RADIO_DEADLINE_MS = 60_000;
-/** Decision: a pause before the first line, longer when something happens first. */
+/** Decision: a pause before the first line, after the longest sound of what happens first. */
 export const LEAD_S = 0.3;
-export const LEAD_EFFECT_S = 1;
 /** Decision: the place keeps sounding a second after the last line. */
 export const TAIL_S = 1;
 /** Decision: the place's sound alone plays ten seconds, as the return clip (#1948) does. */
@@ -190,10 +189,10 @@ async function scene(
   mixer: Mixer,
   had: readonly Had[],
   spoken: readonly SpokenLine[],
-  end: number,
+  timing: { readonly lead: number; readonly end: number },
   signal: AbortSignal,
 ): Promise<{ parts: MixPart[]; files: Map<string, Uint8Array> }> {
-  const lead = had.some(({ want }) => want.role === "effect") ? LEAD_EFFECT_S : LEAD_S;
+  const { lead, end } = timing;
   const at = (point: number | { readonly line: number }) =>
     typeof point === "number" ? point : lead + (spoken[point.line]?.offset ?? 0);
   const parts: MixPart[] = [];
@@ -339,11 +338,17 @@ export function createRadio(deps: RadioDeps): Radio {
       try {
         const sounds = await have(wants, deadline);
         if (sounds === "budget") return unsent("budget");
+        // What happens first (footsteps, a door, a drop) sounds before the first line tells of it.
         const effects = sounds.had.filter(({ want }) => want.role === "effect");
-        const lead = effects.length > 0 ? LEAD_EFFECT_S : LEAD_S;
-        const said = lead + (last === undefined ? 0 : last.offset + last.durationS);
-        const end = Math.max(said, ...effects.map(({ seconds }) => seconds)) + TAIL_S;
-        const { parts, files } = await scene(mixer, sounds.had, spoken.value, end, deadline);
+        const lead = Math.max(0, ...effects.map(({ seconds }) => seconds)) + LEAD_S;
+        const end = lead + (last === undefined ? 0 : last.offset + last.durationS) + TAIL_S;
+        const { parts, files } = await scene(
+          mixer,
+          sounds.had,
+          spoken.value,
+          { lead, end },
+          deadline,
+        );
         const mixed = await mixer.mix(parts, files, { signal: deadline });
         const transcript = merged(mixed.transcript);
         const played: Played = {
@@ -378,10 +383,18 @@ export function createRadio(deps: RadioDeps): Radio {
       const wants = wantsOf(view, answer, before, radio, []).filter(
         ({ role, until }) => role === "bed" && until === undefined,
       );
-      const sounds = await have(wants, deadline);
-      if (sounds === "budget" || sounds.had.length === 0) return { silent: true };
-      const { parts, files } = await scene(mixer, sounds.had, [], AMBIENCE_S, deadline);
-      const mixed = await mixer.mix(parts, files, { signal: deadline });
+      let sounds: Awaited<ReturnType<typeof have>>;
+      let mixed: Awaited<ReturnType<Mixer["mix"]>>;
+      try {
+        sounds = await have(wants, deadline);
+        if (sounds === "budget" || sounds.had.length === 0) return { silent: true };
+        const timing = { lead: 0, end: AMBIENCE_S };
+        const { parts, files } = await scene(mixer, sounds.had, [], timing, deadline);
+        mixed = await mixer.mix(parts, files, { signal: deadline });
+      } catch {
+        // Whatever stops the place's sound, a deadline or a refused mix, leaves the words alone.
+        return { silent: true };
+      }
       return {
         silent: false,
         ...(sounds.made ? { madeBy: "ai" as const } : {}),

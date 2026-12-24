@@ -77,7 +77,7 @@ async function radioDesk(
     sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxCostMicrousd: 20_000 },
     reader: { maxCostMicrousd: 5_000 },
     speech: { maxCostMicrousd: 5_000 },
-    check: { maxCostMicrousd: 2_000 },
+    check: { maxCostMicrousd: 10_000 },
     provider: async (call) => {
       calls.push(call);
       const seconds = call.kind === "speech" ? 0.6 + call.prompt.length / 40 : 1.5;

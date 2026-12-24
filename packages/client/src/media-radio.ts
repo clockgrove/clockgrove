@@ -110,6 +110,7 @@ export class MediaDeskRadio {
     answer: PrivateGameAnswer,
     before?: PrivateGameAnswer,
   ): Promise<MediaDeskRadioPlay | MediaDeskRadioTold | null> {
+    if (this.#desk === undefined) return null;
     const told = { told: MEDIA_REFUSAL_SENTENCES.budget_spent };
     const voice = this.#settings?.media.voice;
     if (voice?.allowed === false && voice.reason === "budget_spent") return told;

@@ -55,6 +55,7 @@ export function assetgroveMixer(): Mixer {
           );
           break;
         } catch (error) {
+          console.error("DEBUG", target, String(error));
           if (target === -24 || !String(error).includes("true peak")) throw error;
         }
       if (mixed === undefined) throw new Error("The mix gave no clip");
@@ -84,6 +85,11 @@ export function assetgroveMixer(): Mixer {
         { signal },
       );
       const wav = new WaveFile(alone.outputs[0]?.bytes);
+      // As floats from −1 to 1, whatever bit depth the library wrote.
+      wav.toBitDepth("32f");
+      // The library brought the sound to the measuring level; undo that, so the cut piece plays
+      // at the level of the whole pieces before it.
+      const back = 10 ** (-alone.provenance.gainDb / 20);
       const channels = wav.getSamples(false, Float64Array) as unknown as
         | Float64Array
         | Float64Array[];
@@ -95,7 +101,7 @@ export function assetgroveMixer(): Mixer {
         all.length,
         rate,
         "32f",
-        all.map((channel) => channel.subarray(0, keep)),
+        all.map((channel) => channel.subarray(0, keep).map((sample) => sample * back)),
       );
       return out.toBuffer();
     },

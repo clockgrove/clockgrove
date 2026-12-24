@@ -31,3 +31,12 @@ the engine, the world and the game clients don't.
 
 The supply-chain scan allows `LGPL-2.0-or-later` for this (owner decision on #2064, in
 `scripts/supply-chain.mjs`); no other licence was added for it.
+
+## The radio play
+
+The radio play checks each spoken line with `checkSpeech` of
+[`@clockgrove/assetgrove`](https://github.com/clockgrove/assetgrove) 1.3.0 (MIT), loaded only when a
+line is checked, and writes its ready-made sounds as WAV with
+[`wavefile`](https://github.com/rochars/wavefile) 11.0.0 (MIT). Both stay their own unmodified packages
+in the desk's `node_modules`. `@clockgrove/assetgrove` brings `libheif-js` 1.23.7, the same version and
+recorded exception as above.

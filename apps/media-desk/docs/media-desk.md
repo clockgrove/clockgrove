@@ -339,7 +339,7 @@ The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-sepa
 | `ANTHROPIC_API_KEY`, `MEDIA_DESK_DESCRIBE_MODEL`, `MEDIA_DESK_DESCRIBE_PRICE` | `uploads` | The describer, with `{ "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `OPENAI_API_KEY`, `MEDIA_DESK_TRANSCRIBE_MODEL`, `MEDIA_DESK_TRANSCRIBE_BILLING` | `uploads` | The transcriber, with its declared billing: `{ "kind": "duration", "microusdPerMinute" }` or `{ "kind": "tokens", "inputMicrousdPerToken", "outputMicrousdPerToken" }`. |
 | `MEDIA_DESK_JUDGE_MODEL`, `MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK` | `uploads` | The personal-details judge's route through Vercel AI Gateway, with `{ "input", "output" }`. |
-| `MEDIA_DESK_MAKING` | `making` | `{ "painter": { "model", "maxMicrousd" }, "sound": { "model", "maxMicrousd" }, "reader": { "model"?, "maxMicrousd" }, "speech"?: { "maxMicrousd" }, "check"?: { "maxMicrousd" } }`, on `AI_GATEWAY_API_KEY`. The reader defaults to `google/gemini-3-flash`; the desk refuses to start when it is the painter. `speech` and `check` come together or not at all, each the most per line; without them no radio play is spoken. See [Making](#making). |
+| `MEDIA_DESK_MAKING` | `making` | `{ "painter": { "model", "maxMicrousd" }, "sound": { "model", "maxMicrousd" }, "reader": { "model"?, "maxMicrousd" }, "speech"?: { "maxMicrousd" }, "check"?: { "maxMicrousd" } }`, on `AI_GATEWAY_API_KEY`. The reader defaults to `google/gemini-3-flash`; the desk refuses to start when it is the painter. `speech` and `check` come together or not at all, each the most per line (`check` at least 10,000, the $0.01 a line Assetgrove's `checkSpeech` reserves); without them no radio play is spoken. See [Making](#making). |
 | `ASSETGROVE_CONFIG`, `VERCEL_AI_GATEWAY_API_KEY` | `making`, with `speech` | Assetgrove's own settings file naming its Vercel AI Gateway provider, and that provider's key, which the line check (`checkSpeech`) reads. The desk passes neither. |
 | `MEDIA_DESK_SOUND_SET`, optional | `making` | The owner's own sound set, a directory with `set.json`, replacing the ready-made one. See [Radio play](#radio-play). |
 
@@ -498,7 +498,7 @@ A voice is a style, one of `alloy`, `echo`, `fable`, `onyx`, `nova` and `shimmer
 - each standing sound the answer's `heard` names, panned by the exit it comes through (east right, west left, the diagonals half way, others in the middle) and at twice the distance (6 dB quieter) from another place. One that stops this turn plays until the line telling it, and one that starts plays from that line;
 - footsteps on the floor when the visitor arrives, a door when a fastening in view changed, and, for each thing carried before and in view now, `drop.<material>.<floor>`.
 
-A place with no sound of its own where nothing is heard is silent. These are decisions: a 0.3 s pause before the first line (1 s when something happens first), and a second after the last.
+A place with no sound of its own where nothing is heard is silent. Footsteps, a door and a drop sound first, and the first line comes 0.3 s after the longest of them (0.3 s alone without them), and the place keeps sounding a second after the last line. These are decisions.
 
 ### The ready-made set
 

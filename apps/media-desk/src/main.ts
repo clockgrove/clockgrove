@@ -98,6 +98,9 @@ export interface MakingConfig {
 
 export class ConfigError extends Error {}
 
+/** From Assetgrove's `checkSpeech`: its gateway route reserves $0.01 for every line it checks. */
+export const MIN_CHECK_MICROUSD = 10_000;
+
 function json(text: string, name: string): unknown {
   try {
     return JSON.parse(text);
@@ -172,6 +175,11 @@ function readMaking(text: string): MakingConfig {
     if (!Number.isSafeInteger(maxMicrousd) || (maxMicrousd as number) <= 0)
       throw new ConfigError(
         `MEDIA_DESK_MAKING ${part} states maxMicrousd, a whole positive number of µUSD`,
+      );
+    // Assetgrove's `checkSpeech` refuses a cap under its own ceiling of $0.01 a line.
+    if (part === "check" && (maxMicrousd as number) < MIN_CHECK_MICROUSD)
+      throw new ConfigError(
+        `MEDIA_DESK_MAKING check states maxMicrousd of at least ${MIN_CHECK_MICROUSD}: Assetgrove's line check reserves that much`,
       );
     return { maxCostMicrousd: maxMicrousd as number };
   };
