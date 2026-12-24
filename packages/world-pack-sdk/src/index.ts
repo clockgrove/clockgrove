@@ -59,6 +59,10 @@ export type {
   PrivateGameCharacter,
   PrivateGameHoldings,
   PrivateGameRules,
+  SkillAct,
+  SkillOutcome,
+  SkillResult,
+  SkillTest,
   TirednessRule,
 } from "./game.js";
 export {
@@ -67,6 +71,7 @@ export {
   PRIVATE_GAME_VISITORS_CEILING,
   playedCharacter,
   playedCharacterMessage,
+  SKILL_RESULTS,
 } from "./game.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";

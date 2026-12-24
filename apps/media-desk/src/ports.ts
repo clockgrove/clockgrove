@@ -137,6 +137,35 @@ export interface Maker {
   make(request: MakeRequest, options: CallOptions): Promise<MakeAnswer<MadeMedia>>;
   read<T>(request: ReadRequest<T>, options: CallOptions): Promise<MakeAnswer<T | null>>;
 }
+/** One sound in a mix: `file` names its bytes, `start` is in seconds and `name` is the fact it stands for. */
+export interface MixPart {
+  readonly id: string;
+  readonly file: string;
+  readonly role: "bed" | "effect";
+  readonly start: number;
+  readonly name: string;
+}
+/** A mixed clip and, per part, when it sounds and the fact it stands for. */
+export interface MixedClip extends MadeMedia {
+  readonly transcript: readonly {
+    readonly id: string;
+    readonly start: number;
+    readonly end: number;
+    readonly name: string;
+  }[];
+}
+/**
+ * Mixes sounds the caller holds into one clip, locally and free. The same parts and bytes always
+ * give the same clip. `seconds` measures how long one sound file plays.
+ */
+export interface Mixer {
+  mix(
+    parts: readonly MixPart[],
+    files: ReadonlyMap<string, Uint8Array>,
+    options: CallOptions,
+  ): Promise<MixedClip>;
+  seconds(bytes: Uint8Array, options: CallOptions): Promise<number>;
+}
 /** The desk's answer to a making call: the maker's, or why the desk made no call. */
 export type Making<T> =
   | MakeAnswer<T>
@@ -232,6 +261,24 @@ export interface LedgerState {
    * desk started later still refuses it as a reference. A ledger saved before this field has none.
    */
   readonly playerMedia?: readonly string[];
+  /** Paintings that passed their check and that failed it, per world and painter model. */
+  readonly paintings?: readonly PaintingCount[];
+}
+export interface PaintingCount {
+  readonly world: string;
+  readonly model: string;
+  readonly passed: number;
+  readonly failed: number;
+}
+/** A painting kept for the moment it shows, by that moment's digest. */
+export interface StoredPainting extends MadeMedia {}
+/**
+ * The owner's shelf of paintings: each one that passed its check, under the digest of the moment
+ * it shows, so asking again for that moment returns it without another call.
+ */
+export interface PaintingShelf {
+  read(moment: string): Promise<StoredPainting | undefined>;
+  put(moment: string, painting: StoredPainting): Promise<void>;
 }
 export interface Ledger {
   load(): Promise<LedgerState | undefined>;
