@@ -223,6 +223,8 @@ import { storeDecisionEvidence } from "./decision-evidence.js";
 import { type DecisionRecorder, recordDecisionEvidence, utilityDriver } from "./decision-shadow.js";
 import { engineSpan } from "./engine-telemetry.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
+import { isGuestPrincipal } from "./guest-shared.js";
+import { readPlainLine } from "./guest-talk.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
@@ -241,8 +243,6 @@ import {
   type OwnerMailboxState,
   SPACE_MAILBOX_BOUNDS,
 } from "./mailbox.js";
-import { isGuestPrincipal } from "./guest-shared.js";
-import { readPlainLine } from "./guest-talk.js";
 import {
   guestActorCapabilities,
   readActorCommandPolicy,
@@ -4523,7 +4523,6 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         return {
           text: "Model unavailable. I could not finish this turn.",
           outcomeCode: "model_unavailable",
-          usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
         };
       const { stale, ...reply } = scriptedConversationReply(
         session,

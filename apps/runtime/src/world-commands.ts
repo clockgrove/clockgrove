@@ -808,7 +808,9 @@ export class PostgreSqlCommandOwner {
     const residents = guest
       ? view.entities
           .filter(({ id }) => {
-            const actor = state.document.state.entities.find((entity) => String(entity.objectId) === id);
+            const actor = state.document.state.entities.find(
+              (entity) => String(entity.objectId) === id,
+            );
             return (
               (actor?.conversationMode === "interpreted" ||
                 actor?.conversationMode === "cognitive") &&

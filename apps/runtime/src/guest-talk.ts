@@ -92,11 +92,15 @@ export function spokenLines(text: string): string[] {
   return lines.filter(validSpeechText);
 }
 
-/** What became of the resident's own attempt; the world's words, without the engine's prefix. */
+/**
+ * What became of the resident's own attempt. A refusal carries the world's words, without the
+ * engine's prefix; words that name an engine id (`wick.bettany`) are left out, as guests read names.
+ */
 export function residentAct(command: TalkCommandOutcome) {
   if (command.status === "committed") return { status: "done" as const };
   const reason = /^World command refused: (.*\s.*)$/su.exec(command.summary)?.[1];
-  return { status: "declined" as const, ...(reason !== undefined && { reason }) };
+  const said = reason !== undefined && !/\S\.\S/u.test(reason);
+  return { status: "declined" as const, ...(said && { reason }) };
 }
 
 /** The line the pack's author wrote for a resident with no other answer. */

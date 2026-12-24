@@ -122,15 +122,15 @@ export async function readGuestPerceptions(
                   },
                 }
               : speech
-              ? {
-                  category,
-                  speech: {
-                    speaker: publicVisitor(speech.speakerPersonaId),
-                    kind: speech.kind,
-                    text: speech.text,
-                  },
-                }
-              : { category, text: frame.description, ...subject };
+                ? {
+                    category,
+                    speech: {
+                      speaker: publicVisitor(speech.speakerPersonaId),
+                      kind: speech.kind,
+                      text: speech.text,
+                    },
+                  }
+                : { category, text: frame.description, ...subject };
             const { eventId, causationId } = source;
             if (eventIds) {
               evidence.set(eventId, {
