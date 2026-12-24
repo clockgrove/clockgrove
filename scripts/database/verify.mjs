@@ -21,6 +21,9 @@ const birthTables = [
   "birth_schedules",
   "birth_random_streams",
   "birth_cognitive_seed_refs",
+  "pack_births",
+  "world_start_rules",
+  "kept_worlds",
 ];
 
 // The migrator-owned dispatch lease functions. Only the runtime role may execute them.
@@ -427,6 +430,27 @@ async function verifyBirthSchema(tools, environment, worldsEmpty) {
   );
   if (counts.trim() !== "0")
     throw new Error("the baseline alone must leave the world birth tables empty");
+  // Expiry deletes a kept world from every table that names it or its timeline, or that hangs from
+  // such a table by a required foreign key (issue 2164).
+  const missed = await psqlQuery(
+    tools,
+    environment,
+    `WITH RECURSIVE bound(oid) AS (
+       SELECT c.oid FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND NOT a.attisdropped
+        WHERE c.relkind = 'r' AND c.relnamespace::regnamespace::text IN ('clockgrove', 'clockgrove_birth', 'clockgrove_mcp')
+          AND a.attname IN ('tenant_id', 'world_id', 'timeline_id')
+        GROUP BY c.oid HAVING bool_or(a.attname = 'tenant_id') AND count(*) > 1
+       UNION
+       SELECT k.conrelid FROM pg_constraint k JOIN bound ON k.confrelid = bound.oid
+        WHERE k.contype = 'f' AND NOT EXISTS (SELECT FROM pg_attribute a
+          WHERE a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey) AND NOT a.attnotnull))
+     SELECT string_agg(oid::regclass::text, ', ' ORDER BY 1) FROM bound
+      WHERE oid <> 'clockgrove_birth.kept_worlds'::regclass
+        AND strpos(pg_get_functiondef('clockgrove.delete_kept_worlds'::regproc),
+              'DELETE FROM ' || oid::regclass || ' ') = 0`,
+  );
+  if (missed.trim() !== "")
+    throw new Error(`clockgrove.delete_kept_worlds must also delete from: ${missed.trim()}`);
   if (worldsEmpty) {
     const worlds = await psqlQuery(tools, environment, "SELECT count(*) FROM clockgrove.worlds");
     if (worlds.trim() !== "0")

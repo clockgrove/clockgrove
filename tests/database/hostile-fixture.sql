@@ -115,7 +115,8 @@ BEGIN
     FOREACH birth_table IN ARRAY ARRAY[
       'pack_artifacts', 'pack_artifact_resources', 'provisioning_cases', 'pack_installations',
       'world_birth_states', 'birth_state_sections', 'birth_space_state', 'birth_schedules',
-      'birth_random_streams', 'birth_cognitive_seed_refs'
+      'birth_random_streams', 'birth_cognitive_seed_refs', 'pack_births', 'world_start_rules',
+      'kept_worlds'
     ] LOOP
       EXECUTE format(
         $q$INSERT INTO clockgrove_birth.%1$I
