@@ -15,8 +15,8 @@ import {
   inertRefusal,
   type PlayedAct,
   type PlayedReach,
-  playedAct,
   placeFacts,
+  playedAct,
   playedElements,
   playedKey,
 } from "./played-elements.js";

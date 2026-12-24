@@ -6,8 +6,8 @@ import {
   inertRefusal,
   type PlayedAct,
   type PlayedReach,
-  playedAct,
   placeFacts,
+  playedAct,
   playedElements,
 } from "./played-elements.js";
 import type { PrivateGameDefinition, Refusal } from "./private-game.js";

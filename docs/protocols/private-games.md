@@ -126,7 +126,7 @@ After each accepted action the journal holds one `perception` entry, `{kind, cau
 for each thing the player noticed in their room: a character's speech (`speech`), act (`act`),
 the tinker's arrival or departure (`arrived`, `left`) and the player's own `say`, from a speaker named
 `you`. `cause` is the position of the action. In a game whose author turned fire on, a fire's light, smoke
-or sound reaching the player as it begins is `{kind: "fire", sense, text}`, `sense` being `sight`,
+or sound reaching the player as it begins, or as they come to one already burning, is `{kind: "fire", sense, text}`, `sense` being `sight`,
 `smell` or `hearing` ([fire, water, heat and cold](../../packages/simulator/docs/private-game.md#fire-water-heat-and-cold)).
 
 Send `GET /perceptions?after=N&waitMs=M` to follow them. It answers
@@ -532,7 +532,7 @@ Use public handles for objects. All operands are strings.
 | bar | objectId, targetId |
 | claim | objectId |
 | allow | objectId, personId (the visitor the claimer lets damage it) |
-| restore | objectId (a broken or burned thing's pack id or name; the starter only; in a cave, a burned thing, from home) |
+| restore | objectId (a broken or burned thing's pack id or name; the starter only; in a cave, a burned thing, from home, or on a won shared board from anywhere) |
 
 The last six play [breakage](../../packages/simulator/docs/breakage.md): their refusals are the
 simulator's codes and reasons. In a game that allows harm, an answer carries `hurt` (`bruised` or
