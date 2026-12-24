@@ -220,29 +220,38 @@ it("lets a visitor of a shared cave call back what another holds, in their own w
   expect([after.refusal, after.ruling]).toEqual([left, undefined]);
 });
 
-async function sharedLighthouse(game: object = {}, facts: readonly object[] = []) {
-  const source = await lighthouseSource((policy) => ({
-    ...policy,
-    // A desk whose strike needs confirmation; the glass breaks under the hammer.
-    entities: policy.entities.map((entity) =>
-      entity.id === "beacon.desk" ? { ...entity, irreversibleUses: ["strike" as const] } : entity,
-    ),
-    game: {
-      visitors: { maximum: 2 },
-      points: [{ id: "lens", when: { kind: "moved", spaceId: "beacon.tower" } }],
-      win: { points: ["lens"] },
-      characters: [
-        {
-          id: "beacon.pilot",
-          placeId: "beacon.gallery",
-          persona: "The harbour pilot, who watches the gallery.",
-          speech: "Short and gruff.",
-          unavailable: "The Pilot only grunts.",
-        },
-      ],
-      ...game,
-    },
-  }));
+type Policy = ReturnType<typeof parseVisitorPolicy>;
+
+async function sharedLighthouse(
+  game: object = {},
+  facts: readonly object[] = [],
+  edit: (policy: Policy) => Policy = (policy) => policy,
+) {
+  const source = await lighthouseSource((seed) => {
+    const policy = edit(seed);
+    return {
+      ...policy,
+      // A desk whose strike needs confirmation; the glass breaks under the hammer.
+      entities: policy.entities.map((entity) =>
+        entity.id === "beacon.desk" ? { ...entity, irreversibleUses: ["strike" as const] } : entity,
+      ),
+      game: {
+        visitors: { maximum: 2 },
+        points: [{ id: "lens", when: { kind: "moved", spaceId: "beacon.tower" } }],
+        win: { points: ["lens"] },
+        characters: [
+          {
+            id: "beacon.pilot",
+            placeId: "beacon.gallery",
+            persona: "The harbour pilot, who watches the gallery.",
+            speech: "Short and gruff.",
+            unavailable: "The Pilot only grunts.",
+          },
+        ],
+        ...game,
+      },
+    };
+  });
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const built = await buildWorldPack(source, packPorts);
@@ -514,4 +523,65 @@ it("offers force on a way braced from its unseen side, and names nothing of what
   });
   expect([forced.refusal, forced.ruling?.act]).toEqual([undefined, force]);
   expect(bo.act({ kind: "move", exit: "south" }).refusal).toBeUndefined();
+});
+
+it("offers a grouped tool shown on its own in the light", async () => {
+  const tools = ["beacon.hammer", "beacon.axe-01"];
+  const { world, issuer } = await sharedLighthouse({}, [], (policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((space) =>
+      space.id === "beacon.hall"
+        ? { ...space, dark: true, exits: space.exits.map((exit) => ({ ...exit, lit: true })) }
+        : space,
+    ),
+    entities: policy.entities.map((item) =>
+      tools.includes(item.id)
+        ? { ...item, group: "tools", discoverBy: "touch" as const, toolUses: ["pry" as const] }
+        : item,
+    ),
+  }));
+  const ada = world.start(issuer, { name: "Ada" });
+  const joined = world.join(issuer, ada, { name: "Bo" });
+  if (!joined.ok) throw new Error(joined.refusal.reason);
+  const axe = id("visitor-object-9");
+  const menu = () => {
+    const asked = ada.referee({ action: "pry the south door open with the axe" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    return asked.request;
+  };
+  // The axe is found by touch in the dark hall, then carried into the lit gallery.
+  for (const action of [
+    { kind: "touch" },
+    { kind: "pickup", objectId: axe },
+    { kind: "move", exit: "north" },
+  ] satisfies GameAction[])
+    expect(ada.act(action).refusal).toBeUndefined();
+  expect(ada.read().inventory.map(({ id }) => id)).toEqual([axe]);
+  expect(menu().scene.things).toContainEqual(
+    expect.objectContaining({ id: axe, name: "Axe", carried: true }),
+  );
+  const force: GameAction = { kind: "force", target: "south", toolId: axe };
+  const claim: GameAction = { kind: "claim", objectId: axe };
+  const drop: GameAction = { kind: "drop", objectId: axe };
+  for (const act of [force, claim, drop])
+    expect(menu().offers).toContainEqual({ kind: "act", act });
+  expect(ada.availableActions()).toContainEqual(drop);
+  const ruled = (act: GameAction) =>
+    ada.act({ kind: "referee", action: "as I say", ruling: { kind: "act", act } });
+  expect(ruled(claim).ruling).toMatchObject({ changed: true, act: claim });
+  expect(ruled(force).ruling?.act).toEqual(force);
+});
+
+it("keeps a thing that reads only as its group off the list", async () => {
+  const { world, issuer } = await sharedLighthouse({}, [], (policy) => ({
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === "beacon.hammer" || item.id === "beacon.axe-01"
+        ? { ...item, group: "tools" }
+        : item,
+    ),
+  }));
+  const menu = world.start(issuer, { name: "Ada" }).referee({ action: "take a tool" });
+  if (!menu.ok) throw new Error(JSON.stringify(menu.refusal));
+  expect(JSON.stringify(menu.request.scene.things)).not.toMatch(/tools|visitor-group|Hammer|Axe/u);
 });
