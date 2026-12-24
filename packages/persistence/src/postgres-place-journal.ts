@@ -130,10 +130,12 @@ interface ActFences {
   readonly learned?: ReadonlyMap<string, HeldLearnedCognition>;
   readonly bringing?: LockedPartitionState["bringing"];
   readonly proposal?: ReturnType<typeof proposedEvaluation>;
+  /** What the act named and its read did not find: its refusal stands while it is still not there. */
+  readonly absent?: Readonly<{ item?: string; lead?: WorldLearningRead["lead"] }>;
 }
 
 /** What only this act looks up: what it names outside the place, read before it steps. */
-type ActEvidence = Pick<ActFences, "bringing" | "proposal"> &
+type ActEvidence = Pick<ActFences, "bringing" | "proposal" | "absent"> &
   Pick<LockedPartitionState, "witnessedLead">;
 
 /** The clock facts that change with an act; the admitted horizon changes only alone. */
@@ -160,6 +162,19 @@ interface QueuedAct {
   readonly reject: (error: unknown) => void;
 }
 
+/** An act from the moment it is first stepped until its caller has its answer, stepped again or not. */
+interface PendingAct {
+  readonly bytes: string;
+  /** The act's final answer. A {@link PlaceBatchStaleError} says that it ran alone and threw. */
+  readonly answer: Promise<JournalExecuteResult>;
+}
+
+/** One caller's act: what it holds for its exact retries once stepped, and whether it went alone. */
+interface OwnAct {
+  pending?: PendingAct & Pick<PromiseWithResolvers<JournalExecuteResult>, "resolve" | "reject">;
+  alone: boolean;
+}
+
 /** The batch was refused because the place moved on without this owner (CG040), or an act in it was
  * already decided (CG041). The owner reloads and steps its unanswered acts once more. */
 export class PlaceBatchStaleError extends Error {
@@ -167,8 +182,9 @@ export class PlaceBatchStaleError extends Error {
     readonly decidedCommandId?: string,
     /** The revision the place stood at, when PostgreSQL said. */
     readonly actual?: bigint,
-    /** An act of the batch reused a command ID with other bytes (CG001), and PostgreSQL does not say
-     * which: every act runs alone, so that act gets its own refusal and the others their answers. */
+    /** An act of the batch reused a command ID with other bytes (CG001) or has rows PostgreSQL does not
+     * take, and PostgreSQL does not say which: every act runs alone, so that act gets its own refusal
+     * and the others their answers. */
     readonly alone = false,
   ) {
     super(decidedCommandId ? `place act ${decidedCommandId} already decided` : "place_stale");
@@ -179,6 +195,16 @@ export class PlaceBatchStaleError extends Error {
 /** Runs `work` on a connection of its own: an owner that keeps no socket between invocations opens
  * one per load, write and lone act. */
 export type PlaceConnection = <T>(work: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
+
+/** What an act brings to the journal after its request. */
+type PlaceActArguments = [
+  step: WorldCommandStep,
+  learning?: WorldLearningRead,
+  changesetId?: string,
+  previewStep?: import("@clockgrove/application").PreviewRunFence,
+  visitorPolicy?: InstalledVisitorPolicy["policy"],
+  clockPolicyVersion?: bigint,
+];
 
 /** What one act brings beside its request: whom its commit notifies, the placement its caller was
  * routed under, a signal for the moment it is stepped into memory, and what counts its round trips. */
@@ -255,10 +281,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
   #incarnation = 0;
   #queue: QueuedAct[] = [];
   /** Acts stepped and not yet answered, by command ID. */
-  readonly #pending = new Map<
-    string,
-    { readonly bytes: string; readonly answer: Promise<JournalExecuteResult> }
-  >();
+  readonly #pending = new Map<string, PendingAct>();
   #writing: Promise<void> | undefined;
   /**
    * The database has no `commit_place_batch` (42883): code deployed ahead of its schema upgrade
@@ -363,7 +386,30 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     };
   }
 
+  /** Runs one act and gives its final answer to every exact retry that joined it meanwhile. */
   async #execute(
+    act: PlaceActOptions,
+    request: JournalExecuteRequest,
+    ...rest: PlaceActArguments
+  ): Promise<JournalExecuteResult> {
+    const own: OwnAct = { alone: false };
+    const settle = () => own.pending && this.#pending.delete(request.command.commandId);
+    try {
+      const result = await this.#decide(own, act, request, ...rest);
+      settle();
+      own.pending?.resolve(result);
+      return result;
+    } catch (error) {
+      settle();
+      // What a lone run throws is for its own caller (a paid call to make, say): a retry asks the
+      // committed rows itself.
+      own.pending?.reject(own.alone ? new PlaceBatchStaleError() : error);
+      throw error;
+    }
+  }
+
+  async #decide(
+    own: OwnAct,
     act: PlaceActOptions,
     request: JournalExecuteRequest,
     step: WorldCommandStep,
@@ -373,8 +419,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     visitorPolicy?: InstalledVisitorPolicy["policy"],
     clockPolicyVersion?: bigint,
   ): Promise<JournalExecuteResult> {
-    const alone = () =>
-      this.#runAlone(
+    const alone = () => {
+      own.alone = true;
+      return this.#runAlone(
         act,
         request,
         step,
@@ -384,6 +431,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         visitorPolicy,
         clockPolicyVersion,
       );
+    };
     if (
       this.#unbatched ||
       // A client inside an enclosing transaction commits when that transaction does, not here.
@@ -406,9 +454,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     ]);
     let evidence: ActEvidence | undefined;
     for (let stale = false; ; ) {
-      // An exact retry of an act still waiting for its batch gets that act's answer.
+      // An exact retry of an act still waiting for its answer gets that answer, however often the act
+      // is stepped again first.
       // Its lane goes free as the stepped act's did; it keeps its slot and deadline until the answer.
-      let waiting = this.#pending.get(request.command.commandId);
+      let waiting = own.pending ? undefined : this.#pending.get(request.command.commandId);
       if (waiting !== undefined && waiting.bytes !== bytes) {
         // Other bytes under a pending act's ID: whether the ID is taken is for the committed rows to
         // say once that act settles, since its write may yet fail and leave the ID unused.
@@ -420,7 +469,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       }
       if (waiting !== undefined) {
         act.stepped?.(0);
-        return waiting.answer;
+        try {
+          return await waiting.answer;
+        } catch (error) {
+          if (error instanceof PlaceBatchStaleError) return alone();
+          throw error;
+        }
       }
       while (this.#alone) await this.#alone.catch(() => undefined);
       let memory: PlaceMemory;
@@ -432,6 +486,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         throw error;
       }
       if (this.#alone || memory !== this.#memory) continue;
+      // The same command may have been stepped while this one waited: look again.
+      if (!own.pending && this.#pending.has(request.command.commandId)) continue;
       // Another place, or a precondition the memory does not meet: memory may be ahead of the
       // committed place (acts not yet written) or behind it (another writer), so only a lone command,
       // which finds a decided receipt first and then checks against committed rows, may answer.
@@ -455,8 +511,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         // others may have stepped meanwhile. What cannot be read is for the lone run to answer.
         try {
           evidence ??= await this.#evidence(act, request, learning);
-          if (evidence === undefined || !(await this.#lookUp(memory, act, request, asked, unread)))
-            return alone();
+          if (!(await this.#lookUp(memory, act, request, asked, unread))) return alone();
         } catch {
           return alone();
         }
@@ -511,13 +566,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         this.forget();
         return alone();
       }
-      const { bringing, proposal } = evidence;
+      const { bringing, proposal, absent } = evidence;
       const fences: ActFences = {
         ...(asked.caller === undefined ? {} : { caller: asked.caller }),
         ...(visiting === undefined ? {} : { reached: visiting.reached }),
         ...(learned.size === 0 ? {} : { learned }),
         ...(bringing === undefined ? {} : { bringing }),
         ...(proposal === undefined ? {} : { proposal }),
+        ...(absent === undefined ? {} : { absent }),
       };
       const after: WrittenPlace = {
         revision: memory.locked.revision,
@@ -558,14 +614,18 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
           reject,
         });
       });
-      this.#pending.set(request.command.commandId, { bytes, answer: queued });
+      if (own.pending === undefined) {
+        const { promise, resolve, reject } = Promise.withResolvers<JournalExecuteResult>();
+        // Nobody may have joined it.
+        promise.catch(() => undefined);
+        own.pending = { bytes, answer: promise, resolve, reject };
+        this.#pending.set(request.command.commandId, own.pending);
+      }
       this.#pump();
       act.stepped?.(performance.now() - stepStarted);
       try {
         return await queued;
       } catch (error) {
-        if (this.#pending.get(request.command.commandId)?.answer === queued)
-          this.#pending.delete(request.command.commandId);
         if (!(error instanceof PlaceBatchStaleError)) throw error;
         // Stale twice: another writer keeps moving the place. A lone command waits for its locks and
         // decides on committed rows, as today's journal does.
@@ -579,14 +639,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
 
   /**
    * What only this act names outside the place: the offer a Lead answers, a policy proposal's
-   * recorded evaluation, a bring's desk item. `undefined` when the offer or item is not there, or not
-   * yet: only the rows a lone command reads under its locks may answer that.
+   * recorded evaluation, a bring's desk item. An offer or item that is not there is `absent`: the act
+   * is refused for it, and its batch checks that it is still not there.
    */
   async #evidence(
     act: PlaceActOptions,
     request: JournalExecuteRequest,
     learning: WorldLearningRead | undefined,
-  ): Promise<ActEvidence | undefined> {
+  ): Promise<ActEvidence> {
     const { authorization, command } = request;
     const lead = learning?.lead;
     const item = command.type === "visitor.bring" ? namedDeskItem(command.payload) : undefined;
@@ -604,11 +664,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
           const witnessedLead = await asWorldOwner(client, authorization, scope, () =>
             readWitnessedLead(client, scope, lead),
           );
-          return witnessedLead && { witnessedLead };
+          return witnessedLead ? { witnessedLead } : { absent: { lead } };
         }
         if (item !== undefined) {
           const bringing = await readBringingItem(client, scope, item);
-          return bringing && { bringing };
+          return bringing ? { bringing } : { absent: { item } };
         }
         // A proposal nobody recorded is refused by its step, a decided refusal like any other.
         return (await proposalRecorded(client, request, false))
@@ -1124,7 +1184,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
         await act.notifier
           .notify(result, act.eventlessContinuation, "live", true, act.startingEntities)
           .catch(() => undefined);
-      this.#pending.delete(act.request.command.commandId);
       act.resolve(result);
     }
   }
@@ -1334,7 +1393,7 @@ function encodeAct(act: QueuedAct, reached: readonly ReachedVisitor[]): string {
     committed && append.clockPolicy !== undefined
       ? `,"clockPolicy":${JSON.stringify(encodeCanonicalNode(append.clockPolicy))}`
       : "";
-  const { caller, bringing, proposal } = fences;
+  const { caller, bringing, proposal, absent } = fences;
   const checks = JSON.stringify({
     ...(caller === undefined
       ? {}
@@ -1350,6 +1409,7 @@ function encodeAct(act: QueuedAct, reached: readonly ReachedVisitor[]): string {
       : { reached: reached.map(({ eventId, authorized }) => ({ event_id: eventId, authorized })) }),
     ...(bringing === undefined ? {} : { bringing }),
     ...(proposal === undefined ? {} : { proposal }),
+    ...(absent === undefined ? {} : { absent }),
     ...(writesVisitorEvidence(append.events) ? { evidence: true } : {}),
   }).slice(1, -1);
   return `{"authority":${authority},"commandType":${JSON.stringify(request.command.type)},"commandBytes":"${hex(request.commandBytes)}","basisRevision":"${act.basisRevision}","begin":${begin},"append":${encodeAppend(request, append)}${cognition}${graph}${clockPolicy}${checks && `,${checks}`}}`;
@@ -1572,7 +1632,13 @@ function placeFailure(error: unknown, request: JournalExecuteRequest): unknown {
       revision === undefined ? undefined : BigInt(revision),
     );
   }
-  if (code === "CG001" || code === UNDEFINED_FUNCTION)
+  // A reused command ID, or rows of one act that PostgreSQL refuses (a data exception, class 22, or an
+  // integrity violation, class 23), is that act's own failure, never its neighbours'.
+  if (
+    code === "CG001" ||
+    code === UNDEFINED_FUNCTION ||
+    (typeof code === "string" && /^2[23]/u.test(code))
+  )
     return new PlaceBatchStaleError(undefined, undefined, true);
   if (code === "CG041") {
     // A driver that keeps only the SQLSTATE (the runtime's Hyperdrive client) does not say which act

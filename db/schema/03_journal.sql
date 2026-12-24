@@ -81,7 +81,8 @@ BEGIN
       'invalid-input','invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent','group','unknown-target',
       'unknown-use','same-object','tool-unreachable','target-unreachable','tool-unsupported','target-unsupported',
       'missing-physics','unusable','already-opened','too-dark','not-light','state-condition',
-      'not-media','unplayable','no-player')
+      'not-media','unplayable','no-player',
+      'too-much','does-not-fit','too-laden','too-wide','no-footing','too-heavy-for-way','out-of-reach','unsteady')
   ) THEN
     RAISE EXCEPTION 'invalid visitor denial' USING ERRCODE = '22023';
   END IF;
@@ -751,8 +752,9 @@ $$;
 -- act another owner already decided refuses it too (CG041). Each act then runs `begin_command` and
 -- `append_command` under its own caller's authorization, so it writes exactly the rows a lone command
 -- writes. What an act read that can change without the place is checked again here, between the two:
--- a visitor's right to act and whom it reached, a policy proposal's evidence, a brought desk item, and
--- the version of the learned cognition the batch's decisions read.
+-- a visitor's right to act and whom it reached, a policy proposal's evidence, a brought desk item (or
+-- that an item or a Lead's perception is still not there), and the version of the learned cognition the
+-- batch's decisions read.
 CREATE FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_failure_stage text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql
     AS $$
@@ -903,6 +905,43 @@ BEGIN
             AND encode(sha256(convert_to(desk.words, 'UTF8')), 'hex') = v_act#>>'{bringing,wordsSha256}') THEN
       RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
         DETAIL = v_act#>>'{begin,commandId}';
+    END IF;
+    -- What an act named and its owner did not find is refused; one that has come since runs alone.
+    IF v_act#>'{absent,item}' IS NOT NULL AND EXISTS (
+         SELECT 1 FROM clockgrove.media_desk_items AS desk
+          WHERE desk.tenant_id = v_tenant AND desk.world_id = v_world
+            AND desk.item_id = v_act#>>'{absent,item}' AND desk.state IN ('kept', 'words')
+            AND desk.principal_id = clockgrove.runtime_principal_id()) THEN
+      RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
+        DETAIL = v_act#>>'{begin,commandId}';
+    END IF;
+    IF v_act#>'{absent,lead}' IS NOT NULL THEN
+      PERFORM set_config('app.privacy_ceiling', v_act#>>'{authority,ownerCeiling}', true),
+              set_config('app.world_step', v_world, true),
+              set_config('app.world_step_timeline', v_timeline, true);
+      -- As `readWitnessedLead` reads it.
+      IF EXISTS (
+           SELECT 1 FROM clockgrove.cognitive_events AS perceived
+             JOIN clockgrove.events AS offered ON offered.tenant_id = perceived.tenant_id
+              AND offered.event_id = perceived.payload->>'sourceEventId'
+            WHERE perceived.tenant_id = v_tenant AND perceived.world_id = v_world
+              AND perceived.timeline_id = v_timeline
+              AND perceived.actor_id = v_act#>>'{absent,lead,recipientId}'
+              AND perceived.event_id = v_act#>>'{absent,lead,perceptionId}'
+              AND perceived.event_type = 'PerceptionRecorded' AND perceived.schema_version = 2
+              AND perceived.payload->>'sourceEventType' = 'social.lead-offered'
+              AND perceived.payload->>'detailLevel' = 'full'
+              AND perceived.payload->'perceived'->>'actorId' = v_act#>>'{absent,lead,guideId}'
+              AND perceived.payload->'perceived'->>'targetId' = v_act#>>'{absent,lead,recipientId}'
+              AND offered.world_id = v_world AND offered.timeline_id = v_timeline
+              AND offered.partition_id = v_partition
+              AND offered.command_id = v_act#>>'{absent,lead,invitationId}'
+              AND offered.event_type = 'social.lead-offered') THEN
+        RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
+          DETAIL = v_act#>>'{begin,commandId}';
+      END IF;
+      PERFORM set_config('app.privacy_ceiling', v_act#>>'{authority,privacyCeiling}', true),
+              set_config('app.world_step', '', true), set_config('app.world_step_timeline', '', true);
     END IF;
     IF v_act ? 'proposal' THEN
       PERFORM 1 FROM clockgrove.run_steps AS step

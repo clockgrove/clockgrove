@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 20
-// test-claim: Visitor acts among standing sounds, and acts whose actors learned something, step on a place's memory and batch with the answers and rows today's journal writes, and a revoked visitor or a new belief refuses the batch that relied on it
+// test-claim: Visitor acts among standing sounds, and acts whose actors learned something, step on a place's memory and batch with the answers and rows today's journal writes, and whatever changed beside the place (a revoked visitor, a new belief, a desk item or perception that arrived) refuses the batch that relied on it, its retries included
 import {
   executeWorldCommand,
   type JournalExecuteResult,
@@ -91,8 +91,10 @@ function recording(client: PostgreSqlClient) {
   };
 }
 
-/** Joins, moves, takes, gifts, words, lights and refusals by two visitors in a dark place that hums,
- * and a character who boxes the light. `at` marks an act that names the revision it expects. */
+const DESK_ITEM = "11111111-2222-4333-8444-555555555555";
+
+/** Joins, moves, takes, gifts, words, lights and refusals by two visitors in a dark place that hums
+ * and weighs what they carry, and a character who boxes the light. `at` marks an act that names the revision it expects. */
 function visit(alice: Visitor) {
   const to = { kind: "persona", personaId: alice.personaId };
   const sense = (kind: string, target?: string) => ({
@@ -120,6 +122,26 @@ function visit(alice: Visitor) {
       input: { kind: "give", objectId: "visitor-object-9", recipient: to },
       at: true,
     },
+    { key: "heave", input: { kind: "pickup", objectId: "beacon.hammer" }, at: true },
+    { key: "alice-hears", by: alice, type: "visitor.sense", input: sense("listen") },
+    {
+      key: "cram",
+      by: alice,
+      input: {
+        kind: "placeInContainer",
+        objectId: "visitor-object-9",
+        containerId: "beacon.chest",
+      },
+      at: true,
+    },
+    { key: "squeeze", by: alice, input: "north", at: true },
+    { key: "nothing-kept", type: "visitor.bring", input: { item: DESK_ITEM } },
+    {
+      key: "put-down",
+      by: alice,
+      input: { kind: "drop", objectId: "visitor-object-9" },
+      at: true,
+    },
     { key: "say", by: alice, type: "visitor.say", input: { text: "Thank you" } },
     { key: "up", by: alice, input: "north", at: true },
     { key: "far", type: "visitor.whisper", input: { text: "Gone?", recipient: to } },
@@ -141,8 +163,8 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await withDisposableDatabase(async (expectedFixture: DatabaseFixture) => {
       const [place, today] = [
-        await visitorFixture(fixture, "dark"),
-        await visitorFixture(expectedFixture, "dark"),
+        await visitorFixture(fixture, "dark-carrying"),
+        await visitorFixture(expectedFixture, "dark-carrying"),
       ];
       const people = [place, today];
       let alice!: Visitor;
@@ -215,7 +237,21 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
         const refused = settled.flatMap((answer, index) =>
           answer.outcome === "rejected" ? [steps[index]!.key] : [],
         );
-        expect(refused).toEqual(["lost", "unheard", "give-again", "far"]);
+        const code = (value: unknown) => (value as { refusal: { code: string } }).refusal.code;
+        const codes = settled.flatMap(({ outcome, value }) =>
+          outcome === "rejected" ? [code(value)] : [],
+        );
+        expect(refused).toEqual([
+          "lost",
+          "unheard",
+          "give-again",
+          "heave",
+          "cram",
+          "squeeze",
+          "nothing-kept",
+          "far",
+        ]);
+        expect(codes.slice(3, 7)).toEqual(["too-much", "does-not-fit", "too-wide", "absent"]);
         // The hum stopped and came back for both visitors, and for nobody sent away.
         const hearers = (world: Visitors, command: string) =>
           world.sql(`SELECT string_agg(DISTINCT payload->>'principalId', ',' ORDER BY payload->>'principalId')
@@ -223,9 +259,11 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
         expect(await hearers(place, "light")).toBe("alice,reader");
         expect(JSON.parse(await written(place.sql))).toEqual(JSON.parse(await written(today.sql)));
 
-        // Alice is sent away beside the place: the batch that counted on her hearing is refused, and
-        // the act is stepped again on what is true now.
-        await place.sql(revoke("alice"));
+        // Alice is sent away beside the place while the write waits: the batch that counted on her
+        // hearing is refused, and the act is stepped again on what is true now. Its exact retry, which
+        // joined it before that, gets the same answer.
+        const sentAway = Promise.withResolvers<void>();
+        held = sentAway.promise;
         const last = {
           key: "unbox",
           type: "containment.remove",
@@ -239,7 +277,24 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
         const revision = BigInt(
           await place.sql("SELECT revision FROM clockgrove.partition_states"),
         );
-        expect((await run(place, unbox, revision, journal)).outcome).not.toBe("rejected");
+        const twice = [];
+        for (let caller = 0; caller < 2; caller += 1) {
+          const stepped = Promise.withResolvers<void>();
+          const answer = run(
+            place,
+            unbox,
+            revision,
+            journal.forAct({ stepped: () => stepped.resolve() }),
+          );
+          answer.catch(() => undefined);
+          twice.push(answer);
+          await Promise.race([stepped.promise, answer]);
+        }
+        await place.sql(revoke("alice"));
+        sentAway.resolve();
+        const [first, retried] = await Promise.all(twice);
+        expect(first!.outcome).not.toBe("rejected");
+        expect(untimed(retried)).toBe(untimed(first));
         expect(await hearers(place, "unbox")).toBe("reader");
         expect([sent.loads(), sent.lone()]).toEqual([2, 0]);
         // A visitor sent away gets the refusal a lone command gives, and nothing is written.
@@ -251,8 +306,129 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
             "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id='alice-back'",
           ),
         ).toBe("0");
+
+        // The photo reaches the desk after its bring was refused for want of it, and before that
+        // refusal is written: only the committed rows answer, and they have it.
+        const arrived = Promise.withResolvers<void>();
+        const stepped = Promise.withResolvers<void>();
+        held = arrived.promise;
+        const loneBefore = sent.lone();
+        const bring = { key: "kept", type: "visitor.bring", input: { item: DESK_ITEM } };
+        const late = run(place, bring, null, journal.forAct({ stepped: () => stepped.resolve() }));
+        await Promise.race([stepped.promise, late]);
+        await place.sql(`INSERT INTO clockgrove.media_desk_items(tenant_id,world_id,item_id,principal_id,kind,state,words)
+          VALUES ('${place.target.tenantId}','${place.target.worldId}','${DESK_ITEM}','reader','photo','words','A pier.')`);
+        arrived.resolve();
+        expect(code((await late).value)).toBe("policy-denied");
+        expect(sent.lone()).toBe(loneBefore + 1);
       });
     });
+  });
+});
+
+it("batches the refusal of a Lead nobody perceived, and accepts one perceived before that is written", async () => {
+  const world = await testWorld("fixture/reference");
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    await applyMigrations(fixture.tools, fixture.environment);
+    const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+    await withClient(fixture.environment, async (reader) =>
+      withClient(fixture.environment, async (raw) => {
+        const sent = recording(raw);
+        const committed: JournalExecuteResult[] = [];
+        let beforeWrite: (() => Promise<unknown>) | undefined;
+        const journal = new PostgreSqlPlaceJournal(sent.client, {
+          ownerGeneration: 0n,
+          notifier: {
+            notify: async (result) => {
+              committed.push(result);
+            },
+          },
+          testHooks: {
+            beforeWrite: async () => {
+              await beforeWrite?.();
+            },
+          },
+        });
+        // The owner's ports, on their own connection, carry the world's perception policy.
+        const ports = new PostgreSqlCommandOwner(reader).behaviorPorts(provisioned.authorization, {
+          ...provisioned.partition.target,
+          spaceId: provisioned.partition.route.spaceId,
+        });
+        const act = async (key: string, actor: string, type: string, payload: object) => {
+          const revision = await truthOf(fixture)(
+            "SELECT revision FROM clockgrove.partition_states",
+          );
+          const base = advanceCommand(world, key, 0n, BigInt(revision));
+          return executeWorldCommand(
+            commandRequest(provisioned, {
+              ...base,
+              type,
+              attribution: {
+                ...base.attribution,
+                effectiveActorId: actor,
+              } as typeof base.attribution,
+              payload: { schemaVersion: 1, ...payload },
+            }),
+            { journal, ...ports },
+          );
+        };
+        // The first full day, when both seek the den.
+        const day = await executeWorldCommand(
+          commandRequest(
+            provisioned,
+            advanceCommand(world, "day", 8_726_400_000n, null, {
+              maxInputs: 1024,
+              maxEvents: 4096,
+            }),
+          ),
+          { journal, ...ports },
+        );
+        expect(day.outcome).toBe("committed");
+        const perceive = () =>
+          withClient(fixture.environment, (client) =>
+            recordCommittedPerceptions(
+              client,
+              new PostgreSqlArtifactStore(client),
+              committed.shift()!,
+            ),
+          );
+        const { learned } = await perceive();
+        journal.learnedChanged(learned ?? []);
+        const offer = { recipientId: "fixture.companion", destinationId: "fixture.den" };
+        const offered = await act("offer", "fixture.dependent", "social.lead", offer);
+        expect(offered.outcome, untimed(offered)).toBe("committed");
+        const follow = { guideId: "fixture.dependent", invitationId: "offer" };
+        const early = await act("early", "fixture.companion", "social.lead", follow);
+        expect(early.value).toMatchObject({
+          status: "refused",
+          refusal: { code: "precondition-failed", path: "payload.invitationId" },
+        });
+        expect([sent.loads(), sent.lone(), journal.actsWritten]).toEqual([1, 0, 3]);
+        // The companion perceives the offer while the refusal waits for its write.
+        beforeWrite = async () => {
+          expect(await perceive()).toMatchObject({ recorded: true, continue: false });
+        };
+        const late = await act("late", "fixture.companion", "social.lead", follow);
+        expect(late.outcome, untimed(late)).toBe("committed");
+        expect([sent.lone(), journal.actsWritten]).toEqual([1, 3]);
+        // Rows PostgreSQL does not take are one act's own failure: the batch's acts each run alone.
+        beforeWrite = async () => {
+          throw Object.assign(new Error("invalid visitor denial"), { code: "22023" });
+        };
+        const spared = ["rain", "more-rain"].map((key, index) =>
+          executeWorldCommand(
+            commandRequest(provisioned, {
+              ...advanceCommand(world, key, 0n, null),
+              type: "world.weather.set",
+              payload: { schemaVersion: 2, rainIntensity: 1000 + index },
+            }),
+            { journal, ...ports },
+          ),
+        );
+        for (const answer of await Promise.all(spared)) expect(answer.outcome).toBe("committed");
+        expect([sent.lone(), journal.actsWritten]).toEqual([3, 3]);
+      }),
+    );
   });
 });
 
