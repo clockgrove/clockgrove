@@ -28,6 +28,7 @@ import {
   canonicalBytes,
   commandFamily,
   computePayloadHash,
+  consolidationCadenceOf,
   createTimelineClockPolicy,
   decodeCanonicalNode,
   decodeGenesisClockPolicy,
@@ -223,14 +224,18 @@ function decodeStoredPartitionState(
   };
 }
 
-/** Encodes `append` for `append_command`; `held` is the world's rows as stored before the act. */
+/**
+ * Encodes `append` for `append_command`; `held` gives the world's rows as stored before the act, read
+ * only when the act does not name the rows it changed.
+ */
 export function encodeAppend(
   request: JournalExecuteRequest,
   append: WorldCommandAppend,
-  held: readonly EncodedStateRow[],
+  held: () => readonly EncodedStateRow[],
 ): string {
   const state = append.state;
-  const changed = state === undefined ? undefined : stateRowChanges(held, state.rows);
+  const changed =
+    state === undefined ? undefined : (append.rowChanges ?? stateRowChanges(held(), state.rows));
   return encodeSchedules({
     commandId: request.command.commandId,
     outcome: append.outcome,
@@ -341,7 +346,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     let lockWaitMs: number | undefined;
     // What the step handed to `append_command`; unset when the command was already decided.
     let written: WorldCommandAppend | undefined;
-    let startingEntities: LockedPartitionState["document"]["state"]["entities"] | undefined;
+    let startingEntities: (() => LockedPartitionState["document"]["state"]["entities"]) | undefined;
     let eventlessContinuation: EventlessContinuationCommit | undefined;
     let learnedFailure: LearnedReadFailure | undefined;
     const family = commandFamily(request.command);
@@ -603,7 +608,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           // A state written before issue 483 embeds its cognition: its first command moves it to the
           // partition's private record, and the state it writes is physical.
           const embedded = encodePartitionCognition(locked.document.state);
-          startingEntities = locked.document.state.entities;
+          const { entities } = locked.document.state;
+          startingEntities = () => entities;
           const writer = {
             commandId: request.command.commandId,
             principalId: request.authorization.principalId,
@@ -896,9 +902,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         }
         const appendCommand = () =>
           this.client.query(`SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`, [
-            encodeAppend(
-              request,
-              append,
+            encodeAppend(request, append, () =>
               decodeStateRows(record(opened.aggregate, "partition state").rows),
             ),
             appendStage,
@@ -1001,25 +1005,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     }
 
     if (written?.perceptions !== undefined && result.outcome !== "rejected") {
-      const route = request.route;
-      const state = written.state;
+      const consolidationCadence = consolidationCadenceOf(request, written);
       result = {
         ...result,
         perceptions: written.perceptions,
-        ...(route === undefined || state === undefined || written.continuation != null
-          ? {}
-          : {
-              consolidationCadence: {
-                scope: {
-                  tenantId: request.command.target.tenantId,
-                  worldId: request.command.target.worldId,
-                  timelineId: request.command.target.timelineId,
-                  spaceId: route.spaceId,
-                },
-                simulationTime: state.simulationTime,
-                rows: state.rows,
-              },
-            }),
+        ...(consolidationCadence && { consolidationCadence }),
       };
     }
     if (this.testHooks.afterCommit || this.notifier)

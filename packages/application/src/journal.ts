@@ -140,7 +140,7 @@ export interface JournalPostCommitNotifier {
     /** True only for a fresh append. Stored outcomes can also send reconciliation hints. */
     newlyCommitted?: boolean,
     /** Routes active before this command may have been interrupted or replaced by commit time. */
-    startingEntities?: LockedPartitionState["document"]["state"]["entities"],
+    startingEntities?: () => LockedPartitionState["document"]["state"]["entities"],
   ): Promise<void>;
 }
 

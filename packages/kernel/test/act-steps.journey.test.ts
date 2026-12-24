@@ -771,3 +771,44 @@ it("an act whose staging fails and is rolled back still reports what it read and
   // The rollback finished, so the live world takes the act again.
   expect(executeWorldKernel(move, { mode: "production", live }).ok).toBe(true);
 });
+
+it("a live world gives an earlier version, puts acts back, moves its clock and forks", async () => {
+  const base = await yard();
+  const live = openLiveWorld(worldOf(base.partition.state, 400), base.pack.pack);
+  const born = live.version();
+  const { stateHash } = live;
+  const move = (world: LiveWorld, act: number) => {
+    const input = settle(base, world.current, "den-mouth", [act % 9, 1], `act-${act}`, "zone");
+    const outcome = executeWorldKernel(input, { mode: "production", live: world });
+    if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+    return outcome.result;
+  };
+  const hold = live.hold();
+  // More acts than a chain of versions keeps, with nobody reading the whole state between them.
+  for (let act = 0; act < 600; act += 1) move(live, act);
+  expect(live.steps().materialized).toBe(0);
+  expect(hold.changes().map(({ table, key }) => [table, key])).toEqual([
+    ["thing", "den-mouth"],
+    ["world", "header"],
+  ]);
+  const moved = live.version();
+  expect(worldStateFingerprint(live.state)).toBe(live.stateHash);
+
+  const fork = live.fork();
+  live.moveClock((live.current.simulationTime + 5n) as typeof live.current.simulationTime);
+  // The place an act ran on can be read from its result, which no copy of the result holds.
+  const result = move(fork, 7);
+  expect(result.place!.entities.map(({ objectId }) => objectId)).toContain("den-mouth");
+  expect(result.place!.entities.length).toBeLessThan(10);
+  expect(Object.keys(result)).not.toContain("place");
+  expect(live.current.simulationTime).toBe(fork.current.simulationTime + 5n);
+  expect(live.state.revision).toBe(fork.current.revision - 1n);
+  hold.undo();
+  expect(live.stateHash).toBe(stateHash);
+  same(live.state, born.state());
+  expect(moved.state().revision).toBe(born.state().revision + 600n);
+  expect(() => live.moveClock(-1n as never)).toThrow("never moves back");
+  expect(worldStateFingerprint(fork.state)).toBe(fork.stateHash);
+  move(live, 1);
+  expect(worldStateFingerprint(live.state)).toBe(live.stateHash);
+});

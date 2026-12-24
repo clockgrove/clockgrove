@@ -1,0 +1,198 @@
+// test-tier: 0
+// test-seconds: 5
+// test-claim: an act on a partition its owner keeps live gives what the same act gives on the decoded partition, and a refused or thrown one leaves the live world as it was
+import { createWorldState, parseSpatialRegion } from "@clockgrove/domain";
+import { serializeNamedRandomState } from "@clockgrove/kernel";
+import { expect, it } from "vitest";
+import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
+import {
+  decodePartitionState,
+  encodePartitionState,
+  executeWorldCommand,
+  LivePartition,
+  stateRowChanges,
+  type WorldCommandAppend,
+  type WorldCommandStep,
+} from "../src/index.js";
+import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
+
+const base = await scenarioInput(scenarios.weather);
+const behavior = base.pack.pack;
+const start = base.partition.state;
+const frame = { frameId: "zone-ground", frameVersion: 1 };
+const physics = {
+  movable: true,
+  mass: 320,
+  material: "granite",
+  shape: "sphere",
+  breakable: false,
+};
+const den = start.entities.find(({ objectId }) => objectId === "den-mouth")!;
+const birth = createWorldState({
+  ...start,
+  spatialRegions: [
+    parseSpatialRegion({
+      ...frame,
+      regionId: "yard",
+      version: 1,
+      shape: { kind: "rectangle", min: [-10n, -10n], max: [10n, 10n] },
+    }),
+  ],
+  entities: [
+    ...start.entities.map((entity) => (entity === den ? { ...den, physics } : entity)),
+    { ...den, objectId: "nailed-down", archetypeId: "reference.weather@1", physics },
+  ],
+} as never);
+const scope = {
+  ...FIXTURE_SCOPE,
+  tenantId: start.tenantId,
+  worldId: start.worldId,
+  timelineId: start.timelineId,
+  partitionId: start.partitionId,
+  spaceId: den.spaceId,
+};
+const perception = {
+  policyVersion: "yard.perception@1",
+  actors: ["subject"],
+  modality: "sight",
+  modalities: {},
+  policy: {
+    version: 3,
+    modalities: [{ modality: "sight", range: 20000 }],
+    access: [],
+    attention: [],
+    occlusions: [],
+    subscribers: [],
+    viewers: [],
+  },
+};
+const visitorPolicy = {
+  entities: [{ id: "den-mouth" }, { id: "nailed-down" }],
+  mobility: {
+    archetypes: [
+      { id: "reference.shelter", mobility: "space" },
+      { id: "reference.weather", mobility: "anchored" },
+    ],
+  },
+};
+
+type Act = readonly [type: string, payload: object, later?: bigint | undefined];
+const settle = (objectId: string, x: number, later?: bigint): Act => [
+  "object.move_within_space",
+  { schemaVersion: 1, objectId, pose: { ...frame, coordinates: [String(x), "1"] } },
+  later,
+];
+const rain = (rainIntensity: number): Act => [
+  "world.weather.set",
+  { schemaVersion: 2, rainIntensity },
+];
+const advance = (hours: bigint): Act => [
+  "world.advance",
+  {
+    schemaVersion: 1,
+    targetTime: birth.simulationTime + hours * 3_600_000n,
+    maxInputs: 1024,
+    maxEvents: 1024,
+  },
+];
+
+/** `act` stepped on `document`, kept `live` or not, at a time `later` than the stored state's. */
+async function step(
+  id: string,
+  [type, payload, later]: Act,
+  document: LivePartition["document"],
+  live?: LivePartition,
+): Promise<WorldCommandAppend> {
+  const { revision, simulationTime } = live?.head ?? document.state;
+  const request = fixtureRequest(scope, id, []);
+  let append!: WorldCommandAppend;
+  await executeWorldCommand(
+    {
+      ...request,
+      ...(later === undefined ? {} : { runAt: simulationTime + later }),
+      command: {
+        ...request.command,
+        schemaVersion: 1,
+        type,
+        payload,
+        expected: { partitionRevision: revision },
+        attribution: {
+          ...request.command.attribution,
+          principalId: scope.principalId,
+          effectiveActorId: scope.principalId,
+        },
+      },
+    } as never,
+    {
+      behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => visitorPolicy },
+      perception: { policyFor: async () => perception },
+      journal: {
+        executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
+          append = run({
+            document,
+            ...(live === undefined ? {} : { live }),
+            schedules: [],
+            coveredHeadSequence: 0n,
+            revision,
+            packContentHash: behavior.contentHash,
+          });
+          return { value: append.stableResult, events: [], projectionDelta: null };
+        },
+      },
+    } as never,
+  );
+  return append;
+}
+
+it("steps the same acts to the same writes and perceptions, live or decoded", async () => {
+  const randomState = serializeNamedRandomState(base.randomState);
+  let document: LivePartition["document"] = {
+    state: birth,
+    schedules: base.schedules,
+    randomState,
+  };
+  let stored = encodePartitionState(document);
+  const live = new LivePartition(document);
+  const outcomes: string[] = [];
+  // Decisions are due at once, so a client act a second on has to wait for them.
+  const early = settle("den-mouth", 9, 1_000n);
+  await expect(step("early", early, document)).rejects.toThrow("work is pending");
+  await expect(step("early", early, live.document, live)).rejects.toThrow("work is pending");
+  live.settle(false);
+  for (const [index, act] of [
+    settle("den-mouth", 2),
+    rain(4_000),
+    settle("nailed-down", 4),
+    advance(2n),
+    settle("den-mouth", 3, 1_000n),
+    settle("den-mouth", 500),
+    settle("den-mouth", 5),
+    advance(5n),
+    advance(1n),
+  ].entries()) {
+    const plain = await step(`act-${index}`, act, document);
+    const onLive = await step(`act-${index}`, act, live.document, live);
+    const { state, rowChanges, perceiverSpaces, ...rest } = onLive;
+    const { state: decoded, ...expected } = plain;
+    expect(rest).toEqual(expected);
+    outcomes.push(onLive.outcome);
+    live.settle(onLive.outcome === "committed");
+    if (decoded !== undefined) {
+      expect({ ...state!, rows: state!.rows }).toEqual(decoded);
+      expect(rowChanges).toEqual(stateRowChanges(stored.rows, decoded.rows));
+      expect(perceiverSpaces).toEqual(new Map([["subject", den.spaceId]]));
+      document = decodePartitionState(decoded);
+      stored = decoded;
+    }
+    expect(encodePartitionState(live.document)).toEqual(stored);
+  }
+  // The nailed-down shelter, the spot outside the yard and the time already past are refused.
+  expect(outcomes.flatMap((outcome, index) => (outcome === "rejected" ? [index] : []))).toEqual([
+    2, 5, 8,
+  ]);
+
+  // An act the journal does not take is put back, whatever it had already changed.
+  await step("dropped", settle("den-mouth", 7), live.document, live);
+  live.settle(false);
+  expect(encodePartitionState(live.document)).toEqual(stored);
+});

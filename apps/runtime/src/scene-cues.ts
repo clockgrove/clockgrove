@@ -63,7 +63,8 @@ export function collectSceneCues(
   limit: number,
   events: JournalExecuteResult["events"],
   input?: Pick<WorldCommandInput, "command" | "effect">,
-  startingEntities: WorldState["entities"] = [],
+  /** Read only for a cue that needs them: a place owner puts them together on the first call. */
+  startingEntities: () => WorldState["entities"] = () => [],
 ): void {
   const expiresAt = new Date(now() + 2_000).toISOString();
   const paths = new Map<string, MovementRecord>();
@@ -116,7 +117,7 @@ export function collectSceneCues(
     // A single commit can cross several regions and arrive before the next projection.
     if (automatic) {
       if (!indexed) {
-        for (const { movement } of startingEntities) {
+        for (const { movement } of startingEntities()) {
           if (movement?.status === "active") paths.set(movement.movementId, movement);
         }
         indexed = true;
@@ -143,7 +144,7 @@ export function collectSceneCues(
         const entity =
           "object" in payload
             ? payload.object
-            : startingEntities.find((candidate) => candidate.objectId === objectId);
+            : startingEntities().find((candidate) => candidate.objectId === objectId);
         if (entity) {
           const { movement, pose: origin } = entity;
           const coordinates =

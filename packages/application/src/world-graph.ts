@@ -291,6 +291,11 @@ function projectEvent(
   }
 }
 
+/** Whether events of `type` project anything; those that do not need no entities read for them. */
+export function projectsToGraph(type: string): boolean {
+  return GRAPH_PROJECTION.some((entry) => entry.eventType === type);
+}
+
 /**
  * The projection of committed kernel events, in commit order. `entities` holds the world's entities
  * before the first event (`worldGraphEntities`) and gains those the events create.
