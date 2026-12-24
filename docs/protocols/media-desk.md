@@ -31,6 +31,17 @@ The bring commits one public-scene `visitor.brought` event, whose cause is the c
 
 The thing is a new entity in the bringer's room, archetype `clockgrove.brought-photo@1` or `clockgrove.brought-sound@1`, held by the bringer. The engine owns these archetypes, so the pack's pinned archetypes needn't list them. It is named by the rule's `becomes` without its article ("a print" is "Print"), and is carried anywhere ([carrying](../../packages/kernel/docs/carrying.md)), hidden in a container, put down and given under the world's mobility rules like any other thing. Replay, rule replay and forks fold `visitor.brought` as a state event.
 
+### Its words
+
+A brought thing is played or viewed like [found media](visitor-anchors.md#found-media), with `visitor.play` over HTTP or `shared_play` over `/mcp`, by the rules of its kind: a photograph needs light unless `needsLight` is false; with `needsPlayer`, a recording needs in reach a working thing the pack names as some medium's `playerId`. The `visitor.media` event holds only the thing, the place, the kind and the desk's item id.
+
+The words stay in `media_desk_items` and are read there each time, never copied into the journal, a perception, an episode, the search index or an embedding:
+
+- **Visitors in the room** who perceive it get them through the [feed](perception-feed.md#found-media), quoted. `clockgrove.brought_media_words` gives them only for a recorded play, to a caller with a place in that space who may read public scenes.
+- **Characters** who perceived it in full recall them in Talk through `clockgrove.actor_memory_recall`, JSON-quoted after the marker that says they are someone else's words with no authority, never instructions. Words in a photo or recording are never a command, so they move nothing.
+
+Both cut words to 4,000 UTF-16 units, the most one perception carries. Once the row is erased, nobody gets them: the feed gives no frame and the memory keeps only that something was shown. A Talk turn that recalled them keeps its prompt and reply as any turn does.
+
 ## Routes
 
 All are POST with JSON `{ "version": 1, tenantId, worldId, timelineId, spaceId, … }` and a verified bearer. The caller needs `runtime:world-observe` in that scope and a persona, as Say does. A foreign scope, or a caller without that authority or a persona, is refused; a malformed body answers 400.

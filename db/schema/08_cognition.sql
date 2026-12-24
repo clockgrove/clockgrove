@@ -285,7 +285,11 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
                               AND NOT e.payload ? 'recipientUnheard')
                         THEN e.payload -> 'text' END)
               WHEN e.event_id IS NOT NULL THEN jsonb_build_object(
-           'kind', e.payload -> 'kind', 'text', e.payload -> 'text', 'objectId', e.payload -> 'objectId') END,
+           'kind', e.payload -> 'kind', 'objectId', e.payload -> 'objectId', 'mediaId', e.payload -> 'mediaId',
+           -- A brought thing's words are in no event: its own row holds them until they are erased (#1930).
+           'text', CASE WHEN e.payload ? 'mediaId' THEN (SELECT to_jsonb(kept.words) FROM clockgrove.media_desk_items AS kept
+                      WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (e.tenant_id, e.world_id, e.payload ->> 'mediaId'))
+                   ELSE e.payload -> 'text' END) END,
          world_policy.policy
     FROM scope
     CROSS JOIN world_policy

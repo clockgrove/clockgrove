@@ -47,6 +47,10 @@ export async function visitorSource(variant?: VisitorVariant, soundCount = 1) {
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const bytes = encodeResource({
       ...visitors,
+      // A photo here needs no light: it can be seen in the dark gallery.
+      spaces: visitors.spaces.map((space) =>
+        space.id === "beacon.gallery" ? { ...space, dark: true } : space,
+      ),
       bringing: {
         level: "words",
         photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 9 },

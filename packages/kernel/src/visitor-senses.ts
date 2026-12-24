@@ -490,9 +490,9 @@ export function visitorInView(
 
 type Media = NonNullable<Item["media"]>;
 
-/** Whether making a medium out takes light: photographs, films and `needsLight` recordings. */
+/** Whether making a medium out takes light: what it says, else photographs and films do. */
 export function mediumNeedsSight(media: Media) {
-  return media.kind !== "recording" || media.needsLight === true;
+  return media.needsLight ?? media.kind !== "recording";
 }
 
 /** One room, or every room the visitor may enter. A room is wrapped, so no room id means the world. */

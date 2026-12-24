@@ -1,3 +1,4 @@
+import { perceivedWords } from "@clockgrove/application";
 import {
   describePerception,
   PERCEPTION_MODALITIES,
@@ -97,11 +98,15 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow): string 
   const source = object(recall.source);
   if (type === "VisitorSpeech") return speechText(indexed, source);
   const kind = text(source?.kind);
-  const words = typeof source?.text === "string" ? source.text : undefined;
+  const said = typeof source?.text === "string" ? source.text : undefined;
   const objectId = text(source?.objectId);
-  if (!kind || words === undefined || !objectId) return indexed;
+  // A brought thing whose words were erased leaves only the indexed text.
+  if (!kind || said === undefined || !objectId) return indexed;
+  const brought = text(source?.mediaId) !== undefined;
+  const words = brought ? perceivedWords(said) : said;
   const holder = policy.entities.find(({ id }) => id === objectId)?.name ?? "something";
-  return `${indexed}. I ${modality === "sound" ? "heard" : "saw"} a ${kind} at ${holder}; its words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
+  const from = brought ? "a visitor brought" : `at ${holder}`;
+  return `${indexed}. I ${modality === "sound" ? "heard" : "saw"} a ${kind} ${from}; its words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
 }
 
 const SPEECH_ACTS: Readonly<Record<string, (speaker: string) => string>> = {

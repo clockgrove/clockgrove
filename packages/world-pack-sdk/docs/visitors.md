@@ -60,7 +60,9 @@ far a search reaches.
 `photograph` and `recording` each name what the file becomes here (`becomes`, at most 80
 characters), whether it `needsLight` (photograph) or `needsPlayer` (recording), how many one visitor
 may bring (`perVisitor`) and how many the world takes in all (`worldTotal`). Both counts are
-positive integers and `perVisitor` is at most `worldTotal`. Neither kind is the default.
+positive integers and `perVisitor` is at most `worldTotal`. Neither kind is the default. With
+`needsPlayer`, name at least one [medium's `playerId`](#found-media): any such thing plays a brought
+recording, and in a world without one nothing does.
 
 Optional `filters` turns on `violence`, `hate` and `badLanguage` with an editable list of `words`,
 each listed once ignoring case. All are off by default. They add to the fixed checks

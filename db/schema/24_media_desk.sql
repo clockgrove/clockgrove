@@ -22,3 +22,20 @@ CREATE POLICY media_desk_item_sender ON clockgrove.media_desk_items
   USING (clockgrove.has_runtime_context(tenant_id) AND principal_id = clockgrove.runtime_principal_id())
   WITH CHECK (clockgrove.has_runtime_context(tenant_id) AND principal_id = clockgrove.runtime_principal_id());
 GRANT SELECT, INSERT, DELETE ON clockgrove.media_desk_items TO clockgrove_runtime;
+
+-- The words of the brought photo or recording a visitor.media event showed (issue 1930), for a caller
+-- in that event's space who may read public scenes. The table's policy shows a row only to its
+-- sender, but everyone who perceives the thing learns its words. NULL once they were erased.
+CREATE FUNCTION clockgrove.brought_media_words(t text, w text, tl text, played_event text) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT kept.words
+    FROM clockgrove.events AS played
+    JOIN clockgrove.media_desk_items AS kept
+      ON (kept.tenant_id, kept.world_id, kept.item_id) = (played.tenant_id, played.world_id, played.payload ->> 'mediaId')
+   WHERE (played.tenant_id, played.world_id, played.timeline_id, played.event_id) = (t, w, tl, played_event)
+     AND played.event_type = 'visitor.media' AND played.privacy_class = 'public_scene'
+     AND clockgrove.runtime_can_access(t, 'public_scene')
+     AND clockgrove.runtime_space_caller(t, w, tl, played.space_id)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.brought_media_words(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.brought_media_words(text,text,text,text) TO clockgrove_runtime;
