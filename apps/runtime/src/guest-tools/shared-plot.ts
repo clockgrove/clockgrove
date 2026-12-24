@@ -4,7 +4,7 @@ import { defineSharedTool } from "./shared-play.js";
 defineSharedTool({
   name: "shared_plot",
   description:
-    "Your open plot: the one you hold, or with `plotId` one you hold or help on. Holding none and naming none, returns `plot: null` and `open`: each open plot's `id`, `name`, `placeId` and whether it is `free` to claim. Returns its holder and helpers, the crop's stage, food and wetness, the water in its can and the food in its basket, and `report.lines`: what happened to it after `since` (simulation milliseconds; by default since you claimed it), latest 64, and `offers`: the open trades you made or were offered.",
+    "Your open plot: the one you hold, or with `plotId` one you hold or help on. Holding none and naming none, returns `plot: null` and `open`: each open plot's `id`, `name`, `placeId` and whether it is `free` to claim. Returns its holder and helpers, the crop's stage, food and wetness, the water in its can, the food in its basket, the `seeds` in its store and whether it is `fallow` (cleared, ready to plant), and `report.lines`: what happened to it after `since` (simulation milliseconds; by default since you claimed it), latest 64, `sources`: the wells and barrels where it grows, each with its `water`, to fill its can from, and `offers`: the open trades you made or were offered.",
   properties: { token: text, plotId: text, since: text },
   optional: ["plotId", "since"],
   readOnly: true,

@@ -226,7 +226,7 @@ it("yields seed at harvest and starts with a stock, every seed journaled", async
   });
   expect(stores.filter((store) => store.journaled !== store.held)).toEqual([]);
   expect(stores.filter((store) => store.plotId.startsWith("wick.plot-green"))).toEqual(
-    [1, 2, 3, 4].map((n) => ({ plotId: `wick.plot-green-${n}`, journaled: 0, held: 0 })),
+    [1, 2, 3, 4].map((n) => ({ plotId: `wick.plot-green-${n}`, journaled: 1, held: 1 })),
   );
   expect(plotOf(monthly, "wick.plot-corwin").seeds).toBe(6);
 });
@@ -475,6 +475,6 @@ it("replays a month of replanting and refilling", async () => {
   // The run replays its own journal; the committed hash, from an earlier run, pins the state.
   expect(run.replay.matches).toBe(true);
   expect(run.finalStateHash).toBe(
-    "91af104ca89a0885f9f2e5ef6ee7545dd616175225c92acaf2d3cfb895af6025",
+    "07124f969be26c6cf4d93ed5e5fc549c4b85c97f931d3b2d066d5f340d16f0cb",
   );
 });

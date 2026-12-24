@@ -156,9 +156,20 @@ export type VisitorPlotFact =
       plantId: string;
       toObjectId: string;
       quantity: number;
+      /** The seed added to the plot's store; absent when the plot yields none. */
+      seeds?: number;
     }>
   | Readonly<{
-      action: "plot-plant";
+      action: "plot-fill";
+      personaId: string;
+      plotId: string;
+      fromObjectId: string;
+      /** The plot's can. */
+      toObjectId: string;
+      quantity: number;
+    }>
+  | Readonly<{
+      action: "plot-clear" | "plot-plant";
       personaId: string;
       plotId: string;
       plantId: string;

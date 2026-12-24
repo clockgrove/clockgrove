@@ -6,6 +6,8 @@ import { createSimulatorPackPorts, runScenario } from "@clockgrove/simulator";
 import { buildWorldPack, decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
+import { describeScene } from "../src/actor-model.js";
+import { livingSceneOf } from "../src/observation.js";
 import { discoverableOpenPlots } from "../src/visitor-plot.js";
 
 // Wickerfold's open plots as the runtime reads them back: what a guest may discover, and a plot
@@ -115,4 +117,32 @@ it("replays a harvest at the time it was decided, after the live clock moved on"
   });
   expect(basket(replayed)).toEqual(basket(live.state));
   expect({ ...replayed, revision: live.state.revision }).toEqual(live.state);
+});
+
+it("tells a grower the ids and state its own tending commands need, and a stranger none", async () => {
+  const state = await stateAt(12n * 86_400_000n);
+  const scope = {
+    tenantId: state.tenantId,
+    worldId: state.worldId,
+    timelineId: state.timelineId,
+    spaceId: "wick.village",
+  } as Parameters<typeof livingSceneOf>[0];
+  const digest = (actorId: string, told?: WorldBehaviorPolicy) =>
+    describeScene(livingSceneOf(scope, state), state, {
+      actorId,
+      ...(told !== undefined && { policy: told }),
+    }).digest.split("\n");
+  const bettany = digest("wick.bettany", policy);
+  expect(bettany).toEqual(
+    expect.arrayContaining([
+      "Plot wick.plot-bettany (yours): spent, ready to clear; 1 seed in its store.",
+      "You carry wick.basket-bettany, holding 0 food.",
+      "You carry wick.can-bettany, holding 10 water.",
+      "Water is drawn, standing beside it, from wick.barrel-lane, wick.barrel-row, wick.well.",
+    ]),
+  );
+  expect(bettany.filter((line) => line.startsWith("Plot "))).toHaveLength(1);
+  // Neither someone with no plot nor a world whose policy is not given hears of any.
+  for (const lines of [digest("wick.weathervane", policy), digest("wick.bettany")])
+    expect(lines.filter((line) => /^(Plot|You carry|Water is) /u.test(line))).toEqual([]);
 });

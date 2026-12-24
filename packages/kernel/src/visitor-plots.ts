@@ -1,6 +1,7 @@
 import {
   type ContainmentPayload,
   createWorldState,
+  cropSpent,
   DomainValidationError,
   openPlotHolderInPlace,
   PLOT_MAX_HELPERS,
@@ -19,6 +20,7 @@ import {
 import {
   transferAvailablePath,
   transferBatchPath,
+  vesselCapacity,
   wateredWetness,
   worldContinuousAt,
 } from "./world.js";
@@ -34,12 +36,9 @@ export type VisitorPlotAction =
     }
   | { readonly kind: "plot-water"; readonly plotId: string; readonly quantity: number }
   | { readonly kind: "plot-harvest"; readonly plotId: string; readonly quantity: number }
-  | { readonly kind: "plot-plant"; readonly plotId: string };
-
-/** What a holder may let a visitor helper do: `PLOT_USES` without the growers' clear and plant. */
-const VISITOR_USES: readonly PlotUse[] = PLOT_USES.filter(
-  (use) => use === "harvest" || use === "water",
-);
+  | { readonly kind: "plot-clear"; readonly plotId: string }
+  | { readonly kind: "plot-plant"; readonly plotId: string }
+  | { readonly kind: "plot-fill"; readonly plotId: string; readonly sourceObjectId: string };
 
 export interface PlotVisitor {
   readonly personaId: string;
@@ -61,7 +60,14 @@ export type VisitorPlotRefusalCode =
   | "short"
   | "full"
   | "misplaced"
-  | "growing";
+  | "growing"
+  | "fallow"
+  | "occupied"
+  | "no-seed"
+  | "not-source"
+  | "not-vessel"
+  | "too-far"
+  | "empty";
 
 export type VisitorPlotDecision =
   | { readonly ok: true; readonly fact: VisitorPlotFact; readonly state: WorldState }
@@ -96,14 +102,14 @@ function decide(
   action: VisitorPlotAction,
 ): VisitorPlotFact | Refusal {
   const plot = policy.plots?.entries.find((entry) => entry.id === action.plotId);
-  const plant = plot === undefined ? undefined : entityOf(state, plot.plantId);
+  const crop = plot === undefined ? undefined : entityOf(state, plot.plantId);
   const cursor = state.plots?.find((entry) => entry.plotId === action.plotId);
-  if (plot === undefined || cursor === undefined || !active(plant))
+  if (plot === undefined || cursor === undefined || !active(crop))
     return refuse("unknown-plot", "There is no such plot.");
   if (plot.ownerActorId !== undefined)
     return refuse("not-open", `${plot.name} belongs to a grower.`);
   const { personaId } = visitor;
-  const here = visitor.spaceId === plant.spaceId;
+  const here = visitor.spaceId === crop.spaceId;
   const notHere = refuse("not-here", `You must be where ${plot.name} grows.`);
   switch (action.kind) {
     case "plot-claim":
@@ -119,8 +125,11 @@ function decide(
       if (!isName(action.personaId) || action.personaId === personaId)
         return refuse("invalid-helper", "Name someone else to help you.");
       const uses = [...new Set(action.uses)].sort();
-      if (!uses.every((use) => (VISITOR_USES as readonly string[]).includes(use)))
-        return refuse("invalid-uses", "A helper may water, harvest or both.");
+      if (!uses.every((use) => (PLOT_USES as readonly string[]).includes(use)))
+        return refuse(
+          "invalid-uses",
+          "A helper may clear, harvest, plant or water, and nothing else.",
+        );
       const helpers = cursor.helpers ?? [];
       if (
         uses.length > 0 &&
@@ -140,8 +149,11 @@ function decide(
       };
     }
     case "plot-water":
-    case "plot-harvest": {
-      const use: PlotUse = action.kind === "plot-water" ? "water" : "harvest";
+    case "plot-harvest":
+    case "plot-clear":
+    case "plot-plant":
+    case "plot-fill": {
+      const use = USES[action.kind];
       if (cursor.holderPersonaId === undefined)
         return refuse("not-allowed", `${plot.name} has no holder; claim it first.`);
       if (!allowed(cursor, personaId, use))
@@ -150,20 +162,28 @@ function decide(
           `${plot.name} is held by someone who has not allowed you to ${use} it.`,
         );
       if (!here) return notHere;
+      if (action.kind === "plot-clear") return clear(policy, state, plot, cursor, personaId);
+      if (action.kind === "plot-plant") return plant(policy, state, plot, cursor, personaId);
+      if (action.kind === "plot-fill")
+        return fill(policy, state, plot, personaId, action.sourceObjectId);
       const { quantity } = action;
       if (!Number.isSafeInteger(quantity) || quantity <= 0)
         return refuse("invalid-quantity", "Give a whole number of at least one.");
-      return use === "water"
+      return action.kind === "plot-water"
         ? water(policy, state, plot, personaId, quantity)
-        : harvest(state, plot, personaId, quantity);
+        : harvest(state, plot, cursor, personaId, quantity);
     }
-    case "plot-plant":
-      if (cursor.holderPersonaId !== personaId)
-        return refuse("not-holder", `Only the holder of ${plot.name} may plant it.`);
-      if (!here) return notHere;
-      return plantAgain(policy, state, plot, personaId);
   }
 }
+
+/** The use each tending action needs: whoever may water a plot may also fill its can. */
+const USES = {
+  "plot-water": "water",
+  "plot-fill": "water",
+  "plot-harvest": "harvest",
+  "plot-clear": "clear",
+  "plot-plant": "plant",
+} as const satisfies Partial<Record<VisitorPlotAction["kind"], PlotUse>>;
 
 /** A can or basket a visitor uses must still be in place: in the plant's space, outside every actor. */
 function misplaced(
@@ -187,35 +207,86 @@ function settledGrowth(policy: WorldBehaviorPolicy, state: WorldState, plantId: 
   return integrated === undefined ? null : { ...integrated, integratedAt: state.simulationTime };
 }
 
-/**
- * Plant a spent crop again: one that holds no food and has no yielding stage left. Its growth
- * restarts at the first stage; the food it yields later is that stage's journaled yield.
- */
-function plantAgain(
+/** Clear a spent crop, as the kernel's `plot.clear` does: spoiled, or picked with no yield to come. */
+function clear(
   policy: WorldBehaviorPolicy,
   state: WorldState,
   plot: PlotDeclaration,
+  cursor: PlotState,
   personaId: string,
 ): VisitorPlotFact | Refusal {
-  const stages = policy.ecology?.plants.find((entry) => entry.objectId === plot.plantId)?.stages;
-  const entry = state.ecology?.plants.find((value) => value.objectId === plot.plantId);
-  const food = entityOf(state, plot.plantId)?.resource?.quantity ?? 0;
-  if (
-    stages === undefined ||
-    entry === undefined ||
-    food > 0 ||
-    stages.slice(entry.stage + 1).some((stage) => stage.yield !== undefined)
-  )
+  if (cursor.fallow === true) return refuse("fallow", `${plot.name} is already clear.`);
+  if (!cropSpent(policy, state, plot.plantId))
     return refuse(
       "growing",
-      `${plot.name} is still growing or holds food; plant it again once it is spent.`,
+      `${plot.name} is still growing or holds food; clear it once its crop is spent.`,
     );
+  return {
+    action: "plot-clear",
+    personaId,
+    plotId: plot.id,
+    plantId: plot.plantId,
+    growth: settledGrowth(policy, state, plot.plantId),
+  };
+}
+
+/** Plant a cleared plot with one seed from its store, as the kernel's `plot.plant` does. */
+function plant(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  plot: PlotDeclaration,
+  cursor: PlotState,
+  personaId: string,
+): VisitorPlotFact | Refusal {
+  if (cursor.fallow !== true)
+    return refuse("occupied", `${plot.name} already has a crop; clear it before planting.`);
+  if ((cursor.seeds ?? 0) < 1) return refuse("no-seed", `${plot.name} has no seed left to plant.`);
   return {
     action: "plot-plant",
     personaId,
     plotId: plot.id,
     plantId: plot.plantId,
     growth: settledGrowth(policy, state, plot.plantId),
+  };
+}
+
+/**
+ * Fill the plot's can from a declared source, by the amount the kernel's `water.draw` would move. A
+ * visitor has a place but no position in it, so beside a source means in the same space.
+ */
+function fill(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  plot: PlotDeclaration,
+  personaId: string,
+  sourceObjectId: string,
+): VisitorPlotFact | Refusal {
+  const declared = policy.plots?.water;
+  const source = entityOf(state, sourceObjectId);
+  if (
+    declared === undefined ||
+    !declared.sources.includes(sourceObjectId) ||
+    !active(source) ||
+    source.resource?.kind !== "water"
+  )
+    return refuse("not-source", "That is not a well or barrel you can draw from.");
+  const away = misplaced(state, plot, "waterObjectId");
+  if (away !== undefined) return away;
+  const can = entityOf(state, plot.waterObjectId!);
+  if (!active(can) || !declared.vessels.some((vessel) => vessel.objectId === can.objectId))
+    return refuse("not-vessel", `The watering can at ${plot.name} cannot be filled.`);
+  if (source.containment?.containerId !== undefined || source.spaceId !== can.spaceId)
+    return refuse("too-far", "You are too far from that to draw from it.");
+  if (source.resource.quantity === 0) return refuse("empty", "There is no water left in that.");
+  const room = vesselCapacity(policy, can.objectId) - can.resource!.quantity;
+  if (room <= 0) return refuse("full", `The watering can at ${plot.name} is already full.`);
+  return {
+    action: "plot-fill",
+    personaId,
+    plotId: plot.id,
+    fromObjectId: source.objectId,
+    toObjectId: can.objectId,
+    quantity: Math.min(source.resource.quantity, room),
   };
 }
 
@@ -253,13 +324,16 @@ function water(
   };
 }
 
-/** The same transfer checks as the kernel's `plot.harvest`, into the plot's basket. */
+/** The same transfer and seed checks as the kernel's `plot.harvest`, into the plot's basket. */
 function harvest(
   state: WorldState,
   plot: PlotDeclaration,
+  cursor: PlotState,
   personaId: string,
   quantity: number,
 ): VisitorPlotFact | Refusal {
+  if (cursor.fallow === true)
+    return refuse("fallow", `${plot.name} is clear; there is nothing to harvest.`);
   const basket = entityOf(state, plot.foodObjectId!);
   const away = misplaced(state, plot, "foodObjectId");
   if (away !== undefined) return away;
@@ -279,6 +353,9 @@ function harvest(
     transferAvailablePath(state, transfer) !== undefined
   )
     return refuse("full", `The basket at ${plot.name} cannot take that now.`);
+  const seeds = quantity * (plot.seedsPerFood ?? 0);
+  if (!Number.isSafeInteger((cursor.seeds ?? 0) + seeds))
+    return refuse("full", `${plot.name} cannot store that much seed.`);
   return {
     action: "plot-harvest",
     personaId,
@@ -286,6 +363,7 @@ function harvest(
     plantId: plot.plantId,
     toObjectId: basket.objectId,
     quantity,
+    ...(seeds === 0 ? {} : { seeds }),
   };
 }
 
@@ -365,96 +443,15 @@ export function applyVisitorPlotFact(state: WorldState, fact: VisitorPlotFact): 
         return fail("helperPersonaId", "invalid helper");
       }
     }
-    case "plot-plant": {
-      if (cursor.holderPersonaId !== fact.personaId) fail("personaId", "not the holder");
-      const food = entityOf(state, fact.plantId)?.resource?.quantity ?? 0;
-      if (food > 0) fail("plantId", "the plant holds food");
-      let next = state;
-      try {
-        if (fact.growth !== null)
-          next = reduce(next, fact.personaId, fact.growth.integratedAt, {
-            type: "growth.integrated",
-            payload: fact.growth,
-          } as Pick<WorldEvent, "type" | "payload">);
-      } catch (error) {
-        if (error instanceof DomainValidationError) fail("action", error.message);
-        throw error;
-      }
-      const plants = next.ecology?.plants ?? [];
-      if (!plants.some((entry) => entry.objectId === fact.plantId))
-        fail("plantId", "not an ecology plant");
-      try {
-        return createWorldState({
-          ...next,
-          ecology: {
-            ...next.ecology!,
-            plants: plants.map((entry) =>
-              entry.objectId === fact.plantId ? { ...entry, stage: 0, growingMs: 0n } : entry,
-            ),
-          },
-          revision: state.revision,
-          simulationTime: state.simulationTime,
-        });
-      } catch (error) {
-        if (error instanceof DomainValidationError) fail("plantId", error.message);
-        throw error;
-      }
-    }
     case "plot-water":
-    case "plot-harvest": {
-      const use: PlotUse = fact.action === "plot-water" ? "water" : "harvest";
+    case "plot-harvest":
+    case "plot-clear":
+    case "plot-plant":
+    case "plot-fill": {
+      const use = USES[fact.action];
       if (cursor.holderPersonaId === undefined) fail("plotId", "the plot has no holder");
       if (!allowed(cursor, fact.personaId, use)) fail("personaId", `not allowed to ${use}`);
-      const holderId = fact.action === "plot-water" ? fact.fromObjectId : fact.toObjectId;
-      const source = entityOf(
-        state,
-        fact.action === "plot-water" ? fact.fromObjectId : fact.plantId,
-      );
-      if (
-        !Number.isSafeInteger(fact.quantity) ||
-        fact.quantity <= 0 ||
-        source?.resource === undefined ||
-        source.resource.quantity < fact.quantity
-      )
-        fail("quantity", "insufficient quantity");
-      if (entityOf(state, holderId) === undefined)
-        fail(fact.action === "plot-water" ? "fromObjectId" : "toObjectId", "unknown holder");
-      let next = state;
-      try {
-        if (fact.action === "plot-harvest") {
-          next = reduce(next, fact.personaId, state.simulationTime, {
-            type: "resource.transferred",
-            payload: {
-              fromObjectId: fact.plantId,
-              toObjectId: fact.toObjectId,
-              kind: "food",
-              quantity: fact.quantity,
-            },
-          } as Pick<WorldEvent, "type" | "payload">);
-        } else {
-          if (fact.growth !== null)
-            next = reduce(next, fact.personaId, fact.growth.integratedAt, {
-              type: "growth.integrated",
-              payload: fact.growth,
-            } as Pick<WorldEvent, "type" | "payload">);
-          // The reducer reads only the plot, plant, holder, quantity and wetness; `actorId` is
-          // required by the event shape and never reaches the state.
-          next = reduce(next, fact.personaId, next.simulationTime, {
-            type: "plot.watered",
-            payload: {
-              plotId: fact.plotId,
-              actorId: fact.personaId,
-              fromObjectId: fact.fromObjectId,
-              plantId: fact.plantId,
-              quantity: fact.quantity,
-              wetness: fact.wetness,
-            },
-          } as Pick<WorldEvent, "type" | "payload">);
-        }
-      } catch (error) {
-        if (error instanceof DomainValidationError) fail("action", error.message);
-        throw error;
-      }
+      const next = tend(state, fact);
       return createWorldState({
         ...next,
         revision: state.revision,
@@ -462,4 +459,79 @@ export function applyVisitorPlotFact(state: WorldState, fact: VisitorPlotFact): 
       });
     }
   }
+}
+
+type TendingFact = Extract<VisitorPlotFact, { action: keyof typeof USES }>;
+
+/** The state after a tending fact's events, each through the reducer a grower's command uses. */
+function tend(state: WorldState, fact: TendingFact): WorldState {
+  if ("quantity" in fact) {
+    const source = entityOf(
+      state,
+      fact.action === "plot-harvest" ? fact.plantId : fact.fromObjectId,
+    );
+    if (
+      !Number.isSafeInteger(fact.quantity) ||
+      fact.quantity <= 0 ||
+      source?.resource === undefined ||
+      source.resource.quantity < fact.quantity
+    )
+      fail("quantity", "insufficient quantity");
+    if ("toObjectId" in fact && entityOf(state, fact.toObjectId) === undefined)
+      fail("toObjectId", "unknown holder");
+  }
+  let next = state;
+  const step = (type: WorldEvent["type"], payload: unknown, at = state.simulationTime) => {
+    next = reduce(next, fact.personaId, at, { type, payload } as Pick<
+      WorldEvent,
+      "type" | "payload"
+    >);
+  };
+  if ("growth" in fact && fact.growth !== null && fact.growth.objectId !== fact.plantId)
+    fail("growth", "growth of another plant");
+  // The reducers read no actor from a plot event; its shape requires `actorId`.
+  const { plotId, personaId: actorId } = fact;
+  try {
+    if ("growth" in fact && fact.growth !== null)
+      step("growth.integrated", fact.growth, fact.growth.integratedAt);
+    switch (fact.action) {
+      case "plot-water":
+        step("plot.watered", {
+          plotId,
+          actorId,
+          fromObjectId: fact.fromObjectId,
+          plantId: fact.plantId,
+          quantity: fact.quantity,
+          wetness: fact.wetness,
+        });
+        break;
+      case "plot-fill":
+      case "plot-harvest":
+        step("resource.transferred", {
+          fromObjectId: fact.action === "plot-fill" ? fact.fromObjectId : fact.plantId,
+          toObjectId: fact.toObjectId,
+          kind: fact.action === "plot-fill" ? "water" : "food",
+          quantity: fact.quantity,
+        });
+        if (fact.action === "plot-harvest" && fact.seeds !== undefined)
+          step("plot.seeds-gathered", {
+            plotId,
+            actorId,
+            plantId: fact.plantId,
+            quantity: fact.seeds,
+          });
+        break;
+      case "plot-clear":
+      case "plot-plant":
+        step(fact.action === "plot-clear" ? "plot.cleared" : "plot.planted", {
+          plotId,
+          actorId,
+          plantId: fact.plantId,
+        });
+    }
+  } catch (error) {
+    if (error instanceof DomainValidationError) fail("action", error.message);
+    throw error;
+  }
+  return next;
 }

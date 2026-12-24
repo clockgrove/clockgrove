@@ -1,0 +1,114 @@
+// test-tier: 0
+// test-seconds: 20
+// test-claim: In a live world Wickerfold's AI growers, each through its own Talk, let a neighbour plant,
+//  clear and replant a spoiled plot, water, and refill a can from the barrel that goes down as much
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+import {
+  bundleLocalWorker,
+  type LocalDatabaseFixture,
+  type LocalWorldReady,
+} from "../local/world.js";
+import { HOUR, STILE, serving, wickerfold } from "./wickerfold-world.js";
+
+/** Has `actor` propose `command` through its own Talk, as a member asks it to. */
+function talking(world: LocalWorldReady) {
+  const post = async (route: string, fields: object) => {
+    const response = await fetch(`${world.origin}${route}`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${world.player.credential}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ version: 1, ...world.scope, ...fields }),
+    });
+    const body = await response.json();
+    if (response.status !== 200)
+      throw new Error(`${route} ${response.status} ${JSON.stringify(body)}`);
+    return body;
+  };
+  const sessions = new Map<string, string>();
+  return async (actorId: string, key: string, type: string, fields: object) => {
+    if (!sessions.has(actorId))
+      sessions.set(
+        actorId,
+        decodeConversationSession(await post("/v1/runtime/conversations/create", { actorId }))
+          .sessionId,
+      );
+    const { command } = decodeTalkReceipt(
+      await post("/v1/runtime/talk", {
+        sessionId: sessions.get(actorId),
+        messageId: key,
+        text: `fixture:use world.command ${JSON.stringify({ type, actorId, ...fields })}`,
+      }),
+    );
+    return `${key} ${command?.status}${command?.code ? ` ${command.code}` : ""}`;
+  };
+}
+
+it("lets Wickerfold's AI growers clear, replant and refill through their own Talk", {
+  timeout: 300_000,
+}, async ({ onTestFinished }) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "wickerfold-growers-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const workerScript = bundleLocalWorker(directory);
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const serve = serving(fixture, workerScript, wickerfold, path.join(directory, "games"));
+    await serve("provision", async (world, call) => {
+      const advance = async (throughMs: number) => {
+        const response = await fetch(world.clock.advance, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${world.owner.credential}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ ...world.scope, throughMs }),
+        });
+        expect(await response.json()).toMatchObject({ complete: true });
+      };
+      // A guest holding a plot reads how much water the barrels hold.
+      const { token } = (await call("shared_join")).value;
+      await call("shared_commons", { token, kind: "plot-claim", plotId: STILE });
+      const laneWater = async () =>
+        (
+          (await call("shared_plot", { token })).value.sources as { id: string; water: number }[]
+        ).find((source) => source.id === "wick.barrel-lane")!.water;
+
+      // Left alone, Bettany's bed grows on rain and has spoiled by day twelve. She allows Corwin to
+      // plant it, clears it herself, and he plants its starting seed.
+      await advance(288 * HOUR);
+      const talk = talking(world);
+      const bed = { plotId: "wick.plot-bettany" };
+      const allow = { ...bed, granteeActorId: "wick.corwin", uses: ["plant"] };
+      expect([
+        await talk("wick.corwin", "not-yet", "plot.plant", bed),
+        await talk("wick.bettany", "allow", "plot.grant", allow),
+        await talk("wick.bettany", "occupied", "plot.plant", bed),
+        await talk("wick.bettany", "clear", "plot.clear", bed),
+        await talk("wick.corwin", "plant", "plot.plant", bed),
+      ]).toEqual([
+        "not-yet refused precondition_failed",
+        "allow committed",
+        "occupied refused precondition_failed",
+        "clear committed",
+        "plant committed",
+      ]);
+
+      // Merrow, beside the Lantern Lane barrel, waters by one through Talk and refills.
+      const merrow = { plotId: "wick.plot-merrow", fromObjectId: "wick.can-merrow" };
+      const draw = { sourceObjectId: "wick.barrel-lane", vesselObjectId: "wick.can-merrow" };
+      const lane = await laneWater();
+      expect([
+        await talk("wick.merrow", "full", "water.draw", draw),
+        await talk("wick.merrow", "water", "plot.water", merrow),
+        await talk("wick.merrow", "draw", "water.draw", draw),
+      ]).toEqual(["full refused precondition_failed", "water committed", "draw committed"]);
+      expect(await laneWater()).toBe(lane - 1);
+    });
+  });
+});

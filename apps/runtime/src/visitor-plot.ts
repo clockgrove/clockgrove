@@ -109,8 +109,11 @@ function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): A
           payload: { actorId, plotId: fact.plotId, quantity: fact.quantity },
         },
       ];
+    case "plot-clear":
+      return [{ type: "plot.cleared", simulationTime, payload: { actorId, plotId: fact.plotId } }];
     case "plot-plant":
       return [{ type: "plot.planted", simulationTime, payload: { actorId, plotId: fact.plotId } }];
+    case "plot-fill":
     case "plot-harvest":
       return [
         {
@@ -118,12 +121,21 @@ function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): A
           simulationTime,
           payload: {
             actorId,
-            fromObjectId: fact.plantId,
+            fromObjectId: fact.action === "plot-fill" ? fact.fromObjectId : fact.plantId,
             toObjectId: fact.toObjectId,
-            kind: "food",
+            kind: fact.action === "plot-fill" ? "water" : "food",
             quantity: fact.quantity,
           },
         },
+        ...(fact.seeds === undefined
+          ? []
+          : [
+              {
+                type: "plot.seeds-gathered",
+                simulationTime,
+                payload: { actorId, plotId: fact.plotId, quantity: fact.seeds },
+              },
+            ]),
       ];
     case "trade-accept": {
       const offer = typeof fact.tradeId === "string" ? offers.get(fact.tradeId) : undefined;
@@ -274,6 +286,16 @@ export async function readVisitorPlot(
         want: { kind: offer.want.kind, quantity: offer.want.quantity },
       },
     ];
+  });
+
+  // The wells and barrels in the plot's place that the visitor policy shows, to fill the can from.
+  const placeId = state.entities.find((entity) => entity.objectId === plot.plantId)?.spaceId;
+  const sources = (policy?.plots?.water?.sources ?? []).flatMap((id) => {
+    const source = state.entities.find((entity) => entity.objectId === id);
+    const name = publicName(id);
+    return name === undefined || source === undefined || source.spaceId !== placeId
+      ? []
+      : [{ id, name, water: quantity(id) }];
   });
 
   const { tenantId, worldId, timelineId, partitionId } = read.scope;
@@ -441,7 +463,10 @@ export async function readVisitorPlot(
       },
       water: quantity(plot.waterObjectId!),
       food: quantity(plot.foodObjectId!),
+      seeds: cursor.seeds ?? 0,
+      fallow: cursor.fallow === true,
     },
+    sources,
     report: { since: from, lines: report.lines.slice(-PLOT_REPORT_MAX_LINES) },
     offers,
   };

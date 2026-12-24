@@ -226,6 +226,7 @@ import {
   PostgreSqlWorldStatusReader,
   readWorldDirectory,
   readWorldReadiness,
+  scenePolicy,
 } from "./observation.js";
 import type { OwnerActivation } from "./owner-activation.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
@@ -1083,12 +1084,18 @@ export async function perceiveScene(
   focus?: PerceptionFocus,
   refer?: SceneReferrer,
 ): Promise<ActorScene> {
-  const { scene, state, visit } = await withHyperdrivePostgreSqlClient(
+  const { scene, state, visit, policy } = await withHyperdrivePostgreSqlClient(
     env.HYPERDRIVE?.connectionString ?? "",
     async (client) => {
-      const { scene, stored } = await new PostgreSqlLivingSceneReader(
-        new PostgreSqlWorldOwnerReader(client),
+      const reader = new PostgreSqlWorldOwnerReader(client);
+      const { scene, stored, authorization } = await new PostgreSqlLivingSceneReader(
+        reader,
       ).observeCanonical(scope, context);
+      // Only a world with plots pays for this read: the actor is told of the ones it tends.
+      const policy =
+        focus?.actorId !== undefined && stored.document.state.plots !== undefined
+          ? await scenePolicy(reader, authorization, scope)
+          : undefined;
       const { worldMembershipId, personaId } = context;
       const visit =
         focus?.actorId &&
@@ -1106,11 +1113,12 @@ export async function perceiveScene(
               throw error;
             })
           : null;
-      return { scene, state: stored.document.state, visit };
+      return { scene, state: stored.document.state, visit, policy };
     },
   );
   // After the connection is released: the reference decision never holds one across a model call.
-  return describeReferredScene(scene, state, focus ?? {}, visit, refer);
+  const seen = { ...focus, ...(policy !== undefined && { policy }) };
+  return describeReferredScene(scene, state, seen, visit, refer);
 }
 
 /**
