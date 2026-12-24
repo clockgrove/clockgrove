@@ -100,14 +100,11 @@ it("draws what a carried holder holds on that holder, in the carried row", async
 });
 
 it("draws a group's things that hold each other", async () => {
-  const pictures = createPictures(await readLook(inkDir));
-  for (const entities of [[thing("Boxes"), thing("Boxes", "Boxes")], [thing("Boxes", "Boxes")]]) {
-    const made = pictures.picture(answerWith(entities));
-    if (typeof made === "string") throw new Error(made);
-    expect((await tokens(made.svg)).filter(([key]) => key === "thing")).toHaveLength(
-      entities.length,
-    );
-  }
+  const made = createPictures(await readLook(inkDir)).picture(
+    answerWith([thing("Boxes"), thing("Boxes", "Boxes"), thing("Crates", "Crates")]),
+  );
+  if (typeof made === "string") throw new Error(made);
+  expect((await tokens(made.svg)).filter(([key]) => key === "thing")).toHaveLength(3);
 });
 
 it("gives every held thing its line on the plain map, past the box's room too", () => {

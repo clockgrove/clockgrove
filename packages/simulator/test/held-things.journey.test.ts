@@ -40,7 +40,7 @@ type Policy = ReturnType<typeof parseVisitorPolicy>;
 /** `lit`: things made light sources; `tools`: the Hammer and the Axe read in the light as one group. */
 async function lighthouse({
   shut = false,
-  locked = shut,
+  locked = false,
   dark = false,
   win = false,
   lit = [] as string[],
@@ -66,7 +66,7 @@ async function lighthouse({
     },
     game: {
       visitors: { maximum: 2 },
-      ...(locked && { fastenings: [chestLock] }),
+      ...((shut || locked) && { fastenings: [chestLock] }),
       ...(win && {
         points: [
           {
@@ -114,51 +114,53 @@ const ids = (answer: GameAnswer) =>
   answer.look.ok ? answer.look.entities.map(({ id }) => id) : [];
 const pickup = { kind: "pickup", objectId: hammer } as const;
 const put = { kind: "put", objectId: hammer, containerId: chest } as const;
+const inChest = { id: "beacon.chest", name: "Chest" };
+const unlock = { kind: "unfasten", target: "beacon.chest", word: "mariner" } as const;
+/** Takes the Hammer and puts it in the Chest, by its own id or `as` a handle. */
+function stow(session: { act(action: GameAction): GameAnswer }, as = hammer) {
+  done(session, { ...pickup, objectId: as });
+  return done(session, { ...put, objectId: as });
+}
+/** In the dark a grouped thing answers to its own handle, its place in the pack's list. */
+const handleOf = (id: string) => decodeOpaqueId(`visitor-object-${order.indexOf(id)}`, "ObjectId");
+const named = (answer: GameAnswer) =>
+  answer.look.ok ? answer.look.entities.map((e) => [e.name, e.container?.name]) : [];
 
 it("shows a thing put in an open container in the look, naming its holder, to each player there", async () => {
   const { ada, bo } = await lighthouse();
-  done(ada, pickup);
-  const answer = done(ada, put);
+  const answer = stow(ada);
   expect(answer.inventory).toEqual([]);
-  expect(entry(answer, "beacon.hammer")).toMatchObject({
-    id: "beacon.hammer",
-    name: "Hammer",
-    container: { id: "beacon.chest", name: "Chest" },
-  });
-  expect(entry(bo.read(), "beacon.hammer")?.container).toEqual({
-    id: "beacon.chest",
-    name: "Chest",
-  });
+  expect(entry(answer, "beacon.hammer")).toMatchObject({ name: "Hammer", container: inChest });
+  expect(entry(bo.read(), "beacon.hammer")?.container).toEqual(inChest);
   // The holder itself stays a loose thing of the place.
   expect(entry(answer, "beacon.chest")?.container).toBeUndefined();
 });
 
 it("keeps a thing in a shut container out of the look", async () => {
-  const { ada, bo } = await lighthouse({ shut: true });
-  done(ada, { kind: "unfasten", target: "beacon.chest", word: "mariner" });
-  done(ada, pickup);
-  done(ada, put);
-  const locked = done(ada, { kind: "fasten", target: "beacon.chest", word: "mariner" });
-  expect(ids(locked)).toContain("beacon.chest");
-  expect(ids(locked)).not.toContain("beacon.hammer");
-  expect(ids(bo.read())).not.toContain("beacon.hammer");
+  // A Chest that began shut, and one that began open and a player locks.
+  for (const began of [{ shut: true }, { locked: true }]) {
+    const { ada, bo } = await lighthouse(began);
+    done(ada, unlock);
+    stow(ada);
+    const locked = done(ada, { ...unlock, kind: "fasten" });
+    expect(ids(locked)).toContain("beacon.chest");
+    expect(ids(locked)).not.toContain("beacon.hammer");
+    expect(ids(bo.read())).not.toContain("beacon.hammer");
+  }
 });
 
 it("shows nothing held in the dark, nor to a player out of sight", async () => {
   const dark = await lighthouse({ dark: true });
-  done(dark.ada, pickup);
-  expect(dark.ada.act(put).look).toMatchObject({ name: "Darkness", entities: [] });
+  expect(stow(dark.ada).look).toMatchObject({ name: "Darkness", entities: [] });
   const lit = await lighthouse();
-  done(lit.ada, pickup);
   done(lit.bo, { kind: "move", exit: "north" });
-  done(lit.ada, put);
+  stow(lit.ada);
   expect(ids(lit.bo.read())).not.toContain("beacon.hammer");
 });
 
 it("takes a held thing back as before, and the look then shows its holder without it", async () => {
   const { ada } = await lighthouse();
-  done(ada, pickup);
-  done(ada, put);
+  stow(ada);
   const back = done(ada, pickup);
   expect(back.inventory.map(({ id }) => id)).toEqual(["beacon.hammer"]);
   expect(ids(back)).toContain("beacon.chest");
@@ -166,28 +168,20 @@ it("takes a held thing back as before, and the look then shows its holder withou
 });
 
 it("still shows where things are after the act that wins", async () => {
-  const { ada } = await lighthouse({ win: true });
-  done(ada, pickup);
-  const won = done(ada, put);
-  expect(won.outcome).toBe("won");
-  expect(entry(won, "beacon.hammer")?.container).toEqual({ id: "beacon.chest", name: "Chest" });
-  expect(entry(ada.read(), "beacon.hammer")?.container).toEqual({
-    id: "beacon.chest",
-    name: "Chest",
-  });
+  // The Chest open from the start, then one that began shut.
+  for (const shut of [false, true]) {
+    const { ada } = await lighthouse({ shut, win: true });
+    if (shut) done(ada, unlock);
+    const won = stow(ada);
+    expect(won.outcome).toBe("won");
+    for (const answer of [won, ada.read()])
+      expect(entry(answer, "beacon.hammer")?.container).toEqual(inChest);
+  }
 });
-
-/** In the dark a grouped thing answers to its own handle, its place in the pack's list. */
-const handleOf = (id: string) => decodeOpaqueId(`visitor-object-${order.indexOf(id)}`, "ObjectId");
-const named = (answer: GameAnswer) =>
-  answer.look.ok
-    ? answer.look.entities.map(({ name, container }) => [name, container?.name] as const)
-    : [];
 
 it("shows a grouped thing's holder under its group's name while another of the group lies loose", async () => {
   const { ada, bo } = await lighthouse({ dark: true, lit: ["beacon.glass"], tools: true });
-  done(ada, { kind: "pickup", objectId: handleOf("beacon.hammer") });
-  done(ada, { kind: "put", objectId: handleOf("beacon.hammer"), containerId: chest });
+  stow(ada, handleOf("beacon.hammer"));
   const lit = done(ada, { kind: "light", target: "beacon.glass" });
   for (const answer of [lit, bo.read()]) {
     expect(named(answer).filter(([name]) => name === "tools")).toEqual([
@@ -198,41 +192,11 @@ it("shows a grouped thing's holder under its group's name while another of the g
   }
 });
 
-it("hides what a chest that began open holds once a player locks it", async () => {
-  const { ada, bo } = await lighthouse({ locked: true });
-  done(ada, { kind: "unfasten", target: "beacon.chest", word: "mariner" });
-  done(ada, pickup);
-  expect(entry(done(ada, put), "beacon.hammer")?.container?.name).toBe("Chest");
-  const locked = done(ada, { kind: "fasten", target: "beacon.chest", word: "mariner" });
-  expect(ids(locked)).not.toContain("beacon.hammer");
-  expect(ids(bo.read())).not.toContain("beacon.hammer");
-});
-
 it("names no grouped light in the dark, nor a holder the dark hides", async () => {
   const grouped = await lighthouse({ dark: true, lit: ["beacon.hammer"], tools: true });
-  done(grouped.ada, { kind: "pickup", objectId: handleOf("beacon.hammer") });
-  const stowed = done(grouped.ada, {
-    kind: "put",
-    objectId: handleOf("beacon.hammer"),
-    containerId: chest,
-  });
-  expect(named(stowed)).toEqual([]);
+  expect(named(stow(grouped.ada, handleOf("beacon.hammer")))).toEqual([]);
   expect(named(grouped.bo.read())).toEqual([]);
   const plain = await lighthouse({ dark: true, lit: ["beacon.hammer"] });
-  done(plain.ada, pickup);
-  expect(named(done(plain.ada, put))).toEqual([["Hammer", undefined]]);
+  expect(named(stow(plain.ada))).toEqual([["Hammer", undefined]]);
   expect(named(plain.bo.read())).toEqual([["Hammer", undefined]]);
-});
-
-it("shows where the winning thing is in a chest that began shut", async () => {
-  const { ada } = await lighthouse({ shut: true, win: true });
-  done(ada, { kind: "unfasten", target: "beacon.chest", word: "mariner" });
-  done(ada, pickup);
-  const won = done(ada, put);
-  expect(won.outcome).toBe("won");
-  for (const answer of [won, ada.read()])
-    expect(entry(answer, "beacon.hammer")?.container).toEqual({
-      id: "beacon.chest",
-      name: "Chest",
-    });
 });

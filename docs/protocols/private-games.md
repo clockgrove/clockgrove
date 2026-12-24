@@ -433,8 +433,8 @@ after the loose things, with `container: {id, name}` and the holder's `proper` o
 naming what holds it as look shows that holder, for every player who sees that place, on the
 answer that wins too. A shut container's contents, the dark and another place keep it out of
 the look as they keep out anything else. A group's handle can repeat: one entry for its loose
-members and one, with its `container`, for each holder of others. Taken back, it is in `inventory` and gone from
-`look.entities`. The client SDK's `decodePrivateGameAnswer` and `/mcp` carry `container` as
+members and one, with its `container`, for each holder of others. Taken back, it is in
+`inventory` and gone from `look.entities`. The client SDK's `decodePrivateGameAnswer` and `/mcp` carry `container` as
 they are. Lighting or putting out a light shows in the same answer,
 in daylight too. Action entries show the submitted action with a normalized
 kind. Hearing entries contain the change, text and cause. The host keeps raw sensory facts,
