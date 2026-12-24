@@ -295,7 +295,7 @@ it("a leg up adds one person's reach to another's, and a steadied way holds stil
   expect(high.ada.act({ kind: "leg-up", exit: "east", personId: BO }).refusal).toEqual({
     code: "cannot-help",
     reason:
-      "Bo needs both hands free to give a leg up. Since you last looked, Bo changed something here.",
+      "Since you last looked, Bo changed something here. Bo needs both hands free to give a leg up.",
   });
   expect(high.bo.act({ kind: "drop", objectId: hammer }).refusal).toBeUndefined();
   expect(high.ada.act({ kind: "leg-up", exit: "east", personId: BO }).refusal).toBeUndefined();
@@ -355,7 +355,7 @@ it("a character helps by the same rules, and refuses for its own reason", async 
   // With its one hand full it cannot steady the stair: the body rule a visitor's follows.
   expect(ada.act({ kind: "steady", exit: "up", personId: pilot }).refusal).toMatchObject({
     code: "cannot-help",
-    reason: expect.stringMatching(/^The Pilot has no hand free\./u),
+    reason: expect.stringMatching(/The Pilot has no hand free\./u),
   });
   expect(bo.act({ kind: "let-go" }).inventory.map(({ name }) => name)).toEqual(["Hammer"]);
   const steadied = ada.act({ kind: "steady", exit: "up", personId: pilot });
@@ -367,7 +367,7 @@ it("a character helps by the same rules, and refuses for its own reason", async 
   // Its one hand stays on the stair while it steadies it: it takes nothing more until Ada lets go.
   const busy = {
     code: "cannot-help",
-    reason: expect.stringMatching(/^The Pilot has no hand free\./u),
+    reason: expect.stringMatching(/The Pilot has no hand free\./u),
   };
   expect(bo.act({ kind: "hold", objectId: hammer, personId: pilot }).refusal).toMatchObject(busy);
   expect(bo.act({ kind: "drop", objectId: hammer }).refusal).toBeUndefined();
@@ -449,7 +449,7 @@ it("a yes binds to the ask Bo was shown: a changed ask is not agreed to", async 
   expect(bo.act({ kind: "accept", personId: ADA, help: "steady", exit: "east" }).refusal).toEqual({
     code: "not-asked",
     reason:
-      "Ada asks you to help lift the Chest now. You could answer that. Since you last looked, Ada changed something here.",
+      "Since you last looked, Ada changed something here. Ada asks you to help lift the Chest now. You could answer that.",
   });
   expect(ada.holds()).toEqual([]);
   expect(bo.look().together?.[0]).toMatchObject({
@@ -685,7 +685,7 @@ it("a gift of a thing the other never found binds to that offer, names nothing, 
   expect(second).not.toBe(first);
   expect(yes(first!).refusal).toMatchObject({
     code: "not-asked",
-    reason: expect.stringMatching(/^Ada asks you to take something as a gift now\./u),
+    reason: expect.stringMatching(/Ada asks you to take something as a gift now\./u),
   });
   expect(bo.act({ kind: "accept", personId: ADA, help: "give" }).refusal?.code).toBe("not-asked");
   // With his hands full the yes is refused, without naming what he never found.
@@ -1009,13 +1009,13 @@ it("a yes refused after another's change names nothing the one refused never fou
   };
   expect(await offerAndLoad(true)).toEqual({
     code: "too-much",
-    reason: "You cannot take it from Ada now. Since you last looked, Ada changed something here.",
+    reason: "Since you last looked, Ada changed something here. You cannot take it from Ada now.",
   });
   // Bo found this one, and the explanation stays as it was: it names the chest.
   expect(await offerAndLoad(false)).toEqual({
     code: "too-much",
     reason:
-      "You cannot take it from Ada now. They cannot carry the chest as well. You could keep it instead. Since you last looked, Ada moved the Chest.",
+      "Since you last looked, Ada moved the Chest. You cannot take it from Ada now. They cannot carry the chest as well. You could keep it instead.",
   });
 });
 
@@ -1125,6 +1125,6 @@ it("a thing lifted with another is taken before its owner, put back, and guarded
   for (const refusal of [bo.act(yes).refusal, ada.act(ask).refusal])
     expect(refusal).toMatchObject({
       code: "guarded",
-      reason: expect.stringMatching(/^The Keeper guards the Chest and will not let you take it\./u),
+      reason: expect.stringMatching(/The Keeper guards the Chest and will not let you take it\./u),
     });
 });
