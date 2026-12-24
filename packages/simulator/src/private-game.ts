@@ -39,6 +39,7 @@ import {
   resolveVisitorTarget,
   type SoundHearing,
   standingSoundChanges,
+  standingSoundHeard,
   VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorSenseFact,
@@ -687,6 +688,8 @@ interface Turn extends MobilityState {
     readonly guestId: string;
     readonly change: SoundExplanation;
   }[];
+  /** Each line a pack's character heard of a standing sound stopping or returning this turn. */
+  readonly echoes?: readonly { readonly personaId: WorldPersonaId; readonly line: string }[];
   readonly places: ReadonlyMap<string, SpaceId>;
   /** What the things are made of now: wet or dry, how hot, what they hold. */
   readonly elements?: Elements;
@@ -5740,11 +5743,24 @@ export function createPrivateGameWorld(
       state: Turn["state"],
       senses: Turn["senses"],
     ) {
+      const listeners = new Map(
+        members.map((member) => [member.personaId, placed.get(member.guestId)!]),
+      );
+      return soundChanges(cause, before, listeners, state, senses);
+    }
+    /** The standing sound changes an act journaled at `cause` makes each of `listeners` hear. */
+    function soundChanges(
+      cause: number,
+      before: Pick<Turn, "state" | "senses">,
+      listeners: ReadonlyMap<WorldPersonaId, SpaceId>,
+      state: Turn["state"],
+      senses: Turn["senses"],
+    ) {
       if (!hasSounds) return [];
       return standingSoundChanges(
         policy,
         decodeOpaqueId(String(cause), "CommandId"),
-        new Map(members.map((member) => [member.personaId, placed.get(member.guestId)!])),
+        listeners,
         new Set(burningSpaces(before.state, before.senses)),
         new Set(burningSpaces(state, senses)),
         { before: before.state, after: state },
@@ -5842,7 +5858,25 @@ export function createPrivateGameWorld(
       }
       const changes: SoundExplanation[] = [];
       const heard: Turn["heard"][number][] = [];
+      const echoes: NonNullable<Turn["echoes"]>[number][] = [];
       if (hasSounds) {
+        // A character hears a change as a visitor standing in its place would, and only that.
+        const placedCharacters = new Map(
+          characters.map(({ id, placeId }) => [
+            decodeOpaqueId(id, "WorldPersonaId"),
+            decodeOpaqueId(placeId, "SpaceId"),
+          ]),
+        );
+        for (const hearing of soundChanges(cause, before, placedCharacters, state, senses)) {
+          const sound = standingSoundHeard(policy, hearing.soundId, hearing.spaceId, state)!;
+          echoes.push({
+            personaId: hearing.personaId,
+            line:
+              hearing.kind === "sound-stopped"
+                ? `I heard a sound stop: ${sound} ${hearing.text}`
+                : `I heard a sound start again: ${sound} ${hearing.text}`,
+          });
+        }
         for (const hearing of hearingsOf(cause, before, placed, state, senses)) {
           const position = journal.push({ kind: "hearing", cause, hearing });
           const change = {
@@ -6020,6 +6054,7 @@ export function createPrivateGameWorld(
             witnessed,
             senses,
             heard,
+            ...(echoes.length && { echoes }),
             state,
             possessions,
             ...(latches && { latches }),
@@ -6284,7 +6319,14 @@ export function createPrivateGameWorld(
       const place = character.placeId;
       const persona = decodeOpaqueId(character.id, "WorldPersonaId");
       const names = maximum > 1 ? rememberedNames(journal) : [];
-      const lines = turns.slice(1).flatMap((turn, index) => {
+      const lines = turns
+        .slice(1)
+        .flatMap((turn, index) => [
+          ...perceived(turn, index),
+          ...(turn.echoes ?? []).flatMap((echo) => (echo.personaId === persona ? [echo.line] : [])),
+        ]);
+      return lines.slice(-CHARACTER_MEMORY_LINES);
+      function perceived(turn: Turn, index: number) {
         const entry = journal[turn.action - 1];
         if (entry?.kind !== "action" || turn.actor === undefined) return [];
         const before = turns[index]!;
@@ -6335,8 +6377,7 @@ export function createPrivateGameWorld(
           exits,
           piece,
         );
-      });
-      return lines.slice(-CHARACTER_MEMORY_LINES);
+      }
     }
     function characterTalk(input: { readonly characterId: string; readonly topic?: string }) {
       const { characterId, topic } = input;
