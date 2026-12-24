@@ -543,7 +543,6 @@ it("a look for due work reads only what time changes, and finds what the whole w
     lives: { ...life, template: { ...life.template, randomState: life.random } },
     walks: { ...snack, state: covered },
   };
-  const replayedWhole = new Set<string>();
   for (const [name, start] of Object.entries(worlds)) {
     const { archetypeId, pose } = start.state.entities[0]!;
     const far = Array.from({ length: 8 }, (_, index) => ({
@@ -574,33 +573,25 @@ it("a look for due work reads only what time changes, and finds what the whole w
           table === "thing" &&
           (value as { movement?: { status: string } }).movement?.status === "active",
       );
-      const rows = [...live.rows()].map(([table, key]) => `${table}\n${key}`);
-      // Test mode runs a look kept on its place on the whole world too, and refuses one that differs.
+      // Test mode runs each look on the whole world too, and refuses one that differs.
       const look = executeWorldKernel(
         lookForDueWork(world, `${name}-${world.state.simulationTime}`, 70n),
         { mode: "test", live },
       );
       if (!look.ok) throw new Error(`${name} ${world.state.simulationTime}: ${look.error.path}`);
       const { place, access } = look.result;
-      // One that found something decided on the whole state: the food a hungry resident sets out for
-      // is among what it read, wherever it is.
-      if (place === undefined) {
-        const read = new Set(access!.reads.map((address) => address.join("\n")));
-        expect(rows.filter((row) => !read.has(row))).toEqual([]);
-      }
-      looks[place === undefined ? "something" : "nothing"] += 1;
-      // A look run again on the whole state still reports what it first read, every actor included.
+      // Whatever it finds due, it stays on a place and reads nothing far away.
+      expect(place).toBeDefined();
+      expect(access!.reads.filter(([, key]) => key.startsWith("far-"))).toEqual([]);
+      const quiet = look.result.events.every((event) => event.type === "time.advanced");
+      looks[quiet ? "nothing" : "something"] += 1;
       const actors = world.schedules.map((item) => (item.payload as { objectId: string }).objectId);
       for (const id of actors) expect(access!.reads).toContainEqual(["thing", id]);
-      if (place !== undefined) {
-        if (walking) looks.walking += 1;
-        expect(look.result.events.map((event) => event.type)).toEqual(["time.advanced"]);
-        expect(access!.reads.filter(([, key]) => key.startsWith("far-"))).toEqual([]);
-      }
+      if (quiet && walking) looks.walking += 1;
       for (const event of look.result.events) {
         const { materialized } = again.steps();
         again.replay(event);
-        if (again.steps().materialized > materialized) replayedWhole.add(event.type);
+        expect(again.steps().materialized, event.type).toBe(materialized);
       }
       expect(again.stateHash).toBe(live.stateHash);
       ({ schedules, updatedRandomState: randomState } = look.result);
@@ -611,8 +602,6 @@ it("a look for due work reads only what time changes, and finds what the whole w
     if (name === "walks") expect(looks.walking).toBeGreaterThan(10);
     expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(live.state)));
   }
-  // Only a birth, which may move the dead out of the world, is replayed on the whole state.
-  expect([...replayedWhole]).toEqual(["lifecycle.born"]);
 });
 
 it("an act on a place checks the whole decision queue, with its resident in another space", async () => {

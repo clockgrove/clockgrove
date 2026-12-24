@@ -68,6 +68,7 @@ import {
   distanceFloor,
   dueSurfaceCrossings,
   type EcologyPolicy,
+  type Elsewhere,
   EnvironmentValidationError,
   ecologyDisagreement,
   ecologyPlaceDisagreement,
@@ -92,6 +93,7 @@ import {
   type MovementRecord,
   movementCompletionTime,
   type NamedRandomState,
+  NOTHING_ELSEWHERE,
   nextProcessTime,
   type PlotClearPayload,
   type PlotGrantPayload,
@@ -123,7 +125,6 @@ import {
   ROUTINE_REPERTOIRE_KINDS,
   type RoutineCandidate,
   reduceSurfaceTraffic,
-  reduceWorldEvent,
   regionsContaining,
   removableLifecycleDead,
   type StructuralRelationshipChange,
@@ -192,6 +193,7 @@ import {
   nextLifecycleTime,
   planLifecycleAt,
 } from "./lifecycle/plan.js";
+import { fingerprintOfRows } from "./live-world/fingerprint.js";
 import { type RowAccessReport, readBefore, StagingFailed } from "./live-world/rows.js";
 import {
   type LivePlace,
@@ -201,9 +203,17 @@ import {
   type PlaceSeeds,
   type StagedPlace,
   type StagedRows,
+  worldRows,
 } from "./live-world/world-rows.js";
 import { EventRegistry, ReducerRegistry } from "./reducers/registry.js";
-import { PORTAL_OWNER, registerWorldReducers, WORLD_OWNER } from "./reducers/world.js";
+import {
+  PORTAL_OWNER,
+  reduceBeside,
+  reduceOnce,
+  registerWorldReducers,
+  WORLD_OWNER,
+  withReductions,
+} from "./reducers/world.js";
 import type { ContinuousSystem } from "./scheduler/catch-up.js";
 import {
   CATCH_UP_ENGINE_VERSION,
@@ -217,6 +227,25 @@ import {
   type ScheduleQueue,
   upsertSchedule,
 } from "./scheduler.js";
+import {
+  authoredScope,
+  choiceScope,
+  commonSeeds,
+  consumeScope,
+  createScope,
+  headerScope,
+  movingScope,
+  passingScope,
+  plotScope,
+  presentScope,
+  regionScope,
+  relationshipScope,
+  seedScope,
+  surfaceScope,
+  thingsScope,
+  timedScope,
+  tradeScope,
+} from "./scopes.js";
 import { impossibleSelections } from "./selection.js";
 import { guardDomain, parseMovementPayloadAtBoundary } from "./spatial/boundary.js";
 import {
@@ -282,6 +311,7 @@ import {
   utilityAnswerAt,
 } from "./systems/utility/live.js";
 import { coversWalk, isProtectiveFamilyRefuge, rainProtectionOf } from "./systems/utility/score.js";
+import { listedFor } from "./systems/utility/sought.js";
 import {
   createWellbeingSystem,
   wellbeingSnapshotOf,
@@ -624,7 +654,32 @@ let activeSurfaceStates: Map<bigint, WorldState> | undefined;
  * state. A check that would compare a whole declared list with the state then compares only what the
  * place holds; the whole comparison runs when a world is born or restarted (`checkWholeWorld`).
  */
-let activePlace = false;
+let activePlace: ActivePlace | undefined;
+
+interface ActivePlace {
+  /** The spaces the place holds all of. */
+  readonly rooms: ReadonlySet<string>;
+  /** Whether it holds what a decision's trace lists. */
+  readonly sought: boolean;
+  readonly elsewhere: Elsewhere;
+  /** A space the act turned out to need, which it is run again with. */
+  needed?: string;
+}
+
+/**
+ * Says the act is about to read everything in a space, such as which shelter stands at a point. On
+ * a place that does not hold the space, the act stops here and runs again on one that does.
+ */
+function needRoom(spaceId: string, deciding = false): void {
+  if (activePlace === undefined) return;
+  if (activePlace.rooms.has(spaceId) && (!deciding || activePlace.sought)) return;
+  activePlace.needed ??= spaceId;
+  throw new RangeError("the place does not hold a room the act reads");
+}
+
+/** How many things the world holds, those outside the act's place too. */
+const thingsInWorld = (state: WorldState): number =>
+  state.entities.length + (activePlace?.elsewhere.things ?? 0);
 
 /**
  * Whether the state checks are running over a world with no behaviour policy (`checkWholeWorld` with
@@ -812,7 +867,8 @@ export function dispatchWorldDecision(
 type LiveState = {
   readonly holds: (state: WorldState) => boolean;
   readonly state: WorldState;
-  readonly place: boolean;
+  readonly place?: LivePlace<WorldState>;
+  readonly fingerprint?: string | undefined;
 };
 
 /**
@@ -822,17 +878,16 @@ type LiveState = {
 function partitionState(input: WorldKernelInput, live: LiveState | undefined): WorldState {
   if (live === undefined) return createWorldState(input.partition.state);
   if (!live.holds(input.partition.state)) return invalid("partition.state");
+  activePlace =
+    live.place === undefined
+      ? undefined
+      : {
+          rooms: live.place.rooms ?? new Set(),
+          sought: live.place.sought === true,
+          elsewhere: live.place.elsewhere ?? NOTHING_ELSEWHERE,
+        };
+  reduceBeside(activePlace?.elsewhere ?? NOTHING_ELSEWHERE);
   return live.state;
-}
-
-/** Whether an act is a look for due work: a lazy advance, which stops nowhere when nothing is due. */
-function looksForDueWork(input: WorldKernelInput): boolean {
-  if (input.input?.kind !== "command" || input.continuation !== undefined) return false;
-  const command = input.input.command as { readonly type?: string; readonly payload?: unknown };
-  return (
-    command?.type === "world.advance" &&
-    (command.payload as { readonly lazy?: unknown } | undefined)?.lazy === true
-  );
 }
 
 /** The report of an act refused before it read any row. */
@@ -841,86 +896,10 @@ const NOTHING_READ: RowAccessReport = Object.freeze({
   writes: Object.freeze([]),
 });
 
-/** Whether a look found nothing due: time passed, and nothing else happened or was decided. */
-function onlyTimePassed({
-  events,
-  scheduleMutations,
-  decisionDrafts,
-  extra,
-}: {
-  readonly events: readonly { readonly type: string }[];
-  readonly scheduleMutations: readonly unknown[];
-  readonly decisionDrafts: readonly unknown[];
-  readonly extra?: { readonly complete: boolean } | undefined;
-}): boolean {
-  return (
-    events.length === 1 &&
-    events[0]!.type === "time.advanced" &&
-    scheduleMutations.length === 0 &&
-    decisionDrafts.length === 0 &&
-    extra?.complete === true
-  );
-}
-
-/**
- * The acts that read only the things their payload names, in these fields, and those things' place:
- * moving an object within its space, and putting things in and out of containers and using them up.
- */
-const ACTS_ON_A_PLACE: ReadonlyMap<string, readonly string[]> = new Map([
-  ["object.move_within_space", ["objectId"]],
-  ["object.retire", ["objectId"]],
-  ["containment.put", ["objectId", "containerId"]],
-  ["containment.remove", ["objectId", "containerId"]],
-  ["containment.transfer", ["objectId", "fromContainerId", "toContainerId"]],
-  ["resource.consume", ["objectId", "consumerId"]],
-  ["resource.transfer", ["fromObjectId", "toObjectId"]],
-]);
-
-/**
- * The place an act reads (#1964): that of the things it names, for `ACTS_ON_A_PLACE`; and for a look
- * for due work and a change of weather, what time alone changes. A look that finds anything due is
- * run again on the whole state. A pack with declared processes may react anywhere, so its acts run on
- * the whole state.
- */
-function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
-  const stimulus = input.input;
-  if (stimulus.kind !== "command") return undefined;
-  const command = stimulus.command as unknown as {
-    readonly type: string;
-    readonly payload: Readonly<Record<string, unknown>>;
-  };
-  const timed = looksForDueWork(input) || command.type === "world.weather.set";
-  const fields = timed ? [] : ACTS_ON_A_PLACE.get(command.type);
-  if (fields === undefined) return undefined;
-  const policy = input.pack.pack.policy;
-  if ((policy.processes?.length ?? 0) > 0) return undefined;
-  const things = fields
-    .map((name) => command.payload[name])
-    .filter((id): id is string => typeof id === "string");
-  if (!timed && things.length === 0) return undefined;
-  // The decision queue is checked whole, so each thing a scheduled item names is read too.
-  const referenced: string[] = [];
-  // Whether whoever has something used up is a thing of the world is asked too.
-  const sender: unknown = input.attribution.effectiveActorId;
-  if (command.type === "resource.consume" && typeof sender === "string") referenced.push(sender);
-  for (const item of Array.isArray(input.schedules)
-    ? (input.schedules as readonly unknown[])
-    : []) {
-    const payload =
-      typeof item === "object" && item !== null
-        ? (item as { readonly payload?: { readonly objectId?: unknown } | null }).payload
-        : undefined;
-    if (typeof payload?.objectId === "string") referenced.push(payload.objectId);
-  }
-  // Confrontations are checked whole with each act: each origin, and each place an outcome sends
-  // someone to, is read too. Their actors are read with every actor.
-  for (const declaration of policy.confrontations ?? []) {
-    referenced.push(declaration.at);
-    for (const outcome of Object.values(declaration.outcomes))
-      referenced.push(outcome.playerTo, outcome.residentTo);
-  }
-  return { things, referenced, ...(timed ? { timed: true as const } : {}) };
-}
+/** The state and queue a stopped advance goes on from: the world's row fingerprint, and its queue. */
+const continuationIdentity = (fingerprint: string, schedules: unknown): string =>
+  canonicalSerialize({ state: fingerprint, schedules });
+const worldFingerprint = (state: WorldState): string => fingerprintOfRows(worldRows(state));
 
 function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefined): WorldState {
   const scheduled = (input.input as { scheduled: ScheduledKernelInput }).scheduled;
@@ -1144,7 +1123,8 @@ function decodeWorldInput(input: WorldKernelInput, live: LiveState | undefined):
       continuation.timelineId !== state.timelineId ||
       continuation.partitionId !== state.partitionId ||
       continuation.inputIdentity !== worldInputIdentity(input, command, attribution) ||
-      continuation.stateIdentity !== canonicalSerialize({ state, schedules }) ||
+      continuation.stateIdentity !==
+        continuationIdentity(live?.fingerprint ?? worldFingerprint(state), schedules) ||
       continuation.commandId !== command.commandId ||
       continuation.targetTime !== command.payload.targetTime ||
       continuation.packHash !== pack.contentHash ||
@@ -1346,7 +1326,7 @@ function processTransferRefusal(
     }
   }
   try {
-    const after = reduceWorldEvent(before, transfer);
+    const after = reduceOnce(before, transfer);
     return checkWorldInvariants(before, after, [transfer], "resource.transfer", policy);
   } catch {
     return refusal("reducer-failed", "events[0]");
@@ -1397,7 +1377,7 @@ function processJournalDisagreement(
   let before: WorldState | undefined = activeProcessVerdicts === undefined ? initial : undefined;
   for (const [index, event] of events.entries()) {
     if (event.type !== "process.command-attempted") {
-      if (before !== undefined) before = reduceWorldEvent(before, event);
+      if (before !== undefined) before = reduceOnce(before, event);
       continue;
     }
     const process = policy.processes?.find((entry) => entry.id === event.payload.processId);
@@ -1438,9 +1418,7 @@ function processJournalDisagreement(
     )
       expectedRefusal = validated.refusal;
     else {
-      before ??= events
-        .slice(0, index)
-        .reduce((prior, event) => reduceWorldEvent(prior, event), initial);
+      before ??= events.slice(0, index).reduce((prior, event) => reduceOnce(prior, event), initial);
       expectedRefusal = processTransferRefusal(
         policy,
         createWorldState({ ...before, simulationTime: event.simulationTime }),
@@ -1460,7 +1438,7 @@ function processJournalDisagreement(
       )
         return `events[${index + 1}]`;
     }
-    if (before !== undefined) before = reduceWorldEvent(before, event);
+    if (before !== undefined) before = reduceOnce(before, event);
   }
   if (canonicalSerialize(cursors ?? null) !== canonicalSerialize(state.processes ?? null))
     return "state.processes";
@@ -1533,6 +1511,7 @@ function runWorld(
     if (shelter?.shelter === undefined) return undefined;
     const departing = data.movement !== undefined && leavesStart(data.movement);
     if (data.movement !== undefined && !departing) return undefined;
+    needRoom(shelter.spaceId);
     const after = departing
       ? {
           ...before,
@@ -2655,8 +2634,8 @@ function runWorld(
             new Set(group.deaths),
             lifecycleRandom,
             {
-              entities: current().entities.length,
-              removable: () => removableLifecycleDead(current()).length,
+              entities: thingsInWorld(current()),
+              removable: () => removableLifecycleDead(current(), activePlace?.elsewhere).length,
             },
           );
     const dying = new Set<string>(plan?.dying ?? []);
@@ -3487,6 +3466,7 @@ function runWorld(
         (entity) => entity.objectId === item.payload.objectId,
       );
       if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
+      needRoom(dueActor.spaceId, true);
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
       let scoringState = view;
@@ -4088,7 +4068,7 @@ function registerWorldChecks(
       version: 1,
       readsPolicy: true,
       check: ({ state, input }) =>
-        (activePlace ? ecologyPlaceDisagreement : ecologyDisagreement)(
+        (activePlace !== undefined ? ecologyPlaceDisagreement : ecologyDisagreement)(
           input.pack.pack.policy,
           state,
         ),
@@ -4099,10 +4079,9 @@ function registerWorldChecks(
       readsPolicy: true,
       check: ({ initial, state, events }) => {
         if (activePolicy === undefined) return undefined;
-        const disagreement = (activePlace ? ecologyPlaceDisagreement : ecologyDisagreement)(
-          activePolicy,
-          state,
-        );
+        const disagreement = (
+          activePlace !== undefined ? ecologyPlaceDisagreement : ecologyDisagreement
+        )(activePolicy, state);
         if (disagreement !== undefined) return disagreement;
         const weatherIndex = events.findIndex(
           (event) =>
@@ -4131,7 +4110,7 @@ function registerWorldChecks(
               if (canonicalSerialize(expected) !== canonicalSerialize(event.payload))
                 return `events[${index}].payload`;
             }
-            weatherState = reduceWorldEvent(weatherState, event);
+            weatherState = reduceOnce(weatherState, event);
           }
         }
         const stages = new Map(
@@ -4142,7 +4121,7 @@ function registerWorldChecks(
         let held = spoiling ? initial : undefined;
         for (const [index, event] of events.entries()) {
           const before = held;
-          if (held !== undefined) held = reduceWorldEvent(held, event);
+          if (held !== undefined) held = reduceOnce(held, event);
           if (event.type !== "growth.stage-changed") continue;
           const plant = activePolicy.ecology?.plants.find(
             (candidate) => candidate.objectId === event.payload.objectId,
@@ -4265,7 +4244,7 @@ function registerWorldChecks(
         )
           return undefined;
         // Pending births keep their room, so no creation strands the world past its bound.
-        return state.entities.length + gestatingCount(state) >= WORLD_MAX_THINGS
+        return thingsInWorld(state) + gestatingCount(state) >= WORLD_MAX_THINGS
           ? "state.entities"
           : undefined;
       },
@@ -4378,6 +4357,7 @@ function worldCommand(
     version,
     owner: WORLD_OWNER,
     expectedRevision: "continuation-or-optional",
+    scope: type === "world.advance" ? passingScope : timedScope,
     idempotentNoOp,
     validatePayload: version === 2 ? validateWeatherV2 : validateWorldPayload,
     handler: runWorldCommand,
@@ -5011,13 +4991,38 @@ type WorldKernelCreation =
   | Readonly<{ ok: true; kernel: WorldKernel }>
   | Readonly<{ ok: false; error: Refusal }>;
 
+/** A plot's, a surface's and a trade's own records name what the command does not. */
+const CONTAINMENT_SCOPES = {
+  "boundary.exchange": thingsScope("actorId", "objectId", "paymentObjectId"),
+  "surface.interact": surfaceScope,
+  "surface.repair": surfaceScope,
+  "object.move_within_space": thingsScope("objectId"),
+  "object.create": createScope,
+  "object.retire": thingsScope("objectId"),
+  "object.give": thingsScope("fromObjectId", "toObjectId"),
+  "containment.put": thingsScope("objectId", "containerId"),
+  "containment.remove": thingsScope("objectId", "containerId"),
+  "containment.transfer": thingsScope("objectId", "fromContainerId", "toContainerId"),
+  "resource.offer": thingsScope("objectId"),
+  "resource.consume": consumeScope,
+  "resource.transfer": thingsScope("fromObjectId", "toObjectId"),
+  "plot.grant": plotScope,
+  "plot.water": plotScope,
+  "plot.harvest": plotScope,
+  "plot.clear": plotScope,
+  "plot.plant": plotScope,
+  "water.draw": thingsScope("actorId", "sourceObjectId", "vesselObjectId"),
+  "trade.offer": tradeScope,
+  "trade.accept": tradeScope,
+  "trade.withdraw": tradeScope,
+  "purchase.grant": thingsScope("objectId"),
+  "purchase.refund": thingsScope("objectId"),
+} as const satisfies Record<ContainmentCommandType, unknown>;
+
 function buildWorldKernel(): WorldKernelCreation {
-  const commands = new CommandRegistry<
-    WorldState,
-    WorldKernelInput,
-    WorldEvent,
-    WorldHandlerExtra
-  >();
+  const commands = new CommandRegistry<WorldState, WorldKernelInput, WorldEvent, WorldHandlerExtra>(
+    { scoped: true },
+  );
   const events = new EventRegistry();
   const reducers = new ReducerRegistry<WorldState, WorldEvent>();
   const preconditions = new WorldCheckRegistry<WorldPrecondition>();
@@ -5033,6 +5038,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: headerScope,
       validatePayload: (value) => {
         decodeConfrontationPayload(type, value);
       },
@@ -5088,7 +5094,7 @@ function buildWorldKernel(): WorldKernelCreation {
         )
           return "events[0]";
         if (actual.simulationTime !== initial.simulationTime) return "events[0].simulationTime";
-        const final = reduceWorldEvent(initial, actual);
+        const final = reduceOnce(initial, actual);
         return canonicalSerialize(final) === canonicalSerialize(state) ? undefined : "state";
       },
     });
@@ -5101,6 +5107,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: regionScope,
       validatePayload: (value, { state }) => {
         const change = decodeAuthoredSpace(action, value);
         createWorldState({ ...state, spatialRegions: applyAuthoredSpace(state, change) });
@@ -5124,6 +5131,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: authoredScope,
       validatePayload: (value, { state, input }) => {
         change(state, value, input);
       },
@@ -5140,6 +5148,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: headerScope,
       validatePayload: (value, { state, input }) => {
         const lifecycle = input.pack.pack.policy.lifecycle;
         if (!state.lifecycle || !lifecycle) throw new RangeError("lifecycle required");
@@ -5170,6 +5179,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: authoredScope,
       validatePayload: (value, { state, input }) => {
         const component = change(state, value, input);
         if (component.type === "clockgrove.resource") {
@@ -5216,6 +5226,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: relationshipScope,
       validatePayload: (value, { state, input }) => {
         applyStructuralRelationship(state, change(state, value, input));
       },
@@ -5232,6 +5243,7 @@ function buildWorldKernel(): WorldKernelCreation {
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: authoredScope,
     validatePayload: (value, { state }) => {
       createWorldState({ ...state, entities: applyAuthoredMove(state, decodeAuthoredMove(value)) });
     },
@@ -5255,6 +5267,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: headerScope,
       validatePayload: (value, { input }) => {
         decode(value, input);
       },
@@ -5279,6 +5292,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: headerScope,
       validatePayload: (value, { input }) => decode(value, input),
       handler: (context) =>
         emitAuthoredChange(context, {
@@ -5307,6 +5321,7 @@ function buildWorldKernel(): WorldKernelCreation {
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: authoredScope,
     validatePayload: (value, { state }) => {
       removalId(state, value);
     },
@@ -5369,6 +5384,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: authoredScope,
       validatePayload: (payload, { state, input }) => {
         change(state, payload, input);
       },
@@ -5390,6 +5406,7 @@ function buildWorldKernel(): WorldKernelCreation {
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: seedScope,
     validatePayload: (payload, { state, input }) => {
       seedTransfer(state, payload, input);
     },
@@ -5405,6 +5422,7 @@ function buildWorldKernel(): WorldKernelCreation {
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: timedScope,
     validatePayload: decodeAuthoredRain,
     handler: (context) =>
       runWorldCommand(context, {
@@ -5420,6 +5438,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: type.startsWith("resource.") ? "clockgrove.resource" : "clockgrove.containment",
       expectedRevision: "required",
+      scope: CONTAINMENT_SCOPES[type],
       validatePayload: (payload) => {
         // Canonical checking also rejects accessors, explicit undefined and exotic objects.
         try {
@@ -5443,6 +5462,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: "clockgrove.movement",
       expectedRevision: "required",
+      scope: movingScope,
       validatePayload: (payload) => {
         try {
           canonicalSerialize(payload);
@@ -5462,6 +5482,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: PORTAL_OWNER,
       expectedRevision: "required",
+      scope: movingScope,
       validatePayload: (payload) => {
         try {
           canonicalSerialize(payload);
@@ -5486,6 +5507,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: presentScope,
       validatePayload: (payload) => socialChoicePayload(payload, keys),
       handler,
     });
@@ -5497,6 +5519,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: presentScope,
       validatePayload: (payload) => validatePromisePayload(type, payload),
       handler: runPromise,
     });
@@ -5507,6 +5530,7 @@ function buildWorldKernel(): WorldKernelCreation {
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: presentScope,
     validatePayload: validateLeadPayload,
     handler: runLead,
   });
@@ -5515,6 +5539,7 @@ function buildWorldKernel(): WorldKernelCreation {
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: presentScope,
     validatePayload: validateDemonstratePayload,
     handler: runDemonstrate,
   });
@@ -5523,6 +5548,7 @@ function buildWorldKernel(): WorldKernelCreation {
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: presentScope,
     validatePayload: validateTeachPayload,
     handler: runTell,
   });
@@ -5531,6 +5557,7 @@ function buildWorldKernel(): WorldKernelCreation {
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: choiceScope,
     validatePayload: validatePolicyProposalPayload,
     handler: (context) =>
       runWorld(context, {
@@ -5551,6 +5578,7 @@ function buildWorldKernel(): WorldKernelCreation {
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: presentScope,
     validatePayload: validateTellPayload,
     handler: runTell,
   });
@@ -5590,12 +5618,13 @@ function buildWorldKernel(): WorldKernelCreation {
     WorldKernelInput,
     WorldEvent,
     WorldHandlerExtra
-  >();
+  >({ scoped: true });
   const decision = scheduled.register({
     type: "world.decision",
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "none",
+    scope: choiceScope,
     // A decision that repeats the actor's selection journals no event.
     idempotentNoOp: true,
     validatePayload: (payload) => {
@@ -5621,7 +5650,7 @@ function buildWorldKernel(): WorldKernelCreation {
     preconditions,
     invariants,
     decodeInput: decodeWorldInput,
-    scope: worldScope,
+    scope: commonSeeds,
     revisionOf: (state) => state.revision,
     deriveDelta: (initial, final) => ({
       schemaVersion: 1,
@@ -5909,7 +5938,7 @@ function checkRegistered(
   const previousPlace = activePlace;
   const previousActless = activeActless;
   activeSurfaceStates = undefined;
-  activePlace = false;
+  activePlace = undefined;
   activeActless = free;
   try {
     return withProcessVerdicts(undefined, () =>
@@ -6011,6 +6040,28 @@ export function executeWorldKernel(
   // Whether that place could not take the act's changes, which only the whole state can.
   let placeRefused = false;
   let placeBefore: WorldState | undefined;
+  // The space the act came to that its place did not hold, and what it is run again with.
+  let needed: string | undefined;
+  let more: PlaceSeeds = {};
+  const moreFor = (
+    outcome: Readonly<{ ok: true }> | Readonly<{ ok: false; error: Refusal }>,
+    attempt: number,
+  ): PlaceSeeds | "whole" | undefined => {
+    const spaces = more.spaces ?? [];
+    if (needed !== undefined && placeBefore !== undefined) {
+      if (attempt > 3) return "whole";
+      const rooms = placeBefore.entities
+        .filter(
+          ({ needs, movement }) =>
+            needs !== undefined && (attempt > 1 || movement?.status === "active"),
+        )
+        .map((actor) => actor.spaceId);
+      return { ...more, sought: true, spaces: [...new Set([...spaces, needed, ...rooms])] };
+    }
+    if (placeRefused) return more.timed === true ? "whole" : { ...more, timed: true };
+    // A thing's position in the whole state's list is only known there.
+    return !outcome.ok && outcome.error.path.startsWith("state.entities[") ? "whole" : undefined;
+  };
   // Options are untrusted here too: a malformed value goes on to the executor, which refuses it.
   const given =
     typeof options === "object" && options !== null
@@ -6041,6 +6092,9 @@ export function executeWorldKernel(
               readWhole = true;
               return live.state;
             },
+            get fingerprint() {
+              return live.fingerprint;
+            },
             holds: (state: WorldState): boolean =>
               typeof live.holds === "function" ? live.holds(state) : state === live.state,
             stage: (next: WorldState): StagedRows => hold(live.stage(next)),
@@ -6048,14 +6102,23 @@ export function executeWorldKernel(
               ? {}
               : {
                   place: (seeds: PlaceSeeds): LivePlace<WorldState> | undefined => {
-                    const place = placeOf(seeds);
+                    const place = placeOf({
+                      ...seeds,
+                      ...more,
+                      spaces: [...(seeds.spaces ?? []), ...(more.spaces ?? [])],
+                    });
                     if (place === undefined) return undefined;
                     onPlace = place.whole !== true;
-                    activePlace = onPlace;
                     placeBefore = onPlace ? place.state : undefined;
                     return Object.freeze({
                       state: place.state,
-                      ...(place.whole === true ? { whole: true } : {}),
+                      ...(place.whole === true
+                        ? { whole: true }
+                        : {
+                            elsewhere: place.elsewhere!,
+                            rooms: place.rooms!,
+                            sought: place.sought === true,
+                          }),
                       release: () => place.release(),
                       stage: (next: WorldState): StagedPlace<WorldState> => {
                         let staged: StagedPlace<WorldState>;
@@ -6109,34 +6172,45 @@ export function executeWorldKernel(
     const execute = (on: ExecuteOptions<WorldState>) => {
       const previousSurfaceStates = activeSurfaceStates;
       activeSurfaceStates = policy?.surfaces === undefined ? undefined : new Map();
+      // A process's command runs inside the act that found it due, on the same place.
       const previousPlace = activePlace;
-      activePlace = false;
+      if (live !== undefined) activePlace = undefined;
       try {
         return withProcessVerdicts(verdicts, () =>
-          withActivePolicy(policy, () => kernel.execute(input, on)),
+          withActivePolicy(policy, () => withReductions(() => kernel.execute(input, on))),
         );
       } finally {
+        needed = live === undefined ? undefined : activePlace?.needed;
         activeSurfaceStates = previousSurfaceStates;
         activePlace = previousPlace;
       }
     };
     let outcome = execute(holding);
-    // A look that found something due runs again on the whole state, and so does an act whose rows
-    // its place cannot take, such as one that empties a batch a policy keeps in order.
-    if (
-      onPlace &&
-      (looksForDueWork(input) ? !(outcome.ok && onlyTimePassed(outcome.result)) : placeRefused)
-    ) {
-      tried = held === undefined ? (outcome.ok ? undefined : outcome.access) : held.rollback();
+    // An act that turned out to touch more than its place held runs again on what it touches: the
+    // room it came to, then with the room of everyone it may come to. Only one refused for a row no
+    // place can say runs on the whole state.
+    for (let attempt = 1; onPlace; attempt += 1) {
+      const wants = moreFor(outcome, attempt);
+      if (wants === undefined) break;
+      const access =
+        held === undefined ? (outcome.ok ? undefined : outcome.access) : held.rollback();
+      if (access !== undefined) tried = readBefore(tried, access);
       held = undefined;
       onPlace = false;
-      placeBefore = undefined;
-      const { place: _place, ...whole } = holding.live!;
-      outcome = execute(Object.freeze({ ...holding, live: Object.freeze(whole) }));
+      placeRefused = false;
+      if (wants === "whole") {
+        placeBefore = undefined;
+        const { place: _place, ...whole } = holding.live!;
+        outcome = execute(Object.freeze({ ...holding, live: Object.freeze(whole) }));
+      } else {
+        more = wants;
+        outcome = execute(holding);
+      }
     }
     if (!outcome.ok) {
       outcome = reported(outcome);
-      if (onPlace && checked) {
+      // A state that is not the live world's own has no whole to be compared with.
+      if (onPlace && checked && holding.live?.holds?.(input.partition.state)) {
         const whole = onWhole();
         if (whole.ok || canonicalSerialize(whole.error) !== canonicalSerialize(outcome.error))
           return Object.freeze({
@@ -6176,10 +6250,10 @@ export function executeWorldKernel(
               timelineId: result.state.timelineId,
               partitionId: result.state.partitionId,
               inputIdentity: extra.inputIdentity,
-              stateIdentity: canonicalSerialize({
-                state: result.state,
-                schedules: extra.schedules,
-              }),
+              stateIdentity: continuationIdentity(
+                live?.fingerprint ?? worldFingerprint(result.state),
+                extra.schedules,
+              ),
               commandId: (input.input as { command: WorldCommand }).command.commandId,
               targetTime: (input.input as { command: WorldCommand }).command.payload.targetTime,
               packHash: input.pack.pack.contentHash,
@@ -6202,7 +6276,11 @@ export function executeWorldKernel(
     if (onPlace && checked) {
       const whole = onWhole();
       const { access: _access, ...kept } = built.result;
-      if (!whole.ok || canonicalSerialize(kept) !== canonicalSerialize(whole.result))
+      if (
+        !whole.ok ||
+        canonicalSerialize(withoutCaptured(kept)) !==
+          canonicalSerialize(withoutCaptured(whole.result))
+      )
         throw new RefusalSignal(refusal("invalid-input", "options.live.place"));
     }
     held?.commit();
@@ -6217,6 +6295,14 @@ export function executeWorldKernel(
     );
   }
 }
+
+/** A result without the state each decision was captured from, which is the act's place on a place. */
+const withoutCaptured = (result: WorldKernelResult): unknown => ({
+  ...result,
+  ...(result.utilityInputs === undefined
+    ? {}
+    : { utilityInputs: result.utilityInputs.map(({ state: _state, ...captured }) => captured) }),
+});
 
 function decisionSchedule(
   state: WorldState,
@@ -6589,10 +6675,11 @@ function chooseRoutine(
       score: hunger * BigInt(policy.hungerWeight),
     }),
   ];
+  const listed = listedFor(actor, state.entities);
   // A retired shelter is no candidate, as in `scoreUtility`: `impossibleSelections` calls it gone,
   // so selecting it again would bring the decision straight back.
   for (const shelter of state.entities.filter(
-    (entity) => entity.shelter !== undefined && entityIsActive(entity),
+    (entity) => entity.shelter !== undefined && entityIsActive(entity) && listed(entity),
   )) {
     const compatible =
       shelter.spaceId === actor.spaceId &&
@@ -6851,6 +6938,7 @@ function shelterAt(
   position: readonly bigint[],
   preferred?: string,
 ): string | null {
+  needRoom(actor.spaceId);
   const here = state.entities
     .filter((entity) => shelterMatches(actor, entity, position))
     .map((entity) => entity.objectId as string);
@@ -6882,6 +6970,7 @@ function startLocation(
   followed: boolean,
 ): string | null | undefined {
   if (!leavesStart(movement)) return undefined;
+  needRoom(actor.spaceId);
   const here = actor.locationId ?? null;
   const location =
     here === null ? undefined : state.entities.find((entity) => entity.objectId === here);
@@ -6992,6 +7081,12 @@ function entitiesById(entities: readonly WorldEntity[]): ReadonlyMap<string, Wor
 }
 function children(state: WorldState, id: string): readonly WorldEntity[] {
   return state.entities.filter((entity) => entity.containment?.containerId === id);
+}
+
+/** The state's own fields, to check one new thing against: nothing in them names another thing. */
+function withoutThings(state: WorldState): Omit<WorldState, "entities"> {
+  const { entities: _entities, assetBindings: _bindings, ...own } = state;
+  return own;
 }
 
 function canRetire(state: WorldState, entity: WorldEntity) {
@@ -7188,7 +7283,7 @@ function runContainmentCommand(
       const value = (payload as ContainmentPayload<"object.create">).object;
       const { spatial, ...rest } = value;
       const object = createWorldState({
-        ...state,
+        ...withoutThings(state),
         entities: [
           {
             ...rest,
@@ -7911,7 +8006,7 @@ function surfaceJournalDisagreement(
       }
       for (; applied < index; applied++) {
         try {
-          state = reduceWorldEvent(state, events[applied]!);
+          state = reduceOnce(state, events[applied]!);
         } catch {
           return `events[${applied}]`;
         }
@@ -8327,7 +8422,7 @@ function plotJournalDisagreement(
         problem = "attribution.effectiveActorId";
     }
     if (problem !== undefined) return `events[${index}].${problem}`;
-    state = reduceWorldEvent(state, event);
+    state = reduceOnce(state, event);
   }
   return canonicalSerialize(state.plots ?? null) === canonicalSerialize(final.plots ?? null)
     ? undefined
@@ -8533,7 +8628,7 @@ function tradeJournalDisagreement(
     }
     if (problem !== undefined) return `events[${index}].${problem}`;
     try {
-      state = reduceWorldEvent(state, event);
+      state = reduceOnce(state, event);
     } catch {
       return `events[${index}].payload`;
     }
@@ -8734,7 +8829,7 @@ function boundaryJournalDisagreement(
         return `events[${index}].type`;
     }
     try {
-      state = reduceWorldEvent(state, event);
+      state = reduceOnce(state, event);
     } catch {
       return `events[${index}].payload`;
     }
@@ -9036,7 +9131,7 @@ function registerContainmentChecks(
         if (value.spatial.locationId !== undefined) return "payload.object.spatial.locationId";
         try {
           createWorldState({
-            ...state,
+            ...withoutThings(state),
             entities: [
               { ...value, ...value.spatial, objectId: value.objectId as ObjectId } as WorldEntity,
             ],

@@ -214,9 +214,8 @@ function misplaced(
 
 /** The plant's growth integrated to `state.simulationTime`, or null when already settled there. */
 function settledGrowth(policy: WorldBehaviorPolicy, state: WorldState, plantId: string) {
-  const integrated = worldContinuousAt(state, policy, state.simulationTime).plants.find(
-    (entry) => entry.objectId === plantId,
-  );
+  const integrated = worldContinuousAt(state, policy, state.simulationTime, new Set([plantId]))
+    .plants[0];
   return integrated === undefined ? null : { ...integrated, integratedAt: state.simulationTime };
 }
 

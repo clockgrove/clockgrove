@@ -1,3 +1,6 @@
+import { componentInstances, type WorldEntity } from "@clockgrove/domain";
+import { isSought } from "../systems/utility/sought.js";
+
 /** What a place index finds things by, and the table and field it reads. */
 const PLACE_INDEXES = Object.freeze({
   /** Things by the space they are in. */
@@ -34,6 +37,34 @@ const PLACE_INDEXES = Object.freeze({
    * and the living name them as parents, so each place holds them. Their number has a cap of its own.
    */
   dead: { table: "lineage", field: () => "dead" },
+  /**
+   * The things a change to the world's regions is checked against, under the one value `"region"`:
+   * a walk's crossings, a dwell's entry and a portal's ends all name regions.
+   */
+  region: {
+    table: "thing",
+    field: (item) =>
+      item.movement === undefined && item.settledDwells === undefined && item.portal === undefined
+        ? undefined
+        : "region",
+  },
+  /** The food, water and shelters of the world, under the one value `"sought"`. */
+  sought: {
+    table: "thing",
+    field: (item) => (isSought(item as Partial<WorldEntity>) ? "sought" : undefined),
+  },
+  /** Things by each component id an author gave them; any other is derived from the thing's id. */
+  component: {
+    table: "thing",
+    field: (item) => Object.values(record(item.authoredComponentIds) ?? {}),
+  },
+  /**
+   * Things, bindings and carried records by every name in them but a thing's own id: the dead leave
+   * the world's things only when nothing names them.
+   */
+  mention: { table: "thing", field: ({ objectId: _own, ...item }) => namesIn(item) },
+  binding: { table: "asset-binding", field: (item) => namesIn(item) },
+  carried: { table: "surface-carried", field: (item) => namesIn(item) },
   /** Asset bindings by the thing they bind. */
   subject: { table: "asset-binding", field: (item) => item.subjectId },
   /** Carried surface records by the thing carrying them. */
@@ -60,10 +91,27 @@ export function sortsAsItsKey(item: Readonly<Record<string, unknown>>): boolean 
   return plainInJson(item.objectId) && plainInJson(item.channel);
 }
 
+function namesIn(value: unknown, into: string[] = []): string[] {
+  if (typeof value === "string") into.push(value);
+  else if (value !== null && typeof value === "object")
+    for (const item of Object.values(value)) namesIn(item, into);
+  return into;
+}
+
+/** The id of the thing that holds a component whose id was derived, not authored. */
+export function derivedComponentHost(componentId: string): string | undefined {
+  return /^(.+)\/clockgrove\.[a-z-]+@1$/u.exec(componentId)?.[1];
+}
+
+/** The component ids a thing row holds. */
+export const componentIdsOf = (item: unknown): readonly string[] =>
+  item === undefined ? [] : componentInstances(item as WorldEntity).map(({ id }) => id);
+
 export type PlaceIndexName = keyof typeof PLACE_INDEXES;
 
 interface PlaceIndex {
   readonly table: string;
+  /** The value a row is found by, or each of several. */
   readonly field: (item: Readonly<Record<string, unknown>>) => unknown;
 }
 
@@ -90,6 +138,8 @@ export class PlaceIndexes {
   readonly #entries = new Map<PlaceIndexName, Map<string, Set<string>>>(
     NAMES.map((name) => [name, new Map()]),
   );
+  /** The keys under a value in order, kept until one joins or leaves them. */
+  readonly #sorted = new Map<PlaceIndexName, Map<string, readonly string[]>>();
   #lookups = 0;
   #updates = 0;
 
@@ -98,20 +148,23 @@ export class PlaceIndexes {
     for (const name of NAMES) {
       const index = PLACE_INDEXES[name];
       if (index.table !== table) continue;
-      const old = indexedValue(index, before);
-      const now = indexedValue(index, after);
-      if (old === now) continue;
+      const old = indexedValues(index, before);
+      const now = indexedValues(index, after);
       const entries = this.#entries.get(name)!;
-      if (old !== undefined) {
+      for (const value of old) {
+        if (now.has(value)) continue;
         this.#updates += 1;
-        const keys = entries.get(old);
+        const keys = entries.get(value);
+        this.#sorted.get(name)?.delete(value);
         keys?.delete(key);
-        if (keys?.size === 0) entries.delete(old);
+        if (keys?.size === 0) entries.delete(value);
       }
-      if (now !== undefined) {
+      for (const value of now) {
+        if (old.has(value)) continue;
         this.#updates += 1;
-        let keys = entries.get(now);
-        if (keys === undefined) entries.set(now, (keys = new Set()));
+        let keys = entries.get(value);
+        this.#sorted.get(name)?.delete(value);
+        if (keys === undefined) entries.set(value, (keys = new Set()));
         keys.add(key);
       }
     }
@@ -123,10 +176,28 @@ export class PlaceIndexes {
     return [...(this.#entries.get(name)!.get(value) ?? [])];
   }
 
+  /** The first `limit` keys of the rows whose indexed field is `value`, in ascending order. */
+  first(name: PlaceIndexName, value: string, limit: number): readonly string[] {
+    this.#lookups += 1;
+    let values = this.#sorted.get(name);
+    if (values === undefined) this.#sorted.set(name, (values = new Map()));
+    let keys = values.get(value);
+    if (keys === undefined)
+      values.set(value, (keys = [...(this.#entries.get(name)!.get(value) ?? [])].sort()));
+    return keys.slice(0, limit);
+  }
+
   /** Whether any row's indexed field is `value`. */
   has(name: PlaceIndexName, value: string): boolean {
     this.#lookups += 1;
     return this.#entries.get(name)!.has(value);
+  }
+
+  /** Whether a row whose indexed field is `value` passes `test`; stops at the first that does. */
+  some(name: PlaceIndexName, value: string, test: (key: string) => boolean): boolean {
+    this.#lookups += 1;
+    for (const key of this.#entries.get(name)!.get(value) ?? []) if (test(key)) return true;
+    return false;
   }
 
   steps(): IndexSteps {
@@ -134,9 +205,14 @@ export class PlaceIndexes {
   }
 }
 
-function indexedValue(index: PlaceIndex, item: unknown): string | undefined {
+const NO_VALUES: ReadonlySet<string> = new Set();
+
+function indexedValues(index: PlaceIndex, item: unknown): ReadonlySet<string> {
   const fields = record(item);
-  if (fields === undefined) return undefined;
+  if (fields === undefined) return NO_VALUES;
   const value = index.field(fields);
-  return typeof value === "string" && value.length > 0 ? value : undefined;
+  const values = (Array.isArray(value) ? value : [value]).filter(
+    (one): one is string => typeof one === "string" && one.length > 0,
+  );
+  return values.length === 0 ? NO_VALUES : new Set(values);
 }

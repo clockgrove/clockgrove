@@ -46,6 +46,7 @@ export * from "./reducers/world.js";
 export * from "./rules/index.js";
 export * from "./scheduler/index.js";
 export * from "./scheduler.js";
+export { visitorGoods } from "./scopes.js";
 export * from "./spatial/boundary.js";
 export {
   DWELL_PRIORITY,
