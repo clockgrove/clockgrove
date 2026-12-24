@@ -31,7 +31,8 @@ The result is frozen: `{ lines, eventCount }`, one line per reported event. Each
 | any other | `<type> touched X.` |
 
 A grower's `plot.cleared`, `plot.planted` and `plot.seeds-gathered` are journal events. `plot.claimed`
-is none: a caller may report a visitor's claim or planting under `plot.claimed` and `plot.planted`,
-with `actorId` and `plotId`, as it may report other visitor plot facts under the types above.
+is none: a caller may report a visitor's claim, clearing or planting under `plot.claimed`,
+`plot.cleared` and `plot.planted`, with `actorId` and `plotId`, as it may report other visitor plot
+facts under the types above.
 
 Missing payload fields degrade to neutral words rather than failing.

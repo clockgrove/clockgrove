@@ -104,7 +104,8 @@ import { sceneSurfaces } from "./scene-surfaces.js";
 import { usesVisitorSenses, visitorPolicyOf } from "./visitors.js";
 import { assertWorldCommandContext, PostgreSqlCommandOwner } from "./world-commands.js";
 
-async function scenePolicy(
+/** The installed behavior policy of the scene's world. */
+export async function scenePolicy(
   reader: PostgreSqlWorldOwnerReader,
   authorization: RuntimeAuthorizationContext,
   scope: BrowserScope,

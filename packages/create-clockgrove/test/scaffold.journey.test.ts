@@ -319,7 +319,7 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
       );
       expect(run("git", ["status", "--porcelain"], world).trim()).toBe("");
       expect(run("git", ["ls-files", ".clockgrove"], world).trim().split("\n")).toEqual([
-        ".clockgrove/assetgrove-0.3.10.tgz",
+        ".clockgrove/assetgrove-1.3.0.tgz",
         ".clockgrove/assetgrove-key-recipe.json",
         ".clockgrove/browser.mjs",
         ".clockgrove/check.mjs",

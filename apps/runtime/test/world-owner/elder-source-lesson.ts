@@ -4,8 +4,8 @@ import {
   decodeEpisodeRecorded,
   decodePerceptionRecorded,
 } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
 import { expect } from "vitest";
+import { decodeStored, storedState } from "../stored-state.js";
 import { advanceCommand } from "../world-fixture.js";
 import { nextKitDecision, physicalHistory, readKitChoice } from "./elder-decision.js";
 import { shareFoodGuide, writeFoodGuide } from "./field-guide-writer.js";
@@ -122,9 +122,9 @@ async function revision(owner: NativeWorldOwner, actor: string, subject: string,
 
 /** The journal-backed physical state at the elder's meal. The holder is inside real protective cover. */
 async function mealContext(owner: NativeWorldOwner) {
-  const { state } = decodeCanonicalNode(
-    JSON.parse(await owner.sql("SELECT document::text FROM clockgrove.partition_states")),
-  ) as { state: WorldState };
+  const { state } = decodeStored(
+    JSON.parse(await owner.sql(`SELECT ${storedState()}::text FROM clockgrove.partition_states`)),
+  );
   const entities = [elder, kit, holder, porch].map((id) =>
     state.entities.find((e) => e.objectId === id),
   );

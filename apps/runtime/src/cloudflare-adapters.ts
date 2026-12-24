@@ -631,6 +631,11 @@ type AlarmOutcome = readonly [
   Readonly<{ label: "drained" | "refused" | "continued" | "catch-up"; ms: number }> | undefined,
 ];
 /** A client request's mailbox identity: its scope, trusted trace context, command and route epoch. */
+/** A run step's summary within the 256 octets the journal keeps, cut between characters. */
+function stepSummary(text: string): string {
+  return text.slice(0, new TextEncoder().encodeInto(text, new Uint8Array(256)).read);
+}
+
 function requestEntry(
   kind: "command" | "resume" | "inspect",
   scope: RuntimeScope,
@@ -4634,7 +4639,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       commandId: result.commandId,
       status: committed ? "committed" : "refused",
       code,
-      summary: committed ? "World command committed" : `World command refused: ${code}`,
+      summary: committed
+        ? "World command committed"
+        : stepSummary(
+            `World command refused: ${(value.status === "refused" && value.refusal.reason) || code}`,
+          ),
     };
   }
 

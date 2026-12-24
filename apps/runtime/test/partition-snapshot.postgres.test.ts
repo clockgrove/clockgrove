@@ -8,6 +8,7 @@ import {
   ArtifactNotFoundError,
   createPartitionSnapshot,
   decodePartitionState,
+  encodeSnapshotState,
   executeWorldCommand,
   InMemoryRuntimeLogger,
   InMemoryRuntimeMetrics,
@@ -163,7 +164,11 @@ describe("partition snapshots", () => {
       loadPartitionSnapshot(auth, target, pack, ports).catch((error: unknown) => error);
     for (const [from, to, reason] of [
       ["clockgrove.partition-state", "clockgrove.partition-statf", "malformed-document"],
-      [stored.documentHash, "0".repeat(64), "document-hash-mismatch"],
+      [
+        encodeSnapshotState(decodePartitionState(stored), stored).documentHash,
+        "0".repeat(64),
+        "document-hash-mismatch",
+      ],
     ]) {
       await rewrite(from!, to!);
       expect(await refusal()).toMatchObject({ name: "SnapshotIntegrityError", reason });

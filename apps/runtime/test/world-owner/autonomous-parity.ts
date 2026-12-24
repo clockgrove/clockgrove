@@ -5,6 +5,7 @@ import {
   canonicalBytes,
   decodeCanonicalNode,
   decodePartitionState,
+  decodeStateRows,
   encodeCanonicalNode,
   scheduleQueueHash,
   WORLD_KERNEL_EVENT_TYPES,
@@ -566,6 +567,7 @@ interface StoredRow {
   readonly document: CanonicalNode;
   readonly document_hash: string;
   readonly state_hash: string;
+  readonly rows: unknown;
 }
 
 /** The stored document, verified against its schedule rows, with the queue rebuilt from those rows. */
@@ -574,7 +576,8 @@ async function storedTerminal(owner: NativeWorldOwner): Promise<Terminal> {
     const [row] = (
       await client.query(
         `SELECT tenant_id, timeline_id, partition_id, revision::text, simulation_time::text,
-                document_version, document, document_hash, state_hash
+                document_version, document, document_hash, state_hash,
+                clockgrove.read_partition_rows(tenant_id, timeline_id, partition_id) AS rows
            FROM clockgrove.partition_states`,
       )
     ).rows as StoredRow[];
@@ -586,6 +589,7 @@ async function storedTerminal(owner: NativeWorldOwner): Promise<Terminal> {
       document: row.document,
       documentHash: row.document_hash,
       stateHash: row.state_hash,
+      rows: decodeStateRows(row.rows),
       schedules: await readPendingSchedules(client, {
         tenantId: row.tenant_id,
         timelineId: row.timeline_id,

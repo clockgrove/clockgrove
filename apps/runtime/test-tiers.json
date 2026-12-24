@@ -1018,7 +1018,7 @@
   },
   "test/schema-upgrade.journey.postgres.test.ts": {
     "tier": 0,
-    "seconds": 10,
+    "seconds": 17,
     "claim": "A signed-in player resumes private games and reads the same journal and personal cursor after a deploy upgrades a populated database."
   },
   "test/proactive-delivery.journey.postgres.test.ts": {

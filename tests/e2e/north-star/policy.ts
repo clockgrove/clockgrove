@@ -1,6 +1,6 @@
 import {
-  type CanonicalNode,
   decodeCanonicalNode,
+  decodeStateRows,
   openConsolidation,
   replayConsolidation,
   runConsolidation,
@@ -34,8 +34,8 @@ export async function northStarPolicy(
   const json = async (query: string) => JSON.parse(await owner.sql(query));
   const partition = () =>
     json(
-      `SELECT json_build_object('time',simulation_time::text,'revision',revision::text,'document',document)::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
-    ) as Promise<{ time: string; revision: string; document: CanonicalNode }>;
+      `SELECT json_build_object('time',simulation_time::text,'revision',revision::text,'rows',clockgrove.read_partition_rows(tenant_id,timeline_id,partition_id))::text FROM clockgrove.partition_states WHERE timeline_id='${owner.scope.timelineId}'`,
+    ) as Promise<{ time: string; revision: string; rows: unknown }>;
   const id = "north-star-leave-cover";
   const start = await partition();
   const time = BigInt(start.time);
@@ -156,7 +156,7 @@ export async function northStarPolicy(
         {
           scope,
           simulationTime: BigInt(simulationTime),
-          document: current.document,
+          rows: decodeStateRows(current.rows),
         },
         [actorId],
         new AbortController().signal,

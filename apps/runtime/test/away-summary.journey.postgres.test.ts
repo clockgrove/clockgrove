@@ -32,6 +32,7 @@ import { PostgreSqlCausalInspector } from "../src/inspector.js";
 import { PostgreSqlAwaySummaryReader } from "../src/observation.js";
 import { RuntimeWorker } from "../src/worker.js";
 import { livingHallAuthentication } from "./living-hall-fixture.js";
+import { replaceStoredState } from "./stored-state.js";
 import {
   advanceCommand,
   commandRequest,
@@ -222,6 +223,7 @@ it("returns an authorized deterministic interval, traverses its exact citations 
               sibling.stateHash,
             ],
           );
+          await admin.query(replaceStoredState(store.partition.route.partitionId, sibling));
           await insertInitialSchedules(
             admin,
             {

@@ -6,7 +6,6 @@ SELECT pg_catalog.set_config('search_path', '', false);
 
 CREATE INDEX events_lifecycle_death ON clockgrove.events
  (tenant_id,world_id,timeline_id,(payload->>'lifecycleActorId')) WHERE event_type='lifecycle.died';
-CREATE INDEX partition_states_entity_lookup ON clockgrove.partition_states USING gin (document jsonb_path_ops);
 
 CREATE FUNCTION clockgrove.actor_death_recorded(t text,w text,tl text,a text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
@@ -19,23 +18,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove
      AND EXISTS (SELECT 1 FROM jsonb_array_elements(cut.manifest->'partitionHeads') head
        WHERE head->>'partitionId'=e.partition_id AND e.partition_sequence<=(head->>'headSequence')::bigint))
  OR EXISTS (SELECT 1 FROM clockgrove.partition_states physical
-   CROSS JOIN LATERAL jsonb_array_elements(physical.document->1) state_entry
-   CROSS JOIN LATERAL jsonb_array_elements(state_entry->1->1) entities_entry
-   CROSS JOIN LATERAL jsonb_array_elements(entities_entry->1->1) entity
+   JOIN clockgrove.partition_state_rows held USING (tenant_id,timeline_id,partition_id)
    WHERE (physical.tenant_id,physical.world_id,physical.timeline_id)=(t,w,tl)
-     AND physical.document @> jsonb_build_array('record',jsonb_build_array(
-       jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(
-         jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(
-           jsonb_build_array('record',jsonb_build_array(
-             jsonb_build_array('objectId',jsonb_build_array('string',a)),
-             jsonb_build_array('lifecycle',jsonb_build_array('record',jsonb_build_array(
-               jsonb_build_array('status',jsonb_build_array('string','dead')))))))))))))))
-     AND state_entry->>0='state' AND entities_entry->>0='entities'
-     AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity->1) field
-       WHERE field->>0='objectId' AND field->1->>1=a)
-     AND EXISTS (SELECT 1 FROM jsonb_array_elements(entity->1) field
-       CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN field->>0='lifecycle' THEN field->1->1 ELSE '[]'::jsonb END) member
-       WHERE field->>0='lifecycle' AND member->>0='status' AND member->1->>1='dead')))
+     AND held.collection='thing' AND held.row_key=a
+     AND held.value @> '["record",[["lifecycle",["record",[["status",["string","dead"]]]]]]]'::jsonb))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.actor_death_recorded(text,text,text,text) FROM PUBLIC;
 
@@ -2907,7 +2893,8 @@ BEGIN
    SELECT physical.partition_id FROM clockgrove.partition_states physical
    JOIN clockgrove.conversation_sessions session USING (tenant_id,world_id,timeline_id)
    WHERE (session.tenant_id,session.world_id,session.timeline_id,session.session_id,session.actor_id)=(t,w,tl,s,a)
-     AND (physical.partition_id=session.partition_id OR physical.document @> jsonb_build_array('record',jsonb_build_array(jsonb_build_array('state',jsonb_build_array('record',jsonb_build_array(jsonb_build_array('entities',jsonb_build_array('array',jsonb_build_array(jsonb_build_array('record',jsonb_build_array(jsonb_build_array('objectId',jsonb_build_array('string',a)))))))))))))));
+     AND (physical.partition_id=session.partition_id
+       OR physical.partition_id IN (SELECT clockgrove.partitions_holding(t,w,tl,a)))));
  PERFORM 1 FROM clockgrove.conversation_sessions session
  WHERE (session.tenant_id,session.world_id,session.timeline_id,session.session_id,session.actor_id)=(t,w,tl,s,a)
    AND session.state IN ('active','archived') FOR NO KEY UPDATE;
@@ -2977,14 +2964,7 @@ BEGIN
          AND d.state='active' AND v.state='active' AND NOT v.summary_withheld
          AND clockgrove.field_guide_sources_retained(t,w,tl,d.document_id,v.version)) THEN code:='guide_not_found';
    ELSIF EXISTS (SELECT 1 FROM jsonb_array_elements_text(args->'audienceActorIds') recipient
-     WHERE NOT EXISTS (SELECT 1 FROM clockgrove.partition_states physical
-       CROSS JOIN LATERAL jsonb_array_elements(physical.document->1) state_entry
-       CROSS JOIN LATERAL jsonb_array_elements(state_entry->1->1) entities_entry
-       CROSS JOIN LATERAL jsonb_array_elements(entities_entry->1->1) entity
-       CROSS JOIN LATERAL jsonb_array_elements(entity->1) field
-       WHERE (physical.tenant_id,physical.world_id,physical.timeline_id)=(t,w,tl)
-         AND state_entry->>0='state' AND entities_entry->>0='entities'
-         AND field->>0='objectId' AND field->1->>1=recipient)) THEN code:='audience_not_in_world'; END IF;
+     WHERE NOT EXISTS (SELECT 1 FROM clockgrove.partitions_holding(t,w,tl,recipient))) THEN code:='audience_not_in_world'; END IF;
    event_type:='FieldGuideShared';
    IF payload-'shareId'-'provenance' IS DISTINCT FROM args OR payload->>'shareId'<>c THEN code:='invalid_input'; END IF;
  ELSE

@@ -25,6 +25,10 @@ const root = path.resolve(directory, "../..");
 const [destination, archive] = process.argv.slice(2).filter((arg) => arg !== "--");
 const output = path.resolve(destination ?? path.join(directory, ".release"));
 const importResolutions = new Map();
+// These have LGPL parts, so each ships whole, as its own unmodified, replaceable package, never bundled
+// into Clockgrove's or Assetgrove's code (owner decision on #2110, for these three only).
+// mpg123-decoder declares only its MIT wrapper.
+const replaceable = ["@audio/encode-mp3", "libheif-js", "mpg123-decoder"];
 const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "create-world-pack-"));
 try {
   const npmCache = path.join(scratch, "npm-cache");
@@ -114,10 +118,30 @@ try {
     );
   for (const name of ["LICENSE", "README.md"])
     await copyFile(path.join(name === "LICENSE" ? root : directory, name), path.join(stage, name));
+  const source = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
   const resolver = createRequire(path.join(directory, "package.json"));
   const assetgrove = path.dirname(resolver.resolve("@clockgrove/assetgrove/package.json"));
   const assetTarget = path.join(stage, "node_modules/@clockgrove/assetgrove");
   await mkdir(path.join(assetTarget, "dist/cli"), { recursive: true });
+  const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
+  const assetResolver = path.join(assetgrove, "package.json");
+  // People install these beside Assetgrove when they need them; it names the install line until then.
+  const optionalPeers = new Set([
+    ...optionalPeerNames(assetManifest),
+    ...optionalPeerNames(
+      JSON.parse(
+        await readFile(
+          path.join(
+            await packageRoot(
+              fileURLToPath(importResolve(assetResolver, "@clockgrove/grovestore")),
+            ),
+            "package.json",
+          ),
+          "utf8",
+        ),
+      ),
+    ).filter((name) => !Object.hasOwn(assetManifest.dependencies, name)),
+  ]);
   const runtimeImports = new Set();
   const runtimeFiles = new Set();
   const moduleUrls = {
@@ -134,7 +158,7 @@ try {
             '(spec.reportsPacks || spec.name === "extensions add" || spec.name === "look sample" || (spec.name === "bible" && args.action === "preview")) && { tolerantPacks: true }',
           );
         }
-        auditRuntimeImports(source, file, runtimeImports, runtimeFiles);
+        auditRuntimeImports(source, file, runtimeImports, runtimeFiles, optionalPeers);
         const original = path
           .relative(path.join(assetgrove, "dist/cli"), file)
           .split(path.sep)
@@ -211,79 +235,33 @@ try {
     path.join(directory, "templates/key-recipe.mjs"),
     path.join(stage, "templates/key-recipe.mjs"),
   );
-  const { loadSettings } = await import(pathToFileURL(path.join(assetgrove, "dist/settings.js")));
   const { HARNESSES, keyRecipe: officialKeyRecipe } = await import(
     pathToFileURL(path.join(assetgrove, "dist/keys.js"))
   );
-  const recipeConfig = path.join(scratch, "recipe-config", "settings.json");
-  const recipeStateHome = path.join(scratch, "recipe-state");
-  await mkdir(path.dirname(recipeConfig));
-  await writeFile(recipeConfig, JSON.stringify({ format: "assetgrove-settings/2" }));
-  const recipeSettings = loadSettings({
-    env: {
-      ...process.env,
-      ASSETGROVE_CONFIG: recipeConfig,
-      XDG_STATE_HOME: recipeStateHome,
-      LOCALAPPDATA: recipeStateHome,
-    },
-  });
-  const replacements = ["configDir", "stateDir"]
-    .flatMap((name) => {
-      const directory = recipeSettings[name];
-      const plain = directory.replaceAll("\\", "/").replace(/\/+$/u, "");
-      return [
-        [`//${plain.replace(/^\/+/u, "")}/**`, `//<${name}>/**`],
-        [plain, `<${name}>`],
-        [directory, `<${name}>`],
-      ];
-    })
-    .sort(([left], [right]) => right.length - left.length);
+  // Given no directories, Assetgrove writes its own <configDir>, <stateDir> and <game> placeholders.
   const portableRecipes = Object.fromEntries(
-    HARNESSES.map((harness) => {
-      const generated = officialKeyRecipe(harness, recipeSettings);
-      const recipe = {
+    HARNESSES.map((harness) => [
+      harness,
+      {
         harness,
-        steps: generated.steps.map((step) => ({
+        steps: officialKeyRecipe(harness).steps.map((step) => ({
           id: step.id,
           status: "needs-person",
           detail: `${step.title}. ${step.text}`,
           ...(step.rules && { rules: step.rules }),
           ...(step.settings && { settings: step.settings }),
+          ...(step.projectFile && { projectFile: step.projectFile }),
         })),
-      };
-      return [
-        harness,
-        JSON.parse(
-          JSON.stringify(recipe, (_key, value) => {
-            if (typeof value !== "string") return value;
-            for (const [from, to] of replacements) value = value.replaceAll(from, to);
-            return value;
-          }),
-        ),
-      ];
-    }),
+      },
+    ]),
   );
-  for (const recipe of Object.values(portableRecipes)) {
-    for (const step of recipe.steps) {
-      if (!step.id.endsWith(".user-scope")) continue;
-      step.detail = step.detail
-        .replace(
-          "node <game>/node_modules/@clockgrove/assetgrove/dist/cli.js mcp",
-          "node <game>/.clockgrove/key-recipe.mjs --mcp",
-        )
-        .replace(
-          '["<game>/node_modules/@clockgrove/assetgrove/dist/cli.js", "mcp"]',
-          '["<game>/.clockgrove/key-recipe.mjs", "--mcp"]',
-        );
-    }
-    // Assetgrove 0.3.10 protects only configDir in Copilot; protect its separate ledger too.
-    const copilot = recipe.steps.find((step) => step.id === "copilot-cli.deny-read");
-    if (copilot) {
-      copilot.detail +=
-        " Also add <stateDir> to sandbox.userPolicy.filesystem.deniedPaths to protect the spend ledger.";
-      copilot.rules.sandboxDenyRead.push("<stateDir>");
-    }
-  }
+  // Assetgrove 1.3.0 protects only configDir in Copilot; protect its separate ledger too.
+  const copilot = portableRecipes["copilot-cli"].steps.find(
+    (step) => step.id === "copilot-cli.deny-read",
+  );
+  copilot.detail +=
+    " Also add <stateDir> to sandbox.userPolicy.filesystem.deniedPaths to protect the spend ledger.";
+  copilot.rules.sandboxDenyRead.push("<stateDir>");
   await writeFile(
     path.join(assetTarget, "dist/cli/portable-key-recipes.json"),
     `${JSON.stringify(portableRecipes)}\n`,
@@ -310,6 +288,7 @@ try {
     alias: {
       "@clockgrove/assetgrove/dist/settings.js": path.join(assetgrove, "dist/settings.js"),
     },
+    external: [...replaceable, ...optionalPeers],
     plugins: [moduleUrls, recipeTemplates],
     absWorkingDir: root,
     metafile: true,
@@ -327,7 +306,7 @@ try {
     minifyIdentifiers: true,
     stdin: {
       contents:
-        'export * from "./main.js"; export { createRunContext } from "../commands/context.js"; export { initCommand } from "../commands/init.js"; export { parseCommandLine, runCommand } from "../commands/runner.js"; export { resultDocument } from "../commands/result.js";',
+        'export * from "./main.js"; export { createRunContext } from "../commands/context.js"; export { initCommand } from "../commands/init.js"; export { parseCommandLine, runCommand } from "../commands/runner.js"; export { resultDocument } from "../commands/result.js"; export const runMcpWorker = () => import("../mcp-worker.js");',
       resolveDir: path.join(assetgrove, "dist/cli"),
       sourcefile: "assetgrove-entry.js",
     },
@@ -335,7 +314,7 @@ try {
     absWorkingDir: root,
     metafile: true,
     bundle: true,
-    external: ["jsonc-parser"],
+    external: ["jsonc-parser", ...replaceable, ...optionalPeers],
     platform: "node",
     format: "esm",
     target: "node24",
@@ -344,14 +323,27 @@ try {
     },
     plugins: [moduleUrls],
   });
+  // The MCP server runs its tools in a worker thread, which it starts from this file.
+  await writeFile(
+    path.join(assetTarget, "dist/mcp-worker.js"),
+    'import { runMcpWorker } from "./cli/main.js"; await runMcpWorker();\n',
+  );
   await writeFile(
     path.join(assetTarget, "dist/cli.js"),
-    'import { main } from "./cli/main.js"; process.exitCode = await main(process.argv.slice(2));\n',
+    `#!/usr/bin/env node
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { main } from "./cli/main.js";
+const args = process.argv.slice(2);
+// A harness can start the registered server anywhere, and add-ons load from the working directory.
+const world = fileURLToPath(new URL("../../../../", import.meta.url));
+if (args[0] === "mcp" && existsSync(new URL("../../../../.clockgrove/toolchain.tgz", import.meta.url)))
+  process.chdir(world);
+process.exitCode = await main(args);
+`,
   );
-  for (const name of ["skills", "policy"])
+  for (const name of assetManifest.files.filter((name) => name !== "dist"))
     await cp(path.join(assetgrove, name), path.join(assetTarget, name), { recursive: true });
-  const assetManifest = JSON.parse(await readFile(path.join(assetgrove, "package.json"), "utf8"));
-  const assetResolver = path.join(assetgrove, "package.json");
   const externalImports = new Set(
     Object.values(bundled.metafile.outputs).flatMap((output) =>
       output.imports
@@ -359,7 +351,8 @@ try {
           (entry) =>
             entry.external &&
             ["import-statement", "dynamic-import"].includes(entry.kind) &&
-            !isBuiltin(entry.path),
+            !isBuiltin(entry.path) &&
+            !optionalPeers.has(packageName(entry.path)),
         )
         .map((entry) => entry.path),
     ),
@@ -378,6 +371,8 @@ try {
     );
     assetManifest.dependencies[name] = manifest.version;
   }
+  // esbuild compiles Assetgrove for Node 24 below its own floor of 26, so doctor checks the starter's.
+  assetManifest.engines = source.engines;
   assetManifest.bundledDependencies = Object.keys(assetManifest.dependencies);
   assetManifest.files = [
     ...new Set([...assetManifest.files, "LICENSE", "THIRD_PARTY_NOTICES.txt"]),
@@ -427,7 +422,6 @@ try {
     { encoding: "utf8", env: packEnvironment },
   ).trim();
   await copyFile(path.join(scratch, playwrightPack), path.join(stage, "playwright-core.tgz"));
-  const source = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
   delete source.private;
   delete source.devDependencies;
   delete source.scripts;
@@ -484,7 +478,7 @@ async function notices(inputs) {
     }
   }
   const supplemental = {
-    "@ai-sdk/provider-utils@5.0.86": "ai-sdk-provider-utils-5.0.86.LICENSE",
+    "@ai-sdk/provider-utils@5.0.97": "ai-sdk-provider-utils-5.0.97.LICENSE",
     "@nodable/entities@3.1.0": "nodable-entities-3.1.0.LICENSE",
     "@audio/biquad@1.3.0": "audio-biquad-1.3.0.LICENSE",
     "@audio/weighting-k@1.3.1": "audio-weighting-k-1.3.1.LICENSE",
@@ -493,9 +487,11 @@ async function notices(inputs) {
     "spdx-license-ids@3.0.24": "spdx-license-ids-3.0.24.NOTICE",
     "spdx-exceptions@2.5.0": "spdx-exceptions-2.5.0.NOTICE",
     "@audio/resample-polyphase@1.1.1": "audio-resample-polyphase-1.1.1.LICENSE",
+    "mpg123-decoder@1.0.3": "wasm-audio-decoders-mpg123-1.0.3.NOTICE",
+    "@wasm-audio-decoders/common@9.0.7": "wasm-audio-decoders-mpg123-1.0.3.NOTICE",
   };
   const sections = await Promise.all(
-    ["Apache-2.0", "CC0-1.0", "CC-BY-3.0"].map(
+    ["Apache-2.0", "CC0-1.0", "CC-BY-3.0", "MIT", "LGPL-2.1-only"].map(
       async (license) =>
         `${license}\n${await readFile(path.join(root, "LICENSES", `${license}.txt`), "utf8")}`,
     ),
@@ -557,6 +553,7 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
     recursive: true,
     filter: (file) => {
       const relative = path.relative(source, file).split(path.sep);
+      if (replaceable.includes(name)) return relative[0] !== "node_modules";
       if (
         relative.some((part) =>
           ["node_modules", "test", "tests", "fixtures", "scripts"].includes(part),
@@ -571,41 +568,13 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
         )
       )
         return false;
-      if (name === "jsonc-parser" && relative[0] === "lib" && relative[1] === "esm") return false;
-      if (name === "colorjs.io" && relative[0] === "src" && file.endsWith(".js")) return false;
-      return (
-        name !== "colorjs.io" ||
-        relative[0] !== "dist" ||
-        relative.length === 1 ||
-        ["color.cjs", "color-fn.cjs"].includes(relative[1])
-      );
+      return !(name === "jsonc-parser" && relative[0] === "lib" && relative[1] === "esm");
     },
   });
   if (name === "jsonc-parser") {
     // Node loads the UMD main entry. The module field targets bundlers.
     delete manifest.module;
     await writeFile(path.join(target, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  }
-  if (name === "colorjs.io") {
-    // One split graph keeps the class and mutable registries shared by every ESM entry.
-    await build({
-      entryPoints: ["index", "index-fn", "CATs"].map((entry) =>
-        path.join(source, "src", `${entry}.js`),
-      ),
-      outdir: path.join(target, "src"),
-      chunkNames: "chunks/[name]-[hash]",
-      bundle: true,
-      splitting: true,
-      platform: "node",
-      format: "esm",
-      target: "node24",
-      minify: true,
-    });
-    for (const entry of ["color", "color-fn"])
-      await copyFile(
-        path.join(source, "dist", `${entry}.min.cjs`),
-        path.join(target, "dist", `${entry}.cjs`),
-      );
   }
   inputs.push(path.join(source, "package.json"));
   const nestedResolver = path.join(source, "package.json");
@@ -620,7 +589,13 @@ async function shipDependency(name, resolver, destination, inputs, ancestors = n
   return manifest;
 }
 
-function auditRuntimeImports(source, file, imports, files) {
+function optionalPeerNames(manifest) {
+  return Object.entries(manifest.peerDependenciesMeta ?? {})
+    .filter(([, meta]) => meta.optional)
+    .map(([name]) => name);
+}
+
+function auditRuntimeImports(source, file, imports, files, optionalPeers) {
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const constants = new Map();
   const resolver = file;
@@ -628,11 +603,6 @@ function auditRuntimeImports(source, file, imports, files) {
     if (ts.isStringLiteralLike(node)) return node.text;
     if (ts.isIdentifier(node) && constants.has(node.text))
       return evaluate(constants.get(node.text));
-    if (ts.isTemplateExpression(node)) {
-      let value = node.head.text;
-      for (const span of node.templateSpans) value += evaluate(span.expression) + span.literal.text;
-      return value;
-    }
     if (
       ts.isCallExpression(node) &&
       node.expression.getText(ast) === "__rewriteRelativeImportExtension"
@@ -640,6 +610,7 @@ function auditRuntimeImports(source, file, imports, files) {
       return evaluate(node.arguments[0]);
     if (ts.isCallExpression(node) && node.expression.getText(ast) === "import.meta.resolve") {
       const specifier = evaluate(node.arguments[0]);
+      if (optionalPeers.has(packageName(specifier))) return specifier;
       imports.add(specifier);
       return importResolve(resolver, specifier);
     }

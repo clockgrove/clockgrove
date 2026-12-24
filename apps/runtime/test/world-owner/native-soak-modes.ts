@@ -22,6 +22,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local qualification helpers have no declarations.
 import { physicalDifferences, referenceStateInvariant } from "../../../../packages/testkit/src/soak/native.mjs";
+import { decodeStored, storedState } from "../stored-state.js";
 import { advanceCommand, publicState, SOAK_ARRIVAL_DAYS, stateHash } from "../world-fixture.js";
 import type { NativeWorldOwner } from "./native-harness.js";
 
@@ -116,15 +117,11 @@ export async function runNativeSoakModes(
     }
     const state = await owner.withSqlClient(async (client) => {
       const result = await client.query(
-        "SELECT document FROM clockgrove.partition_states WHERE timeline_id=$1 AND space_id=$2",
+        `SELECT ${storedState()} AS stored FROM clockgrove.partition_states WHERE timeline_id=$1 AND space_id=$2`,
         [owner.scope.timelineId, owner.scope.spaceId],
       );
       assert.equal(result.rows.length, 1);
-      return (
-        decodeCanonicalNode(
-          (result.rows[0] as { document: Parameters<typeof decodeCanonicalNode>[0] }).document,
-        ) as { state: Parameters<typeof stateHash>[0] }
-      ).state;
+      return decodeStored((result.rows[0] as { stored: unknown }).stored).state;
     });
     const changes = await nativeResourceChanges(owner, state, deadline);
     runs.push({

@@ -51,7 +51,7 @@
   },
   "test/optional-packs.journey.test.ts": {
     "tier": 0,
-    "claim": "Second free scaffold tolerates a developer-enabled optional search pack installed only in a previous world",
+    "claim": "Second free scaffold tolerates a developer-enabled optional add-on installed only in a previous world",
     "seconds": 20
   },
   "test/runner.journey.test.ts": {
