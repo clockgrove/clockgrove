@@ -20,7 +20,7 @@ The client's `start`, `join` and `copy` take `{agree}`.
   leading visitor may withdraw.
 - `POST /v1/private-games/join` with `{"invitation", "name"?}` authenticates as a start does
   (no credential returns a guest token) and answers what a start answers, for the joiner at
-  the entry. An invitation works once. A used, withdrawn, expired or unknown invitation, or a
+  the entry. An [invitation](../../world-and-play.md#invitation) works once. A used, withdrawn, expired or unknown invitation, or a
   game with no room left, answers the same 403
   `{"error":"invitation-refused","reason":"This invitation can't be used."}`. A game already
   won or out of turns answers 409 `game-finished`, as its invitations do. A member of the

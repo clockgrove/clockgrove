@@ -11,7 +11,7 @@ Its `beacon.` identities expose engine assumptions about reference names, places
 - `beacon.master`, a mobile subject with `beacon.needs`. Its `beacon.keeper-kind` archetype
   enables cognitive Talk.
 - `beacon.pilot`, a cognitive actor without autonomous needs. Its policy permits one
-  `world.weather.set` v2 proposal per turn. The fixture staging pilot key routes only its
+  `world.weather.set` v2 proposal per [turn](../../docs/world-and-play.md#words-with-no-special-meaning). The fixture staging pilot key routes only its
   Talk turns to the model. `beacon.master` stays scripted.
 - `beacon.lamp`, a stationary conversational object and rain shelter, bound to the `beacon.speak`
   embodied-dialogue capability;

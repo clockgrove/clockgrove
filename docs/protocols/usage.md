@@ -241,7 +241,7 @@ ceiling, and is audited as `world-mode`.
 - A turn already accepted finishes, though `paused` refuses its next call.
 - Reads, purchases, refunds, offers and clock controls are never refused.
 
-A mode writes no journal event and never moves the clock. Pausing the clock needs
+A mode writes no journal event and never moves the [clock](../world-and-play.md#time). Pausing the clock needs
 `runtime:world-clock` ([world commands](runtime-world-commands.md#authority-and-readiness)).
 `POST /v1/runtime/world-status` carries `"mode": { "mode", "reason" }` while not `active`.
 

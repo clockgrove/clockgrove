@@ -11,7 +11,7 @@
 | `shelterReflexThreshold` | optional basis points, 1 to 10000; absent means 9000 |
 
 `shelterReflexThreshold` is the wetness at which an actor drops everything to seek shelter; 10000
-fires only at full saturation. Both cycles start at simulation time 0.
+fires only at full saturation. Both cycles start at [simulation time](../../../docs/world-and-play.md#time) 0.
 
 `WorldState.environment` (`phase`, `lightBand`, `nextPhaseBoundary`, `segmentIndex`,
 `temperatureBand`, `nextWeatherBoundary`) is present exactly when the policy has an environment.

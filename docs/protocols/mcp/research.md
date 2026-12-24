@@ -15,7 +15,7 @@ Only one attempt sends; redelivery reads the stored result. The executor heartbe
 seconds. An attempt whose last heartbeat (or start) is over 60 seconds old is lost: reconciliation
 uses a sealed result or records uncertainty, rechecking the lease under the intent lock so a
 concurrent heartbeat keeps it started. A late completion cannot overwrite a terminal disposition. A
-completed call wakes the same turn through `tool_completed`.
+completed call wakes the same [turn](../../world-and-play.md#words-with-no-special-meaning) through `tool_completed`.
 
 A labelled, bounded
 excerpt enters model context; the full sanitized result stays protected. `[tool:<callId>]` citations

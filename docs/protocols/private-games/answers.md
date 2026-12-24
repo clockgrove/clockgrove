@@ -54,7 +54,7 @@ for every thing listed. Examine also takes a person's id, or no `objectId` for t
 optional `sense` (`look`, the default, `touch`, `smell` or `listen`): it answers the facts that
 sense reaches in words; looking at a thing or the place starts with its description.
 `POST /{gameId}/act` takes the same examination and answers the current answer with its
-`observation`, spending no turn; an id it does not show answers 422 `unknown-id`. It offers only the one of `light` and `extinguish` that would change
+`observation`, spending no [turn](../../world-and-play.md#words-with-no-special-meaning); an id it does not show answers 422 `unknown-id`. It offers only the one of `light` and `extinguish` that would change
 something. It lists `listen` and `touch` whenever the world accepts them or refuses them with
 the pack's own reason (`state-condition`). The player sees public handles for perceived entities,
 and can follow a score's `cause` with `/why?event=N` to see the action that earned it.

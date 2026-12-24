@@ -111,7 +111,7 @@ the SpaceDO alarm.
 
 ### Client commands run at earned time
 
-On a running clock, the owner first runs overdue due work (due at or before earned time), one
+On a running [clock](../world-and-play.md#time), the owner first runs overdue due work (due at or before earned time), one
 deadline per transaction, as the alarm would. The command then runs at earned time in its own
 transaction, moving time with its own events only. Needs, wellbeing and plants are stored lazily
 with an `integratedAt`, so nothing is integrated.

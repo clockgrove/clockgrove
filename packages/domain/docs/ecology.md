@@ -56,7 +56,7 @@ intensity and by `10000 - protection`, both basis points.
 - Evaporation removes only existing water and clears its remainder at empty, so an empty holder
   accrues no debt.
 - Collection runs before evaporation when both fall due at the same millisecond.
-- `integratedAt` must equal world simulation time, so commands change inventory only after all
+- `integratedAt` must equal world [simulation time](../../../docs/world-and-play.md#time), so commands change inventory only after all
   prior weather is applied.
 
 `resource.weather-integrated@1` carries `{objectId, collected, evaporated, collectionRemainder,

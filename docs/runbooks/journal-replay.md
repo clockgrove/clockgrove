@@ -36,7 +36,7 @@ Event payloads are immutable. Stream sequence orders one stream, partition seque
 
 ### Timeline clock policy journal
 
-`PauseWorld`, `ResumeWorld` and `SetClockPolicy` commit the receipt, decision, `ClockPolicyChanged` event and new policy together, leaving physical state, revision, schedules and random state unchanged. `TimelineClockPolicy` semantics are in the [command protocol](../protocols/runtime-world-commands.md#timeline-clock-controls). Trusted physical commits check the policy version, so an advance computed under a superseded policy cannot commit. `continueWorldCommand` does not unpause the clock.
+`PauseWorld`, `ResumeWorld` and `SetClockPolicy` commit the receipt, decision, `ClockPolicyChanged` event and new policy together, leaving physical state, revision, schedules and random state unchanged. `TimelineClockPolicy` semantics are in the [command protocol](../protocols/runtime-world-commands.md#timeline-clock-controls). Trusted physical commits check the policy version, so an advance computed under a superseded policy cannot commit. `continueWorldCommand` does not unpause the [clock](../world-and-play.md#time).
 
 **Transaction bounds.** `PostgreSqlWorldCommandJournal` sets these transaction-locally (defaults in `WORLD_COMMAND_TIMEOUTS`; tests pass shorter ones):
 

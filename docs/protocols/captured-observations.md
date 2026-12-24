@@ -25,7 +25,7 @@ millisecond timestamp, the persisted request arrival, source ID and adapter vers
 ID hashes the adapter ID, source ID, observed timestamp and raw SHA-256. The `pack-clock` mapping
 records the installed pack digest, the observation and clock resource references, the wall and
 simulation epochs, and the rate. It maps the observation to
-`simulationEpoch + (observedAt - wallEpoch) × rate` in simulation milliseconds, clamped to the
+`simulationEpoch + (observedAt - wallEpoch) × rate` in [simulation milliseconds](../world-and-play.md#time), clamped to the
 simulation time range. Reports from a mismatched adapter or source, or later than arrival, fail at
 `observe`.
 

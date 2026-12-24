@@ -1,7 +1,7 @@
 # Opening a model request
 
 The calls list omits model inputs. Each model record carries a `callId`
-such as `2.1` for the first model call in player call 2. Both positions start at one.
+such as `2.1` for the first model call in [player](../../world-and-play.md#player) call 2. Both positions start at one.
 Use the linked owner's bearer header with [run inspection](../runs.md#inspector-api).
 
 ```http

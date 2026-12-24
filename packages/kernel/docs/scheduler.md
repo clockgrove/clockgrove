@@ -85,7 +85,7 @@ containment commands `object.retire`, `resource.consume` and `resource.transfer`
 ([utility decisions](utility-decisions.md)); they never move one later.
 
 The queue helpers in `src/scheduler.ts` are `createScheduleQueue`, `upsertSchedule`,
-`cancelSchedule` and `drainSchedulesThrough`. Durable schedules, the timeline clock policy, alarms
+`cancelSchedule` and `drainSchedulesThrough`. Durable schedules, the timeline [clock](../../../docs/world-and-play.md#time) policy, alarms
 and the catch-up Workflow live in the runtime (see the
 [runtime runbook](../../../docs/runbooks/runtime.md)).
 

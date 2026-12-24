@@ -6,7 +6,7 @@ one-year lifespan and zero conception chance keep this qualification household
 stable. Needs do not grow here: other fixtures prove food, water and hazard reflexes.
 
 `routine-day` declares a daily diversity report over `[100000, 86500000)`.
-`routine-week` advances seven days in one fast-forward plan. The simulator journey
+`routine-week` advances [seven days](../../docs/world-and-play.md#time) in one fast-forward plan. The simulator journey
 compares daily live chunks with that aggregate plan and checks replay. The social
 suite compares report bytes from the native owner's committed decisions with the
 pure simulator, while conformance compares the complete Node and workerd bundles.

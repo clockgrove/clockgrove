@@ -10,7 +10,7 @@ The clock uses the existing water resource quantity as a deterministic counter;
 its 20 units are finite, transferred rather than created. These fixture nouns
 exercise existing contracts, rather than introducing clock or mirror components.
 
-At simulation time 0 the mirror scratches the tablet and consumes one unit of its seal.
+At [simulation time](../../docs/world-and-play.md#time) 0 the mirror scratches the tablet and consumes one unit of its seal.
 The scratch leaves a physical mark (wear 180, intensity 6000, actor and point)
 in surface state and a `surface.interacted` history event. The consumption is the
 fixed causal event. The mirror participates, so its full perception forms a
