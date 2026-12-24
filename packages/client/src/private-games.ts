@@ -689,6 +689,20 @@ export const decodePrivateGameStart = fields(
 );
 export type PrivateGameStart = ReturnType<typeof decodePrivateGameStart>;
 
+/** A pass to the world's shared space: `token` plays the same visitor there, in `scope`. */
+const sharedCarryOn = fields({
+  token: string,
+  scope: decodeBrowserScope,
+  narrator: nullable(decodeNarrator),
+});
+/** What a pass answers: a game's has `answer`, the shared space's has `scope`; both a new `token`. */
+export function decodePrivateGameCarryOn(value: unknown, path = "privateGame") {
+  if ("scope" in record(value, path)) return sharedCarryOn(value, path);
+  const start = decodePrivateGameStart(value, path);
+  return { ...start, token: string(start.token, `${path}.token`) };
+}
+export type PrivateGameCarryOn = ReturnType<typeof decodePrivateGameCarryOn>;
+
 function costQuantity(value: unknown, path: string) {
   if (typeof value !== "string") return nonNegativeInteger(value, path);
   if (!/^[1-9]\d*$/u.test(value) || Number.isSafeInteger(Number(value)))
@@ -876,6 +890,8 @@ function yes(value: unknown, path: string): true {
 }
 export const decodePrivateGameWithdrawal = fields({ withdrawn: yes });
 export type PrivateGameWithdrawal = ReturnType<typeof decodePrivateGameWithdrawal>;
+export const decodePrivateGamePass = fields({ pass: string, expiresAt: string });
+export type PrivateGamePass = ReturnType<typeof decodePrivateGamePass>;
 export const decodePrivateGameLeave = fields({ left: yes });
 export type PrivateGameLeave = ReturnType<typeof decodePrivateGameLeave>;
 export const decodePrivateGameRemoval = fields({ removed: yes });
@@ -1310,6 +1326,33 @@ export class PrivateGameClient {
       "POST",
       { invitation: string(invitation, "invitation") },
     );
+  }
+  /**
+   * Ask for a pass: a few words that let the guest `token` names go on from another app, once,
+   * until `expiresAt`, in this game or, with `gameId` undefined, in the world's shared space. Show
+   * them to that player alone; a new pass replaces the last.
+   */
+  pass(
+    gameId: string | undefined,
+    token: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGamePass> {
+    return this.request(options, "/passes", token, decodePrivateGamePass, "POST", {
+      ...(gameId !== undefined && { gameId: string(gameId, "gameId") }),
+    });
+  }
+  /**
+   * Go on where a pass leads, a game or the shared space, as the visitor who asked for it, with a
+   * new guest token. Theirs from the other app keeps working unless `endOld`.
+   */
+  carryOn(
+    pass: string,
+    { endOld, ...options }: PrivateGamePlayerOptions & { readonly endOld?: boolean } = {},
+  ): PlayerResult<PrivateGameCarryOn> {
+    return this.request(options, "/carry-on", undefined, decodePrivateGameCarryOn, "POST", {
+      pass: string(pass, "pass"),
+      ...(endOld !== undefined && { endOld }),
+    });
   }
   /**
    * Leave a game others joined: what the visitor held lies where they stood, the game goes on and
