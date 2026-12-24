@@ -78,6 +78,7 @@ document that doesn't link here.
 
 - [apps/media-desk/docs/media-desk.md](../apps/media-desk/docs/media-desk.md): pictures, sound and radio plays of a player's turns
 - [apps/runtime/README.md](../apps/runtime/README.md): clock controls
+- [docs/policy/ai-content-disclosure.md](policy/ai-content-disclosure.md): how a private game labels an AI's ruling
 - [docs/protocols/capabilities.md](protocols/capabilities.md): what an actor may call in a turn
 - [docs/protocols/captured-observations.md](protocols/captured-observations.md): a report's wall time as world time
 - [docs/protocols/channels.md](protocols/channels.md): which Talk turns may send a reply
@@ -90,11 +91,13 @@ document that doesn't link here.
 - [docs/protocols/gazette.md](protocols/gazette.md): a day's paper, and how guests read it
 - [docs/protocols/learning.md](protocols/learning.md): when a learned policy expires
 - [docs/protocols/living-yard-observation.md](protocols/living-yard-observation.md): reading the clock, the day and its feed
+- [docs/protocols/mcp.md](protocols/mcp.md): an endpoint that lets guests in without credentials
 - [docs/protocols/mcp/effect-ledger.md](protocols/mcp/effect-ledger.md): a Talk turn's share of remote calls
 - [docs/protocols/mcp/guest-play.md](protocols/mcp/guest-play.md): guests' tools for private games
 - [docs/protocols/mcp/guest-shared-play.md](protocols/mcp/guest-shared-play.md): guests' tools for a shared world
 - [docs/protocols/mcp/owner-events.md](protocols/mcp/owner-events.md): private games started, won or left idle
 - [docs/protocols/mcp/research.md](protocols/mcp/research.md): a Talk turn that waits for a remote call
+- [docs/protocols/mcp/token-authentication.md](protocols/mcp/token-authentication.md): who must show a token, and the exception for guests
 - [docs/protocols/mcp/visitor-events.md](protocols/mcp/visitor-events.md): telling a player what happens, and when a game ends
 - [docs/protocols/mcp/writes.md](protocols/mcp/writes.md): who approves a Talk turn's write
 - [docs/protocols/media-desk.md](protocols/media-desk.md): sound for private games and shared-space turns
@@ -132,6 +135,7 @@ document that doesn't link here.
 - [docs/protocols/scene-protocol.md](protocols/scene-protocol.md): world time on the wire
 - [docs/protocols/scene-semantic-validation.md](protocols/scene-semantic-validation.md): the day and hour worked out from world time
 - [docs/protocols/sensitive-text.md](protocols/sensitive-text.md): the screen on players' words, private games included
+- [docs/protocols/settings.md](protocols/settings.md): which media a guest may be shown
 - [docs/protocols/shared-contracts.md](protocols/shared-contracts.md): the order of scheduled work
 - [docs/protocols/timelines.md](protocols/timelines.md): the clock of a fork
 - [docs/protocols/usage.md](protocols/usage.md): what a paused world refuses
