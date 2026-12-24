@@ -20,7 +20,7 @@ it("resumes the fixture scene and verifies a private conversation without certif
       env,
     });
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain("Scene hibernation and redeploy: hosted only");
+    expect(result.stdout, result.stderr).toContain("Scene hibernation and redeploy: hosted only");
     return JSON.parse(await readFile(path.join(out, `wave5-${phase}.json`), "utf8"));
   };
   try {
