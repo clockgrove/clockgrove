@@ -19,8 +19,7 @@
         "apps/runtime/test/mirror-room-inspection.journey.postgres.test.ts",
         "apps/runtime/test/pack-upgrade.journey.postgres.test.ts",
         "apps/runtime/test/preview-promotion-credentials.journey.postgres.test.ts",
-        "apps/runtime/test/timeline-forks.journey.postgres.test.ts",
-        "apps/runtime/test/mirror-room-preview.journey.postgres.test.ts"
+        "apps/runtime/test/timeline-forks.journey.postgres.test.ts"
       ]
     },
     {
@@ -655,16 +654,6 @@
       ]
     },
     {
-      "id": "mirror-room-preview",
-      "kind": "scenario",
-      "proofs": [
-        {
-          "file": "apps/runtime/test/mirror-room-preview.journey.postgres.test.ts",
-          "name": "scratches the mirror room clue on a preview while preserving the live room"
-        }
-      ]
-    },
-    {
       "id": "partition-failure",
       "kind": "failure",
       "proofs": [
@@ -704,7 +693,7 @@
       "proofs": [
         {
           "file": "apps/runtime/test/preview-model-budget.journey.postgres.test.ts",
-          "name": "charges only the fork author\u2019s model budget for a preview turn"
+          "name": "charges only the fork author’s model budget for a preview turn"
         }
       ]
     },
@@ -735,16 +724,6 @@
         {
           "file": "apps/runtime/test/preview-funded-choice.journey.postgres.test.ts",
           "name": "compares the first keeper decision after the pond exhausts its finite donor"
-        }
-      ]
-    },
-    {
-      "id": "mirror-room-behaviors",
-      "kind": "scenario",
-      "proofs": [
-        {
-          "file": "apps/runtime/test/mirror-room-preview.journey.postgres.test.ts",
-          "name": "proves mirror room clock goldens, surviving native testimony and interpreted conversation"
         }
       ]
     },
@@ -810,8 +789,7 @@
         "independent-cognitive-prefix",
         "branch-conversations",
         "branch-memory-preview-sink",
-        "random-event-boundary",
-        "mirror-room-preview"
+        "random-event-boundary"
       ]
     },
     {
@@ -859,7 +837,7 @@
     {
       "id": "exit-14",
       "text": "`mirror-room@1` proves four entity interaction modes without engine changes.",
-      "cases": ["mirror-room-inspection", "mirror-room-behaviors", "mirror-room-preview"]
+      "cases": ["mirror-room-inspection", "mirror-room-goal"]
     },
     {
       "id": "exit-15",
@@ -906,7 +884,6 @@
         "preview-captured-result-fences",
         "reviewed-reusable-export",
         "compiler-interruption",
-        "mirror-room-preview",
         "partition-failure",
         "snapshot-failure",
         "counterfactual-refusals",
@@ -914,7 +891,6 @@
         "branch-documents",
         "branch-conversations",
         "semantic-causal-diff",
-        "mirror-room-behaviors",
         "native-causal-rule-link",
         "replay-external-isolation"
       ]

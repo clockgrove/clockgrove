@@ -545,9 +545,10 @@ it("keeps a recovery wake while a later act of the place is in flight, and plans
   await laterSubmitted.promise;
   earlierWritten.resolve();
   await earlier;
-  // The earlier act's reconciliation leaves the recovery wake the later act set.
+  // One recovery wake covers both acts: neither the later act nor the earlier one's reconciliation
+  // writes it again, or removes it.
   expect(storage.deleteAlarm).not.toHaveBeenCalled();
-  expect(storage.setAlarm.mock.calls).toEqual([[1_000], [1_000], [1_000]]);
+  expect(storage.setAlarm.mock.calls).toEqual([[1_000]]);
   laterWritten.resolve();
   await later;
   expect(storage.setAlarm.mock.calls.at(-1)).toEqual([23456]);

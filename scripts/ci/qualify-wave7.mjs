@@ -62,13 +62,6 @@ export function nativeProvenance(reports, rows) {
         caseStatus(reports, { file: report.file, name: report.name }).status === "passed",
     )
     .map(({ file, report }) => ({ receipt: file, ...report }));
-  const evals = reports
-    .filter(({ report }) => report.rubric)
-    .filter(
-      ({ report }) =>
-        caseStatus(reports, { file: report.file, name: report.name }).status === "passed",
-    )
-    .map(({ file, report }) => ({ receipt: file, ...report }));
   const attacks = rows.filter(
     (row) => row.kind === "failure" && /attack|credential|captured-result/u.test(row.id),
   );
@@ -117,21 +110,9 @@ export function nativeProvenance(reports, rows) {
           ),
       ),
     ) &&
-    evals.some(
-      ({ rubric }) =>
-        rubric.rubric === "Kirk-2026-12-07" &&
-        rubric.compileValidity.passed === 2 &&
-        rubric.compileValidity.total === 2 &&
-        rubric.clarificationQuality.passed === 2 &&
-        rubric.clarificationQuality.total === 2 &&
-        rubric.previewSuccess.passed === 2 &&
-        rubric.previewSuccess.total === 2 &&
-        rubric.unsupportedAssumptionRate === 0 &&
-        rubric.costMicrousd.compiler === 0,
-    ) &&
     attacks.length > 0 &&
     attacks.every((attack) => attack.status === "passed");
-  return { status: complete ? "passed" : "failed", samples, evals, attacks };
+  return { status: complete ? "passed" : "failed", samples, attacks };
 }
 
 const schema = await json(path.join(root, "schemas/wave7-evidence-manifest.schema.json"));

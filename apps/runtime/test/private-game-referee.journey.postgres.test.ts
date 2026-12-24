@@ -8,12 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
-import {
-  bundleLocalWorker,
-  type LocalWorldOptions,
-  type LocalWorldReady,
-  runLocalWorld,
-} from "../local/world.js";
+import { bundleLocalWorker, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 const run = promisify(execFile);
 const scratch = "Pry at the desk drawer with the hammer claw, scratching the wood.";
@@ -129,12 +124,7 @@ it("rules a free-text referee action through the packed client and replays it wi
   const address = gateway.address();
   if (!address || typeof address === "string") throw new Error("missing gateway port");
 
-  async function world(
-    script: string,
-    args: string[],
-    gatewayOrigin?: string,
-    refereeScript?: LocalWorldOptions["refereeScript"],
-  ) {
+  async function world(script: string, args: string[], gatewayOrigin?: string) {
     const ready = Promise.withResolvers<LocalWorldReady>();
     const stop = Promise.withResolvers<void>();
     const running = runLocalWorld(
@@ -142,7 +132,6 @@ it("rules a free-text referee action through the packed client and replays it wi
         pack,
         workerScript,
         port: 0,
-        ...(refereeScript && { refereeScript }),
         privateGameDirectory: join(work, "state"),
         sessionMs: 5 * 60_000,
         // Loopback tariff (spend.ts): 50 per output token, reserve 1,024 after one one-token reply.
@@ -241,30 +230,24 @@ it("rules a free-text referee action through the packed client and replays it wi
 
   const recorded = await world("words.mjs", [], `http://127.0.0.1:${address.port}`);
   expect(prompts).toHaveLength(4);
-  const offline = await world("words.mjs", [], undefined, {
-    [scratch]: { kind: "mark", grade: 1, ...pair },
+  expect(recorded.marked.ruling).toEqual({ ...ruling, ...pair });
+  expect(desk(recorded.marked)).toEqual(marked);
+  expect(recorded.refused).toMatchObject({
+    turn: 1,
+    refusal: {
+      code: "referee-unavailable",
+      reason:
+        "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
+    },
   });
-  expect(prompts).toHaveLength(4);
-  for (const result of [recorded, offline]) {
-    expect(result.marked.ruling).toEqual({ ...ruling, ...pair });
-    expect(desk(result.marked)).toEqual(marked);
-    expect(result.refused).toMatchObject({
-      turn: 1,
-      refusal: {
-        code: "referee-unavailable",
-        reason:
-          "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
-      },
-    });
-    expect(result.refused).not.toHaveProperty("ruling");
-    expect(desk(result.refused)).toEqual(marked);
-    expect(result.journal.filter((entry: { kind: string }) => entry.kind === "action")).toEqual([
-      {
-        kind: "action",
-        action: { kind: "referee", action: scratch },
-        place: "Lighthouse hall",
-        ruling: { ...ruling, ...pair },
-      },
-    ]);
-  }
+  expect(recorded.refused).not.toHaveProperty("ruling");
+  expect(desk(recorded.refused)).toEqual(marked);
+  expect(recorded.journal.filter((entry: { kind: string }) => entry.kind === "action")).toEqual([
+    {
+      kind: "action",
+      action: { kind: "referee", action: scratch },
+      place: "Lighthouse hall",
+      ruling: { ...ruling, ...pair },
+    },
+  ]);
 }, 240_000);

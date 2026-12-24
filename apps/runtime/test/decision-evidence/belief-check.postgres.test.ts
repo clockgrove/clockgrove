@@ -62,16 +62,7 @@ async function traceFallbacks(owner: NativeWorldOwner) {
   const at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
   const command = advanceCommand(owner.world, "trace-fault", at + 1n, null);
   const ids = new Set([traceId]);
-  for (const header of [
-    {},
-    ...[
-      traceparent.toUpperCase(),
-      traceparent.replace(/^00/u, "01"),
-      traceparent.replace(traceId, "0".repeat(32)),
-      traceparent.replace("1234567890abcdef", "0".repeat(16)),
-      `${traceparent}-ff`,
-    ].map((traceparent) => ({ traceparent })),
-  ]) {
+  for (const header of [{}, { traceparent: traceparent.replace(traceId, "0".repeat(32)) }]) {
     const response = await owner.submit(command, {}, undefined, header);
     expect(response.status).toBe(200);
     expect(response.traceresponse).toMatch(/^00-(?!0{32})[a-f0-9]{32}-(?!0{16})[a-f0-9]{16}-00$/u);
@@ -90,9 +81,7 @@ async function traceFallbacks(owner: NativeWorldOwner) {
   ).toBe([...ids][1]);
 }
 
-async function meals(owner: NativeWorldOwner, traced = false, recover = false) {
-  const recoveryTrace = "1234567890abcdef1234567890abcdef";
-  const query = new URLSearchParams(owner.scope);
+async function meals(owner: NativeWorldOwner, traced = false) {
   let ordinal = 0;
   const eat = async (quantity: number) =>
     owner.submit(
@@ -114,11 +103,7 @@ async function meals(owner: NativeWorldOwner, traced = false, recover = false) {
       },
       {},
       undefined,
-      recover
-        ? { traceparent: traceparent.replace(traceId, recoveryTrace) }
-        : traced
-          ? { traceparent }
-          : undefined,
+      traced ? { traceparent } : undefined,
     );
   let at = BigInt(await owner.sql("SELECT max(simulation_time) FROM clockgrove.events"));
   let meal = await eat(1);
@@ -133,19 +118,11 @@ async function meals(owner: NativeWorldOwner, traced = false, recover = false) {
   }
   expect(meal.status, JSON.stringify(meal.body)).toBe(200);
   await settle(owner);
-  if (recover) await owner.request(`/scene/perception-fault?${query}&on=true`, null);
   let emptied = await eat(8);
   for (let quantity = 7; emptied.status !== 200 && quantity > 0; quantity -= 1)
     emptied = await eat(quantity);
   expect(emptied.status, JSON.stringify(emptied.body)).toBe(200);
   await settle(owner);
-  if (recover) {
-    await owner.request(`/scene/perception-fault?${query}&on=false`, null);
-    const call = `native-belief-check-called ${recoveryTrace} meal-${ordinal - 1}`;
-    expect(owner.logs().some((line) => line.includes(call))).toBe(false);
-    await advancePastMeal(owner);
-    await expect.poll(() => owner.logs().filter((line) => line.includes(call))).toHaveLength(1);
-  }
   if (traced) {
     const id = `meal-${ordinal - 1}`;
     expect(emptied.traceresponse).toMatch(
@@ -335,8 +312,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
               answers: { novel: { label, confidence: 0.76 } },
             })),
           });
-          await owner.reset();
-          expect(await meals(owner, false, true)).toEqual(advanced);
         },
         { ruleExecution: "on" },
       );

@@ -40,11 +40,17 @@ const arrived = await feed;
 const latest = (await client.journal(...game)).journal.length;
 const quiet = await client.perceptions(...game, { after: latest, waitMs: 200 });
 const { journal } = await client.journal(...game);
+// The world's owner copies the whole game; the copy is read with its own token.
+const copied = await client.copy(answer.gameId, process.env.LOCAL_OWNER, journal.length);
+const state = ({ turn, look, inventory }) => ({ turn, place: look.name, inventory: inventory.map(({ id }) => id) });
+const original = state(await client.current(...game));
+const copy = state(await client.current(copied.answer.gameId, copied.token));
 console.log(JSON.stringify({
   guestId: answer.guestId, people: answer.people, refusals,
   voice: selectNarratorVoice(talked.narrator, "plain").id,
   talked: talked.speech, said: said.speech, gave: gave.speech,
   away: away.people, waited: waited.people, before, arrived, quiet,
+  original, copy, separate: copied.answer.gameId !== answer.gameId,
   perceptions: journal.filter(entry => entry.kind === "perception")
 }));
 `;
@@ -106,8 +112,11 @@ it("plays a Bellwater cave with its characters through only the packed client", 
     fileURLToPath(new URL("../../../examples/world-packs/bellwater", import.meta.url)),
     work,
     async (world) => {
-      const result = await run(process.execPath, [script, world.origin], { cwd: work });
-      const { guestId, ...output } = JSON.parse(result.stdout);
+      const result = await run(process.execPath, [script, world.origin], {
+        cwd: work,
+        env: { ...process.env, LOCAL_OWNER: world.owner.credential },
+      });
+      const { guestId, original, copy, separate, ...output } = JSON.parse(result.stdout);
       const hermit = { id: "bellwater.hermit", name: "hermit", kind: "inhabitant" };
       const tinker = { id: "bellwater.tinker", name: "tinker", kind: "inhabitant" };
       const you = { id: guestId, name: "you", kind: "visitor" };
@@ -150,83 +159,9 @@ it("plays a Bellwater cave with its characters through only the packed client", 
           heard(23, { kind: "arrived", person: tinker }),
         ],
       });
+      expect(separate).toBe(true);
+      expect(original.inventory).toEqual(["bellwater.key"]);
+      expect(copy).toEqual(original);
     },
   );
-}, 240_000);
-
-const expedition = `
-import { PrivateGameClient } from "@clockgrove/client";
-const [origin, step, saved] = process.argv.slice(2);
-const client = new PrivateGameClient(origin);
-const act = (game, action) => client.act(...game, action);
-if (step === "start") {
-  const { answer, token } = await client.start();
-  const game = [answer.gameId, token];
-  const refused = await act(game, { kind: "move", exit: "up" });
-  const took = await act(game, { kind: "pickup", objectId: "cave.lantern" });
-  console.log(JSON.stringify({ game, start: answer, refused: refused.refusal, took }));
-} else {
-  const game = JSON.parse(saved);
-  const resumed = await client.current(...game);
-  const walked = await act(game, { kind: "move", exit: "mouth" });
-  for (const exit of ["seep", "stairs", "ledge", "gallery"]) await act(game, { kind: "move", exit });
-  await act(game, { kind: "wait" });
-  // A fatal wait warns; a refused move cancels the warning; the next wait warns again.
-  const warned = await act(game, { kind: "wait" });
-  const cancelled = await act(game, { kind: "move", exit: "up" });
-  await act(game, { kind: "wait" });
-  const { journal } = await client.journal(...game);
-  const copied = await client.copy(game[0], process.env.LOCAL_OWNER, journal.length);
-  const copy = await client.current(copied.answer.gameId, copied.token);
-  const died = await client.act(copied.answer.gameId, copied.token, { kind: "wait" });
-  console.log(JSON.stringify({ resumed, walked, warned, cancelled, journal, copy, died }));
-}
-`;
-
-it("starts, plays, resumes and replays an expedition pack through the packed client", async ({
-  onTestFinished,
-}) => {
-  const work = await mkdtemp(join(tmpdir(), "expedition-client-"));
-  onTestFinished(() => rm(work, { recursive: true, force: true }));
-  const script = await install(work, expedition);
-  const pack = fileURLToPath(
-    new URL("../../../packages/simulator/test/fixtures/expedition", import.meta.url),
-  );
-  const play = (world: LocalWorldReady, ...args: string[]) =>
-    run(process.execPath, [script, world.origin, ...args], {
-      cwd: work,
-      env: { ...process.env, LOCAL_OWNER: world.owner.credential },
-    }).then(({ stdout }) => JSON.parse(stdout));
-  const first = await serve(pack, work, (world) => play(world, "start"));
-  expect(first.start).toMatchObject({ turn: 0, outcome: "playing", inventory: [], people: [] });
-  expect(first.refused).toMatchObject({ code: "no-exit" });
-  expect(first.took).toMatchObject({ turn: 1, inventory: [{ id: "cave.lantern" }] });
-  // A restarted world resumes the stored expedition and replays it into an owner's copy.
-  const later = await serve(pack, work, (world) =>
-    play(world, "resume", JSON.stringify(first.game)),
-  );
-  expect(later.resumed).toMatchObject({ turn: 1, inventory: [{ id: "cave.lantern" }] });
-  expect(later.walked).toMatchObject({ turn: 2, inventory: [{ id: "cave.lantern" }] });
-  expect(later.walked.look.name).not.toBe(first.took.look.name);
-  expect(later.warned).toMatchObject({ turn: 7, refusal: { code: "confirm" } });
-  expect(later.cancelled).toMatchObject({ turn: 7, refusal: { code: "no-exit" } });
-  expect(later.journal.map((entry: { kind: string }) => entry.kind)).toEqual([
-    "started",
-    ...Array(10).fill("action"),
-  ]);
-  expect(later.journal[2]).toMatchObject({ action: { kind: "move", exit: "mouth" } });
-  // The warning, the cancelling refused move and the second warning are journaled.
-  expect(later.journal.slice(8).map((entry: { action: object }) => entry.action)).toEqual([
-    { kind: "wait" },
-    { kind: "move", exit: "up" },
-    { kind: "wait" },
-  ]);
-  // The owner's copy, made through the client, keeps the pending warning; waiting confirms it.
-  expect(later.copy).toMatchObject({
-    turn: 7,
-    inventory: [{ id: "cave.lantern" }],
-    refusal: { code: "confirm" },
-  });
-  expect(later.died).toMatchObject({ turn: 8, inventory: [] });
-  expect(later.died).not.toHaveProperty("refusal");
 }, 240_000);

@@ -23,7 +23,7 @@ export const TEST_OWNER_PRINCIPAL = "principal-test-owner";
 
 /**
  * The default owner grants include MCP installation, which world owners hold
- * by default (docs/protocols/mcp.md).
+ * by default (docs/protocols/mcp/installations.md).
  */
 export const OWNER_GRANTS = [
   "runtime:world-observe",
