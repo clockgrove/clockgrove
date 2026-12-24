@@ -579,8 +579,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
 
   /**
    * What only this act names outside the place: the offer a Lead answers, a policy proposal's
-   * recorded evaluation, a bring's desk item. `undefined` when it is not there, or not yet: only the
-   * rows a lone command reads under its locks may answer that.
+   * recorded evaluation, a bring's desk item. `undefined` when the offer or item is not there, or not
+   * yet: only the rows a lone command reads under its locks may answer that.
    */
   async #evidence(
     act: PlaceActOptions,
