@@ -1,6 +1,6 @@
 {
   "run": "fixture/reference/food-decay-and-conservation:main",
-  "finalStateHash": "1ee5470a8683bbfc88cc07f88688953ef0b99a4af218c781884a5e40b21a02b4",
+  "finalStateHash": "de5298dc24b027fda2ce5e8a49fe846cb93f709c9d65fce66f820207157f7b71",
   "eventCount": 336,
   "advanceTargets": {
     "first-delivery": ["8640000000", "8683200000"],

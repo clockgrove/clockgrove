@@ -100,6 +100,17 @@ open transaction, which the executor commits, moving `live.state` on, or rolls b
 private, so its rows always hold `live.state`; `live.steps()` and `live.rows()` read it.
 `live.adopt(next)` moves it to another state of its lineage by the rows that differ.
 
+## The state hash
+
+A state's recorded hash is the fingerprint of the rows of its physical part, without private
+cognition (`scriptedCognition`, `confrontationMemories`). `worldStateFingerprint(state)` computes
+it from scratch. `live.stateHash` keeps it running: the store's fingerprint with the header row's
+digest replaced by the digest of that row without the private members, so reading it hashes one
+row. The simulator records `live.stateHash` when its live world holds the state, and the from-scratch
+value otherwise (a replay, a seed); `@clockgrove/application`'s `worldStateHash` is the same value.
+A partition state stored before #1964 carries the SHA-256 of the canonical bytes of its physical
+part; `worldStateHashMatches` still accepts that form, and its next command records the new one.
+
 - The input's `partition.state` must be the live state itself, otherwise the act is refused with
   `invalid-input` at `partition.state`. The partition is not decoded again, and the mutation
   snapshot leaves it out, because the live state is frozen.
