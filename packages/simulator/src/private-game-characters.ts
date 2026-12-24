@@ -247,6 +247,16 @@ export function witnessed(
       return perceived(`force ${fastened(action.target)} open`);
     case "brace":
       return perceived(`set ${called(action.objectId)} against the way ${action.exit}`);
+    case "pour":
+      return event.kind === "poured"
+        ? perceived(
+            `pour out ${called(event.objectId)}${event.into === undefined ? "" : ` over ${called(event.into)}`}`,
+          )
+        : [];
+    case "hold":
+      return event.kind === "held" && "targetId" in event
+        ? perceived(`hold ${called(event.objectId)} to ${called(event.targetId)}`)
+        : [];
     case "shove":
       return perceived(`shove ${action.characterId === me.id ? "me" : called(action.characterId)}`);
     // Asking is quiet: only a character who sees it knows.

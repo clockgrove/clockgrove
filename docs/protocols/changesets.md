@@ -193,3 +193,5 @@ those of carried occupants.
 The `lifecycle.successor` slot accepts installed `clockgrove.lifecycle-successor-policy` documents
 with a named `rule`. Creating a reference enables succession when the pack has none. Removing
 it disables future intents. Deaths retain the rule or disabled status in force at death.
+
+[word-budget]: # (1670)

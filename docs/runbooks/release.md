@@ -95,3 +95,5 @@ The release comparison keeps the digest. A changed digest stages a new toolchain
 and a generator embedding that archive. The first comparison with an unstamped
 npm archive also stages both once. Unrelated docs, tests and workflows leave the digest
 unchanged, so otherwise identical packages skip publication.
+
+[word-budget]: # (610)

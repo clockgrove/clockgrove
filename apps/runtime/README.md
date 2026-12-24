@@ -118,3 +118,5 @@ identities and verifies sessions; the fixture supplies the `WorldAuthorization` 
 - `pnpm run test:db` runs the Hyperdrive adapter's journal test on a disposable PostgreSQL cluster over a
   Unix socket. It checks duplicate command bytes, canonical counts, rollback, authority cleanup and
   connection cleanup after a failed operation.
+
+[word-budget]: # (940)

@@ -153,3 +153,5 @@ when a later birth in the same batch evicts the actor's lineage entry. Once reco
 and decay stop at that terminal revision even after the physical lineage is evicted. This adds at
 most one revision per existing outgoing edge, retained with its existing private history, and no
 new tombstone collection. A death with no outgoing edge creates none.
+
+[word-budget]: # (1240)

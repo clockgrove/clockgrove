@@ -96,3 +96,5 @@ resolution without writing drafts.
 one range unit. The effective sound range must be declared and positive after weather adjustments. Occlusion, attention and access apply.
 Remote listeners hear only reduced sound with reason `nearby-peer`. `heardIn` identifies their room even when
 inattentive. Local modality and worlds without visitor policies remain unchanged.
+
+[word-budget]: # (660)

@@ -558,6 +558,12 @@ function expectedRefusal(event: Extract<GameEvent, { kind: "action" }>["event"],
   return event.warned === true ? code === "confirm" : event.command === "cancel";
 }
 
+/** What starting the game journaled: its start and what the starter then perceived, as a fire. */
+function openingOf(journal: readonly GameEvent[]) {
+  const end = journal.findIndex(({ kind }, index) => index > 0 && kind !== "perception");
+  return end < 0 ? journal : journal.slice(0, end);
+}
+
 function replayPrefix(
   game: ReturnType<ReturnType<typeof createPrivateGameWorld>["start"]>,
   journal: readonly GameEvent[],
@@ -816,7 +822,7 @@ export function openPrivateGames(options: {
     let guestId = viewer;
     const replayer = { issue: () => ({ gameId: crypto.randomUUID(), guestId }) };
     const world = createPrivateGameWorld(options.definition, replayer);
-    const game = world.resume(replayer, journal.slice(0, 1));
+    const game = world.resume(replayer, openingOf(journal));
     const starter = journal[0]?.kind === "started" ? journal[0].guestId : viewer;
     const as = (by: string | undefined) => game.visitor(by ?? starter) ?? game;
     const answers: GameAnswer[] = [];
@@ -2177,7 +2183,7 @@ export function openPrivateGames(options: {
               const { game, turns } = sharedReplay(saved.journal, owner);
               return result(guestRecap(game, rulesOfPlay, turns));
             }
-            const game = world.resume(issuer, saved.journal.slice(0, 1));
+            const game = world.resume(issuer, openingOf(saved.journal));
             const turns = new Map<number, GameAnswer>();
             replayPrefix(game, saved.journal, turns);
             return result(guestRecap(game, rulesOfPlay, turns));

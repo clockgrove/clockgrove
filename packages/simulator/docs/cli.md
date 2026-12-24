@@ -275,3 +275,5 @@ verify. The file is replaced only when the step is accepted; otherwise it is lef
 4. The recorded steps, re-run with `runScenario` (refusals pass through). A different `run` is
    `BUNDLE_FIELD_MISMATCH` at `bundle.run`; a different `finalStateHash` is the same code at
    `bundle.finalStateHash`.
+
+[word-budget]: # (2375)

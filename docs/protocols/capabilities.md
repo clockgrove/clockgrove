@@ -188,3 +188,5 @@ settling the activation. The producer rechecks activation authority and session/
 Request and reservation identity derive from the activation, so a retry reads the stored receipt and
 spends no second reservation. Every decision goes through the
 [governed boundary](channels.md#governed-outbound-delivery).
+
+[word-budget]: # (1600)

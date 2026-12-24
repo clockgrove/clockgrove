@@ -197,3 +197,5 @@ comparison (`agreeing`, `disagreeing` or `failed`). Only the policy proposal can
 durable claim prevents repeat calls on recovery. Run abandonment closes unfinished shadows.
 
 Policy comparisons at `POST /v1/runtime/why/counterfactual` require inspection, authorship and private source access. Supply the run, evaluation, child preview and one intervention. Only the preview records comparison evidence.
+
+[word-budget]: # (1500)

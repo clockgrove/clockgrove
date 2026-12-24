@@ -383,7 +383,7 @@ on shared settings. Omit the record and nothing changes. Every field is required
 ## Single-player game
 
 The visitor policy can include a `game` for [private play](../../simulator/docs/private-game.md).
-For a retrieval game, make `expedition` the only field of `game`. See the
+For a retrieval game, supply `expedition` inside `game`, and optionally `characters` and `fire`. See the
 [fixture policy](../../simulator/test/fixtures/expedition/resources/policies/visitors.json).
 Name two distinct entities (`lightId`, `treasureId`) and two distinct spaces
 (`source`, `hazard`). Return the treasure to the entry space to win. The light
@@ -411,7 +411,8 @@ An ordinary game or a `cave` can declare how many visitors may share it with
 sets the ceiling at 8, and validation refuses a maximum above it. An `expedition`
 game takes no `visitors`.
 
-Fire is off unless an ordinary game says `"fire": true` (any other value is refused
+Fire is off unless the game, a `cave` or an `expedition` included, says `"fire": true` (any
+other value is refused
 `INVALID_POLICY`). Then dry fuel catches, spreads and burns
 ([fire, water, heat and cold](../../simulator/docs/private-game.md#fire-water-heat-and-cold)).
 
@@ -735,7 +736,7 @@ prizes or anything that must stay secret from the owner.
 
 ## Cave policy
 
-For a cave, supply `cave` inside `game`, and optionally `characters` and `visitors`. The SDK validates the following
+For a cave, supply `cave` inside `game`, and optionally `characters`, `fire` and `visitors`. The SDK validates the following
 authoring contract. Starting positions come from the pack's seeded actors.
 The visitor entry is home.
 

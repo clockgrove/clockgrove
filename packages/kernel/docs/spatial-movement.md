@@ -309,3 +309,5 @@ latest anchor. Visits create no physical object, movement or schedule.
 - `replayVisitorTransition` folds recorded joins and moves individually from null. Reject
   duplicate joins and mismatched origins. Use recorded destinations despite route changes.
   No catch-up is required.
+
+[word-budget]: # (2800)

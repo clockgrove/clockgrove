@@ -32,3 +32,5 @@ Import from `@clockgrove/model-gateway` (entry `src/index.ts`).
 
 - [Model gateway](docs/model-gateway.md): aliases, routes, outcomes, timeouts, breakers, budget,
   accounting, credentials and `decide`.
+
+[word-budget]: # (270)

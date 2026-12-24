@@ -282,3 +282,5 @@ Ordinary validation runs a representative alarm matrix; `pnpm test:long-run` run
 Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
 [Promises](../../packages/kernel/docs/tell.md#deadline-promises).
+
+[word-budget]: # (2372)

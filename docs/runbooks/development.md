@@ -318,3 +318,5 @@ pnpm run qualify:wave0
 - With hydrated LFS inputs, it builds two separate local clones with frozen, script-disabled installs and compares their build inventories exactly. Unhydrated pointers leave the comparison pending.
 - In GitHub Actions it requires every canonical receipt, the run and candidate identities and the full build inventory; both clone builds must equal the CI build.
 - Local receipts cover the local checks. See [Freezing Wave 0](wave0-evidence.md) for the staging evidence and review that settle the exit checklist.
+
+[word-budget]: # (3820)

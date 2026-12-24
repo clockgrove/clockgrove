@@ -49,3 +49,5 @@ Run `pnpm run infra:validate` after infrastructure or runtime entry changes. `te
 ## Reject
 
 One DO per dormant object, DO storage as sole history, client-to-DO authority without application validation, a global coordinator on every mutation, unbounded alarm batches, Cloudflare IDs as durable world identity.
+
+[word-budget]: # (680)

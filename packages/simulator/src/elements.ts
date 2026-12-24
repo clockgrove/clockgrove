@@ -103,7 +103,7 @@ export interface ElementRules {
   readonly declared: ReadonlySet<string>;
   /** Things whose `wetness` or `heat`, or what they hold, the author sealed: these never change. */
   readonly sealed: Readonly<Record<"wetness" | "heat" | "contents", ReadonlySet<string>>>;
-  /** Things whose `condition` or `mass` the author sealed: they never catch fire. */
+  /** Things the game's rules protect, or whose `condition` or `mass` is sealed: never catch fire. */
   readonly unburnable: ReadonlySet<string>;
   readonly sky: ReadonlyMap<string, string>;
   readonly water: ReadonlyMap<string, string>;
@@ -124,6 +124,7 @@ function value(facts: readonly PlainFactRecord[], subject: string, fact: string)
 /**
  * The pack's element rules, or undefined when no thing has a sorted material, a capacity or a
  * state. A material no class sorts is left alone; `bodies`, the game's characters, are no things.
+ * What the game's own rules protect (`fireproof`) never burns, not even from the start.
  */
 export function elementRules(
   policy: {
@@ -133,6 +134,7 @@ export function elementRules(
     readonly game?: { readonly fire?: true };
   },
   bodies: ReadonlySet<string> = new Set(),
+  fireproof: Iterable<string> = [],
 ): ElementRules | undefined {
   const facts = policy.facts ?? [];
   if (!facts.length) return;
@@ -146,6 +148,16 @@ export function elementRules(
         status === "sealed" && names.includes(fact) ? [subject] : [],
       ),
     );
+  const shielded = new Set(fireproof);
+  const unburnable = sealing("condition", "mass");
+  const sealedHeat = sealing("heat");
+  /** Whether a thing may start burning: a sealed `burning` outlasts a seal on what would burn. */
+  const kindles = (id: string, kind: ElementClass | undefined) =>
+    fire &&
+    kind !== undefined &&
+    BURN_TURNS[kind] !== undefined &&
+    !shielded.has(id) &&
+    (!unburnable.has(id) || sealedHeat.has(id));
   const materials = new Map<string, ElementClass>();
   const capacity = new Map<string, number>();
   const declared = new Set<string>();
@@ -163,7 +175,7 @@ export function elementRules(
     if (kind) materials.set(id, kind);
     if (typeof holds === "number") capacity.set(id, holds);
     if (wetness !== undefined || heat !== undefined) declared.add(id);
-    if (heat === "burning" && !(fire && kind && BURN_TURNS[kind])) heat = "hot";
+    if (heat === "burning" && !kindles(id, kind)) heat = "hot";
     const substance = value(facts, id, "holds") as Pourable | undefined;
     const amount = (value(facts, id, "amount") as number | undefined) ?? 0;
     things[id] = {
@@ -190,10 +202,10 @@ export function elementRules(
     declared,
     sealed: {
       wetness: sealing("wetness"),
-      heat: sealing("heat"),
+      heat: sealedHeat,
       contents: sealing("holds", "amount"),
     },
-    unburnable: sealing("condition", "mass"),
+    unburnable: new Set([...unburnable, ...shielded]),
     sky: places("sky"),
     water: places("water"),
     start: { things, spilled: [] },
@@ -224,6 +236,27 @@ export type ElementRefusal =
   | "invalid-action"
   | "sealed"
   | "upholds";
+
+/** A pour or hold the elements turn down, in words naming the thing and what it was aimed at. */
+export function elementRefusalReason(
+  code: Exclude<ElementRefusal, "upholds">,
+  kind: ElementAct["kind"],
+  first: string,
+  other: string | undefined,
+) {
+  const second = other ?? "the ground";
+  const Upper = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
+  const refused = code === "no-effect" && kind === "pour" ? "not-a-holder" : code;
+  const reason = {
+    "no-effect": `Holding ${first} to ${second} changes nothing.`,
+    "not-a-holder": `${Upper(first)} holds nothing to pour.`,
+    empty: `${Upper(first)} is empty.`,
+    mixed: `${Upper(second)} holds something else; they would mix.`,
+    "invalid-action": "A thing cannot be poured into or held to itself.",
+    sealed: "What it holds stays as it is.",
+  }[refused];
+  return { code: refused, reason };
+}
 
 /** The world a turn's act left, as the elements find it. */
 export interface ElementWorld {
@@ -503,7 +536,8 @@ export function stepElements(
     if (left > 0) {
       const onto = act.into !== undefined && room === undefined ? act.into : "ground";
       const soaked = LIQUIDS.includes(substance);
-      const spaceId = where.get(onto)?.spaceId ?? act.spaceId;
+      // Where the thing was when poured on: a character may carry it off in the same turn.
+      const spaceId = world.was.get(onto)?.spaceId ?? act.spaceId;
       changes.push({
         kind: "spilled",
         from: act.objectId,

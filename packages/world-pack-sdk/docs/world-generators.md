@@ -47,3 +47,5 @@ to check, which is why a place holds at most 8.
 
 Every name, description and fact of a made world comes from the parts. A made world never asks a
 model for words or facts.
+
+[word-budget]: # (520)
