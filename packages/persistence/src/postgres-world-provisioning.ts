@@ -163,7 +163,8 @@ function json(value: unknown): string {
 
 /**
  * Birth-to-live handoff, in the transaction that appended WorldReady: the initial partition state
- * covers the head that event just reached.
+ * covers the head that event just reached. It runs the same statements whatever the world holds, so
+ * a birth's round trips are fixed: a world with no cognition, rows or schedules writes none of them.
  */
 export async function insertLivePartition(
   client: PostgreSqlClient,
@@ -204,19 +205,18 @@ export async function insertLivePartition(
   const key = { tenantId, timelineId, partitionId };
   await insertStateRows(client, key, state.rows);
   // The partition's private cognition becomes its own record, written as the world owner.
-  if (cognition !== undefined)
-    await asWorldOwner(client, authorization, { worldId, timelineId }, () =>
-      insertPartitionCognition(
-        client,
-        key,
-        {
-          principalId: authorization.principalId,
-          commandId,
-          authorityDecisionId: journal.authorityDecision.authorityDecisionId,
-        },
-        cognition,
-      ),
-    );
+  await asWorldOwner(client, authorization, { worldId, timelineId }, () =>
+    insertPartitionCognition(
+      client,
+      key,
+      {
+        principalId: authorization.principalId,
+        commandId,
+        authorityDecisionId: journal.authorityDecision.authorityDecisionId,
+      },
+      cognition,
+    ),
+  );
   // The birth queue becomes the partition's pending schedule rows, scheduled by WorldReady's command.
   await insertInitialSchedules(
     client,
@@ -504,7 +504,8 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       const header = await this.client.query(
         `SELECT state_schema_version, state_partition_id, scalars, clock_policy, pack_id,
                 pack_version, simulation_epoch::text AS simulation_epoch, seed_projection_hash,
-                birth_key
+                -- Read by name, so a schema not yet upgraded, which has no such column, says NULL.
+                to_jsonb(world_birth_states)->>'birth_key' AS birth_key
            FROM clockgrove_birth.world_birth_states WHERE ${where}`,
         scope,
       );
@@ -605,12 +606,23 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
     });
   }
 
-  /** A kept world's birth: its pack's shared one under the world's own IDs. */
+  /**
+   * A kept world's birth: its pack's shared one under the world's own IDs, each list in the order
+   * `readBirth` gives it, which a replay bundle's hash covers.
+   */
   private async readSharedBirth(tenantId: string, header: Row): Promise<StoredBirth> {
     const pack = [tenantId, text(header, "pack_id"), text(header, "pack_version")];
     const where = "tenant_id = $1 AND pack_id = $2 AND pack_version = $3";
+    const list = (name: keyof BirthState, order: string) =>
+      `'${name}', (SELECT coalesce(jsonb_agg(item ORDER BY ${order}), '[]')
+         FROM jsonb_array_elements(birth->'birth'->'${name}') AS item)`;
     const found = await this.client.query(
-      `SELECT birth FROM clockgrove_birth.pack_births WHERE ${where}`,
+      `SELECT birth || jsonb_build_object('birth', birth->'birth' || jsonb_build_object(
+                ${list("sections", "item->>'section'")},
+                ${list("spaceState", "item->>'kind', (item->>'ordinal')::integer")},
+                ${list("schedules", "(item->>'ordinal')::integer")},
+                ${list("randomStreams", "item->>'name'")})) AS birth
+         FROM clockgrove_birth.pack_births WHERE ${where}`,
       pack,
     );
     const shared = row(found.rows[0]).birth as SharedBirth;
@@ -619,8 +631,11 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
     const resources = await this.client.query(
       `SELECT resource_id, resource_version, sha256, path, content
          FROM clockgrove_birth.pack_artifact_resources
-        WHERE ${where} AND resource_kind = 'cognitiveSeeds'`,
-      pack,
+         JOIN jsonb_array_elements($4::jsonb) WITH ORDINALITY AS ref(seed, ordinal)
+           ON resource_id = seed->>'seedId' AND resource_version = (seed->>'seedVersion')::integer
+          AND sha256 = seed->>'sha256'
+        WHERE ${where} AND resource_kind = 'cognitiveSeeds' ORDER BY ordinal`,
+      [...pack, json(birth.seedRefs)],
     );
     return {
       birth: { ...birth, seedProjectionHash: text(header, "seed_projection_hash") },

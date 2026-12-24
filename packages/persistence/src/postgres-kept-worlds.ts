@@ -19,6 +19,7 @@ import { executeJournalStatement, mapDatabaseError } from "./postgres-journal.js
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { insertLivePartition, readProvisionedWorld } from "./postgres-world-provisioning.js";
+import type { R2ObjectEraser } from "./r2-bucket.js";
 
 /**
  * The worlds people keep (issue 2164). A birth is one transaction with a fixed number of statements:
@@ -238,6 +239,35 @@ export async function expireIdleWorlds(client: PostgreSqlClient, limit: number):
     client.query("SELECT clockgrove.expire_idle_worlds($1) AS gone", [limit]),
   );
   return (rows[0] as { gone: number }).gone;
+}
+
+/**
+ * Deletes from the bucket up to `limit` objects that expired worlds stored and no artifact names any
+ * more, and returns how many. Unlike an artifact's other bucket calls, each deletion runs inside its
+ * own transaction, which holds the object's key against a new reference to the same bytes.
+ */
+export async function deleteExpiredObjects(
+  client: PostgreSqlClient,
+  eraser: R2ObjectEraser | undefined,
+  limit: number,
+): Promise<number> {
+  let deleted = 0;
+  for (let taken = 0; taken < limit; taken += 1) {
+    const object = await withClientTransaction(client, {}, async () => {
+      const { rows } = await client.query(
+        "SELECT storage_key, unused FROM clockgrove.take_expired_object()",
+      );
+      const [row] = rows as { storage_key: string; unused: boolean }[];
+      if (row?.unused) {
+        if (eraser === undefined) throw new Error("artifact bucket unavailable");
+        await eraser.delete(row.storage_key);
+      }
+      return row;
+    });
+    if (object === undefined) break;
+    if (object.unused) deleted += 1;
+  }
+  return deleted;
 }
 
 const base64 = (bytes: Uint8Array) =>

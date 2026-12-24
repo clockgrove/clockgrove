@@ -73,6 +73,18 @@ ALTER TABLE clockgrove_birth.kept_worlds FORCE ROW LEVEL SECURITY;
 CREATE INDEX kept_worlds_person_idx ON clockgrove_birth.kept_worlds (tenant_id, person_id);
 CREATE INDEX kept_worlds_idle_idx ON clockgrove_birth.kept_worlds (played_at) WHERE NOT waiting;
 
+-- The bucket objects expired worlds stored, one row per world and object, until `take_expired_object`.
+CREATE TABLE clockgrove_birth.expired_objects (
+  tenant_id text NOT NULL REFERENCES clockgrove.tenants,
+  removal_id uuid NOT NULL DEFAULT gen_random_uuid(),
+  storage_key text NOT NULL,
+  expired_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  PRIMARY KEY (tenant_id, removal_id)
+);
+ALTER TABLE clockgrove_birth.expired_objects ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove_birth.expired_objects FORCE ROW LEVEL SECURITY;
+CREATE INDEX expired_objects_oldest_idx ON clockgrove_birth.expired_objects (expired_at);
+
 -- Expiry finds a world's receipts and decisions by these; the other tables lead with the world or
 -- hang from one that does.
 CREATE INDEX command_receipts_world_idx ON clockgrove.command_receipts (tenant_id, (target_address ->> 'worldId'));
@@ -362,9 +374,9 @@ REVOKE ALL ON FUNCTION clockgrove.delete_kept_worlds(text,text[]) FROM PUBLIC;
 
 -- Deletes up to `p_limit` kept worlds idle for longer than the operator's rule allows; returns how
 -- many. A world whose game waits on a player is never idle. One with a moderation case or a sanction
--- stays until moderation retention has removed that record. Objects a world stored in the bucket are
--- marked erased first unless another world stores the same one, and the world goes on a later pass,
--- once the erasing sweep has deleted them.
+-- stays until moderation retention has removed that record. The decision and the deletion are one
+-- transaction, so a world is playable until it is gone; what it stored in the bucket is listed in
+-- `expired_objects` for the sweep that follows.
 CREATE FUNCTION clockgrove.expire_idle_worlds(p_limit integer) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
@@ -395,14 +407,9 @@ BEGIN
       UPDATE clockgrove_birth.kept_worlds k SET played_at = played WHERE (k.tenant_id, k.world_id) = (due.t, due.w);
     END IF;
     CONTINUE WHEN played > due.since;
-    UPDATE clockgrove.artifact_references a SET erased_at = statement_timestamp()
-     WHERE a.tenant_id = due.t AND a.world_id = due.w AND a.storage_key IS NOT NULL AND a.erased_at IS NULL
-       AND NOT EXISTS (SELECT FROM clockgrove.artifact_references other
-         LEFT JOIN clockgrove_birth.kept_worlds k ON (k.tenant_id, k.world_id) = (other.tenant_id, other.world_id)
-         WHERE other.tenant_id = due.t AND other.storage_key = a.storage_key AND other.world_id <> due.w
-           AND other.erased_at IS NULL AND k.expiring IS NOT TRUE);
-    CONTINUE WHEN EXISTS (SELECT FROM clockgrove.artifact_references a
-      WHERE a.tenant_id = due.t AND a.world_id = due.w AND a.storage_key IS NOT NULL AND a.erased_at IS NOT NULL);
+    INSERT INTO clockgrove_birth.expired_objects (tenant_id, storage_key)
+      SELECT DISTINCT a.tenant_id, a.storage_key FROM clockgrove.artifact_references a
+       WHERE a.tenant_id = due.t AND a.world_id = due.w AND a.storage_key IS NOT NULL;
     UPDATE clockgrove_birth.kept_worlds k SET expiring = true WHERE (k.tenant_id, k.world_id) = (due.t, due.w);
     gone := gone + 1;
   END LOOP;
@@ -412,6 +419,39 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.expire_idle_worlds(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.expire_idle_worlds(integer) TO clockgrove_runtime;
+
+-- Unsealed bytes have one key in the tenant's worlds, so a new reference to them takes turns with
+-- their deletion. A sealed object's key is its artifact's alone.
+CREATE FUNCTION clockgrove.hold_stored_object() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('stored-object/' || NEW.storage_key, 2164));
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.hold_stored_object() FROM PUBLIC;
+CREATE TRIGGER artifact_references_hold_object BEFORE INSERT ON clockgrove.artifact_references
+  FOR EACH ROW WHEN (NEW.storage_key IS NOT NULL AND NEW.encryption = 'none')
+  EXECUTE FUNCTION clockgrove.hold_stored_object();
+
+-- Takes one object of an expired world off the list, and says whether no artifact names it any more.
+-- The caller deletes an unused one from the bucket before it commits: until then no new reference to
+-- it commits, and a failure puts it back on the list.
+CREATE FUNCTION clockgrove.take_expired_object() RETURNS TABLE(storage_key text, unused boolean)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  taken clockgrove_birth.expired_objects;
+BEGIN
+  SELECT * INTO taken FROM clockgrove_birth.expired_objects o
+   ORDER BY o.expired_at LIMIT 1 FOR UPDATE SKIP LOCKED;
+  IF NOT FOUND THEN RETURN; END IF;
+  -- The lock comes before the look, which then sees every reference made under it.
+  PERFORM pg_advisory_xact_lock(hashtextextended('stored-object/' || taken.storage_key, 2164));
+  DELETE FROM clockgrove_birth.expired_objects o WHERE (o.tenant_id, o.removal_id) = (taken.tenant_id, taken.removal_id);
+  RETURN QUERY SELECT taken.storage_key, NOT EXISTS (SELECT FROM clockgrove.artifact_references a
+    WHERE a.tenant_id = taken.tenant_id AND a.storage_key = taken.storage_key AND a.erased_at IS NULL);
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.take_expired_object() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.take_expired_object() TO clockgrove_runtime;
 
 -- Existing functions: the delete guards let expiry by, and graph readers ask for a pending birth graph.
 CREATE OR REPLACE FUNCTION clockgrove.guard_command_receipt() RETURNS trigger

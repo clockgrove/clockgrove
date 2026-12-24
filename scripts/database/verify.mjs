@@ -24,6 +24,7 @@ const birthTables = [
   "pack_births",
   "world_start_rules",
   "kept_worlds",
+  "expired_objects",
 ];
 
 // The migrator-owned dispatch lease functions. Only the runtime role may execute them.

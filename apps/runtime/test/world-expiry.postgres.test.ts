@@ -10,6 +10,8 @@ import {
   rebuildWorldGraph,
 } from "@clockgrove/application";
 import {
+  MemoryR2Bucket,
+  PostgreSqlArtifactStore,
   PostgreSqlJournalRangeSource,
   PostgreSqlKeptWorldStore,
   PostgreSqlWorldCommandJournal,
@@ -71,6 +73,13 @@ const act = (played: ProvisionedPartition, key: string, until: bigint) =>
 
 const born = (caseId: string, person?: string, guest?: boolean) =>
   withClient(fixture.environment, (client) => start(client, pack, caseId, person, guest));
+
+/** The step the Worker's cron runs. */
+const expire = (bucket?: MemoryR2Bucket) =>
+  expireKeptWorlds({
+    HYPERDRIVE: { connectionString: connectionString(fixture.environment) },
+    ARTIFACTS_BUCKET: bucket,
+  } as unknown as Parameters<typeof expireKeptWorlds>[0]);
 
 it("answers every graph read as today's birth does, making the graph when first asked", async () => {
   const today = await provisionTestWorld(fixture, world, "principal-today");
@@ -275,13 +284,8 @@ it("deletes the worlds idle for longer than the rule allows and no others", asyn
     return Number(await truth("SELECT pg_database_size(current_database())"));
   };
   const [rowsBefore, sizeBefore] = [await rows(), await size()];
-  // The step the Worker's cron runs.
-  const expire = () =>
-    expireKeptWorlds({
-      HYPERDRIVE: { connectionString: connectionString(fixture.environment) },
-    } as unknown as Parameters<typeof expireKeptWorlds>[0]);
-  expect(await expire()).toEqual({ worlds: 3 });
-  expect(await expire()).toEqual({ worlds: 0 });
+  expect(await expire()).toEqual({ worlds: 3, objects: 0 });
+  expect(await expire()).toEqual({ worlds: 0, objects: 0 });
   const gone = ["guest-idle", "guest-played", "person-idle"];
   expect(await rows()).toEqual(
     [...worlds.keys()].map((name, at) => (gone.includes(name) ? 0 : rowsBefore[at])),
@@ -290,4 +294,73 @@ it("deletes the worlds idle for longer than the rule allows and no others", asyn
   // A world left over still plays, and the person may start the deleted one's case afresh.
   await act(worlds.get("guest-waiting")!, "still-here", 200_000n);
   expect((await born("idle-guest-idle", "cy", true)).worldId).toBe(idOf("guest-idle"));
+});
+
+it("deletes a world with stored objects at once, and an object only when no world names it", async () => {
+  await truth(`DELETE FROM clockgrove_birth.world_start_rules;
+    INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person) VALUES ('${TOWN}', 100)`);
+  const [first, second, late] = [
+    await partitionOf(fixture, world, await born("stores-first", "di", true)),
+    await partitionOf(fixture, world, await born("stores-second", "di", true)),
+    await partitionOf(fixture, world, await born("stores-late", "di", true)),
+  ];
+  const bucket = new MemoryR2Bucket();
+  const stored = <T>(use: (store: PostgreSqlArtifactStore) => Promise<T>) =>
+    withClient(fixture.environment, (client) =>
+      use(new PostgreSqlArtifactStore(client, { bucket })),
+    );
+  const picture = ({ partition: { target, route } }: ProvisionedPartition, text: string) => ({
+    ...target,
+    partitionId: route.partitionId,
+    spaceId: route.spaceId,
+    artifactId: `${target.worldId}:${text}` as never,
+    bytes: new TextEncoder().encode(text),
+    mediaType: "image/png",
+    privacyClass: "public_scene" as const,
+    retentionClass: "durable" as const,
+  });
+  const put = (of: ProvisionedPartition, text: string) =>
+    stored((store) => store.put(of.authorization, picture(of, text)));
+  const read = async (of: ProvisionedPartition, text: string) =>
+    new TextDecoder().decode(
+      (await stored((store) => store.get(of.authorization, picture(of, text)))).bytes,
+    );
+  const idle = ({ partition }: ProvisionedPartition) =>
+    truth(`UPDATE clockgrove_birth.kept_worlds SET played_at = now() - interval '15 days'
+      WHERE world_id = '${partition.target.worldId}'`);
+  await put(first, "own");
+  await put(first, "shared");
+  await put(second, "shared");
+
+  await idle(first);
+  expect(await expire(bucket)).toEqual({ worlds: 1, objects: 1 });
+  expect(await read(second, "shared")).toBe("shared");
+  expect(bucket.objects.size).toBe(1);
+  // The world is gone, not half gone: nobody can come back to it without what it stored.
+  const back = withClient(fixture.environment, (client) =>
+    new PostgreSqlKeptWorldStore(client).markPlayed(
+      first.authorization,
+      first.partition.target.worldId,
+      true,
+    ),
+  );
+  expect(await back).toBe(false);
+
+  // Another world stores the same bytes while the last copy's object is being deleted.
+  await idle(second);
+  let racing: Promise<unknown> | undefined;
+  const uploaded = Promise.withResolvers<void>();
+  const [upload, remove] = [bucket.put.bind(bucket), bucket.delete.bind(bucket)];
+  bucket.put = async (...object) => {
+    await upload(...object);
+    uploaded.resolve();
+  };
+  bucket.delete = async (key) => {
+    racing = put(late, "shared");
+    await uploaded.promise;
+    await remove(key);
+  };
+  expect(await expire(bucket)).toEqual({ worlds: 1, objects: 1 });
+  await racing;
+  expect(await read(late, "shared")).toBe("shared");
 });

@@ -436,6 +436,9 @@ INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
   ('tenant-a', 'world-a', 'person-a', false),
   ('tenant-b', 'world-b', 'person-b', true);
 
+INSERT INTO clockgrove_birth.expired_objects (tenant_id, storage_key) VALUES
+  ('tenant-a', 'object-a'), ('tenant-b', 'object-b');
+
 -- The live partition state of each seeded world (one row per tenant). hostile-fixture.sql adds one
 -- for each hostile tenant.
 INSERT INTO clockgrove.partition_states (

@@ -9,10 +9,11 @@ Code: `packages/application/src/world-start.ts`, `packages/persistence/src/postg
 
 `preparePackBirth` takes a seeded pack once. `startWorld` then bears a world in one transaction, for a
 case ID the caller names. It has the first state and events `provisionWorld` gives that pack, under
-IDs of its own, which derive from the tenant and the case (`renameBirth`). The same case answers with
+IDs of its own, which derive from the tenant and the case (`renameBirth`). Only the IDs the genesis
+minted are replaced, never text of the pack that looks like one. The same case answers with
 the same world; with another person or pack it is refused.
 
-A birth takes 13 round trips whatever the pack's size (10 when the pack has no private cognition).
+A birth takes 13 round trips, whatever the pack's size and whether or not it has private cognition.
 The first birth of a pack version takes two more, to store the pack's resources, birth state and
 birth graph (`clockgrove_birth.pack_births`). Every world of that version shares them.
 `node scripts/measure-births.mjs [births] [pack]` measures time and bytes.
@@ -20,7 +21,8 @@ birth graph (`clockgrove_birth.pack_births`). Every world of that version shares
 Two things are not made at birth:
 
 - **The stored birth state**, for replay and rebuilds. `readBirth` makes it from the shared one and
-  the world's `birth_key`. A change to `renameBirth` or to that shape needs an upgrade of stored worlds.
+  the world's `birth_key`, each list in the order an ordinary birth's rows are read. A change to
+  `renameBirth` or to that shape needs an upgrade of stored worlds.
 - **The world graph.** The first read that finds no node, or the first act that moves someone, writes
   the birth graph (`clockgrove.ensure_world_graph`). A new reader of `graph_nodes` or `graph_edges`
   must go through `askingForGraph` or `ensureWorldGraph`; a function that may not write reads
@@ -40,9 +42,13 @@ The Worker's five-minute cron calls `clockgrove.expire_idle_worlds`, 20 worlds a
 since its last `markPlayed` or the last allowed act by anyone but the world itself. These stay:
 
 - a world marked as waiting on a player, however old;
-- a world with a moderation case or a sanction, until moderation retention removes that record;
-- a world with objects in the bucket, until the erasing sweep has deleted them. Expiry marks them
-  erased first, except one that another world also stores.
+- a world with a moderation case or a sanction, until moderation retention removes that record.
+
+One transaction decides that a world is idle and deletes it, so it is playable until it is gone. Its
+objects in the bucket are listed in `clockgrove_birth.expired_objects`. The same cron step then takes up to
+100 off that list (`deleteExpiredObjects`) and deletes each that no artifact names any more. Worlds
+may store the same public bytes under one key, so that deletion holds the key's lock until the object
+is gone. A new reference to the key waits for it, and its writer then uploads the bytes again.
 
 Expiry deletes every row of the world in one statement, `clockgrove.delete_kept_worlds`. A new table
 with `tenant_id` and `world_id` or `timeline_id`, or with a required foreign key to such a table,

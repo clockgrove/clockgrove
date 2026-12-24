@@ -1,8 +1,18 @@
 // test-tier: 0
 // test-seconds: 12
 // test-claim: one stored pack is born many times, each world with today's first state and events, its own identity and a fixed number of round trips
-import { executeWorldCommand } from "@clockgrove/application";
-import { type PostgreSqlClient, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import {
+  executeWorldCommand,
+  reconstructBirthState,
+  reconstructSeedProjectionHash,
+} from "@clockgrove/application";
+import { canonicalSerialize } from "@clockgrove/kernel";
+import {
+  type PostgreSqlClient,
+  PostgreSqlWorldCommandJournal,
+  PostgreSqlWorldProvisioningStore,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   fingerprint,
@@ -95,9 +105,41 @@ it("bears one pack three times beside today's birth, and an act in one world sta
   expect(await truth(clocks)).toBe("100000 200000 300000");
 });
 
+it("reads back the birth today's path stores, in its order, with the pack's own text untouched", async () => {
+  for (const name of ["lamp-hall", "mirror-room+lookalikes"]) {
+    const world = await testWorld(name);
+    const caseId = `case-${world.birth.world.worldId}`;
+    const today = await provisionTestWorld(fixture, world, "principal-today");
+    const born = await withClient(fixture.environment, (client) =>
+      start(client, packBirth(world), caseId, "person-3"),
+    );
+    const kept = await partitionOf(fixture, world, born);
+    const [expected, stored] = await withClient(fixture.environment, async (client) => {
+      const store = new PostgreSqlWorldProvisioningStore(client);
+      const read = ({ authorization, partition }: typeof today) =>
+        store.readBirth({ authorization, ...partition.target });
+      return [await read(today), await read(kept)];
+    });
+    const said = ({ birth, seedResources }: typeof stored, tenantId: string) => {
+      const resources = seedResources.map((one) => ({ ...one, bytes: [...one.bytes] }));
+      return fingerprint(canonicalSerialize([birth, resources]), tenantId, caseId);
+    };
+    expect(said(stored, TOWN)).toBe(said(expected, today.authorization.tenantId));
+    const { birth, seedResources } = stored;
+    expect(reconstructBirthState(birth, seedResources, decodeResource).scriptedCognition).toEqual(
+      world.birth.state.scriptedCognition,
+    );
+    expect(reconstructSeedProjectionHash(birth, seedResources, decodeResource)).toBe(
+      birth.seedProjectionHash,
+    );
+  }
+});
+
 it("takes the same round trips for a small pack and a large one", async () => {
   const counts: number[][] = [];
-  for (const world of [await testWorld("mirror-room"), await testWorld("wickerfold")]) {
+  // The Lamp Hall has no private cognition.
+  for (const name of ["lamp-hall", "mirror-room+lookalikes", "wickerfold"]) {
+    const world = await testWorld(name);
     const pack = packBirth(world);
     await withClient(fixture.environment, async (client) => {
       let trips = 0;
@@ -114,6 +156,7 @@ it("takes the same round trips for a small pack and a large one", async () => {
     });
   }
   expect(counts).toEqual([
+    [9, 2, 13],
     [25, 0, 13],
     [129, 48, 13],
   ]);

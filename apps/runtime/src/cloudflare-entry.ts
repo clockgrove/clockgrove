@@ -82,6 +82,7 @@ import {
   currentTrace,
   currentVisitorTransition,
   deletableMedia,
+  deleteExpiredObjects,
   type EffectIntentMetadata,
   erasedObjectsDeleted,
   expireIdleWorlds,
@@ -574,15 +575,18 @@ export async function sweepDeletedMedia(env: RuntimeEnvironment) {
 }
 
 /**
- * Deletes kept worlds nobody has played for as long as their operator's rule allows (issue 2164).
- * Decision: 20 a pass, as the media sweep takes, so one pass holds its locks for under a second; the
+ * Deletes kept worlds nobody has played for as long as their operator's rule allows (issue 2164),
+ * then what expired worlds alone stored in the bucket. Decision: 20 worlds a pass, as the media sweep
+ * takes, so one pass holds its locks for under a second, and 100 objects, as that sweep takes; the
  * next pass takes the next ones.
  */
 export async function expireKeptWorlds(env: RuntimeEnvironment) {
   if (!env.HYPERDRIVE?.connectionString) return undefined;
-  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, async (client) => ({
-    worlds: await expireIdleWorlds(client, 20),
-  }));
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, async (client) => {
+    const worlds = await expireIdleWorlds(client, 20);
+    const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
+    return { worlds, objects: await deleteExpiredObjects(client, bucket, 100) };
+  });
 }
 
 /** A shared world's door: the space and admission are the calling member's. */

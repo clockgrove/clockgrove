@@ -20,7 +20,7 @@ import type { GenesisBirth, LiveHandoff, ProvisionedWorld } from "./world-provis
 // Many worlds from one stored pack (issue 2164). The pack is seeded once; each world is that birth
 // under other IDs, so it needs no seeding and no copy of what the pack already stores.
 
-/** The IDs a genesis mints (`createDeterministicIdSource`); every other ID in a birth is the pack's. */
+/** The form of the IDs a genesis mints (`createDeterministicIdSource`). A pack may write text like it. */
 const MINTED = /\b(?:command|event|partition|schedule|tenant|timeline|world)id_[0-9a-f]{16}\b/gu;
 
 /** A pack's birth as it is stored once: its rows, and the IDs a world born from it replaces. */
@@ -39,6 +39,22 @@ export interface PackBirth {
   readonly genesisEventId: string;
   /** The JSON text of everything that names a minted ID. */
   readonly text: string;
+}
+
+/** The IDs a genesis minted, read from the fields that hold them, never found by their form. */
+function mintedIds(genesis: GenesisBirth): string[] {
+  const events = genesis.events as readonly { readonly eventId: string }[];
+  const schedules = genesis.schedules as ScheduleQueue<WorldScheduledPayload>;
+  const ids = new Set([
+    ...Object.values(genesis.world),
+    genesis.genesisCommandId,
+    ...genesis.seedCommands.map(({ commandId }) => commandId),
+    ...events.map(({ eventId }) => eventId),
+    ...schedules.flatMap(({ id, supersedes }) => (supersedes ? [id, supersedes] : [id])),
+  ]);
+  for (const id of ids)
+    if (id.match(MINTED)?.[0] !== id) throw new TypeError(`${id} is not an ID a genesis mints`);
+  return [...ids].sort();
 }
 
 /**
@@ -82,7 +98,10 @@ export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource):
       "birth",
       "the stored birth does not reproduce the pack's seed projection",
     );
-  const { world, genesisCommandId, seedCommands, events, schedules, state } = genesis;
+  const { world, genesisCommandId, seedCommands, events, schedules } = genesis;
+  // Scripted cognition is the pack's own text, which replay reads from its shared resource: no part
+  // of it is ever renamed, so `startWorld` takes it from the genesis.
+  const { scriptedCognition: _verbatim, ...state } = genesis.state;
   const text = JSON.stringify({
     world,
     genesisCommandId,
@@ -96,10 +115,9 @@ export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource):
     eventId: genesisEventId,
     simulationTime: genesis.clock.epoch,
   });
-  const minted = [...new Set(`${text}${JSON.stringify(birth)}`.match(MINTED))].sort();
-  for (const id of Object.values(world))
-    if (!minted.includes(id)) throw new TypeError(`${id} is not an ID a genesis mints`);
-  if (JSON.stringify(graph).replaceAll(genesisEventId, "").match(MINTED))
+  const minted = mintedIds(genesis);
+  const cited = JSON.stringify(graph).replaceAll(genesisEventId, "").match(MINTED);
+  if (cited?.some((id) => minted.includes(id)))
     throw new TypeError("the birth's graph names a minted ID besides its genesis event");
   return {
     genesis,
@@ -214,11 +232,16 @@ export function startWorld(
     readonly nodes: CanonicalNode;
     readonly header: Pick<BirthState, "statePartitionId" | "scalars">;
   };
-  const seeded = plainValue(decodeCanonicalNode(own.nodes)) as Pick<
+  const renamed = plainValue(decodeCanonicalNode(own.nodes)) as Pick<
     GenesisBirth,
     "events" | "schedules" | "state"
   >;
-  const { randomState } = pack.genesis;
+  const { randomState, state } = pack.genesis;
+  const { scriptedCognition } = state;
+  const seeded = {
+    ...renamed,
+    state: { ...renamed.state, ...(scriptedCognition === undefined ? {} : { scriptedCognition }) },
+  };
   const projection = seedProjectionHash({ ...seeded, randomState });
   const birth: GenesisBirth = {
     ...pack.genesis,

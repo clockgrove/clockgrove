@@ -412,6 +412,18 @@ const soakPack = {
 } satisfies PackVariant;
 
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
+  // Its memories are named like minted IDs, one like the genesis command's own.
+  "mirror-room+lookalikes": {
+    expectedSeedProjectionHash: "a864fc17f2707e573e8318b58baa8cacccb93572d7bafe9a97b024a95737341d",
+    base: "mirror-room",
+    rewrites: {
+      "cognition/witness.json": (resource) => {
+        const seed = resource as { entries: object[] };
+        const refs = ["scripted:commandid_09ed80771094de18", "scripted:eventid_0123456789abcdef"];
+        return { ...seed, entries: refs.map((ref) => ({ ...seed.entries[0], ref })) };
+      },
+    },
+  },
   "fixture+short-day": {
     expectedSeedProjectionHash: "5439b01dedc9103e21ec84985aea4b34dcc3f7800add1c6cccd1992b0efa8263",
     base: "fixture",
