@@ -32,15 +32,33 @@ export function refereeWord(code: unknown) {
 type PlayerAnswer = {
   [K in Exclude<
     keyof GameAnswer,
-    "look" | "speech" | "credit" | "burningLanterns" | "lightLeft" | "ruling" | "facts" | "load"
+    | "look"
+    | "speech"
+    | "lightLeft"
+    | "ruling"
+    | "facts"
+    | "knowHow"
+    | "tiredness"
+    | "hurt"
+    | "fastenings"
+    | "load"
+    | "skill"
+    | "together"
+    | "holding"
   >]: GameAnswer[K];
 } & {
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
   speech?: NonNullable<GameAnswer["speech"]>;
-  credit?: number;
   facts?: NonNullable<GameAnswer["facts"]>;
+  knowHow?: ReturnType<typeof knowHowRecord>[];
+  tiredness?: NonNullable<GameAnswer["tiredness"]>;
+  hurt?: NonNullable<GameAnswer["hurt"]>;
+  fastenings?: NonNullable<GameAnswer["fastenings"]>;
   load?: NonNullable<GameAnswer["load"]>;
-  burningLanterns?: readonly string[];
+  skill?: NonNullable<GameAnswer["skill"]>;
+  together?: NonNullable<GameAnswer["together"]>;
+  /** The player's own pieces, and what the pack lets them tell of the others'. */
+  holding?: NonNullable<GameAnswer["holding"]>;
   narrator?: Narrator;
   ruling?: NonNullable<GameAnswer["ruling"]> & { disclosure: typeof disclosure };
   look:
@@ -94,6 +112,19 @@ const named = <T extends Omit<Named, "lit">>(entry: T): Named & Pick<T, "id"> =>
   ...("lit" in entry && typeof entry.lit === "boolean" && { lit: entry.lit }),
 });
 
+type KnowHowRecord = NonNullable<GameAnswer["knowHow"]>[number];
+type Fact = NonNullable<Extract<KnowHowRecord["cause"], { kind: "worked-out" }>["by"]>;
+
+/** A sound a deed was worked out by is named by its kind only, as a scored point's is. */
+function knowHowRecord({ id, name, cause }: KnowHowRecord) {
+  if (cause.kind !== "worked-out" || !cause.by) return { id, name, cause };
+  const by:
+    | Exclude<Fact, { soundId: string }>
+    | { kind: Extract<Fact, { soundId: string }>["kind"] } =
+    "soundId" in cause.by ? { kind: cause.by.kind } : cause.by;
+  return { id, name, cause: { kind: cause.kind, by } };
+}
+
 export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAnswer {
   const { look } = answer;
   return {
@@ -108,15 +139,20 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     changes: answer.changes,
     found: answer.found,
     explanations: answer.explanations,
-    ...(answer.credit === undefined ? {} : { credit: answer.credit }),
-    ...(answer.burningLanterns === undefined ? {} : { burningLanterns: answer.burningLanterns }),
     ...(answer.lightLeft === undefined ? {} : { lightLeft: answer.lightLeft }),
     refusal: answer.refusal && playerRefusal(answer.refusal),
     people: answer.people,
     ...(answer.speech === undefined ? {} : { speech: answer.speech }),
     ...(answer.ruling && { ruling: { ...answer.ruling, disclosure } }),
     ...(answer.facts === undefined ? {} : { facts: answer.facts }),
+    ...(answer.knowHow === undefined ? {} : { knowHow: answer.knowHow.map(knowHowRecord) }),
+    ...(answer.tiredness === undefined ? {} : { tiredness: answer.tiredness }),
+    ...(answer.hurt === undefined ? {} : { hurt: answer.hurt }),
+    ...(answer.fastenings === undefined ? {} : { fastenings: answer.fastenings }),
     ...(answer.load === undefined ? {} : { load: answer.load }),
+    ...(answer.skill === undefined ? {} : { skill: answer.skill }),
+    ...(answer.together === undefined ? {} : { together: answer.together }),
+    ...(answer.holding === undefined ? {} : { holding: answer.holding }),
     look: look.ok
       ? {
           ok: true,
@@ -174,6 +210,11 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
     switch (kind) {
       case "action": {
         const { action } = entry;
+        // A test of skill's result shows whose word it was; the visitor's guest id stays private.
+        if (entry.skill) {
+          const { by: _by, ...skill } = entry.skill;
+          return { kind, action, skill, place };
+        }
         if (action.kind !== "referee" || !entry.ruling) return { kind, action, place };
         // The journal keeps the model's proposal for replay; a reader sees only the ruling.
         const { ruling: _proposal, ...described } = action;

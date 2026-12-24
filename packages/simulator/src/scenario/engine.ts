@@ -19,7 +19,6 @@ import {
   LEARNED_REF_PREFIX,
   type LearnedCognition,
   type NamedRandomState,
-  physicalWorldState,
   positionAt,
   type RuleDefinition,
   replayWorldEvents,
@@ -45,6 +44,7 @@ import {
   LiveWorld,
   learnedCognition,
   learningOn,
+  openLiveWorld,
   PERCEIVABLE_EVENT_TYPES,
   perceptionStateAtEvent,
   RESOURCE_CONSERVATION_INVARIANT,
@@ -68,10 +68,11 @@ import {
   type WorldScheduledPayload,
   worldLearnedCognition,
   worldRegistryIdentity,
+  worldStateFingerprint,
 } from "@clockgrove/kernel";
 import { checkCapabilityCommand, type ValidatedWorldPack } from "@clockgrove/world-pack-sdk";
 import { decodeCanonicalBytes } from "../canonical-decode.js";
-import type { GenesisBundle } from "../genesis.js";
+import { type GenesisBundle, pinnedArchetypes } from "../genesis.js";
 import type { RandomStreamRecord, RecordList, ScenarioAnswer, ScenarioRun } from "./bundle.js";
 import { eventMatches, firingView, materialEvent } from "./compare.js";
 import type { CapabilityVia, ScenarioDocument, ScenarioStep } from "./document.js";
@@ -427,12 +428,23 @@ export function createPlanExecution(
     if (live?.state === state) return live;
     if (live !== undefined && lineage.has(state)) live.adopt(state);
     else {
-      // The run's state came from elsewhere (a restart, a seed): keep it live from here.
-      live = LiveWorld.from(state);
+      // The run's state came from elsewhere (a restart, a seed): keep it live from here, once every
+      // state check has run over the whole of it and its decision queue.
+      live =
+        behavior === null
+          ? openLiveWorld(state, { archetypes: pinnedArchetypes(pack) })
+          : openLiveWorld(state, behavior.behaviorPack, schedules as readonly unknown[]);
       state = live.state;
     }
     lineage.add(state);
     return live;
+  }
+  /**
+   * The state hash of `value`: the live world's running fingerprint when it holds `value`, else the
+   * same fingerprint from scratch.
+   */
+  function stateHashOf(value: WorldState): string {
+    return live !== undefined && live.holds(value) ? live.stateHash : worldStateFingerprint(value);
   }
   function executeLive(
     input: WorldKernelInput,
@@ -1965,9 +1977,7 @@ export function createPlanExecution(
         if (refused) break;
       }
     } else {
-      const hashOf = async (value: WorldState): Promise<string> =>
-        sha256(canonicalBytes(physicalWorldState(value)));
-      const hashBefore = await hashOf(state);
+      const hashBefore = stateHashOf(state);
       const randomBefore2 = serializeNamedRandomState(random);
       const snapshot = canonicalBytes({
         kind: "clockgrove.scenario-restart",
@@ -2012,7 +2022,11 @@ export function createPlanExecution(
             : undefined;
       }
       await driver?.restart?.();
-      const hashAfter = await hashOf(state);
+      // The restored world is opened now, every state check run over the whole of it and its
+      // decision queue, before it is reported restored; `WholeWorldRefused` ends the run.
+      live = undefined;
+      liveAtState();
+      const hashAfter = stateHashOf(state);
       entry(step, "restart", 0, null, null, null, null, null, {
         status: "restored",
         byteLength: snapshot.length,
@@ -2027,7 +2041,7 @@ export function createPlanExecution(
 
   async function finishRun(): Promise<ScenarioRun> {
     // State hashes cover the physical state only, as the runtime's live state hash does (issue 483).
-    const finalStateHash = await sha256(canonicalBytes(physicalWorldState(state)));
+    const finalStateHash = stateHashOf(state);
     let replayed: WorldState | undefined = replayState;
     if (!summarised) {
       try {
@@ -2038,8 +2052,7 @@ export function createPlanExecution(
         replayFailure = "replay-threw";
       }
     }
-    const replayedHash =
-      replayed === undefined ? null : await sha256(canonicalBytes(physicalWorldState(replayed)));
+    const replayedHash = replayed === undefined ? null : worldStateFingerprint(replayed);
 
     // The event stream closes first: its last batch feeds the event blocks.
     const events = await finish(eventRecords);
@@ -2197,7 +2210,7 @@ export function createPlanExecution(
       try {
         return clonePlain({
           state,
-          stateHash: await sha256(canonicalBytes(physicalWorldState(state))),
+          stateHash: stateHashOf(state),
           events: stepEvents,
         });
       } finally {

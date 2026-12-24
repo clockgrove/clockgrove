@@ -29,18 +29,22 @@ simulator's limit; dropped things show in `look.entities` where they lie. Answer
 ## Characters
 
 A pack declaring `game.cave`, such as [Bellwater](../../examples/world-packs/bellwater/README.md),
-is played on the same routes as any private game. Each game is the player's own copy of the cave.
-The hermit and the tinker act by the pack's fixed choices unless the installation allows live
-choices.
+is played on the same routes as any private game. Each game is its own copy of the cave. A cave
+whose `game.visitors.maximum` is more than one is played together with the invitations, routes
+and `/mcp` tools of [Play together](#play-together). Bellwater declares two. The hermit and the
+tinker act by the pack's fixed choices unless the installation allows live choices.
 
 A cave's answer carries [`light`](#play) like any other: `daylight` in a room not marked dark,
 `lantern` in a dark room while the player holds the lit lantern, otherwise `dark`. Send
 `extinguish` with the held lantern as its `target` to put it out (another target is refused
-`unusable`, one not carried `not-held`). It is offered wherever `light` is: anywhere in a
-private copy, at home on the shared board.
+`unusable`, one not carried `not-held`). It is offered wherever `light` is. The lantern burns
+only for the visitor who holds it.
 
 With live choices (a local world given a gateway key and `--spend-cap`), each character choice
-an action meets is asked of the model before the turn is stored, within the spending cap. A
+an action meets is asked of the model before the turn is stored, within the spending cap. The
+model is given the name of the visitor who acted (their own, else `Visitor N` as `people` shows
+them, never a guest id) and only what that character perceived: each accepted act of a visitor
+in its own place, seen where the place is lit, otherwise heard from "Someone". A
 refused, failed or invalid answer falls back to the fixed choice. The turn's journal entry records
 every choice, so resume and replay never call a model. An answer adds `explanations`, one line
 per choice and routine behind the turn, live or fixed, such as
@@ -49,36 +53,9 @@ per choice and routine behind the turn, live or fixed, such as
 inspecting owner keeps; a player's lines name characters and say only what they perceived. Send `GET /why?decisions=N` for the
 `{explanations}` of the action at journal position `N` (a perception's `cause`); an action with
 nothing to explain answers 404 `unknown-event`. A retried `actionId` the game already stored, or
-one still being chosen, answers 409 `duplicate-action` before any character is asked. When another turn is stored while a character
-chooses, the action is refused with `board-changed` and nothing changes. On the shared board, a
-turn's answer lists the people as the board stands once it is stored, and a turn whose board
-expired while a character chose answers 404 `unknown-game`.
-
-A local world installed with `caveMode: "shared"` serves one board instead, to signed-in members
-with the `runtime:world-command` grant in every space. `POST /v1/private-games` joins it with the
-member's own credential and returns `{answer, identity, howTo, suggestions}` without a token.
-As in [guest play](mcp.md#guest-play), `howTo` gives brief instructions and `suggestions` holds
-read-only actions selected from this member's current view. `status` and `inventory` take the
-member's `answer.look.selfId` (equal to `answer.guestId`) as `characterId`. When an object is
-visible, `examine` takes the first
-`answer.look.entities` entry's id as `objectId`. Send these actions to `act` to refresh the member's
-answer without spending a turn, even on a won board. An action outside the current suggestions
-for these three kinds returns 400 `invalid-action`. Every answer is marked
-`mode: "shared"`. Members send the same actions to `POST /{gameId}/act` and read `GET /{gameId}`,
-`GET /{gameId}/perceptions` and `GET /{gameId}/why?decisions=N`, where `N` and each perception's
-`cause` are the board's turn numbers. Turns run one at a time, and each `actionId` is stored with
-its turn, so a retry answers 409 `duplicate-action`. Answers show a player's projection, without
-space IDs or exit destinations. `score` is the board's common score and `credit` the treasures
-this member deposited. A member's treasures and puzzles renew on their first accepted turn when the
-pack's renewal rule is `per-visitor`; that turn's explanations say so, and `burningLanterns` lists
-the members whose own lanterns burn. At home, `recall` calls back a thing another member carries,
-sending its holder home (`unknown-target` when no one else carries it, `policy-denied` away from
-home). Any authorized access keeps the board a year from then. A member
-perceives their own turns and, in their own feed, the characters arriving, leaving or trading in
-their place on anyone's turn; `say` is refused with `policy-denied`, and the board offers no
-undo, start-over, hints, journal or copies (404 `unknown-route`). A member whose membership
-lapses during a turn or a queued read gets 403 `authorization_refused`, and their turn is not
-stored. Answers record every choice's explanation, with models off by default.
+one still being chosen, answers 409 `duplicate-action` before any character is asked. When another turn is stored while
+a character chooses, the action is refused with `board-changed` and nothing changes. A
+character's speech and acts are perceived by every visitor in its place.
 
 Any private game can have characters, a cave's beside its own hermit and tinker, and an
 expedition's beside its light and treasure. A pack's
@@ -105,10 +82,9 @@ answered from its record without a call. When the game changed what the characte
 asked while the model answered (an undo, or another visitor's turn there), the act is refused 409
 `game-changed` and nothing is stored. A local world without a key replies with that line
 (`off`); a hosted world asks as [Hosted](#hosted) describes. A reply changes nothing: no thing moves and no point is earned.
-In a private cave, a pack character's talk follows the same path and leaves the cave as it was:
+In a cave, a pack character's talk follows the same path and leaves the cave as it was:
 the tinker does not walk. A character there sees an act in its room when the room is daylit or
-the player's lantern burns, and otherwise hears it. On the shared cave board a pack character is
-listed in `people`, but `talk` to it is refused `policy-denied`; it talks only in a private game.
+a visitor's lantern burns there, and otherwise hears it. Every visitor in its room hears the reply.
 
 Every answer lists `people`: each person the player perceives now, as `{id, name, kind}` with
 `kind` `visitor` or `inhabitant`, never the player (`[]` in packs without characters). An
@@ -123,7 +99,9 @@ nothing otherwise.
 After each accepted action the journal holds one `perception` entry, `{kind, cause, perception}`,
 for each thing the player noticed in their room: a character's speech (`speech`), act (`act`),
 the tinker's arrival or departure (`arrived`, `left`) and the player's own `say`, from a speaker named
-`you`. `cause` is the position of the action.
+`you`. `cause` is the position of the action. In an ordinary game whose author turned fire on, a fire's light, smoke
+or sound reaching the player as it begins is `{kind: "fire", sense, text}`, `sense` being `sight`,
+`smell` or `hearing` ([fire, water, heat and cold](../../packages/simulator/docs/private-game.md#fire-water-heat-and-cold)).
 
 Send `GET /perceptions?after=N&waitMs=M` to follow them. It answers
 `{perceptions: [{position, cause, perception}]}` for each perception entry after position `N`
@@ -189,10 +167,15 @@ game can resume it."), also for unknown, expired or another caller's games; 409 
 
 ## Play together
 
-A pack's `game.visitors.maximum` (default 1, at most 8; caves and expeditions hold one) lets
-several visitors share one game. A start may send `{"name": "Ada"}`: how other visitors see
-you. A refused name answers 400 `name-invalid` or `name-taken` with the simulator's `reason`,
-and a name in a cave or expedition 409 `single-visitor`.
+A pack's `game.visitors.maximum` (default 1, at most 8; an expedition holds one) lets
+several visitors share one game, a cave's included. A start may send `{"name": "Ada"}`: how other
+visitors see you. A refused name answers 400 `name-invalid` or `name-taken` with the simulator's
+`reason`, and a name in an expedition 409 `single-visitor`.
+
+Where the pack declares `"harm": true`, a start (hosted too), join or copy must also send
+`"agree": ["harm"]`; without it the answer is 400 `harm-not-agreed`, before any game is read.
+`agree` holds nothing but `"harm"`. The journal's `started` and `joined` entries keep `agreed`.
+The client's `start`, `startHosted`, `join` and `copy` take `{agree}`.
 
 - `POST /v1/private-games/{gameId}/invitations` with `{}` answers `{invitation, expiresAt}`
   (ISO time, 24 hours on). Only the visitor who leads the game may invite: another member gets 403 `not-starter`
@@ -226,10 +209,44 @@ An answer's `people` lists the other visitors in your place as `{id, name, kind:
 The id is a handle for this game, never their guest id. `say` is heard word for word by
 everyone in the place. `whisper` with `personId` and `text` reaches only that visitor in the
 same place. Their entry is marked `private: true`, and others there perceive that a whisper
-happened. `give` with `characterId` set to a visitor's handle hands them a carried thing where
-the pack's mobility allows `give`. The perceptions feed also holds `arrived`, `left`, `act`,
+happened. `give` with `characterId` set to a visitor's handle offers them a carried thing, as an
+ask that waits for their yes ([together](#together)). The giver keeps it until they `accept`
+with `help: "give"` and its `objectId`. Then the pack's `give` rule and their body decide it again.
+A thing that cannot be given is refused when it is offered, and so is one borne with another or
+held for one (`busy`). A thing taken that they never found is theirs to know and set down. Not
+waiting for a yes: set it down and
+the other can pick it up. The perceptions feed also holds `arrived`, `left`, `act`,
 `speech` and `light` entries for what the visitor could see or hear in their place. Acts
 appear only when the place is lit.
+
+### Together
+
+People in one place can do what one cannot ([together](../../packages/kernel/docs/together.md)).
+Each act names the other by their `personId` in `people`, a visitor's handle or a character's id:
+
+- `lift` with `objectId` asks them to lift a loose thing with you;
+- `hold` with `objectId` asks them to hold a thing you carry;
+- `leg-up` with `exit` asks them for a leg up through a `high` way;
+- `steady` with `exit` asks them to steady a `steady` way.
+
+Nothing touches another visitor's body or hands until they answer `accept` with your
+`personId`, the ask's `help`, and its `objectId` or `exit`. A thing they never found is listed
+in their `together` by the ask's own `objectId` (`ask-` and a number), so their yes is to that ask
+alone, and a refused yes never names it. A yes to an ask since changed is
+refused `not-asked`. `decline` says no. The ask reaches their feed as an `act`, and both answers
+list it in `together` as `{kind, person, help, objectId?, exit?, text}`, the thing by each one's
+handle: `asked` for an ask waiting on you, `asking` for
+yours, and `with` for help in force. A character answers at once. It helps when its kind's body
+can, and refuses `declined` in its own words otherwise.
+
+On a yes, a lift takes the thing up between you. Either one's `move` takes both through the way,
+and the partner's feed says so. A hold moves the thing into their hands. A leg up takes you
+through the way while they stay. A steadied way holds while they stay there.
+
+`let-go` ends all of it for you and withdraws your ask. A lifted thing is set down where you
+stand. A held thing goes back to its owner if they are there and can carry it, and is set down
+otherwise. An ask lapses when either of you moves away. A visitor leaving, or removed after they
+stop answering, sets down what they bore and what others held for them. The one left behind is told so in their feed.
 
 ### Leaving and removal
 
@@ -257,7 +274,8 @@ another present visitor holds, named by its pack id or its name. It takes a turn
 the thing to where the game first had it, with whatever it holds. The holder's feed gets
 `{kind: "recalled", text}` ("The Hammer left you: Ada called it back.") and the journal
 `{kind: "recalled", cause, text}`. Anywhere else the refusal is `not-at-entry`; a thing no other
-visitor holds is `not-held`, and one that cannot go back now `unavailable`. A game nobody joined
+visitor holds is `not-held`, and one that cannot go back now `unavailable`, as is one borne
+together or held for another ([together](#together)). A game nobody joined
 refuses recall `policy-denied`.
 
 ## List retained games
@@ -297,7 +315,7 @@ win, and renewed play preserves earlier idle crossings. Records expire with the 
 ## Copy a recorded game
 
 With the world owner's bearer token, send `POST /v1/private-games/{gameId}/copy` with
-only `{"position":1}` in the JSON body, replacing `1` with the desired journal position.
+only `{"position":1}` in the JSON body (with `agree`, under [Play together](#play-together)), replacing `1` with the desired journal position.
 The response has the same `answer`, `identity` and `token` as a guest start, with a fresh
 game ID and guest identity. Use the returned token and `answer.gameId` to play the copy.
 `@clockgrove/client`'s `PrivateGameClient.copy(gameId, ownerToken, position)` sends it and
@@ -356,7 +374,8 @@ and a new value needs an owner decision.
 | GET /why | `{refusal}` with the last refusal's code and reason, or null |
 | GET /why?event=N | `{event, cause?}` with the selected journal entry and its cause where recorded |
 | GET /why?refusal=N | `{refusal}` for a past refusal, even after play continues |
-| POST /act | Answer after one action |
+| GET /history?thing=ID | `{changes, shows?}`: `thingHistory` of the thing's pack id (every change without `thing`) as the player may know it, each change's `cause` a position in their own journal. SDK: `thingHistory(gameId, token, thing?)` |
+| POST /act | Answer after one action. For a pack's [test of skill](../../packages/simulator/docs/private-game.md#tests-of-skill), the player's app sends `{"kind": "try", "result", "action"}` with `result` `good`, `fair` or `poor` and a `move`, `pickup`, `drop`, `put`, `use`, `listen`, `touch`, `light` or `extinguish` action; the answer adds `skill: {test, result, source, happens, words}`, and the journal's action entry `skill: {test, result, source}` |
 | POST /undo | Answer after undoing the last active turn, including points and win |
 | POST /start-over or POST /restart | Answer at turn zero under the same game id, retaining history |
 
@@ -455,8 +474,48 @@ Use public handles for objects. All operands are strings.
 | whisper | personId, text (at most 1000 characters) |
 | give | objectId, characterId |
 | wait | none |
-| recall | objectId (a shared cave board only) |
+| pour | objectId (a carried holder), optional into (a holder or thing within reach) |
+| hold | objectId (a carried thing, a lit light say), targetId; with a personId instead, see lift |
+| recall | objectId (a game someone joined, at the entry; a cave's home) |
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
+| unfasten, fasten | target (an exit here or a thing's handle), optional word (at most 64 characters) |
+| force | target, optional toolId (a carried tool; one that pries doubles the push) |
+| brace | objectId (a carried thing), exit (here) |
+| teach | knowHow (an id the player holds), to (a person id or character id here) |
+| learn | knowHow, from (a character id here) |
+| read | objectId (a thing in reach that holds know-how) |
+| rest | none (a game with tiredness only) |
+| lift, hold | objectId, personId ([together](#together)) |
+| leg-up, steady | exit, personId |
+| accept | personId (the visitor who asked), help (`give` for a gift), objectId or exit (as `together` lists the ask) |
+| decline | personId (the visitor who asked) |
+| let-go | none |
+| show, pass | pieceId (one the player holds), personId (a visitor here) |
+| play | pieceId |
+| hit | toolId (a carried tool), targetId (a thing, or a visitor's person id where harm is allowed) |
+| mend | targetId, materialId, toolId |
+| bar | objectId, targetId |
+| claim | objectId |
+| allow | objectId, personId (the visitor the claimer lets damage it) |
+| restore | objectId (a broken thing's pack id or name; the starter only) |
+
+The last six play [breakage](../../packages/simulator/docs/breakage.md): their refusals are the
+simulator's codes and reasons. In a game that allows harm, an answer carries `hurt` (`bruised` or
+`hurt`) once the player's body is harmed.
+
+In a game with [know-how](../../packages/simulator/docs/private-game.md#know-how-and-tiredness),
+an answer carries `knowHow`: `{id, name, cause}` for each thing the player knows, the cause
+`taught` (optional `by`, the teacher), `read` (optional `thing`) or `worked-out` (optional `by`,
+the deed; a sound by its kind only). In a game with tiredness, it carries `tiredness`:
+`{level, limit}`.
+
+In a game with [holdings](../../packages/simulator/docs/private-game.md#holdings), it carries
+`holding`: `{pieces: [{id, name, description?}], others?: [{id, name, count}]}`, the player's own
+pieces and, where the pack lets others count them, how many each visitor beside them holds. An act
+the pack needs a piece for is refused `needs-piece`.
+
+In a game with [fastenings](../../packages/simulator/docs/private-game.md#fastenings), a lit
+answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.
 
 Once the player is authenticated, every string in a request body, the `Clockgrove-Call` note and
 every query value except `actionId` is screened for card numbers and secrets. A hit answers 422
@@ -552,6 +611,7 @@ try one of the actions look lists."; for `referee-budget`, "This world has spent
 for free-form words for now."); the inspecting owner's why and journal, receipts and call records keep the real reason.
 | Characters | `unknown-character`, `not-present`, `declined`, `board-changed` |
 | Expeditions | `confirm` |
+| Holdings | `needs-piece`, `not-held` |
 
 ## Client calls
 

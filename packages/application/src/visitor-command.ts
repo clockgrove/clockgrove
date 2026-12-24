@@ -12,7 +12,9 @@ import {
   type CommonsFact,
   createWorldState,
   DomainValidationError,
+  parseVisitorTradeFact,
   type VisitorPlotFact,
+  type VisitorTradeFact,
   type WorldState,
 } from "@clockgrove/domain";
 import type {
@@ -23,9 +25,11 @@ import type {
   VisitorMediaFact,
   VisitorPlotAction,
   VisitorSenses,
+  VisitorTradeAction,
 } from "@clockgrove/kernel";
 import {
   applyVisitorPlotFact,
+  applyVisitorTradeFact,
   commonsVisitorMap,
   decideVisitorAction,
   replayVisitorTransition,
@@ -180,16 +184,55 @@ function decodePlotAction(record: Record<string, unknown>): VisitorPlotAction | 
 }
 
 /** Plot actions share `visitor.commons` with the commons actions; their kinds start `plot-`. */
-export function isVisitorPlotAction(
-  action: CommonsAction | VisitorPlotAction,
-): action is VisitorPlotAction {
+export function isVisitorPlotAction(action: VisitorCommonsAction): action is VisitorPlotAction {
   return Object.hasOwn(PLOT_ACTION_FIELDS, action.kind);
 }
 
-function decodeCommons(value: unknown): CommonsAction | VisitorPlotAction {
+/** Every action `visitor.commons` carries: commons, plot and trade actions. */
+export type VisitorCommonsAction = CommonsAction | VisitorPlotAction | VisitorTradeAction;
+
+const TRADE_KINDS: readonly unknown[] = ["food", "water"];
+const TRADE_ACTION_FIELDS: Readonly<Record<VisitorTradeAction["kind"], readonly string[]>> = {
+  "trade-offer": ["to", "give", "giveQuantity", "want", "wantQuantity"],
+  "trade-accept": ["tradeId"],
+  "trade-decline": ["tradeId"],
+  "trade-withdraw": ["tradeId"],
+};
+
+/** Trade actions share `visitor.commons` too; their kinds start `trade-`. */
+export function isVisitorTradeAction(action: VisitorCommonsAction): action is VisitorTradeAction {
+  return Object.hasOwn(TRADE_ACTION_FIELDS, action.kind);
+}
+
+function decodeTradeAction(record: Record<string, unknown>): VisitorTradeAction | undefined {
+  const kind = record.kind;
+  const fields =
+    typeof kind === "string" && Object.hasOwn(TRADE_ACTION_FIELDS, kind)
+      ? TRADE_ACTION_FIELDS[kind as VisitorTradeAction["kind"]]
+      : undefined;
+  if (
+    !fields ||
+    Object.keys(record).length !== fields.length + 1 ||
+    !fields.every((field) =>
+      field.endsWith("Quantity")
+        ? Number.isSafeInteger(record[field])
+        : field === "give" || field === "want"
+          ? TRADE_KINDS.includes(record[field])
+          : typeof record[field] === "string",
+    )
+  )
+    return undefined;
+  return Object.fromEntries(
+    ["kind", ...fields].map((field) => [field, record[field]]),
+  ) as VisitorTradeAction;
+}
+
+function decodeCommons(value: unknown): VisitorCommonsAction {
   if (value && typeof value === "object" && !Array.isArray(value) && "kind" in value) {
     const plot = decodePlotAction(value as Record<string, unknown>);
     if (plot) return plot;
+    const trade = decodeTradeAction(value as Record<string, unknown>);
+    if (trade) return trade;
   }
   if (value && typeof value === "object" && !Array.isArray(value) && "kind" in value) {
     const record = value as Record<string, unknown>;
@@ -249,8 +292,8 @@ const GROWTH_BIGINTS = ["growingMs", "wetnessRemainder", "integratedAt"] as cons
  * restores them.
  */
 export function recordedVisitorFact(
-  fact: CommonsFact | VisitorPlotFact,
-): CommonsFact | VisitorPlotFact | Record<string, unknown> {
+  fact: CommonsFact | VisitorPlotFact | VisitorTradeFact,
+): CommonsFact | VisitorPlotFact | VisitorTradeFact | Record<string, unknown> {
   if ((fact.action !== "plot-water" && fact.action !== "plot-plant") || fact.growth === null)
     return fact;
   const growth: Record<string, unknown> = { ...fact.growth };
@@ -300,7 +343,9 @@ function plotFact(record: Record<string, unknown>): VisitorPlotFact | undefined 
   return undefined;
 }
 
-function commonsFact(value: unknown): CommonsFact | VisitorPlotFact {
+function commonsFact(value: unknown): CommonsFact | VisitorPlotFact | VisitorTradeFact {
+  const trade = parseVisitorTradeFact(value);
+  if (trade) return trade;
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
     const plot = plotFact(record);
@@ -361,7 +406,12 @@ export function replayCommons(state: WorldState, payload: unknown): WorldState {
           createWorldState({ ...state, simulationTime }),
           fact as VisitorPlotFact,
         )
-      : { ...state, commons: applyCommonsFact(state.commons, fact as CommonsFact) };
+      : fact.action.startsWith("trade-")
+        ? applyVisitorTradeFact(
+            createWorldState({ ...state, simulationTime }),
+            fact as VisitorTradeFact,
+          )
+        : { ...state, commons: applyCommonsFact(state.commons, fact as CommonsFact) };
     return createWorldState({
       ...applied,
       revision: state.revision + 1n,
@@ -392,7 +442,7 @@ export function visitorAction(
   readonly objectUse?: Parameters<typeof decideVisitorUse>[3];
   readonly action?: ReturnType<typeof decodeLocalAction>;
   readonly speech?: Speech;
-  readonly commons?: CommonsAction | VisitorPlotAction;
+  readonly commons?: VisitorCommonsAction;
   readonly play?: { readonly target: string };
 } {
   const {

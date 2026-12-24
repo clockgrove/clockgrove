@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: A hosted private game's referee plays the act it picks within the world's usage
+//  admission (private_referee), and refuses referee-budget or referee-off in plain words while
+//  named actions go on.
 // Issue 1952: a hosted private game's referee rules the player's own words through the world's
 // gateway, each call usage-admitted and settled as the world's system principal under
 // `private_referee`. A spent budget and models off refuse in plain words, and named actions go on.

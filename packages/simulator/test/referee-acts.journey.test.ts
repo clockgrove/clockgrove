@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: In Bellwater, free text ruled to the gate's and the wax latch's acts does what the
+//  guards allow, a refused act, no act or an unlisted act spends no turn, and the journal keeps
+//  the named acts for replay without a model.
 import { join } from "node:path";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
@@ -222,6 +227,9 @@ it("offers a shared game's gifts, recalls, other visitors and talks, records eac
   expect(menu.offers).toContainEqual({ kind: "examine", sense: "look", objectId: boId });
   expect(menu.scene.people).toContainEqual({ id: boId, name: "Bo" });
   expect(ruled("hand Bo the hammer", { kind: "act", act: give }).spent).toBe(1);
+  // A gift is taken only on the other's yes.
+  const adaId = bo.read().people.find(({ name }) => name === "Ada")!.id;
+  bo.act({ kind: "accept", personId: adaId, help: "give", objectId: hammer });
   expect(bo.read().inventory.map(({ name }) => name)).toEqual(["Hammer"]);
 
   // At the entry, what Bo holds can be called back by its name.

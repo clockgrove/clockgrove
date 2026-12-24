@@ -10,6 +10,7 @@ import {
   type StoreAdapter,
   type StoreBackend,
 } from "@clockgrove/grovestore";
+import { decodeJwt } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import { createDesk } from "../src/desk.js";
 import { groveKeeper, groveLedger, groveUsedTokens, LedgerFenced } from "../src/keep.js";
@@ -185,6 +186,54 @@ describe("a passed item is kept in the owner's store and erased from it", () => 
     expect(await desk.erase(await set.worldRequest("erase", passed.item))).toBe(true);
     expect(await place.scanItems()).toEqual([]);
     expect(await place.keeper.link(passed.item)).toBeUndefined();
+    await desk.close();
+  });
+
+  it("under `words`, keeps nothing: a photo and a recording whose receipts nobody registers leave no file", async () => {
+    const place = await stores();
+    const set = await recordedDeps("clear", {
+      keeper: place.keeper,
+      ledger: groveLedger(place.books.store),
+      sweepEveryMs: 0,
+    });
+    const desk = await createDesk(set.deps);
+    for (const [kind, bytes] of [
+      ["photo", await fixture("heic-iphone7.heic")],
+      ["sound", sound],
+    ] as const) {
+      const passed = await desk.intake(
+        await set.worldTicket({ kind, mode: "invited", keep: "words" }),
+        bytes.slice(),
+      );
+      if (!("status" in passed)) throw new Error(`the ${kind} passes`);
+      expect(passed).toMatchObject({ keep: "words", words: expect.any(String) });
+      expect(decodeJwt(passed.receipt)).toMatchObject({ item: passed.item, keep: "words" });
+      expect(await desk.link(await set.worldRequest("link", passed.item))).toBeUndefined();
+    }
+    // No receipt was registered and nobody came back: both stores hold nothing of either file.
+    expect(await place.scanItems()).toEqual([]);
+    expect(await place.keeper.list()).toEqual([]);
+
+    // The keep claim is under the ticket's signature: changed without signing again, it's refused.
+    const [header, body, signature] = (
+      await set.worldTicket({ kind: "sound", mode: "invited", keep: "words" })
+    ).split(".");
+    const claims = JSON.parse(Buffer.from(String(body), "base64url").toString());
+    const forged = Buffer.from(JSON.stringify({ ...claims, keep: "file" })).toString("base64url");
+    expect(await desk.intake(`${header}.${forged}.${signature}`, sound.slice())).toMatchObject({
+      error: "media-refused",
+      category: "ticket",
+    });
+    expect(await place.scanItems()).toEqual([]);
+    await desk.close();
+  });
+
+  it("refuses a ticket that doesn't say what may be kept", async () => {
+    const set = await recordedDeps("clear");
+    const desk = await createDesk(set.deps);
+    const ticket = await set.worldTicket({ kind: "sound", mode: "invited", keep: null });
+    expect(await desk.intake(ticket, sound.slice())).toMatchObject({ category: "ticket" });
+    expect(set.calls).toEqual([]);
     await desk.close();
   });
 

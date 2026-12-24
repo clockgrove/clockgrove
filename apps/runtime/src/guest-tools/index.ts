@@ -22,5 +22,8 @@ import "./shared-retry.js";
 import "./shared-open.js";
 import "./shared-commons.js";
 import "./shared-plot.js";
+import "./shared-media.js";
+import "./shared-media-page.js";
+import "./shared-media-bring.js";
 
 export { type GuestTool, type GuestToolContext, guestTools } from "./registry.js";

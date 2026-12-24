@@ -102,6 +102,7 @@ import {
   currentVisitorView,
   databaseFailureClass,
   type HydratedWorldOwner,
+  type PlaceClockFacts,
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   PostgreSqlCatchUpWorkflowStore,
@@ -109,6 +110,7 @@ import {
   PostgreSqlClockAdmissionReader,
   PostgreSqlDueWorkReader,
   PostgreSqlJournal,
+  type PostgreSqlPlaceJournal,
   PostgreSqlRuleFiringStore,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
@@ -276,7 +278,10 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     command.type === "social.wait" ||
     command.type === "social.refuse" ||
     command.type === "social.demonstrate" ||
-    command.type === "actor.policy-propose"
+    command.type === "actor.policy-propose" ||
+    // A grower answers an offer and withdraws its own only through its own proposal.
+    command.type === "trade.accept" ||
+    command.type === "trade.withdraw"
   )
     throw new ContractDecodeError("command", "reserved for actor capability proposals");
   return {
@@ -469,6 +474,59 @@ export function isWorldGuest(context: Pick<TrustedExecutionContext, "roles">) {
 }
 
 /** A visitor as others see them: no account name, only the persona's public id. */
+/**
+ * A place's owner (issue 1968): the journal that keeps its partition in memory and writes its acts in
+ * batches, and the signal that an act is stepped into that memory, so its owner may take the next.
+ */
+export interface OwnedPlace {
+  readonly journal: PostgreSqlPlaceJournal;
+  readonly stepped?: () => void;
+  /** Counts the round trips the journal makes for this act or alarm (`OwnerActivation.counted`). */
+  readonly meter?: (client: PostgreSqlClient) => PostgreSqlClient;
+}
+
+/** The time a client act runs at (none: the stored time) and the clock policy it was decided under. */
+type ClockRun = Readonly<{ earned?: bigint; policyVersion: bigint }>;
+
+/** The clock facts an alarm plan reads: the clock owner's row, or a place memory's. */
+type AlarmFacts = Pick<
+  ClockOwnerState,
+  "policy" | "horizon" | "nextDueAt" | "continuation" | "simulationTime" | "previewStopped"
+>;
+
+/** When the native alarm fires next, from the clock facts and the wall time. */
+function alarmPlanOf(
+  owner: AlarmFacts,
+  wallTime: bigint,
+): { policyVersion: bigint; nextAlarmAt: number | null; previewStopped?: true } {
+  const { policy, horizon, nextDueAt } = owner;
+  if (!policy.running || (!owner.continuation && nextDueAt === null))
+    return { policyVersion: policy.version, nextAlarmAt: null };
+  // A running preview with pending work rechecks the recorded stop once per minute.
+  // Keeping this wake allows a later world-wide resume to restart every such partition.
+  if (owner.previewStopped)
+    return {
+      policyVersion: policy.version,
+      nextAlarmAt: now() + 60_000,
+      previewStopped: true as const,
+    };
+  const earned = clockEarnedSimulationTime(policy, wallTime);
+  const immediate =
+    owner.continuation ||
+    (nextDueAt !== null && nextDueAt <= horizon) ||
+    (nextDueAt !== null && nextDueAt <= earned && earned > horizon);
+  const nextDue = nextDueAt ?? owner.simulationTime;
+  const deficit = nextDue > earned ? nextDue - earned : 0n;
+  const speed = BigInt(policy.simulationMillisecondsPerWallMillisecond);
+  const delay = immediate ? 0n : (deficit + speed - 1n) / speed;
+  // Date's maximum timestamp is also within the integer-safe range used by native alarms.
+  const deadline = BigInt(now()) + delay;
+  return {
+    policyVersion: policy.version,
+    nextAlarmAt: Number(deadline < 8_640_000_000_000_000n ? deadline : 8_640_000_000_000_000n),
+  };
+}
+
 export function publicVisitor(personaId: string) {
   const guest = GUEST_PERSONA.exec(personaId)?.[1];
   return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor", kind: "visitor" } as const;
@@ -913,37 +971,91 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
     trustedWallTime = () => BigInt(now()),
     ownerGeneration?: bigint,
+    /** The place's owner, when it keeps the place in memory; its act then goes into a batch. */
+    place?: OwnedPlace,
   ): Promise<WorldCommandResult> {
+    // Work that writes outside a batch runs once every queued act is written, and the place's
+    // memory is read afresh after it.
+    if (input.previewStep) {
+      const preview = () => this.submitAt(input, context, trustedWallTime, ownerGeneration);
+      return place ? place.journal.exclusive(preview) : preview();
+    }
+    // A clock or rule control needs no catch-up before it, and goes into the next batch.
     if (
-      input.previewStep ||
       input.clockCommand !== undefined ||
       isClockCommand(input.command.type) ||
       isRuleControlCommand(input.command.type)
     )
-      return this.submitAt(input, context, trustedWallTime, ownerGeneration);
+      return this.submitAt(
+        input,
+        context,
+        trustedWallTime,
+        ownerGeneration,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        place,
+      );
+    return this.withEarnedClock(
+      input.scope,
+      trustedWallTime,
+      ownerGeneration,
+      context.correlationId,
+      place,
+      (run) =>
+        this.submitAt(
+          input,
+          context,
+          trustedWallTime,
+          ownerGeneration,
+          run,
+          undefined,
+          undefined,
+          undefined,
+          place,
+        ),
+    );
+  }
+
+  /**
+   * Runs a client act at earned time: the due work before it first, then `act` under the time and
+   * clock policy it earned, again after any boundary it meets or a clock change since. With `place`,
+   * the due work steps on the place's memory and goes into its batches before the act.
+   */
+  private async withEarnedClock<T>(
+    scope: RuntimeScope,
+    trustedWallTime: () => bigint,
+    ownerGeneration: bigint | undefined,
+    correlationId: RuntimeAuthorizationContext["correlationId"] | undefined,
+    place: OwnedPlace | undefined,
+    act: (run: ClockRun | undefined) => Promise<T>,
+  ): Promise<T> {
+    const apart = <R>(work: () => Promise<R>) => (place ? place.journal.exclusive(work) : work());
     const budget = newCatchUpBudget();
     for (;;) {
-      const run = await this.catchUpToEarned(
-        input.scope,
-        trustedWallTime(),
-        ownerGeneration,
-        budget,
-        context.correlationId,
-      );
+      const remembered = place && (await this.earnedInPlace(place, scope, trustedWallTime, budget));
+      const run =
+        remembered ??
+        (await apart(() =>
+          this.catchUpToEarned(scope, trustedWallTime(), ownerGeneration, budget, correlationId),
+        ));
       try {
-        return await this.submitAt(input, context, trustedWallTime, ownerGeneration, run);
+        return await act(run);
       } catch (error) {
         if (run === undefined) throw error;
         if (error instanceof WorldTimeWorkPendingError) {
+          if (run.earned === undefined) throw error;
           // The boundaries ran as their own step; the command's transaction runs again after them.
-          await this.boundaryStep(
-            input.scope,
-            trustedWallTime(),
-            ownerGeneration,
-            budget,
-            context.correlationId,
-          );
-          this.retried(input.scope, "catching_up");
+          // On a place's memory that step goes into its batches, and the memory stays.
+          const facts = place?.journal.clockFacts(scope);
+          if (place !== undefined && facts !== undefined)
+            await this.boundaryInPlace(place, scope, facts, trustedWallTime(), budget);
+          else
+            await apart(() =>
+              this.boundaryStep(scope, trustedWallTime(), ownerGeneration, budget, correlationId),
+            );
+          this.retried(scope, "catching_up");
         }
         // A pause or speed change between catch-up and the command: catch up again.
         else if (
@@ -951,7 +1063,7 @@ export class PostgreSqlCommandOwner {
           ++budget.used > OVERDUE_DEADLINE_LIMIT
         )
           throw error;
-        else this.retried(input.scope);
+        else this.retried(scope);
       }
     }
   }
@@ -1380,14 +1492,20 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
     trustedWallTime: () => bigint,
     ownerGeneration: bigint | undefined,
-    run?: Readonly<{ earned: bigint; policyVersion: bigint }>,
+    run?: ClockRun,
     kernel?: WorldKernel,
     previewPrefix?: readonly unknown[],
     previewRoots?: readonly CommandId[],
+    place?: OwnedPlace,
   ): Promise<WorldCommandResult> {
     assertWorldCommandContext(context, input.scope, worldCommandGrant(input));
     const authorization = worldAuthorization(context);
-    const canonical = await this.reader.route(authorization, input.scope);
+    // Read under the caller's row security, so remembered per caller, beside the place's memory.
+    const route = () => this.reader.route(authorization, input.scope);
+    const canonical = await (place?.journal.remember(
+      `route:${input.scope.spaceId}:${authorization.principalId}`,
+      route,
+    ) ?? route());
     const previewHead = previewPrefix
       ? await this.reader.clockOwner(input.scope, ownerGeneration, undefined, context.correlationId)
       : undefined;
@@ -1435,7 +1553,7 @@ export class PostgreSqlCommandOwner {
         ...(input.clockCommand === undefined
           ? {}
           : { clockCommand: input.clockCommand, trustedWallTime }),
-        ...(run === undefined ? {} : { runAt: run.earned }),
+        ...(run?.earned === undefined ? {} : { runAt: run.earned }),
         commandBytes: worldCommandBytes(input, context.principalId),
         route: {
           partitionId: canonical.partitionId,
@@ -1461,17 +1579,27 @@ export class PostgreSqlCommandOwner {
         }),
       },
       {
-        journal: new PostgreSqlWorldCommandJournal(
-          this.client,
-          this.notifier,
-          {},
-          undefined,
-          input.epochs,
-          run?.policyVersion,
-          ownerGeneration,
-          this.metrics,
-        ),
-        ...this.behaviorPorts(authorization, input.scope),
+        journal: place
+          ? place.journal.forAct(
+              {
+                fence: input.epochs,
+                ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
+                ...(place.stepped === undefined ? {} : { stepped: place.stepped }),
+                ...(place.meter === undefined ? {} : { meter: place.meter }),
+              },
+              run?.policyVersion,
+            )
+          : new PostgreSqlWorldCommandJournal(
+              this.client,
+              this.notifier,
+              {},
+              undefined,
+              input.epochs,
+              run?.policyVersion,
+              ownerGeneration,
+              this.metrics,
+            ),
+        ...this.behaviorPorts(authorization, input.scope, place?.journal),
         ...(command.type === "visitor.referee" &&
         this.model &&
         context.worldMembershipId &&
@@ -1521,6 +1649,132 @@ export class PostgreSqlCommandOwner {
    * counts and a pause between steps is seen. More than `OVERDUE_DEADLINE_LIMIT` steps refuse with
    * `WorldCatchingUpError`.
    */
+  /**
+   * The time a client act runs at, from the place's memory, as `catchUpToEarned` decides it when no
+   * work is due: `undefined` when the memory cannot say (not loaded, or work due or a continuation
+   * open), so the caller catches up through PostgreSQL. A paused clock runs at the stored time.
+   * Either way the act is fenced by the policy version it was decided under: memory may hold a clock
+   * control not yet written, and if that write fails the act is decided again.
+   */
+  private earnedInMemory(
+    journal: PostgreSqlPlaceJournal,
+    scope: RuntimeScope,
+    wallTime: bigint,
+  ): ClockRun | undefined {
+    const facts = journal.clockFacts(scope);
+    if (facts === undefined) return undefined;
+    const policyVersion = facts.policy.version;
+    if (!facts.policy.running) return { policyVersion };
+    const earned = clockEarnedSimulationTime(facts.policy, wallTime);
+    if (facts.continuation || (facts.nextDueAt !== null && facts.nextDueAt <= earned))
+      return undefined;
+    return earned > facts.simulationTime ? { earned, policyVersion } : { policyVersion };
+  }
+
+  /**
+   * As `catchUpToEarned`, on the place's memory (issue 1968, decision of 2026-12-23): each due step
+   * is stepped into the memory and queued for the next batch, and the act that found it due steps
+   * on top of it, without waiting for its write. If that write fails, the act's write fails with it.
+   * `undefined` once the memory cannot say (a step ran alone and the memory was thrown away), so the
+   * caller catches up through PostgreSQL.
+   */
+  private async earnedInPlace(
+    place: OwnedPlace,
+    scope: RuntimeScope,
+    wallTime: () => bigint,
+    budget: CatchUpBudget,
+  ): Promise<ClockRun | undefined> {
+    for (;;) {
+      const facts = place.journal.clockFacts(scope);
+      if (facts === undefined) return undefined;
+      const run = this.earnedInMemory(place.journal, scope, wallTime());
+      if (run !== undefined) return run;
+      if (spent(budget)) throw new WorldCatchingUpError();
+      await timed(budget, () =>
+        this.dueWorkInPlace(place, scope, facts, nextThrough(facts), false, false),
+      );
+    }
+  }
+
+  /**
+   * One due-work step on the place's memory: the due work the memory holds, under the world's system
+   * principal and the policy the memory holds, into the next batch. It resolves once the step is in
+   * memory, or once answered when `answered` (or when it ran alone), and in either case hands back
+   * the answer, which follows its batch's commit.
+   */
+  private async dueWorkInPlace(
+    place: OwnedPlace,
+    scope: RuntimeScope,
+    facts: PlaceClockFacts,
+    through: bigint,
+    answered: boolean,
+    /** A lazy advance to `through` when nothing is due before it: the boundary step. */
+    settle: boolean,
+  ): Promise<{ readonly answer: ReturnType<typeof advanceDueWork> }> {
+    const { journal } = place;
+    const authorization = await (journal.remember("clock-authorization", () =>
+      this.clockAuthorization(scope),
+    ) ?? this.clockAuthorization(scope));
+    const stepped = Promise.withResolvers<void>();
+    const answer = advanceDueWork(
+      {
+        authorization,
+        target: scope,
+        route: {
+          partitionId: decodeOpaqueId(facts.partitionId, "PartitionId"),
+          spaceId: scope.spaceId,
+          streamId: decodeOpaqueId(facts.streamId, "StreamId"),
+        },
+        through,
+        maxCommands: 1,
+        settle,
+      },
+      {
+        journal: journal.forAct(
+          {
+            fence: { routingEpoch: facts.routingEpoch, authorityEpoch: facts.routingEpoch },
+            ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
+            stepped: () => stepped.resolve(),
+            ...(place.meter === undefined ? {} : { meter: place.meter }),
+          },
+          facts.policy.version,
+        ),
+        ...this.behaviorPorts(authorization, scope, journal),
+        dueWork: journal.dueWork(new PostgreSqlDueWorkReader(this.client)),
+        metrics: this.metrics,
+      },
+    );
+    // Whoever does not wait for the answer still must not leave its failure unhandled: the acts
+    // stepped on top of this one fail with its write.
+    answer.catch(() => undefined);
+    if (answered) await answer;
+    else await Promise.race([stepped.promise, answer]);
+    return { answer };
+  }
+
+  /**
+   * As `boundaryStep`, on the place's memory: the environment boundaries up to earned time as one
+   * lazy advance, into the place's batches. It waits for that advance's answer, as `boundaryStep`
+   * waits for its transaction, and refuses the act as `boundaryStep` does.
+   */
+  private async boundaryInPlace(
+    place: OwnedPlace,
+    scope: RuntimeScope,
+    facts: PlaceClockFacts,
+    wallTime: bigint,
+    budget: CatchUpBudget,
+  ) {
+    if (spent(budget)) throw new WorldCatchingUpError();
+    if (!facts.policy.running) return;
+    const earned = clockEarnedSimulationTime(facts.policy, wallTime);
+    const result = await (
+      await timed(budget, () => this.dueWorkInPlace(place, scope, facts, earned, true, true))
+    ).answer;
+    const last = result.commands.at(-1)?.value;
+    if (result.status === "refused" || (last?.status === "committed" && !last.complete))
+      throw new WorldCatchingUpError();
+  }
+
   async catchUpToEarned(
     scope: RuntimeScope,
     wallTime: bigint,
@@ -1849,9 +2103,18 @@ export class PostgreSqlCommandOwner {
   }
 
   /** Due deadlines and accepted continuations, rather than elapsed physical deltas, define work. */
-  async catchUpPending(scope: RuntimeScope, wallTime: bigint, ownerGeneration: bigint) {
-    const owner = await this.reader.clockOwner(scope, ownerGeneration);
-    if (owner === undefined || owner.previewStopped || !owner.policy.running) return false;
+  async catchUpPending(
+    scope: RuntimeScope,
+    wallTime: bigint,
+    ownerGeneration: bigint,
+    /** The place's memory, which holds the due work stepped and not yet written as done. */
+    place?: PostgreSqlPlaceJournal,
+  ) {
+    // A place's memory holds a live timeline only, never a stopped preview.
+    const owner =
+      place?.clockFacts(scope) ?? (await this.reader.clockOwner(scope, ownerGeneration));
+    if (owner === undefined || ("previewStopped" in owner && owner.previewStopped)) return false;
+    if (!owner.policy.running) return false;
     return (
       owner.continuation ||
       (owner.nextDueAt !== null &&
@@ -1864,42 +2127,49 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     wallTime = BigInt(now()),
     ownerGeneration?: bigint,
+    place?: PostgreSqlPlaceJournal,
   ): Promise<{ policyVersion: bigint; nextAlarmAt: number | null; previewStopped?: true }> {
+    // A place's memory holds what the clock row would say once written, and the earliest deadline
+    // of the acts still waiting for their write: the alarm covers the place whether or not they commit.
+    // While a clock control waits for its write, the plan covers the place under either policy, so
+    // no reconciliation before that write's own removes the wake it needs (firing early is harmless).
+    const facts = place?.alarmFacts(scope);
+    if (facts !== undefined)
+      return facts
+        .map((each) => alarmPlanOf(each, wallTime))
+        .reduce((earliest, plan) =>
+          plan.nextAlarmAt !== null &&
+          (earliest.nextAlarmAt === null || plan.nextAlarmAt < earliest.nextAlarmAt)
+            ? { ...plan, policyVersion: earliest.policyVersion }
+            : earliest,
+        );
     const owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
-    const { policy, horizon, nextDueAt } = owner;
-    if (!policy.running || (!owner.continuation && nextDueAt === null))
-      return { policyVersion: policy.version, nextAlarmAt: null };
-    // A running preview with pending work rechecks the recorded stop once per minute.
-    // Keeping this wake allows a later world-wide resume to restart every such partition.
-    if (owner.previewStopped)
-      return {
-        policyVersion: policy.version,
-        nextAlarmAt: now() + 60_000,
-        previewStopped: true as const,
-      };
-    const earned = clockEarnedSimulationTime(policy, wallTime);
-    const immediate =
-      owner.continuation ||
-      (nextDueAt !== null && nextDueAt <= horizon) ||
-      (nextDueAt !== null && nextDueAt <= earned && earned > horizon);
-    const nextDue = nextDueAt ?? owner.simulationTime;
-    const deficit = nextDue > earned ? nextDue - earned : 0n;
-    const speed = BigInt(policy.simulationMillisecondsPerWallMillisecond);
-    const delay = immediate ? 0n : (deficit + speed - 1n) / speed;
-    // Date's maximum timestamp is also within the integer-safe range used by native alarms.
-    const deadline = BigInt(now()) + delay;
-    return {
-      policyVersion: policy.version,
-      nextAlarmAt: Number(deadline < 8_640_000_000_000_000n ? deadline : 8_640_000_000_000_000n),
-    };
+    return alarmPlanOf(owner, wallTime);
   }
 
-  /** One trusted command attempt; an activation admits once, independently of physical targets. */
-  async advanceClock(scope: RuntimeScope, wallTime = BigInt(now()), activation?: Activation) {
+  /**
+   * One trusted command attempt; an activation admits once, independently of physical targets. With
+   * `place` loaded, the attempt steps on its memory, goes into its batches and is answered from its
+   * batch's commit; the memory is kept (issue 1968, decision of 2026-12-23).
+   */
+  async advanceClock(
+    scope: RuntimeScope,
+    wallTime = BigInt(now()),
+    activation?: Activation,
+    place?: OwnedPlace,
+  ): Promise<Awaited<ReturnType<typeof advanceDueWork>>> {
+    // A place whose memory cannot say (a write failed, an act ran alone) runs the attempt through
+    // PostgreSQL, once every queued act is written, and reads the place afresh after it.
+    if (place !== undefined && place.journal.clockFacts(scope) === undefined)
+      return place.journal.exclusive(() => this.advanceClock(scope, wallTime, activation));
     let owner: ClockOwnerState | undefined;
+    let facts: PlaceClockFacts | undefined;
     try {
-      owner = await this.activate(scope, wallTime, activation);
+      facts = place?.journal.clockFacts(scope);
+      if (place !== undefined && facts !== undefined)
+        facts = await this.activateInPlace(place, scope, wallTime, facts, activation);
+      else owner = await this.activate(scope, wallTime, activation);
     } catch (error) {
       // The activation's own owner-generation and policy checks answer no request. A conflict the
       // due-work journal finds is recorded by the journal.
@@ -1913,10 +2183,76 @@ export class PostgreSqlCommandOwner {
         });
       throw error;
     }
+    if (place !== undefined && facts !== undefined)
+      return (await this.dueWorkInPlace(place, scope, facts, nextThrough(facts), true, false))
+        .answer;
     if (owner === undefined) return { status: "idle", commands: [] } as const;
     // A cap or late delivery must never create a new physical integration boundary.
     // Open continuations ignore this hint and retain their accepted immutable target.
     return this.dueWorkStep(owner, scope, activation?.ownerGeneration, nextThrough(owner));
+  }
+
+  /**
+   * `activate` on the place's memory: the same checks and admission, with the clock facts the memory
+   * holds. The admission moves only the admitted horizon, which no batch fences, so the memory
+   * stays. The facts when due work waits, else `undefined`.
+   */
+  private async activateInPlace(
+    place: OwnedPlace,
+    scope: RuntimeScope,
+    wallTime: bigint,
+    facts: PlaceClockFacts,
+    activation?: Activation,
+  ): Promise<PlaceClockFacts | undefined> {
+    const { policy } = facts;
+    if (activation !== undefined && activation.policyVersion !== policy.version)
+      throw new JournalRevisionConflictError(
+        "clock-policy",
+        activation.policyVersion,
+        policy.version,
+      );
+    if (!policy.running) return undefined;
+    this.recordProjectionLag(scope, facts, wallTime);
+    let horizon = facts.horizon;
+    if (activation?.admit !== false) {
+      const authorization = await (place.journal.remember("clock-authorization", () =>
+        this.clockAuthorization(scope),
+      ) ?? this.clockAuthorization(scope));
+      horizon = (
+        await new PostgreSqlClockAdmissionReader(this.client).admit(authorization, scope, {
+          activationId: activation?.activationId ?? crypto.randomUUID(),
+          policyVersion: policy.version,
+          ...(activation?.ownerGeneration === undefined
+            ? {}
+            : { ownerGeneration: activation.ownerGeneration }),
+          wallTime,
+        })
+      ).horizon;
+      place.journal.admitted(scope, horizon);
+    }
+    return !facts.continuation && (facts.nextDueAt === null || facts.nextDueAt > horizon)
+      ? undefined
+      : facts;
+  }
+
+  /** How long the partition state has trailed its clock, from the earliest earned deadline. */
+  private recordProjectionLag(
+    scope: RuntimeScope,
+    owner: Pick<ClockOwnerState, "policy" | "nextDueAt">,
+    wallTime: bigint,
+  ) {
+    const { policy } = owner;
+    const earned = clockEarnedSimulationTime(policy, wallTime);
+    const behind =
+      owner.nextDueAt !== null && owner.nextDueAt < earned ? earned - owner.nextDueAt : 0n;
+    recordMetric(this.metrics, {
+      name: "projection_lag_ms",
+      tenantId: scope.tenantId,
+      worldId: scope.worldId,
+      label: "partition-state",
+      value: Number(behind / BigInt(policy.simulationMillisecondsPerWallMillisecond)),
+      count: Number(behind),
+    });
   }
 
   /** The activation's checks and admission: the owner when due work waits, else undefined. */
@@ -1931,19 +2267,8 @@ export class PostgreSqlCommandOwner {
         policy.version,
       );
     if (owner.previewStopped || !policy.running) return undefined;
-    // Projection lag: how long the partition state has trailed its clock, from the earliest
-    // pending due time the clock has already earned; zero when no earned work is pending.
-    const earned = clockEarnedSimulationTime(policy, wallTime);
-    const behind =
-      owner.nextDueAt !== null && owner.nextDueAt < earned ? earned - owner.nextDueAt : 0n;
-    recordMetric(this.metrics, {
-      name: "projection_lag_ms",
-      tenantId: scope.tenantId,
-      worldId: scope.worldId,
-      label: "partition-state",
-      value: Number(behind / BigInt(policy.simulationMillisecondsPerWallMillisecond)),
-      count: Number(behind),
-    });
+    // Projection lag: zero when no earned work is pending.
+    this.recordProjectionLag(scope, owner, wallTime);
     const horizon =
       activation?.admit === false
         ? owner.horizon
@@ -2021,8 +2346,17 @@ export class PostgreSqlCommandOwner {
       },
     };
   }
-  /** The behavior pack and perception declaration, both from one installed-resources read. */
-  behaviorPorts(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
+  /**
+   * The behavior pack and perception declaration, both from one installed-resources read. A place's
+   * owner remembers that read with the place, per caller (it is read under the caller's row
+   * security): the place's every write is fenced on its pack, so an act stepped on a pack replaced
+   * meanwhile never commits, and the memory and this read are thrown away and read afresh.
+   */
+  behaviorPorts(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    place?: Pick<PostgreSqlPlaceJournal, "remember">,
+  ) {
     let installed:
       | Promise<{
           pack: WorldBehaviorPack;
@@ -2033,7 +2367,10 @@ export class PostgreSqlCommandOwner {
         }>
       | undefined;
     const read = () => {
-      installed ??= this.readInstalled(authorization, scope);
+      const fresh = () => this.readInstalled(authorization, scope);
+      installed ??=
+        place?.remember(`installed:${scope.worldId}:${authorization.principalId}`, fresh) ??
+        fresh();
       return installed;
     };
     return {
@@ -2302,7 +2639,7 @@ export function clockAdvanceComplete(owner: ClockOwnerState, through: bigint): b
 }
 
 /** The deadline a due-work step advances to: the next one, never behind the stored time. */
-function nextThrough(owner: ClockOwnerState): bigint {
+function nextThrough(owner: Pick<ClockOwnerState, "nextDueAt" | "simulationTime">): bigint {
   const { nextDueAt, simulationTime } = owner;
   return nextDueAt === null || nextDueAt < simulationTime ? simulationTime : nextDueAt;
 }

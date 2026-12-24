@@ -66,6 +66,7 @@ describe("the desk takes a file only with a world ticket and drops it when a che
         status: "passed",
         item: expect.any(String),
         kind,
+        keep: "file",
         words,
         receipt: expect.any(String),
       });
@@ -73,10 +74,11 @@ describe("the desk takes a file only with a world ticket and drops it when a che
         issuer: "clockgrove-media-desk",
         audience: "wickerfold",
       });
-      expect([payload.sub, payload.item, payload.kind, payload.words]).toEqual([
+      expect([payload.sub, payload.item, payload.kind, payload.keep, payload.words]).toEqual([
         "player-7",
         body.item,
         kind,
+        "file",
         words,
       ]);
       expect(desk.items.get(String(body.item))?.kind).toBe(kind);

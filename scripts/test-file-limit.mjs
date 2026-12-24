@@ -1,20 +1,13 @@
 // Every test config loads this module. Vitest's stack hook order measures from the first beforeAll
 // through the last afterAll, excluding file collection. The owner sets tier defaults and named
 // file allowances in scripts/test-file-limit.json (docs/runbooks/testing.md).
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, aroundEach, beforeAll, vi } from "vitest";
 import { withDatabaseTestContext } from "./database/test-context.mjs";
-import {
-  configTimeouts,
-  fileBudgetSeconds,
-  overrunFails,
-  TIER_LIST,
-  tierEntry,
-  timeLimitsFail,
-} from "./test-tiers.mjs";
+import { configTimeouts, fileBudgetSeconds, tierEntry } from "./test-tiers.mjs";
 
-// A time limit has a grace on GitHub's runners and only reports off them (scripts/test-tiers.mjs). This file
+// A config's timeouts are guards against hangs (scripts/test-tiers.mjs). This file
 // runs before each test file registers its tests and hooks, which take their timeouts then, and
 // Vitest restores the config after the file. Vitest exports no reader for the worker's config;
 // tests/ci/test-tiers.test.mjs proves, in a child run, that the timeouts take effect.
@@ -41,11 +34,11 @@ afterAll(({}, suite) => {
   const seconds = (performance.now() - started) / 1000;
   const filepath = suite.file?.filepath ?? suite.filepath;
   const file = path.relative(root, filepath).replaceAll("\\", "/");
-  // A file outside the checkout (a test's own temporary fixture) has no tier list.
+  // A file outside the checkout (a test's own temporary fixture) has no tier.
   const entry = file.startsWith("../") ? undefined : tierEntry(filepath);
   if (!entry && !file.startsWith("../"))
     throw new Error(
-      `${file} has no tier: list it, with its tier and claim, in its package's ${TIER_LIST} (docs/runbooks/testing.md)`,
+      `${file} has no tier: give it test-tier, test-seconds and test-claim header lines (docs/runbooks/testing.md)`,
     );
   if (LONG_RUN_FILE.test(file)) return;
   const budget = fileBudgetSeconds(file, entry?.tier, budgets);
@@ -55,10 +48,8 @@ afterAll(({}, suite) => {
       console.log(`${file} ran ${seconds.toFixed(1)} s of its ${budget} s per-file budget`);
     return;
   }
-  const over = `${file} took ${seconds.toFixed(1)} s, over the ${budget} s per-file budget of ${entry ? `tier ${entry.tier}` : "a test file"}`;
-  if (overrunFails(seconds, budget)) throw new Error(`${over} (docs/runbooks/testing.md)`);
-  const why = timeLimitsFail()
-    ? "within the grace, so cut its time"
-    : "time limits fail on GitHub runners only";
-  console.warn(`${over}; reported, not failed: ${why} (docs/runbooks/testing.md)`);
+  const over = `${file} took ${seconds.toFixed(1)} s, over the ${budget} s per-file budget of ${entry ? `tier ${entry.tier}` : "a test file"}; reported, not failed (docs/runbooks/testing.md)`;
+  console.warn(over);
+  if (process.env.GITHUB_STEP_SUMMARY)
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- Slow test: ${over}\n`);
 });

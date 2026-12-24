@@ -19,6 +19,12 @@ const fields = fieldsAt("privateGame");
 const use = choice("strike", "pry", "open", "consume");
 const sense = choice("listen", "touch", "light", "extinguish");
 const sound = choice("sound-stopped", "sound-returned");
+/** How a test of skill went, and whether the player's app claimed it or the rules gave it. */
+const skill = {
+  test: string,
+  result: choice("good", "fair", "poor"),
+  source: choice("app-claim", "fair-default"),
+};
 const actions = [
   "move",
   "pickup",
@@ -35,9 +41,34 @@ const actions = [
   "whisper",
   "give",
   "wait",
+  "pour",
   "recall",
   "deposit",
+  "unfasten",
+  "fasten",
+  "force",
+  "brace",
+  "teach",
+  "learn",
+  "read",
+  "rest",
   "referee",
+  "hit",
+  "mend",
+  "bar",
+  "claim",
+  "allow",
+  "restore",
+  "lift",
+  "hold",
+  "leg-up",
+  "steady",
+  "accept",
+  "decline",
+  "let-go",
+  "show",
+  "pass",
+  "play",
 ] as const;
 
 function text(value: unknown, path: string) {
@@ -68,13 +99,16 @@ function normalizedAction(value: unknown, path: string) {
       return fields({ kind: choice(kind), exit: string })(value, path);
     case "pickup":
     case "drop":
-    // On a shared cave board, from home: call back a thing another member carries.
+    // In a game someone joined, from the entry: call back a thing another visitor holds.
     case "recall":
     // In a cave, at home: bank a carried treasure; drop only sets a thing down.
     case "deposit":
       return fields({ kind: choice(kind), objectId: string })(value, path);
     case "put":
       return fields({ kind: choice(kind), objectId: string, containerId: string })(value, path);
+    // Pour a carried holder into another holder or onto a thing; without `into`, onto the ground.
+    case "pour":
+      return fields({ kind: choice(kind), objectId: string }, { into: string })(value, path);
     case "use":
       return fields({ kind: choice(kind), targetId: string, toolId: string, use })(value, path);
     case "light":
@@ -94,10 +128,80 @@ function normalizedAction(value: unknown, path: string) {
     // Speech only the named visitor or inhabitant hears.
     case "whisper":
       return fields({ kind: choice(kind), personId: string, text })(value, path);
+    // To a character at once; to another visitor an offer they take with accept, help give.
     case "give":
       return fields({ kind: choice(kind), objectId: string, characterId: string })(value, path);
+    // What fastens an exit here, by its name, or a thing, by its handle.
+    case "unfasten":
+    case "fasten":
+      return fields({ kind: choice(kind), target: text }, { word: text })(value, path);
+    case "force":
+      return fields({ kind: choice(kind), target: text }, { toolId: string })(value, path);
+    // Set a carried thing against an exit here.
+    case "brace":
+      return fields({ kind: choice(kind), objectId: string, exit: text })(value, path);
+    // Know-how by its id, to or from a person here.
+    case "teach":
+      return fields({ kind: choice(kind), knowHow: text, to: text })(value, path);
+    case "learn":
+      return fields({ kind: choice(kind), knowHow: text, from: text })(value, path);
+    case "read":
+      return fields({ kind: choice(kind), objectId: string })(value, path);
+    // In a game with tiredness: rest a turn.
+    case "rest":
+      return fields({ kind: choice(kind) })(value, path);
     case "referee":
       return refereeAction(value, path);
+    // Strike a thing in reach, or a visitor where the pack allows harm, with a carried tool.
+    case "hit":
+      return fields({ kind: choice(kind), toolId: text, targetId: text })(value, path);
+    case "mend":
+      return fields({ kind: choice(kind), targetId: text, materialId: text, toolId: text })(
+        value,
+        path,
+      );
+    case "bar":
+      return fields({ kind: choice(kind), objectId: text, targetId: text })(value, path);
+    case "claim":
+      return fields({ kind: choice(kind), objectId: text })(value, path);
+    // The claimer lets the visitor `personId` damage the thing.
+    case "allow":
+      return fields({ kind: choice(kind), objectId: text, personId: text })(value, path);
+    // The game's starter puts a broken thing back, by its pack id or name.
+    case "restore":
+      return fields({ kind: choice(kind), objectId: text })(value, path);
+    // Ask a person here to lift a thing with you, or for a leg up or a steadied way.
+    case "lift":
+      return fields({ kind: choice(kind), objectId: string, personId: string })(value, path);
+    // Ask a person here to hold a thing, or hold a carried thing, a lit light say, to another.
+    case "hold":
+      return "targetId" in record(value, path)
+        ? fields({ kind: choice(kind), objectId: string, targetId: string })(value, path)
+        : fields({ kind: choice(kind), objectId: string, personId: string })(value, path);
+    case "leg-up":
+    case "steady":
+      return fields({ kind: choice(kind), exit: string, personId: string })(value, path);
+    // Answer the ask of the person `personId`.
+    // A yes names the ask it agrees to, as the answer's together lists it.
+    case "accept":
+      return fields(
+        {
+          kind: choice(kind),
+          personId: string,
+          help: choice("lift", "leg-up", "hold", "steady", "give"),
+        },
+        { objectId: string, exit: string },
+      )(value, path);
+    case "decline":
+      return fields({ kind: choice(kind), personId: string })(value, path);
+    case "let-go":
+      return fields({ kind: choice(kind) })(value, path);
+    // A piece the visitor holds, to one visitor here, or played for everyone here.
+    case "show":
+    case "pass":
+      return fields({ kind: choice(kind), pieceId: text, personId: text })(value, path);
+    case "play":
+      return fields({ kind: choice(kind), pieceId: text })(value, path);
   }
 }
 
@@ -129,14 +233,25 @@ function observation(value: unknown, path: string) {
     : fields({ kind: choice(kind), characterId: string })(value, path);
 }
 
+/** A test of skill's try: the player's app claims how it went; the game decides what it causes. */
+function skillTry(value: unknown, path: string) {
+  return fields({
+    kind: choice("try"),
+    result: skill.result,
+    action: normalizedAction,
+  })(value, path);
+}
+
 export type PrivateGameAction =
   | ReturnType<typeof observation>
-  | ReturnType<typeof normalizedAction>;
+  | ReturnType<typeof normalizedAction>
+  | ReturnType<typeof skillTry>;
 
 export function decodePrivateGameAction(value: unknown, path = "action"): PrivateGameAction {
   const { kind } = record(value, path);
   if (kind === "status" || kind === "inventory" || kind === "examine")
     return observation(value, path);
+  if (kind === "try") return skillTry(value, path);
   return normalizedAction(value, path);
 }
 
@@ -223,6 +338,45 @@ const refusalCodes = [
   "last-visitor",
   "not-starter",
   "unknown-visitor",
+  "no-skill-test",
+  "unknown-skill-result",
+  "skill-not-yours",
+  "harm-not-agreed",
+  "no-matter",
+  "not-damaged",
+  "wrong-material",
+  "no-tool",
+  "no-know-how",
+  "sealed",
+  "not-empty",
+  "too-much",
+  "does-not-fit",
+  "cannot-bar",
+  "nothing-to-bar",
+  "barred",
+  "claimed",
+  "not-yours",
+  "not-owner",
+  "not-broken",
+  "no-harm",
+  "too-laden",
+  "too-wide",
+  "no-footing",
+  "too-heavy-for-way",
+  "out-of-reach",
+  "unsteady",
+  "cannot-help",
+  "busy",
+  "no-need",
+  "not-asked",
+  "not-together",
+  "stays",
+  "needs-piece",
+  "not-carried",
+  "not-a-holder",
+  "empty",
+  "mixed",
+  "burned-away",
   ...PRIVATE_GAME_REFEREE_REFUSAL_CODES,
 ] as const;
 export const privateGameRefusalCodes: readonly PrivateGameRefusalCode[] = refusalCodes;
@@ -333,7 +487,17 @@ export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson
 export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
 export function decodePrivateGamePerception(value: unknown, path = "perception") {
-  const kinds = ["speech", "arrived", "left", "act", "heard", "won", "light", "recalled"] as const;
+  const kinds = [
+    "speech",
+    "arrived",
+    "left",
+    "act",
+    "heard",
+    "won",
+    "light",
+    "fire",
+    "recalled",
+  ] as const;
   const kind = literal(record(value, path).kind, kinds, path);
   switch (kind) {
     case "heard":
@@ -347,6 +511,13 @@ export function decodePrivateGamePerception(value: unknown, path = "perception")
         { kind: choice(kind), speaker: decodePrivateGamePerson, text: string },
         { private: yes },
       )(value, path);
+    // A fire's light, smoke or sound reached the visitor.
+    case "fire":
+      return fields({
+        kind: choice(kind),
+        sense: choice("sight", "smell", "hearing"),
+        text: string,
+      })(value, path);
     // The light in the visitor's place changed.
     case "light":
       return fields({ kind: choice(kind), light, text: string })(value, path);
@@ -388,6 +559,19 @@ function factValue(value: unknown, path: string): number | string | readonly str
   throw new ContractDecodeError(path, "expected a number, a string or a list of strings");
 }
 
+/** Taught by a person, read in a thing, or worked out by a deed. */
+function knowHowCause(value: unknown, path: string) {
+  const kind = choice("taught", "read", "worked-out")(record(value, path).kind, path);
+  switch (kind) {
+    case "taught":
+      return fields({ kind: choice(kind) }, { by: text })(value, path);
+    case "read":
+      return fields({ kind: choice(kind) }, { thing: text })(value, path);
+    case "worked-out":
+      return fields({ kind: choice(kind) }, { by: fact })(value, path);
+  }
+}
+
 /** A plain fact the visitor's senses reach, as data and in words. */
 const knownFact = fields({
   subject: string,
@@ -423,12 +607,6 @@ export const decodePrivateGameAnswer = fields(
     found: list(fields({ id: string, name: string }, reading)),
     /** The recorded character choices behind the turn, live or with models off. */
     explanations: list(string),
-    /** `shared` on a cave's one board for signed-in members. */
-    mode: choice("private", "shared"),
-    /** On a shared board, the treasures this member deposited; `score` is the board's. */
-    credit: nonNegativeInteger,
-    /** On a shared board under per-visitor renewal, the members whose own lanterns burn. */
-    burningLanterns: list(string),
     /** In a game with limited light: the light and how much of its capacity is left. */
     lightLeft: fields({
       id: string,
@@ -438,14 +616,48 @@ export const decodePrivateGameAnswer = fields(
     }),
     /** Only for a pack with plain facts: the facts the visitor's senses reach from here. */
     facts: list(knownFact),
+    /** In a game with know-how: what the visitor knows, each with how they came to know it. */
+    knowHow: list(fields({ id: string, name: string, cause: knowHowCause })),
+    /** In a game with tiredness: the visitor's, from 0 to the pack's limit. */
+    tiredness: fields({ level: nonNegativeInteger, limit: positiveInteger }),
+    /** In a game that allows harm: how hurt the visitor's own body is. */
+    hurt: choice("bruised", "hurt"),
     /** Only for a pack with carrying: how laden the visitor is, and what that does. */
     load: fields({
       band: choice("easy", "heavy", "too-much"),
       words: string,
       effects: fields({ noise: choice("quiet", "loud"), climb: boolean, squeeze: boolean }),
     }),
+    /** Only after an act a test of skill covers: its result, whose word it is, and what it did. */
+    skill: fields({ ...skill, happens: boolean, words: string }),
+    /** In a shared game: asks waiting on this visitor or theirs, and help in force. */
+    together: list(
+      fields(
+        {
+          kind: choice("asked", "asking", "with"),
+          person: decodePrivateGamePerson,
+          help: choice("lift", "leg-up", "hold", "steady", "give"),
+          text: string,
+        },
+        { objectId: string, exit: string },
+      ),
+    ),
+    /** In a game with holdings: the visitor's own pieces, and how many others here hold if told. */
+    holding: fields(
+      { pieces: list(fields({ id: string, name: string }, { description: string })) },
+      { others: list(fields({ id: string, name: string, count: nonNegativeInteger })) },
+    ),
     /** Only on an examination sent to act: what that look, touch, smell or listen told. */
     observation: string,
+    /** In a lit place of a game with fastenings: what fastens each exit or thing in view. */
+    fastenings: list(
+      fields({
+        target: string,
+        kind: string,
+        condition: choice("fastened", "open", "broken", "braced"),
+        words: string,
+      }),
+    ),
     changes: list(
       fields({
         kind: sound,
@@ -591,10 +803,41 @@ export interface PrivateGamePlayerOptions extends TraceOptions {
   readonly call?: PrivateGameCallNote;
 }
 
-/** `name` is how other visitors see you; one matching a place, thing or person is refused. */
+/**
+ * `name` is how other visitors see you; one matching a place, thing or person is refused. A game
+ * whose bodies can be harmed needs `agree: ["harm"]`, else it refuses `harm-not-agreed`.
+ */
 export interface PrivateGameStartOptions extends PrivateGamePlayerOptions {
   readonly name?: string;
+  readonly agree?: readonly "harm"[];
 }
+
+function coming(options: PrivateGameStartOptions | undefined) {
+  const { name, agree } = options ?? {};
+  return {
+    ...(name !== undefined && { name: string(name, "name") }),
+    ...(agree !== undefined && { agree: list(choice("harm"))(agree, "agree") }),
+  };
+}
+
+/** One change in a thing's history: `cause` is the act's position in the reader's own journal. */
+const thingChange = fields(
+  {
+    thing: string,
+    cause: positiveInteger,
+    act: string,
+    how: choice("blow", "fall", "load", "wear", "mend", "restore", "fire"),
+    to: string,
+  },
+  // `by` is missing only for a fire no visitor set.
+  { by: string, from: string, pieces: list(string), spilled: list(string), used: string },
+);
+/** What the reader may know of a thing's changes, and the condition it shows them now. */
+export const decodePrivateGameThingHistory = fields(
+  { changes: list(thingChange) },
+  { ...assisted, shows: string },
+);
+export type PrivateGameThingHistory = ReturnType<typeof decodePrivateGameThingHistory>;
 
 export const decodePrivateGameInvitation = fields({ invitation: string, expiresAt: string });
 export type PrivateGameInvitation = ReturnType<typeof decodePrivateGameInvitation>;
@@ -638,6 +881,7 @@ const factKind = choice(
   "use",
   "sound-stopped",
   "sound-returned",
+  "skill",
 );
 function fact(value: unknown, path: string) {
   const kind = factKind(record(value, path).kind, path);
@@ -656,6 +900,8 @@ function fact(value: unknown, path: string) {
     case "sound-stopped":
     case "sound-returned":
       return fields({ kind: sound })(value, path);
+    case "skill":
+      return fields({ kind: choice(kind), test: string, result: skill.result })(value, path);
   }
 }
 const point = { cause: nonNegativeInteger };
@@ -679,6 +925,8 @@ export const decodePrivateGameWhyScore = fields(
 export type PrivateGameWhyScore = ReturnType<typeof decodePrivateGameWhyScore>;
 
 const visit = { place: string };
+/** In a game that allows harm: what the visitor agreed to on coming in. */
+const agreed = list(choice("harm"));
 /** In a game someone joined: the guest whose request it was. */
 const by = { by: string };
 function entry(value: unknown, path: string) {
@@ -703,9 +951,12 @@ function entry(value: unknown, path: string) {
   );
   switch (kind) {
     case "started":
-      return fields({ kind: choice(kind), ...player }, { ...visit, name: string })(value, path);
+      return fields({ kind: choice(kind), ...player }, { ...visit, name: string, agreed })(
+        value,
+        path,
+      );
     case "joined":
-      return fields({ kind: choice(kind), guestId: string }, { ...visit, name: string })(
+      return fields({ kind: choice(kind), guestId: string }, { ...visit, name: string, agreed })(
         value,
         path,
       );
@@ -722,7 +973,7 @@ function entry(value: unknown, path: string) {
     case "action": {
       const result = fields(
         { kind: choice(kind), action: journaledAction },
-        { ...visit, ruling: decodeRefereeRuling, ...by },
+        { ...visit, ruling: decodeRefereeRuling, skill: fields(skill), ...by },
       )(value, path);
       if (result.ruling && result.action.kind !== "referee")
         throw new ContractDecodeError(
@@ -940,14 +1191,14 @@ export class PrivateGameClient {
   }
 
   start(token?: string, options?: PrivateGameStartOptions): PlayerResult<PrivateGameStart> {
-    const name = options?.name;
+    const body = coming(options);
     return this.request(
       options,
       "",
       token,
       decodePrivateGameStart,
       "POST",
-      name === undefined ? undefined : { name: string(name, "name") },
+      Object.keys(body).length ? body : undefined,
     );
   }
   /**
@@ -958,14 +1209,13 @@ export class PrivateGameClient {
     hostCredential: string,
     options?: PrivateGameStartOptions,
   ): PlayerResult<PrivateGameStart> {
-    const name = options?.name;
     return this.request(
       options,
       "/hosted",
       string(hostCredential, "hostCredential"),
       decodePrivateGameStart,
       "POST",
-      name === undefined ? {} : { name: string(name, "name") },
+      coming(options),
     );
   }
   /**
@@ -993,10 +1243,9 @@ export class PrivateGameClient {
     token?: string,
     options?: PrivateGameStartOptions,
   ): PlayerResult<PrivateGameStart> {
-    const name = options?.name;
     return this.request(options, "/join", token, decodePrivateGameStart, "POST", {
       invitation: string(invitation, "invitation"),
-      ...(name === undefined ? {} : { name: string(name, "name") }),
+      ...coming(options),
     });
   }
   /**
@@ -1072,21 +1321,23 @@ export class PrivateGameClient {
   }
   /**
    * Copy a recorded game through journal `position` (1 selects `started`) with the world
-   * owner's bearer token. The answer is a guest start: play the copy with its token.
+   * owner's bearer token. The answer is a guest start: play the copy with its token. A game whose
+   * bodies can be harmed needs the copier's own `agree: ["harm"]`.
    */
   copy(
     gameId: string,
     ownerToken: string,
     position: number,
-    options?: PrivateGamePlayerOptions,
+    options?: PrivateGamePlayerOptions & Pick<PrivateGameStartOptions, "agree">,
   ): PlayerResult<PrivateGameStart> {
+    const { agree } = coming(options);
     return this.request(
       options,
       `${gamePath(gameId)}/copy`,
       ownerToken,
       decodePrivateGameStart,
       "POST",
-      { position: positiveInteger(position, "position") },
+      { position: positiveInteger(position, "position"), ...(agree && { agree }) },
     );
   }
   act(
@@ -1110,6 +1361,25 @@ export class PrivateGameClient {
     options?: PrivateGamePlayerOptions,
   ): PlayerResult<PrivateGameAnswer> {
     return this.request(options, gamePath(gameId), token, decodePrivateGameAnswer);
+  }
+  /**
+   * The changes to the thing `thing` (a pack id) and to what it came from, or with none every
+   * change, as far as the caller may know them, and what the thing shows them now.
+   */
+  thingHistory(
+    gameId: string,
+    token: string,
+    thing?: string,
+    options?: PrivateGamePlayerOptions,
+  ): PlayerResult<PrivateGameThingHistory> {
+    const params = new URLSearchParams();
+    if (thing !== undefined) params.set("thing", text(thing, "thing"));
+    return this.request(
+      options,
+      `${gamePath(gameId)}/history${params.size ? `?${params}` : ""}`,
+      token,
+      decodePrivateGameThingHistory,
+    );
   }
   why(
     gameId: string,

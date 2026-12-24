@@ -51,6 +51,7 @@ import {
   type BrowserScope,
   type ContextInspectRequest,
   type ConversationSessionParticipant,
+  capBringing,
   type DocumentChangeRequest,
   type DocumentReadRequest,
   decodeBringingCap,
@@ -202,6 +203,13 @@ import {
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { composeMcpOperator } from "./mcp-composition.js";
+import {
+  type MediaDeskPort,
+  mediaDeskConfig,
+  mediaDeskSigner,
+  PostgreSqlMediaItems,
+  PostgreSqlMediaTickets,
+} from "./media-desk.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
@@ -457,6 +465,43 @@ function personalDetailsPort<
           }),
         ),
       ),
+  };
+}
+
+/**
+ * The world's media desk, when `MEDIA_DESK` turns it on: its mode is the world's own reading of its
+ * space, the one the personal-details check uses, and its items live in the world's PostgreSQL.
+ */
+function mediaDeskPort(
+  env: RuntimeEnvironment,
+  connection: string,
+  bringing: MediaDeskPort["bringing"],
+): MediaDeskPort | "invalid" | undefined {
+  const config = mediaDeskConfig(env.MEDIA_DESK, env.MEDIA_DESK_SIGNING_JWK);
+  if (config === undefined || config === "invalid") return config;
+  return {
+    url: config.url,
+    // Every deploy sets RUNTIME_ORIGIN; a local world without one signs as the local world. Each
+    // world is named apart within it (worldIssuer).
+    signer: mediaDeskSigner(config, env.RUNTIME_ORIGIN ?? "clockgrove-local"),
+    bringing,
+    mode: async (scope, context) =>
+      (
+        await withCommandOwner(connection, (owner) =>
+          owner.personalDetailsWorld(worldAuthorization(context), scope),
+        )
+      ).open
+        ? "open"
+        : "invited",
+    items: (operation) =>
+      withHyperdrivePostgreSqlClient(connection, (client) =>
+        operation(new PostgreSqlMediaItems(client)),
+      ),
+    tickets: (operation) =>
+      withHyperdrivePostgreSqlClient(connection, (client) =>
+        operation(new PostgreSqlMediaTickets(client)),
+      ),
+    fetch: (input, init) => fetch(input, init),
   };
 }
 
@@ -1943,6 +1988,10 @@ export interface RuntimeEnvironment {
   readonly SAFETY_RULES?: string;
   /** The deployment's cap on what visitors may bring: "" or a JSON object; it only lowers the pack's. */
   readonly BRING_MEDIA?: string;
+  /** The optional media desk: "" or `{ url, publicKey }` (docs/protocols/media-desk.md). */
+  readonly MEDIA_DESK?: string;
+  /** The world's private Ed25519 JWK, with which it signs what it asks of the media desk. */
+  readonly MEDIA_DESK_SIGNING_JWK?: string;
   /**
    * The Cloudflare location hint new Durable Objects are created at: the database's region, so an
    * owner's many sequential statements stay in that region.
@@ -3404,6 +3453,12 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         allowedMediaOf(await installedPolicies(scope, context)),
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
+      mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
+        const bringing = bringingOf(await installedPolicies(scope, context));
+        // An unreadable cap lowers the level to off, as the Settings read reports it.
+        const cap = bringCap === "invalid" ? { level: "off" as const } : bringCap;
+        return bringing && capBringing(bringing, cap);
+      }),
       sceneConnection: async (scope, context, interest) => {
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {

@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 4
+// test-claim: The referee attempt set (63 made-up attempts in English, Spanish and German on
+//  Bellwater) runs through the runtime's referee on scripted answers and reports its hit rate per
+//  language and each miss; a sentence's orders reach the model only as data, an unlisted answer
+//  changes nothing and a listed one plays only that act. With CLOCKGROVE_MODEL_LIVE=1 the same
+//  set asks the live referee.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {

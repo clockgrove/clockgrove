@@ -131,5 +131,20 @@ whose crop grows in a space of the installed visitor policy and whose crop, can 
 entities (`discoverableOpenPlots`). Otherwise it returns
 `{plot: {id, name, holder, helpers, crop: {id, stage, food, wetness}, water, food}, report: {since, lines}}`.
 `report.lines` is the [away report](../../simulator/docs/away-report.md) of the plot's events after
-`since` (simulation milliseconds; default the claim). It reads at most 4,096 events and keeps the
-last 64 lines.
+`since` (simulation milliseconds; default the claim), a settled trade as its two transfers and who
+traded. No name is ever an id: a thing or grower the visitor policy does not list is named
+neutrally, the plot's own crop, can and basket as "your plot", "the plot's water" and "the plot's
+food", a holder the reader traded from or into as "one of your stores", any other as "a store out
+of sight", and a party as "Someone". It reads at most 4,096 events and keeps the last 64 lines.
+The answer also carries `offers`: each open trade offer the caller made or was made,
+as `{id, from, to, give, want}`, where `from` and `to` are `{id, name}` and `give` and `want` are
+`{kind, quantity}`; an unlisted grower's name is "Someone". It names no holder.
+
+## Visitor trades
+
+A visitor trades the water in its plot's can and the food in its basket; see
+[visitor offers](../../domain/docs/trades.md#visitor-offers). The trade actions (`trade-offer
+{to, give, giveQuantity, want, wantQuantity}`, and `trade-accept`, `trade-decline` and
+`trade-withdraw` with `{tradeId}`) ride `visitor.commons` as the plot actions do. The application
+decides them with `decideVisitorTrade` under the world's behavior policy, and every reader replays
+a recorded `VisitorTradeFact` with `applyVisitorTradeFact` at the event's simulation time.
