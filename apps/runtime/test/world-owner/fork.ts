@@ -23,31 +23,37 @@ export async function consumeFixtureMeal(
   at: bigint,
 ) {
   const timeline = decodeOpaqueId(timelineId, "TimelineId");
-  const command = advanceCommand(
-    owner.world,
-    commandId,
-    at,
-    BigInt(
-      await owner.sql(
-        `SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${timelineId}'`,
+  const eat = async () => {
+    const command = advanceCommand(
+      owner.world,
+      commandId,
+      at,
+      BigInt(
+        await owner.sql(
+          `SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${timelineId}'`,
+        ),
       ),
-    ),
-  );
-  const eaten = await owner.submit(
-    {
-      ...command,
-      target: { ...command.target, timelineId: timeline },
-      type: "resource.consume",
-      payload: {
-        schemaVersion: 1,
-        objectId: "fixture.snack-dish",
-        consumerId: "fixture.keeper",
-        kind: "food",
-        quantity: 1,
+    );
+    return owner.submit(
+      {
+        ...command,
+        target: { ...command.target, timelineId: timeline },
+        type: "resource.consume",
+        payload: {
+          schemaVersion: 1,
+          objectId: "fixture.snack-dish",
+          consumerId: "fixture.keeper",
+          kind: "food",
+          quantity: 1,
+        },
       },
-    },
-    { timelineId },
-  );
+      { timelineId },
+    );
+  };
+  // The world's own due work can commit between the read and the act: read again, as a client does.
+  let eaten = await eat();
+  if (eaten.status === 409 && (eaten.body as { kind?: unknown }).kind === "partition")
+    eaten = await eat();
   expect(eaten.status, JSON.stringify(eaten.body)).toBe(200);
 }
 export async function prepareFixtureCognition(
