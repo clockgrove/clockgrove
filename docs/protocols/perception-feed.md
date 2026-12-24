@@ -49,7 +49,8 @@ Transient cues apply only to live delivery and retain their expiration.
 
 Each accepted `visitor.media` event (see `visitor-anchors.md`) reaches every visitor
 in the room where it was played, the player included, who perceives its modality:
-`sound` for a recording, `sight` for a photograph or film. Nobody sees in the dark.
+`sound` for a recording, `sight` for a photograph or film. Nobody sees in the dark,
+except a brought photograph whose rule says it needs no light.
 Under an installed perception policy a visitor needs full detail at the room origin.
 Media never travels through exits. The frame has resolver `visitor-media@1` and
 reason `space-contents`.
@@ -61,7 +62,8 @@ is undiscovered to them; the words still arrive. `media` carries `kind`, `text` 
 one. A client plays the author's file by that id. Without one, it may make the media from
 the text, the object's current state (the room description's `visibleState`) and the
 world's reference media. The engine never reads or checks the file. Live delivery and
-replay use the same check.
+replay use the same check. A [brought thing](media-desk.md#its-words)'s words are read from their
+own row when the frame is made and quoted in `description`; once erased, there is no frame.
 
 ## Live presence
 

@@ -419,6 +419,27 @@ function issue(code: string, path: string, message: string): DomainIssue {
   return { code, path, message };
 }
 
+// Each catalog builds its registrations again; one envelope schema per type and wire schema is
+// shared by all of them, so Zod compiles it once.
+const envelopes = new WeakMap<z.ZodType, Map<string, z.ZodType>>();
+
+function envelopeSchema<T>(
+  type: string,
+  wireSchema: z.ZodType<T>,
+): z.ZodType<{ type: string; version: 1; state: T }> {
+  let byType = envelopes.get(wireSchema);
+  if (byType === undefined) {
+    byType = new Map();
+    envelopes.set(wireSchema, byType);
+  }
+  let schema = byType.get(type);
+  if (schema === undefined) {
+    schema = z.strictObject({ type: z.literal(type), version: z.literal(1), state: wireSchema });
+    byType.set(type, schema);
+  }
+  return schema as z.ZodType<{ type: string; version: 1; state: T }>;
+}
+
 function registration<T>(
   type: string,
   schema: z.ZodType<T>,
@@ -432,9 +453,7 @@ function registration<T>(
   const canonicalCodec: CanonicalCodec<T> = Object.freeze({
     encode,
     decode(canonical: string): T {
-      const envelope = z
-        .strictObject({ type: z.literal(type), version: z.literal(1), state: wireSchema })
-        .parse(JSON.parse(canonical));
+      const envelope = envelopeSchema(type, wireSchema).parse(JSON.parse(canonical));
       if (encode(envelope.state) !== canonical)
         throw new TypeError("canonical: noncanonical component encoding");
       return envelope.state;
@@ -472,6 +491,14 @@ function registration<T>(
     },
   });
 }
+
+// Canonical encodings carry bigints as decimal text; these read them back.
+const spatialTransformWireSchema = dataSchema(spatialShape(decimal.pipe(coordinate)));
+const needsWireSchema = dataSchema(
+  needsShape(decimal.pipe(time), decimal.pipe(hungerRemainder), decimal.pipe(wetnessRemainder)),
+);
+const shelterWireSchema = dataSchema(shelterShape(decimal.pipe(nonnegativeRadius)));
+const obstacleWireSchema = dataSchema(obstacleShape(decimal.pipe(nonnegativeRadius)));
 
 export function createInitialComponentCatalog() {
   const identity = registration(
@@ -516,7 +543,7 @@ export function createInitialComponentCatalog() {
   const spatialTransform = registration(
     "clockgrove.spatial-transform",
     spatialTransformSchema,
-    dataSchema(spatialShape(decimal.pipe(coordinate))),
+    spatialTransformWireSchema,
     (value, context) => {
       const frame = context.spatialFrames.find(
         (candidate) => candidate.frameId === value.pose.frameId,
@@ -542,49 +569,37 @@ export function createInitialComponentCatalog() {
       return [];
     },
   );
-  const needs = registration(
-    "clockgrove.needs",
-    needsSchema,
-    dataSchema(
-      needsShape(decimal.pipe(time), decimal.pipe(hungerRemainder), decimal.pipe(wetnessRemainder)),
-    ),
-    (value, context) => {
-      const needs: WorldNeeds = value;
-      if (
-        typeof context.simulationTime !== "bigint" ||
-        context.simulationTime < 0n ||
-        context.simulationTime > MAX_TIME
-      )
-        return [
+  const needs = registration("clockgrove.needs", needsSchema, needsWireSchema, (value, context) => {
+    const needs: WorldNeeds = value;
+    if (
+      typeof context.simulationTime !== "bigint" ||
+      context.simulationTime < 0n ||
+      context.simulationTime > MAX_TIME
+    )
+      return [
+        issue(
+          "invalid-state",
+          "context.simulationTime",
+          "must be nonnegative signed-64-bit simulation milliseconds",
+        ),
+      ];
+    return needs.integratedAt > context.simulationTime
+      ? [
           issue(
             "invalid-state",
-            "context.simulationTime",
-            "must be nonnegative signed-64-bit simulation milliseconds",
+            "state.integratedAt",
+            "must not exceed the context simulation time",
           ),
-        ];
-      return needs.integratedAt > context.simulationTime
-        ? [
-            issue(
-              "invalid-state",
-              "state.integratedAt",
-              "must not exceed the context simulation time",
-            ),
-          ]
-        : [];
-    },
-  );
+        ]
+      : [];
+  });
   const weatherExposure = registration(
     "clockgrove.weather-exposure",
     weatherExposureSchema,
     weatherExposureSchema,
     () => [],
   );
-  const shelter = registration(
-    "clockgrove.shelter",
-    shelterSchema,
-    dataSchema(shelterShape(decimal.pipe(nonnegativeRadius))),
-    () => [],
-  );
+  const shelter = registration("clockgrove.shelter", shelterSchema, shelterWireSchema, () => []);
   const containment = registration(
     "clockgrove.containment",
     containmentSchema,
@@ -619,7 +634,7 @@ export function createInitialComponentCatalog() {
   const obstacle = registration(
     "clockgrove.obstacle",
     obstacleSchema,
-    dataSchema(obstacleShape(decimal.pipe(nonnegativeRadius))),
+    obstacleWireSchema,
     () => [],
   );
   const physics = registration("clockgrove.physics", physicsSchema, physicsSchema, () => []);

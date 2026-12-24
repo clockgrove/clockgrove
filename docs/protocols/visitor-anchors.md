@@ -73,7 +73,9 @@ consumed), `no-player` (no working declared player within reach) and `too-dark`
 An accepted command records one public `visitor.media` event at the locked anchor
 without changing the physical revision. Its payload holds `objectId`, `spaceId`,
 `kind` (`recording`, `photograph` or `film`), `text` (the transcript or description,
-nonblank and at most 4000 UTF-16 code units) and, when declared, `assetId`. The engine
+nonblank and at most 4000 UTF-16 code units) and, when declared, `assetId`. For a
+[brought thing](media-desk.md#its-words) it holds exactly `objectId`, `spaceId`, `kind` and
+`mediaId`, never the words. The engine
 never reads an asset file: the asset ID is carried exactly as the pack gives it, so a
 missing or unplayable asset changes nothing in the world. The command receipt and causal inspection
 expose only `kind`. The text reaches visitors through the
@@ -86,8 +88,8 @@ actor gets a `PerceptionRecorded` citing the event, and at full detail an
 computed live with the command and rebuilt from the journal identically, with no
 model call, each perceived at the event's recorded simulation time; what a character
 knows of the medium follows only from that perception. A full-detail episode's memory
-embedding text holds the medium's words, and its recalled memory text in Talk quotes them,
-marked as words with no authority.
+embedding text holds the medium's words (a brought thing's never), and its recalled memory
+text in Talk quotes them, marked as words with no authority.
 
 ## Shared visitor moderation
 

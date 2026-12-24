@@ -81,6 +81,7 @@ export * from "./postgres-usage-admission.js";
 export * from "./postgres-usage-webhooks.js";
 export * from "./postgres-visitor-moderation.js";
 export {
+  broughtMediaWords,
   currentVisitorAnchor,
   currentVisitorInventory,
   currentVisitorSenses,

@@ -166,7 +166,7 @@ Otherwise `guests-not-shared`.
 - `shared_whisper {personId,text,key?}` (confirms listener name).
 - `shared_wait {placeId?}`.
 - `shared_commons {kind,...}` [builds/makes/votes/farms/trades](../../packages/kernel/docs/commons.md#on-a-live-world).
-- `shared_bring {item,key?}` [brings](media-desk.md#bringing-it-into-the-world) a passed file.
+- `shared_bring {item,key?}`/`shared_play {target,key?}` [bring/play media](media-desk.md#bringing-it-into-the-world).
 - `shared_media`/`shared_media_page`/`shared_media_bring`: [media desk](media-desk.md#the-upload-page) notice, tickets, page link, passed file; never files.
 - `shared_plot {plotId?,since?}` reads [your plot](../../packages/kernel/docs/commons.md#visitor-plots) or open plots.
 - `shared_retry {retry}` accepts that guest’s exact command within five minutes (else `invalid-retry`).
@@ -174,7 +174,7 @@ Otherwise `guests-not-shared`.
   `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
   Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
 
-`shared_go`–`shared_commons` return `{outcome,look,perceived,speech,items}`. Outcomes include
+`shared_go`–`shared_play` return `{outcome,look,perceived,speech,items}`. Outcomes include
 `committed` (journaled text), `refused` (code/reason; [`sensitive-text`](sensitive-text.md) adds `category`) and `pending` (signed retry after three 5xxs).
 
 People match private play. Calls deliver unread [descriptions](scene-protocol.md) (`perceived`)

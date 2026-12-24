@@ -264,7 +264,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             .sessionId,
         );
       await owner.sql(`ALTER TABLE clockgrove.channel_bindings DROP COLUMN unnamed;
-        ${await readFile(new URL("../../../db/migrations/28.sql", import.meta.url), "utf8")}`);
+        ${await readFile(new URL("../../../db/migrations/29.sql", import.meta.url), "utf8")}`);
       for (const channel of [{}, { channel: "browser" }])
         expect(
           decodeConversationSession((await create({ ...channel, threadId: "kept" })).body)

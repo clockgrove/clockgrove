@@ -1,8 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import type { WorldPackBuild } from "@clockgrove/world-pack-sdk";
+import { afterAll, describe, expect, it } from "vitest";
 import { ACTUAL_SUFFIX } from "../../cli/pack-source.js";
 import { parseReference } from "../../cli/reference.js";
+import { toWireRequest } from "../../cli/wire.js";
 import {
   checkArtifactImmutability,
   checkContractCoverage,
@@ -10,18 +12,27 @@ import {
   checkScenarioGoldenLayout,
   checkSeedGenesis,
   checkValidateAndBuild,
+  type PackValidation,
+  validatePack,
 } from "./checks.js";
 import { checkEngineNeutrality } from "./neutrality.js";
 import {
   CONFORMANCE_WORLDS_ROOT,
   discoverPackDirectories,
+  type LoadedPack,
   loadAllPacks,
   loadPack,
   REPO_ROOT,
   SMALL_PACKS,
 } from "./pack-source.js";
-import { ResourceLedger } from "./runtime.js";
-import { checkScenarios } from "./scenarios.js";
+import {
+  ResourceLedger,
+  runInNode,
+  runInWorkers,
+  startWorkers,
+  type WorkersSession,
+} from "./runtime.js";
+import { checkScenarios, type EarlyRun } from "./scenarios.js";
 
 /**
  * The shared pack conformance suite. Every directory under `worlds/` that holds a `manifest.json`
@@ -43,6 +54,108 @@ const PR_SCENARIOS: Readonly<Record<string, readonly string[]>> = {
   tallowmere: ["tallowmere-hub"],
   wickerfold: ["wickerfold-day"],
 };
+
+// One workerd serves every small pack's scenarios in turn: each replay is its own request. It starts,
+// and is sent every small pack's scenarios one after another, when the file loads, so its compile,
+// boot and replays overlap the Node work of the earlier tests; each pack's test checks those runs.
+const workersLedger = new ResourceLedger();
+afterAll(() => workersLedger.disposeAll());
+const smallDirectories = directories.filter((directory) =>
+  SMALL_PACKS.includes(basename(directory)),
+);
+const workersSession: Promise<WorkersSession> | undefined =
+  smallDirectories[0] === undefined
+    ? undefined
+    : startWorkers(basename(smallDirectories[0]), workersLedger);
+const ignore = () => undefined;
+let workersStarting = workersSession !== undefined;
+workersSession?.then(
+  () => {
+    workersStarting = false;
+  },
+  () => {
+    workersStarting = false;
+  },
+);
+const workersRuns = new Map<string, Promise<ReadonlyMap<string, EarlyRun>>>();
+{
+  let previousPack: Promise<unknown> = Promise.resolve();
+  let previousRun: Promise<unknown> = Promise.resolve();
+  for (const directory of smallDirectories) {
+    const runs = previousPack.then(async () => {
+      const pack = await loadPack(directory);
+      const byName = new Map<string, EarlyRun>();
+      // Longest recorded output first, as checkScenarios orders a pack's replays.
+      const size = (name: string): number => {
+        const golden = pack.goldens.find((file) => file.name === name);
+        return golden === undefined ? 0 : (parseReference(golden.bytes)?.size ?? 0);
+      };
+      const ordered = [...pack.scenarios].sort((a, b) => size(b.name) - size(a.name));
+      for (const scenario of ordered) {
+        const request = toWireRequest({
+          manifestBytes: pack.manifestBytes,
+          resourceBytes: pack.resourceBytes,
+          scenarioBytes: scenario.bytes,
+        });
+        const run = previousRun
+          .then(() => workersSession!)
+          .then((session) => runInWorkers(pack.name, session, request));
+        previousRun = run.catch(ignore);
+        byName.set(scenario.name, { request, run });
+      }
+      return byName;
+    });
+    previousPack = runs.catch(ignore);
+    workersRuns.set(directory, runs);
+  }
+}
+
+// While a small pack's test waits on workerd's compile and boot this process would idle, so it
+// starts the Node runs of the other packs' per-PR scenarios; their tests check them. Once workerd
+// runs, this process must send it the requests, so no further run is started.
+const nodeRuns = new Map<string, Map<string, EarlyRun>>();
+let startingNodeRuns = false;
+async function startNodeRunsWhile(waiting: () => boolean): Promise<void> {
+  if (startingNodeRuns) return;
+  startingNodeRuns = true;
+  try {
+    for (const directory of directories) {
+      const selected = PR_SCENARIOS[basename(directory)];
+      if (selected === undefined || SMALL_PACKS.includes(basename(directory))) continue;
+      if (!waiting()) return;
+      const pack = await loadPack(directory);
+      const byName = nodeRuns.get(directory) ?? new Map<string, EarlyRun>();
+      nodeRuns.set(directory, byName);
+      for (const scenario of pack.scenarios) {
+        if (!selected.includes(scenario.name) || byName.has(scenario.name)) continue;
+        if (!waiting()) return;
+        const request = toWireRequest({
+          manifestBytes: pack.manifestBytes,
+          resourceBytes: pack.resourceBytes,
+          scenarioBytes: scenario.bytes,
+        });
+        const run = runInNode(request);
+        byName.set(scenario.name, { request, run });
+        await run.catch(ignore);
+      }
+    }
+  } finally {
+    startingNodeRuns = false;
+  }
+}
+
+// Each pack's bytes are validated, and validated and built, once; the checks that only read the
+// result share it.
+const validations = new Map<string, PackValidation>();
+const validationOf = (directory: string, pack: LoadedPack): PackValidation => {
+  let validation = validations.get(directory);
+  if (validation === undefined) {
+    validation = validatePack(pack);
+    validations.set(directory, validation);
+  }
+  return validation;
+};
+const builds = new Map<string, Promise<WorldPackBuild>>();
 
 describe("pack conformance", () => {
   it("discovers every committed pack under worlds/ (none is a pass)", async () => {
@@ -93,7 +206,10 @@ describe("pack conformance", () => {
   for (const directory of directories) {
     describe(`pack ${basename(directory)}`, () => {
       it("validates and builds with the simulator ports", async () => {
-        await checkValidateAndBuild(await loadPack(directory));
+        const pack = await loadPack(directory);
+        const build = checkValidateAndBuild(pack, validationOf(directory, pack));
+        builds.set(directory, build);
+        await build;
       });
 
       it("builds reproducibly from the same and a reordered source", async () => {
@@ -106,11 +222,15 @@ describe("pack conformance", () => {
 
       it("seeds genesis with the recorded seed projection and verifies the bundle", async () => {
         const pack = await loadPack(directory);
-        await checkSeedGenesis(pack, await checkValidateAndBuild(pack));
+        const build =
+          (await builds.get(directory)?.catch(ignore)) ??
+          (await checkValidateAndBuild(pack, validationOf(directory, pack)));
+        await checkSeedGenesis(pack, build);
       });
 
       it("covers the engine contracts", async () => {
-        await checkContractCoverage(await loadPack(directory));
+        const pack = await loadPack(directory);
+        await checkContractCoverage(pack, validationOf(directory, pack));
       });
 
       it("pairs every scenario with exactly one golden", async () => {
@@ -132,7 +252,18 @@ describe("pack conformance", () => {
               : pack.scenarios.filter((scenario) => selected.includes(scenario.name));
           if (selected !== undefined)
             expect(scenarios.map((scenario) => scenario.name)).toEqual(selected);
-          await checkScenarios({ ...pack, scenarios }, new ResourceLedger(), { workers });
+          // Not awaited here: the Node runs need not wait for workerd to boot.
+          const session = workers ? workersSession : undefined;
+          const runs = await workersRuns.get(directory)?.catch(ignore);
+          if (runs !== undefined) void startNodeRunsWhile(() => workersStarting).catch(ignore);
+          const early = nodeRuns.get(directory);
+          await checkScenarios({ ...pack, scenarios }, new ResourceLedger(), {
+            workers,
+            ...(session === undefined ? {} : { session }),
+            ...(runs === undefined ? {} : { workersRuns: runs }),
+            ...(early === undefined ? {} : { nodeRuns: early }),
+            validation: validationOf(directory, pack),
+          });
         },
         RUNTIME_TIMEOUT,
       );

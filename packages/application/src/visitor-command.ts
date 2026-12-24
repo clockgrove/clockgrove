@@ -793,9 +793,7 @@ export function speechReceipt(event: StoredEvent): StoredEvent {
   return { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
 
-export interface VisitorMediaPayload extends VisitorMediaFact {
-  readonly spaceId: SpaceId;
-}
+export type VisitorMediaPayload = VisitorMediaFact & { readonly spaceId: SpaceId };
 
 export function decodeVisitorMedia(event: unknown): VisitorMediaPayload {
   if (!event || typeof event !== "object" || !("payload" in event) || !("payloadHash" in event))
@@ -807,7 +805,26 @@ export function decodeVisitorMedia(event: unknown): VisitorMediaPayload {
     !("objectId" in payload) ||
     !("spaceId" in payload) ||
     !("kind" in payload) ||
-    (payload.kind !== "recording" && payload.kind !== "photograph" && payload.kind !== "film") ||
+    (payload.kind !== "recording" && payload.kind !== "photograph" && payload.kind !== "film")
+  )
+    throw new PartitionStateIntegrityError("malformed-document");
+  // A brought thing's play names its desk item, never its words.
+  if ("mediaId" in payload) {
+    if (
+      typeof payload.mediaId !== "string" ||
+      !MEDIA_ITEM_ID.test(payload.mediaId) ||
+      Object.keys(payload).length !== 4 ||
+      computePayloadHash(payload) !== payloadHash
+    )
+      throw new PartitionStateIntegrityError("malformed-document");
+    return {
+      objectId: decodeOpaqueId(payload.objectId, "ObjectId"),
+      spaceId: decodeOpaqueId(payload.spaceId, "SpaceId"),
+      kind: payload.kind,
+      mediaId: payload.mediaId,
+    };
+  }
+  if (
     !("text" in payload) ||
     typeof payload.text !== "string" ||
     payload.text.trim() === "" ||

@@ -154,3 +154,43 @@ it("lists the media a visitor could see, and looking, reaching and viewing agree
     "visitor-group-11",
   ]);
 });
+
+it("plays a brought thing by its kind's rules, and answers its desk item, never words", () => {
+  const brought = (id: string, media: object) => ({
+    ...label(id),
+    media: { mediaId: id, ...media },
+  });
+  const photograph = { kind: "photograph" } as const;
+  const recording = { kind: "recording" } as const;
+  const rules = {
+    ...policy,
+    entities: [
+      { ...label("machine") },
+      { ...label("reel"), media: { ...tape, playerId: "machine" } },
+      brought("lantern-slide", { ...photograph, needsLight: false }),
+      brought("print", { ...photograph, needsLight: true }),
+      brought("cassette", { ...recording, needsLight: false, needsPlayer: true }),
+      brought("memo", { ...recording, needsLight: false }),
+    ],
+  } as VisitorMap;
+  const play = (machine: SpaceId, target: string, map = rules) => {
+    const things = ["lantern-slide", "print", "cassette", "memo"].map((id) => at(id, cellar));
+    const state = { entities: [at("machine", machine), ...things] } as unknown as WorldState;
+    const played = decideVisitorMedia(map, { state, possessions: [] }, visitor(cellar), target);
+    return played.ok ? played.media : [played.code, played.reason];
+  };
+  // The cellar is dark: only what needs no light can be made out there.
+  expect(play(cellar, "lantern-slide")).toEqual({
+    objectId: "lantern-slide",
+    kind: "photograph",
+    mediaId: "lantern-slide",
+  });
+  expect(play(cellar, "print")).toEqual(["too-dark", "It is too dark to make it out."]);
+  expect(play(cellar, "memo")).toMatchObject({ kind: "recording", mediaId: "memo" });
+  // A cassette plays on anything the world names as a medium's player, when that is in reach.
+  expect(play(cellar, "cassette")).toMatchObject({ kind: "recording", mediaId: "cassette" });
+  const noPlayer = ["no-player", "You need a working player within reach."];
+  expect(play(hall, "cassette")).toEqual(noPlayer);
+  const none = { ...rules, entities: rules.entities.filter(({ id }) => id !== "reel") };
+  expect(play(cellar, "cassette", none)).toEqual(noPlayer);
+});
