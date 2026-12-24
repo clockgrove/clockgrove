@@ -103,6 +103,29 @@ it("reads, works out, teaches, learns and rests over the act route, and the host
   ).toEqual([taught, { ...glass, cause: { kind: "taught", by: "beacon.pilot" } }]);
 });
 
+it("shoves and hushes a character over the act route, as the look offers", async () => {
+  const { issuer, world } = await lighthouse();
+  const ana = world.start(issuer, { name: "Ana" });
+  const offered = () =>
+    ana
+      .scene()
+      .actions.flatMap((each) =>
+        "characterId" in each && each.characterId === "beacon.pilot" ? [each.kind] : [],
+      );
+  expect(offered()).toEqual([]);
+  send(ana, { kind: "move", exit: "north" });
+  expect(offered()).toEqual(["talk", "hush", "shove"]);
+  expect(send(ana, { kind: "hush", characterId: "beacon.pilot" }).speech?.[0]?.text).toBe(
+    "The Pilot nods: they will keep it to themselves.",
+  );
+  send(ana, { kind: "shove", characterId: "beacon.pilot" });
+  expect(send(ana, { kind: "hush", characterId: "beacon.pilot" }).speech?.[0]?.text).toBe(
+    "The Pilot will not promise that.",
+  );
+  for (const body of [{ kind: "shove" }, { kind: "hush", characterId: "" }])
+    expect(action(body)).toBeUndefined();
+});
+
 it("refuses a know-how act with a missing or extra field at the act route", () => {
   for (const body of [
     { kind: "teach", knowHow: "simple-locks" },

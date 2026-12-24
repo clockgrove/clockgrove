@@ -117,7 +117,7 @@ Later tools take `{gameId,token}`. Reads preserve turn/journal. Hide app-only tw
 - `view_state`: app-only `look`.
 - `act {action,key?}` returns world text or `refusal:{code,reason}`. Unlisted thing ids
   (including hints, excluding gifts) trigger pre-dispatch `unknown-id`.
-  Actions: `deposit`, `talk {characterId,topic?}`, `say {text}`, `give {characterId,objectId}`,
+  Actions: `deposit`, `talk {characterId,topic?}`/`shove`/`hush`, `say {text}`, `give {characterId,objectId}`,
   `wait` and [fastening](private-games.md) acts. Engine refusals cover talk/gifts (`unknown-character`, `not-held`).
   Send unlisted actions verbatim via `{kind:"attempt",text,toolId?,targetId?}`. No direct `referee`.
   Repeating `key?` replays its answer; another action: 409 `key-reused`.

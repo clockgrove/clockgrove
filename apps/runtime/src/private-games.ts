@@ -112,6 +112,7 @@ const rules = new Map(
     "unknown-character": "Known character",
     "not-present": "Character present",
     declined: "Character accepts the gift or the ask",
+    guarded: "A thing no character guards",
     "board-changed": "Unchanged game during a character's choice",
     confirm: "Confirmation of a fatal action",
     "no-effect": "Supported referee effect",
@@ -334,6 +335,11 @@ export function action(value: unknown): GameAction | undefined {
         if ("topic" in value && typeof value.topic === "string" && value.topic)
           return { kind, characterId: value.characterId, topic: value.topic };
       }
+      return;
+    case "shove":
+    case "hush":
+      if (fields === 2 && named(value, "characterId"))
+        return { kind, characterId: value.characterId };
       return;
     case "say":
       // One spoken line, well under the request body limit.

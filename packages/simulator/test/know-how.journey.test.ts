@@ -7,7 +7,8 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
-import { shortestWalkthrough } from "../src/walkthrough.js";
+import { ordinarySnapshot } from "../src/private-game.js";
+import { actions, shortestWalkthrough } from "../src/walkthrough.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
@@ -279,4 +280,31 @@ it("tries the senses that work know-how out when searching for a win", async () 
     { kind: "touch" },
     pick,
   ]);
+});
+
+it("a character teaches where its day puts it, in play and in the winnability searches alike", async () => {
+  // Two turns in the gallery, then two in the hall.
+  const rounds = [
+    { placeId: "beacon.gallery", turns: 2 },
+    { placeId: "beacon.hall", turns: 2 },
+  ];
+  const { issuer, definition, world } = await lighthouse({
+    knowHow: [locks],
+    characters: [{ ...pilot([{ knowHow: "simple-locks", cause: "worked-out" }]), rounds }],
+    visitors: { maximum: 2 },
+  });
+  const learn = { kind: "learn", knowHow: "simple-locks", from: "beacon.pilot" } as const;
+  const south = { kind: "move", exit: "south" } as const;
+  const game = world.start(issuer);
+  expect(game.act(learn).refusal?.code).toBe("not-present");
+  game.act(north);
+  game.act(south);
+  expect([...actions(definition.policy, ordinarySnapshot(game.snapshot()))]).toContainEqual(learn);
+  expect(game.act(learn).knowHow).toEqual([lockRecord({ kind: "taught", by: "beacon.pilot" })]);
+  // The shared check keeps only its latest turn, yet the day goes on across its positions.
+  const play = world.sharedPlay(issuer);
+  let position = play.initial("guest-a");
+  expect(play.act(position, "guest-a", learn)).toBeUndefined();
+  for (const step of [north, south]) position = play.act(position, "guest-a", step)!;
+  expect(play.act(position, "guest-a", learn)).toBeDefined();
 });
