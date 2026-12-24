@@ -26,7 +26,6 @@ import {
   lifecycleDisagreement,
   lifecycleForKind,
   type NamedRandomState,
-  physicalWorldState,
   plantStageIndex,
   plotDisagreement,
   plotOwnerDisagreement,
@@ -56,6 +55,7 @@ import {
   type WorldCommand,
   type WorldKernelInput,
   worldRegistryIdentity,
+  worldStateFingerprint,
 } from "@clockgrove/kernel";
 import {
   type ActorDefinitionDocument,
@@ -982,10 +982,10 @@ export async function seedGenesis(
       },
       state: run.state,
       // State hashes cover the physical state only, without private cognition (issue 483).
-      initialStateHash: await hash(physicalWorldState(run.initial)),
+      initialStateHash: worldStateFingerprint(run.initial),
       seedProjection: { expected: pack.expectedSeedProjectionHash, actual: run.projection },
       randomState: run.randomState,
-      finalStateHash: await hash(physicalWorldState(run.state)),
+      finalStateHash: worldStateFingerprint(run.state),
     };
     const bundle = deepFreeze({
       ...withoutHash,

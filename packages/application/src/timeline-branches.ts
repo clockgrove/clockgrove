@@ -14,6 +14,7 @@ import {
   type PartitionStateDocument,
   scheduleQueueHash,
   worldStateHash,
+  worldStateHashMatches,
 } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import {
@@ -235,7 +236,7 @@ export async function branchBaseState(
   }
   const branchState =
     resumable?.state ?? readdressBranchState(result.state, parentStateScope, scope.timelineId);
-  if (worldStateHash(branchState) !== head.branchStateHash)
+  if (!worldStateHashMatches(branchState, head.branchStateHash))
     throw new BranchRefusedError("branch_base_mismatch");
   return {
     head,
