@@ -123,6 +123,14 @@ export {
   type Settlement,
 } from "./private-game-rounds.js";
 export { ownJournal } from "./private-game-visitors.js";
+export {
+  ELEMENT_TABLE,
+  type GameRow,
+  type GameRows,
+  POSSESSION_TABLE,
+  SPREAD_KEY,
+  SPREAD_TABLE,
+} from "./private-game-world.js";
 export type {
   RunScenarioValue,
   ScenarioBundle,

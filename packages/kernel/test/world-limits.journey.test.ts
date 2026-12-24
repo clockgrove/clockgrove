@@ -8,7 +8,7 @@ import {
   createWorldState,
   fixedPoint,
   LIFECYCLE_MAX_ENTRIES,
-  WORLD_MAX_ENTITIES,
+  WORLD_MAX_THINGS,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -226,14 +226,14 @@ it("a full world refuses a portal that needs a new host by name, and takes it on
     });
   };
 
-  const full = await create(WORLD_MAX_ENTITIES);
+  const full = await create(WORLD_MAX_THINGS);
   expect(full.ok ? undefined : full.error).toMatchObject({
     ...limit,
     check: "world.entity-limit@1",
   });
-  const below = await create(WORLD_MAX_ENTITIES - 1);
+  const below = await create(WORLD_MAX_THINGS - 1);
   if (!below.ok) throw new Error(JSON.stringify(below.error));
-  expect(below.result.state.entities.length).toBe(WORLD_MAX_ENTITIES);
+  expect(below.result.state.entities.length).toBe(WORLD_MAX_THINGS);
   expect(below.result.state.entities.find((e) => e.objectId === "door")?.portal).toBeDefined();
 });
 
@@ -270,12 +270,12 @@ it("a pending birth keeps its room, so a world one below the limit refuses the n
       containmentInput(at(count), "object.create", fixturePayload(base, "one-more")),
       { mode: "test" },
     );
-  const full = create(WORLD_MAX_ENTITIES - gestating);
+  const full = create(WORLD_MAX_THINGS - gestating);
   expect(full.ok ? undefined : full.error).toMatchObject({
     ...limit,
     check: "world.entity-limit@1",
   });
-  const room = create(WORLD_MAX_ENTITIES - gestating - 1);
+  const room = create(WORLD_MAX_THINGS - gestating - 1);
   if (!room.ok) throw new Error(JSON.stringify(room.error));
 });
 

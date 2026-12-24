@@ -566,12 +566,16 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
  * `fields`, frozen, with each member named in `lazy` read through a getter that computes it once,
  * when first read, in the place its placeholder holds. A spread reads it, so pass the object
  * itself on; a canonical serialisation takes only data properties, so serialise a spread copy.
+ * `aside` can be read by name but is in no spread, comparison or serialisation.
  */
 export function lazily<T extends object>(
   fields: T,
   lazy: Readonly<Partial<Record<keyof T & string, () => unknown>>>,
+  aside: Partial<T> = {},
 ): T {
   const target: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(aside))
+    Object.defineProperty(target, name, { value, enumerable: false });
   for (const [name, value] of Object.entries(fields)) {
     const compute = (lazy as Readonly<Record<string, (() => unknown) | undefined>>)[name];
     if (compute === undefined) {

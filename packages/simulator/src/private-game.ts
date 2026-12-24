@@ -33,6 +33,7 @@ import {
   type Load,
   type LoadBand,
   lookAsVisitor,
+  lookAsVisitorOnLiveWorld,
   type MobilityState,
   nameReading,
   type ObjectUse,
@@ -194,6 +195,7 @@ import {
   rememberedNames,
   touched,
 } from "./private-game-visitors.js";
+import { type GameMoment, type GameRows, GameWorld, ownState } from "./private-game-world.js";
 import { SCENARIO_LIMITS } from "./scenario/document.js";
 import { clonePlain } from "./scenario/support.js";
 import { holdersOf, landing, lossesOf, nextFall, settlingOrder } from "./structures.js";
@@ -871,6 +873,12 @@ interface Table {
   /** Someone has joined, so the game stays shared after others leave. */
   shared: boolean;
   charges: number;
+  /**
+   * The world as the host's session began, once it plays live. A journal being replayed and a
+   * search have none: they look at each turn as a list.
+   */
+  began?: GameMoment;
+  world?: GameWorld;
   /** A search's throwaway table: its visitors take in no answers, only the turns count. */
   readonly quiet?: true;
 }
@@ -1127,6 +1135,11 @@ export interface PrivateGameSession {
   history(): { entry: GameEvent; place: string | undefined }[];
   whySounds(): SoundExplanation[];
   snapshot(): PrivateGameSnapshot;
+  /**
+   * For the host only, never a visitor: the game's world as it stands, one row per thing, and the
+   * rows changed since this game was started or resumed.
+   */
+  gameRows(): GameRows;
 }
 
 /** A session as `start` and `resume` give it: a cave answers no referee, route or action list. */
@@ -1761,7 +1774,8 @@ export function createPrivateGameWorld(
   /** Where this world's dealing stood when it was last open, as its `dealt()` said then. */
   options?: { readonly dealt?: DealStart },
 ) {
-  const { policy: authored, state } = structuredClone(definition);
+  const authored = structuredClone(definition.policy);
+  const state = ownState(definition.state);
   // Each thing with a mass and a material holds the pieces it could break into from the start.
   // A character is a body, never a thing to break: it has no pieces and takes no damage.
   const bodies = new Set((authored.game?.characters ?? []).map(({ id }) => id as string));
@@ -2732,6 +2746,29 @@ export function createPrivateGameWorld(
     return table;
   }
 
+  const stood = new WeakMap<Turn, WorldState>();
+  /** The state of the table's latest turn, each character where its day or a fetch puts it. */
+  function latestState({ turns, journal }: Pick<Table, "turns" | "journal">): WorldState {
+    const turn = turns.at(-1)!;
+    let placed = stood.get(turn);
+    if (!placed) {
+      const { places } = wordOf(turns, journal, turns.length - 1).state;
+      stood.set(turn, (placed = placedCharacters(turn.state, places)));
+    }
+    return placed;
+  }
+  /** The table's latest turn, as its rows hold it. */
+  function latest(table: Table): GameMoment {
+    const { possessions, elements } = table.turns.at(-1)!;
+    return { state: latestState(table), possessions, elements };
+  }
+  /** The table's rows, moved to the turn `at`. */
+  function worldAt(table: Table, at: GameMoment): GameWorld {
+    table.began ??= latest(table);
+    table.world ??= new GameWorld(state, table.began);
+    return table.world.move(at);
+  }
+
   /** Whoever comes to a place a fire already reaches takes in its light, smoke and sound. */
   function greet(
     { turns, journal }: Pick<Table, "turns" | "journal">,
@@ -3246,7 +3283,10 @@ export function createPrivateGameWorld(
         seat = {
           ...shared,
           // Each character where its day or a fetch puts it, for looking, targeting and acting.
-          state: placedCharacters(shared.state, word().state.places),
+          state:
+            viewing === undefined && !departed
+              ? latestState(table)
+              : placedCharacters(shared.state, word().state.places),
           spaceId: places.get(guestId) ?? departed!.spaceId,
         };
         seats.set(turn, seat);
@@ -3540,6 +3580,15 @@ export function createPrivateGameWorld(
           : []),
       ];
     }
+    /** The look from the visitor's place: on the game's rows while it plays live. */
+    function sees(policy: ReturnType<typeof seenPolicy>, at: Seat): VisitorLook {
+      const { spaceId, state, possessions, senses } = at;
+      const visitor = { personaId, senses };
+      if (!table.began || departed || viewing !== undefined)
+        return lookAsVisitor(policy, spaceId, state, possessions, visitor);
+      const { live, holders } = worldAt(table, at);
+      return lookAsVisitorOnLiveWorld(policy, spaceId, live, holders, visitor);
+    }
     /** The visitor's own pieces, and what the pack lets them tell of the others' holdings here. */
     function held(holdings: Holdings, spaceId: SpaceId): NonNullable<GameAnswer["holding"]> {
       const rules = holdingRules!;
@@ -3614,17 +3663,7 @@ export function createPrivateGameWorld(
         ...(points.length && { maximumScore }),
         ...(rank && { rank }),
         outcome,
-        look: seenLook(
-          policy,
-          lookAsVisitor(policy, spaceId, state, possessions, {
-            personaId,
-            senses,
-          }),
-          spaceId,
-          state,
-          possessions,
-          senses,
-        ),
+        look: seenLook(policy, sees(policy, current()), spaceId, state, possessions, senses),
         light: placeLight(policy, spaceId, { state, senses }),
         inventory: carried(),
         people: [
@@ -8224,6 +8263,7 @@ export function createPrivateGameWorld(
         ),
       whySounds: () => clonePlain(heardIn(turns)),
       snapshot,
+      gameRows: () => worldAt(table, latest(table)),
       visitors: () =>
         members.map((member) => ({
           guestId: member.guestId,
@@ -8539,6 +8579,8 @@ export function createPrivateGameWorld(
         readonly name?: string;
         readonly agree?: readonly string[];
         readonly deal?: DealStart;
+        /** The session is a search's, which looks at far more turns than anyone plays. */
+        readonly search?: true;
       },
     ): PlayableGameSession {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
@@ -8557,7 +8599,7 @@ export function createPrivateGameWorld(
         return caveSession(expeditions.start(issuer.issue()), placeId);
       }
       const { gameId, guestId } = issuer.issue();
-      return open(
+      const table = open(
         {
           gameId,
           guestId,
@@ -8566,7 +8608,9 @@ export function createPrivateGameWorld(
         },
         undefined,
         options?.deal ? dealer?.at(options.deal) : dealer?.next(),
-      ).members[0]!.session;
+      );
+      if (!options?.search) table.began = latest(table);
+      return table.members[0]!.session;
     },
     /** Bring a new visitor, issued a guest id, into `game` at its entry. */
     join(
@@ -8592,9 +8636,23 @@ export function createPrivateGameWorld(
         session: enter(table, guestId, options?.name?.trim(), options?.agree).session,
       };
     },
-    resume(issuer: GameIssuer, history: readonly GameEvent[]): PlayableGameSession {
+    /**
+     * `kept`, when the host still has it, is `gameRows()` of its earlier session of this game: its
+     * live world moves on to this session by the rows that differ, and its `changes()` count from here.
+     */
+    resume(
+      issuer: GameIssuer,
+      history: readonly GameEvent[],
+      kept?: GameRows,
+    ): PlayableGameSession {
       if (issuer !== trustedIssuer) throw new Error("Untrusted game issuer");
-      return restore(history);
+      const game = restore(history);
+      const table = tables.get(game);
+      if (table) {
+        table.began = latest(table);
+        if (kept) table.world = GameWorld.open(state, table.began, kept);
+      }
+      return game;
     },
     replay(history: readonly GameEvent[]): PrivateGameSnapshot {
       return restore(history).snapshot();

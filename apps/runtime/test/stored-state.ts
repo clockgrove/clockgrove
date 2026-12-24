@@ -3,10 +3,12 @@ import {
   decodeCanonicalNode,
   decodeStateRows,
   type EncodedPartitionState,
+  encodePartitionState,
   plainValue,
 } from "@clockgrove/application";
-import type { WorldState } from "@clockgrove/domain";
+import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import { WORLD_HEADER_KEY, WORLD_HEADER_TABLE, worldValueFromRows } from "@clockgrove/kernel";
+import { advanceCommand, kernelModel, type TestWorld } from "./world-fixture.js";
 
 /**
  * The database release that split stored worlds into rows (issue 1964) and its SQL, found by the table
@@ -62,4 +64,51 @@ export function replaceStoredState(partitionId: string, stored: EncodedPartition
        SET document = ${text(JSON.stringify(stored.document))}::jsonb,
            document_hash = '${stored.documentHash}', state_hash = '${stored.stateHash}'
      WHERE ${partition};`;
+}
+
+export const LAMP = "beacon.lamp";
+
+/** The fixture world with its lamp movable and things far from it added until it holds `size`. */
+export function grownWorld(world: TestWorld, size: number) {
+  const { state: born, schedules, random } = kernelModel(world);
+  const lamp = {
+    ...born.entities.find((entity) => entity.objectId === LAMP)!,
+    physics: { movable: true, mass: 5, material: "brass", shape: "box", breakable: false },
+  } as WorldEntity;
+  const far = Array.from(
+    { length: size - born.entities.length },
+    (_, index) =>
+      ({
+        ...lamp,
+        objectId: `far.${String(index).padStart(5, "0")}`,
+        spaceId: "beacon.store",
+        pose: { ...lamp.pose, frameId: "beacon.store" },
+      }) as WorldEntity,
+  );
+  const state: WorldState = {
+    ...born,
+    entities: [...born.entities.map((e) => (e.objectId === LAMP ? lamp : e)), ...far],
+  };
+  return { state, stored: encodePartitionState({ state, schedules, randomState: random }) };
+}
+
+/** `principal` settling the lamp at `x`, against the partition at `revision`. */
+export function settleLamp(
+  world: TestWorld,
+  principal: string,
+  id: string,
+  x: string,
+  revision: bigint,
+) {
+  const base = advanceCommand(world, id, 0n, revision);
+  return {
+    ...base,
+    type: "object.move_within_space",
+    attribution: { ...base.attribution, principalId: principal, effectiveActorId: principal },
+    payload: {
+      schemaVersion: 1,
+      objectId: LAMP,
+      pose: { frameId: "frame-hall", frameVersion: 1, coordinates: [x, "100"] },
+    },
+  } as typeof base;
 }

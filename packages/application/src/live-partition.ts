@@ -1,0 +1,178 @@
+import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
+import {
+  type LiveWorld,
+  type LiveWorldSteps,
+  openLiveWorld,
+  type RowChange,
+  WORLD_HEADER_TABLE,
+  type WorldHold,
+  type WorldVersion,
+} from "@clockgrove/kernel";
+import { encodeCanonicalNode } from "./canonical-node.js";
+import {
+  type EncodedPartitionState,
+  encodePartitionRows,
+  encodePartitionState,
+  encodeStateDocument,
+  type PartitionStateDocument,
+  type StateRowChanges,
+} from "./partition-state.js";
+
+/** A live partition's state after an act, and the only rows the act changed. */
+export interface LivePartitionCommit {
+  /** Its `rows` are put together and encoded only if someone reads them. */
+  readonly state: EncodedPartitionState;
+  readonly rowChanges: StateRowChanges;
+}
+
+type Beside = Omit<PartitionStateDocument, "state">;
+
+/**
+ * One partition its owner keeps in memory between acts, with its world live (issue 1964): the kernel
+ * runs each act on the world's own rows, so no act decodes the state, puts it together or encodes it
+ * whole. The owner's journal steps an act (`begin` … `encode`) and then settles it: kept once the act
+ * is queued for its write, put back when it is refused, throws or runs another way.
+ */
+export class LivePartition {
+  #document: PartitionStateDocument;
+  #world: LiveWorld | undefined;
+  #hold: WorldHold | undefined;
+  /** The world as the open act found it. */
+  #found: WorldVersion | undefined;
+  #next: Beside | undefined;
+
+  /** `document` is a partition as decoded and verified; its world goes live with its first act. */
+  constructor(document: PartitionStateDocument) {
+    this.#document = document;
+  }
+
+  /** The partition as it stands; it stays that when the partition moves on. Its `state` is put
+   * together the first time it is read. */
+  get document(): PartitionStateDocument {
+    const world = this.#world;
+    if (world === undefined) return this.#document;
+    const version = world.version();
+    const { schedules, randomState } = this.#document;
+    return Object.freeze({
+      get state() {
+        return version.state();
+      },
+      schedules,
+      randomState,
+    });
+  }
+
+  /** The state's own fields (its revision, time and ids), without its things unless they are at hand. */
+  get head(): WorldState {
+    return this.#world?.current ?? this.#document.state;
+  }
+
+  /**
+   * The live world for one act. The first act after the partition was read opens it, which runs every
+   * state check over the whole state (`openLiveWorld`) and throws `WholeWorldRefused` if one fails.
+   */
+  begin(pack: WorldBehaviorPack): LiveWorld {
+    this.settle(false);
+    this.#world ??= openLiveWorld(this.#document.state, pack, this.#document.schedules);
+    this.#found = this.#world.version();
+    this.#hold = this.#world.hold();
+    return this.#world;
+  }
+
+  /** What its acts have read, written and put together since its world went live. */
+  steps(): LiveWorldSteps | undefined {
+    return this.#world?.steps();
+  }
+
+  /** The rows changed since `begin`. */
+  changes(): readonly RowChange[] {
+    return this.#hold?.changes() ?? [];
+  }
+
+  /**
+   * The partition as stored after the act: with `unmoved`, its world as the act found it. Encodes the
+   * header and the changed rows, and hashes the header.
+   */
+  encode(beside: Beside, unmoved = false): LivePartitionCommit {
+    const world = this.#world;
+    if (world === undefined) throw new TypeError("the partition's world is not live");
+    if (unmoved && this.#hold !== undefined) {
+      this.#hold.undo();
+      this.#hold = world.hold();
+    }
+    this.#next = beside;
+    const changed = this.changes().filter(({ table }) => table !== WORLD_HEADER_TABLE);
+    const version = world.version();
+    const { revision, simulationTime } = world.current;
+    let rows: EncodedPartitionState["rows"] | undefined;
+    return {
+      state: {
+        revision,
+        simulationTime,
+        ...encodeStateDocument(world.physicalHeader, beside),
+        stateHash: world.stateHash,
+        get rows() {
+          rows ??= encodePartitionRows(version.state()).rows;
+          return rows;
+        },
+      },
+      rowChanges: {
+        put: changed.flatMap(({ table, key, after }) =>
+          after === undefined ? [] : [{ table, key, value: encodeCanonicalNode(after) }],
+        ),
+        removed: changed.flatMap(({ table, key, after }) =>
+          after === undefined ? [{ table, key }] : [],
+        ),
+      },
+    };
+  }
+
+  /**
+   * The partition as stored after an act decided on its whole state, which made `next` of it (a
+   * visitor's): moves the world there by the rows that differ. `undefined` while its world is not live.
+   */
+  move(next: WorldState, schedules = this.#document.schedules): LivePartitionCommit | undefined {
+    if (this.#world === undefined) return undefined;
+    this.#world.adopt(next);
+    return this.encode({ schedules, randomState: this.#document.randomState });
+  }
+
+  /**
+   * The partition as stored after an act that changes none of it: a clock the act only passed is put
+   * back. Its world need not be live, so a control of the clock or the rules leaves that, and the
+   * checks of the whole state, to the first act on the world.
+   */
+  unchanged(): LivePartitionCommit {
+    return this.#world === undefined
+      ? { state: encodePartitionState(this.#document), rowChanges: { put: [], removed: [] } }
+      : this.encode(this.#document, true);
+  }
+
+  /** Ends the act: keeps what `encode` gave, or puts the partition back as the act found it. */
+  settle(kept: boolean): void {
+    const hold = this.#hold;
+    const next = this.#next;
+    const found = this.#found;
+    this.#hold = undefined;
+    this.#found = undefined;
+    this.#next = undefined;
+    if (kept) {
+      hold?.keep();
+      if (next !== undefined) this.#document = this.#beside(next);
+      return;
+    }
+    try {
+      hold?.undo();
+    } catch {
+      // The rows may be back without their indexes, or not back at all (a hold the act left open): the
+      // next act opens afresh the world this one found.
+      this.#document = { ...this.#document, state: found!.state() };
+      this.#world = undefined;
+    }
+  }
+
+  /** The document with `beside`; while the world is live, only it says what the state is. */
+  #beside({ schedules, randomState }: Beside): PartitionStateDocument {
+    return { state: this.#document.state, schedules, randomState };
+  }
+}

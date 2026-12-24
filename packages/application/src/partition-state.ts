@@ -229,13 +229,24 @@ const byAddress = (left: EncodedStateRow, right: EncodedStateRow): number =>
           ? 1
           : 0;
 
-/** The `public_scene` state: the physical state only (see `encodePartitionCognition`). */
-export function encodePartitionState(document: PartitionStateDocument): EncodedPartitionState {
+/** The rows of a state's physical part, encoded and sorted, and the header row left out of them. */
+export function encodePartitionRows(state: WorldState): {
+  readonly header: unknown;
+  readonly rows: readonly EncodedStateRow[];
+} {
   let header: unknown;
   const rows: EncodedStateRow[] = [];
-  for (const [table, key, value] of worldRows(physicalWorldState(document.state)))
+  for (const [table, key, value] of worldRows(physicalWorldState(state)))
     if (table === WORLD_HEADER_TABLE) header = value;
     else rows.push({ table, key, value: encodeCanonicalNode(value) });
+  return { header, rows: rows.sort(byAddress) };
+}
+
+/** The stored document over the physical state's header row, with the schedule rows beside it. */
+export function encodeStateDocument(
+  header: unknown,
+  document: Omit<PartitionStateDocument, "state">,
+): Pick<EncodedPartitionState, "documentVersion" | "document" | "documentHash" | "schedules"> {
   const value = {
     kind: DOCUMENT_KIND,
     version: PARTITION_STATE_DOCUMENT_VERSION,
@@ -244,14 +255,22 @@ export function encodePartitionState(document: PartitionStateDocument): EncodedP
     schedulesHash: scheduleQueueHash(document.schedules),
   };
   return {
-    revision: document.state.revision,
-    simulationTime: document.state.simulationTime,
     documentVersion: PARTITION_STATE_DOCUMENT_VERSION,
     document: encodeCanonicalNode(value),
     documentHash: sha256Hex(canonicalBytes(value)),
-    stateHash: worldStateHash(document.state),
-    rows: rows.sort(byAddress),
     schedules: document.schedules.map(encodeScheduleItem),
+  };
+}
+
+/** The `public_scene` state: the physical state only (see `encodePartitionCognition`). */
+export function encodePartitionState(document: PartitionStateDocument): EncodedPartitionState {
+  const { header, rows } = encodePartitionRows(document.state);
+  return {
+    revision: document.state.revision,
+    simulationTime: document.state.simulationTime,
+    ...encodeStateDocument(header, document),
+    stateHash: worldStateHash(document.state),
+    rows,
   };
 }
 
