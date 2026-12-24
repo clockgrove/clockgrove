@@ -279,7 +279,7 @@
   "test/clock-boundaries.postgres.test.ts": {
     "tier": 0,
     "seconds": 8,
-    "claim": "Finishes an accepted continuation after cap reduction without admitting its target again, answers acts on a running clock in a world with a water holder, steps an act again with the boundary it met when their write fails, answers a retry from its receipt before any boundary is written, and writes a due step with the act that follows it"
+    "claim": "Finishes an accepted continuation after cap reduction without admitting its target again, answers acts on a running clock in a world with a water holder, steps an act again with the boundary it met when their write fails, answers a retry from its receipt before any boundary is written or the retry is refused for time, and writes a due step with the act that follows it"
   },
   "test/clock-schedule-boundaries.postgres.test.ts": {
     "tier": 0,

@@ -262,6 +262,11 @@ export interface PlaceActOptions {
   /** Runs the act alone, on committed rows. */
   readonly alone?: boolean;
   /**
+   * Only looks for the answer the act already has on committed rows, keeping the memory: with none
+   * it decides nothing and fails with `PlaceTimeStaleError`.
+   */
+  readonly receiptOnly?: boolean;
+  /**
    * Wraps each connection this act opens (the load it starts, the batch it leads, its lone run), so
    * its owner counts what the journal sends on its behalf.
    */
@@ -486,6 +491,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       runAlone(() => {
         throw new PlaceTimeStaleError(true);
       });
+    if (act.receiptOnly) return receiptOnly();
     const alone = () => {
       if (group?.speculative) {
         // A lone run writes what is queued first: not a boundary nobody has checked a receipt for.

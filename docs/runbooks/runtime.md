@@ -619,7 +619,7 @@ ranges, not bounds.
 | `SPACE_MAILBOX_BOUNDS.requestDeadlineMs` | 30000 | As above | not reached (1.4 to 1.7 s oldest wait) |
 | `SPACE_MAILBOX_BOUNDS.retryAfterSeconds` | 1 | As above | a hint: about 24 entries freed a second |
 
-**Busy place.** Acts a second at 1, 8 and 32 clients (four runs, two on a loaded host, no catch-ups):
+**Busy place.** Acts a second at 1, 8 and 32 clients (four runs, no catch-ups):
 over HTTP 8–10, 28–30, 37–44, and with the database 33 ms away 0.3–0.5, 2–4, 5–11; at the owner 11–15,
 55–74, 41–60, and 33 ms away 2–3, 5–23, 10–40. The target, 400, is not reached: an act is two journal acts, each about
 4 ms of the owner's thread and of PostgreSQL.

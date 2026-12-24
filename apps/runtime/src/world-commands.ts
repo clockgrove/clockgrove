@@ -502,7 +502,7 @@ export interface OwnedPlace {
    */
   readonly beside?: <T>(wait: Promise<T>) => Promise<T>;
   /** How a client act stands to the due steps before it and the memory its time was earned on. */
-  readonly turn?: Pick<PlaceActOptions, "group" | "basis" | "alone">;
+  readonly turn?: Pick<PlaceActOptions, "group" | "basis" | "alone" | "receiptOnly">;
 }
 
 /** The time a client act runs at (none: the stored time) and the clock policy it was decided under. */
@@ -1177,7 +1177,17 @@ export class PostgreSqlCommandOwner {
               await apart(() =>
                 this.boundaryStep(scope, boundaryAt, ownerGeneration, budget, correlationId),
               );
-            else if (!(await this.boundaryInPlace(place, scope, boundaryAt, budget, group))) {
+            else if (!group.speculative && spent({ ...budget })) {
+              // Refused for time, unless it was answered before. Its due steps still go.
+              place.journal.release(group);
+              return await act(run, { ...place, turn: { receiptOnly: true } }).catch(
+                (missing: unknown) => {
+                  throw missing instanceof PlaceTimeStaleError
+                    ? new WorldCatchingUpError()
+                    : missing;
+                },
+              );
+            } else if (!(await this.boundaryInPlace(place, scope, boundaryAt, budget, group))) {
               alone = true;
               group.speculative = false;
               settledAt = undefined;

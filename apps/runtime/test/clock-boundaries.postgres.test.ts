@@ -13,7 +13,7 @@ import {
   type PostgreSqlPlaceJournalTestHooks,
   PostgreSqlWorldCommandJournal,
 } from "@clockgrove/persistence";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   applyMigrations,
   withDisposableDatabase,
@@ -302,6 +302,27 @@ it("answers a retry whose answer was lost from its receipt, and writes no bounda
     // Time has passed since, with another boundary in it.
     expect(await submit("answered", true)).toEqual(first);
     expect(await timeline(fixture)).toEqual(written);
+  });
+}, 60_000);
+
+it("looks for an act's receipt before refusing it for time, and keeps the place's memory", async () => {
+  await movingClock({}, async ({ journal, submit }) => {
+    await submit("resume", false, "ResumeWorld");
+    const first = await submit("answered", true);
+    // Every reading of the host's clock is 600 ms on: one due step spends an act's time.
+    let elapsed = 0;
+    let loads = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (elapsed += 600));
+    try {
+      expect(await submit("answered", true)).toEqual(first);
+      await submit("next", true).catch(() => undefined);
+      loads = journal.loads;
+      await expect(submit("refused", true)).rejects.toThrow("world is catching up");
+    } finally {
+      clock.mockRestore();
+    }
+    expect(await submit("refused", true)).toMatchObject({ status: "committed" });
+    expect(journal.loads).toBe(loads);
   });
 }, 60_000);
 
