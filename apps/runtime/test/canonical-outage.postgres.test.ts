@@ -4,7 +4,6 @@ import {
   type WorldCommandResult,
 } from "@clockgrove/application";
 import { type CommandEnvelope, decodeOpaqueId } from "@clockgrove/contracts";
-import { withClientTransaction } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
@@ -150,30 +149,18 @@ describe("canonical-database outage (Wave 3 §17)", () => {
         });
         expect(await commandCounts(sql, before.commandId)).toBe(first.counts);
 
-        // After commit: a place's owner answers from its batch's commit with no further read
-        // (issue 1968), so an outage that starts behind it, while other reads of the owner wait
-        // behind a lock, no longer fails the answer. The command committed once.
+        // After commit: a place's owner answers from its batch's commit and plans its next alarm from
+        // its memory (issue 1968), so an outage that starts at the commit fails neither the answer
+        // nor the alarm. The command committed once.
         const after = advanceCommand(world, "outage-after", 180_000n, null);
         const second = await expected(after);
         await sql(hold("outage_after", 2));
         const response = owner.submit(after);
         await waitForOwnerSql(sql, `SELECT count(*) ${RUNTIME} AND wait_event='PgSleep'`, "1");
-        await owner.withSqlClient((client) =>
-          withClientTransaction(client, {}, async () => {
-            const locked = client.query(
-              "LOCK TABLE clockgrove.partition_states IN ACCESS EXCLUSIVE MODE",
-            );
-            await waitForOwnerSql(
-              sql,
-              `SELECT count(*) ${RUNTIME} AND wait_event_type='Lock'`,
-              "1",
-              180_000,
-            );
-            expect(await commandCounts(sql, after.commandId)).toBe(second.counts);
-            await sql(OUTAGE);
-            await locked;
-          }),
-        );
+        await expect
+          .poll(() => commandCounts(sql, after.commandId), { timeout: 30_000 })
+          .toBe(second.counts);
+        await sql(OUTAGE);
         const answered = await response;
         expect({ status: answered.status, value: value(answered) }).toEqual({
           status: 200,
@@ -193,7 +180,8 @@ describe("canonical-database outage (Wave 3 §17)", () => {
         expect(await chain()).toEqual({ status: 503, body: { error: "inspector_unavailable" } });
         expect(await sql(audit)).toBe("0|");
         expect(await owner.durable()).toBe(committed);
-        await recoverByAlarm();
+        await expect.poll(alarms, { timeout: 30_000 }).toMatchObject({ set: false });
+        await sql(RESTORE);
         const stored = await owner.submit(after);
         expect({ status: stored.status, value: value(stored) }).toEqual({
           status: 200,
