@@ -73,16 +73,20 @@ The private-game engine in `packages/simulator` is being retired. Add nothing to
 
 Each document here explains how time, turns, private games or guests work in one part of Clockgrove.
 It links to this page and repeats none of its definitions. One that only mentions them in passing, a
-decision record or a wave plan is not listed. Keep the list sorted; `pnpm check` refuses a listed
-document that doesn't link here.
+decision record or a wave plan is not listed, nor is one whose only times are real-world limits, such
+as when a credential expires. Keep the list sorted; `pnpm check` refuses a listed document that
+doesn't link here.
 
+- [README.md](../README.md): the fixture world's clock, moved from the command line
 - [apps/media-desk/docs/media-desk.md](../apps/media-desk/docs/media-desk.md): pictures, sound and radio plays of a player's turns
 - [apps/runtime/README.md](../apps/runtime/README.md): clock controls
 - [docs/policy/ai-content-disclosure.md](policy/ai-content-disclosure.md): how a private game labels an AI's ruling
 - [docs/protocols/answer-grounding.md](protocols/answer-grounding.md): the revision a Talk turn's answer rests on
 - [docs/protocols/capabilities.md](protocols/capabilities.md): what an actor may call in a turn
 - [docs/protocols/captured-observations.md](protocols/captured-observations.md): a report's wall time as world time
+- [docs/protocols/changesets.md](protocols/changesets.md): when a branch's clock may not advance
 - [docs/protocols/channels.md](protocols/channels.md): which Talk turns may send a reply
+- [docs/protocols/cognitive-events.md](protocols/cognitive-events.md): ties that fade up to the end of a command
 - [docs/protocols/consolidation.md](protocols/consolidation.md): memory upkeep by the simulated day
 - [docs/protocols/context-assembly.md](protocols/context-assembly.md): what a Talk turn is given, and turns a mute holds
 - [docs/protocols/conversation-fibers.md](protocols/conversation-fibers.md): how a Talk turn recovers
@@ -103,6 +107,7 @@ document that doesn't link here.
 - [docs/protocols/mcp/visitor-events.md](protocols/mcp/visitor-events.md): telling a player what happens, and when a game ends
 - [docs/protocols/mcp/writes.md](protocols/mcp/writes.md): who approves a Talk turn's write
 - [docs/protocols/media-desk.md](protocols/media-desk.md): sound for private games and shared-space turns
+- [docs/protocols/perception-feed.md](protocols/perception-feed.md): who is here, and when a visitor counts as away
 - [docs/protocols/personal-details.md](protocols/personal-details.md): the check on players' words, private games included
 - [docs/protocols/preview.md](protocols/preview.md): a stopped preview's clock
 - [docs/protocols/private-games.md](protocols/private-games.md): private games over HTTP
@@ -131,6 +136,7 @@ document that doesn't link here.
 - [docs/protocols/private-games/start-and-resume.md](protocols/private-games/start-and-resume.md): how a guest starts a game, and how long it lasts
 - [docs/protocols/private-games/storage-and-limits.md](protocols/private-games/storage-and-limits.md): how many turns and games are kept
 - [docs/protocols/private-games/together.md](protocols/private-games/together.md): acts that take two in a private game
+- [docs/protocols/realtime-projection.md](protocols/realtime-projection.md): world time sent as decimal strings
 - [docs/protocols/rules.md](protocols/rules.md): rules that fire as time advances
 - [docs/protocols/runs.md](protocols/runs.md): the attempts at a Talk turn
 - [docs/protocols/runtime-world-commands.md](protocols/runtime-world-commands.md): clock commands and overdue work
@@ -149,17 +155,27 @@ document that doesn't link here.
 - [docs/runbooks/infrastructure.md](runbooks/infrastructure.md): deploying private games
 - [docs/runbooks/journal-replay.md](runbooks/journal-replay.md): clock changes in the journal
 - [docs/runbooks/runtime.md](runbooks/runtime.md): running a world's clock
+- [docs/runbooks/testing.md](runbooks/testing.md): the clock each test's world starts with
 - [examples/world-packs/bellwater/README.md](../examples/world-packs/bellwater/README.md): a cave for one or two
 - [examples/world-packs/shared-lighthouse/README.md](../examples/world-packs/shared-lighthouse/README.md): a world open to guests
 - [packages/client/README.md](../packages/client/README.md): the client's clock and private-game calls
 - [packages/create-clockgrove/plugin/skills/make-a-world/references/storytellers.md](../packages/create-clockgrove/plugin/skills/make-a-world/references/storytellers.md): programs that play for guests
+- [packages/create-clockgrove/plugin/skills/make-a-world/references/text.md](../packages/create-clockgrove/plugin/skills/make-a-world/references/text.md): writing a private game with a win, a death and a recovery
+- [packages/domain/docs/commons.md](../packages/domain/docs/commons.md): the record of guests' plots, rooms and votes
+- [packages/domain/docs/component-composition.md](../packages/domain/docs/component-composition.md): the form world time takes
 - [packages/domain/docs/ecology.md](../packages/domain/docs/ecology.md): water settled up to now, and work done on a schedule
 - [packages/domain/docs/environment.md](../packages/domain/docs/environment.md): the length of a day and its phases
+- [packages/domain/docs/lifecycle.md](../packages/domain/docs/lifecycle.md): ages, seasons and lifespans
 - [packages/domain/docs/plots.md](../packages/domain/docs/plots.md): growth settled up to now
 - [packages/domain/docs/rules.md](../packages/domain/docs/rules.md): a trigger that fires on a schedule
 - [packages/domain/docs/spatial.md](../packages/domain/docs/spatial.md): staying in a place for a set time
 - [packages/domain/docs/surfaces.md](../packages/domain/docs/surfaces.md): marks that heal with time
+- [packages/domain/docs/trades.md](../packages/domain/docs/trades.md): offers a visitor makes and answers
+- [packages/domain/docs/utility.md](../packages/domain/docs/utility.md): evidence that counts only from its time on
+- [packages/kernel/docs/beliefs.md](../packages/kernel/docs/beliefs.md): how long an adopted policy lasts
+- [packages/kernel/docs/carrying.md](../packages/kernel/docs/carrying.md): what a visitor can carry, private games included
 - [packages/kernel/docs/commons.md](../packages/kernel/docs/commons.md): guests' plots, rooms and votes
+- [packages/kernel/docs/containment.md](../packages/kernel/docs/containment.md): needs and growth settled up to a change of shelter
 - [packages/kernel/docs/ecology.md](../packages/kernel/docs/ecology.md): the order of growth, spoilage and weather at one time
 - [packages/kernel/docs/environment.md](../packages/kernel/docs/environment.md): day, night and weather
 - [packages/kernel/docs/executor.md](../packages/kernel/docs/executor.md): acts that leave the clock where it was
@@ -181,6 +197,7 @@ document that doesn't link here.
 - [packages/simulator/docs/cli.md](../packages/simulator/docs/cli.md): checking that a private game can be won
 - [packages/simulator/docs/genesis.md](../packages/simulator/docs/genesis.md): a world's first moment
 - [packages/simulator/docs/in-page-host.md](../packages/simulator/docs/in-page-host.md): advancing a world inside a page
+- [packages/simulator/docs/made-worlds.md](../packages/simulator/docs/made-worlds.md): checking that a made world can be won
 - [packages/simulator/docs/private-game.md](../packages/simulator/docs/private-game.md): private games
 - [packages/simulator/docs/rounds.md](../packages/simulator/docs/rounds.md): orders settled together
 - [packages/simulator/docs/scenarios.md](../packages/simulator/docs/scenarios.md): advancing time in a scenario
@@ -188,15 +205,21 @@ document that doesn't link here.
 - [packages/simulator/docs/world-brief.md](../packages/simulator/docs/world-brief.md): authoring encounters played by turns
 - [packages/testkit/docs/soak.md](../packages/testkit/docs/soak.md): a year run day by day and in larger steps
 - [packages/world-pack-sdk/docs/collections.md](../packages/world-pack-sdk/docs/collections.md): an actor's one command a turn
+- [packages/world-pack-sdk/docs/ecology-envelopes.md](../packages/world-pack-sdk/docs/ecology-envelopes.md): a window measured in world time
 - [packages/world-pack-sdk/docs/facts.md](../packages/world-pack-sdk/docs/facts.md): plain facts, and their use in private games
 - [packages/world-pack-sdk/docs/source-and-compatibility.md](../packages/world-pack-sdk/docs/source-and-compatibility.md): a pack's clock policy
 - [packages/world-pack-sdk/docs/visitors.md](../packages/world-pack-sdk/docs/visitors.md): a pack's guests and private game
 - [packages/world-pack-sdk/docs/world-generators.md](../packages/world-pack-sdk/docs/world-generators.md): how many turns the shortest win may take
+- [packages/world-toolchain/README.md](../packages/world-toolchain/README.md): winning and playtesting a private game
 - [packages/world-toolchain/docs/distribution.md](../packages/world-toolchain/docs/distribution.md): playing private games locally and in evaluations
+- [templates/game-target/README.md](../templates/game-target/README.md): when to wait in a standoff, and how it is won or lost
 - [templates/play-view/README.md](../templates/play-view/README.md): a web page for guests
+- [tests/e2e/north-star/README.md](../tests/e2e/north-star/README.md): a Talk turn that fails partway, and its resends
 - [worlds/fixture/README.md](../worlds/fixture/README.md): one weather proposal a turn, and whose Talk turns reach the model
+- [worlds/fixture/reference/README.md](../worlds/fixture/reference/README.md): a rule that fires daily, and the order actors are scheduled in
 - [worlds/fixture/routines/README.md](../worlds/fixture/routines/README.md): thirty days run day by day or in one go
 - [worlds/mirror-room/README.md](../worlds/mirror-room/README.md): rules that fire at set times
+- [worlds/playground/README.md](../worlds/playground/README.md): a rule that fires on a schedule
 - [worlds/routine-household/README.md](../worlds/routine-household/README.md): a week run day by day or in one go
 - [worlds/tallowmere/README.md](../worlds/tallowmere/README.md): a town open to guests
 - [worlds/wickerfold/README.md](../worlds/wickerfold/README.md): a village that grows while its players are away

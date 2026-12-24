@@ -71,7 +71,7 @@ Crossings clear ended routes and refuse active ones or invalid references.
 - Creating a shelter first integrates needs, wellbeing and growth of the active objects it covers
   under their old protection, then locates them in it.
 - Retiring a shelter evicts every active object whose `locationId` names it. Each is integrated
-  through the retirement time under the old protection, then journals `location.changed` (to
+  through the retirement [time](../../../docs/world-and-play.md#time) under the old protection, then journals `location.changed` (to
   another matching shelter, or null) with the command id as `planId`, all before
   `object.retired`.
 - Containment operations never change `locationId`.

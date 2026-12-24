@@ -70,7 +70,7 @@ per-PR CI can fall back to the runner's `/usr/bin/google-chrome`. The journey st
 2026-12-13 11:02Z).
 
 The fixture has a standoff at the lamp. Use **Meet resident**, then **Interact** to read the
-keeper's tell. **Wait** for an opening, then **Act** to win; acting early or waiting twice loses.
+keeper's tell. **Wait** for an opening, then **Act** to [win](../../docs/world-and-play.md#game); acting early or waiting twice loses.
 The player and keeper move to the authored outcome places. Reload restores the confrontation and
 its consequences from bounded local inputs against the exact built artifact. **Start a new world**
 clears local progress. Invalid or mismatched saved inputs display an error. A tier 0 real Chromium

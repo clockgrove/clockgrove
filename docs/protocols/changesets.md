@@ -158,7 +158,7 @@ requires committed receipts for all preceding operations. Retirement removes dec
 operation references with their fork manifest.
 
 An application is `applying` until every command commits, then `ready`. Empty plans are ready.
-Any rejected or failed command makes it `apply_failed`. A fresh advance on a branch with any
+Any rejected or failed command makes it `apply_failed`. A fresh [advance](../world-and-play.md#time) on a branch with any
 failed or pending application returns `branch_apply_failed` or `branch_apply_pending`. An exact
 retry of an earlier command returns its original receipt.
 
