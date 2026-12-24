@@ -11,6 +11,7 @@
   "sqlite.game_hosts": "Private games a trusted host started for a guest (issue 1602), one row per such game holding the host digest and guest subject, no token; cascade on deletion of sqlite.games at the next private-game access or hosted store alarm after 14 days of guest inactivity.",
   "sqlite.game_invitations": "Private game invitation digests (issue 1882), at most one per open seat of a game: deleted on use or withdrawal, at the next private-game access 24 hours after issue, and on deletion of sqlite.games by cascade.",
   "sqlite.guest_actions": "Shared-play guest action keys and their first answers (issue 1876) are deleted at the next guest-actions access after 365 days, the guest token's lifetime.",
+  "sqlite.dealer": "bounded: one row per private game store, updated in place, holding where the world's dealing of holdings stands (issue 1974): a stream draw index and four state words, no piece, game or visitor. Kept for the store's life, so a retired game's hand is never dealt again.",
   "clockgrove.referee_budgets": "bounded: one mutable allowance and cumulative reservation total per world (issue 1447)",
   "clockgrove.visitor_moderation_settings": "bounded: one mutable configuration and polling counter per world (issue 1514)",
   "clockgrove.visitor_reviews": "durable by decision: one immutable review per moderated VisitorSpeech event for the life of its journal, referencing the original text (issue 1514)",

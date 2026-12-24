@@ -6,6 +6,7 @@ The kernel exports pure, project-owned named random stream functions from `src/r
 | --- | --- |
 | `initializeNamedRandomStreams({ version: 1, seed }, names)` | Installation-only. Needs an explicit non-empty seed and distinct non-empty names. Names are sorted by UTF-16 code unit. |
 | `drawNamedRandomStream(state, name)` | Returns `{ randomState, draw }`; advances only that stream; never changes its input. A missing stream throws. |
+| `advanceNamedRandomStream(state, name, count)` | The state `count` draws of that stream leave; never changes its input. A missing stream or bad count throws. |
 | `serializeNamedRandomState(state)` | Canonical v1 bytes of `["clockgrove-random-v1", sortedStreamTuples]`. |
 | `restoreNamedRandomState(bytes)` | Validates everything, then returns frozen state. |
 | `forkNamedRandomStream`, `reseedNamedRandomStream` | Always throw: runtime forks and reseeding are unsupported. |
