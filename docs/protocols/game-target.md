@@ -42,7 +42,7 @@ presentation without code. Graybox sound cues expose identifiers for future audi
 
 ## Feedback boundary
 
-Only test builds bind F to pause and a note dialog. There is no wall-clock simulation loop.
+Only test builds bind F to pause and a note dialog. There is no [wall-clock](../world-and-play.md#time) simulation loop.
 Session inputs run one at a time in arrival order; relative arrow movement reads position when it
 runs. Paused inputs are refused at submission and execution;
 pause and feedback still refuse while busy. Escape resumes

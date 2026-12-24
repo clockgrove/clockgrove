@@ -50,7 +50,7 @@ requested timeline. Archived branches refuse conversation requests.
   `interpreted`; in `worlds/fixture`, `beacon.master` declares `cognitive`.
 - **Messages** are immutable, ordered by `sequence` from 1. Persona-authored messages have no voice
   mode; actor messages carry the session's.
-- A **turn** joins one input message to its answer. With no model key bound, the scripted fixture
+- A [turn](../world-and-play.md#words-with-no-special-meaning) joins one input message to its answer. With no model key bound, the scripted fixture
   (`scripted-fixture-v1`) answers "you have said N things to me in this conversation". With a key,
   the actor's owner answers through the ModelGateway's `actor.pilot` alias and records the model
   name (`^[a-z0-9][a-z0-9._-]{0,127}$`). Each turn is a

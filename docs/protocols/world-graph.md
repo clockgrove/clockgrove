@@ -60,7 +60,7 @@ entity's kind and space never change.
 `located-in` is functional: a subject has at most one open `located-in`. A new one closes the open
 one: the old edge's `valid_to` becomes the new `valid_from`, its `recorded_to` the new event's
 recorded time, and its `superseded_by` the new edge. An `end` effect closes the open edge with no
-successor. The fact at simulation time `t` is the edge with `valid_from <= t` and `valid_to` null
+successor. The fact at [simulation time](../world-and-play.md#time) `t` is the edge with `valid_from <= t` and `valid_to` null
 or `> t`. An event closes only an edge whose source event the journal holds before it.
 
 ## Writers

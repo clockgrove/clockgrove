@@ -3,6 +3,8 @@
 The local world serves [private games](../../packages/simulator/docs/private-game.md) from its
 visitor pack at `/v1/private-games`. Each game begins at genesis. No action changes the shared world.
 A deployed world serves the same player routes when it is set up for them; see [Hosted](private-games/hosted.md).
+[World, player, time, act, game and invitation](../world-and-play.md) are defined once for every world. In these
+routes `turn` is a count of accepted actions, not a length of time.
 
 Run `pnpm dev:world --pack <directory>` with a pack that declares a visitor policy.
 The service starts from the seeded pack. The first visitor policy's optional `game`
@@ -37,4 +39,4 @@ Packs without a visitor policy serve only the existing shared routes.
 - [Storage and limits](private-games/storage-and-limits.md)
 - [Together](private-games/together.md)
 
-[word-budget]: # (177)
+[word-budget]: # (205)

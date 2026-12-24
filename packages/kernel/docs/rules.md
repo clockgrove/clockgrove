@@ -69,7 +69,7 @@ A frozen `heldGroup` is present exactly when `holdEnd` is `true` and `complete` 
 
 ## Ordering
 
-- A group is every firing of every rule at one simulation time. Groups run in ascending time.
+- A group is every firing of every rule at one [simulation time](../../../docs/world-and-play.md#time). Groups run in ascending time.
 - Inside a group, rules run in `id` (UTF-16 code units) then `version` order. Each rule's firings
   run in firing order: events in input order, threshold and geofence subjects by object id.
 - Intents and trace follow that order, so permuting `rules` changes nothing.

@@ -66,7 +66,7 @@ alone never authorizes adoption. PostgreSQL retains the following records for th
   A repeated artifact insert uses the same key; no role may update, delete or truncate an artifact.
 - `actor_policy_bindings`: an immutable adoption, naming `binding_id`, actor/world/timeline,
   artifact hash, `source_document_id`, `source_version` and `source_hash`, `belief_citations`,
-  `confidence`, `validity_envelope`, `adopted_at` and `expires_at`. Times are simulation
+  `confidence`, `validity_envelope`, `adopted_at` and `expires_at`. Times are [simulation](../world-and-play.md#time)
   milliseconds. Confidence uses integer basis points, as beliefs do.
 
 The binding insert locks the source document, verifies its active current skill version and its

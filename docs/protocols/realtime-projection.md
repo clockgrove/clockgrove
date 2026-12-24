@@ -31,7 +31,7 @@ sends one after each fanout turn to sockets whose decided audience includes the 
 - A `set_*` list or object operation is sent only when the projection has the field or had it.
 - Operations name the public fields they change. No arbitrary JSON extension and no whole entity
   list replacement exists.
-- Revisions and simulation times travel as decimal strings so JSON cannot round them.
+- Revisions and [simulation times](../world-and-play.md#time) travel as decimal strings so JSON cannot round them.
 
 **Versions.** There is one projection version, 2 (`SCENE_PROJECTION_VERSION`); decoders accept no
 other. The version is bumped only for a change an existing field or operation cannot absorb, and

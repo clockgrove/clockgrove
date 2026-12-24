@@ -171,7 +171,7 @@ The durable budget reserves the per-call ceiling before each call, shared by act
 world, timeline and calendar day of the runtime's clock in `dailyBudgetZone` (default
 `"UTC"`), whatever the pack's day length. Reservations survive recovery and are never refunded.
 
-`wakeTriageReport` compares each decision with what the turn produced. A turn is material
+`wakeTriageReport` compares each decision with what the turn produced. A [turn](../world-and-play.md#words-with-no-special-meaning) is material
 (`wakeTriageMaterial`) when it delivered a message to a person (an `approved` or `downgraded`
 delivery keyed `activation:<id>`), changed one of the actor's documents, proposed a world command (a
 `world_command_proposal` step, even if refused) or replied in a direct-message turn.

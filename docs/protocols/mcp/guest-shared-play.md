@@ -15,7 +15,7 @@ Otherwise `guests-not-shared`.
 - `shared_bring {item,key?}`/`shared_play {target,key?}` [bring/play media](../media-desk.md#bringing-it-into-the-world).
 - `shared_media`/`shared_media_page`/`shared_media_bring`: [desk](../media-desk.md#the-upload-page) notice, tickets, link, passed file; never files. [`shared_media_delete {thingId?,item?}`](../media-desk.md#deleting-it).
 - `shared_plot {plotId?,since?}` reads [your plot](../../../packages/kernel/docs/commons.md#visitor-plots) or open plots.
-- `shared_retry {retry}` accepts that guest’s exact command within five minutes (else `invalid-retry`).
+- `shared_retry {retry}` accepts that [guest’s](../../world-and-play.md#player) exact command within five minutes (else `invalid-retry`).
 - `shared_open {eventIds,day?}` returns perceived `events` as
   `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
   Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.

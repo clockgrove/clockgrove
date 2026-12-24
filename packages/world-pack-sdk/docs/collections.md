@@ -111,7 +111,7 @@ lists commands actors may propose autonomously. Without this policy actors propo
 The SDK checks it but omits it from the validated pack.
 
 - `actorId` selects one declared actor. Omit it for all actors.
-- `callsPerTurn` must be `1`: a turn carries one command.
+- `callsPerTurn` must be `1`: a [turn](../../../docs/world-and-play.md#words-with-no-special-meaning) carries one command.
 - `commands` is a list of unique command types, possibly empty. Each must appear in some pack
   capability's `commands` (any version).
 - Other keys, a wrong `schemaVersion` or a bad field are `INVALID_POLICY` at

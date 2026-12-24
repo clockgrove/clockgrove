@@ -308,7 +308,7 @@ The `scoped_authority_read` policy on `world_memberships` applies `clockgrove.me
 
 ## Committed timeline clock policy
 
-`partition_states.clock_policy` is a nullable canonical node. When missing, the latest `ClockPolicyChanged` event rebuilds it, else paused genesis defaults. Every command reads that event under the partition lock through the partial index `events_clock_policy_idx`, which grows with clock changes only.
+`partition_states.clock_policy` is a nullable canonical node. When missing, the latest `ClockPolicyChanged` event rebuilds it, else paused genesis defaults. Every command reads that event under the partition lock through the partial index `events_clock_policy_idx`, which grows with [clock](../world-and-play.md#time) changes only.
 
 Every world has one `tenant_principals` row `system:world:<world_id>` with `system_world_id` set, inserted by a definer trigger with the world. Member and Management principal IDs cannot start with `system:`. The system principal has no identity link or membership. The runtime-only `resolve_ready_clock_principal` resolves it for a ready world and active scope and creates nothing. Payload bounds are in the [command protocol](../protocols/runtime-world-commands.md#timeline-clock-controls).
 

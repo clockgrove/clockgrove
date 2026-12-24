@@ -21,8 +21,8 @@ Start from the Documentation map and read only the contract for the package or s
 - Conversations and runs: [conversations](docs/protocols/conversations.md), [turn fibers](docs/protocols/conversation-fibers.md), [runs](docs/protocols/runs.md), [context assembly](docs/protocols/context-assembly.md), [channels](docs/protocols/channels.md).
 - Game targets: [engine-neutral contract](docs/protocols/game-target.md), [web template](templates/game-target/README.md).
 - World inputs: [world inputs and asset ids](docs/protocols/world-presentation.md).
-- Timelines and forks: [timelines](docs/protocols/timelines.md).
-- Usage and commerce hooks: [usage events](docs/protocols/usage.md).
+- Worlds, time, games: [six ideas](docs/world-and-play.md), [timelines](docs/protocols/timelines.md).
+- Usage: [usage events](docs/protocols/usage.md).
 - Source ingestion: [context ingestion](docs/protocols/context-ingestion.md), [captured observations](docs/protocols/captured-observations.md).
 
 ## Documentation conventions

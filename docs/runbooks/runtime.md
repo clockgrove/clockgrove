@@ -411,7 +411,7 @@ Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact
 
 - **Earned time.** Ready worlds start paused, at their `GenesisClockPolicy` speed and an 86400000 ms
   activation cap. Resume anchors simulation time to server wall time; running wall time earns
-  simulation time at the committed speed. Pause keeps pending work and backlog. A speed change neither
+  [simulation time](../world-and-play.md#time) at the committed speed. Pause keeps pending work and backlog. A speed change neither
   jumps nor rewinds. The cap bounds newly admitted horizon per activation.
 - **Client commands.** On a running clock the owner first runs overdue due work, one deadline per
   transaction, then runs the command at earned time. More than 8 steps (`OVERDUE_DEADLINE_LIMIT`), or a

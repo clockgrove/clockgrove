@@ -29,7 +29,7 @@ and exposure independently within the existing small-pack budget.
 
 `long-runs/long-run-30-days.json` supplies the authored soak required for every
 pack discovered by Wave 3 qualification and native long-run parity. From the
-`100000` clock epoch, it advances 30 days to `2592100000`: `main` uses daily live
+`100000` [clock](../../../docs/world-and-play.md#time) epoch, it advances 30 days to `2592100000`: `main` uses daily live
 chunks and `aggregate` uses fast-forward. Both assert exact replay; their material
 equivalence compares environment, weather, growth, and lifecycle transitions and
 final state, excluding only the chunk-dependent revision counter. Summarised

@@ -1,8 +1,8 @@
 # Carry on in another app
 
 A guest can go on as the same visitor in another app, or play from two at once, with a pass: five
-plain words that work once, for ten minutes. An invitation lets its holder join as a new visitor.
-A pass lets its holder carry on as the one who asked, so show it to that player alone.
+plain words that work once, for ten minutes. Unlike an
+[invitation](../../world-and-play.md#invitation), a pass carries on as the one who asked, so show it to that player alone.
 
 - `POST /v1/private-games/passes` with the guest's token and `{"gameId"?}` answers
   `{pass, expiresAt}` (ISO time). With `gameId` the pass carries them into that game; without it,
