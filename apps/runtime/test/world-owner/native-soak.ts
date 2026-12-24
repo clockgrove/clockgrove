@@ -14,7 +14,6 @@ import { hostBound } from "../../../../packages/testkit/src/host-calibration.mjs
 import { NATIVE_SOAK_MEASURES, startNativeSoak } from "../../../../packages/testkit/src/soak/native.mjs";
 // @ts-expect-error -- repository-local qualification helper has no declarations.
 import { validateSoakReport } from "../../../../packages/testkit/src/soak/report.mjs";
-import { TIME_LIMIT_GRACE, timeLimitsFail } from "../../../../scripts/test-tiers.mjs";
 import { applyBranchChangeset } from "../../src/branch-changesets.js";
 import { readEcologyCut, type VerifiedEcologyCut } from "../../src/ecology-measurements.js";
 import { commitPhysicalPromotion, reviewPhysicalPromotion } from "../../src/transfer-promotion.js";
@@ -49,9 +48,9 @@ const FILE = "packages/testkit/src/soak/native-year.mjs";
 const ARRIVALS = SOAK_ARRIVAL_DAYS;
 // Decision: each route gets the native reference qualification's 25-minute subprocess deadline on
 // the reference host, stretched on a slower host by its calibration: GitHub's runners take from
-// about 1,000 s to over 1,500 s for the same route (#1637). A GitHub runner also gets the grace every
-// test time limit has there, because the calibration misses part of what makes one slow (#1902).
-const BASE_ROUTE_TIMEOUT_MS = 25 * 60_000;
+// about 1,000 s to over 1,500 s for the same route (#1637). A tenth more covers what the
+// calibration misses of what makes a runner slow (#1902).
+const BASE_ROUTE_TIMEOUT_MS = 1.1 * 25 * 60_000;
 
 export async function runNativeSoakRoute(
   directory: string,
@@ -60,8 +59,7 @@ export async function runNativeSoakRoute(
   calibrationMs: number,
   record: (entry: unknown) => Promise<void>,
 ) {
-  const grace = timeLimitsFail() ? TIME_LIMIT_GRACE : 0;
-  const routeTimeoutMs = Math.round(hostBound(BASE_ROUTE_TIMEOUT_MS, calibrationMs) * (1 + grace));
+  const routeTimeoutMs = Math.round(hostBound(BASE_ROUTE_TIMEOUT_MS, calibrationMs));
   const routeStarted = performance.now();
   const deadline = routeStarted + routeTimeoutMs;
   let controls: Awaited<ReturnType<typeof runNativeSoakModes>> | undefined;
