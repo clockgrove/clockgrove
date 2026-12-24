@@ -19,6 +19,7 @@ import {
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { PolicyBindingNotFoundError } from "./postgres-policy-retirements.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import { askingForGraph } from "./postgres-world-graph.js";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -261,7 +262,16 @@ export class PostgreSqlPolicyBindings {
       : withClientTransaction(this.client, { authorization }, adopt);
   }
 
-  async read(
+  read(
+    authorization: RuntimeAuthorizationContext,
+    scope: PolicyBindingScope & BrowserScope,
+  ): Promise<readonly PolicyBindingView[]> {
+    return askingForGraph(this.client, authorization, scope, PolicyBindingNotFoundError, () =>
+      this.readPlaced(authorization, scope),
+    );
+  }
+
+  private async readPlaced(
     authorization: RuntimeAuthorizationContext,
     scope: PolicyBindingScope & BrowserScope,
   ): Promise<readonly PolicyBindingView[]> {

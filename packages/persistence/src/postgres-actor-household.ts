@@ -12,9 +12,20 @@ import {
 } from "@clockgrove/contracts";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import { askingForGraph } from "./postgres-world-graph.js";
 
 /** One keyset page, using only the existing public and private projections under the caller's RLS. */
-export async function readActorHousehold(
+export function readActorHousehold(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  input: ActorHouseholdRequest,
+): Promise<ActorHouseholdView> {
+  return askingForGraph(client, authorization, input.scope, GraphNodeNotFoundError, () =>
+    readHouseholdPage(client, authorization, input),
+  );
+}
+
+async function readHouseholdPage(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   input: ActorHouseholdRequest,

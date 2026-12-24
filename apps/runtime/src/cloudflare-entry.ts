@@ -84,6 +84,7 @@ import {
   deletableMedia,
   type EffectIntentMetadata,
   erasedObjectsDeleted,
+  expireIdleWorlds,
   forgetBroughtMedia,
   freshTraceId,
   ingestionArtifactStore,
@@ -570,6 +571,18 @@ export async function sweepDeletedMedia(env: RuntimeEnvironment) {
     await deleteErasedObjects(env, client, stored);
     return { objects: stored.length };
   });
+}
+
+/**
+ * Deletes kept worlds nobody has played for as long as their operator's rule allows (issue 2164).
+ * Decision: 20 a pass, as the media sweep takes, so one pass holds its locks for under a second; the
+ * next pass takes the next ones.
+ */
+export async function expireKeptWorlds(env: RuntimeEnvironment) {
+  if (!env.HYPERDRIVE?.connectionString) return undefined;
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, async (client) => ({
+    worlds: await expireIdleWorlds(client, 20),
+  }));
 }
 
 /** A shared world's door: the space and admission are the calling member's. */
@@ -4292,6 +4305,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     embeddings,
     moderationRetention,
     deletedMedia,
+    expiredWorlds,
   ] = await Promise.allSettled([
     processWorldReactionDispatches(env),
     reconcileOpenWorldProvisioning(env),
@@ -4302,6 +4316,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     reconcileCognitiveEmbeddings(env),
     retireModerationRecords(env),
     sweepDeletedMedia(env),
+    expireKeptWorlds(env),
   ]);
   if (reactions.status === "rejected") throw reactions.reason;
   if (provisioning.status === "rejected") throw provisioning.reason;
@@ -4312,6 +4327,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (embeddings.status === "rejected") throw embeddings.reason;
   if (moderationRetention.status === "rejected") throw moderationRetention.reason;
   if (deletedMedia.status === "rejected") throw deletedMedia.reason;
+  if (expiredWorlds.status === "rejected") throw expiredWorlds.reason;
   return {
     reactions: reactions.value,
     provisioning: provisioning.value,
@@ -4322,6 +4338,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     embeddings: embeddings.value,
     moderationRetention: moderationRetention.value,
     deletedMedia: deletedMedia.value,
+    expiredWorlds: expiredWorlds.value,
   };
 }
 
