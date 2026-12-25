@@ -153,15 +153,15 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.settle_member_news_address(text,text,text,text,text,text,text,timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.settle_member_news_address(text,text,text,text,text,text,text,timestamptz) TO clockgrove_runtime;
 
--- Up to `lim` addresses sealed under a key of `known` that is not `current`, for the cron to seal again.
-CREATE FUNCTION clockgrove.member_news_addresses_to_reseal(current text, known text[], lim integer)
+-- Up to `lim` addresses whose seal is like one of `old`, for the cron to seal again under the current key.
+CREATE FUNCTION clockgrove.member_news_addresses_to_reseal(old text[], lim integer)
 RETURNS TABLE(tenant_id text, principal_id text, world_id text, timeline_id text, sealed text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT a.tenant_id, a.principal_id, a.world_id, a.timeline_id, a.sealed FROM clockgrove.member_news_addresses a
-   WHERE split_part(a.sealed, '.', 1) <> current AND split_part(a.sealed, '.', 1) = ANY (known) LIMIT greatest(lim, 0)
+   WHERE a.sealed LIKE ANY (old) LIMIT greatest(lim, 0)
 $$;
-REVOKE ALL ON FUNCTION clockgrove.member_news_addresses_to_reseal(text,text[],integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.member_news_addresses_to_reseal(text,text[],integer) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.member_news_addresses_to_reseal(text[],integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.member_news_addresses_to_reseal(text[],integer) TO clockgrove_runtime;
 
 -- The caller's address sealed as `kept` is now sealed as `anew`; one registered again meanwhile is not.
 CREATE FUNCTION clockgrove.reseal_member_news_address(t text, w text, tl text, kept text, anew text) RETURNS void

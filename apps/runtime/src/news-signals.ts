@@ -131,8 +131,9 @@ export async function sweepNewsSignals(client: PostgreSqlClient, sweep: NewsSwee
 async function reseal(client: PostgreSqlClient, keys: WebCryptoKeyring) {
   const { rows } = await client.query(
     `SELECT tenant_id, principal_id, world_id, timeline_id, sealed
-       FROM clockgrove.member_news_addresses_to_reseal($1, $2, $3)`,
-    [keys.currentKekId, keys.kekIds, RESEALED],
+       FROM clockgrove.member_news_addresses_to_reseal($1, $2)`,
+    // A key's id has no wildcard in it: `KEK_ID`.
+    [keys.kekIds.filter((id) => id !== keys.currentKekId).map((id) => `${id}.%`), RESEALED],
   );
   for (const row of rows as Record<string, string>[]) {
     const authorization: RuntimeAuthorizationContext = {
