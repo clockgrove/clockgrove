@@ -74,6 +74,7 @@ export * from "./events/world-events.js";
 export * from "./games.js";
 export * from "./lifecycle/index.js";
 export * from "./plots.js";
+export * from "./private-holdings.js";
 export * from "./promises.js";
 export * from "./purchase.js";
 export * from "./random.js";

@@ -16,6 +16,7 @@ import {
   JournalRouteNotFoundError,
   mediaReceipt,
   PartitionStateIntegrityError,
+  READ_HOLDINGS,
   type RuntimeAuthorizationDenial,
   type RuntimeLogEvent,
   type RuntimeLogger,
@@ -31,6 +32,7 @@ import {
   VISITOR_BRING,
   VISITOR_COMMONS,
   VISITOR_HEARING,
+  VISITOR_HOLDING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
@@ -1107,6 +1109,7 @@ export class RuntimeWorker {
         (prepared.mode.mode === "read_only" || prepared.mode.mode === "paused") &&
         input.clockCommand === undefined &&
         !isRuleControlCommand(input.command.type) &&
+        input.command.type !== READ_HOLDINGS &&
         options.modeExempt !== true
       ) {
         note.code = "world_mode_refused";
@@ -1965,6 +1968,13 @@ interface BuiltVisitorCommand {
   readonly writing?: HeldWords | undefined;
 }
 
+/** What visitors hear, sense and hold unseen: no answer to a command carries it. */
+const HIDDEN_EVENTS: ReadonlySet<string> = new Set([
+  VISITOR_HEARING,
+  VISITOR_HOLDING,
+  VISITOR_SENSE,
+]);
+
 /** A world command's committed or rejected receipt, new or (`replayed`) stored. */
 function worldResult(
   note: RequestNote,
@@ -1977,7 +1987,7 @@ function worldResult(
   const visible = {
     ...result,
     events: withoutGames(result.events, visitor?.type)
-      .filter(({ type }) => type !== VISITOR_HEARING && type !== VISITOR_SENSE)
+      .filter(({ type }) => !HIDDEN_EVENTS.has(type))
       .map(withoutActBelief),
   };
   const receipt = visitor ? visitorReceipt(visible, visitor) : visible;

@@ -1,4 +1,9 @@
-import { createWorldState, type WorldBehaviorPack, type WorldState } from "@clockgrove/domain";
+import {
+  createWorldState,
+  type WorldBehaviorPack,
+  type WorldState,
+  withPrivateHoldings,
+} from "@clockgrove/domain";
 import {
   type LivePlace,
   LiveWorld,
@@ -98,7 +103,7 @@ export class LivePartition {
 
   /** The state's own fields (its revision, time and ids), without its things unless they are at hand. */
   get head(): WorldState {
-    return this.#world?.current ?? this.#document.state;
+    return this.#world?.current ?? (this.#amended ?? this.#document).state;
   }
 
   /**
@@ -216,17 +221,33 @@ export class LivePartition {
       : this.#world.thing(objectId);
   }
 
+  /** The named random streams as the open act has left them so far. */
+  get randomState(): string {
+    return (this.#amended ?? this.#next ?? this.#document).randomState;
+  }
+
   /**
    * The partition as stored after `encode` or `unchanged`, with what the act did to the world's own
-   * `fields`. A world that is not live stays so.
+   * `fields` and drew from its random streams. A world that is not live stays so. An act may amend it
+   * more than once.
    */
-  amend(fields: Parameters<LiveWorld["amend"]>[0]): LivePartitionCommit {
+  amend(
+    fields: Parameters<LiveWorld["amend"]>[0],
+    randomState = this.randomState,
+  ): LivePartitionCommit {
     const world = this.#world;
     if (world === undefined) {
-      const { state, schedules, randomState } = this.#document;
-      this.#amended = { state: { ...state, ...fields }, schedules, randomState };
+      const { state, schedules } = this.#amended ?? this.#document;
+      const { privateHoldings = "privateHoldings" in fields ? undefined : state.privateHoldings } =
+        fields;
+      const amended: PartitionStateDocument = {
+        state: withPrivateHoldings({ ...state, ...fields } as WorldState, privateHoldings),
+        schedules,
+        randomState,
+      };
+      this.#amended = amended;
       return {
-        state: encodePartitionState(this.#amended),
+        state: encodePartitionState(amended),
         rowChanges: { put: [], removed: [] },
       };
     }
@@ -237,7 +258,7 @@ export class LivePartition {
       this.#hold = world.hold();
     }
     world.amend(fields);
-    return this.encode(this.#next);
+    return this.encode({ schedules: this.#next.schedules, randomState });
   }
 
   /**

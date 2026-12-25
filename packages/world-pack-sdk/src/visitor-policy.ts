@@ -14,6 +14,7 @@ import type { PrivateGameRules } from "./game/subject.js";
 import { characterEntityMovable, movableCharacterMessage } from "./game/subjects/characters.js";
 import { parseGame } from "./game.js";
 import { type GameDeclaration, parseGames } from "./games-policy.js";
+import { type HoldingDeclaration, parseHoldings } from "./holdings-policy.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
 import { validatePhrase } from "./perception-description.js";
 import { deepFreeze } from "./validation/collections.js";
@@ -244,6 +245,7 @@ export interface VisitorPolicy {
   readonly mobility?: VisitorMobility;
   readonly commons?: CommonsPolicy;
   readonly games?: readonly GameDeclaration[];
+  readonly holdings?: readonly HoldingDeclaration[];
   readonly entities: readonly VisitorEntity[];
   readonly eventPhrasing?: readonly { readonly type: string; readonly text: string }[];
 }
@@ -558,6 +560,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       "mobility",
       "commons",
       "games",
+      "holdings",
       "eventPhrasing",
       "standingSounds",
       "stateConditions",
@@ -750,6 +753,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
   const standingSounds = Object.hasOwn(policy, "standingSounds")
     ? sounds(policy.standingSounds, `${path}.standingSounds`, spaceIds, entityIds, spaces)
     : undefined;
+  const holdings = Object.hasOwn(policy, "holdings")
+    ? parseHoldings(policy.holdings, `${path}.holdings`, policy.games)
+    : undefined;
   const parsed: VisitorPolicy = {
     type: VISITOR_POLICY_TYPE,
     schemaVersion: 1,
@@ -806,8 +812,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       ? { commons: parseCommonsPolicy(policy.commons, `${path}.commons`, spaces, entrySpaceId) }
       : {}),
     ...(Object.hasOwn(policy, "games")
-      ? { games: parseGames(policy.games, `${path}.games`, spaceIds, entityIds) }
+      ? { games: parseGames(policy.games, `${path}.games`, spaceIds, entityIds, holdings) }
       : {}),
+    ...(holdings && { holdings }),
     ...(eventPhrasing === undefined ? {} : { eventPhrasing }),
   };
   const kinds = new Set(parsed.mobility?.archetypes.map(({ id }) => id));

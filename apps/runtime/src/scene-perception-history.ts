@@ -16,6 +16,7 @@ import {
   type StoredEvent,
   snapshotCompatibility,
   VISITOR_COMMONS,
+  VISITOR_HOLDING,
   VISITOR_MEDIA,
   VISITOR_REFEREE,
   VISITOR_SENSE,
@@ -40,7 +41,7 @@ import {
   PostgreSqlJournalRangeSource,
   PostgreSqlSnapshotStore,
   PostgreSqlWorldProvisioningStore,
-  visitorSenseEvents,
+  visitorEvidenceEvents,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { SceneFeedRequest } from "./scene-feed.js";
@@ -138,10 +139,11 @@ export async function* sceneHistory(
   const decode = (bytes: Uint8Array): StoredEvent =>
     decodeEventBytes(bytes, actorDecodeOptions(bytes));
   const rows = await source.readPartitionRows(scope, range);
-  // What visitors found and lit is private evidence, but the state every reader is shown a part of
-  // holds it: it is folded here and never yielded.
-  const sensed = (await visitorSenseEvents(client, authorization, scope, range)).map(decode);
-  const events = [...rows.eventBytes.map(decode), ...sensed].sort((a, b) =>
+  // What visitors found, lit and hold unseen is private evidence, but the state every reader is shown a
+  // part of holds it: it is folded here. Only what became of a piece is yielded, to a reader who tells
+  // each visitor no more than their part of it.
+  const evidence = (await visitorEvidenceEvents(client, authorization, scope, range)).map(decode);
+  const events = [...rows.eventBytes.map(decode), ...evidence].sort((a, b) =>
     a.partitionSequence < b.partitionSequence ? -1 : 1,
   );
   for (const event of events) {
@@ -152,7 +154,9 @@ export async function* sceneHistory(
       event.timelineId !== scope.timelineId ||
       event.partitionId !== scope.partitionId ||
       event.privacyClass !==
-        (event.type === VISITOR_SENSE ? "operator_evidence" : "public_scene") ||
+        (event.type === VISITOR_SENSE || event.type === VISITOR_HOLDING
+          ? "operator_evidence"
+          : "public_scene") ||
       event.partitionSequence <= through ||
       event.partitionSequence > head
     )
@@ -174,12 +178,13 @@ export async function* sceneHistory(
   onComplete?.(state);
 }
 
-/** Whether a visitor's public act may itself be perceived; the rest only change the state. */
+/** Whether a visitor's act may itself be perceived; the rest only change the state. */
 const isShown = ({ type, payload }: StoredEvent) =>
   type === VISITOR_TRANSITION ||
   type === VISITOR_SPEECH ||
   type === VISITOR_SOUND ||
   type === VISITOR_MEDIA ||
   type === VISITOR_USE ||
+  type === VISITOR_HOLDING ||
   (type === VISITOR_COMMONS && gameEndingOf(payload) !== undefined) ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

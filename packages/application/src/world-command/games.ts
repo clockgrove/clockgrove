@@ -1,4 +1,4 @@
-import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
+import type { SimTimeMs } from "@clockgrove/contracts";
 import {
   eventRefersTo,
   type GameDeclaration,
@@ -12,6 +12,7 @@ import {
 } from "@clockgrove/domain";
 import {
   isPlaced,
+  piecesOf,
   settleGames,
   thingsOf,
   type VisitorMap,
@@ -40,12 +41,8 @@ import {
 } from "../world-continuation.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
-import { headOf } from "./record.js";
-import {
-  KERNEL_EVENT_PRIVACY_CLASS,
-  type LockedPartitionState,
-  type WorldCommandAppend,
-} from "./types.js";
+import { followingEvent, headOf, worldReactionDispatches } from "./record.js";
+import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
 
 /** What a visitor may still do in a world whose game stopped it: come, go, and take out their media. */
 const AFTER_THE_END: ReadonlySet<string> = new Set([VISITOR_JOIN, VISITOR_LEAVE, VISITOR_WITHDRAW]);
@@ -167,19 +164,20 @@ function startsOf(
 /**
  * The act with what it did to the world's games, each as an event of its own after the act's: the
  * games it started, the points it earned and the endings it brought. They are written with the act or
- * not at all. An act that touches no game is returned as it was. `began` is the world's time before it.
+ * not at all. An act that touches no game is returned as it was, and either way the state the act left
+ * goes on with it to `withHoldings`. `began` is the world's time before it.
  */
 export function withGames(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
   append: WorldCommandAppend,
-  policy: Pick<VisitorMap, "games"> | undefined,
+  policy: Pick<VisitorMap, "games" | "holdings"> | undefined,
   mayStop: boolean,
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
 ): WorldCommandAppend {
-  // The state an act left is handed over for its games alone, and goes no further.
-  const { after, ...act } = append;
+  const { after } = append;
+  const act = append;
   const { events, state, rowChanges } = act;
   if (
     !policy?.games?.length ||
@@ -219,7 +217,15 @@ export function withGames(
   const settled = settleGames(
     policy.games,
     (live ? live.head : after!.state).games,
-    { time, thing, visitors, holds },
+    {
+      time,
+      thing,
+      visitors,
+      holds,
+      ...(policy.holdings && {
+        pieces: piecesOf(policy.holdings, (live ? live.head : after!.state).privateHoldings),
+      }),
+    },
     {
       from,
       ...(arrived !== undefined && {
@@ -239,32 +245,14 @@ export function withGames(
   );
   if (!settled.facts.length) return act;
 
-  const { command, route } = request;
-  if (route === undefined) throw new TypeError("a world command always has a route");
-  const { principalId } = command.attribution;
   const added: JournalEventDraft[] = [];
   const add = (type: string, payload: object, policyVersions: Record<string, string> = {}) =>
-    added.push({
-      ...route,
-      schemaVersion: 2,
-      eventId: decodeOpaqueId(
-        `${command.commandId}:event:${events.length + added.length}`,
-        "EventId",
-      ),
-      type,
-      simulationTime: time,
-      correlationId: command.context.correlationId,
-      attribution: {
-        ...command.attribution,
-        authorityDecisionId: request.authorityDecision.authorityDecisionId,
-      },
-      ...(principalId !== undefined && { principalId }),
-      ...(events[0]?.ruleFiringId && { ruleFiringId: events[0].ruleFiringId }),
-      policyVersions,
-      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-      payloadHash: computePayloadHash(payload),
-      payload,
-    });
+    added.push(
+      followingEvent(request, [...events, ...added], type, payload, {
+        simulationTime: time,
+        policyVersions,
+      }),
+    );
   let { revision } = state;
   for (const fact of settled.facts) {
     revision += 1n;
@@ -306,15 +294,17 @@ export function withGames(
     simulationTime: time,
   };
   const commit = live?.amend(header);
-  const next =
-    commit?.state ?? encodePartitionState({ ...after!, state: { ...after!.state, ...header } });
+  const left = commit ? undefined : { ...after!, state: { ...after!.state, ...header } };
+  const next = commit?.state ?? encodePartitionState(left!);
   const ended = settled.facts.some(({ action }) => action === "game-ended");
   const result = act.stableResult as Readonly<Record<string, unknown>>;
   // `eventCount` stays the act's own: its receipt never says that a game elsewhere went on or ended.
   return {
     ...act,
     events: all,
+    ...(act.dispatches && { dispatches: worldReactionDispatches(request, all) }),
     state: next,
+    ...(left && { after: left }),
     ...(commit && { rowChanges: commit.rowChanges }),
     ...(clockPolicy && { clockPolicy }),
     stableResult: {

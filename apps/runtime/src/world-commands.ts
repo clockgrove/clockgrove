@@ -18,6 +18,7 @@ import {
   continueWorldCommand,
   decodeCanonicalNode,
   decodeClockCommand,
+  decodeReadHoldings,
   decodeRuleControl,
   denyDecision,
   encodeCanonicalNode,
@@ -42,6 +43,7 @@ import {
   type PartitionStateIntegrityReason,
   perceptionPolicyOf,
   plainValue,
+  READ_HOLDINGS,
   type RelationshipPolicy,
   type RuleFiringCommand,
   type RuntimeAuthorizationContext,
@@ -285,6 +287,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   if (isCharacterCommand(command.type))
     throw new ContractDecodeError("command.type", "reserved for characters' own rules");
   if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);
+  if (command.type === READ_HOLDINGS) decodeReadHoldings(command.payload);
   // These proposals derive actor identity and authority through their own admission paths.
   if (
     command.type === "social.tell" ||
@@ -1144,11 +1147,13 @@ export class PostgreSqlCommandOwner {
       const preview = () => this.submitAt(input, context, trustedWallTime, ownerGeneration);
       return place ? place.journal.exclusive(preview) : preview();
     }
-    // A clock or rule control needs no catch-up before it, and goes into the next batch.
+    // A clock or rule control, or a read of the hands, needs no catch-up before it, and goes into the
+    // next batch.
     if (
       input.clockCommand !== undefined ||
       isClockCommand(input.command.type) ||
-      isRuleControlCommand(input.command.type)
+      isRuleControlCommand(input.command.type) ||
+      input.command.type === READ_HOLDINGS
     )
       return this.submitAt(
         input,
@@ -3160,6 +3165,8 @@ export function isBranchPhysicalCommand(type: string): boolean {
 export function worldCommandGrant(input: WorldCommandInput): string {
   if (isClockCommand(input.command.type)) return "runtime:world-clock";
   if (isRuleControlCommand(input.command.type)) return "runtime:world-operate";
+  // The owner's read of what visitors hold unseen, which the journal records (issue 2184).
+  if (input.command.type === READ_HOLDINGS) return "runtime:world-inspect";
   if (PURCHASE_COMMAND_TYPES.includes(input.command.type)) return PURCHASE_GRANT;
   if (input.command.type === "object.move_within_space") return "runtime:world-move-object";
   if (isVisitorCommand(input.command.type)) return visitorCommandGrant(input.command.type);

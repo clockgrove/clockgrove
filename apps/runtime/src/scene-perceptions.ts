@@ -9,6 +9,7 @@ import {
   installedWorldBehaviorPack,
   perceivedWords,
   VISITOR_COMMONS,
+  VISITOR_HOLDING,
   VISITOR_MEDIA,
   VISITOR_SOUND,
   VISITOR_TRANSITION,
@@ -26,7 +27,9 @@ import type {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
+  decodeHoldingFact,
   fixedPoint,
+  samePerson,
   visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -35,6 +38,7 @@ import {
   CANDIDATE_SOURCES,
   commonsVisitorMap,
   emptyVisitorSenses,
+  holdingPiece,
   lookAsVisitor,
   mediaModality,
   PERCEIVABLE_EVENT_TYPES,
@@ -341,6 +345,56 @@ function describeSound(
   return {
     maker: makerId,
     text: `${publicVisitor(makerId).name} is ${doing}${target ? ` toward ${target}` : ""}.`,
+  } as const;
+}
+
+/** The categories of a perception of pieces held unseen: what anyone there perceives, or one alone. */
+const HOLDING = "holding";
+export const HOLDING_ALONE = "holding-alone";
+
+/**
+ * What one visitor at `spaceId` may know of a private `visitor.holding` event: a piece by its name only
+ * where it was dealt, shown or passed to them, or played. `undefined` where it is none of theirs.
+ */
+function describeHolding(
+  payload: unknown,
+  reader: Parameters<typeof samePerson>[0],
+  spaceId: SpaceId,
+  policy: VisitorMap | undefined,
+) {
+  const fact = decodeHoldingFact(payload);
+  const the = (piece: string) => `the ${holdingPiece(policy?.holdings, fact, piece).name}`;
+  if (fact.action === "returned" || fact.action === "cleared") return undefined;
+  const own = samePerson(fact.by, reader);
+  if (fact.action === "dealt") {
+    const pieces = fact.pieces.map(the);
+    const all = [pieces.slice(0, -1).join(", "), pieces.at(-1)].filter(Boolean).join(" and ");
+    return own && pieces.length
+      ? ({ own: false, alone: true, modality: "sight", text: `You are dealt ${all}.` } as const)
+      : undefined;
+  }
+  if (fact.spaceId !== spaceId) return undefined;
+  const who = own ? "You" : publicVisitor(fact.by.personaId as WorldPersonaId).name;
+  if (fact.action === "played")
+    return {
+      own,
+      alone: false,
+      modality: "sound",
+      text: `${who} played ${the(fact.piece)}.`,
+    } as const;
+  if (samePerson(fact.to, reader))
+    return {
+      own: false,
+      alone: true,
+      modality: "sight",
+      text: `${who} ${fact.action} you ${the(fact.piece)}.`,
+    } as const;
+  const to = publicVisitor(fact.to.personaId as WorldPersonaId).name;
+  return {
+    own,
+    alone: own,
+    modality: "sight",
+    text: `${who} ${fact.action} ${to} ${own ? the(fact.piece) : "something hidden"}.`,
   } as const;
 }
 
@@ -924,6 +978,29 @@ export async function readScenePerceptions(
         spaceId,
         detailLevel: "full",
         description: ending.says,
+      });
+      continue;
+    }
+    if (event.type === VISITOR_HOLDING) {
+      const told = describeHolding(event.payload, identity, spaceId, visitors);
+      // A shared guest is told of their own act by its answer.
+      if (!told || (told.own && request.after !== undefined)) continue;
+      // Whoever is dealt, shown or passed a piece has it in hand, whatever the light.
+      if (!told.alone) {
+        if (dark && told.modality === "sight") continue;
+        if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, told.modality)) continue;
+      }
+      emit(event.partitionSequence, event, told.alone ? HOLDING_ALONE : HOLDING, {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "visitor-holding@1",
+        reasonCode: told.alone ? "direct-target" : "space-contents",
+        modality: told.modality,
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description: told.text,
       });
       continue;
     }

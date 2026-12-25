@@ -134,6 +134,7 @@ DECLARE
   last_public bigint;
   first_private bigint;
   has_death boolean;
+  has_hearing boolean;
   batch_valid boolean;
   principal text;
 BEGIN
@@ -177,15 +178,16 @@ BEGIN
            AND event.correlation_id = anchor.correlation_id
            AND ((event.privacy_class = 'public_scene'
                  AND clockgrove.runtime_can_access(event.tenant_id, event.privacy_class))
-                OR (event.privacy_class = 'operator_evidence' AND event.event_type = 'visitor.hearing')))
-    INTO batch_ids, public_count, last_public, first_private, has_death, batch_valid
+                OR (event.privacy_class = 'operator_evidence' AND event.event_type IN ('visitor.hearing', 'visitor.holding')))),
+         bool_or(event.event_type = 'visitor.hearing')
+    INTO batch_ids, public_count, last_public, first_private, has_death, batch_valid, has_hearing
     FROM clockgrove.events AS event
    WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id;
   IF batch_valid IS DISTINCT FROM true
      OR batch_ids IS DISTINCT FROM receipt.canonical_event_ids
      OR batch_ids[1] IS DISTINCT FROM dispatch.event_id
      OR anchor.privacy_class IS DISTINCT FROM 'public_scene'
-     OR (first_private IS NOT NULL AND (NOT has_death OR first_private <= last_public))
+     OR (first_private IS NOT NULL AND (has_hearing AND NOT has_death OR first_private <= last_public))
      OR dispatch.dispatch_id IS DISTINCT FROM anchor.command_id || ':dispatch:world-reactions'
      OR dispatch.payload IS DISTINCT FROM jsonb_build_object(
        'eventId', dispatch.event_id, 'eventCount', public_count) THEN

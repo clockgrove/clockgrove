@@ -169,6 +169,7 @@ import {
   validatePlotState,
   validatePlots,
 } from "./plots.js";
+import { type PrivateHoldings, validatePrivateHoldings } from "./private-holdings.js";
 import {
   type PromiseEventData,
   samePromise,
@@ -436,6 +437,8 @@ export interface WorldState {
   readonly visitors?: readonly VisitorBody[];
   /** The games visitors play here ([games](../docs/games.md)); absent until the first starts. */
   readonly games?: GamesState;
+  /** What visitors hold unseen ([private holdings](../docs/private-holdings.md)); absent until a deal. */
+  readonly privateHoldings?: PrivateHoldings;
   readonly schemaVersion: 1;
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
@@ -855,6 +858,7 @@ function ownCanonicalCollection<K extends "spatialFrames" | "spatialRegions" | "
 }
 
 const validateStateGames: (value: unknown) => void = validateGamesState;
+const validateStateHoldings: (value: unknown) => void = validatePrivateHoldings;
 const validateStateCommons = (value: unknown) => validateCommonsState(value, "state.commons");
 
 function validateOwnedPart<T>(value: T, validate: (value: T) => unknown): void {
@@ -924,6 +928,8 @@ export function validateWorldState(state: WorldState): void {
     validateOwnedPart(state.visitors!, validateVisitorOrder);
   }
   if (Object.hasOwn(state, "games")) validateOwnedPart(state.games, validateStateGames);
+  if (Object.hasOwn(state, "privateHoldings"))
+    validateOwnedPart(state.privateHoldings, validateStateHoldings);
   if (Object.hasOwn(state, "processes"))
     validateOwnedPart(state.processes, validateWorldProcessState);
   if (Object.hasOwn(state, "surfaces")) validateOwnedPart(state.surfaces, validateSurfaceState);

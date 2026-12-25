@@ -32,6 +32,7 @@ export function authoringView({
   visitors = [],
   games: _games,
   exchanges: _exchanges,
+  privateHoldings: _holdings,
   ...world
 }: WorldState): WorldState {
   const people = new Set<unknown>(

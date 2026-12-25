@@ -41,6 +41,8 @@ export interface GameWorld {
   readonly visitors: readonly (GamePerson & { readonly spaceId: string })[];
   /** Hands are a persona's, whoever uses it. */
   readonly holds: (personaId: string, thing: string) => boolean;
+  /** The pieces a player holds unseen in a game; `undefined` while they await their hand. */
+  readonly pieces?: (player: GamePerson, game: OpenGame) => ReadonlySet<string> | undefined;
 }
 
 /** What just happened, as the declared starts read it. */
@@ -70,6 +72,13 @@ function inside(world: GameWorld, thing: string, container: string): boolean {
     at = world.thing(at)?.containment?.containerId;
   }
   return false;
+}
+
+/** Whether the condition asks for a piece, which nobody can be asked for before they are dealt. */
+function asksForPiece(condition: GameCondition): boolean {
+  if (condition.is === "all" || condition.is === "any") return condition.of.some(asksForPiece);
+  if (condition.is === "not") return asksForPiece(condition.of);
+  return condition.is === "player-holds-piece";
 }
 
 function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing): boolean {
@@ -102,6 +111,8 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       return (
         present(condition.thing) !== undefined && world.holds(player.personaId, condition.thing)
       );
+    case "player-holds-piece":
+      return world.pieces?.(player, game)?.has(condition.piece) === true;
     case "score":
       return player.score >= condition.atLeast;
     case "elapsed": {
@@ -357,8 +368,11 @@ export function settleGames(
     if (since === undefined) continue;
     const holding = (condition: GameCondition) => {
       const open = current();
-      return stillPlaying(open).filter((player) =>
-        holdsFor(condition, world, { game: open, player }),
+      const dealt = asksForPiece(condition);
+      return stillPlaying(open).filter(
+        (player) =>
+          (!dealt || world.pieces?.(player, open) !== undefined) &&
+          holdsFor(condition, world, { game: open, player }),
       );
     };
     for (const { id, worth, when } of game.score?.points ?? [])

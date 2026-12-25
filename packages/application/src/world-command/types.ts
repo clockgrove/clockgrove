@@ -24,6 +24,7 @@ import {
 } from "@clockgrove/domain";
 import type {
   BeliefPolicy,
+  HoldingsRead,
   RelationshipPolicy,
   UtilityDecisionResolution,
   WorldKernelInput,
@@ -412,6 +413,8 @@ export type WorldCommandValue =
       sounds?: readonly string[];
       soundChanges?: SenseResult["changes"];
       clockPolicy?: TimelineClockPolicy;
+      /** What the world's owner asked to read (`ReadHoldings`): every hand held unseen. */
+      holdings?: HoldingsRead;
     }>
   | Readonly<{
       status: "refused";

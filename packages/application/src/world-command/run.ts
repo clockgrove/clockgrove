@@ -4,12 +4,14 @@ import {
   type BeliefPolicy,
   executeWorldKernel,
   gamesMayStop,
+  holdingsRead,
   learningOn,
   perceptionIdOf,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
 import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
-import { CLOCK_POLICY_CHANGED, RULE_CONTROL_CHANGED } from "../event-registry.js";
+import { CLOCK_POLICY_CHANGED, HOLDINGS_READ, RULE_CONTROL_CHANGED } from "../event-registry.js";
+import { READ_HOLDINGS } from "../holdings-read.js";
 import type { JournalExecuteRequest } from "../journal.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import { encodeUtilityDecisions } from "../replay.js";
@@ -29,6 +31,7 @@ import {
   WorldBehaviorMismatchError,
 } from "./errors.js";
 import { refusedAfterTheEnd, withGames } from "./games.js";
+import { withHoldings } from "./holdings.js";
 import { runKernel } from "./kernel-step.js";
 import { appendControl, headOf } from "./record.js";
 import type {
@@ -62,10 +65,12 @@ export async function runWorldCommand(
       ? admitVisitorAct(request, ports.visitors)
       : undefined;
   const kernel = ports.kernel ?? executeWorldKernel;
+  const readsHoldings = command.type === READ_HOLDINGS;
   const behavior =
     authorityDecision.outcome === "allow" &&
     request.clockCommand === undefined &&
     ruleControl === undefined &&
+    !readsHoldings &&
     goneThing === undefined
       ? await ports.behavior.behaviorFor({
           tenantId: command.target.tenantId,
@@ -88,7 +93,10 @@ export async function runWorldCommand(
       ? await ports.behavior.visitorPolicyFor?.()
       : undefined);
   const placementPolicy = visit === undefined && behavior !== undefined ? installed : undefined;
-  const games = visit || behavior || installed?.games?.length ? installed : undefined;
+  const games =
+    visit || behavior || installed?.games?.length || installed?.holdings?.length
+      ? installed
+      : undefined;
   // A control of the clock or the rules is an event of the world too, and may start a game or end
   // one. It reads no pack, so its step asks for the games of a world that has any.
   const unread =
@@ -187,7 +195,12 @@ export async function runWorldCommand(
           throw new GamesUnreadError();
         const began = headOf(locked).simulationTime;
         const settled = (step: WorldCommandAppend) =>
-          withGames(journalRequest, locked, step, games, mayStop, perceived, began);
+          withHoldings(
+            journalRequest,
+            locked,
+            withGames(journalRequest, locked, step, games, mayStop, perceived, began),
+            games,
+          );
         const anchor = locked.visitorAnchor;
         if (visit) {
           if (anchor === undefined || !ports.visitors)
@@ -208,6 +221,20 @@ export async function runWorldCommand(
         if (ruleControl !== undefined) {
           return settled(appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl));
         }
+        if (readsHoldings)
+          return settled(
+            appendControl(
+              journalRequest,
+              locked,
+              HOLDINGS_READ,
+              {},
+              {
+                receipt: {
+                  holdings: holdingsRead(games?.holdings, headOf(locked).privateHoldings),
+                },
+              },
+            ),
+          );
         if (goneThing !== undefined)
           return settled(withdrawGone(journalRequest, locked, goneThing));
         if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");

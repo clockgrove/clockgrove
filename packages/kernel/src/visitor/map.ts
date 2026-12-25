@@ -1,5 +1,10 @@
 import type { BringingPolicy } from "@clockgrove/contracts";
-import type { AmountsPolicy, CommonsPolicy, GameDeclaration } from "@clockgrove/domain";
+import type {
+  AmountsPolicy,
+  CommonsPolicy,
+  GameDeclaration,
+  HoldingDeclaration,
+} from "@clockgrove/domain";
 import type { StandingSound } from "../standing-sounds.js";
 import type { VisitorMobility } from "./possessions.js";
 
@@ -26,6 +31,8 @@ export interface VisitorMap {
   readonly commons?: CommonsPolicy;
   /** The games the pack declares ([games](../../../domain/docs/games.md)). */
   readonly games?: readonly GameDeclaration[];
+  /** What the pack deals out unseen ([private holdings](../../../domain/docs/private-holdings.md)). */
+  readonly holdings?: readonly HoldingDeclaration[];
   /** The world opts into carrying ([carrying](../../docs/carrying.md)). */
   readonly carrying?: true;
   readonly entrySpaceId: string;

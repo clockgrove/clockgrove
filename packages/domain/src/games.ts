@@ -22,6 +22,8 @@ export type GameCondition =
     }
   | { readonly is: "player-in"; readonly space: string }
   | { readonly is: "player-holds"; readonly thing: string }
+  /** They hold this declared piece ([private holdings](../docs/private-holdings.md)). */
+  | { readonly is: "player-holds-piece"; readonly piece: string }
   | { readonly is: "score"; readonly atLeast: number }
   | { readonly is: "elapsed"; readonly ms: number }
   | { readonly is: "all" | "any"; readonly of: readonly GameCondition[] }

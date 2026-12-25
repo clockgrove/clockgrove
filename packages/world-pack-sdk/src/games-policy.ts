@@ -8,6 +8,7 @@ import {
   type GameEnding,
   type GameOutcome,
   type GameResult,
+  type HoldingDeclaration,
   MAX_GAME_CONDITIONS,
   MAX_GAME_ENDINGS,
   MAX_GAME_PLAYERS,
@@ -66,6 +67,7 @@ export function parseGames(
   path: string,
   spaces: ReadonlySet<string>,
   things: ReadonlySet<string>,
+  holdings: readonly HoldingDeclaration[] = [],
 ): readonly GameDeclaration[] {
   const space = (id: unknown, at: string) => {
     const known = text(id, at, CODE);
@@ -82,7 +84,11 @@ export function parseGames(
   function condition(
     input: unknown,
     at: string,
-    counted: { conditions: number; readonly scored: boolean },
+    counted: {
+      conditions: number;
+      readonly scored: boolean;
+      readonly pieces: ReadonlySet<string>;
+    },
   ): GameCondition {
     counted.conditions += 1;
     if (counted.conditions > MAX_GAME_CONDITIONS)
@@ -131,6 +137,12 @@ export function parseGames(
         return { is, space: space(fields(["space"]).space, `${at}.space`) };
       case "player-holds":
         return { is, thing: thing(fields(["thing"]).thing, `${at}.thing`) };
+      case "player-holds-piece": {
+        const piece = text(fields(["piece"]).piece, `${at}.piece`, CODE);
+        if (!counted.pieces.has(piece))
+          fail(CODE, `${at}.piece`, "expected a piece dealt to this game's players");
+        return { is, piece };
+      }
       case "score":
         if (!counted.scored) fail(CODE, at, "expected a game that keeps a score");
         return { is, atLeast: whole(fields(["atLeast"]).atLeast, `${at}.atLeast`, 0) };
@@ -213,7 +225,16 @@ export function parseGames(
     if (start.on === "world" && atOnce !== 1)
       fail(CODE, `${at}.atOnce`, "a game that starts with the world runs once");
 
-    const counted = { conditions: 0, scored: raw.score !== undefined };
+    const id = text(raw.id, `${at}.id`, CODE);
+    const counted = {
+      conditions: 0,
+      scored: raw.score !== undefined,
+      pieces: new Set(
+        holdings
+          .filter(({ game = id }) => game === id)
+          .flatMap(({ pieces }) => pieces.map((piece) => piece.id)),
+      ),
+    };
     let score: GameDeclaration["score"];
     if (raw.score !== undefined) {
       const input = record(raw.score, `${at}.score`, ["name"], ["points", "carry"]);
@@ -279,7 +300,7 @@ export function parseGames(
       `${at}.endings`,
     );
     return {
-      id: text(raw.id, `${at}.id`, CODE),
+      id,
       name,
       about: told(raw.about, `${at}.about`),
       players: { min, max, ...(roles && { roles }) },
