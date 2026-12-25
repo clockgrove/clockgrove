@@ -27,8 +27,7 @@ Start from the Documentation map and read only the contract for the package or s
 
 ## Documentation conventions
 
-- A new or extended subsystem contract goes in `packages/<package>/docs/<subsystem>.md`, not the package README.
-- Link a new subsystem document from the package README's `Subsystem contracts` list and the Documentation map.
+- A new or extended subsystem contract goes in `packages/<package>/docs/<subsystem>.md`, not the package README. Link it from no shared list.
 - Package READMEs are short human overviews of at most about 150 lines. They change only for user-facing usage.
 - Cross-package protocol contracts live under `docs/protocols/`.
 
