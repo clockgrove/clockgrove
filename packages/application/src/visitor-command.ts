@@ -1,9 +1,6 @@
 import { ContractDecodeError } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import type { Possession } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "./authentication.js";
-import { computePayloadHash } from "./journal-verification.js";
-import { PartitionStateIntegrityError } from "./partition-state.js";
 import { VISITOR_COMMONS } from "./visitor/events.js";
 import type {
   DecideVisitorAct,
@@ -12,7 +9,7 @@ import type {
   VisitorFamily,
 } from "./visitor/family.js";
 import { isRecord } from "./visitor/reading.js";
-import { familiesOf, replayVisitorEvent, visitorFamilies } from "./visitor/registered.js";
+import { familiesOf, replayVisitorEvent } from "./visitor/registered.js";
 import type { WorldCommandRequest } from "./world-command.js";
 
 export type { InstalledVisitorPolicy } from "./visitor/family.js";
@@ -87,19 +84,5 @@ export function visitorAction(
 
 /** Apply one recorded `visitor.commons` fact, and the revision it took. */
 export function replayCommons(state: WorldState, payload: unknown): WorldState {
-  return replayVisitorEvent(state, VISITOR_COMMONS, payload);
-}
-
-/** Who a recorded act leaves holding the thing it moved, or `null` when nobody does. */
-export function visitorPossession(event: {
-  payload: unknown;
-  payloadHash: string;
-}): Possession | null {
-  const { payload } = event;
-  if (isRecord(payload) && computePayloadHash(payload) === event.payloadHash)
-    for (const family of visitorFamilies) {
-      const held = family.holder?.(payload);
-      if (held !== undefined) return held;
-    }
-  throw new PartitionStateIntegrityError("malformed-document");
+  return replayVisitorEvent(state, { type: VISITOR_COMMONS, payload });
 }

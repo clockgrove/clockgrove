@@ -100,6 +100,7 @@ const state = createWorldState({
       archetypeId: "glass-kind@1",
       pose,
       containment: { kind: "object", capacity: 1 },
+      heldBy: { kind: "persona", personaId: visitor.personaId },
     },
     {
       objectId: "keeper",
@@ -107,6 +108,17 @@ const state = createWorldState({
       archetypeId: "keeper-kind@1",
       pose,
       conversationMode: "cognitive",
+    },
+  ],
+  visitors: [
+    {
+      ...visitor,
+      worldMembershipId: "member",
+      spaceId: hall,
+      placedBy: "joined",
+      turn: 1,
+      discoveries: [],
+      crossings: [],
     },
   ],
 } as never);

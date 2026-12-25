@@ -1,12 +1,8 @@
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import type { Holder, WorldEntity, WorldState } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { CarryingMap } from "./loads.js";
-
-type Holder =
-  | { readonly kind: "persona"; readonly personaId: WorldPersonaId }
-  | { readonly kind: "character"; readonly objectId: ObjectId };
 
 /** Only inventory roots have a holder. Descendants retain their physical parent. */
 export interface Possession {

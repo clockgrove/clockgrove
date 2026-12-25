@@ -58,7 +58,9 @@ import {
   VISITOR_ANSWER,
   VISITOR_REFEREE,
   type VisitorSurroundings,
+  type VisitorView,
   visitorCommandGrant,
+  visitorStanding,
   type WorldBehaviorPack,
   type WorldCommandResult,
   type WorldCommandValue,
@@ -100,17 +102,17 @@ import {
   indexVisitorMap,
   isCharacterCommand,
   lookAsVisitor,
+  sensesOf,
   sha256Hex,
   usesVisitorSenses,
   type VisitorMap,
   visitorDark,
+  visitorRoute,
+  visitorsOf,
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
   type ClockOwnerState,
-  currentVisitorAnchor,
-  currentVisitorSenses,
-  currentVisitorView,
   databaseFailureClass,
   type HydratedWorldOwner,
   heldWords,
@@ -133,7 +135,7 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   passedAtDesk,
-  replayVisitorRoute,
+  requireVisitor,
   withAtomicWorldCommands,
   withClientTransaction,
   worldMode,
@@ -162,7 +164,7 @@ import {
   type RuntimeScope,
 } from "./types.js";
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
-import type { HeardChange, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
+import type { SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
 import {
   glancedThings,
   lookFields,
@@ -526,6 +528,11 @@ export function isWorldOnlooker(context: Pick<TrustedExecutionContext, "roles">)
 export const watcherPlace = (policy: Pick<VisitorMap, "entrySpaceId">) =>
   decodeOpaqueId(policy.entrySpaceId, "SpaceId");
 
+/** What a read for a visitor says of one who only watches: they never join, and still see from there. */
+function watchingFrom(watching: boolean, policy: Pick<VisitorMap, "entrySpaceId">) {
+  return { watching, ...(watching && { watchesFrom: watcherPlace(policy) }) };
+}
+
 /** Refuses a watcher an act that a member's right to observe otherwise admits. */
 export function refuseWatcher(context: Pick<TrustedExecutionContext, "roles">): void {
   if (isWorldWatcher(context)) throw new AuthorizationRefusedError("a watcher takes no part");
@@ -607,17 +614,30 @@ export function publicVisitor(personaId: string) {
   return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor", kind: "visitor" } as const;
 }
 
+/** Where the visitor stands, and what they know. */
+function standingOf(
+  installed: InstalledVisitorPolicy["policy"],
+  { anchor, senses }: Pick<VisitorView, "anchor" | "senses">,
+  personaId: WorldPersonaId,
+): Standing {
+  return {
+    anchor,
+    observer: { personaId, senses: usesVisitorSenses(installed) ? senses : emptyVisitorSenses },
+  };
+}
+
 /** The pack's map as this persona sees it, with what they know. */
 function sightOf(
   installed: InstalledVisitorPolicy["policy"],
   state: WorldState,
-  { anchor, history, changed }: Standing,
+  view: VisitorView,
   personaId: WorldPersonaId,
-  { possessions, brought }: Pick<PlaceGlance, "possessions" | "brought">,
+  brought: PlaceGlance["brought"],
 ) {
-  const policy = seenMap(installed, { state, personaId, anchor, brought });
-  const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };
-  return { policy, anchor, observer, history, changed, possessions, brought };
+  const standing = standingOf(installed, view, personaId);
+  const policy = seenMap(installed, { state, personaId, anchor: standing.anchor, brought });
+  const { possessions, beside } = view;
+  return { policy, ...standing, possessions, beside, brought };
 }
 
 /** The families' own reads, such as a plot's state, which `ownerReads` answers. */
@@ -670,7 +690,13 @@ export class PostgreSqlCommandOwner {
       state,
       installed,
       resources,
-      visitor: { ...scope, partitionId: state.partitionId, worldMembershipId, personaId, watching },
+      visitor: {
+        ...scope,
+        partitionId: state.partitionId,
+        worldMembershipId,
+        personaId,
+        ...watchingFrom(watching, installed.policy),
+      },
       watching,
     };
   }
@@ -717,19 +743,15 @@ export class PostgreSqlCommandOwner {
 
   async visitorMap(scope: RuntimeScope, context: TrustedExecutionContext) {
     const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
-    const route = await replayVisitorRoute(
-      this.client,
-      authorization,
-      visitor,
-      state.coveredHeadSequence,
-    );
+    await requireVisitor(this.client, authorization, visitor);
+    const { principalId } = authorization;
+    const visitors = visitorsOf(state.document.state);
+    const route = visitorRoute(visitors.body({ ...visitor, principalId }));
     const { commons, simulationTime } = state.document.state;
     const policy = commonsVisitorMap(installed.policy, commons, visitor.personaId, simulationTime);
-    const history = policy.spaces.some((room) => room.dark && route.has(room.id))
-      ? await currentVisitorSenses(this.client, authorization, visitor, state.coveredHeadSequence)
-      : undefined;
+    const senses = sensesOf(visitors, { ...visitor, principalId });
     const places = visitorPlaces(policy, route, (spaceId) =>
-      visitorDark(policy, spaceId, state.document.state, history?.senses),
+      visitorDark(policy, spaceId, state.document.state, senses),
     );
     return { version: 1, ...scope, places };
   }
@@ -764,16 +786,14 @@ export class PostgreSqlCommandOwner {
     if (glanced) return this.projectLook(glanced.read, context, glanced.sight);
     const read = await this.visitorRead(scope, context);
     const sight = await this.visitorSight(read);
-    // A visitor who has not joined read no possessions, so theirs is no place to keep.
-    if (sight.anchor !== null) kept?.looked(scope, read.state, sight);
+    kept?.looked(scope, read.state, sight.brought);
     return this.projectLook(read, context, sight);
   }
 
   /**
-   * What a look reads, from the place its owner keeps: who may look, where they are and what they
-   * know come from PostgreSQL, through the head the place stands at. Acts the place shows but has not
-   * written are waited for, so nobody is shown what could still fail. `undefined` when the memory does
-   * not hold the committed place: the look then reads it whole.
+   * What a look reads, from the place its owner keeps: PostgreSQL says only who may look. Acts the
+   * place shows but has not written are waited for, so nobody is shown what could still fail.
+   * `undefined` when the memory does not hold the committed place: the look then reads it whole.
    */
   private async glancedLook(
     scope: RuntimeScope,
@@ -791,78 +811,43 @@ export class PostgreSqlCommandOwner {
       this.reader.installedResources(authorization, scope, "policies"),
     );
     const { partitionId } = head;
-    const visitor = { ...scope, partitionId, worldMembershipId, personaId, watching };
-    const at = (through: bigint) =>
-      this.visitorStanding(authorization, visitor, installed.policy, through);
-    let through = head.headSequence;
-    let standing = await at(through);
-    // Again only when the visitor moved, or what their look must name changed, while it was read.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const { anchor, glanced } = standing;
-      const glance = kept.glance(scope, personaId, {
-        spaces: anchor === null ? [] : [anchor],
-        referenced: [...named, ...glanced],
-      });
-      if (
-        glance === undefined ||
-        glance.packContentHash !== installed.contentHash ||
-        glance.headSequence < through ||
-        (glance.headSequence === head.headSequence && glance.revision !== head.revision)
-      )
-        return undefined;
-      // Asked even of a glance at PostgreSQL's own head: another writer's act may have taken the
-      // sequence and revision an act in memory expected, whose write will then fail.
-      if (!(await kept.committed(glance))) return undefined;
-      if (glance.headSequence > through) {
-        through = glance.headSequence;
-        standing = await at(through);
-        if (standing.anchor !== anchor || standing.glanced.join("\n") !== glanced.join("\n"))
-          continue;
-      }
-      const { state } = glance;
+    const visitor = {
+      ...scope,
+      partitionId,
+      worldMembershipId,
+      personaId,
+      ...watchingFrom(watching, installed.policy),
+    };
+    await requireVisitor(this.client, authorization, visitor);
+    const self = { ...visitor, principalId: authorization.principalId };
+    const glance = kept.glance(scope, self, (visitors) => {
+      const standing = standingOf(installed.policy, visitorStanding(visitors, self), personaId);
       return {
-        read: {
-          authorization,
-          state: { document: { state }, coveredHeadSequence: through },
-          resources,
-          visitor,
-          watching,
-        },
-        sight: sightOf(installed.policy, state, standing, personaId, glance),
+        spaces: standing.anchor === null ? [] : [standing.anchor],
+        referenced: [...named, ...glancedThings(standing)],
       };
-    }
-    return undefined;
-  }
-
-  /** Where the visitor is and what they have sensed, through one head. */
-  private async visitorStanding(
-    authorization: ReturnType<typeof worldAuthorization>,
-    visitor: Parameters<typeof currentVisitorAnchor>[2],
-    policy: InstalledVisitorPolicy["policy"],
-    through: bigint,
-    anchored?: SpaceId | null,
-  ) {
-    const joined =
-      anchored === undefined
-        ? await currentVisitorAnchor(this.client, authorization, visitor, through)
-        : anchored;
-    // A watcher never joins: they stand where the pack lets visitors in, in the light others make.
-    const anchor = joined ?? (visitor.watching ? watcherPlace(policy) : null);
-    const changed = new Map<string, HeardChange>();
-    const history =
-      anchor !== null && usesVisitorSenses(policy)
-        ? await currentVisitorSenses(
-            this.client,
-            authorization,
-            visitor,
-            through,
-            undefined,
-            (_sequence, _time, { eventId }, spaceId, soundId, exit) =>
-              changed.set(eventId, { soundId, spaceId, exit }),
-          )
-        : undefined;
-    const standing = { anchor, history, changed };
-    return { ...standing, glanced: glancedThings(standing) };
+    });
+    if (
+      glance === undefined ||
+      glance.packContentHash !== installed.contentHash ||
+      glance.headSequence < head.headSequence ||
+      (glance.headSequence === head.headSequence && glance.revision !== head.revision)
+    )
+      return undefined;
+    // Asked even of a glance at PostgreSQL's own head: another writer's act may have taken the
+    // sequence and revision an act in memory expected, whose write will then fail.
+    if (!(await kept.committed(glance))) return undefined;
+    const { state, brought, headSequence } = glance;
+    return {
+      read: {
+        authorization,
+        state: { document: { state }, coveredHeadSequence: headSequence },
+        resources,
+        visitor,
+        watching,
+      },
+      sight: sightOf(installed.policy, state, glance.view, personaId, brought),
+    };
   }
 
   /**
@@ -906,20 +891,9 @@ export class PostgreSqlCommandOwner {
   /** Where the visitor is, what they hold and what they have found, at the read's partition head. */
   private async visitorSight(read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>) {
     const { authorization, state, installed, visitor } = read;
-    const view = await currentVisitorView(
-      this.client,
-      authorization,
-      visitor,
-      state.coveredHeadSequence,
-    );
-    const standing = await this.visitorStanding(
-      authorization,
-      visitor,
-      installed.policy,
-      state.coveredHeadSequence,
-      view.anchor,
-    );
-    return sightOf(installed.policy, state.document.state, standing, visitor.personaId, view);
+    const view = await this.reader.visitorView(authorization, visitor, state);
+    const { personaId } = visitor;
+    return sightOf(installed.policy, state.document.state, view, personaId, view.brought);
   }
 
   private async projectLook(

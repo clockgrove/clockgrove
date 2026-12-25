@@ -7,7 +7,6 @@ import { createHash } from "node:crypto";
 import {
   assembleContext,
   type ConversationParticipant,
-  computePayloadHash,
   type IngestionPorts,
   type IngestionWorkflowEnvelope,
   ingestionRequestId,
@@ -668,7 +667,8 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           (tenant_id,pack_id,pack_version,resource_kind,resource_id,resource_version,path,sha256,content)
         SELECT 'tenant-a','pack','1','policies','visitor',1,'policies/visitor.json',encode(sha256(content),'hex'),content
         FROM (SELECT convert_to('{"type":"clockgrove.visitor-policy","entities":[
-          {"id":"snack-dish","name":"Platter","group":"dishes","discoverBy":"touch"}
+          {"id":"snack-dish","name":"Platter","group":"dishes","discoverBy":"touch"},
+          {"id":"string","name":"Twine","discoverBy":"touch"}
         ]}','UTF8') AS content) policy;
         INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
           VALUES ('tenant-a','session-m3','principal-a','persona-a');
@@ -690,23 +690,30 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
       expect(await exact(participant, "session-m1", "cloud")).toEqual([]);
       expect(await exact(participant, "session-m1", "speaker")).toHaveLength(20);
       expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
-      const discovery = { kind: "discovered", personaId: "persona-a", objectId: "snack-dish" };
-      const recordDiscovery = (position: number, principalId: string | undefined, hash: string) =>
+      const recordFinder = (principalId: string, personaId: string, found = "snack-dish") =>
         sql(`
-        INSERT INTO clockgrove.events (
-          event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,stream_sequence,
-          partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,
-          principal_id,privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
-        VALUES ('dish-discovery-${position}','tenant-a','world-a','timeline-a','partition-a','space-a','stream-a',
-          ${position},${position},'visitor.sense',2,2,'command-a','correlation-a','principal-a','operator_evidence','${hash}',
-          '${JSON.stringify({ principalId, personaId: "persona-a", worldMembershipId: "world-membership-a" })}','{}',
-          '${JSON.stringify(discovery)}',convert_to('{"schemaVersion":2}','UTF8'));
+        INSERT INTO clockgrove.partition_state_rows (tenant_id,timeline_id,partition_id,collection,row_key,value)
+        VALUES ('tenant-a','timeline-a','partition-a','visitor',
+          '${JSON.stringify([principalId, "world-membership-a", personaId])}',
+          '["record",[["discoveries",["array",[["string","${found}"]]]]]]')
+        ON CONFLICT (tenant_id,timeline_id,partition_id,collection,row_key) DO UPDATE SET value=EXCLUDED.value;
       `);
-      await recordDiscovery(3, undefined, computePayloadHash(discovery));
+      await recordFinder("principal-a", "persona-b");
       expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
-      await recordDiscovery(4, "principal-a", "dish-hash");
+      await recordFinder("principal-a", "persona-a", "another-dish");
       expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
-      await recordDiscovery(5, "principal-a", computePayloadHash(discovery));
+      // A thing whose ID is a word of the stored form is found no sooner than any other.
+      const believeOf = (subject: string) =>
+        sql(`SET session_replication_role=replica;
+          UPDATE clockgrove.cognitive_events
+             SET payload=jsonb_set(payload,'{proposition,subject}','"${subject}"')
+           WHERE event_id IN (SELECT event_id FROM clockgrove.cognitive_search WHERE source_id='belief-x')`);
+      await believeOf("string");
+      expect(await exact(participant, "session-m3", "Twine")).toEqual([]);
+      await recordFinder("principal-a", "persona-a", "string");
+      expect(await exact(participant, "session-m3", "Twine")).toEqual([{ id: "belief-x" }]);
+      await believeOf("snack-dish");
+      await recordFinder("principal-a", "persona-a");
       expect(await exact(reader, "session-m2", "snack-dish")).toEqual([{ id: "belief-x" }]);
       expect(await exact(reader, "session-m2", "Platter")).toEqual([]);
       expect(await exact(participant, "session-m3", "Platter")).toEqual([{ id: "belief-x" }]);

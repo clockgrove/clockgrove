@@ -68,6 +68,19 @@ export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
 export * from "./visitor/amounts.js";
+export {
+  isPlaced,
+  placeBody,
+  recordDiscovery,
+  recordFlame,
+  recordHolder,
+  sensesOf,
+  standingIn,
+  visitorRoute,
+  visitorsOf,
+  type WorldVisitors,
+  withoutVisitorFacts,
+} from "./visitor/bodies.js";
 export { goingAlong, heldByCharacter } from "./visitor/characters.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";
 export * from "./visitor/effects.js";
