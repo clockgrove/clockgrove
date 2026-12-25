@@ -3,12 +3,16 @@
 // test-claim: A Wickerfold guest discovers only the open plots the visitor policy shows, and a plot
 //   harvest replays at the time it was decided.
 
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { recordedVisitorFact, replayCommons } from "@clockgrove/application";
 import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import {
   decideVisitorPlot,
+  decideVisitorTrade,
   emptyVisitorSenses,
+  resolveVisitorParty,
   resolveVisitorSource,
   sha256Hex,
 } from "@clockgrove/kernel";
@@ -16,17 +20,23 @@ import { createSimulatorPackPorts, runScenario } from "@clockgrove/simulator";
 import { buildWorldPack, decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
+import { writeQuietWickerfold } from "../../../packages/simulator/test/fixtures/quiet-wickerfold.js";
 import { describeScene } from "../src/actor-model.js";
 import { livingSceneOf } from "../src/observation.js";
-import { discoverableOpenPlots, visiblePlotSources } from "../src/visitor-plot.js";
+import {
+  discoverableOpenPlots,
+  visibleGrowersPlots,
+  visiblePlotSources,
+} from "../src/visitor-plot.js";
 
 // Wickerfold's open plots as the runtime reads them back: what a guest may discover, and a plot
 // fact replayed from the journal at the time it was decided.
 type Rec = Record<string, unknown>;
 const ports = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
-const files = await readPackDirectory(
-  path.resolve(import.meta.dirname, "../../../worlds/wickerfold"),
-);
+// Its growers have no working day, so a crop left alone is still there to read about.
+const directory = await mkdtemp(path.join(tmpdir(), "wickerfold-plot-reads-"));
+const files = await readPackDirectory(await writeQuietWickerfold(path.join(directory, "pack")));
+await rm(directory, { recursive: true });
 const source = sdkSource(files);
 const resource = (name: string) =>
   decodeResource(source.resources[`policies/${name}.json`]!, `policies/${name}.json`) as Rec;
@@ -168,6 +178,77 @@ it("tells a grower the ids and state its own tending commands need, and a strang
     "You carry wick.can-bettany, holding 10 water.",
     "Water is drawn, standing beside it, from wick.barrel-lane, wick.barrel-row.",
   ]);
+});
+
+it("shows a grower's plot, and takes its grower's name, only as the visitor's own senses do", async () => {
+  const state = await stateAt(200_000n);
+  type Sight = Parameters<typeof visiblePlotSources>[3];
+  const personaId = a.personaId as Sight["observer"]["personaId"];
+  const spaceId = a.spaceId as NonNullable<Sight["anchor"]>;
+  const claim = decideVisitorPlot(policy, state, a, { kind: "plot-claim", plotId: STILE });
+  if (!claim.ok) throw new Error(claim.reason);
+  const told = (id: string, change: Rec, found = false) => {
+    const map = parseVisitorPolicy({
+      ...visitors,
+      entities: (visitors.entities as Rec[]).map((entity) =>
+        entity.id === id ? { ...entity, ...change } : entity,
+      ),
+    });
+    const objectId = id as Sight["observer"]["senses"]["burning"][number];
+    const discoveries = found ? [{ kind: "discovered" as const, personaId, objectId }] : [];
+    const observer = { personaId, senses: { ...emptyVisitorSenses, discoveries } };
+    const partyOf = (operand: string) =>
+      resolveVisitorParty(map, { state, possessions: [] }, { ...observer, spaceId }, operand);
+    return {
+      plot: visibleGrowersPlots(policy, state, { contentHash: "h", policy: map }, observer).find(
+        (plot) => plot.id === "wick.plot-bettany",
+      ),
+      allow: (operand: string) =>
+        decideVisitorPlot(
+          policy,
+          claim.state,
+          { ...a, partyOf },
+          { kind: "plot-allow", plotId: STILE, personaId: operand, uses: ["water"] },
+        ),
+      offer: (to: string) =>
+        decideVisitorTrade(
+          policy,
+          claim.state,
+          { ...a, partyOf },
+          {
+            kind: "trade-offer",
+            to,
+            give: "water",
+            giveQuantity: 1,
+            want: "food",
+            wantQuantity: 1,
+          },
+        ),
+    };
+  };
+  const bettany = "wick.bettany";
+  const handle = expect.stringMatching(/^visitor-object-\d+$/u);
+  expect(told(bettany, {}).plot).toMatchObject({ growerId: bettany, cropId: "wick.crop-bettany" });
+  for (const id of [bettany, "wick.crop-bettany"])
+    for (const change of [{ discoverBy: "touch" }, { group: "folk" }])
+      expect(told(id, change).plot).toBeUndefined();
+  expect(told("wick.crop-bettany", { discoverBy: "touch" }, true).plot).toMatchObject({
+    growerId: bettany,
+    cropId: handle,
+  });
+
+  // An undiscovered grower answers to no id, so none confirms who tends the plot.
+  const hidden = told(bettany, { discoverBy: "touch" });
+  expect(hidden.allow(bettany)).toMatchObject({ code: "invalid-helper" });
+  expect(hidden.offer(bettany)).toMatchObject({ code: "unknown-party" });
+  // Found, it goes by its public handle.
+  const found = told(bettany, { discoverBy: "touch" }, true);
+  expect(found.plot).toMatchObject({ growerId: handle });
+  expect(found.offer(bettany)).toMatchObject({ code: "unknown-party" });
+  expect(found.allow(found.plot!.growerId)).toMatchObject({ code: "unwilling" });
+  expect(found.offer(found.plot!.growerId)).toMatchObject({
+    fact: { offer: { toActorId: bettany } },
+  });
 });
 
 it("lists and resolves a well only as the visitor's own senses show it", async () => {

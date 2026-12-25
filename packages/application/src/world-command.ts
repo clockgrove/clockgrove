@@ -42,6 +42,7 @@ import {
 import { continuationCommandId, type WorldContinuationRecord } from "./world-continuation.js";
 
 export { installedWorldBehaviorPack } from "./world-command/behavior.js";
+export { readsPossessions } from "./world-command/changes.js";
 export {
   TrustedCommandIdRefusedError,
   UtilityPrepared,
@@ -50,7 +51,8 @@ export {
   WorldRousedEarlierError,
   WorldTimeWorkPendingError,
 } from "./world-command/errors.js";
-export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
+export { LateChoices } from "./world-command/late-choices.js";
+export { visitorActKind } from "./world-command/play-time.js";
 export { eventSubject } from "./world-command/record.js";
 export { restoreWorldCommandValue } from "./world-command/run.js";
 export { type RuleFiringCommand, ruleCommandId } from "./world-command/trusted.js";

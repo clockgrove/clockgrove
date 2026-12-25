@@ -86,15 +86,20 @@ it("passes each night as a town passes it", { timeout: 300_000 }, async ({ onTes
         scope: (await guestScope(world.origin, token)) as typeof world.scope,
       });
       const townAt = async (throughMs: number) => {
-        const moved = await fetch(world.clock.advance, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${world.owner.credential}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ ...world.scope, throughMs }),
-        });
-        expect(await moved.json()).toMatchObject({ complete: true });
+        // A night holds more work than one advance does.
+        let moved: { complete?: boolean };
+        do {
+          const answered = await fetch(world.clock.advance, {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${world.owner.credential}`,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ ...world.scope, throughMs }),
+          });
+          expect(answered.status).toBe(200);
+          moved = (await answered.json()) as typeof moved;
+        } while (!moved.complete);
       };
       // What is due in the world's first moment comes before anyone, in the town as in a world born to one.
       await townAt(100_000);
@@ -106,18 +111,24 @@ it("passes each night as a town passes it", { timeout: 300_000 }, async ({ onTes
       /** The world's record and state, with every minted ID named by its first appearance. */
       const kept = async ({ scope: { worldId } }: Player) => {
         const rows = await truthOf(fixture)(
-          `SELECT (SELECT string_agg(jsonb_build_array(e.event_type, e.simulation_time, e.payload)::text, E'\\n'
+          `SELECT (SELECT string_agg(e.event_id || E'\\t' || jsonb_build_array(e.event_type, e.simulation_time, e.payload)::text, E'\\n'
                      ORDER BY e.partition_sequence)
                      FROM clockgrove.events e WHERE e.world_id = '${worldId}'
                       AND e.event_type <> 'ClockPolicyChanged')
                   || E'\\n' || s.document
              FROM clockgrove.partition_states s WHERE s.world_id = '${worldId}'`,
         );
+        const events = new Map(
+          rows.split("\n").map((row, at) => [row.split("\t", 1)[0], `event ${at}`]),
+        );
         const [, caseId] = /"caseId": "([^"]+)"/u.exec(rows)!;
         const names = new Map<string, string>();
         return (
           rows
+            .replace(/^[^\t\n]*\t/gmu, "")
             .replaceAll(caseId!, "the case")
+            // A wait takes a busy hour in more steps, since each may end it; what happens is the same.
+            .replace(/trusted:advance:[^"]+/gu, (id) => events.get(id) ?? "a step")
             // How long a model took to answer is the test machine's time, not the world's.
             .replace(/"latencyMs": \d+/gu, "")
             .replace(MINTED, (id) => {
@@ -128,7 +139,10 @@ it("passes each night as a town passes it", { timeout: 300_000 }, async ({ onTes
         );
       };
       const act = async ({ token }: Player, [tool, args]: readonly [string, object]) => {
-        const { error, value } = await call(tool, { token, ...args });
+        let { error, value } = await call(tool, { token, ...args });
+        // A long night outlasts one answer, which says how to ask for the rest.
+        while (value.outcome?.code === "world_catching_up")
+          ({ error, value } = await call("shared_retry", { token, retry: value.outcome.retry }));
         expect(value.outcome, JSON.stringify([tool, args, value])).toMatchObject({
           status: "committed",
         });

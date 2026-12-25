@@ -190,6 +190,7 @@ function sameRequest(left: WireRequest, right: WireRequest): boolean {
   return (
     left.manifest === right.manifest &&
     left.scenario === right.scenario &&
+    left.builtAs === right.builtAs &&
     paths.length === others.length &&
     paths.every(
       (path, index) => path === others[index] && left.resources[path] === right.resources[path],
@@ -249,9 +250,10 @@ export async function checkScenarios(
   ): Promise<ScenarioOutcome> => {
     const found: ConformanceProblem[] = [];
     const note = (check: string, detail: string) => found.push({ pack: pack.name, check, detail });
-    const request = toWireRequest({
+    const request = await toWireRequest({
       manifestBytes: pack.manifestBytes,
       resourceBytes: pack.resourceBytes,
+      media: pack.source.media,
       scenarioBytes: scenario.bytes,
     });
     const reused =

@@ -1,6 +1,6 @@
 import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
-import type { PlaceSeeds, VisitorSenses } from "@clockgrove/kernel";
+import { type PlaceSeeds, type VisitorSenses, withAmounts } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { withdrawal } from "../visitor/families.js";
@@ -38,7 +38,7 @@ export interface Visit {
  * gives to hold, what burns, what sounds, and whoever the world's perception policy names; for an act
  * on a plot or an offer, the goods of everyone it is between. The kernel's place adds every actor, and
  * what is inside the things the act names or those people hold. `undefined` for an act that makes or
- * removes things, and for a referee's, which read the world whole (`reads` of its family).
+ * removes things, as one that may divide an amount does, and for a referee's, which read the world whole (`reads` of its family).
  */
 export function visitorPlace(
   { admitted, installed: { policy } }: Visit,
@@ -112,12 +112,14 @@ export function runVisit(
   const { inputs } = request.authorityDecision;
   const { commandId } = request.command;
   const { spaceId } = decided;
+  // What acts divided off or made is named and handled like the pack's own things.
+  const policy = withAmounts(installed.policy, behavior.policy.amounts, state);
   const act: VisitorAct = {
     request,
     locked,
     behavior,
-    installed,
-    policy: installed.policy,
+    installed: { ...installed, policy },
+    policy,
     state,
     current: { state, possessions: locked.holdings?.possessions ?? [] },
     senses,

@@ -1,7 +1,11 @@
 import type { UtilityDecisionResolution } from "@clockgrove/kernel";
 
 export class UtilityPrepared extends Error {
-  constructor(readonly resolve: () => Promise<readonly UtilityDecisionResolution[]>) {
+  constructor(
+    readonly resolve: () => Promise<readonly UtilityDecisionResolution[]>,
+    /** The answers were held before the step: nothing is spent, so a later try may take it over. */
+    readonly held: boolean,
+  ) {
     super("Utility choices prepared");
   }
 }

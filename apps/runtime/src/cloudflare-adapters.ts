@@ -32,7 +32,6 @@ import {
   type EventlessContinuationCommit,
   emitModerationJudgement,
   ForkRefusedError,
-  type HeldChoice,
   INGESTION_STEP_RETRIES,
   type IngestionWorkflowEnvelope,
   type InternalGrantView,
@@ -896,9 +895,14 @@ export class SpaceDO extends OwnerAdapter {
   protected readonly sceneDelivery = new SceneDelivery<SceneReadAuthority>(
     (attachment) => this.authorizeScene(attachment),
     async (attachment, authority, from) => {
-      return this.admit({ kind: "inspect", scope: authority.scope }, authority.scope, () =>
-        this.readScene(attachment, authority, from),
+      const result = await this.admit(
+        { kind: "inspect", scope: authority.scope },
+        authority.scope,
+        () => this.readScene(attachment, authority, from),
       );
+      // A batch commits beside this read: the feed needs the cues of every event the read saw.
+      if (result.stored) await this.place?.journal.notified(result.stored.coveredHeadSequence);
+      return result;
     },
     (error) =>
       this.logger.log(
@@ -1983,8 +1987,8 @@ export class SpaceDO extends OwnerAdapter {
   }
   /** Where time moves with play, what models answered after the step that asked went on. */
   private readonly lateChoices = new LateChoices((work) => this.state.waitUntil(work), {
-    get: (actorId) => this.state.storage.get<HeldChoice | null>(`late-choice:${actorId}`),
-    put: (actorId, held) => this.state.storage.put(`late-choice:${actorId}`, held),
+    get: (actorId) => this.state.storage.get<string | null>(`late-choice:${actorId}`),
+    put: (actorId, choice) => this.state.storage.put(`late-choice:${actorId}`, choice),
   });
   /** Uses the configured provider in production. Native tests supply a scripted decision adapter. */
   protected utilityAdapter(): DecisionAdapter | undefined {
@@ -2101,7 +2105,12 @@ export class SpaceDO extends OwnerAdapter {
                 this.scheduleConsolidationPass(result),
               ]),
         ]);
-        if (newlyCommitted && result.outcome !== "rejected" && this.state.getWebSockets?.().length)
+        if (
+          newlyCommitted &&
+          result.outcome !== "rejected" &&
+          this.state.getWebSockets?.().length
+        ) {
+          const collected = this.pendingCues.length;
           collectSceneCues(
             this.pendingCues,
             SCENE_SOCKET_BOUNDS.perSpace,
@@ -2109,6 +2118,8 @@ export class SpaceDO extends OwnerAdapter {
             input,
             startingThings,
           );
+          this.sceneDelivery.cues.add(this.pendingCues.slice(collected));
+        }
       },
     };
   }

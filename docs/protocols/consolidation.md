@@ -183,6 +183,7 @@ and retains the previous head’s `episodeId` and `evidence`. It adds these memb
 | Member | Meaning |
 |---|---|
 | `consolidationId` | Optional for maintenance, required for a `consolidated` revision; names its consolidation event |
+| `lastEvidence` | `{simulationTime, revision, epistemic}`: when, by which journal event and how the holder last learned what the belief rests on. A judged proposal carries it too. Absent when the manifest's `maintenance` lacks `keepsEvidence`: an older job, which replays as it was. |
 | `evidenceStatus` | `contradicted` when decay or summary inherits a contradicted belief. The decision reads it as contradicted until new evidence changes it. |
 | `revisionSummary` | Present exactly for `consolidated`: `{count, firstRevisionId, lastRevisionId, netConfidenceChange, revisionIds}` |
 

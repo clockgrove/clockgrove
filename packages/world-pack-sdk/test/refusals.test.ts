@@ -306,6 +306,11 @@ function addBeliefPolicy({ docs, manifest }: Context, fields: Json, path = "poli
   });
 }
 
+function addDeedPolicy({ docs, manifest }: Context, fields: Json, path = "policies/deeds.json") {
+  docs[path] = { type: "clockgrove.deed-policy", schemaVersion: 1, ...fields };
+  manifest.policies.push({ id: `unit.deeds${manifest.policies.length}`, version: 1, path });
+}
+
 function addRelationshipPolicy(
   { docs, manifest }: Context,
   fields: Json,
@@ -713,6 +718,24 @@ const cases: Case[] = [
     (c) => {
       addRelationshipPolicy(c, {});
       addRelationshipPolicy(c, {}, "policies/relationship2.json");
+    },
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].belongings[0].ownerId",
+    (c) => addDeedPolicy(c, { belongings: [{ objectId: "unit.actor", ownerId: "unit.nobody" }] }),
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].regard.took.fadesOverMs",
+    (c) => addDeedPolicy(c, { regard: { took: { trust: -1, fadesOverMs: 0 } } }),
+  ],
+  [
+    "DUPLICATE_POLICY",
+    "manifest.policies[3]",
+    (c) => {
+      addDeedPolicy(c, {});
+      addDeedPolicy(c, {}, "policies/deeds2.json");
     },
   ],
   [

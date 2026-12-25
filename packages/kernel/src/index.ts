@@ -4,6 +4,7 @@ export * from "./cognition/beliefs.js";
 export * from "./cognition/compiled-policy.js";
 export * from "./cognition/consolidation.js";
 export * from "./cognition/decision-distillation.js";
+export * from "./cognition/deeds.js";
 export * from "./cognition/episodes.js";
 export * from "./cognition/fold.js";
 export * from "./cognition/maintenance.js";
@@ -23,6 +24,7 @@ export {
   worldPerceptions,
 } from "./cognition/perceptions.js";
 export * from "./cognition/policy-counterfactual.js";
+export * from "./cognition/regard.js";
 export * from "./cognition/relationships.js";
 export * from "./cognition/teaching-choice.js";
 export * from "./deterministic-id.js";
@@ -50,6 +52,7 @@ export {
   DWELL_SCHEDULE_KIND,
   type DwellPayload,
   dwellScheduleId,
+  spentDwells,
 } from "./spatial/dwell.js";
 export * from "./spatial/index-port.js";
 export { movementIdFor, planMovement } from "./spatial/movement.js";
@@ -63,7 +66,8 @@ export * from "./systems/wellbeing/index.js";
 export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
-export { isCharacter } from "./visitor/characters.js";
+export * from "./visitor/amounts.js";
+export { heldByCharacter, isCharacter } from "./visitor/characters.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";
 export * from "./visitor/effects.js";
 export * from "./visitor/families.js";
@@ -97,6 +101,7 @@ export {
   type HolderLookup,
   type InView,
   mediumNeedsSight,
+  resolveVisitorParty,
   resolveVisitorSource,
   resolveVisitorTarget,
   type VisibleMediaScope,
@@ -128,4 +133,5 @@ export {
 } from "./visitor/things.js";
 export * from "./visitor/ways.js";
 export * from "./visitor/witnesses.js";
+export { heldBy } from "./world/things.js";
 export * from "./world.js";

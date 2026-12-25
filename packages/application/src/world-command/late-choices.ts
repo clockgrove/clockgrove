@@ -1,25 +1,21 @@
 import type { UtilityPick } from "./types.js";
 
-/** A model's answer to a character's question, kept until a step has recorded it. */
-export interface HeldChoice {
-  readonly choice: string;
-  /** The command that asked, so a step forgets only the answer it took. */
-  readonly askedBy: string;
-}
-
 /** Where answers are kept: with the world's owner, so that they outlast its restarts. */
 export interface HeldChoices {
-  get(actorId: string): Promise<HeldChoice | null | undefined>;
+  get(actorId: string): Promise<string | null | undefined>;
   /** `null` once a step has recorded it. */
-  put(actorId: string, held: HeldChoice | null): Promise<void>;
+  put(actorId: string, choice: string | null): Promise<void>;
 }
+
+type Subject = Parameters<UtilityPick>[0];
 
 /**
  * Model answers in a world whose time moves with play. No step waits for a model: a character does
  * what the built-in choice says, and the model's answer, once it comes, is held for that character's
- * next decision, whose step records it like any other. An answer is held until that step is on the
- * record. One the next decision doesn't offer is dropped, and one still awaited when the owner
- * restarts never comes, as if the model had not answered.
+ * next decision, whose step records it like any other. The model is asked again only once that step is
+ * on the record, so a character has one answer or one call at a time, and a step that failed finds the
+ * same answer when it is tried again. An answer the next decision doesn't offer is dropped, and one
+ * still awaited when the owner restarts never comes, as if the model had not answered.
  */
 export class LateChoices {
   readonly #asking = new Set<string>();
@@ -32,30 +28,40 @@ export class LateChoices {
 
   /** `ask`, answered at once with what the model said to the character's last question. */
   pick(ask: UtilityPick): UtilityPick {
-    const taken = new Map<string, HeldChoice>();
+    const took = new Map<string, Subject>();
     // One call at a time: each spends from the step's budget before the next asks what is left.
     let earlier: Promise<void> = Promise.resolve();
-    const pick: UtilityPick = async (subject) => {
-      const { actorId, options } = subject.record;
-      const held = await this.held.get(actorId);
-      if (held) taken.set(actorId, held);
-      if (!this.#asking.has(actorId)) {
-        this.#asking.add(actorId);
-        const { commandId } = subject;
-        earlier = earlier
-          .then(() => ask(subject))
-          .then((choice) =>
-            choice ? this.held.put(actorId, { choice, askedBy: commandId }) : undefined,
-          )
-          .catch(() => undefined)
-          .finally(() => this.#asking.delete(actorId));
-        this.background(earlier);
-      }
-      return held && options.some(({ key }) => key === held.choice) ? held.choice : null;
+    const askFor = (subject: Subject) => {
+      const { actorId } = subject.record;
+      if (this.#asking.has(actorId)) return;
+      this.#asking.add(actorId);
+      earlier = earlier
+        .then(() => ask(subject))
+        .then((choice) => (choice ? this.held.put(actorId, choice) : undefined))
+        .catch(() => undefined)
+        .finally(() => this.#asking.delete(actorId));
+      this.background(earlier);
     };
-    pick.recorded = async () => {
-      for (const [actorId, { askedBy }] of taken)
-        if ((await this.held.get(actorId))?.askedBy === askedBy) await this.held.put(actorId, null);
+    const pick: UtilityPick = async (subject) => {
+      const { actorId } = subject.record;
+      if (this.#asking.has(actorId)) return null;
+      const choice = await this.held.get(actorId);
+      if (!choice) {
+        askFor(subject);
+        return null;
+      }
+      took.set(actorId, subject);
+      return choice;
+    };
+    pick.recorded = async (decisions) => {
+      // One the menu didn't offer is recorded as invalid, and is used up too.
+      const used = decisions.filter(({ status }) => status === "picked" || status === "invalid");
+      for (const actorId of new Set(used.map((decision) => decision.actorId))) {
+        await this.held.put(actorId, null);
+        // A step whose answers an earlier owner recorded has no question to ask here: the next does.
+        const subject = took.get(actorId);
+        if (subject) askFor(subject);
+      }
     };
     return pick;
   }

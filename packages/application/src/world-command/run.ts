@@ -12,7 +12,7 @@ import { CanonicalNodeError, decodeCanonicalNode } from "../canonical-node.js";
 import { RULE_CONTROL_CHANGED } from "../event-registry.js";
 import type { JournalExecuteRequest } from "../journal.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
-import { encodeUtilityDecisions } from "../replay.js";
+import { decodeUtilityDecisions, encodeUtilityDecisions } from "../replay.js";
 import type { RuleControl } from "../rule-controls.js";
 import { BranchRefusedError } from "../timeline-branches.js";
 import {
@@ -144,10 +144,12 @@ export async function runWorldCommand(
       pick ??= run(behavior.policy.utility);
     return pick;
   };
+  let decided: unknown;
   const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
       (locked) => {
+        decided = locked.utilityAnswer;
         if (
           changesetId !== undefined &&
           (!locked.physicalBranch || !locked.branchAuthoringAuthorized)
@@ -266,7 +268,8 @@ export async function runWorldCommand(
     await ports.journal.recordRefereeAnswer(journalRequest, answer);
     return execute();
   });
-  await pick?.recorded?.();
+  if (decided !== undefined && result.outcome !== "rejected")
+    await pick?.recorded?.(decodeUtilityDecisions(decided).map(({ record }) => record));
   return {
     commandId: command.commandId,
     outcome: result.outcome === "rejected" ? "rejected" : "committed",

@@ -19,7 +19,9 @@ Its [revisions](beliefs.md) differ from other relations' in two ways. One firsth
 confidence to 0 and the status to `contradicted`. A later telling may revive a contradicted belief.
 
 Beliefs still held reach a decision as `learnedCognition.whereabouts`, apart from `entries`: at most
-64 an actor, highest confidence first.
+64 an actor, highest confidence first. Of a thing it believes [taken or
+broken](deeds.md#answers-and-choices), only those learned from that deed or since,
+not counting upkeep.
 
 ## The wants
 

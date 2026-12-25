@@ -47,7 +47,13 @@ import {
 } from "./engine-telemetry.js";
 import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
-import { MEDIUM_KINDS, OPEN_WITHIN_S, worldDigest } from "./media-desk.js";
+import {
+  carriesAsset,
+  MEDIUM_KINDS,
+  OPEN_WITHIN_S,
+  sendFields,
+  worldDigest,
+} from "./media-desk.js";
 import { MEDIA_GONE_ROUTE } from "./media-gone.js";
 import {
   PERSONAL_DETAILS_HEADER,
@@ -1403,9 +1409,12 @@ export function openPrivateGames(options: {
     if (!player || player.callerKind === "service") return json({ error: "invalid-token" }, 401);
     const viewer = await viewerId(player);
     let value: unknown;
-    try {
-      value = JSON.parse((await body(request, MAX_COMPLETION)) ?? "");
-    } catch {}
+    // A sent file is the body, and is left unread: what it is comes in the address.
+    if (route === "send") value = sendFields(request.url);
+    else
+      try {
+        value = JSON.parse((await body(request, MAX_COMPLETION)) ?? "");
+      } catch {}
     if (!value || typeof value !== "object" || Array.isArray(value))
       return json({ error: "invalid-body" }, 400);
     // A deployed world hosts no owner inspection: there the verified token itself names its owner.
@@ -1439,7 +1448,10 @@ export function openPrivateGames(options: {
             world: { tenantId, worldId },
             allowed: allowedMedia,
             granted: await grantedMedia(verifier, credential, player.issuer),
-            authored: (thing) => authoredMedia(entities, thing) ?? { words: "" },
+            authored: (thing) => {
+              const media = authoredMedia(entities, thing) ?? { words: "" };
+              return { ...media, carried: carriesAsset(entities, media.assetId) };
+            },
             bringing,
             fresh: (pass, thing) => freshPlay(pass, gameId, viewer, thing),
           },
@@ -1470,6 +1482,7 @@ export function openPrivateGames(options: {
         route,
         value as Record<string, unknown>,
         { gameId, viewer, owner },
+        { body: request.body, length: request.headers.get("content-length") },
       );
       stored();
       return json(answer, status);

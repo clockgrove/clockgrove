@@ -48,6 +48,7 @@ import {
   NO_METRICS,
   PartitionStateIntegrityError,
   RefereePrepared,
+  readsPossessions,
   recordMetric,
   stateRowChanges,
   UtilityPrepared,
@@ -658,15 +659,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               >;
             }
           }
-          if (
-            request.command.type.startsWith("containment.") ||
-            request.command.type === "object.retire" ||
-            request.command.type === "object.create" ||
-            request.command.type === "world.space.move" ||
-            request.command.type.startsWith("world.component.") ||
-            request.command.type.startsWith("world.entity.") ||
-            learning?.possessions
-          ) {
+          if (readsPossessions(request.command) || learning?.possessions) {
             visitor = {
               holdings: {
                 possessions: await possessionsAt(
@@ -777,7 +770,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         if (append instanceof UtilityPrepared) {
           const claim = await this.client.query(
             `UPDATE clockgrove.command_receipts SET utility_dispatch=$3::jsonb
-              WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND utility_dispatch IS NULL
+              WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND utility_answer IS NULL
+                AND (utility_dispatch IS NULL OR utility_dispatch=$3::jsonb AND $4)
               RETURNING command_id`,
             [
               request.authorization.tenantId,
@@ -786,7 +780,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 route: request.route,
                 principalId: request.authorization.principalId,
                 authorityDecisionId: request.authorityDecision.authorityDecisionId,
+                ...(append.held && { held: true }),
               }),
+              append.held,
             ],
           );
           if (!claim.rows.length) throw new Error("Utility dispatch already claimed");

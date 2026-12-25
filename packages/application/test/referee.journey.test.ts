@@ -466,6 +466,8 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
       e.objectId === objectId
         ? {
             ...e,
+            // The last of a group that acts.
+            resource: { kind: "sheep", quantity: 1 },
             lifecycle: { status: "active" },
             needs: {
               hunger: 0,
@@ -712,4 +714,6 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
     },
   );
   expect(replayed.state).toEqual(live.state);
+  const last = replayed.state.entities.find((entity) => entity.objectId === objectId);
+  expect(last?.resource).toEqual({ kind: "sheep", quantity: 0 });
 });

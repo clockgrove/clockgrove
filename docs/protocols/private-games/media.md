@@ -4,10 +4,10 @@ Where the pack's [bringing rules](../../../packages/world-pack-sdk/docs/visitors
 allow it and the world has a [media desk](../media-desk.md), hosted or in `pnpm dev:world`, a player
 brings their own photo or recording into their game. The desk's routes are the shared world's
 ([Routes](../media-desk.md#routes)) at `POST /v1/private-games/{gameId}/media/{route}`, `route` being
-`status`, `consent`, `ticket`, `report`, `receipt`, `collect`, `open`, `file` or `erase`, with the same
-bodies without the four scope ids: `{"version": 1, …}`. Over `/mcp` they are `game_media`,
-`game_media_page`, `game_media_bring` and `game_media_delete`. A world without a desk answers 503
-`media_desk_off`. Caves and expeditions take nothing in, so they give no ticket.
+`status`, `consent`, `send`, `collect`, `open`, `file` or `erase`, with the same fields without the
+four scope ids. A player in the game [sends a file](../media-desk.md#sending-a-file) with their own token.
+Over `/mcp` they are `game_media`, `game_media_send` (the app's alone), `game_media_bring` and
+`game_media_delete`. A world without a desk answers 503 `media_desk_off`. Caves and expeditions take nothing in.
 
 The desk knows a player as `game:<game id>:<player id>`, so an item and its receipt belong to one
 game. The rules' `perVisitor` and `worldTotal` count within that game.
@@ -28,7 +28,7 @@ game. The answer has `media: {objectId, medium, mediaId?, words?, assetId?}` and
 play of that thing, else 404 `media_not_opened`. A brought thing's `mediaId` as `thing`
 gets the words of any play of the caller's own. It gives `file` only for that last act, with the `pass` the
 play's `media` gave, which lasts five minutes. Another's file opens only while its bringer's yes is
-to the notice as it stands. `POST …/media/file` gives the file itself to the same request, or to one
+to the notice as it stands; the author's, whose pack carries it, needs no yes. `POST …/media/file` gives the file itself to the same request, or to one
 with the caller's own `item` in place of `thing` and `pass`, each time decided anew.
 `act` over `/mcp` asks both and adds the answer to `media`, with the picture or sound in its own answer;
 a repeated `key` gets all the words still, or none once the item is deleted.
@@ -64,12 +64,12 @@ runs with `by` `desk` ([how the world learns](../media-desk.md#when-the-desk-del
 
 **When the game expires**, its words go with it in the same transaction, and each file the desk
 still keeps is queued. The desk is asked until it confirms, after a minute, then twice as long each
-time up to a day. An upload the player never collected, from the page or sent straight to the desk,
-is erased too: 23 hours after the ticket, or whenever the desk is next reached, it tells the world
-which item the ticket gave. The Durable Object's alarm does this hosted; the running process, once a minute, in
+time up to a day. An upload the player never collected
+is erased too: 23 hours after it was sent, or whenever the desk is next reached, it tells the world
+which item the upload gave. The Durable Object's alarm does this hosted; the running process, once a minute, in
 `pnpm dev:world`.
 
 An item has one owner, so the world owner's copy of a game something was brought into answers 409
 `media-brought`.
 
-[word-budget]: # (840)
+[word-budget]: # (850)

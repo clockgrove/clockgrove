@@ -1,8 +1,11 @@
 // test-tier: 0
 // test-seconds: 0.5
 // test-claim: A guest's MCP client is told the instructions, tools, schemas, descriptions and
-//   events main told it, byte for byte and in the same order, on both protocol versions
+//   events main told it, byte for byte and in the same order, on both protocol versions, and every
+//   act the shared tools send has a length
 
+import { visitorActKind } from "@clockgrove/application";
+import { VISITOR_ACT_KINDS } from "@clockgrove/kernel";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect, it } from "vitest";
@@ -78,4 +81,22 @@ it("lets shared_retry resend exactly the commands the shared tools declare", () 
     "visitor.wait",
     "visitor.whisper",
   ]);
+});
+
+it("gives every act the shared tools send a length where time moves with play", async () => {
+  const { tools } = (await surface("2026-07-28"))["tools/list"] as {
+    tools: { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[];
+  };
+  const choices = (tool: string, field: string) =>
+    tools.find(({ name }) => name === tool)!.inputSchema.properties[field]!.enum!;
+  const payloads: Record<string, unknown[]> = {
+    "visitor.commons": choices("shared_commons", "kind").map((kind) => ({ action: { kind } })),
+    "visitor.mobility": choices("shared_carry", "act").map((kind) => ({ action: { kind } })),
+    "visitor.use": choices("shared_use", "use").map((use) => ({ use })),
+    "visitor.ask": choices("shared_ask", "act").map((kind) => ({ action: { kind } })),
+  };
+  // A wait's length is what its player asks for.
+  for (const type of [...retryableCommands].filter((type) => type !== "visitor.wait"))
+    for (const payload of payloads[type] ?? [{}])
+      expect(VISITOR_ACT_KINDS).toContain(visitorActKind(type, payload));
 });

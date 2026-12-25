@@ -379,7 +379,7 @@ export function runKernel(
         } else decisions.push({ ...subject, record });
       }
       return decisions;
-    });
+    }, pick.recorded !== undefined);
   }
   const judged = goneAsPromised(result.events, () => result.place ?? basis.state());
   const possessionChange =
@@ -391,6 +391,7 @@ export function runKernel(
       thingsOf(basis),
       locked.holdings,
       judged,
+      request.command.type === "world.advance",
     );
   if (
     possessionChange ||

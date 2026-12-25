@@ -1,5 +1,6 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  amountKind,
   deriveComfort,
   type UseCondition,
   type WorldBehaviorPolicy,
@@ -8,8 +9,14 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { worldContinuousAt } from "../../world/continuous.js";
+import { takesLast, useTakes } from "../amounts.js";
 import { isCharacter, personName, promisedDenial } from "../characters.js";
-import { replayVisitorUse, type TendingUse, visitorUseDenial } from "../effects.js";
+import {
+  type RecordedUse,
+  replayVisitorUse,
+  type TendingUse,
+  visitorUseDenial,
+} from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorSenses } from "../knowledge.js";
 import { bodyKind, type CarryingMap, visitorFact } from "../loads.js";
@@ -133,7 +140,7 @@ export function decideVisitorTending(
   const was = target.useCondition;
   const settled = (
     condition: UseCondition | undefined,
-    toolCondition?: UseCondition,
+    used: Pick<RecordedUse, "toolCondition" | "toolLost"> = {},
     events: readonly FedEvent[] = [],
   ) => {
     const transition = {
@@ -142,7 +149,7 @@ export function decideVisitorTending(
       targetId,
       use,
       ...(condition && { condition }),
-      ...(toolCondition && { toolCondition }),
+      ...used,
     } as const;
     return { ok: true, transition, events, state: replayVisitorUse(state, transition) } as const;
   };
@@ -159,22 +166,33 @@ export function decideVisitorTending(
   if (tool.useCondition?.broken || tool.useCondition?.consumed)
     return refuse("unusable", "Broken or consumed objects cannot be used.");
   const kind = bodyKind(target);
-  const usedUp = { ...tool.useCondition, consumed: true as const };
-  // Food eaten and a bandage bound on are consumed, under whatever the pack asks of that.
+  // A part an act made of an amount has no facts of its own, only what its kind declares.
+  const amount = amountKind(policy, tool.resource?.kind);
+  const says = (fact: "food" | "feeds" | "serves") =>
+    visitorFact(policy, toolId, fact) ?? amount?.[fact];
+  if (amount && tool.resource!.quantity === 0) return refuse("unusable", "There is none left.");
+  const toolLost = useTakes(policy, "consume", tool);
+  const consumed = { ...tool.useCondition, consumed: true as const };
+  const usedUp = {
+    ...(toolLost && { toolLost }),
+    ...((!toolLost || takesLast(tool, toolLost)) && { toolCondition: consumed }),
+  };
+  // Food eaten and a bandage bound on are consumed, under whatever the pack asks of that; of an
+  // amount, one is.
   const spent = () =>
     visitorUseDenial(policy, state, senses, tool.useCondition, {
       targetId: toolId,
       spaceId,
       use: "consume",
-      condition: usedUp,
+      ...(toolLost ? { lost: toolLost } : { condition: consumed }),
     });
   if (use === "feed") {
-    const food = visitorFact(policy, toolId, "food");
+    const food = says("food");
     if (typeof food !== "string") return refuse("tool-unsupported", "That is not food.");
     const eats = visitorFact(policy, kind, "eats");
     if (!Array.isArray(eats) || !eats.includes(food))
       return refuse("declined", `${who} does not eat ${food}.`);
-    const feeds = visitorFact(policy, toolId, "feeds");
+    const feeds = says("feeds");
     const events = fed(
       state,
       behavior,
@@ -187,9 +205,11 @@ export function decideVisitorTending(
     if (kept) return kept;
     return settled(was, usedUp, events);
   }
-  const serves = visitorFact(policy, toolId, "serves");
+  const serves = says("serves");
   if (use === "lead") {
     if (serves !== "lead") return refuse("tool-unsupported", "That will not serve as a lead.");
+    // One amount can go into another, or be used up, and whoever was on it could not be let off.
+    if (amount) return refuse("tool-unsupported", "One of many will not serve as a lead.");
     if (was?.lead) return refuse("already-led", `${who} is on a lead already.`);
     if (state.entities.some(({ useCondition }) => useCondition?.lead === toolId))
       return refuse("unusable", "That lead is on another already.");

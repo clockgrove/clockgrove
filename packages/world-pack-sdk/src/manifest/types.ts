@@ -108,7 +108,11 @@ export interface AiDisclosurePolicy {
 export const PERCEPTION_POLICY_TYPE = "clockgrove.perception-policy";
 export const BELIEF_POLICY_TYPE = "clockgrove.belief-policy";
 export const RELATIONSHIP_POLICY_TYPE = "clockgrove.relationship-policy";
-export { CONSOLIDATION_POLICY_TYPE, DISCLOSURE_POLICY_TYPE } from "@clockgrove/contracts";
+export {
+  CONSOLIDATION_POLICY_TYPE,
+  DEED_POLICY_TYPE,
+  DISCLOSURE_POLICY_TYPE,
+} from "@clockgrove/contracts";
 export const CAPABILITY_KINDS = [
   "inspect",
   "embodied-dialogue",
@@ -297,5 +301,7 @@ export interface ValidatedWorldPack {
   readonly facts?: readonly PlainFactRecord[];
   /** `manifest.elementClasses` when not empty, sorted by material. */
   readonly elementClasses?: readonly ElementClassRecord[];
+  /** The files the pack carries for its things' media, sorted by asset id; absent when none. */
+  readonly mediaFiles?: readonly import("../media-files.js").PackMediaFile[];
   readonly definitions: PackDefinitions;
 }

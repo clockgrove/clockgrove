@@ -1,12 +1,7 @@
 // test-tier: 0
 // test-seconds: 10
-// test-claim: Where time moves with play a step commits while a character's model is still answering, the next step records the late answer as its input even after a restart, that step replays exactly with no model, and nobody outside can take a step.
-import {
-  type HeldChoice,
-  LateChoices,
-  replayUtilityCommand,
-  worldStateHash,
-} from "@clockgrove/application";
+// test-claim: Where time moves with play a step commits while a character's model is still answering, the next step records the late answer as its input even after a restart and a failed try, that step replays exactly with no model, and nobody outside can take a step.
+import { LateChoices, replayUtilityCommand, worldStateHash } from "@clockgrove/application";
 import {
   decodeBrowserScope,
   decodeCanonicalNode,
@@ -64,11 +59,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
         [`vercel-ai-gateway/${model}`]: Array(8).fill(answer),
       });
       const asking: Promise<void>[] = [];
-      const kept = new Map<string, HeldChoice | null>();
+      const kept = new Map<string, string | null>();
       const choices = () =>
         new LateChoices((work) => void asking.push(work), {
           get: async (actorId) => kept.get(actorId),
-          put: async (actorId, held) => void kept.set(actorId, held),
+          put: async (actorId, choice) => void kept.set(actorId, choice),
         });
       const policy = declaredFromPack(world.behavior.policy);
       const utility = {
@@ -84,6 +79,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       };
       const pack = { ...world.behavior, policy: { ...world.behavior.policy, utility } };
       let initial: WorldKernelInput | undefined;
+      let failing: "taken" | "kept" | undefined;
       class DeclaredOwner extends PostgreSqlCommandOwner {
         override behaviorPorts(...args: Parameters<PostgreSqlCommandOwner["behaviorPorts"]>) {
           const ports = super.behaviorPorts(...args);
@@ -92,6 +88,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
             behavior: { ...ports.behavior, behaviorFor: async () => pack },
             kernel: (input: WorldKernelInput) => {
               initial ??= input;
+              // The step has taken its answers, or also kept them with its receipt, and isn't recorded.
+              const answers = input.utilityAnswers;
+              if (answers && failing === (typeof answers[0] === "string" ? "taken" : "kept"))
+                throw new Error("the owner is gone");
               return executeWorldKernel(input);
             },
           };
@@ -166,6 +166,22 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const [late] = await step(320_000n);
         expect(late).toMatchObject({ status: "picked", modelChoice: "stay:", choice: "stay:" });
         await Promise.all(asking);
+
+        // A step that took an answer fails. Nobody asks for a newer one, and the next owner's try
+        // records the same.
+        const calls = scripted.calls.length;
+        const answers = new Map(kept);
+        for (failing of ["taken", "kept"] as const) {
+          await expect(step(480_000n)).rejects.toThrow("the owner is gone");
+          await Promise.all(asking);
+          expect(scripted.calls).toHaveLength(calls);
+          expect(kept).toEqual(answers);
+        }
+        failing = undefined;
+        const [again] = await step(480_000n);
+        expect(again).toMatchObject({ status: "picked", modelChoice: "stay:" });
+        expect(answers.get(again!.actorId as string)).toBe("stay:");
+        expect(kept.get(again!.actorId as string)).toBeNull();
       });
     });
   },

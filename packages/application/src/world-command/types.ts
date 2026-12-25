@@ -301,8 +301,11 @@ export interface WorldPerceptionSource {
 
 export interface UtilityPick {
   (subject: UtilityDecisionResolution): Promise<string | null | undefined>;
-  /** The step that took these choices is on the record, with them as its input. */
-  recorded?(): Promise<void>;
+  /**
+   * The step is on the record, with these decisions as its input. Only a pick that answers with what
+   * was held before the step, and so spends nothing in it, has this.
+   */
+  recorded?(decisions: readonly UtilityDecisionResolution["record"][]): Promise<void>;
 }
 
 export interface WorldCommandPorts {

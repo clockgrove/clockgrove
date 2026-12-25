@@ -30,20 +30,21 @@ world, since nobody plays in it.
 Each kind of act has a length. The defaults are the `lengths` of each
 [family of act](../../packages/kernel/docs/visitor-families.md), and a pack's
 [`actLengths`](../../packages/world-pack-sdk/docs/visitors.md#act-lengths-and-what-rouses-a-player)
-changes them, except for talk, showing, listening and touching, which never take time.
+changes them, except for talk, sounds, showing, listening and touching, which never take time.
 
 | What | Takes |
 | --- | --- |
 | Looking around, `why`, a recap, a notebook, a hint | Nothing, and leaves nothing on the record |
-| Saying, whispering, showing, listening, touching, joining, leaving | Nothing. Whoever could perceive it does; what a close look finds stays the visitor's own |
-| Any other accepted act | Its length: by default 10 s for handling a thing, 1 min for most, 3 min for watering, 1 h for building |
+| Saying, asking, whispering, making a sound, showing, listening, touching, joining, leaving | Nothing. Whoever could perceive it does; what a close look finds stays the visitor's own |
+| Any other accepted act | Its length: by default 10 s for handling a thing or an amount, 1 min for most, 3 min for watering, 1 h for building |
 | A try that was ruled on and changed nothing | Its length |
 | Words that became another act | That act's length only |
 | A refusal, or an answer that it can't be done here or wasn't understood | Nothing |
 
 The act and the clock's move are one transaction. The answer comes once the world has lived through
 the time, which the world's owner does by itself. Past 20 s the answer is 503 `world_catching_up`, and
-sending the same command again waits for the same act. An act that follows waits too, and so does
+sending the same command again waits for the same act; a guest's tool answers `pending`, with the
+`retry` that `shared_retry` takes. An act that follows waits too, and so does
 a player's look. An act that takes no time also answers once the work due before it, and the rules it
 set off, are done. What a restart leaves undone, also past the last deadline, is lived through by the
 world's alarm, or before the next act.
@@ -71,9 +72,10 @@ No step waits for a model. Where a pack asks one to settle a character's close c
 does what the built-in choice says, and the answer is held for that character's next decision. The
 step that takes it records it as its input, so a replay needs no model. An answer the next decision
 doesn't offer is dropped. The world's owner stores an answer until the step that took it is on the
-record, so a restart loses only a call still under way, as if the model had not answered. A crash just
-after that step may offer the same answer once more. One step's calls are made one after another, so
-together they stay within its budget.
+record, and asks the model again only then, so a step that failed finds the same answer when it is
+tried again. A restart loses only a call still under way, as if the model had not answered. A crash
+just after that step may offer the same answer once more. One step's calls are made one after another,
+so together they stay within its budget.
 
 ## The record
 

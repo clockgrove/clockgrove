@@ -5,7 +5,7 @@
 //   a wait ends at its first rousing event, and a late choice is kept until a step has recorded it
 
 import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
-import type { WorldSemanticEvent } from "@clockgrove/kernel";
+import { VISITOR_ACT_KINDS, type WorldSemanticEvent } from "@clockgrove/kernel";
 import { describe, expect, it } from "vitest";
 import {
   clockEarnedSimulationTime,
@@ -16,12 +16,12 @@ import {
   decodeGenesisClockPolicy,
   decodeTimelineClockPolicy,
   forkedClockPolicy,
-  type HeldChoice,
   LateChoices,
   playedClockPolicy,
   rousedClockPolicy,
   transitionTimelineClockPolicy,
 } from "../src/index.js";
+import { visitorFamilies } from "../src/visitor/registered.js";
 import { rousedIn, visitorActKind } from "../src/world-command/play-time.js";
 import type { UtilityPick } from "../src/world-command/types.js";
 
@@ -159,6 +159,11 @@ describe("committed timeline clock policy", () => {
     expect(visitorActKind("visitor.use", { use: "feed" })).toBe("feed");
     expect(visitorActKind("visitor.use", { use: "strike" })).toBe("use");
     expect(visitorActKind("visitor.mobility", { action: { kind: "pickup" } })).toBe("pickup");
+    // These hold acts of many kinds, each with its own length, and a wait lasts as asked.
+    const mixed = ["visitor.commons", "visitor.mobility", "visitor.sense", "visitor.wait"];
+    const others = visitorFamilies.flatMap(({ commands }) => commands);
+    for (const type of others.filter((type) => !mixed.includes(type)))
+      expect(VISITOR_ACT_KINDS).toContain(visitorActKind(type, {}));
   });
 
   it("stops earned time at the end of the simulation time range", () => {
@@ -213,7 +218,7 @@ describe("a wait's steps", () => {
 
 describe("late choices", () => {
   it("are asked for one at a time, and kept until a step has recorded them", async () => {
-    const kept = new Map<string, HeldChoice | null>();
+    const kept = new Map<string, string | null>();
     const asked: Promise<void>[] = [];
     const calls: string[] = [];
     let left = 1;
@@ -226,27 +231,35 @@ describe("late choices", () => {
       return "stay";
     };
     // Each step has a new owner, as after a restart.
-    const step = (commandId: string) => {
+    const step = () => {
       const pick = new LateChoices((work) => void asked.push(work), {
         get: async (actorId) => kept.get(actorId),
-        put: async (actorId, held) => void kept.set(actorId, held),
+        put: async (actorId, choice) => void kept.set(actorId, choice),
       }).pick(ask);
       const of = (actorId: string) =>
-        pick({ commandId, record: { actorId, options: [{ key: "stay" }] } } as never);
+        pick({ record: { actorId, options: [{ key: "stay" }] } } as never);
       return { pick, of };
     };
-    const first = step("first");
+    const first = step();
     expect(await Promise.all([first.of("ada"), first.of("bob")])).toEqual([null, null]);
     await Promise.all(asked);
     // The first call spent the step's budget before the second asked what was left.
     expect(calls).toEqual(["ada"]);
 
     // A step that never commits leaves the answer for the one that does.
-    expect(await step("lost").of("ada")).toBe("stay");
-    const next = step("next");
+    left = 2;
+    expect(await step().of("ada")).toBe("stay");
+    const next = step();
     expect(await next.of("ada")).toBe("stay");
+    // Nobody asks again before that: a newer answer would replace the one a retry has to find.
     await Promise.all(asked);
-    await next.pick.recorded?.();
-    expect(await step("last").of("ada")).toBeNull();
+    expect(calls).toEqual(["ada"]);
+    await next.pick.recorded?.([{ actorId: "ada", status: "picked" } as never]);
+    expect([...kept.values()]).toEqual([null]);
+    await Promise.all(asked);
+    expect(calls).toEqual(["ada", "ada"]);
+    // An answer another owner's step recorded is only forgotten, and the next step asks.
+    await step().pick.recorded?.([{ actorId: "ada", status: "invalid" } as never]);
+    expect(await step().of("ada")).toBeNull();
   });
 });

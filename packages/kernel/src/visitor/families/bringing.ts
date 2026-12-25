@@ -1,11 +1,15 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { createWorldState, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import {
+  createWorldState,
+  type WorldEntity,
+  type WorldState,
+  withoutThing,
+} from "@clockgrove/domain";
 import {
   BROUGHT_ARCHETYPES,
   type BroughtKind,
   bringingRule,
   broughtObjectId,
-  withoutThing,
 } from "../../brought.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";

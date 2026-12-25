@@ -2,6 +2,14 @@
 // keeps it. No dependency or option turns off holding, matching, the refusals or the cleaning.
 import { createHash, randomUUID } from "node:crypto";
 import {
+  ANSWER_MS,
+  type DeskAnswer,
+  type DeskAnswers,
+  type DeskAnswerView,
+  memoryAnswers,
+} from "./answers.js";
+import type { AuthoredFile, AuthoredFiles } from "./authored.js";
+import {
   blurBoxes,
   CleanError,
   cleanPhoto,
@@ -42,28 +50,23 @@ import type {
 } from "./ports.js";
 import { type Refusal, type RefusalCategory, refusal } from "./refusals.js";
 import type { TellWorld } from "./tell.js";
-import { type TicketBook, TicketError, type UploadTicket } from "./tickets.js";
-import {
-  memoryPageAnswers,
-  PAGE_ANSWER_MS,
-  type PageAnswers,
-  type PageAnswerView,
-} from "./upload.js";
+import { type IntakeRequest, type TicketBook, TicketError } from "./tickets.js";
 import { photoWords, screenText, soundWords } from "./words.js";
 
 /**
- * The id of the item an upload ticket gives, as a UUID (version 8): a ticket is used once, so it
- * gives at most one. The world and sender are part of it, so no other world's ticket names it, and
- * the ticket's random `jti` keeps it past guessing. Being worked out and not drawn, it can be found
- * again from the ticket for as long as the file is kept.
+ * The id of the item an intake request gives, as a UUID (version 8): a request is used once, so it
+ * gives at most one. The world and sender are part of it, so no other world's request names it, and
+ * the request's random `jti` keeps it past guessing. Being worked out and not drawn, it can be found
+ * again from the request for as long as the file is kept.
  */
 function itemOf(upload: {
   readonly world: string;
   readonly sender: string;
-  readonly ticket: string;
+  /** The intake request's `jti`. */
+  readonly upload: string;
 }): string {
   const hash = createHash("sha256")
-    .update(JSON.stringify([upload.world, upload.sender, upload.ticket]))
+    .update(JSON.stringify([upload.world, upload.sender, upload.upload]))
     .digest();
   hash[6] = (hash[6]! & 0x0f) | 0x80;
   hash[8] = (hash[8]! & 0x3f) | 0x80;
@@ -121,10 +124,12 @@ export interface DeskDeps {
   readonly eraseRetryMs?: number;
   /** How often the holding place is swept; the deadline by default. 0: only at start and on call. */
   readonly sweepEveryMs?: number;
-  /** Where the answers of uploads through the page are kept for the world; memory by default. */
-  readonly pageAnswers?: PageAnswers;
+  /** Where the desk's answers are kept for the world; memory by default. */
+  readonly answers?: DeskAnswers;
   /** Tells a world an item is gone; absent, no world is told and each finds out by comparing. */
   readonly tellWorld?: TellWorld;
+  /** The files of the world's author; absent, there are none. */
+  readonly authored?: AuthoredFiles;
 }
 
 export interface Passed {
@@ -161,11 +166,8 @@ export interface Admission {
 
 export interface Desk {
   intake(ticketToken: string, bytes: Uint8Array): Promise<IntakeResult>;
-  /**
-   * Verifies the ticket and reserves a slot, so a caller knows the kind's cap before reading.
-   * `page`: the file comes through the upload page, so the desk keeps its answer for the world.
-   */
-  admit(ticketToken: string, options?: { readonly page?: boolean }): Promise<Admission | Refusal>;
+  /** Verifies the world's request and reserves a slot, so a caller knows the kind's cap before reading. */
+  admit(ticketToken: string): Promise<Admission | Refusal>;
   /** Uses the admission once. `"too-large"`: the caller stopped reading at the kind's cap. */
   check(admission: Admission, body: Uint8Array | "too-large"): Promise<IntakeResult>;
   /** Gives back an admission whose file never arrived (a disconnect); a used one is unchanged. */
@@ -177,7 +179,7 @@ export interface Desk {
   counts(): OwnerCounts;
   /** Files held in memory right now. */
   heldCount(): number;
-  /** Resolves once the store has confirmed every erasure the desk started. */
+  /** Resolves once the store has confirmed every erasure, and every finished or corrected answer, the desk started. */
   settled(): Promise<void>;
   /**
    * Lists the store's holding place and erases every item no check is working on that is older
@@ -200,9 +202,11 @@ export interface Desk {
    * world keeps no such item here. Undefined without a valid request, which is accepted once.
    */
   file(worldRequestToken: string): Promise<KeptFile | "not-found" | undefined>;
+  /** The same for a file of the world's author, which the request names by its asset id. */
+  asset(worldRequestToken: string): Promise<AuthoredFile | "not-found" | undefined>;
   erase(worldRequestToken: string): Promise<boolean>;
   /**
-   * The owner deletes a kept item: every copy and its page answer, then the world is told once.
+   * The owner deletes a kept item: every copy and its kept answer, then the world is told once.
    * `told` false: the message didn't arrive, and the world finds out when it next compares.
    * Undefined: nothing is kept under the id.
    */
@@ -239,8 +243,8 @@ export interface Desk {
     line: SpokenLine,
     options: { readonly signal: AbortSignal },
   ): Promise<Making<LineCheck>>;
-  /** The answer to a page upload, for the world and sender of its ticket only. */
-  pageAnswer(answerRequestToken: string): Promise<PageAnswerView | undefined>;
+  /** The answer to one file, for the world and sender of its intake request only. */
+  answer(answerRequestToken: string): Promise<DeskAnswerView | undefined>;
   /** Whether the owner's budget is spent, for a world that asks with its signed budget request. */
   budget(worldRequestToken: string): Promise<{ readonly spent: boolean } | undefined>;
   /**
@@ -332,12 +336,10 @@ interface ItemCheck {
 }
 
 interface AdmissionState {
-  readonly ticket: UploadTicket;
+  readonly ticket: IntakeRequest;
   readonly expiry: AbortController;
   readonly timer: ReturnType<typeof setTimeout>;
   status: "waiting" | "used" | "released" | "expired";
-  /** It came through the upload page: its answer is kept for the world. */
-  readonly page: boolean;
   /** Set when the desk closed while the file was still on its way: its busy refusal is counted. */
   busy?: true;
 }
@@ -350,7 +352,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   const maxHeld = deps.maxHeld ?? 8;
   const eraseRetryMs = deps.eraseRetryMs ?? 250;
   const budgetSet = Number.isFinite(deps.budgetMicrousd);
-  const pageAnswers = deps.pageAnswers ?? memoryPageAnswers();
+  const answers = deps.answers ?? memoryAnswers();
   const loaded = (await ledger.load()) ?? emptyLedgerState();
   const counts = {
     held: loaded.counts.held,
@@ -372,6 +374,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   const erasing = new Map<string, Promise<void>>();
   // Ids written to the store's holding place by a check still under way; the sweep leaves them.
   const working = new Set<string>();
+  // Passes the desk took back while their answer may still reach the store: what it says instead,
+  // until the store says the same.
+  const takenBack = new Map<string, DeskAnswer>();
   // The SHA-256 of every file a player sent, its clean copy and its kept copy: never made from.
   // The kept copies' digests are saved with the ledger, so a restart forgets none of them.
   const keptMedia = new Set<string>(loaded.playerMedia ?? []);
@@ -398,6 +403,11 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   const settling = new Set<Promise<void>>();
   // Checks under way, from the file's arrival to its finish or correction: `close` drains them.
   const checking = new Set<Promise<unknown>>();
+  // Answers the store doesn't hold right yet, of passes taken back or not yet finished: `close`
+  // waits for them too, since the desk that follows knows only what the store says.
+  const correcting = new Set<Promise<void>>();
+  /** How many corrections have finished, so a read can tell that one did while it was under way. */
+  let corrections = 0;
   // Set when `close` starts: nothing new is admitted or appealed, while the checks under way drain
   // with the save loop still running for them; `closed` follows once they have.
   let closing = false;
@@ -606,7 +616,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     return refusal(category, appealToken);
   }
 
-  async function refuseWithAppeal(ticket: UploadTicket, category: RefusalCategory) {
+  async function refuseWithAppeal(ticket: IntakeRequest, category: RefusalCategory) {
     const token = await tickets.signAppeal({
       world: ticket.world,
       sender: ticket.sender,
@@ -657,7 +667,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   async function keepAndReceipt(
-    ticket: UploadTicket,
+    ticket: IntakeRequest,
     bytes: Uint8Array,
     words: string,
     signal: AbortSignal,
@@ -666,7 +676,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     // The id is known before the write, so the desk can always erase by it. The write goes to the
     // holding place; only `finalize` makes it a kept item. Under `words` nothing is written, and
     // `finalize` confirms the store holds nothing under the id before the receipt goes out.
-    const id = itemOf({ world: ticket.world, sender: ticket.sender, ticket: ticket.jti });
+    const id = itemOf({ world: ticket.world, sender: ticket.sender, upload: ticket.jti });
     working.add(id);
     sentByPlayer(bytes);
     const { keep } = ticket;
@@ -705,7 +715,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   /** Counts a match and reports it; the report keeps running past the deadline if it must. */
-  function recordMatch(ticket: UploadTicket): Promise<void> {
+  function recordMatch(ticket: IntakeRequest): Promise<void> {
     counts.matched += 1;
     return Promise.resolve()
       .then(() => matcher.report({ world: ticket.world, at: new Date(now()).toISOString() }))
@@ -713,7 +723,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   async function photo(
-    ticket: UploadTicket,
+    ticket: IntakeRequest,
     held: Uint8Array,
     drop: () => void,
     item: ItemCheck,
@@ -796,7 +806,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   async function sound(
-    ticket: UploadTicket,
+    ticket: IntakeRequest,
     held: Uint8Array,
     item: ItemCheck,
   ): Promise<IntakeResult> {
@@ -866,15 +876,82 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   /**
-   * Counts the pass, saves it, finishes the item and, for a page upload, keeps the answer for the
-   * world, all within the deadline: only then is it a kept item whose file can be sent. If the save,
-   * the finish or the answer fails or the deadline passes, the receipt never reaches the sender:
-   * the item is erased, the pass uncounted, and the sender refused.
+   * Replaces a pass that was taken back in the store of answers, once its own write settled: a write
+   * the deadline left behind can still land, with a receipt that holds the item's words. Tries until
+   * the store holds the refusal alone; until then the desk answers it from memory. Each step waits
+   * for the one before it to end, however slow: an erase given up on could land after the refusal
+   * was kept, and lose it.
+   */
+  async function correctAnswer(refused: DeskAnswer, writing: Promise<void>): Promise<void> {
+    await writing.catch(noop);
+    for (let wait = eraseRetryMs; ; wait = Math.min(wait * 2, MAX_ERASE_RETRY_MS)) {
+      try {
+        await answers.erase(refused.item);
+        await answers.record(refused, now() + ANSWER_MS);
+        break;
+      } catch {
+        await sleep(wait);
+      }
+    }
+    takenBack.delete(refused.item);
+    corrections += 1;
+  }
+
+  /**
+   * How the check of an item's file stands now: the one place that says so. A pass counts only once
+   * its check is over, and never once taken back, also when the correction finished while the store
+   * was being read: what was read may then be the very pass it replaced, so the store is read again.
+   * A pass the store holds unfinished counts for no desk: its write may be one a deadline left
+   * behind, and the desk that would take it back may have stopped.
+   */
+  async function standing(item: string): Promise<DeskAnswerView> {
+    for (;;) {
+      const before = corrections;
+      const kept = await answers.read(item, now());
+      const instead = takenBack.get(item);
+      if (instead !== undefined) return instead;
+      if (before !== corrections) continue;
+      return kept === undefined || kept.unfinished || working.has(item)
+        ? { item, status: "waiting" }
+        : kept;
+    }
+  }
+
+  /**
+   * Makes the kept answer of a pass count for every desk on the store, trying until the store
+   * confirms. Called only once the answer was kept within the deadline, so it may land late itself.
+   */
+  async function finishAnswer(item: string): Promise<void> {
+    const until = now() + ANSWER_MS;
+    for (let wait = eraseRetryMs; ; wait = Math.min(wait * 2, MAX_ERASE_RETRY_MS)) {
+      try {
+        return await answers.finish(item, until);
+      } catch {
+        await sleep(wait);
+      }
+    }
+  }
+
+  /** Runs what the store must still take in for an answer; `settled` and `close` wait for it. */
+  function correct(work: Promise<void>): Promise<void> {
+    correcting.add(work);
+    void work.finally(() => correcting.delete(work));
+    return work;
+  }
+
+  /**
+   * Counts the pass, saves it, finishes the item and keeps the answer for the world, all within the
+   * deadline: only then is it a kept item whose file can be sent, and its answer one the world can
+   * read. If the save, the finish or the answer fails or the deadline passes, the receipt never
+   * leaves the desk: the item is erased, the pass uncounted, and the sender refused. Once the answer
+   * is kept in time the pass stands, and the store is told so; a desk that stops before that leaves
+   * a pass nobody reads, never one that was refused.
    */
   async function finalize(state: AdmissionState, passed: Passed): Promise<IntakeResult> {
     const deadline = state.expiry.signal;
     counts.passed += 1;
     let finishing: Promise<void> | undefined;
+    let answering: Promise<void> | undefined;
     try {
       await savedThrough(markChanged(), deadline);
       // Under `words` the item is never kept: the erase confirms, by reading the store, that
@@ -883,16 +960,24 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
         passed.keep === "file" ? keeper.finish(passed.item) : keeper.erase(passed.item),
       );
       await within(deadline, () => finishing ?? Promise.resolve());
-      // The page's receipt reaches the world only through its kept answer.
-      if (state.page) await within(deadline, () => answerPage(state.ticket, passed));
+      deadline.throwIfAborted();
+      answering = keepAnswer(state.ticket, passed);
+      await within(deadline, () => answering ?? Promise.resolve());
+      deadline.throwIfAborted();
+      const finished = correct(finishAnswer(passed.item));
+      await within(deadline, () => finished).catch(noop);
       return passed;
     } catch {
       counts.passed -= 1;
       discard(passed.item, finishing);
-      const refused = await refuseWithAppeal(
-        state.ticket,
-        deadline.aborted ? "timeout" : "check-failed",
-      );
+      const category = deadline.aborted ? "timeout" : "check-failed";
+      if (answering !== undefined) {
+        const { reason } = refusal(category);
+        const instead = { item: passed.item, status: "refused", category, reason } as const;
+        takenBack.set(passed.item, instead);
+        void correct(correctAnswer(instead, answering));
+      }
+      const refused = await refuseWithAppeal(state.ticket, category);
       // The correction stays marked until a save holds it, however long the store is out.
       markChanged();
       return refused;
@@ -910,11 +995,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   /** Admits one file; `close` waits for every admission started before it. */
-  function admit(
-    ticketToken: string,
-    options?: { readonly page?: boolean },
-  ): Promise<Admission | Refusal> {
-    const admitted = admitOne(ticketToken, options?.page === true);
+  function admit(ticketToken: string): Promise<Admission | Refusal> {
+    const admitted = admitOne(ticketToken);
     admitting.add(admitted);
     void admitted.finally(() => admitting.delete(admitted)).catch(noop);
     return admitted;
@@ -925,7 +1007,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     return budgetSet && spentMicrousd + reservedMicrousd >= deps.budgetMicrousd;
   }
 
-  function admissionStop(ticket: UploadTicket | undefined): RefusalCategory | undefined {
+  function admissionStop(ticket: IntakeRequest | undefined): RefusalCategory | undefined {
     if (ticket === undefined) return "ticket";
     // A closing desk starts nothing more; the sender tries again with the desk that follows it.
     if (closing || slots >= maxHeld) return "busy";
@@ -935,26 +1017,26 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   /**
-   * Keeps the answer to a page upload under its ticket, before the page is told: a ticket is
-   * spent once read, so the world can learn what became of it only from here.
+   * Keeps the answer to one file under its request, before the world is told: a request is spent
+   * once read, so a world that lost the answer can learn what became of the file only from here.
    */
-  async function answerPage(ticket: UploadTicket, result: IntakeResult): Promise<void> {
-    const item = itemOf({ world: ticket.world, sender: ticket.sender, ticket: ticket.jti });
-    await pageAnswers.record(
+  async function keepAnswer(ticket: IntakeRequest, result: IntakeResult): Promise<void> {
+    const item = itemOf({ world: ticket.world, sender: ticket.sender, upload: ticket.jti });
+    await answers.record(
       "error" in result
         ? { item, status: "refused", category: result.category, reason: result.reason }
         : { item, status: "passed", receipt: result.receipt },
-      now() + PAGE_ANSWER_MS,
+      now() + ANSWER_MS,
     );
   }
 
-  async function admitOne(ticketToken: string, page: boolean): Promise<Admission | Refusal> {
-    let ticket: UploadTicket | undefined;
+  async function admitOne(ticketToken: string): Promise<Admission | Refusal> {
+    let ticket: IntakeRequest | undefined;
     let category: RefusalCategory | undefined;
     try {
       // Claiming the ticket's one use reads and writes the store: it has the deadline too, and a
       // store that fails or stalls gets the sender a plain refusal.
-      ticket = await bounded(deadlineMs, () => verified(() => tickets.verifyUpload(ticketToken)));
+      ticket = await bounded(deadlineMs, () => verified(() => tickets.verifyIntake(ticketToken)));
     } catch (error) {
       category =
         error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "check-failed";
@@ -963,7 +1045,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     if (category !== undefined || ticket === undefined) {
       const refused = refuse(category ?? "ticket");
       markChanged();
-      if (page && ticket !== undefined) await answerPage(ticket, refused);
+      if (ticket !== undefined) await keepAnswer(ticket, refused);
       return refused;
     }
     slots += 1;
@@ -978,7 +1060,6 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
         close(state, "expired");
       }, deadlineMs),
       status: "waiting",
-      page,
     };
     state.timer.unref?.();
     admissions.set(admission, state);
@@ -991,7 +1072,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     const state = admissions.get(admission);
     const checked = checkAdmitted(admission, body).then(async (result) => {
       // A pass kept its answer in `finalize`; a refusal keeps it here.
-      if (state?.page === true && "error" in result) await answerPage(state.ticket, result);
+      if (state !== undefined && "error" in result) await keepAnswer(state.ticket, result);
       return result;
     });
     checking.add(checked);
@@ -1072,6 +1153,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       }
       await Promise.allSettled([...admitting, ...checking]);
     }
+    while (correcting.size > 0) await Promise.all([...correcting]);
     closed = true;
     wake?.();
     await loopDone;
@@ -1242,7 +1324,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     },
 
     async settled() {
-      while (erasing.size > 0) await Promise.all([...erasing.values()]);
+      while (erasing.size > 0 || correcting.size > 0)
+        await Promise.all([...erasing.values(), ...correcting]);
     },
 
     sweep,
@@ -1308,20 +1391,25 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       return (await keeper.read(request.item)) ?? "not-found";
     },
 
-    async pageAnswer(answerRequestToken) {
+    async asset(worldRequestToken) {
+      const request = await verified(() => tickets.verifyWorldRequest(worldRequestToken, "asset"));
+      if (request === undefined) return undefined;
+      return deps.authored?.open(request.item) ?? "not-found";
+    },
+
+    async answer(answerRequestToken) {
       const request = await verified(() => tickets.verifyAnswerRequest(answerRequestToken));
       if (request === undefined) return undefined;
-      // Another world's or another player's ticket gives another id, which has no answer.
-      const item = itemOf(request);
-      return (await pageAnswers.read(item, now())) ?? { item, status: "waiting" };
+      // Another world's or another player's request gives another id, which has no answer.
+      return standing(itemOf(request));
     },
 
     async erase(worldRequestToken) {
       const request = await verified(() => tickets.verifyWorldRequest(worldRequestToken, "erase"));
       if (request === undefined) return false;
       await keeper.erase(request.item);
-      // A page upload's kept answer has a receipt, which holds the words.
-      await pageAnswers.erase(request.item);
+      // A pass's kept answer has a receipt, which holds the words.
+      await answers.erase(request.item);
       return true;
     },
 
@@ -1330,7 +1418,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       if (origin === undefined) return undefined;
       // The answer, whose receipt holds the words, goes while the kept entry still names the item, so a
       // failure here is tried again. What a failed erase of the file leaves, `tidy` finishes.
-      await pageAnswers.erase(id);
+      await answers.erase(id);
       await keeper.erase(id);
       if (origin === "unknown" || deps.tellWorld === undefined) return { told: false };
       const token = await tickets.signGone({ ...origin, item: id });

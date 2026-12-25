@@ -1,13 +1,17 @@
-import type { ObjectId } from "@clockgrove/contracts";
+import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  type AmountChange,
+  amountKind,
   type ContainmentPayload,
   createWorldState,
   DomainValidationError,
+  isBuiltInKind,
   isVisitorTradeOffer,
   MAX_OPEN_TRADES,
   MAX_VISITOR_OFFERS,
   reduceWorldEvent,
   type TradeAcceptPayload,
+  type TradeDeclinePayload,
   type TradeOffer,
   type TradeOfferPayload,
   tradeDisagreement,
@@ -24,13 +28,29 @@ import { canonicalSerialize } from "../../canonical.js";
 import { reduceOnce } from "../../reducers/world.js";
 import { acceptScope, offerScope } from "../../scopes.js";
 import type { WorldActs } from "../../world/acts.js";
+import { passAmountPath } from "../../world/amount-rules.js";
 import { withoutVersion } from "../../world/events.js";
 import { executing } from "../../world/executing.js";
 import type { WorldSemanticEvent } from "../../world/input.js";
-import { heldBy, active as stillThere } from "../../world/things.js";
+import { carriedHolder, heldBy, active as stillThere } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
+import {
+  amountDecision,
+  canCarry,
+  type HandMove,
+  heldAmounts,
+  loosens,
+  partFor,
+  type VisitorAmountDecision,
+} from "../amounts.js";
 import type { VisitorFamily } from "../family.js";
+import { givingDenial, type InstalledMap, type MobilityState } from "../possessions.js";
 
+function offererOf(open: TradeOffer) {
+  return isVisitorTradeOffer(open)
+    ? { offererPersonaId: open.personaId }
+    : { offererActorId: open.actorId as ObjectId };
+}
 /** The two ordinary transfers that settle `open` when its counterpart receives into `receiveObjectId`. */
 function tradeTransfers(
   open: TradeOffer,
@@ -89,7 +109,12 @@ function tradeRefusal(
   payload: unknown,
   effectiveActorId: string | undefined,
 ): { readonly path: string; readonly check: string } | undefined {
-  if (type !== "trade.offer" && type !== "trade.accept" && type !== "trade.withdraw")
+  if (
+    type !== "trade.offer" &&
+    type !== "trade.accept" &&
+    type !== "trade.withdraw" &&
+    type !== "trade.decline"
+  )
     return undefined;
   const refuse = (path: string, check: string) => ({ path, check: `trade.${check}@1` });
   if (policy.trading === undefined || state.trades === undefined)
@@ -103,7 +128,8 @@ function tradeRefusal(
   const holds = (objectId: string, ownerId: string, kind: string) =>
     !state.ecology?.plants.some((plant) => plant.objectId === objectId) &&
     heldBy(state, objectId, ownerId)?.resource?.kind === kind;
-  const p = payload as TradeOfferPayload & TradeAcceptPayload;
+  const p = payload as TradeOfferPayload &
+    TradeAcceptPayload & { readonly toActorId?: string; readonly toPersonaId?: string };
   const actor = trader(p.actorId);
   if (actor === undefined) return refuse("payload.actorId", "actor");
   if (effectiveActorId !== p.actorId) return refuse("attribution.effectiveActorId", "actor");
@@ -111,14 +137,29 @@ function tradeRefusal(
     if (state.trades.some((entry) => entry.tradeId === p.tradeId))
       return refuse("payload.tradeId", "offer");
     if (state.trades.length >= MAX_OPEN_TRADES) return refuse("state.trades", "offer");
-    const counterpart = state.entities.find((entry) => entry.objectId === p.toActorId);
-    if (p.toActorId === p.actorId || counterpart?.needs === undefined || !stillThere(counterpart))
+    const { toActorId, toPersonaId } = p;
+    const counterpart = state.entities.find((entry) => entry.objectId === toActorId);
+    const theirs =
+      toPersonaId === undefined
+        ? undefined
+        : visitorTradeHolder(policy, state, toPersonaId, p.want.kind);
+    if (toPersonaId !== undefined) {
+      if (theirs === undefined) return refuse("payload.toPersonaId", "actor");
+    } else if (
+      toActorId === p.actorId ||
+      counterpart?.needs === undefined ||
+      !stillThere(counterpart)
+    )
       return refuse("payload.toActorId", "actor");
     if (!holds(p.give.objectId, p.actorId, p.give.kind))
       return refuse("payload.give.objectId", "holder");
     if (!holds(p.receiveObjectId, p.actorId, p.want.kind))
       return refuse("payload.receiveObjectId", "holder");
-    if (!holds(p.want.objectId, p.toActorId, p.want.kind))
+    if (
+      theirs === undefined
+        ? !holds(p.want.objectId, toActorId!, p.want.kind)
+        : theirs.objectId !== p.want.objectId
+    )
       return refuse("payload.want.objectId", "holder");
     return heldBy(state, p.give.objectId, p.actorId)!.resource!.quantity < p.give.quantity
       ? refuse("payload.give.quantity", "quantity")
@@ -134,6 +175,7 @@ function tradeRefusal(
   const at = `state.trades[${index}]`;
   if (!("toActorId" in open) || open.toActorId !== p.actorId)
     return refuse("payload.actorId", "actor");
+  if (type === "trade.decline") return undefined;
   if (isVisitorTradeOffer(open)) {
     // A visitor's goods are its plot's can and basket, still in place, where its plot grows.
     const give = visitorTradeHolder(policy, state, open.personaId, open.give.kind);
@@ -163,6 +205,15 @@ function tradeRefusal(
   // Each side pays from what it holds before the trade, never from what the trade brings it.
   if (transferAvailablePath(state, want) !== undefined)
     return refuse(`${at}.want.quantity`, "quantity");
+  for (const [side, { fromObjectId, toObjectId, quantity }] of [
+    ["give", give],
+    ["want", want],
+  ] as const) {
+    const passed = { from: fromObjectId, to: toObjectId, quantity };
+    const fields = { from: "holder", to: "holder", quantity: "quantity" } as const;
+    const stopped = passAmountPath(policy, state, passed, fields);
+    if (stopped !== undefined) return refuse(`${at}.${side}.quantity`, stopped);
+  }
   const moved = afterTransfer(state, give);
   if (transferBatchPath(moved, want) !== undefined)
     return refuse(`${at}.receiveObjectId`, "holder");
@@ -201,6 +252,13 @@ function tradeJournalDisagreement(
       const type = event.type === "trade.offered" ? "trade.offer" : "trade.withdraw";
       const command = { schemaVersion: 1, ...event.payload };
       problem = tradeRefusal(state, policy, type, command, actor)?.path;
+    } else if (event.type === "trade.declined") {
+      const { tradeId, actorId, ...offerer } = event.payload;
+      const open = state.trades?.find((entry) => entry.tradeId === tradeId);
+      const command = { schemaVersion: 1, tradeId, actorId };
+      problem = tradeRefusal(state, policy, "trade.decline", command, actor)?.path;
+      if (open === undefined || canonicalSerialize(offererOf(open)) !== canonicalSerialize(offerer))
+        problem ??= "payload.tradeId";
     } else if (event.type === "trade.settled") {
       const start = states[index - 2];
       const open = start?.trades?.find((entry) => entry.tradeId === event.payload.tradeId);
@@ -240,17 +298,16 @@ function tradeJournalDisagreement(
     : "state.trades";
 }
 
-type Kind = "food" | "water";
-
 /** What a visitor asks of a trade ([trades](../../../../domain/docs/trades.md#visitor-offers)). */
 export type VisitorTradeAction =
   | {
       readonly kind: "trade-offer";
       /** A grower's actor id or another visitor's persona id. */
       readonly to: string;
-      readonly give: Kind;
+      /** Food or water from the visitor's plot, or a declared kind from their hands. */
+      readonly give: string;
       readonly giveQuantity: number;
-      readonly want: Kind;
+      readonly want: string;
       readonly wantQuantity: number;
     }
   | {
@@ -261,11 +318,22 @@ export type VisitorTradeAction =
 export interface TradeVisitor {
   readonly personaId: string;
   readonly spaceId: string;
+  /**
+   * Whom this visitor names as `to`, undefined when they know no one by it. Without it, `to` is
+   * canonical.
+   */
+  readonly partyOf?: (operand: string) => string | undefined;
+  /** The map their hands move and are weighed by, and who holds what: read for a declared kind alone. */
+  readonly policy?: InstalledMap;
+  readonly roles?: readonly string[];
+  readonly current?: MobilityState;
 }
 
 export type VisitorTradeRefusalCode =
   | "no-trading"
   | "no-plot"
+  | "unknown-kind"
+  | "too-much"
   | "not-here"
   | "invalid-quantity"
   | "unknown-party"
@@ -274,10 +342,12 @@ export type VisitorTradeRefusalCode =
   | "not-yours"
   | "out-of-reach"
   | "short"
-  | "full";
+  | "full"
+  | "policy-denied";
 
 export type VisitorTradeDecision =
   | { readonly ok: true; readonly fact: VisitorTradeFact; readonly state: WorldState }
+  | HandsTrade
   | { readonly ok: false; readonly code: VisitorTradeRefusalCode; readonly reason: string };
 
 type Refusal = Extract<VisitorTradeDecision, { ok: false }>;
@@ -301,33 +371,10 @@ function entityOf(state: WorldState, objectId: string): WorldEntity | undefined 
   return state.entities.find((entry) => entry.objectId === objectId);
 }
 
-/** A grower that can answer: an active actor that is not walking. */
+/** A living grower. One out walking can still be made an offer, and answers when it gets there. */
 function grower(state: WorldState, actorId: string): WorldEntity | undefined {
   const entity = entityOf(state, actorId);
-  return entity?.needs !== undefined && active(entity) && entity.movement?.status !== "active"
-    ? entity
-    : undefined;
-}
-
-/** The first object of `kind`, by id, that `actorId` carries, at any depth; never a plant. */
-function carried(state: WorldState, actorId: string, kind: Kind): string | undefined {
-  const plants = new Set(state.ecology?.plants.map((entry) => entry.objectId));
-  const ids = state.entities
-    .filter(
-      (entry) => entry.resource?.kind === kind && active(entry) && !plants.has(entry.objectId),
-    )
-    .map((entry) => entry.objectId)
-    .sort();
-  return ids.find((objectId) => {
-    const seen = new Set<string>();
-    let at = entityOf(state, objectId);
-    while (at !== undefined && !seen.has(at.objectId)) {
-      if (at.objectId === actorId) return true;
-      seen.add(at.objectId);
-      at = entityOf(state, at.containment?.containerId ?? "");
-    }
-    return false;
-  });
+  return entity?.needs !== undefined && active(entity) ? entity : undefined;
 }
 
 function wholeNumber(value: number): boolean {
@@ -335,7 +382,7 @@ function wholeNumber(value: number): boolean {
 }
 
 /** The counterparty's name for an offer: the persona or the grower it is made to. */
-function counterpartyOf(offer: VisitorTradeOffer): string {
+function counterpartyOf(offer: TradeOffer): string {
   return "toPersonaId" in offer ? offer.toPersonaId : offer.toActorId;
 }
 
@@ -346,6 +393,8 @@ function offer(
   action: Extract<VisitorTradeAction, { kind: "trade-offer" }>,
 ): VisitorTradeFact | Refusal {
   const { personaId } = visitor;
+  if (!isBuiltInKind(action.give) || !isBuiltInKind(action.want))
+    return offerFromHands(policy, state, visitor, action);
   const give = visitorTradeHolder(policy, state, personaId, action.give);
   const receive = visitorTradeHolder(policy, state, personaId, action.want);
   if (give === undefined || receive === undefined) return NO_PLOT;
@@ -359,21 +408,38 @@ function offer(
     "unknown-party",
     "Offer to a grower here, or to another visitor who holds a plot here.",
   );
+  const party = visitor.partyOf === undefined ? action.to : visitor.partyOf(action.to);
+  if (party === undefined) return unknown;
   let to: { toActorId: string } | { toPersonaId: string };
   let wantObjectId: string | undefined;
-  if (grower(state, action.to) !== undefined) {
-    if (entityOf(state, action.to)!.spaceId !== give.spaceId) return unknown;
-    to = { toActorId: action.to };
-    wantObjectId = carried(state, action.to, action.want);
+  if (grower(state, party) !== undefined) {
+    if (entityOf(state, party)!.spaceId !== give.spaceId) return unknown;
+    to = { toActorId: party };
+    wantObjectId = carriedHolder(state, party, action.want);
   } else {
-    const theirs = visitorTradeHolder(policy, state, action.to, action.want);
-    if (action.to === personaId || theirs === undefined || theirs.spaceId !== give.spaceId)
+    const theirs = visitorTradeHolder(policy, state, party, action.want);
+    if (party === personaId || theirs === undefined || theirs.spaceId !== give.spaceId)
       return unknown;
-    to = { toPersonaId: action.to };
+    to = { toPersonaId: party };
     wantObjectId = theirs.objectId;
   }
   if (wantObjectId === undefined)
     return refuse("unknown-party", `They carry nothing that holds ${action.want}.`);
+  return offered(state, personaId, action, to, {
+    give: give.objectId,
+    receive: receive.objectId,
+    want: wantObjectId,
+  });
+}
+
+/** The offer as it stands open, once both sides of it are known to be there. */
+function offered(
+  state: WorldState,
+  personaId: string,
+  action: Extract<VisitorTradeAction, { kind: "trade-offer" }>,
+  to: { readonly toActorId: string } | { readonly toPersonaId: string },
+  things: { readonly give: string; readonly receive: string; readonly want: string },
+): VisitorTradeFact | Refusal {
   const tradeId = `visitor-offer-${state.revision + 1n}`;
   const mine = state.trades!.filter(
     (entry) => isVisitorTradeOffer(entry) && entry.personaId === personaId,
@@ -397,10 +463,10 @@ function offer(
     offer: {
       tradeId,
       personaId,
-      give: { objectId: give.objectId, kind: action.give, quantity: action.giveQuantity },
-      receiveObjectId: receive.objectId,
+      give: { objectId: things.give, kind: action.give, quantity: action.giveQuantity },
+      receiveObjectId: things.receive,
       ...to,
-      want: { objectId: wantObjectId, kind: action.want, quantity: action.wantQuantity },
+      want: { objectId: things.want, kind: action.want, quantity: action.wantQuantity },
     } as VisitorTradeOffer,
   };
 }
@@ -428,11 +494,222 @@ function transfers(
   ] as ContainmentPayload<"resource.transfer">[];
 }
 
+/** An accepted trade of declared kinds, which changes what is in both visitors' hands. */
+type HandsTrade = Extract<VisitorAmountDecision, { ok: true }>;
+
+/** Where an offer says a declared kind is received: no one thing, but the offerer's hands. */
+const HANDS = "hands";
+
+/**
+ * What `personaId` has of `kind` to trade: their plot's food or water, or what is in their hands, the
+ * most of it unless an offer named `objectId`.
+ */
+function goods(
+  policy: WorldBehaviorPolicy,
+  current: MobilityState,
+  personaId: string,
+  kind: string,
+  objectId?: string,
+): { readonly objectId: string; readonly spaceId: string; readonly count: number } | undefined {
+  const plot = visitorTradeHolder(policy, current.state, personaId, kind);
+  const entity = isBuiltInKind(kind)
+    ? plot && entityOf(current.state, plot.objectId)
+    : heldAmounts(current, personaId, kind).find(
+        (held) => (objectId ?? held.objectId) === held.objectId,
+      );
+  if (entity === undefined || (objectId ?? entity.objectId) !== entity.objectId) return undefined;
+  return {
+    objectId: entity.objectId,
+    spaceId: plot?.spaceId ?? entity.spaceId,
+    count: entity.resource?.quantity ?? 0,
+  };
+}
+
+function offerFromHands(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  {
+    personaId,
+    spaceId,
+    policy: map,
+    roles = [],
+    current = { state, possessions: [] },
+    partyOf = (operand) => operand,
+  }: TradeVisitor,
+  action: Extract<VisitorTradeAction, { kind: "trade-offer" }>,
+): VisitorTradeFact | Refusal {
+  for (const kind of [action.give, action.want])
+    if (!isBuiltInKind(kind) && amountKind(policy, kind) === undefined)
+      return refuse("unknown-kind", `Nobody here knows what ${kind} is.`);
+  if (!wholeNumber(action.giveQuantity) || !wholeNumber(action.wantQuantity))
+    return refuse("invalid-quantity", "Give and ask for whole numbers of at least one.");
+  const mine = goods(policy, current, personaId, action.give);
+  const receive = isBuiltInKind(action.want)
+    ? visitorTradeHolder(policy, state, personaId, action.want)?.objectId
+    : HANDS;
+  if (receive === undefined || (mine === undefined && isBuiltInKind(action.give))) return NO_PLOT;
+  if (mine === undefined || mine.count < action.giveQuantity)
+    return refuse("short", `You have less than ${action.giveQuantity} ${action.give} to give.`);
+  if (mine.spaceId !== spaceId) return refuse("not-here", "What you offer is not here.");
+  if (amountKind(policy, action.give)?.splits === false && mine.count !== action.giveQuantity)
+    return refuse("invalid-quantity", `The ${action.give} go all together or not at all.`);
+  const party = partyOf(action.to);
+  const unknown = refuse("unknown-party", `Nobody of that name here has ${action.want} to trade.`);
+  if (party === undefined) return unknown;
+  if (grower(state, party) !== undefined)
+    return refuse("unknown-party", "They trade only food and water; hand them what you have.");
+  // Only now are the offerer's roles known; whoever accepts asks again for the rest.
+  const denied =
+    map &&
+    !isBuiltInKind(action.give) &&
+    givingDenial(
+      map,
+      state,
+      {
+        personaId: personaId as WorldPersonaId,
+        spaceId: spaceId as SpaceId,
+        roles,
+        presentPersonas: [],
+      },
+      mine.objectId as ObjectId,
+      party as WorldPersonaId,
+    );
+  if (denied) return refuse("policy-denied", denied);
+  const theirs = party === personaId ? undefined : goods(policy, current, party, action.want);
+  if (theirs === undefined || theirs.spaceId !== spaceId) return unknown;
+  return offered(
+    state,
+    personaId,
+    action,
+    { toPersonaId: party },
+    { give: mine.objectId, receive, want: theirs.objectId },
+  );
+}
+
+/** Settles an offer in which a declared kind changes hands: all of a thing, or a new part of it. */
+function acceptFromHands(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  {
+    personaId,
+    spaceId,
+    policy: map,
+    roles = [],
+    current = { state, possessions: [] },
+  }: TradeVisitor,
+  open: VisitorTradeOffer & { toPersonaId: string },
+): HandsTrade | Refusal {
+  const changes: AmountChange[] = [];
+  const hands: HandMove[] = [];
+  const givers: { readonly objectId: ObjectId; readonly from: string; readonly to: string }[] = [];
+  const moved = refuse("short", "The goods this offer names are no longer where they were.");
+  // Each gives what they hold as in any gift; of the offerer, who is not acting, no role is known.
+  const denial = (at: WorldState, objectId: ObjectId, from: string, to: string) => {
+    if (map === undefined) return undefined;
+    const giver = {
+      personaId: from as WorldPersonaId,
+      spaceId: spaceId as SpaceId,
+      roles: from === personaId ? roles : [],
+      presentPersonas: [],
+    };
+    const denied = givingDenial(map, at, giver, objectId, to as WorldPersonaId);
+    return denied && refuse("policy-denied", denied);
+  };
+  for (const [side, from, to] of [
+    [open.give, open.personaId, personaId],
+    [open.want, personaId, open.personaId],
+  ] as const) {
+    const { kind, quantity } = side;
+    const short = refuse(
+      "short",
+      from === personaId
+        ? `You no longer have ${quantity} ${kind} to give.`
+        : `They no longer have ${quantity} ${kind} to give.`,
+    );
+    const source = goods(policy, current, from, kind, side.objectId);
+    if (!source) return moved;
+    if (source.count < quantity) return short;
+    if (source.spaceId !== spaceId)
+      return refuse("out-of-reach", "They and what they trade are no longer here.");
+    if (isBuiltInKind(kind)) {
+      const into = visitorTradeHolder(policy, state, to, kind);
+      if (into === undefined)
+        return to === personaId ? NO_PLOT : refuse("full", `They have nowhere to put the ${kind}.`);
+      if (to === open.personaId && into.objectId !== open.receiveObjectId) return moved;
+      if (into.spaceId !== spaceId)
+        return refuse("out-of-reach", "Their plot and yours are in different places.");
+      const payload = {
+        fromObjectId: source.objectId as ObjectId,
+        toObjectId: into.objectId as ObjectId,
+        kind,
+        quantity,
+      };
+      const transfer = { schemaVersion: 1 as const, ...payload };
+      if (transferAvailablePath(state, transfer) ?? transferBatchPath(state, transfer))
+        return refuse("full", `The ${kind} cannot go there now.`);
+      changes.push({ type: "resource.transferred", payload });
+      continue;
+    }
+    const held = entityOf(state, source.objectId)!;
+    // What may not be given is not divided either, or a part of it would get around the rule.
+    const kept = denial(state, held.objectId, from, to);
+    if (kept) return kept;
+    // Each side's part is made from the state both agreed on, so it needs an id and room of its own.
+    const parts = changes.filter(({ type }) => type === "amount.divided").length;
+    const part = partFor(policy, state, held, quantity, parts);
+    if (!part.ok) return refuse("short", part.reason);
+    changes.push(...part.changes);
+    givers.push({ objectId: part.objectId, from, to });
+    hands.push(
+      to === personaId
+        ? { kind: "pickup", objectId: part.objectId }
+        : {
+            kind: "give",
+            objectId: part.objectId,
+            recipient: { kind: "persona", personaId: to as WorldPersonaId },
+          },
+    );
+  }
+  const decision = amountDecision(current, { personaId, changes, tradeId: open.tradeId }, hands);
+  if (map !== undefined) {
+    if (loosens(map, state, changes))
+      return refuse("policy-denied", "Those must stay where they are.");
+    // A part has the archetype its kind declares, which may have a rule of its own.
+    for (const { objectId, from, to } of givers) {
+      const denied = denial(decision.state, objectId, from, to);
+      if (denied) return denied;
+    }
+  }
+  const given = new Set(hands.map(({ objectId }) => objectId));
+  const after = {
+    state: decision.state,
+    possessions: [
+      ...current.possessions.filter(({ objectId }) => !given.has(objectId)),
+      ...hands.map((move) => ({
+        objectId: move.objectId,
+        holder:
+          move.kind === "give"
+            ? move.recipient
+            : { kind: "persona" as const, personaId: personaId as WorldPersonaId },
+      })),
+    ],
+  };
+  for (const id of [personaId, open.personaId])
+    if (map !== undefined && !canCarry(map, after, id as WorldPersonaId))
+      return refuse(
+        "too-much",
+        id === personaId
+          ? "That would be more than you can carry."
+          : "That would be more than they can carry.",
+      );
+  return decision;
+}
+
 function accept(
   policy: WorldBehaviorPolicy,
   state: WorldState,
   visitor: TradeVisitor,
-  open: VisitorTradeOffer & { toPersonaId: string },
+  open: TradeOffer & { toPersonaId: string },
 ): VisitorTradeFact | Refusal {
   const { personaId } = visitor;
   const mine = visitorTradeHolder(policy, state, personaId, open.want.kind);
@@ -440,9 +717,16 @@ function accept(
   if (mine === undefined || receive === undefined) return NO_PLOT;
   if (visitor.spaceId !== mine.spaceId)
     return refuse("not-here", `You must be where ${mine.plot.name} grows to trade.`);
-  // Both sides are checked again now: the offerer's goods must still be its plot's, in place.
-  const give = visitorTradeHolder(policy, state, open.personaId, open.give.kind);
-  const theirs = visitorTradeHolder(policy, state, open.personaId, open.want.kind);
+  // Both sides are checked again now: a visitor's goods must still be its plot's, in place, and a
+  // grower's still carried.
+  if (!isVisitorTradeOffer(open) && grower(state, open.actorId)?.movement?.status === "active")
+    return refuse("out-of-reach", "They are out walking; accept when they stop.");
+  const holder = (kind: string, objectId: string) =>
+    isVisitorTradeOffer(open)
+      ? visitorTradeHolder(policy, state, open.personaId, kind)
+      : grower(state, open.actorId) && heldBy(state, objectId, open.actorId);
+  const give = holder(open.give.kind, open.give.objectId);
+  const theirs = holder(open.want.kind, open.receiveObjectId);
   if (
     give?.objectId !== open.give.objectId ||
     theirs?.objectId !== open.receiveObjectId ||
@@ -450,7 +734,7 @@ function accept(
   )
     return refuse("short", "The goods this offer names are no longer where they were.");
   if (give.spaceId !== mine.spaceId)
-    return refuse("out-of-reach", "Their plot and yours are in different places.");
+    return refuse("out-of-reach", "They are not where your plot grows.");
   const [outward, back] = transfers(open, receive.objectId) as [
     ContainmentPayload<"resource.transfer">,
     ContainmentPayload<"resource.transfer">,
@@ -480,22 +764,27 @@ function decide(
   state: WorldState,
   visitor: TradeVisitor,
   action: VisitorTradeAction,
-): VisitorTradeFact | Refusal {
+): VisitorTradeFact | HandsTrade | Refusal {
   if (policy.trading === undefined || state.trades === undefined)
     return refuse("no-trading", "No one trades in this world.");
   if (action.kind === "trade-offer") return offer(policy, state, visitor, action);
   const open = state.trades.find((entry) => entry.tradeId === action.tradeId);
-  if (open === undefined || !isVisitorTradeOffer(open))
-    return refuse("unknown-offer", "There is no such open offer.");
   const { personaId } = visitor;
+  // An offer between two growers is no visitor's business.
+  if (open === undefined || !(isVisitorTradeOffer(open) || "toPersonaId" in open))
+    return refuse("unknown-offer", "There is no such open offer.");
   if (action.kind === "trade-withdraw")
-    return open.personaId === personaId
+    return isVisitorTradeOffer(open) && open.personaId === personaId
       ? { action: "trade-withdraw", personaId, tradeId: open.tradeId }
       : refuse("not-yours", "Only the one who made an offer may withdraw it.");
   if (counterpartyOf(open) !== personaId || !("toPersonaId" in open))
     return refuse("not-yours", "That offer is not made to you.");
-  return action.kind === "trade-decline"
-    ? { action: "trade-decline", personaId, tradeId: open.tradeId }
+  if (action.kind === "trade-decline")
+    return { action: "trade-decline", personaId, tradeId: open.tradeId };
+  // A grower's offer is of food and water alone; a visitor's may be of what is in their hands.
+  return isVisitorTradeOffer(open) &&
+    !(isBuiltInKind(open.give.kind) && isBuiltInKind(open.want.kind))
+    ? acceptFromHands(policy, state, visitor, open)
     : accept(policy, state, visitor, open);
 }
 
@@ -563,8 +852,13 @@ export function applyVisitorTradeFact(state: WorldState, fact: VisitorTradeFact)
     }
   }
   const open = trades.find((entry) => entry.tradeId === fact.tradeId);
-  if (open === undefined || !isVisitorTradeOffer(open)) fail("tradeId", "unknown offer");
-  const party = fact.action === "trade-withdraw" ? open.personaId : counterpartyOf(open);
+  if (open === undefined) fail("tradeId", "unknown offer");
+  const party =
+    fact.action !== "trade-withdraw"
+      ? counterpartyOf(open)
+      : isVisitorTradeOffer(open)
+        ? open.personaId
+        : undefined;
   if (party !== fact.personaId || (fact.action !== "trade-withdraw" && !("toPersonaId" in open)))
     fail("personaId", "not a party to the offer");
   let next = state;
@@ -586,6 +880,7 @@ export function applyVisitorTradeFact(state: WorldState, fact: VisitorTradeFact)
 }
 
 const tradeActs: WorldActs = {
+  refuses: (...asked) => tradeRefusal(...asked)?.path,
   acts: {
     "trade.offer": {
       scope: offerScope,
@@ -599,6 +894,15 @@ const tradeActs: WorldActs = {
       emits: ["trade.withdrawn"],
       run: ({ payload, emit }) => {
         emit({ type: "trade.withdrawn", payload: withoutVersion(payload) });
+      },
+    },
+    "trade.decline": {
+      scope: offerScope,
+      emits: ["trade.declined"],
+      run: ({ state, payload, emit }) => {
+        const { tradeId, actorId } = payload as TradeDeclinePayload;
+        const open = state.trades!.find((entry) => entry.tradeId === tradeId)!;
+        emit({ type: "trade.declined", payload: { tradeId, actorId, ...offererOf(open) } });
       },
     },
     "trade.accept": {
@@ -615,9 +919,7 @@ const tradeActs: WorldActs = {
           payload: {
             tradeId: p.tradeId,
             actorId: p.actorId,
-            ...(isVisitorTradeOffer(open)
-              ? { offererPersonaId: open.personaId }
-              : { offererActorId: open.actorId as ObjectId }),
+            ...offererOf(open),
             receiveObjectId: p.receiveObjectId,
           },
         });

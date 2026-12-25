@@ -185,17 +185,16 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       );
       const trial = await forkAsFixtureMember(owner, "trial");
       // Sent through the desk's own intake, which keeps the file and signs the receipt.
-      const receipts = new Map<string, string>();
       const passed = async (kind: "photo" | "sound", file: Uint8Array) => {
         const sender = "principal-runtime" as PrincipalId;
         const filters = { violence: false, hate: false, words: null };
         const world = { tenantId, worldId };
-        const ticket = await signer.ticket(
+        const request = await signer.intake(
           ...([world, sender, kind, "invited", "file", filters, randomUUID()] as const),
         );
         const sent = await fetch(`${desk.url}/intake`, {
           method: "POST",
-          headers: { authorization: `Bearer ${ticket}` },
+          headers: { authorization: `Bearer ${request}` },
           body: new Uint8Array(file),
         });
         const { receipt: signed } = (await sent.json()) as { receipt: string };
@@ -210,7 +209,6 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
           new PostgreSqlMediaItems(client).keep(authorization, scope, receipt, "kept"),
         );
         expect(desk.items.has(receipt.item)).toBe(true);
-        receipts.set(receipt.item, signed);
         return receipt.item;
       };
       const [photo, sound] = [
@@ -689,15 +687,6 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         body: { erased: true, thing: "withdrawn" },
       });
       expect(await withdrawals()).toHaveLength(6);
-
-      // Its bringer sends its receipt again once the operator takes no more files: it goes whole.
-      const refused = await passed("photo", await smallPhoto());
-      await submit("bring-refused", "visitor.bring", { item: refused });
-      expect(
-        await post("/v1/runtime/media/receipt", { receipt: receipts.get(refused) }),
-      ).toMatchObject({ status: 403, body: { error: "media_not_allowed" } });
-      expect([await words(refused), desk.items.has(refused)]).toEqual(["erased|-", false]);
-      expect((await withdrawals())[6]).toMatchObject({ item: refused, by: "bringer" });
 
       // One brought only on a branch is deleted there; the live world never had it.
       const tried = await passed("photo", await smallPhoto());

@@ -34,6 +34,7 @@ import {
   JournalRouteNotFoundError,
   LivePartition,
   NO_METRICS,
+  readsPossessions,
   recordMetric,
   VISITOR_WITHDRAW,
   WorldRousedEarlierError,
@@ -350,6 +351,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   /** Acts stepped and not yet answered, by command ID. */
   readonly #pending = new Map<string, PendingAct>();
   #writing: Promise<void> | undefined;
+  /** The batch being written or notified, and the committed head it was written on. */
+  #batch: { readonly from: bigint; readonly done: Promise<void> } | undefined;
   /** Resolves when the next batch commits or the memory is thrown away: `#writing` spans batches. */
   #settled = Promise.withResolvers<void>();
   /**
@@ -633,7 +636,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         append = step({
           ...locked,
           ...visiting?.locked,
-          ...(readsPossessions(request.command.type) || learning?.possessions
+          ...(readsPossessions(request.command) || learning?.possessions
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),
           ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),
@@ -1309,8 +1312,28 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     for (const act of [...acts, ...this.#queue.splice(0)]) act.reject(failure);
   }
 
+  /**
+   * Resolves once the notifiers have run for every batched act a read of the place at `head` saw. A
+   * batch is visible to readers before its notifiers run; one not yet committed is never waited for.
+   */
+  async notified(head: bigint): Promise<void> {
+    if (this.#batch !== undefined && head > this.#batch.from) await this.#batch.done;
+  }
+
   /** Writes every act now queued as one batch over `connect`; `false` when it did not commit. */
   async #write(connect: PlaceConnection): Promise<boolean> {
+    if (this.#memory === undefined) return this.#writeBatch(connect);
+    const done = Promise.withResolvers<void>();
+    this.#batch = { from: this.#memory.written.headSequence, done: done.promise };
+    try {
+      return await this.#writeBatch(connect);
+    } finally {
+      this.#batch = undefined;
+      done.resolve();
+    }
+  }
+
+  async #writeBatch(connect: PlaceConnection): Promise<boolean> {
     const memory = this.#memory;
     const batch = this.#queue.splice(0, this.#writable());
     const live = batch.filter((act) => memory && act.incarnation === memory.incarnation);
@@ -1838,18 +1861,6 @@ function batchableRequest(request: JournalExecuteRequest): boolean {
       (request.command.payload as { confirmCommandId?: unknown } | null)?.confirmCommandId !==
         undefined
     )
-  );
-}
-
-/** The acts that read the place's possessions, as today's journal hands them over. */
-function readsPossessions(type: string): boolean {
-  return (
-    type.startsWith("containment.") ||
-    type === "object.retire" ||
-    type === "object.create" ||
-    type === "world.space.move" ||
-    type.startsWith("world.component.") ||
-    type.startsWith("world.entity.")
   );
 }
 
