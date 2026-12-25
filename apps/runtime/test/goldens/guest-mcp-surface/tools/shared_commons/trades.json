@@ -1,0 +1,37 @@
+{
+  "order": 30,
+  "description": "; or trade your plot's water and food: offer a grower or a neighbour holding a plot (`to`) some `give` for some `want`, and accept or decline an offer made to you, or withdraw your own (`tradeId`, listed by `shared_plot`); with a visitor here, `give` or `want` may instead be a kind of thing in your hands or theirs, such as `log`",
+  "kinds": [
+    "trade-offer",
+    "trade-accept",
+    "trade-decline",
+    "trade-withdraw"
+  ],
+  "needed": {
+    "to": {
+      "type": "string",
+      "minLength": 1
+    },
+    "give": {
+      "type": "string",
+      "minLength": 1
+    },
+    "giveQuantity": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "want": {
+      "type": "string",
+      "minLength": 1
+    },
+    "wantQuantity": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "tradeId": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "optional": {}
+}

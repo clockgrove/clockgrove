@@ -1,0 +1,86 @@
+{
+  "order": 10,
+  "description": " claim a plot or a room no one owns, tend the claim you stand in (`keep`), give one up (`release`), build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours",
+  "kinds": [
+    "claim",
+    "keep",
+    "release",
+    "build",
+    "describe",
+    "share",
+    "access",
+    "make",
+    "name",
+    "propose",
+    "vote"
+  ],
+  "needed": {
+    "spaceId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "exit": {
+      "type": "string",
+      "minLength": 1
+    },
+    "returnExit": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "personaId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "entry": {
+      "type": "string",
+      "enum": [
+        "open",
+        "invited"
+      ]
+    },
+    "recipeId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "objectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "settingId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "optionId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "proposalId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "choice": {
+      "type": "string",
+      "enum": [
+        "yes",
+        "no"
+      ]
+    }
+  },
+  "optional": {
+    "admit": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}

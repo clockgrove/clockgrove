@@ -1,0 +1,38 @@
+{
+  "order": 40,
+  "description": "; or handle what comes in amounts, such as logs or sheep, in your hands or lying loose here (`objectId`): divide some off, join one amount with another, single one out as an individual, give some to someone here, or make a thing `makes` lists from what you hold",
+  "kinds": [
+    "amount-divide",
+    "amount-join",
+    "amount-single",
+    "amount-give",
+    "amount-make"
+  ],
+  "needed": {
+    "objectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "quantity": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "withObjectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "to": {
+      "type": "string",
+      "minLength": 1
+    },
+    "recipeId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "times": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "optional": {}
+}
