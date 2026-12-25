@@ -1,8 +1,9 @@
 // test-tier: 0
 // test-seconds: 9.6
 // test-claim: Shared guests see each other in the hall, say, whisper privately and emote heard once
-//   by poll, push and bystander feeds, only the whisper marked private to its listener, are refused by the runtime's own limits and as another
-//   token, and a signed member hears them on its own feed
+//   by poll, push and bystander feeds, only the whisper marked private to its listener, are
+//   refused by the runtime's own limits and as another token, and a signed member hears them on
+//   its own feed
 
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
