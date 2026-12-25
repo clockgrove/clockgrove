@@ -864,7 +864,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             )
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
             // What the app presents decides no action, so a repeat may say it differently.
-            const { key: chosen, presents, ...rest } = args as Record<string, unknown>;
+            const { presents, ...given } = args as Record<string, unknown>;
+            const { key: chosen, ...rest } = given;
             const answered =
               keyed && typeof chosen === "string"
                 ? await context.shared.keyed(
@@ -892,7 +893,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                         context,
                       ),
                   )
-                : await run(context.shared, rest as Args, context);
+                : // A tool that is not `keyed` may take a `key` of its own.
+                  await run(context.shared, given as Args, context);
             const { result, shown } = opens
               ? await withOpened(context.shared, String(rest.token), answered, presents)
               : { result: answered, shown: undefined };
