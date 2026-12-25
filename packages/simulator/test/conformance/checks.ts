@@ -166,10 +166,12 @@ function snapshotSource(source: FixtureSource): {
   manifest: Uint8Array;
   resources: Map<string, Uint8Array>;
 } {
+  const files = Object.entries(source.media ?? {});
+  const media = files.map(([path, { bytes }]): [string, Uint8Array] => [`media/${path}`, bytes]);
   return {
     manifest: encodeResource(source.manifest),
     resources: new Map(
-      Object.entries(source.resources).map(([path, bytes]) => [path, bytes.slice()]),
+      [...Object.entries(source.resources), ...media].map(([path, bytes]) => [path, bytes.slice()]),
     ),
   };
 }

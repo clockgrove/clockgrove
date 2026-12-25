@@ -6,6 +6,8 @@ export interface LayoutEntry {
   sourceId: string;
   at: number[];
   sentence?: string;
+  /** What the page says of a thing whose photo, recording or film it can't give. */
+  withheld?: string;
   collider?: { kind: "box"; size: number[]; at: number[] };
 }
 export interface Layout {

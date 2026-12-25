@@ -2,7 +2,7 @@ import { readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { readBytes } from "../../cli/input.js";
-import { ACTUAL_SUFFIX, directoryEntries, walk } from "../../cli/pack-source.js";
+import { ACTUAL_SUFFIX, directoryEntries, mediaFiles, walk } from "../../cli/pack-source.js";
 import { REPO_ROOT, WORLDS_ROOT } from "../../cli/repo.js";
 import type { FixtureSource } from "../fixtures/lamp-hall.js";
 import { CHECKS, failCheck } from "./failure.js";
@@ -103,7 +103,7 @@ async function jsonFiles(
 }
 
 /**
- * Loads `manifest.json`, `resources/**`, `scenarios/*.json` and `goldens/*.json` (except
+ * Loads `manifest.json`, `resources/**`, the `media/` files its things name, `scenarios/*.json` and `goldens/*.json` (except
  * `*.actual.json`) of one pack directory. Nothing is written.
  */
 export async function loadPack(directory: string): Promise<LoadedPack> {
@@ -127,6 +127,7 @@ export async function loadPack(directory: string): Promise<LoadedPack> {
   const resources: Record<string, Uint8Array> = {};
   if (isDirectory(join(directory, "resources")))
     await walk(join(directory, "resources"), "", resources);
+  const media = await mediaFiles(directory, resources);
 
   const strayFiles: string[] = [];
   const scenarios: ScenarioFile[] = [];
@@ -150,7 +151,12 @@ export async function loadPack(directory: string): Promise<LoadedPack> {
     name,
     directory,
     manifestBytes,
-    source: { manifest: manifest as Record<string, any>, resources, dependencyArtifacts: [] },
+    source: {
+      manifest: manifest as Record<string, any>,
+      resources,
+      ...(Object.keys(media).length > 0 && { media }),
+      dependencyArtifacts: [],
+    },
     resourceBytes: resources,
     scenarios,
     goldens,

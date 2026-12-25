@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { type BlobStore, type CredentialSource, openBlobStore } from "@clockgrove/grovestore";
 import { noKnownImageMatcher } from "./adapters/none.js";
 import type { TranscriptionBilling } from "./adapters/openai.js";
+import { readAuthored } from "./authored.js";
 import type { UploadChecks } from "./checks.js";
 import { createDesk, type Desk } from "./desk.js";
 import {
@@ -80,6 +81,8 @@ export interface DeskConfig {
   };
   /** The world's `picture/` directory with its look file; absent, pictures are the plain map. */
   readonly lookDir?: string;
+  /** The files of the world's author with their index; absent, the desk has none of them. */
+  readonly authoredDir?: string;
   readonly uploads?: UploadsConfig;
   /** Making pictures and sound through Assetgrove, on the gateway key. */
   readonly making?: MakingConfig & { readonly apiKey: string };
@@ -304,6 +307,7 @@ export function readConfig(env: Env): DeskConfig {
     throw new ConfigError("MEDIA_DESK_WORLD_URL is an https URL, or http on this machine");
   const lookDir = env.MEDIA_DESK_LOOK_DIR;
   const soundSetDir = env.MEDIA_DESK_SOUND_SET;
+  const authoredDir = env.MEDIA_DESK_AUTHORED_DIR?.trim();
   return {
     port,
     parts,
@@ -315,6 +319,7 @@ export function readConfig(env: Env): DeskConfig {
     ...((parts.has("pictures") || making) && lookDir !== undefined && lookDir.trim() !== ""
       ? { lookDir }
       : {}),
+    ...(authoredDir ? { authoredDir } : {}),
     ...(making && soundSetDir !== undefined && soundSetDir.trim() !== "" ? { soundSetDir } : {}),
     ...(names.budget === undefined ? {} : { budgetMicrousd: budget(names.budget) }),
     ...(names.keepUri === undefined || names.storeKeyId === undefined
@@ -541,6 +546,8 @@ export async function startDesk(
   const look =
     pictures?.look ??
     (config.lookDir === undefined ? undefined : await readLookDir(config.lookDir));
+  const authored =
+    config.authoredDir === undefined ? undefined : await readAuthored(config.authoredDir);
   const { hold, kept } = stores ?? {
     hold: await openBlobStore("memory:media-desk-hold"),
     kept: await openBlobStore("memory:media-desk-kept"),
@@ -563,6 +570,7 @@ export async function startDesk(
     ledger: groveLedger(kept),
     pageAnswers,
     tellWorld: tell,
+    ...(authored === undefined ? {} : { authored }),
     // Drawn pictures alone cost nothing, and take no budget.
     budgetMicrousd: config.budgetMicrousd ?? Number.POSITIVE_INFINITY,
     ...(maker === undefined ? {} : { maker }),
