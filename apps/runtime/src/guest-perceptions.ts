@@ -30,9 +30,13 @@ interface GuestSpeech {
     | { readonly id: string; readonly name: string; readonly kind: "inhabitant" };
   readonly kind: "say" | "emote" | "whisper";
   readonly text: string;
+  readonly private?: true;
 }
 
-type Perception = { category: string } & (
+/** The mark on a part of an answer that nobody else here could perceive. */
+const forOnePlayer = (kind: string) => (kind === "whisper" ? { private: true as const } : {});
+
+type Perception = { category: string; private?: true } & (
   | { text: string; personId?: string; placeId?: string }
   | { speech: GuestSpeech }
 );
@@ -124,10 +128,12 @@ export async function readGuestPerceptions(
               : speech
                 ? {
                     category,
+                    ...forOnePlayer(speech.kind),
                     speech: {
                       speaker: publicVisitor(speech.speakerPersonaId),
                       kind: speech.kind,
                       text: speech.text,
+                      ...forOnePlayer(speech.kind),
                     },
                   }
                 : { category, text: frame.description, ...subject };
@@ -280,7 +286,12 @@ export async function readVisitorPage(
         frame.cursor,
         resident
           ? { kind: "say", ...resident }
-          : { kind: speech!.kind, text: speech!.text, speakerId: speech!.speakerPersonaId },
+          : {
+              kind: speech!.kind,
+              text: speech!.text,
+              speakerId: speech!.speakerPersonaId,
+              ...forOnePlayer(speech!.kind),
+            },
       );
       position.scene = frame.cursor;
     }

@@ -10,7 +10,7 @@ import {
   record,
   string,
 } from "@clockgrove/contracts/client";
-import { choice, coded, type Decode, fieldsAt, list } from "./decode.js";
+import { choice, coded, type Decode, fieldsAt, list, yes } from "./decode.js";
 import { type Traced, type TraceOptions, traced } from "./trace.js";
 import { refusalFrom } from "./world-client.js";
 
@@ -957,10 +957,6 @@ export type PrivateGameWhyChain = ReturnType<typeof decodePrivateGameWhyChain>;
 
 export const decodePrivateGameInvitation = fields({ invitation: string, expiresAt: string });
 export type PrivateGameInvitation = ReturnType<typeof decodePrivateGameInvitation>;
-function yes(value: unknown, path: string): true {
-  if (value !== true) throw new ContractDecodeError(path, "expected true");
-  return true;
-}
 export const decodePrivateGameWithdrawal = fields({ withdrawn: yes });
 export type PrivateGameWithdrawal = ReturnType<typeof decodePrivateGameWithdrawal>;
 export const decodePrivateGamePass = fields({ pass: string, expiresAt: string });
