@@ -3,6 +3,7 @@
 **Status:** Accepted  
 **Version:** 1.0  
 **Date:** December 25, 2026  
+**Accepted baseline:** implementation Waves 0–9  
 **Scope:** `clockgrove.decision_utility_inputs` (issue 2297)
 
 ---
