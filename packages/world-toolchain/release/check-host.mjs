@@ -1,3 +1,4 @@
+import "../../../scripts/feature-lists.mjs";
 import ts from "typescript";
 
 // The local host imports strict TypeScript from JavaScript. Keep the engine's

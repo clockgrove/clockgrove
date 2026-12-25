@@ -198,3 +198,10 @@ export function taskDone(
   for (const id of withContents(state.entities, bodies)) if (!judged.has(id)) return undefined;
   return relocated(state, bodies, promise.task);
 }
+
+/** A pending promise was made by `time` and is not past its deadline. */
+export function validatePromisesAt(promises: readonly WorldPromise[], time: SimTimeMs): void {
+  for (const [index, promise] of promises.entries())
+    if (promise.createdAt > time || promise.deadline < time)
+      throw new DomainValidationError(`state.promises[${index}].deadline`, "invalid promise");
+}

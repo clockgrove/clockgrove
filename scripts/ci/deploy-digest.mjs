@@ -1,3 +1,4 @@
+import "../feature-lists.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { build } from "esbuild";

@@ -1,5 +1,5 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import type { CommandWorld, WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import type {
   CarryingFact,
   decideVisitorAction,
@@ -82,10 +82,7 @@ export interface VisitorPlace {
   readonly policy: VisitorMap;
   readonly anchor: SpaceId | undefined;
   readonly personaId: string;
-  readonly world: Pick<
-    WorldState,
-    "commons" | "lifts" | "orders" | "plots" | "simulationTime" | "trades"
-  >;
+  readonly world: CommandWorld;
   readonly behavior: WorldBehaviorPolicy;
 }
 

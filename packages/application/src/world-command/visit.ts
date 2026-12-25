@@ -1,5 +1,5 @@
 import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
-import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
+import type { CommandWorld, WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   liftingPersonas,
   type PlaceSeeds,
@@ -61,7 +61,7 @@ export function visitorPlace(
   request: JournalExecuteRequest,
   behavior: WorldBehaviorPack["policy"],
   locked: LockedPartitionState,
-  world: Pick<WorldState, "commons" | "lifts" | "orders" | "plots" | "simulationTime" | "trades">,
+  world: CommandWorld,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
   const personaId = request.authorityDecision.inputs.personaId!;

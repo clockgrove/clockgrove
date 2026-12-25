@@ -1,3 +1,4 @@
+import "./feature-lists.mjs";
 import TestTimingReporter from "./test-timing-reporter.mjs";
 // configureVitest runs after CLI reporter resolution: --reporter=json must not disable timings.
 export function testTimingPlugins() {

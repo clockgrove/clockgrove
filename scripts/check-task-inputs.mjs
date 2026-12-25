@@ -23,7 +23,13 @@ const CACHED_TASKS = ["check", "test"];
 const VITEST_CONFIG = /(^|\/)vitest[^/]*\.config\.[a-z]+$/u;
 const TEST_FILE = /\.test\.[a-z]+$/u;
 // Root scripts run outside Turbo; this file names documents only to classify them.
-const UNSCANNED = new Set(["package.json", "scripts/check-task-inputs.mjs"]);
+// `feature-lists.mjs` names directories of packages to write each package's own list: a task that
+// loads a list loads its package, whose hash covers the files listed.
+const UNSCANNED = new Set([
+  "package.json",
+  "scripts/check-task-inputs.mjs",
+  "scripts/feature-lists.mjs",
+]);
 // Turbo hashes these for every task whatever the configuration says.
 const IMPLICIT_GLOBALS = ["package.json", "pnpm-lock.yaml", "turbo.json"];
 
