@@ -1,7 +1,10 @@
 # Private games
 
-This engine is being retired, and nothing is added to it. [World, player, time, act, game and
-invitation](../../../docs/world-and-play.md) are defined once for every world, and new work is built on those.
+This engine is being retired, and nothing is added to it: `pnpm check` refuses a new kind of act, rule
+file or stored field, here or in its store. `scripts/private-game-engine.json` lists what there is, and
+only `node scripts/check-private-game-engine.mjs --shrink` edits it, dropping what is gone.
+[World, player, time, act, game and invitation](../../../docs/world-and-play.md) are defined once for
+every world, and new work is built on those.
 
 A host can run several single-player games from the same [genesis](genesis.md). Each start gives
 one guest a private copy. Taking a hammer in one game leaves it in place for the other visitor.
