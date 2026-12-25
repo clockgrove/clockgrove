@@ -10,6 +10,7 @@ import {
   type SequenceRange,
   VISITOR_BROUGHT,
   VISITOR_COMMONS,
+  VISITOR_EXAMINED,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
@@ -39,7 +40,13 @@ const physicalTypes = new Set([
   VISITOR_USE,
   VISITOR_WITHDRAWN,
 ]);
-const perceivedTypes = new Set([...physicalTypes, VISITOR_MEDIA, VISITOR_SOUND, VISITOR_SPEECH]);
+const perceivedTypes = new Set([
+  ...physicalTypes,
+  VISITOR_EXAMINED,
+  VISITOR_MEDIA,
+  VISITOR_SOUND,
+  VISITOR_SPEECH,
+]);
 
 /** Lighting a thing is a fact of the thing. What a visitor found is theirs alone: only recovery reads it. */
 const senseCrosses = (type: string, payload: unknown, recovery: boolean) => {
@@ -61,7 +68,7 @@ const PROJECTIONS = {
 
 /**
  * The database redacts nonphysical entries before they cross the world system principal's boundary.
- * `rules` leaves visitor media, sounds and room speech as positions. `perceptions`, for rule evaluation in
+ * `rules` leaves visitor media, sounds, close looks and room speech as positions. `perceptions`, for rule evaluation in
  * a world whose characters' rules may answer what they perceive, also carries them as the public_scene
  * content characters perceive; a whisper to a persona stays a position. `recovery` adds what visitors
  * found, as the state it rebuilds is compared by hash: no rule evaluation reads it.

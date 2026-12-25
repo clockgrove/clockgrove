@@ -66,6 +66,7 @@ const VISITOR: Readonly<Record<string, readonly string[]>> = {
   "visitor.written": ["objectId"],
   "visitor.replied": ["objectId", "answers"],
   "visitor.sense": ["objectId"],
+  "visitor.examined": ["objectId"],
   "visitor.sound": ["at.characterId", "at.objectId"],
   "visitor.use": ["toolId", "targetId", "asked"],
   "visitor.referee": ["effect.transition.targetId"],

@@ -63,7 +63,7 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
 /**
  * An episode's memory text with what the actor itself perceived: the words of found media it
  * perceived in full, the words of visitor speech it heard (only when the database returned them), or
- * the description of a visitor's act by the sense it was perceived with. Any other episode, or any
+ * who looked closely at what, or the description of a visitor's act by the sense it was perceived with. Any other episode, or any
  * missing field, keeps the
  * indexed text. A brought thing's words are quoted whole, or with `cut` only to what one perception
  * carries.
@@ -79,6 +79,7 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     type !== "visitor.media" &&
     type !== "visitor.use" &&
     type !== "visitor.sound" &&
+    type !== "visitor.examined" &&
     type !== "VisitorSpeech"
   )
     return indexed;
@@ -114,6 +115,11 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
   if (type === "visitor.use")
     return `${indexed}. I ${modality === "sound" ? "heard" : "saw"}: ${describePerception(policy, event)}`;
   const source = object(recall.source);
+  if (type === "visitor.examined") {
+    const looker = text(source?.speakerPersonaId);
+    const thing = policy.entities.find(({ id }) => id === event.targetId)?.name ?? "something";
+    return looker ? `${indexed}. I saw visitor ${looker} look closely at ${thing}` : indexed;
+  }
   if (type === "VisitorSpeech")
     return speechText(
       indexed,
