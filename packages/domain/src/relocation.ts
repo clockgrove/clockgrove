@@ -1,4 +1,5 @@
 import type { SpaceId, SpatialFrameId } from "@clockgrove/contracts";
+import { BELIEF_ACT_KINDS } from "./belief-acts.js";
 import type { SemanticPose } from "./spatial.js";
 import type { WorldEntity, WorldState } from "./world.js";
 
@@ -34,6 +35,7 @@ const LOCAL: ReadonlySet<string> = new Set([
   "return-den",
   "investigate",
   "leave-den",
+  ...BELIEF_ACT_KINDS,
 ]);
 
 /**

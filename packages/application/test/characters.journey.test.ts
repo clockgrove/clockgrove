@@ -553,15 +553,30 @@ it("takes what is inside a character along, now or later, and a dog only while i
   expect(await kept(promised.state)).toEqual([done, "yard", "yard", "yard", "yard"]);
   // Where characters want things the world's clock knows who holds what, and still lets them go.
   expect(await kept(promised.state, policy, holds)).toEqual([done, "yard", "yard", "yard", "yard"]);
-  // Someone has chosen to look at what the keeper would take away, so the world goes on without it.
-  const watched = createWorldState({
-    ...promised.state,
-    entities: [
-      ...promised.state.entities,
-      thing("watcher", { needs, selectedAction: { kind: "investigate", targetObjectId: "rope" } }),
-    ],
-  } as never);
-  expect(await kept(watched)).toEqual(["social.promise-expired", hall, hall, hall, hall]);
+  // Someone who stays has chosen to go to what would leave, to look at it or because they believe
+  // something is there: the keeper cannot go now, and a promise to go is let lapse.
+  const going = (choice: object) => (state: WorldState) =>
+    createWorldState({
+      ...state,
+      entities: [...state.entities, thing("watcher", { needs, selectedAction: choice })],
+    } as never);
+  const seeks = { kind: "look-for", thingId: "ham", beliefRef: "belief:1" };
+  const emptyHanded = await live(
+    "visitor.ask",
+    { characterId: "keeper", action: { kind: "go", exit: "north" } },
+    going({ ...seeks, targetObjectId: "keeper" })(world),
+    [],
+    { holds: { lamp: "dog" } },
+  );
+  expect(emptyHanded.refusal).toEqual(["declined", "The keeper cannot go there now."]);
+  for (const watched of [
+    going({ kind: "investigate", targetObjectId: "rope" }),
+    going({ ...seeks, targetObjectId: "rope" }),
+  ])
+    expect(await kept(watched(promised.state))).toEqual([
+      "social.promise-expired",
+      ...[hall, hall, hall, hall],
+    ]);
   const loose = await live(
     "visitor.use",
     { toolId: "rope", targetId: "dog", use: "unlead" },
