@@ -425,7 +425,6 @@ describe("journal-backed native timeline clock", () => {
       await withNativeWorldOwner(async (owner) => {
         const { world, sql } = owner;
         const wall0 = BigInt(Date.now());
-        await owner.reset();
         await configureAutonomousOwner(owner, wall0, 4, false);
         const control = (id: string, type: string, payload: unknown) =>
           owner.submit({ ...advanceCommand(world, id, 0n, null), type, payload });

@@ -32,11 +32,10 @@ describe("native committed alarm recovery", () => {
     },
     210_000,
   );
-  it.skipIf(!isNativeWorldOwnerChild())(
+  it.skipIf(!isNativeWorldOwnerChild()).concurrent(
     "advances after Resume without a client credential or subsequent HTTP requests",
     async () => {
       await withNativeWorldOwner(async (owner) => {
-        await owner.reset();
         await configureAutonomousOwner(owner, undefined, 1, true);
         for (const [type, payload] of [
           [
@@ -75,11 +74,10 @@ describe("native committed alarm recovery", () => {
     },
     180_000,
   );
-  it.skipIf(!isNativeWorldOwnerChild())(
+  it.skipIf(!isNativeWorldOwnerChild()).concurrent(
     "delivers a SpaceDO alarm the test's clock has passed without a real wait",
     async () => {
       await withNativeWorldOwner(async (owner) => {
-        await owner.reset();
         await configureAutonomousOwner(owner, undefined, 1, true);
         for (const [type, payload] of [
           [
@@ -129,11 +127,10 @@ describe("native committed alarm recovery", () => {
     },
     60_000,
   );
-  it.skipIf(!isNativeWorldOwnerChild())(
+  it.skipIf(!isNativeWorldOwnerChild()).concurrent(
     "retains physical commits and admissions across interruption before reconciliation",
     async () => {
       await withNativeWorldOwner(async (owner) => {
-        await owner.reset();
         const driver = new AutonomousScenarioDriver(owner, "frequent-alarms", Promise.resolve());
         await driver.start();
         const initial = await owner.sql("SELECT revision::text FROM clockgrove.partition_states");

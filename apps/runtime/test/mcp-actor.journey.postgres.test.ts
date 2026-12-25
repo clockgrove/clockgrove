@@ -61,7 +61,7 @@ it.skipIf(isNativeWorldOwnerChild())(
   },
   240_000,
 );
-it.skipIf(!isNativeWorldOwnerChild())(
+it.skipIf(!isNativeWorldOwnerChild()).concurrent(
   "refreshes canonical MCP admission before actor use without executing remote tools",
   async () => {
     await withNativeWorldOwner(async (owner) => {
@@ -299,7 +299,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
   },
   240_000,
 );
-it.skipIf(!isNativeWorldOwnerChild())(
+it.skipIf(!isNativeWorldOwnerChild()).concurrent(
   "keeps an owned credential out of actor prompts, populated run evidence, R2 keys and allocated owner names",
   async () => {
     await withNativeWorldOwner(async (owner) => {

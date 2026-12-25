@@ -91,6 +91,21 @@ describe("@clockgrove/testkit/runtime", () => {
     expect(order).toEqual(["first started", "first ended", "second started"]);
   });
 
+  it("lets one world at a time run beside the shared runtime, on one of its own", async () => {
+    const [end, running] = [Promise.withResolvers(), []];
+    const beside = async (own) => {
+      running.push(own.runtime());
+      await end.promise;
+    };
+    const worlds = [1, 2, 3].map(() => world(beside, { beside: true }));
+    await vi.waitFor(() => expect(running).toHaveLength(2));
+    expect(new Set(running).size).toBe(2);
+    end.resolve();
+    await Promise.all(worlds);
+    // The third waited for the shared runtime; the one beside it is gone.
+    expect(FakeMiniflare.made.map(({ disposed }) => disposed).sort()).toEqual([false, true]);
+  });
+
   it("abandons a runtime a hung world holds and lends a new one to the next world", async () => {
     let entered;
     const started = new Promise((resolve) => {

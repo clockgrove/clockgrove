@@ -9,8 +9,10 @@ import { Webhook } from "standardwebhooks";
 import { expect, it } from "vitest";
 import { HOUR, MINUTE, nightTown, SECRET, URL_ } from "./night-town.js";
 
-it("tells the one registered storyteller once, in its player's morning", async () => {
-  const town = await nightTown(2);
+it.concurrent("tells the one registered storyteller once, in its player's morning", async ({
+  onTestFinished,
+}) => {
+  const town = await nightTown(onTestFinished, 2);
   const { world, call, ada, bo, teller, registered, sweep, say, decided } = town;
   let asked = 0;
   const { client, feed, register } = await teller(URL_);
@@ -109,8 +111,10 @@ it("tells the one registered storyteller once, in its player's morning", async (
   expect(await registered()).toBe("");
 }, 60_000);
 
-it("keeps a registration and the news that waits through whatever changes meanwhile", async () => {
-  const town = await nightTown(9);
+it.concurrent("keeps a registration and the news that waits through whatever changes meanwhile", async ({
+  onTestFinished,
+}) => {
+  const town = await nightTown(onTestFinished, 9);
   const { world, call, runtime, keyring, sql, ada, bo, begun, registered, sweep, say } = town;
   const { feed, register } = await town.teller(URL_);
   town.answers(feed.createWebhookHandler());

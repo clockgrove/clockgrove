@@ -37,7 +37,6 @@ describe("native one millisecond admission cap", () => {
     "retains unused admission and finishes an immutable continuation after cap reduction and runtime loss",
     async () => {
       await withNativeWorldOwner(async (owner) => {
-        await owner.reset();
         await new AutonomousScenarioDriver(owner, "frequent-alarms", Promise.resolve()).start();
         await configureAutonomousOwner(owner, 1_000_000_001n, 1, false);
         expect(
