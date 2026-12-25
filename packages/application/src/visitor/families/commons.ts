@@ -183,12 +183,16 @@ export const commonsFamily: VisitorFamily<"commons"> = {
           { kind: "access", spaceId: id, entry: "invited", admit: [] },
         ).ok
           ? [
-              offer(
-                { kind: "access", spaceId: id, entry: "invited", admit: "" },
-                `take back every invitation into ${name}, and let only its owners in`,
-                VISITOR_COMMONS,
-                { action: { kind: "access", spaceId: id, entry: "invited", admit: [] } },
-              ),
+              {
+                ...offer(
+                  { kind: "access", spaceId: id, entry: "invited", admit: "" },
+                  `take back every invitation into ${name}, and let only its owners in`,
+                  VISITOR_COMMONS,
+                  { action: { kind: "access", spaceId: id, entry: "invited", admit: [] } },
+                ),
+                // Only the invitations it was chosen on: one given since is not theirs to lose.
+                invited: { spaceId: id, personaIds: admitted(id) },
+              },
             ]
           : []),
         ...(others.length && open({ kind: "access", spaceId: id, entry: "invited" }, "").length

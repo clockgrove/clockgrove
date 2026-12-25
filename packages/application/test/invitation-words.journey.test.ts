@@ -1,22 +1,40 @@
 // test-tier: 0
 // test-seconds: 0
-// test-claim: An invitation list chosen from a player's words is written only while the invitations
-//   are the ones it was chosen on; one another owner changed since is refused and left as it is.
+// test-claim: An invitation list chosen from a player's words, or the taking back of every
+//   invitation, is written only while the invitations are the ones it was chosen on; one another
+//   owner changed since is refused and left as it is.
 
 import type { PrincipalId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
 import { emptyVisitorSenses } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { executeWorldCommand, type WorldCommandAppend } from "../src/index.js";
+import { commonsFamily } from "../src/visitor/families/commons.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const spaceId = "plot" as SpaceId;
 const room = "lot";
 const visitor = { personaId: "ada" as WorldPersonaId, principalId: "player" as PrincipalId };
 
-/** Ada invites Bo on a list that held `listed`, into a room whose invitations are now `now`. */
-async function invite(listed: readonly string[], now: readonly string[]) {
-  const state = createWorldState({
+const policy = {
+  entrySpaceId: spaceId,
+  spaces: [spaceId, room].map((id) => ({ id, name: id, description: id, exits: [] })),
+  entities: [],
+  commons: {
+    builderRoles: ["builder"],
+    residentRoles: ["builder"],
+    claimable: [spaceId],
+    lots: [room],
+    materials: [],
+    recipes: [],
+    settings: [],
+    quorum: 1,
+  },
+};
+
+/** The world while `admitted` are invited into the room Ada and Cy own. */
+function inviting(admitted: readonly string[]) {
+  return createWorldState({
     schemaVersion: 1,
     tenantId: "tenant",
     worldId: "world",
@@ -53,7 +71,7 @@ async function invite(listed: readonly string[], now: readonly string[]) {
           name: "Snug",
           description: "A warm nook.",
           entry: "invited",
-          admitted: now,
+          admitted,
         },
       ],
       consumed: [],
@@ -64,6 +82,28 @@ async function invite(listed: readonly string[], now: readonly string[]) {
       proposed: 0,
     },
   } as never);
+}
+
+/** Ada's act `chosen` while `listed` were invited, played once `now` are. */
+async function play(
+  chosen: "invite Bo" | "take all back",
+  listed: readonly string[],
+  now: readonly string[],
+) {
+  const all = chosen === "take all back";
+  const offered = commonsFamily
+    .offers({
+      act: { request: { authorityDecision: { inputs: { roles: ["builder"] } } } },
+      policy,
+      state: inviting(listed),
+      people: [{ id: "bo", name: "Bo", description: "a guest" }],
+      personaId: "ada",
+      spaceId,
+    } as never)
+    .find(({ act, asks }) => act.kind === "access" && (all ? act.admit === "" : asks?.admit));
+  if (!offered) throw new Error(`${chosen} is not listed`);
+  const { action } = offered.payload as { action: object };
+  const state = inviting(now);
   const request = fixtureRequest({ ...FIXTURE_SCOPE, ...visitor, spaceId } as never, "invite", []);
   const identity = { ...visitor, worldMembershipId: "member" };
   const caller = { callerKind: "person", authentication: { method: "issuer-token" } };
@@ -71,7 +111,7 @@ async function invite(listed: readonly string[], now: readonly string[]) {
   await executeWorldCommand(
     {
       ...request,
-      visitorInvited: { spaceId: room, personaIds: listed },
+      visitorInvited: offered.invited,
       authorization: { ...request.authorization, ...caller },
       authorityDecision: {
         ...request.authorityDecision,
@@ -89,27 +129,13 @@ async function invite(listed: readonly string[], now: readonly string[]) {
         attribution: { ...request.command.attribution, ...identity, effectiveActorId: "ada" },
         payload: {
           schemaVersion: 1,
-          action: { kind: "access", spaceId: room, entry: "invited", admit: [...listed, "bo"] },
+          action: all ? action : { ...action, admit: [...listed, "bo"] },
         },
       },
     } as never,
     {
       visitors: {
-        policy: {
-          entrySpaceId: spaceId,
-          spaces: [spaceId, room].map((id) => ({ id, name: id, description: id, exits: [] })),
-          entities: [],
-          commons: {
-            builderRoles: ["builder"],
-            residentRoles: ["builder"],
-            claimable: [spaceId],
-            lots: [room],
-            materials: [],
-            recipes: [],
-            settings: [],
-            quorum: 1,
-          },
-        },
+        policy,
         contentHash: "pack",
       },
       behavior: {
@@ -136,13 +162,17 @@ async function invite(listed: readonly string[], now: readonly string[]) {
 }
 
 it("writes a chosen invitation list only on the invitations it was chosen on", async () => {
-  expect((await invite(["gone"], ["gone"])).events).toMatchObject([
+  expect((await play("invite Bo", ["gone"], ["gone"])).events).toMatchObject([
     { payload: { fact: { action: "access", admitted: ["bo", "gone"] } } },
   ]);
-  // Another owner took the absent guest's invitation back: the saved list would give it again.
-  for (const now of [[], ["gone", "new"]])
-    expect(await invite(["gone"], now)).toMatchObject({
-      events: [],
-      stableResult: { status: "refused", refusal: { code: "scene-changed" } },
-    });
+  expect((await play("take all back", ["gone"], ["gone"])).events).toMatchObject([
+    { payload: { fact: { action: "access", admitted: [] } } },
+  ]);
+  // Another owner took the absent guest's invitation back, or gave a new one: the act would undo it.
+  for (const chosen of ["invite Bo", "take all back"] as const)
+    for (const now of [[], ["gone", "new"]])
+      expect(await play(chosen, ["gone"], now)).toMatchObject({
+        events: [],
+        stableResult: { status: "refused", refusal: { code: "scene-changed" } },
+      });
 });
