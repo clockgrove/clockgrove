@@ -2,7 +2,7 @@ import { DEFAULT_DEED_POLICY } from "@clockgrove/contracts";
 import {
   containerOpen,
   type DoneDeed,
-  isCharacter,
+  isSomeone,
   type MobilityAction,
   ownerOfThing,
   perceiveVisitorDeed,
@@ -53,7 +53,7 @@ export function deedOfUse(
 ): RecordedDeed | undefined {
   if (!act.perception) return undefined;
   const target = at(act, targetId);
-  if (isCharacter(target)) return recorded(act, { kind: "shoved", ownerId: targetId });
+  if (isSomeone(target)) return recorded(act, { kind: "shoved", ownerId: targetId });
   const before = target?.useCondition;
   const ownerId = ownerIn(act, targetId);
   const kind =

@@ -35,6 +35,7 @@ import {
   type AuthoredComponentChange,
   type AuthoredComponentIds,
   applyAuthoredComponent,
+  sameComponentIdentities,
   validateComponentIdentities,
 } from "./changesets/component.js";
 import type { AuthoredAssetBinding } from "./changesets/entity.js";
@@ -83,10 +84,24 @@ import {
   type EcologyEventData,
   type EcologyPolicy,
   type EcologyState,
+  MAX_ECOLOGY_ENTRIES,
   settleArrivals,
   validateEcologyPolicy,
   validateEcologyState,
 } from "./ecology/ecology.js";
+import {
+  changesFrom,
+  type EntityChange,
+  type EntityChanges,
+  entitiesNaming,
+  entityIndex,
+  findEntity,
+  indexChanged,
+  indexEntities,
+  orderedAround,
+  regionalEntities,
+  withEntities,
+} from "./entity-list.js";
 import {
   classifyRainChange,
   type EnvironmentEventData,
@@ -101,6 +116,7 @@ import type { MovementEventData } from "./events/movement-events.js";
 import type { PortalEventData } from "./events/portal-events.js";
 import { worldEventVersion } from "./events/world-events.js";
 import {
+  type Elsewhere,
   findLifecycleLife,
   LIFECYCLE_MAX_ENTRIES,
   type LifecycleEntry,
@@ -108,6 +124,7 @@ import {
   type LifecyclePolicy,
   type LifecycleState,
   moveDeadToLineage,
+  NOTHING_ELSEWHERE,
   validateLifecyclePolicy,
   validateLifecycleState,
 } from "./lifecycle/lifecycle.js";
@@ -121,6 +138,8 @@ import {
 } from "./plots.js";
 import {
   type PromiseEventData,
+  samePromise,
+  taskDone,
   validateWorldPromise,
   validateWorldPromises,
   type WorldPromise,
@@ -131,7 +150,7 @@ import { type AnchorGraph, parseAnchorGraph } from "./spatial/anchors.js";
 import { validateSemanticHierarchy } from "./spatial/hierarchy.js";
 import type { MovementRecord } from "./spatial/movement.js";
 import { fixed } from "./spatial/parse.js";
-import { reducePortalEvent, validatePortals } from "./spatial/portal.js";
+import { reducePortalEvent, validatePortal, validatePortals } from "./spatial/portal.js";
 import {
   reduceMovementEvent,
   sameCoordinates,
@@ -159,6 +178,7 @@ import {
   validateSurfaceState,
 } from "./surface.js";
 import {
+  MAX_OPEN_TRADES,
   type TradeEventData,
   type TradeOffer,
   type TradingPolicy,
@@ -272,9 +292,16 @@ export const useConditionSchema = z
     broken: z.literal(true).optional(),
     opened: z.literal(true).optional(),
     consumed: z.literal(true).optional(),
+    /** The lead this body is on, held by whoever holds that thing. */
+    lead: z.string().min(1).optional(),
+    /** Its wound is bound; a deeper one undoes it. */
+    bound: z.literal(true).optional(),
   })
-  .refine(({ mark, broken, opened, consumed, damageEventId }) =>
-    Boolean(mark || broken || ((opened || consumed) && damageEventId === undefined)),
+  .refine(({ mark, broken, opened, consumed, lead, bound, damageEventId }) =>
+    Boolean(
+      (!bound || mark) &&
+        (mark || broken || ((opened || consumed || lead) && damageEventId === undefined)),
+    ),
   )
   .readonly();
 
@@ -765,10 +792,19 @@ function validateOwnedPart<T>(value: T, validate: (value: T) => unknown): void {
   const known = validatedParts.get(validate);
   if (value !== null && typeof value === "object" && known?.has(value)) return;
   validate(value);
+  checkedRecords += recordCount(value);
   if (value !== null && typeof value === "object" && ownedFrozenValues.has(value)) {
     if (known !== undefined) known.add(value);
     else validatedParts.set(validate, new WeakSet([value]));
   }
+}
+
+/** The records in a part of the state: the entries of its lists, or itself when it has none. */
+function recordCount(value: unknown): number {
+  if (Array.isArray(value)) return value.length;
+  if (value === null || typeof value !== "object") return 1;
+  const lists = Object.values(value).filter(Array.isArray);
+  return lists.length === 0 ? 1 : lists.reduce((count, list) => count + list.length, 0);
 }
 
 /** A pending promise was made by `time` and is not past its deadline. */
@@ -795,6 +831,7 @@ export function validateWorldState(state: WorldState): void {
     for (const [index, promise] of state.promises!.entries()) {
       if (!validatedPromises.has(promise)) {
         validateWorldPromise(promise, index);
+        checkedRecords += 1;
         if (ownedFrozenValues.has(promise)) validatedPromises.add(promise);
       }
       if (ids.has(promise.promiseId))
@@ -928,30 +965,46 @@ export function validateWorldState(state: WorldState): void {
       });
   }
   validateSemanticHierarchy(state);
-  for (const [entityIndex, entity] of state.entities.entries()) {
-    const knownFrame = validatedEntities.get(entity);
-    const known =
-      knownFrame !== undefined &&
-      knownFrame ===
-        state.spatialFrames.find((candidate) => candidate.frameId === entity.pose.frameId);
-    const frame = known ? knownFrame : validateEntityShape(state, entity);
-    if (entity.needs !== undefined && entity.needs.integratedAt > state.simulationTime)
-      throw new DomainValidationError(
-        "entity.needs.integratedAt",
-        "must not exceed the state simulation time",
-      );
-    if (!known) {
-      validateEntityNeedRemainders(entity);
-      validateEntityProtection(entity);
-      if (ownedFrozenValues.has(entity) && ownedFrozenValues.has(frame))
-        validatedEntities.set(entity, frame);
-    }
-    if (entity.locationId !== undefined) requireShelter(state, entity, entity.locationId);
-    if (entity.selectedAction !== undefined) validateAction(state, entity, entity.selectedAction);
-    validateEntityMovement(state, entity, `state.entities[${entityIndex}]`, isOwnedFrozen);
-  }
+  for (const [entityIndex, entity] of state.entities.entries())
+    validateEntity(state, entity, entityIndex);
   validatePortals(state);
+  checkedRecords +=
+    (state.assetBindings?.length ?? 0) + (state.structuralRelationships?.length ?? 0);
   if (ownedFrozenValues.has(state)) validatedOwnedStates.add(state);
+}
+
+let checkedRecords = 0;
+/**
+ * How many things, bindings, relationships, promises and records of a state this process has
+ * checked so far. The difference over a call is what the call checked, whatever the machine.
+ */
+export function checkedStateRecords(): number {
+  return checkedRecords;
+}
+
+/** One thing against its own rules and against the shelter, target, frame and regions it names. */
+function validateEntity(state: WorldState, entity: WorldEntity, entityIndex: number): void {
+  checkedRecords += 1;
+  const knownFrame = validatedEntities.get(entity);
+  const known =
+    knownFrame !== undefined &&
+    knownFrame ===
+      state.spatialFrames.find((candidate) => candidate.frameId === entity.pose.frameId);
+  const frame = known ? knownFrame : validateEntityShape(state, entity);
+  if (entity.needs !== undefined && entity.needs.integratedAt > state.simulationTime)
+    throw new DomainValidationError(
+      "entity.needs.integratedAt",
+      "must not exceed the state simulation time",
+    );
+  if (!known) {
+    validateEntityNeedRemainders(entity);
+    validateEntityProtection(entity);
+    if (ownedFrozenValues.has(entity) && ownedFrozenValues.has(frame))
+      validatedEntities.set(entity, frame);
+  }
+  if (entity.locationId !== undefined) requireShelter(state, entity, entity.locationId);
+  if (entity.selectedAction !== undefined) validateAction(state, entity, entity.selectedAction);
+  validateEntityMovement(state, entity, `state.entities[${entityIndex}]`, isOwnedFrozen);
 }
 
 // Owned entities whose state-independent checks passed, keyed to the owned frame they were bound to.
@@ -1074,12 +1127,291 @@ export function createWorldState(state: WorldState): WorldState {
   }
   sealLifecycleLineage(created.lifecycle?.lineage);
   canonicalOwnedStates.add(created);
+  indexEntities(created.entities);
   if (ownedFrozenValues.has(created.spatialFrames)) canonicalFrames.add(created.spatialFrames);
   if (created.spatialRegions !== undefined && ownedFrozenValues.has(created.spatialRegions))
     canonicalRegions.add(created.spatialRegions);
   if (created.anchorGraphs !== undefined && ownedFrozenValues.has(created.anchorGraphs))
     canonicalGraphs.add(created.anchorGraphs);
   return created;
+}
+
+/** A part of the state whose records are checked apart: its check, record id and longest list. */
+interface StatePart {
+  readonly validate: (value: never) => unknown;
+  readonly id: (record: never) => unknown;
+  readonly limit: number;
+}
+const statePart = <T>(
+  validate: (value: unknown) => unknown,
+  id: (record: T) => unknown,
+  limit: number,
+): StatePart => ({ validate, id, limit });
+const byObjectId = (record: { readonly objectId: string } | string) =>
+  typeof record === "string" ? record : record.objectId;
+const STATE_PARTS: Partial<Record<keyof WorldState, StatePart>> = {
+  confrontations: statePart(validateConfrontationState, (r: { id: string }) => r.id, 64),
+  confrontationMemories: statePart(validateConfrontationMemories, (r: { id: string }) => r.id, 64),
+  boundaryExchanges: statePart(
+    validateBoundaryExchangeState,
+    (r: BoundaryExchangeState) => r.boundaryId,
+    64,
+  ),
+  plots: statePart(validatePlotState, (r: PlotState) => r.plotId, 64),
+  trades: statePart(validateTradeState, (r: TradeOffer) => r.tradeId, MAX_OPEN_TRADES),
+  processes: statePart(validateWorldProcessState, (r: WorldProcessState) => r.processId, 64),
+  surfaces: statePart(
+    validateSurfaceState,
+    (r: SurfaceState["zones"][number] | SurfaceState["carried"][number]) =>
+      "zoneId" in r ? r.zoneId : `${r.objectId}\u0000${r.channel}`,
+    Number.POSITIVE_INFINITY,
+  ),
+  ecology: statePart(validateEcologyState, byObjectId, MAX_ECOLOGY_ENTRIES),
+  wellbeing: statePart(validateWellbeingState, byObjectId, LIFECYCLE_MAX_ENTRIES),
+  lifecycle: statePart(validateLifecycleState, byObjectId, LIFECYCLE_MAX_ENTRIES),
+};
+
+/**
+ * The records of `after` that `before` did not hold, each with its neighbours, so a check of the
+ * order they stand in still sees every pair the change made. Throws when a new record's id is
+ * already taken or the list outgrew its limit.
+ */
+function changedRecords(before: unknown, after: readonly unknown[], part: StatePart): unknown[] {
+  if (before === after) return [];
+  const held = new Set(Array.isArray(before) ? before : []);
+  if (after.length > part.limit && after.length > held.size)
+    throw new DomainValidationError("state", "too many records");
+  const changed = after.map((record) => !held.has(record));
+  const id = part.id as (record: unknown) => unknown;
+  const ids = new Set(after.filter((_, index) => changed[index]).map(id));
+  let named = 0;
+  for (const record of after) if (ids.has(id(record))) named += 1;
+  if (named !== changed.filter(Boolean).length)
+    throw new DomainValidationError("state", "record ids must be unique");
+  return after.filter((_, at) => changed[at] || changed[at - 1] || changed[at + 1]);
+}
+
+/** Checks the records of one part of the state that changed. */
+function validateChangedPart(before: unknown, after: unknown, part: StatePart): void {
+  const validate = part.validate as (value: unknown) => unknown;
+  let changed: unknown = after;
+  if (Array.isArray(after)) changed = changedRecords(before, after, part);
+  else if (after !== null && typeof after === "object")
+    changed = Object.fromEntries(
+      Object.entries(after).map(([key, value]) => {
+        const prior = (before as Readonly<Record<string, unknown>> | undefined)?.[key];
+        // The dead of the lineage are sealed once checked; a new lineage is checked whole.
+        return [
+          key,
+          Array.isArray(value) && key !== "lineage" ? changedRecords(prior, value, part) : value,
+        ];
+      }),
+    );
+  validate(changed);
+  checkedRecords += recordCount(changed);
+}
+
+/** What another thing's own check reads of a shelter or a target (`requireShelter`, `validateAction`). */
+const namedSame = (left: WorldEntity, right: WorldEntity): boolean =>
+  left.spaceId === right.spaceId &&
+  left.pose.frameId === right.pose.frameId &&
+  left.pose.frameVersion === right.pose.frameVersion &&
+  (left.shelter === undefined) === (right.shelter === undefined) &&
+  (left.needs === undefined) === (right.needs === undefined) &&
+  left.resource?.kind === right.resource?.kind;
+
+/**
+ * Checks the things that changed, their order beside their neighbours, and those that name a thing
+ * changed in a way they rely on, which the list's references say.
+ */
+function validateChangedEntities(
+  before: WorldState,
+  next: WorldState,
+  changes: EntityChanges,
+): void {
+  const regionsChanged = before.spatialRegions !== next.spatialRegions;
+  if (changes.size === 0 && !regionsChanged) return;
+  indexChanged(before.entities, next.entities, changes);
+  const changed = new Set<string>();
+  const rebuilt = new Set<WorldEntity>();
+  const removed = new Set<string>();
+  for (const [id, { before: prior, after }] of changes) {
+    if (after !== undefined) {
+      if (after.objectId !== id || !orderedAround(next.entities, id))
+        throw new DomainValidationError("state.entities", "names must be unique");
+      if (prior === undefined) requireName(id, "state.entities");
+      changed.add(id);
+      if (!sameComponentIdentities(prior, after)) rebuilt.add(after);
+    } else if (prior !== undefined) removed.add(id);
+    if (prior === undefined || after === undefined || !namedSame(prior, after))
+      for (const naming of entitiesNaming(next.entities, id)) changed.add(naming);
+  }
+  if (rebuilt.size > 0) validateComponentIdentities(next, rebuilt);
+  if (regionsChanged) for (const id of regionalEntities(next.entities)) changed.add(id);
+  for (const id of changed) {
+    const index = entityIndex(next.entities, id);
+    validateEntity(next, next.entities[index]!, index);
+    validatePortal(next, next.entities[index]!, index);
+  }
+  if (removed.size > 0)
+    for (const binding of next.assetBindings ?? [])
+      if (removed.has(binding.subjectId))
+        throw new DomainValidationError("state.assetBindings.subjectId", "missing entity");
+}
+
+/** The names a change may leave as they were without a check, being checked already. */
+const FIXED_KEYS = [
+  "schemaVersion",
+  "tenantId",
+  "worldId",
+  "timelineId",
+  "partitionId",
+  "spatialFrames",
+  "anchorGraphs",
+  "commons",
+  "scriptedCognition",
+] as const satisfies readonly (keyof WorldState)[];
+const CHANGED_KEYS: ReadonlySet<string> = new Set<keyof WorldState>([
+  "revision",
+  "simulationTime",
+  "weather",
+  "promises",
+  "structuralRelationships",
+  "successorPolicy",
+  "assetBindings",
+  "spatialRegions",
+  "entities",
+  "environment",
+  ...(Object.keys(STATE_PARTS) as (keyof WorldState)[]),
+]);
+
+function validateChange(before: WorldState, next: WorldState, changes: EntityChanges): void {
+  if (next.revision !== before.revision && next.revision !== before.revision + 1n)
+    throw new DomainValidationError("state.revision", "must follow the state before");
+  if (next.simulationTime < before.simulationTime)
+    throw new DomainValidationError("state.simulationTime", "must not move backwards");
+  requireTime(next.simulationTime, "state.simulationTime");
+  if (next.weather !== before.weather)
+    requireBasisPoints(next.weather.rainIntensity, "state.weather.rainIntensity");
+  if (next.environment !== before.environment)
+    validateOwnedPart(next.environment, validateEnvironmentState);
+  if (next.promises !== before.promises || next.simulationTime !== before.simulationTime) {
+    const held = new Set(before.promises);
+    const added = (next.promises ?? []).filter((promise) => !held.has(promise));
+    for (const promise of added) {
+      validateWorldPromise(promise, 0);
+      checkedRecords += 1;
+      if (next.promises!.some((p) => p !== promise && p.promiseId === promise.promiseId))
+        throw new DomainValidationError("state.promises", "invalid promise");
+    }
+    validatePromisesAt(next.promises ?? [], next.simulationTime);
+  }
+  for (const [key, part] of Object.entries(STATE_PARTS) as [keyof WorldState, StatePart][])
+    if (next[key] !== before[key]) validateChangedPart(before[key], next[key], part);
+  if (next.structuralRelationships !== before.structuralRelationships) {
+    const held = new Set(before.structuralRelationships);
+    const rows = next.structuralRelationships ?? [];
+    const changed = rows.filter((_, at) =>
+      [at - 1, at, at + 1].some((near) => rows[near] !== undefined && !held.has(rows[near])),
+    );
+    validateStructuralRelationships({ structuralRelationships: changed });
+    checkedRecords += changed.length;
+  }
+  if (next.successorPolicy !== before.successorPolicy && next.successorPolicy) {
+    requireName(next.successorPolicy.policyRef, "state.successorPolicy.policyRef");
+    requireName(next.successorPolicy.rule, "state.successorPolicy.rule");
+  }
+  if (next.assetBindings !== before.assetBindings) {
+    const held = new Set(before.assetBindings);
+    for (const binding of next.assetBindings ?? []) {
+      if (held.has(binding)) continue;
+      checkedRecords += 1;
+      requireName(binding.bindingId, "state.assetBindings");
+      requireName(binding.assetId, "state.assetBindings.assetId");
+      requireEntity(next, binding.subjectId as ObjectId);
+      if (next.assetBindings!.some((b) => b !== binding && b.bindingId === binding.bindingId))
+        throw new DomainValidationError("state.assetBindings", "names must be unique");
+    }
+  }
+  if (next.spatialRegions !== before.spatialRegions) {
+    validateSpatialCollections({
+      spatialFrames: next.spatialFrames,
+      ...(next.spatialRegions === undefined ? {} : { spatialRegions: next.spatialRegions }),
+      ...(next.anchorGraphs === undefined ? {} : { anchorGraphs: next.anchorGraphs }),
+    });
+    validateSemanticHierarchy(next);
+  }
+  validateChangedEntities(before, next, changes);
+}
+
+/**
+ * The state's own copy of the things a change made of `before`, with what changed; `undefined` when
+ * the list does not say. Only the changed things are copied and frozen.
+ */
+function ownChanged(
+  before: WorldState["entities"],
+  entities: WorldState["entities"],
+): { readonly list: WorldState["entities"]; readonly changes: EntityChanges } | undefined {
+  const made = changesFrom(before, entities);
+  if (made === undefined) return undefined;
+  if (made.size === 0) return { list: before, changes: made };
+  const list = entities.slice();
+  const changes = new Map<string, EntityChange>();
+  for (const [id, { before: prior, after }] of made) {
+    const copy = after === undefined ? undefined : frozenCopy(after);
+    if (copy !== undefined) {
+      if (!ownedFrozenValues.has(copy)) return undefined;
+      list[entityIndex(entities, id)] = copy;
+    }
+    changes.set(id, { before: prior, after: copy });
+  }
+  ownedFrozenValues.add(Object.freeze(list));
+  return { list, changes };
+}
+
+/**
+ * `createWorldState` for a state made from one already checked: what `candidate` shares with
+ * `before` is not checked again. Anything that fails, or that this cannot tell, goes to
+ * `createWorldState`, so a refusal is the one a whole check gives.
+ */
+function nextWorldState(before: WorldState, candidate: WorldState): WorldState {
+  if (!validatedOwnedStates.has(before) || !canonicalOwnedStates.has(before))
+    return createWorldState(candidate);
+  const own = ownChanged(before.entities, candidate.entities);
+  const copied = frozenCopy(own === undefined ? candidate : { ...candidate, entities: own.list });
+  if (
+    own === undefined ||
+    !ownedFrozenValues.has(copied) ||
+    FIXED_KEYS.some((key) => copied[key] !== before[key]) ||
+    Object.keys(copied).some(
+      (key) =>
+        !CHANGED_KEYS.has(key) &&
+        copied[key as keyof WorldState] !== before[key as keyof WorldState],
+    ) ||
+    Object.keys(before).some((key) => !Object.hasOwn(copied, key))
+  )
+    return createWorldState(copied);
+  const { changes } = own;
+  try {
+    const next =
+      copied.spatialRegions === before.spatialRegions || !copied.spatialRegions
+        ? copied
+        : frozenCopy({
+            ...copied,
+            spatialRegions: copied.spatialRegions
+              .map((region) => parseSpatialRegion(region))
+              .sort((left, right) => compareNames(left.regionId, right.regionId)),
+          });
+    if (!ownedFrozenValues.has(next)) return createWorldState(copied);
+    validateChange(before, next, changes);
+    sealLifecycleLineage(next.lifecycle?.lineage);
+    if (next.spatialRegions !== undefined) canonicalRegions.add(next.spatialRegions);
+    validatedOwnedStates.add(next);
+    canonicalOwnedStates.add(next);
+    return next;
+  } catch {
+    return createWorldState(copied);
+  }
 }
 
 function sameParts(left: object, right: object): boolean {
@@ -1157,34 +1489,50 @@ export function advanceWorldClock(
   return advanced;
 }
 
+/**
+ * The state after `event`. Checks the event and what it changed, each time; the rest of `state` was
+ * checked when it was made (`createWorldState`).
+ */
 export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldState {
+  return reducePlaceEvent(state, event, NOTHING_ELSEWHERE);
+}
+
+/**
+ * `reduceWorldEvent` when `state` is only a place of a larger world: `elsewhere` is what that world
+ * holds outside it, which a birth counts and asks.
+ */
+export function reducePlaceEvent(
+  state: WorldState,
+  event: WorldEvent,
+  elsewhere: Elsewhere,
+): WorldState {
   validateWorldState(state);
   const advanced = { ...state, ...advancedBy(state, event) };
   switch (event.type) {
     case "confrontation.started":
     case "confrontation.opened":
     case "confrontation.resolved":
-      return createWorldState({ ...advanced, ...reduceConfrontation(state, event) });
+      return nextWorldState(state, { ...advanced, ...reduceConfrontation(state, event) });
     case "asset.unbound": {
       const existing = state.assetBindings ?? [];
       const bindings = existing.filter((item) => item.bindingId !== event.payload.bindingId);
       if (bindings.length === existing.length)
         throw new DomainValidationError("event.payload.bindingId", "binding does not exist");
-      return createWorldState({ ...advanced, assetBindings: bindings });
+      return nextWorldState(state, { ...advanced, assetBindings: bindings });
     }
     case "asset.bound":
     case "asset.rebound": {
       const bindings = state.assetBindings ?? [];
       const exists = bindings.some((binding) => binding.bindingId === event.payload.bindingId);
       if (
-        !state.entities.some((e) => e.objectId === event.payload.subjectId) ||
+        findEntity(state.entities, event.payload.subjectId) === undefined ||
         (event.type === "asset.bound" ? exists : !exists)
       )
         throw new DomainValidationError(
           "event.payload",
           "asset binding requires its declared identity and an existing entity",
         );
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         assetBindings: [
           ...bindings.filter((binding) => binding.bindingId !== event.payload.bindingId),
@@ -1194,27 +1542,27 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     }
     // The rule pass selects the effective declaration from the ordered journal.
     case "rule.authored":
-      return createWorldState(advanced);
+      return nextWorldState(state, advanced);
     case "relationship.authored":
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         structuralRelationships: applyStructuralRelationship(state, event.payload),
       });
     case "component.authored":
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         entities: applyAuthoredComponent(state, event.payload),
       });
     case "policy.successor-referenced":
       if (!state.lifecycle)
         throw new DomainValidationError("state.lifecycle", "lifecycle required");
-      return createWorldState({ ...advanced, successorPolicy: event.payload });
+      return nextWorldState(state, { ...advanced, successorPolicy: event.payload });
     case "policy.successor-unreferenced":
       if (!state.lifecycle || event.payload.slot !== "lifecycle.successor")
         throw new DomainValidationError("event.payload.slot", "lifecycle successor required");
-      return createWorldState({ ...advanced, successorPolicy: null });
+      return nextWorldState(state, { ...advanced, successorPolicy: null });
     case "portal.authored":
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         entities: applyPortalComponent(state, event.payload),
       });
@@ -1232,15 +1580,18 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "event.payload.object",
           "an entity update preserves placement",
         );
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
-        entities: state.entities.map((entity) => (entity === previous ? next : entity)),
+        entities: withEntities(state.entities, [[next.objectId, next]]),
       });
     }
     case "entity.relocated":
-      return createWorldState({ ...advanced, entities: applyAuthoredMove(state, event.payload) });
+      return nextWorldState(state, {
+        ...advanced,
+        entities: applyAuthoredMove(state, event.payload),
+      });
     case "space.authored":
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         spatialRegions: applyAuthoredSpace(state, event.payload),
       });
@@ -1248,13 +1599,15 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       validateWorldPromises([event.payload]);
       if (
         event.payload.createdAt !== event.simulationTime ||
-        event.attribution.effectiveActorId !== event.payload.promisorId ||
+        // A visitor's own act records what a character promised to do for them.
+        (event.payload.task === undefined &&
+          event.attribution.effectiveActorId !== event.payload.promisorId) ||
         state.promises?.some((p) => p.promiseId === event.payload.promiseId)
       )
         throw new DomainValidationError("event.payload", "invalid promise creation");
       requireEntity(state, event.payload.promisorId);
-      requireEntity(state, event.payload.recipientId);
-      return createWorldState({
+      if (event.payload.task === undefined) requireEntity(state, event.payload.recipientId);
+      return nextWorldState(state, {
         ...advanced,
         promises: [...(state.promises ?? []), event.payload].sort((a, b) =>
           compareNames(a.promiseId, b.promiseId),
@@ -1267,10 +1620,9 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       const promise = state.promises?.find((p) => p.promiseId === event.payload.promiseId);
       if (
         promise === undefined ||
-        Object.keys(promise).some(
-          (key) => promise[key as keyof WorldPromise] !== event.payload[key as keyof WorldPromise],
-        ) ||
-        (event.type === "social.promise-expired"
+        !samePromise(promise, event.payload) ||
+        (event.type === "social.promise-expired" ||
+        (event.type === "social.promise-kept" && promise.task !== undefined)
           ? event.simulationTime !== promise.deadline
           : event.simulationTime >= promise.deadline ||
             event.attribution.effectiveActorId !== promise.promisorId)
@@ -1279,8 +1631,14 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "event.payload",
           "promise outcome requires its pending commitment",
         );
-      return createWorldState({
+      const { task } = promise;
+      const gone =
+        task && event.type === "social.promise-kept" ? taskDone(state, promise) : state.entities;
+      if (gone === undefined)
+        throw new DomainValidationError("event.payload.task", "the promised act is not possible");
+      return nextWorldState(state, {
         ...advanced,
+        entities: gone,
         promises: state.promises!.filter((p) => p !== promise),
       });
     }
@@ -1291,18 +1649,18 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     case "social.lead-offered":
     case "social.lead-followed":
     case "social.demonstrated":
-      return createWorldState(advanced);
+      return nextWorldState(state, advanced);
     case "surface.interacted":
       requireEntity(state, event.payload.actorId);
-      return createWorldState({ ...advanced, surfaces: reduceSurfaceEvent(state, event) });
+      return nextWorldState(state, { ...advanced, surfaces: reduceSurfaceEvent(state, event) });
     case "surface.band-crossed":
     case "surface.carried-drained":
     case "surface.repaired":
-      return createWorldState({ ...advanced, surfaces: reduceSurfaceEvent(state, event) });
+      return nextWorldState(state, { ...advanced, surfaces: reduceSurfaceEvent(state, event) });
     case "boundary.departed":
     case "boundary.returned":
       requireEntity(state, event.payload.actorId);
-      return createWorldState(advanced);
+      return nextWorldState(state, advanced);
     case "resource.boundary-exchanged": {
       const payload = event.payload;
       const entry = state.boundaryExchanges?.find(
@@ -1321,20 +1679,21 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       const key = payload.direction === "import" ? "supplyRemaining" : "absorbRemaining";
       if (entry[key] < payload.quantity)
         throw new DomainValidationError("event.quantity", "exhausted boundary exchange");
-      const entities = state.entities.map((entity) =>
-        entity.objectId === payload.objectId
-          ? {
-              ...entity,
-              resource: {
-                ...holder.resource!,
-                quantity:
-                  holder.resource!.quantity +
-                  (payload.direction === "import" ? payload.quantity : -payload.quantity),
-              },
-            }
-          : entity,
-      );
-      return createWorldState({
+      const entities = withEntities(state.entities, [
+        [
+          holder.objectId,
+          {
+            ...holder,
+            resource: {
+              ...holder.resource!,
+              quantity:
+                holder.resource!.quantity +
+                (payload.direction === "import" ? payload.quantity : -payload.quantity),
+            },
+          },
+        ],
+      ]);
+      return nextWorldState(state, {
         ...advanced,
         boundaryExchanges: state.boundaryExchanges!.map((value) =>
           value === entry ? { ...value, [key]: value[key] - payload.quantity } : value,
@@ -1364,18 +1723,19 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         throw new DomainValidationError("event.purseRemaining", "a payment debits the purse");
       if (payload.purseRemaining < 0)
         throw new DomainValidationError("event.quantity", "exhausted boundary purse");
-      const entities = state.entities.map((entity) =>
-        entity === holder
-          ? {
-              ...entity,
-              resource: {
-                ...holder.resource!,
-                quantity: holder.resource!.quantity + payload.quantity,
-              },
-            }
-          : entity,
-      );
-      return createWorldState({
+      const entities = withEntities(state.entities, [
+        [
+          holder.objectId,
+          {
+            ...holder,
+            resource: {
+              ...holder.resource!,
+              quantity: holder.resource!.quantity + payload.quantity,
+            },
+          },
+        ],
+      ]);
+      return nextWorldState(state, {
         ...advanced,
         boundaryExchanges: state.boundaryExchanges!.map((value) =>
           value === entry ? { ...value, purseRemaining: payload.purseRemaining } : value,
@@ -1399,7 +1759,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         throw new DomainValidationError("event.tradeId", "invalid trade offer");
       const trades = withTrade(state.trades, payload);
       validateTradeState(trades);
-      return createWorldState({ ...advanced, trades });
+      return nextWorldState(state, { ...advanced, trades });
     }
     case "trade.settled":
     case "trade.withdrawn": {
@@ -1417,7 +1777,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
               : "personaId" in open && open.personaId === settled.offererPersonaId);
       if (open === undefined || !party || event.attribution.effectiveActorId !== payload.actorId)
         throw new DomainValidationError("event.tradeId", "invalid trade settlement");
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         trades: state.trades!.filter((entry) => entry !== open),
       });
@@ -1436,7 +1796,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       );
       const plots = state.plots!.map((entry) => (entry === cursor ? { ...entry, grants } : entry));
       validatePlotState(plots);
-      return createWorldState({ ...advanced, plots });
+      return nextWorldState(state, { ...advanced, plots });
     }
     case "plot.watered": {
       const payload = event.payload;
@@ -1459,19 +1819,20 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         holder.resource.quantity < payload.quantity
       )
         throw new DomainValidationError("event.quantity", "expected held water units");
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
-        entities: state.entities.map((entity) =>
-          entity === holder
-            ? {
-                ...entity,
-                resource: {
-                  ...holder.resource!,
-                  quantity: holder.resource!.quantity - payload.quantity,
-                },
-              }
-            : entity,
-        ),
+        entities: withEntities(state.entities, [
+          [
+            holder.objectId,
+            {
+              ...holder,
+              resource: {
+                ...holder.resource!,
+                quantity: holder.resource!.quantity - payload.quantity,
+              },
+            },
+          ],
+        ]),
         ecology: {
           ...ecology,
           plants: ecology.plants.map((entry) =>
@@ -1500,7 +1861,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       const withPlot = (next: PlotState, plants = ecology.plants) => {
         const plots = state.plots!.map((entry) => (entry === cursor ? next : entry));
         validatePlotState(plots);
-        return createWorldState({ ...advanced, plots, ecology: { ...ecology, plants } });
+        return nextWorldState(state, { ...advanced, plots, ecology: { ...ecology, plants } });
       };
       if (event.type === "plot.seeds-gathered") {
         const quantity = (payload as { quantity: number }).quantity;
@@ -1540,25 +1901,26 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         payload.principalId.length === 0
       )
         throw new DomainValidationError("event.quantity", "invalid purchase");
-      if (payload.quantity === 0) return createWorldState(advanced);
+      if (payload.quantity === 0) return nextWorldState(state, advanced);
       const holder = requireEntity(state, payload.objectId);
       if (
         holder.resource?.kind !== payload.kind ||
         (!granted && holder.resource.quantity < payload.quantity)
       )
         throw new DomainValidationError("event.kind", "incompatible purchase holder");
-      const entities = state.entities.map((entity) =>
-        entity.objectId === payload.objectId
-          ? {
-              ...entity,
-              resource: {
-                ...holder.resource!,
-                quantity: holder.resource!.quantity + (granted ? 1 : -1) * payload.quantity,
-              },
-            }
-          : entity,
-      );
-      return createWorldState({
+      const entities = withEntities(state.entities, [
+        [
+          holder.objectId,
+          {
+            ...holder,
+            resource: {
+              ...holder.resource!,
+              quantity: holder.resource!.quantity + (granted ? 1 : -1) * payload.quantity,
+            },
+          },
+        ],
+      ]);
+      return nextWorldState(state, {
         ...advanced,
         entities,
         ...withEcology(
@@ -1571,7 +1933,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         state.processes?.findIndex((entry) => entry.processId === event.payload.processId) ?? -1;
       if (index < 0 || state.processes![index]!.nextAt !== event.simulationTime)
         throw new DomainValidationError("event.processId", "process occurrence is not due");
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         processes: state.processes!.map((entry, at) =>
           at === index ? { ...entry, nextAt: event.payload.nextAt } : entry,
@@ -1580,7 +1942,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     }
     case "weather.changed":
       requireBasisPoints(event.payload.rainIntensity, "event.rainIntensity");
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         weather: { rainIntensity: event.payload.rainIntensity },
         ...(event.payload.surfaces === undefined
@@ -1608,51 +1970,56 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "must integrate forward through the event simulation time",
         );
       }
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
-        entities: state.entities.map((candidate) =>
-          candidate.objectId === entity.objectId
-            ? {
-                ...candidate,
-                needs: {
-                  hunger: event.payload.hunger,
-                  wetness: event.payload.wetness,
-                  integratedAt: event.payload.integratedAt,
-                  hungerRemainder: event.payload.hungerRemainder,
-                  wetnessRemainder: event.payload.wetnessRemainder,
-                },
-              }
-            : candidate,
-        ),
+        entities: withEntities(state.entities, [
+          [
+            entity.objectId,
+            {
+              ...entity,
+              needs: {
+                hunger: event.payload.hunger,
+                wetness: event.payload.wetness,
+                integratedAt: event.payload.integratedAt,
+                hungerRemainder: event.payload.hungerRemainder,
+                wetnessRemainder: event.payload.wetnessRemainder,
+              },
+            },
+          ],
+        ]),
       });
     }
     case "routine.selected": {
       const entity = requireEntity(state, event.payload.objectId);
       validateAction(state, entity, event.payload.action);
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
-        entities: state.entities.map((candidate) =>
-          candidate.objectId === entity.objectId
-            ? {
-                ...candidate,
-                selectedAction: event.payload.action,
-              }
-            : candidate,
-        ),
+        entities: withEntities(state.entities, [
+          [
+            entity.objectId,
+            {
+              ...entity,
+              selectedAction: event.payload.action,
+            },
+          ],
+        ]),
       });
     }
     case "time.advanced":
       requireNoPayload(event);
-      return createWorldState(advanced);
+      return nextWorldState(state, advanced);
     case "object.created":
       if (
-        state.entities.some((entity) => entity.objectId === event.payload.object.objectId) ||
+        findEntity(state.entities, event.payload.object.objectId) !== undefined ||
+        elsewhere.holds(event.payload.object.objectId) ||
         event.payload.quantityAdded !== (event.payload.object.resource?.quantity ?? 0)
       )
         throw new DomainValidationError("event.object", "invalid creation");
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
-        entities: [...state.entities, event.payload.object],
+        entities: withEntities(state.entities, [
+          [event.payload.object.objectId, event.payload.object],
+        ]),
         ...(event.payload.object.needs === undefined
           ? {}
           : {
@@ -1702,7 +2069,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
             }),
       });
     case "object.settled":
-      return createWorldState({ ...advanced, entities: reduceSettlement(state, event) });
+      return nextWorldState(state, { ...advanced, entities: reduceSettlement(state, event) });
     case "object.retired": {
       const entity = requireEntity(state, event.payload.objectId);
       if (
@@ -1711,18 +2078,19 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         event.payload.quantityRemoved !== (entity.resource?.quantity ?? 0)
       )
         throw new DomainValidationError("event.quantityRemoved", "invalid disposition");
-      const retired = state.entities.map((candidate) =>
-        candidate.objectId !== entity.objectId
-          ? candidate
-          : {
-              ...candidate,
-              lifecycle: { status: "retired" as const },
-              ...(candidate.resource === undefined
-                ? {}
-                : { resource: { ...candidate.resource, quantity: 0 } }),
-            },
-      );
-      return createWorldState({
+      const retired = withEntities(state.entities, [
+        [
+          entity.objectId,
+          {
+            ...entity,
+            lifecycle: { status: "retired" as const },
+            ...(entity.resource === undefined
+              ? {}
+              : { resource: { ...entity.resource, quantity: 0 } }),
+          },
+        ],
+      ]);
+      return nextWorldState(state, {
         ...advanced,
         entities: retired,
         ...withEcology(
@@ -1734,7 +2102,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       const wrong = beliefActDisagreement(state.entities, event.payload);
       if (wrong !== undefined)
         throw new DomainValidationError(`event.${wrong}`, "the act does not fit the world");
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         entities: applyBeliefAct(state.entities, event.payload),
       });
@@ -1756,11 +2124,11 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
                   ? event.payload.toContainerId
                   : event.payload.containerId,
             };
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
-        entities: state.entities.map((candidate) =>
-          candidate.objectId === entity.objectId ? { ...candidate, containment: next } : candidate,
-        ),
+        entities: withEntities(state.entities, [
+          [entity.objectId, { ...entity, containment: next }],
+        ]),
       });
     }
     case "resource.offered":
@@ -1783,27 +2151,28 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
                 event.type === "resource.offered" ? payload.quantity : -payload.quantity,
               ],
             ] as const);
-      let entities = state.entities;
-      for (const [id, amount] of changes) {
-        const entity = requireEntity(state, id);
-        if (entity.resource === undefined || entity.resource.kind !== payload.kind)
-          throw new DomainValidationError("event.kind", "incompatible resource");
-        entities = entities.map((candidate) =>
-          candidate.objectId === id
-            ? {
-                ...candidate,
-                resource: { ...entity.resource!, quantity: entity.resource!.quantity + amount },
-              }
-            : candidate,
-        );
-      }
+      const entities = withEntities(
+        state.entities,
+        changes.map(([id, amount]) => {
+          const entity = requireEntity(state, id);
+          if (entity.resource === undefined || entity.resource.kind !== payload.kind)
+            throw new DomainValidationError("event.kind", "incompatible resource");
+          return [
+            id,
+            {
+              ...entity,
+              resource: { ...entity.resource, quantity: entity.resource.quantity + amount },
+            },
+          ];
+        }),
+      );
       const fromId = event.type === "resource.transferred" ? event.payload.fromObjectId : undefined;
       const toId = event.type === "resource.transferred" ? event.payload.toObjectId : undefined;
       const inherited =
         fromId === undefined
           ? undefined
           : state.ecology?.perishables.find((entry) => entry.objectId === fromId)?.arrivedAt;
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         entities,
         ...withEcology(
@@ -1841,13 +2210,14 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       const quantity = BigInt(entity.resource.quantity) + BigInt(collected) - BigInt(evaporated);
       if (quantity < 0n || quantity > BigInt(Number.MAX_SAFE_INTEGER))
         throw new DomainValidationError("event", "invalid weather inventory");
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
-        entities: state.entities.map((candidate) =>
-          candidate.objectId !== entity.objectId
-            ? candidate
-            : { ...candidate, resource: { ...entity.resource!, quantity: Number(quantity) } },
-        ),
+        entities: withEntities(state.entities, [
+          [
+            entity.objectId,
+            { ...entity, resource: { ...entity.resource!, quantity: Number(quantity) } },
+          ],
+        ]),
         ecology: {
           ...ecology,
           waterHolders: ecology.waterHolders!.map((candidate) =>
@@ -1866,18 +2236,19 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         throw new DomainValidationError("event.kind", "incompatible resource");
       if (entity.resource.quantity > Number.MAX_SAFE_INTEGER - event.payload.quantity)
         throw new DomainValidationError("event.quantity", "exceeds the material quantity range");
-      const entities = state.entities.map((candidate) =>
-        candidate.objectId !== entity.objectId
-          ? candidate
-          : {
-              ...candidate,
-              resource: {
-                ...entity.resource!,
-                quantity: entity.resource!.quantity + event.payload.quantity,
-              },
+      const entities = withEntities(state.entities, [
+        [
+          entity.objectId,
+          {
+            ...entity,
+            resource: {
+              ...entity.resource!,
+              quantity: entity.resource!.quantity + event.payload.quantity,
             },
-      );
-      return createWorldState({
+          },
+        ],
+      ]);
+      return nextWorldState(state, {
         ...advanced,
         entities,
         ...withEcology(
@@ -1899,15 +2270,16 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "event.quantity",
           "spoilage removes the whole food quantity",
         );
-      const entities = state.entities.map((candidate) =>
-        candidate.objectId !== entity.objectId
-          ? candidate
-          : {
-              ...candidate,
-              resource: { ...entity.resource!, quantity: 0 },
-            },
-      );
-      return createWorldState({
+      const entities = withEntities(state.entities, [
+        [
+          entity.objectId,
+          {
+            ...entity,
+            resource: { ...entity.resource!, quantity: 0 },
+          },
+        ],
+      ]);
+      return nextWorldState(state, {
         ...advanced,
         entities,
         ...withEcology(
@@ -1947,14 +2319,15 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
             "event.yield.quantity",
             "exceeds the material quantity range",
           );
-        entities = state.entities.map((candidate) =>
-          candidate !== entity
-            ? candidate
-            : {
-                ...entity,
-                resource: { ...entity.resource!, quantity: entity.resource!.quantity + quantity },
-              },
-        );
+        entities = withEntities(state.entities, [
+          [
+            entity.objectId,
+            {
+              ...entity,
+              resource: { ...entity.resource!, quantity: entity.resource!.quantity + quantity },
+            },
+          ],
+        ]);
       }
       if (event.payload.spoiled !== undefined) {
         const entity = requireEntity(state, plant.objectId);
@@ -1969,13 +2342,11 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
             "event.spoiled.quantity",
             "a spoiling stage removes all of the plant's food on entering the next stage",
           );
-        entities = state.entities.map((candidate) =>
-          candidate !== entity
-            ? candidate
-            : { ...entity, resource: { ...entity.resource!, quantity: 0 } },
-        );
+        entities = withEntities(state.entities, [
+          [entity.objectId, { ...entity, resource: { ...entity.resource!, quantity: 0 } }],
+        ]);
       }
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         entities,
         ecology: {
@@ -2006,7 +2377,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "event.integratedAt",
           "must integrate forward through the event simulation time",
         );
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         ecology: {
           ...ecology,
@@ -2026,7 +2397,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     }
     case "movement.region-entered": {
       const entities = reduceMovementEvent(state, event);
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         entities,
         ...(event.payload.surfaces === undefined
@@ -2041,10 +2412,10 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     case "movement.interrupted":
     case "movement.replanned":
     case "movement.completed":
-      return createWorldState({ ...advanced, entities: reduceMovementEvent(state, event) });
+      return nextWorldState(state, { ...advanced, entities: reduceMovementEvent(state, event) });
     case "portal.opened":
     case "portal.closed":
-      return createWorldState({ ...advanced, entities: reducePortalEvent(state, event) });
+      return nextWorldState(state, { ...advanced, entities: reducePortalEvent(state, event) });
     case "environment.phase-changed": {
       const record = requireEnvironment(state);
       if (event.simulationTime !== record.nextPhaseBoundary)
@@ -2061,7 +2432,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       if (next.nextPhaseBoundary <= event.simulationTime)
         throw new DomainValidationError("event.nextPhaseBoundary", "must lie after the event time");
       validateEnvironmentState(next, "event.environment");
-      return createWorldState({ ...advanced, environment: next });
+      return nextWorldState(state, { ...advanced, environment: next });
     }
     case "weather.transitioned": {
       const record = requireEnvironment(state);
@@ -2088,7 +2459,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "must lie after the event time",
         );
       validateEnvironmentState(next, "event.environment");
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         weather: { rainIntensity: event.payload.rainIntensity },
         environment: next,
@@ -2112,7 +2483,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       if (!["entered", "left"].includes(event.payload.direction))
         throw new DomainValidationError("event.direction", "unsupported crossing direction");
       requireBasisPoints(event.payload.wetness, "event.wetness");
-      return createWorldState(advanced);
+      return nextWorldState(state, advanced);
     }
     case "wellbeing.integrated": {
       const { wellbeing, entry } = requireWellbeingEntry(state, event.payload.objectId);
@@ -2129,7 +2500,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "event.integratedAt",
           "must integrate forward through the event simulation time",
         );
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         wellbeing: {
           entries: wellbeing.entries.map((candidate) =>
@@ -2152,7 +2523,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       if (!["hunger", "thirst"].includes(event.payload.need))
         throw new DomainValidationError("event.need", "unsupported need");
       requireBasisPoints(event.payload.value, "event.value");
-      return createWorldState(advanced);
+      return nextWorldState(state, advanced);
     case "comfort.changed": {
       const { wellbeing, entry } = requireWellbeingEntry(state, event.payload.objectId);
       if (!["comfortable", "uncomfortable"].includes(event.payload.comfort))
@@ -2169,7 +2540,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         throw new DomainValidationError("event.causes", "must be sorted unique comfort causes");
       if ((causes.length === 0) !== (event.payload.comfort === "comfortable"))
         throw new DomainValidationError("event.causes", "must be empty exactly when comfortable");
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         wellbeing: {
           entries: wellbeing.entries.map((candidate) =>
@@ -2185,20 +2556,19 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       if (!["entered", "left"].includes(event.payload.direction))
         throw new DomainValidationError("event.direction", "unsupported crossing direction");
       requireBasisPoints(event.payload.health, "event.health");
-      return createWorldState(advanced);
+      return nextWorldState(state, advanced);
     case "location.changed": {
       // Any object may stand in a shelter (a sheltered plant, a carried object), so any may leave it.
       const entity = requireEntity(state, event.payload.objectId);
       const locationId = event.payload.locationId;
       if (locationId !== null) requireShelter(state, entity, locationId);
       requireName(event.payload.planId, "event.planId");
-      return createWorldState({
+      const { locationId: _previous, ...unlocated } = entity;
+      return nextWorldState(state, {
         ...advanced,
-        entities: state.entities.map((candidate) => {
-          if (candidate.objectId !== entity.objectId) return candidate;
-          const { locationId: _previous, ...rest } = candidate;
-          return locationId === null ? rest : { ...rest, locationId };
-        }),
+        entities: withEntities(state.entities, [
+          [entity.objectId, locationId === null ? unlocated : { ...unlocated, locationId }],
+        ]),
       });
     }
     case "needs.relieved": {
@@ -2213,16 +2583,17 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       requireBasisPoints(event.payload.value, "event.value");
       requireName(event.payload.planId, "event.planId");
       if (event.payload.need === "hunger")
-        return createWorldState({
+        return nextWorldState(state, {
           ...advanced,
-          entities: state.entities.map((candidate) =>
-            candidate === entity
-              ? { ...candidate, needs: { ...entity.needs!, hunger: event.payload.value } }
-              : candidate,
-          ),
+          entities: withEntities(state.entities, [
+            [
+              entity.objectId,
+              { ...entity, needs: { ...entity.needs!, hunger: event.payload.value } },
+            ],
+          ]),
         });
       const { wellbeing, entry } = requireWellbeingEntry(state, event.payload.objectId);
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         wellbeing: {
           entries: wellbeing.entries.map((candidate) =>
@@ -2244,11 +2615,14 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         if (coParent.death !== null || event.payload.coParentId === entry.objectId)
           throw new DomainValidationError("event.coParentId", "must be another living actor");
       }
-      if (state.entities.some((candidate) => candidate.objectId === event.payload.childId))
+      if (
+        findEntity(state.entities, event.payload.childId) !== undefined ||
+        elsewhere.holds(event.payload.childId)
+      )
         throw new DomainValidationError("event.childId", "the child id already names an entity");
       if (typeof event.payload.dueAt !== "bigint" || event.payload.dueAt <= event.simulationTime)
         throw new DomainValidationError("event.dueAt", "must lie after the conception");
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         lifecycle: {
           ...lifecycle,
@@ -2285,7 +2659,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "must be the next milestone of the gestation",
         );
       requireName(event.payload.milestoneName, "event.milestoneName");
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         lifecycle: {
           ...lifecycle,
@@ -2305,8 +2679,8 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       const room =
         state.lifecycle !== undefined &&
         (state.lifecycle.entries.length >= LIFECYCLE_MAX_ENTRIES ||
-          state.entities.length >= LIFECYCLE_MAX_ENTRIES)
-          ? moveDeadToLineage(state)
+          state.entities.length + elsewhere.things >= LIFECYCLE_MAX_ENTRIES)
+          ? moveDeadToLineage(state, elsewhere)
           : state;
       const { lifecycle, entry } = requireLifecycleEntry(room, event.payload.gestatingParentId);
       const parent = requireEntity(room, event.payload.gestatingParentId);
@@ -2321,7 +2695,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         gestation.coParentId !== event.payload.coParentId
       )
         throw new DomainValidationError("event.childId", "does not match the gestation due now");
-      if (room.entities.some((candidate) => candidate.objectId === childId))
+      if (findEntity(room.entities, childId) !== undefined || elsewhere.holds(childId))
         throw new DomainValidationError("event.childId", "the child id already names an entity");
       if (lifecycle.entries.length >= LIFECYCLE_MAX_ENTRIES)
         throw new DomainValidationError("event.childId", "the lifecycle record is full");
@@ -2350,36 +2724,38 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         death: null,
       };
       const entry2 = { ...entry, lastBirthAt: event.simulationTime, gestation: null };
-      return createWorldState({
+      return nextWorldState(state, {
         ...room,
         revision: advanced.revision,
         simulationTime: advanced.simulationTime,
-        entities: [
-          ...room.entities,
-          {
-            objectId: childId,
-            spaceId: parent.spaceId,
-            archetypeId: parent.archetypeId,
-            pose: parent.pose,
-            lifecycle: { status: "active" as const },
-            // A child speaks in its parent's voice, as it takes the parent's archetype.
-            ...(parent.conversationMode === undefined
-              ? {}
-              : {
-                  conversationMode: parent.conversationMode,
-                  ...(parent.scriptedConversationLines === undefined
-                    ? {}
-                    : { scriptedConversationLines: parent.scriptedConversationLines }),
-                }),
-            needs: {
-              hunger: 0,
-              wetness: 0,
-              integratedAt: event.simulationTime,
-              hungerRemainder: 0n,
-              wetnessRemainder: 0n,
+        entities: withEntities(room.entities, [
+          [
+            childId,
+            {
+              objectId: childId,
+              spaceId: parent.spaceId,
+              archetypeId: parent.archetypeId,
+              pose: parent.pose,
+              lifecycle: { status: "active" as const },
+              // A child speaks in its parent's voice, as it takes the parent's archetype.
+              ...(parent.conversationMode === undefined
+                ? {}
+                : {
+                    conversationMode: parent.conversationMode,
+                    ...(parent.scriptedConversationLines === undefined
+                      ? {}
+                      : { scriptedConversationLines: parent.scriptedConversationLines }),
+                  }),
+              needs: {
+                hunger: 0,
+                wetness: 0,
+                integratedAt: event.simulationTime,
+                hungerRemainder: 0n,
+                wetnessRemainder: 0n,
+              },
             },
-          },
-        ],
+          ],
+        ]),
         wellbeing: {
           entries: [
             ...room.wellbeing.entries,
@@ -2412,7 +2788,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       )
         throw new DomainValidationError("event.stageIndex", "must advance the stage by one");
       requireName(event.payload.stageName, "event.stageName");
-      return createWorldState({
+      return nextWorldState(state, {
         ...advanced,
         lifecycle: {
           ...lifecycle,
@@ -2425,7 +2801,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       });
     }
     case "lifecycle.died": {
-      return applyLifecycleDeath(advanced, event.payload);
+      return applyLifecycleDeath(advanced, event.payload, state);
     }
     case "lifecycle.successor-intended": {
       const { entry } = requireLifecycleEntry(state, event.payload.objectId);
@@ -2436,17 +2812,21 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         );
       requireName(event.payload.successorId, "event.successorId");
       requireName(event.payload.rule, "event.rule");
-      return createWorldState(advanced);
+      return nextWorldState(state, advanced);
     }
     default:
       return unsupportedEvent(event);
   }
 }
 
-/** The enclosing journal event owns the revision and simulation time. */
+/**
+ * The enclosing journal event owns the revision and simulation time; `checked` is the state before
+ * it moved them on.
+ */
 export function applyLifecycleDeath(
   state: WorldState,
   payload: Extract<LifecycleEventData, { type: "lifecycle.died" }>["payload"],
+  checked: WorldState = state,
 ): WorldState {
   const { lifecycle, entry } = requireLifecycleEntry(state, payload.objectId);
   const entity = requireEntity(state, payload.objectId);
@@ -2455,11 +2835,11 @@ export function applyLifecycleDeath(
   if (payload.cause !== "lifespan" && payload.cause !== "health")
     throw new DomainValidationError("event.cause", "unsupported cause of death");
   requireBasisPoints(payload.health, "event.health");
-  return createWorldState({
+  return nextWorldState(checked, {
     ...state,
-    entities: releaseHeld(state.entities, entity).map((candidate) =>
-      candidate === entity ? { ...candidate, lifecycle: { status: "dead" as const } } : candidate,
-    ),
+    entities: withEntities(releaseHeld(state.entities, entity), [
+      [entity.objectId, { ...entity, lifecycle: { status: "dead" as const } }],
+    ]),
     lifecycle: {
       ...lifecycle,
       entries: lifecycle.entries.map((candidate) =>
@@ -2527,7 +2907,7 @@ export function replayWorldEvents(state: WorldState, events: readonly WorldEvent
 }
 
 function requireEntity(state: WorldState, objectId: ObjectId): WorldEntity {
-  const entity = state.entities.find((candidate) => candidate.objectId === objectId);
+  const entity = findEntity(state.entities, objectId);
   if (entity === undefined)
     throw new DomainValidationError("objectId", "does not reference a declared entity");
   return entity;

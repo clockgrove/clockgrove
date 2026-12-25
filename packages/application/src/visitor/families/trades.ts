@@ -3,6 +3,7 @@ import {
   applyVisitorTradeFact,
   decideVisitorTrade,
   type VisitorTradeAction,
+  visitorGoods,
 } from "@clockgrove/kernel";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
@@ -111,6 +112,8 @@ export const tradesFamily: VisitorFamily<"trades"> = {
       }),
     ];
   },
+  reads: ({ payload }, { behavior, world, personaId }) =>
+    visitorGoods(behavior, world, personaId, payload.action as VisitorTradeAction),
   // Trade actions need no commons policy or role: any joined visitor may trade a plot's goods.
   run: (act, { commons }) =>
     recordFact(act, decideVisitorTrade(act.behavior.policy, act.state, act, commons)),

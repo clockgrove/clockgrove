@@ -76,6 +76,7 @@
     "qualify:wave3:staging": "node scripts/ci/qualify-wave3-staging.mjs",
     "qualify:wave3": "node scripts/ci/qualify-wave3.mjs",
     "measure:act": "vitest run --config scripts/measure-act.vitest.config.ts",
+    "measure:step": "node scripts/measure-step.mjs",
     "qualify:wave3:load-curves": "node scripts/ci/qualify-wave3-load-curves.mjs",
     "qualify:wave5:start:staging": "node scripts/ci/qualify-wave5-staging.mjs start",
     "qualify:wave5:staging": "node scripts/ci/qualify-wave5-staging.mjs finish",

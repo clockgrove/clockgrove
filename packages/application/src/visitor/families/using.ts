@@ -1,21 +1,20 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
 import {
   decideVisitorUse,
   perceiveVisitorUse,
+  type RecordedUse,
   replayVisitorUse,
-  type VisitorUseTransition,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling, withPerceptions } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import { deedOfUse, perceiveDeeds, type RecordedDeed } from "../deeds.js";
+import { VISITOR_USE } from "../events.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { offer } from "../offers.js";
 import { joined, textsIn } from "../reading.js";
-
-export const VISITOR_USE = "visitor.use";
 
 type ObjectUse = Parameters<typeof decideVisitorUse>[3];
 
@@ -25,7 +24,9 @@ declare module "../family.js" {
   }
 }
 
-export type VisitorUsePayload = Omit<VisitorUseTransition, "personaId"> & {
+export type VisitorUsePayload = RecordedUse & {
+  /** The character that did it because the visitor asked; absent, the visitor did. */
+  readonly asked?: ObjectId;
   readonly confirmed?: true;
   readonly deed?: RecordedDeed;
   readonly revision: string;

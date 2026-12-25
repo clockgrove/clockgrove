@@ -9,6 +9,9 @@ Things, [bodies](../../../docs/world-and-play.md#player) and places carry plain 
 | | `material`, `condition`, `heldBy`, `restsOn` | a phrase |
 | | `bears` | positive integer grams a container holds |
 | | `moves` | `carried`, `rolled` (pushed on wheels, like a cart) |
+| | `food` | a phrase: the kind of food it is |
+| | `feeds` | integer 1 to 10000: the hunger one meal of it takes away |
+| | `serves` | `lead`, `bandage` |
 | Body: `visitor`, every visitor's body, or a manifest archetype id, every character's of that kind | `hands` | integer 0 to 16 |
 | | `reach` | `short`, `ordinary`, `long` |
 | | `strength` | `weak`, `ordinary`, `strong` |
@@ -19,6 +22,8 @@ Things, [bodies](../../../docs/world-and-play.md#player) and places carry plain 
 | | `holds` | `water`, `oil`, `grain`; needs `capacity` |
 | | `amount` | integer measures, 0 to `capacity`; needs `holds` |
 | | `mends` | unique material kinds the body knows how to mend, kept in `MATERIAL_KINDS` order; may be empty |
+| | `eats` | unique `food` phrases, sorted; may be empty |
+| | `led` | `comes`, `balks`: how the body takes to a lead |
 | | `height` | `short`, `ordinary`, `tall`: what a witness sees of the doer of a deed |
 | Place: a visitor-policy `spaces[].id` | `light` | `dark`, `dim`, `bright` |
 | | `grip` | `slick`, `loose`, `firm`: how well the ground holds a thing set on it |
@@ -36,7 +41,8 @@ iron" is `metal`), or `other`. Damage, pieces and mending follow the kind
 
 A phrase is trimmed, nonempty, at most 120 characters and on one line. `factValue` checks a value
 and `factKind` names a fact's subject kind; the lists are exported as `THING_FACTS`, `BODY_FACTS`,
-`PLACE_FACTS` and `FACT_*`. The states (`THING_STATE_FACTS`, `PLACE_STATE_FACTS`) are the
+`PLACE_FACTS` and `FACT_*`. What [tending a character](../../kernel/docs/characters.md) reads
+(`THING_TENDING_FACTS`, `BODY_TENDING_FACTS`) is the author's too, and never proposed. The states (`THING_STATE_FACTS`, `PLACE_STATE_FACTS`) are the
 author's: a build never proposes them. A [private game](../../simulator/docs/private-game.md#fire-water-heat-and-cold)
 moves them.
 

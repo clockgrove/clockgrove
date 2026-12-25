@@ -1,5 +1,6 @@
 import { decodeOpaqueId, type ObjectId, type SimTimeMs } from "@clockgrove/contracts";
 import { THING_WANTS, type ThingWant } from "../belief-acts.js";
+import { findEntity } from "../entity-list.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
 import { LIFECYCLE_MAX_KINDS, LIFECYCLE_MAX_STAGES } from "../lifecycle/lifecycle.js";
 import { FIXED_POINT_LIMIT } from "../spatial/parse.js";
@@ -896,15 +897,15 @@ export function scriptedCognitionDisagreement(
   if (policy.utility === undefined) return "state.scriptedCognition";
   for (const [index, entry] of record.entries.entries()) {
     const at = `state.scriptedCognition.entries[${index}]`;
-    const actor = state.entities.find((candidate) => candidate.objectId === entry.actorId);
+    const actor = findEntity(state.entities, entry.actorId);
     if (actor === undefined || actor.needs === undefined) return `${at}.actorId`;
     // A dead actor never decides again, so its entries no longer apply and are not checked further.
     if (actor.lifecycle?.status === "dead") continue;
     if (!entityActive(actor)) return `${at}.actorId`;
-    const target = state.entities.find((candidate) => candidate.objectId === entry.targetObjectId);
+    const target = findEntity(state.entities, entry.targetObjectId);
     if (target === undefined || !isUtilityTarget(target)) return `${at}.targetObjectId`;
     if (entry.attributedTo !== undefined) {
-      const source = state.entities.find((candidate) => candidate.objectId === entry.attributedTo);
+      const source = findEntity(state.entities, entry.attributedTo);
       if (source === undefined || source.needs === undefined) return `${at}.attributedTo`;
     }
   }

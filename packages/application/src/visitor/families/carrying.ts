@@ -5,7 +5,7 @@ import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { heldByActor, moveThing, recoverMobility, replayMobility } from "../mobility.js";
-import { offer } from "../offers.js";
+import { movableKinds, offer } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>;
@@ -51,11 +51,10 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     installed.spaceDefinitions && holdsOnly(payload, "action")
       ? joined({ action: decodeCarrying(payload.action) })
       : undefined,
-  offers({ things, people, policy: { mobility }, act }) {
+  offers({ things, people, policy, act }) {
+    const { mobility } = policy;
     if (!mobility || !act.installed.spaceDefinitions) return [];
-    const movable = new Set(
-      mobility.archetypes.flatMap((kind) => (kind.mobility === "anchored" ? [] : [kind.id])),
-    );
+    const movable = movableKinds(policy);
     const takers = [
       ...people.map(({ id, name }) => ({
         id,

@@ -52,6 +52,7 @@ import {
   changesPossessions,
   everyThing,
   exceedsMobilityCeiling,
+  goneAsPromised,
   outOfReach,
   possessionsAndChanges,
   thingPairs,
@@ -286,7 +287,8 @@ export function runKernel(
   }
   const basis = world?.version() ?? versionOf(state);
   if (visit) {
-    const seeds = live && visitorPlace(visit, request, locked, state, perception?.policy);
+    const seeds =
+      live && visitorPlace(visit, request, behavior.policy, locked, state, perception?.policy);
     state = live && seeds ? live.place(seeds) : basis.state();
     const senses = locked.visitorSenses ?? emptyVisitorSenses;
     return runVisit(visit, request, locked, attribution, behavior, state, senses, perception);
@@ -367,6 +369,7 @@ export function runKernel(
       return decisions;
     });
   }
+  const judged = goneAsPromised(result.events, () => result.place ?? basis.state());
   const possessionChange =
     locked.holdings?.possessions.length &&
     changesPossessions(
@@ -375,6 +378,7 @@ export function runKernel(
         : possessionsAndChanges(live, world, locked.holdings),
       thingsOf(basis),
       locked.holdings,
+      judged,
     );
   if (
     possessionChange ||
@@ -382,6 +386,7 @@ export function runKernel(
       exceedsMobilityCeiling(
         live === undefined ? thingPairs(state, result.state) : changedThings(live),
         placementPolicy,
+        judged,
       ))
   )
     return {

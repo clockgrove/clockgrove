@@ -47,7 +47,9 @@ export function visibleStructuralRelationships(
     .filter((r) => projected.has(r.fromId) && projected.has(r.toId))
     .map(({ id, kind, fromId, toId }) => ({ id, kind, fromId, toId }));
 }
-export function validateStructuralRelationships(state: WorldState): void {
+export function validateStructuralRelationships(
+  state: Pick<WorldState, "structuralRelationships">,
+): void {
   const rows = state.structuralRelationships;
   if (rows === undefined) return;
   let prior: string | undefined;

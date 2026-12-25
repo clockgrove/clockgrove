@@ -10,11 +10,11 @@ import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
 import type { InstalledVisitorPolicy, VisitorFamily } from "../family.js";
 import {
-  type Movement,
   movePossessions,
   putDownPossessions,
   refusedMovement,
   replayMobility,
+  settlingWhoLeft,
 } from "../mobility.js";
 import { offer } from "../offers.js";
 import { holdsOnly } from "../reading.js";
@@ -139,21 +139,22 @@ export const movingFamily: VisitorFamily<"moving"> = {
       });
     }
     const moved = transition?.kind === "moved" ? transition : undefined;
-    let movement: Movement | undefined;
+    let settled: ReturnType<typeof settlingWhoLeft> | undefined;
     if (moved && visitorInventory(locked.holdings?.possessions ?? [], personaId).length > 0) {
       const held = heldBy(act);
       if (!held.ok) return held.refusal;
       const crossed = movePossessions(act, held, spaceId, moved.exit);
       if (!crossed.ok) return refusedMovement(crossed);
-      movement = crossed;
+      settled = settlingWhoLeft(act, crossed);
     }
+    const movement = settled?.movement;
     const settlement = settling(act);
     return act.append(
       VISITOR_TRANSITION,
       transition &&
         witnessedVisit(movement?.laden && moved ? { ...moved, laden: true } : transition, state),
       {
-        ...(movement && { movement }),
+        ...settled,
         ...(moved && {
           settlement: {
             ...settlement,

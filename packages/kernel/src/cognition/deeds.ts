@@ -67,7 +67,7 @@ export interface DoneDeed {
 }
 
 /** Whether an entity is someone: it has needs of its own, or can be talked with. */
-export const isCharacter = (entity: WorldEntity | undefined): boolean =>
+export const isSomeone = (entity: WorldEntity | undefined): boolean =>
   entity?.needs !== undefined || entity?.conversationMode !== undefined;
 
 const entityOf = (state: WorldState, id: string | undefined): WorldEntity | undefined =>
@@ -77,11 +77,11 @@ const entityOf = (state: WorldState, id: string | undefined): WorldEntity | unde
 function keeperOf(state: WorldState, id: string | undefined): string | undefined {
   const passed = new Set<string>();
   let entity = entityOf(state, id);
-  while (entity !== undefined && !isCharacter(entity) && !passed.has(entity.objectId)) {
+  while (entity !== undefined && !isSomeone(entity) && !passed.has(entity.objectId)) {
     passed.add(entity.objectId);
     entity = entityOf(state, entity.containment?.containerId);
   }
-  return isCharacter(entity) ? entity?.objectId : undefined;
+  return isSomeone(entity) ? entity?.objectId : undefined;
 }
 
 /** Whose a thing is: as the pack says, else the character that has it on it. */
@@ -206,7 +206,7 @@ function deedOfEvent(
       return undefined;
   }
   thingId = insideId ?? thingId;
-  if (doerId === undefined || !isCharacter(entityOf(before, doerId))) return undefined;
+  if (doerId === undefined || !isSomeone(entityOf(before, doerId))) return undefined;
   if (thingId === doerId) return undefined;
   const ownerId = ownerOfThing(before, policy, thingId);
   // What goes into anything the doer carries is with the doer, whosever the bag is.

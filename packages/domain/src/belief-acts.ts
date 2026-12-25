@@ -1,4 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
+import { entitiesInside, entitiesNaming, findEntity, withEntities } from "./entity-list.js";
 import type { WorldEntity } from "./world.js";
 
 /** The acts a character does to a thing because of a belief about where the thing is. */
@@ -54,7 +55,7 @@ export function beliefActDisagreement(
   entities: readonly WorldEntity[],
   payload: BeliefActEventData["payload"],
 ): string | undefined {
-  const find = (id: string) => entities.find((entity) => entity.objectId === id);
+  const find = (id: string) => findEntity(entities, id);
   if (find(payload.actorId)?.needs === undefined) return "actorId";
   const place = find(payload.placeId);
   if (place === undefined) return "placeId";
@@ -82,13 +83,14 @@ export function applyBeliefAct(
 ): readonly WorldEntity[] {
   if (outcome !== "taken" && outcome !== "put") return entities;
   const containerId = outcome === "taken" ? actorId : placeId;
-  return entities.map((entity) => {
-    if (entity.objectId !== objectId) return entity;
-    const held = { ...entity, containment: { ...entity.containment!, containerId } };
-    return outcome === "taken"
-      ? held
-      : standingAt(entities, held, entities.find((other) => other.objectId === placeId)!);
-  });
+  const thing = findEntity(entities, objectId)!;
+  const held = { ...thing, containment: { ...thing.containment!, containerId } };
+  return withEntities(entities, [
+    [
+      objectId,
+      outcome === "taken" ? held : standingAt(entities, held, findEntity(entities, placeId)!),
+    ],
+  ]);
 }
 
 /** What the dead held is put down where they lie. */
@@ -96,13 +98,17 @@ export function releaseHeld(
   entities: readonly WorldEntity[],
   holder: WorldEntity,
 ): readonly WorldEntity[] {
-  if (!entities.some((entity) => entity.containment?.containerId === holder.objectId))
-    return entities;
-  return entities.map((entity) => {
-    if (entity.containment?.containerId !== holder.objectId) return entity;
-    const { containerId: _held, ...containment } = entity.containment;
-    return standingAt(entities, { ...entity, containment }, holder);
-  });
+  const held = [...entitiesInside(entities, holder.objectId)].map(
+    (id) => findEntity(entities, id)!,
+  );
+  if (held.length === 0) return entities;
+  return withEntities(
+    entities,
+    held.map((entity) => {
+      const { containerId: _held, ...containment } = entity.containment!;
+      return [entity.objectId, standingAt(entities, { ...entity, containment }, holder)];
+    }),
+  );
 }
 
 /** The thing standing where `at` stands, unless someone is walking to where it stood. */
@@ -111,14 +117,14 @@ function standingAt(
   thing: WorldEntity,
   at: WorldEntity,
 ): WorldEntity {
-  if (
-    entities.some(
-      (entity) =>
-        entity.movement?.status === "active" &&
-        entity.selectedAction?.targetObjectId === thing.objectId,
+  for (const id of entitiesNaming(entities, thing.objectId)) {
+    const seeker = findEntity(entities, id)!;
+    if (
+      seeker.movement?.status === "active" &&
+      seeker.selectedAction?.targetObjectId === thing.objectId
     )
-  )
-    return thing;
+      return thing;
+  }
   const { locationId: _old, ...rest } = thing;
   return {
     ...rest,

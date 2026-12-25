@@ -7,7 +7,8 @@ defineSharedTool({
   description: `Talk aloud to one resident here, by the id a look listed in residents; whoever is near hears both of you. They answer from what they know and may do what you ask, or decline: outcome.reply is their words and outcome.act what became of it. After a pending answer, send the same words with its talkId.${after}`,
   properties: { token: text, personId: text, text, talkId: text, ticket },
   optional: ["talkId", "ticket"],
-  run: async ({ scopeOf, lookAt, talk }, args) => {
+  run: async (shared, args) => {
+    const { scopeOf, lookAt } = shared;
     const token = args.token!;
     const scope = await scopeOf(token);
     const resident = (await lookAt(token, scope)).residents?.find(({ id }) => id === args.personId);
@@ -26,6 +27,6 @@ defineSharedTool({
         error: refused.code,
         reason: refused.reason,
       });
-    return talk(token, scope, resident, args.text!, args.talkId, args.ticket);
+    return guestTalk.say(shared, token, scope, resident, args.text!, args.talkId, args.ticket);
   },
 });
