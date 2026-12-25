@@ -145,9 +145,10 @@ appends them by replay page.
 | Member | Meaning |
 |---|---|
 | `beliefId` | `belief:` and the SHA-256 of canonical `[worldId, actorId, proposition]`. The same on every timeline. |
-| `provenance` | Its sources are the cited episode's perception and event |
+| `provenance` | Its sources are the cited episode's perception and event, then for a guess the revisions it came from |
 | `proposition` | `{subject, relation, object}`; `relation` is `relieves-hunger`, `relieves-thirst`, `shelters`, [`is-at`](../../packages/kernel/docs/belief-acts.md) or a kind of [deed](../../packages/kernel/docs/deeds.md) |
 | `deed` | Present exactly for a deed: [what its holder knows of it](../../packages/kernel/docs/deeds.md#the-belief) |
+| `guess` | Present exactly for a [guess](../../packages/kernel/docs/guesses.md) (`inference`, `inferred`): `source` `guessed`, `ruleId`, and `from`, the `beliefId` and `revision` of each belief it came from |
 | `confidence` | Integer basis points, 0 to 10000 |
 | `status` | `active`, `weakened`, `contradicted`, `superseded` or `consolidated` |
 | `revision` | Integer from 1 |
@@ -168,7 +169,8 @@ one world share a belief ID but differ in revision event IDs.
 
 After a command commits, the world's perception pass revises the beliefs its episodes bear on
 (`reviseWorldBeliefs`, [beliefs](../../packages/kernel/docs/beliefs.md#the-fold)). It revises
-against the latest stored revision of each belief. It writes the revisions, perceptions and episodes
+against the latest stored revision of each belief; for a character with rules to guess by, of all
+it believes. It writes the revisions, perceptions and episodes
 in one transaction under one perception cursor. A failed pass writes none of them and leaves the
 cursor in place.
 
@@ -409,4 +411,4 @@ perception, nor an act's `beliefRef`.
 Logs, metrics and analytics name cognitive events by opaque IDs and safe categories only: type, class
 and counts. Raw perception, memory, belief or source text is never logged.
 
-[word-budget]: # (3550)
+[word-budget]: # (3600)

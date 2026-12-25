@@ -22,6 +22,7 @@ single `clockgrove.belief-policy` resource.
 | `policyShadowSampleBp` | policy shadow sampling in basis points | 0 |
 | `bindingLifetime` | adopted policy lifetime in [simulation milliseconds](../../../docs/world-and-play.md#time) | 86400000 |
 | `assumedFreshness` | `freshness` of unseen, believed food | 10000 |
+| `guesses` | optional rules by which characters [guess](guesses.md) | none |
 
 Confidence, freshness and sampling use integer basis points (0–10000). `bindingLifetime` requires a positive safe integer.
 Default and fixture policies reconsider daily.
@@ -90,9 +91,10 @@ canonical bytes) or nothing.
 | Learning off for the owner, or an episode `history` already cites | nothing (a second fold is a no-op) |
 | `supports` | revision 1 at `initialConfidence`, else previous plus `reinforcement` (max 10000); `active` |
 | `contradicts`, no belief | nothing |
+| `contradicts` or `supports`, a [guess](guesses.md) | sight decides it: 0 and `contradicted`, or as revision 1 |
 | `contradicts` | previous less `weakening` (min 0); `contradicted` below `contradictedBelow`, else `weakened` |
 
-The fold has no `superseded` transition. Each immutable revision cites its episode, time, sources and `policyVersion`. Firsthand evidence
+Only a [guess](guesses.md) that lost its grounds becomes `superseded`. Each immutable revision cites its episode, time, sources and `policyVersion`. Firsthand evidence
 uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
 
 ## IDs and decision entries
@@ -130,7 +132,7 @@ uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
 | Function | Needs world state | Does |
 | --- | --- | --- |
 | `perceiveWorldCognition(stateBefore, events, perceptionPolicy)` | yes | Gives the drafts of `foldWorldPerceptions`, each episode with the holder it is evidence about |
-| `reviseWorldBeliefs(perceived, {policy, scope, history})` | no | Revises against `history`, placing each event's revisions after its episodes |
+| `reviseWorldBeliefs(perceived, {policy, scope, history})` | no | Revises against `history`, then [guesses](guesses.md), placing each event's revisions after its episodes |
 | `foldWorldCognition(stateBefore, events, perceptionPolicy, {policy, scope, history}, relationships?)` | yes | Both steps in one call; returns `perceptions` (drafts in record order), `revisions`, `relationships` (empty without the argument; see [relationships](relationships.md#the-fold)) and `state` |
 | `worldLearnedCognition(actorIds, beliefs, episodes, policy)` | no | Union of each actor's `learnedCognition`, sorted by ref |
 
@@ -143,4 +145,4 @@ uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
   post-commit perception pass
   ([cognitive events](../../../docs/protocols/cognitive-events.md#recording-revisions)).
 
-[word-budget]: # (1200)
+[word-budget]: # (1240)

@@ -477,9 +477,9 @@ export function reviseWorldRelationships(
 /**
  * The belief revisions the episodes in `perceived` cause, against `beliefs.history` and the revisions
  * made earlier in this call, then what each owner guesses from them by the pack's rules. For an actor
- * with rules (`guessRulesOf`), `beliefs.history` must hold the latest revision of its every belief. Uses the supplied relationship history to weight testimony at the time
- * of each statement. Needs no world state. `perceptions` gives each event's revisions after its
- * episodes. Pure.
+ * with rules (`guessRulesOf`), `beliefs.history` must hold the latest revision of its every belief.
+ * Uses the supplied relationship history to weight testimony at the time of each statement. Needs no
+ * world state. `perceptions` gives each event's revisions after its episodes. Pure.
  */
 export function reviseWorldBeliefs(
   perceived: readonly PerceivedCognition[],

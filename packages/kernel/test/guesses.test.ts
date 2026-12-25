@@ -14,7 +14,9 @@ import {
   type BeliefHistoryRevision,
   beliefRevisionId,
   consolidationCandidates,
+  consolidationMaintenanceDrafts,
   DEFAULT_BELIEF_POLICY_RESOURCE,
+  DEFAULT_CONSOLIDATION_POLICY,
   decodeBeliefPolicy,
   deedIdOf,
   learnedCognition,
@@ -125,6 +127,22 @@ function minds() {
           } as ObservedDeed,
         ],
       });
+    },
+    /** Upkeep fades what `owner` believes, once each belief has been quiet long enough. */
+    fade(owner: string) {
+      time += DEFAULT_CONSOLIDATION_POLICY.decayIntervalMs;
+      const own = history.filter(({ payload }) => payload.provenance.ownerActorId === owner);
+      const drafts = consolidationMaintenanceDrafts({
+        ...{ consolidationId: `consolidation:${"1".repeat(64)}`, timelineId: "live" },
+        ...{ actorId: owner, policy: DEFAULT_CONSOLIDATION_POLICY, simulationTime: time },
+        revisions: own.map(({ payload }) => ({
+          eventId: beliefRevisionId(payload.beliefId, "live", payload.revision),
+          payload,
+        })),
+        ...{ episodes: [], inaccessibleEpisodeIds: [] },
+      });
+      for (const { payload } of drafts)
+        history.push({ timelineId: "live", payload: decodeBeliefRevised(payload) });
     },
     /** The latest word on where `owner` believes `thing` is, by place. */
     where(owner: string, thing: string) {
@@ -247,5 +265,17 @@ describe("guessing", () => {
     // The same grounds again bring the same guess again.
     mind.sees("kit", "lamp", "shed");
     expect(mind.where("kit", "key")).toEqual({ shed: ["active", 7499, "inferred"] });
+  });
+
+  it("fades, and is made no surer by other news", () => {
+    const mind = minds();
+    mind.deed("kit", "took", "ada", "jar");
+    mind.fade("kit");
+    mind.sees("kit", "lamp", "shed");
+    const faded = 5400 - DEFAULT_CONSOLIDATION_POLICY.decayAmount;
+    expect(mind.where("kit", "jar")).toEqual({ ada: ["weakened", faded, "inferred"] });
+    // It is a guess still, which one look settles.
+    mind.misses("kit", "jar", "ada");
+    expect(mind.where("kit", "jar")).toEqual({ ada: ["contradicted", 0, "direct"] });
   });
 });
