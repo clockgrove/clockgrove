@@ -1,0 +1,102 @@
+{
+  "name": "why",
+  "description": "Explain a perceived event by its position from recap, or ask about the score or last refusal (default). Pass thing, the id in look of a photo, recording or film before the player, for who left it there, on which turn, and the recorded acts that say so. Or pass a gazette item's eventIds with its day for their causes in that day's public feed.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "gameId": {
+        "type": "string",
+        "pattern": "^[a-f0-9-]{36}$"
+      },
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "event": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "topic": {
+        "type": "string",
+        "enum": [
+          "score",
+          "refusal"
+        ]
+      },
+      "thing": {
+        "type": "string",
+        "minLength": 1
+      },
+      "eventIds": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "minItems": 1
+      },
+      "day": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "gameId",
+      "token"
+    ],
+    "additionalProperties": false,
+    "dependentRequired": {
+      "eventIds": [
+        "day"
+      ],
+      "day": [
+        "eventIds"
+      ]
+    },
+    "not": {
+      "anyOf": [
+        {
+          "required": [
+            "event",
+            "topic"
+          ]
+        },
+        {
+          "required": [
+            "event",
+            "eventIds"
+          ]
+        },
+        {
+          "required": [
+            "topic",
+            "eventIds"
+          ]
+        },
+        {
+          "required": [
+            "thing",
+            "event"
+          ]
+        },
+        {
+          "required": [
+            "thing",
+            "topic"
+          ]
+        },
+        {
+          "required": [
+            "thing",
+            "eventIds"
+          ]
+        }
+      ]
+    }
+  },
+  "annotations": {
+    "readOnlyHint": true
+  }
+}

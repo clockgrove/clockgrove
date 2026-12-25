@@ -1,0 +1,26 @@
+{
+  "name": "leave_game",
+  "description": "Leave a private game others joined. What you hold stays where you stand, the game goes on without you, and your token for it stops working. Returns {left: true}.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "gameId": {
+        "type": "string",
+        "pattern": "^[a-f0-9-]{36}$"
+      },
+      "token": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "gameId",
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  }
+}

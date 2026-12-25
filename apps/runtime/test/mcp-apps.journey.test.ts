@@ -20,6 +20,7 @@ import * as deploy from "../../../scripts/ci/mcp-apps-deploy.mjs";
 import { hostedPrivateGameDefinition } from "../local/hosted-fixture.js";
 import { bundleLocalWorker } from "../local/world.js";
 import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
+import { guestSurfaceGolden } from "./guest-surface-golden.js";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(
@@ -203,12 +204,10 @@ it("serves the app a world names, with the access its owner allows, as the playe
   expect(contents).toEqual([{ uri: URI, mimeType, text: html, _meta: { ui } }]);
 
   // Entry 5: but for the link on `look`, the list is what main served, words and order included.
-  const golden = JSON.parse(
-    await readFile(path.join(import.meta.dirname, "goldens/guest-mcp-surface.json"), "utf8"),
-  ).current["tools/list"];
+  const golden = (await guestSurfaceGolden()).current["tools/list"];
   const link = { ui: { resourceUri: URI }, "ui/resourceUri": URI };
   expect(raw["tools/list"]!.tools).toEqual(
-    golden.tools.map((tool: { name: string }) =>
+    (golden.tools as { name: string }[]).map((tool) =>
       tool.name === "look" ? { ...tool, _meta: link } : tool,
     ),
   );
