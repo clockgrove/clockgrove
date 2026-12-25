@@ -5,6 +5,7 @@ import {
   closedWorldRefusal,
   type WorldBehaviorPolicy,
 } from "@clockgrove/domain";
+import { consumeScope, thingsScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
 import {
   addResourceQuantityChanges,
@@ -19,12 +20,14 @@ import { transferAvailablePath, transferBatchPath } from "./transfers.js";
 export const resourceActs: WorldActs = {
   acts: {
     "resource.offer": {
+      scope: thingsScope("objectId"),
       emits: ["resource.offered"],
       run: ({ payload, emit }) => {
         emit({ type: "resource.offered", payload: withoutVersion(payload) });
       },
     },
     "resource.consume": {
+      scope: consumeScope,
       emits: ["resource.consumed"],
       bringsDecisionsForward: true,
       run: ({ payload, emit }) => {
@@ -32,6 +35,7 @@ export const resourceActs: WorldActs = {
       },
     },
     "object.give": {
+      scope: thingsScope("fromObjectId", "toObjectId"),
       emits: ["resource.transferred"],
       bringsDecisionsForward: true,
       run: ({ payload, emit }) => {
@@ -39,6 +43,7 @@ export const resourceActs: WorldActs = {
       },
     },
     "resource.transfer": {
+      scope: thingsScope("fromObjectId", "toObjectId"),
       emits: ["resource.transferred"],
       bringsDecisionsForward: true,
       run: ({ payload, emit }) => {

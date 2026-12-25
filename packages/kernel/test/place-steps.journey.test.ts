@@ -125,6 +125,8 @@ it("reads a resident elsewhere with their shelter, never with what else is under
     // The place of an act in another space, which only asks about the resident and a thing there.
     const place = live.place({ spaces: ["elsewhere"], referenced: ["den-mouth"] });
     expect(place.release().reads).toEqual(dependencies);
+    // Someone named goes with what they carry, not with whoever shelters beside them.
+    expect(live.place({ named: ["subject"] }).release().reads).toEqual(dependencies);
     // Naming the shelter as the act's own still reads what is under it.
     if (size === SIZES[0])
       expect(live.place({ named: ["den-mouth"] }).release().reads).toHaveLength(size + 3);

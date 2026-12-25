@@ -221,6 +221,17 @@ it("offers a visitor only what it can keep to: within its reserve, its space and
     }) as WorldState;
   const asked = (quantity: number) => six(state, [asks(quantity).trades[1]!] as unknown as Trades);
   expect(chosen(asked(5), SORREL, drawing)?.type).toBe("water.draw");
+  // A nearer source shut in a box is passed over for the next that holds water.
+  const water = { resource: { kind: "water", quantity: 9 } };
+  const wells = policy.plots!.water!.sources.reduce<WorldState>(
+    (now, id) => change(now, id, water) as WorldState,
+    asked(5),
+  );
+  const nearest = chosen(wells, SORREL, drawing)!.payload.sourceObjectId as string;
+  const shut = change(wells, nearest, { containment: { containerId: "wick.larder" } });
+  const next = chosen(shut as WorldState, SORREL, drawing);
+  expect(next).toMatchObject({ type: "water.draw" });
+  expect(next!.payload.sourceObjectId).not.toBe(nearest);
   expect(chosen(asked(4), SORREL, drawing)?.type).toBe("trade.accept");
   expect(chosen(six(state, []), SORREL, drawing)?.type).toBe("trade.offer");
 

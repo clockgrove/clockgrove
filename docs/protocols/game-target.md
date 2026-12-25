@@ -72,7 +72,7 @@ derives a side-on fixture brief and proves horizontal input, ground-aligned rend
 vertical refusal and facing-based prop/resident interaction with literal coordinate and target
 expectations. The short `test/side-on.journey.test.ts` wrapper runs this real built-pack/host/client
 proof in `pnpm test` at tier 0. The launcher prefers Playwright's installed Chromium headless
-shell, which runs inside the stage sandbox; per-PR CI can use the runner's `/usr/bin/google-chrome`.
+shell, which runs inside the stage sandbox; per-PR CI installs the locked one.
 No operator proof is needed (issue #1027, maintainer decision 2026-12-13 11:02Z).
 Browser/server resources close in `finally`. Browser operations and fixture/build
 subprocesses retain their 30-second deadlines. No remote service runs.

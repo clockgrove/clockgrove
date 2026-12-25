@@ -188,13 +188,14 @@ export function runContainmentCommand(
 }
 
 export function registerContainmentCommands(commands: WorldCommandRegistry): RegistrationResult {
-  containmentActs();
+  const { acts } = containmentActs();
   for (const type of CONTAINMENT_COMMAND_TYPES) {
     const registered = commands.register({
       type,
       version: 1,
       owner: type.startsWith("resource.") ? "clockgrove.resource" : "clockgrove.containment",
       expectedRevision: "required",
+      scope: acts.get(type)!.scope,
       validatePayload: (payload) => {
         // Canonical checking also rejects accessors, explicit undefined and exotic objects.
         try {

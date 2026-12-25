@@ -7,7 +7,6 @@ import {
   environmentDisagreement,
   LIFECYCLE_MAX_ENTRIES,
   lifecycleDisagreement,
-  reduceWorldEvent,
   surfaceDisagreement,
   validateWorldState,
   WORLD_MAX_THINGS,
@@ -18,6 +17,7 @@ import {
 import { isBroughtArchetype } from "../brought.js";
 import { canonicalSerialize } from "../canonical.js";
 import type { RegistrationResult } from "../execute/refusal.js";
+import { reduceOnce } from "../reducers/world.js";
 import { createScheduleQueue } from "../scheduler.js";
 import { PLAN_MATCHES_ACTION_CHECK, utilityPlanDisagreement } from "../systems/utility/index.js";
 import type { ScheduledKernelInput } from "../transition.js";
@@ -34,7 +34,7 @@ import {
   worldPayload,
 } from "./checks.js";
 import { waterAt } from "./continuous.js";
-import { executing } from "./executing.js";
+import { executing, thingsInWorld } from "./executing.js";
 import { WETNESS_SCALE } from "./limits.js";
 import { processJournalDisagreement } from "./processes.js";
 import { decisionsOf } from "./schedules.js";
@@ -135,7 +135,7 @@ export function registerWorldChecks(
       version: 1,
       readsPolicy: true,
       check: ({ state, input }) =>
-        (executing.place ? ecologyPlaceDisagreement : ecologyDisagreement)(
+        (executing.place !== undefined ? ecologyPlaceDisagreement : ecologyDisagreement)(
           input.pack.pack.policy,
           state,
         ),
@@ -146,10 +146,9 @@ export function registerWorldChecks(
       readsPolicy: true,
       check: ({ initial, state, events }) => {
         if (executing.policy === undefined) return undefined;
-        const disagreement = (executing.place ? ecologyPlaceDisagreement : ecologyDisagreement)(
-          executing.policy,
-          state,
-        );
+        const disagreement = (
+          executing.place !== undefined ? ecologyPlaceDisagreement : ecologyDisagreement
+        )(executing.policy, state);
         if (disagreement !== undefined) return disagreement;
         const weatherIndex = events.findIndex(
           (event) =>
@@ -183,7 +182,7 @@ export function registerWorldChecks(
               if (canonicalSerialize(expected) !== canonicalSerialize(event.payload))
                 return `events[${index}].payload`;
             }
-            weatherState = reduceWorldEvent(weatherState, event);
+            weatherState = reduceOnce(weatherState, event);
           }
         }
         const stages = new Map(
@@ -194,7 +193,7 @@ export function registerWorldChecks(
         let held = spoiling ? initial : undefined;
         for (const [index, event] of events.entries()) {
           const before = held;
-          if (held !== undefined) held = reduceWorldEvent(held, event);
+          if (held !== undefined) held = reduceOnce(held, event);
           // A plot planted again within the same command grows from its first stage.
           if (event.type === "plot.planted") stages.set(event.payload.plantId, 0);
           if (event.type !== "growth.stage-changed") continue;
@@ -263,6 +262,7 @@ export function registerWorldChecks(
           (event) =>
             event.type === "lifecycle.successor-intended" &&
             (event.payload.successorId === event.payload.objectId ||
+              executing.place?.elsewhere.holds(event.payload.successorId) === true ||
               state.entities.some((entity) => entity.objectId === event.payload.successorId)),
         );
         return index < 0 ? undefined : `events[${index}].payload.successorId`;
@@ -321,7 +321,7 @@ export function registerWorldChecks(
         )
           return undefined;
         // Pending births keep their room, so no creation strands the world past its bound.
-        return state.entities.length + gestatingCount(state) >= WORLD_MAX_THINGS
+        return thingsInWorld(state) + gestatingCount(state) >= WORLD_MAX_THINGS
           ? "state.entities"
           : undefined;
       },

@@ -110,14 +110,17 @@ export function workOptions(
   const reach = BigInt(work.reach);
   const byId = new Map<string, WorldEntity>(state.entities.map((item) => [item.objectId, item]));
   const options: WorkOption[] = [];
-  /** Adds the option when the ordinary checks would pass for the actor standing at its target. */
+  /**
+   * Adds the option when the ordinary checks would pass for the actor standing at its target, and
+   * says whether it did.
+   */
   const add = (
     kind: RoutineAction["kind"],
     target: WorldEntity | undefined,
     need: bigint,
     command: WorkCommand,
     within = reach,
-  ): void => {
+  ): boolean => {
     if (
       target !== undefined &&
       (!entityIsActive(target) ||
@@ -125,7 +128,7 @@ export function workOptions(
         target.pose.frameId !== actor.pose.frameId ||
         target.pose.frameVersion !== actor.pose.frameVersion)
     )
-      return;
+      return false;
     const inPlace =
       target === undefined || distanceFloor(position, target.pose.coordinates) <= within;
     const { movement: _movement, ...still } = actor;
@@ -141,7 +144,8 @@ export function workOptions(
       simulationTime: time,
       entities: state.entities.map((item) => (item.objectId === actor.objectId ? there : item)),
     };
-    if (ordinaryRefusal(policy, standing, command.type, command.payload, actor.objectId)) return;
+    if (ordinaryRefusal(policy, standing, command.type, command.payload, actor.objectId))
+      return false;
     options.push({
       action: Object.freeze({
         kind,
@@ -152,6 +156,7 @@ export function workOptions(
       inPlace,
       command,
     });
+    return true;
   };
   const can = carriedHolder(state, actor.objectId, "water");
   const basket = carriedHolder(state, actor.objectId, "food");
@@ -241,7 +246,7 @@ export function workOptions(
     });
   }
   /**
-   * Fills its can at the nearest well or barrel holding water, when it is half empty or more, or
+   * Fills its can at the nearest well or barrel it may draw from, when it is half empty or more, or
    * when an offer it would take waits for the water to pay it.
    */
   function drawWater(): void {
@@ -251,7 +256,7 @@ export function workOptions(
     const capacity = vesselCapacity(policy, can);
     if (held.water * 2 > capacity && !offersTo(resident!).some(({ answer }) => answer === "wait"))
       return;
-    const source = water.sources
+    const sources = water.sources
       .flatMap((id) => {
         const entity = byId.get(id);
         return entity === undefined ||
@@ -270,17 +275,19 @@ export function workOptions(
           : left.entity.objectId < right.entity.objectId
             ? -1
             : 1,
-      )[0]?.entity;
-    if (source === undefined) return;
+      );
     const empty = (NEED.drawEmpty * BigInt(capacity - held.water)) / BigInt(capacity);
-    const payload = {
-      schemaVersion: 1,
-      actorId: actor.objectId,
-      sourceObjectId: source.objectId,
-      vesselObjectId: can,
-    };
     const within = reach < BigInt(water.reach) ? reach : BigInt(water.reach);
-    add("draw-water", source, NEED.draw + empty, { type: "water.draw", payload }, within);
+    for (const { entity: source } of sources) {
+      const payload = {
+        schemaVersion: 1,
+        actorId: actor.objectId,
+        sourceObjectId: source.objectId,
+        vesselObjectId: can,
+      };
+      const command = { type: "water.draw", payload } as const;
+      if (add("draw-water", source, NEED.draw + empty, command, within)) return;
+    }
   }
   /** Carries the food above what it keeps to its store, once the day's market is over. */
   function storeFood(): void {
