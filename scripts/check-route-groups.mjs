@@ -265,13 +265,13 @@ function assertFixturesAreRejected(files) {
     ],
     [
       "one group's handler in the worker",
-      inNews(inWorker("  async fishing() {}"), "server.fishing();"),
-      `${worker}: fishing serves only ${news}`,
+      inNews(inWorker("  async plantedStep() {}"), "server.plantedStep();"),
+      `${worker}: plantedStep serves only ${news}`,
     ],
     [
       "one group's port in the worker",
-      inNews(inBindings("  readonly pond?: Pond;"), "server.bindings.pond;"),
-      `${worker}: the port pond serves only ${news}`,
+      inNews(inBindings("  readonly plantedPort?: unknown;"), "server.bindings.plantedPort;"),
+      `${worker}: the port plantedPort serves only ${news}`,
     ],
     [
       "one group's read in the worker",
