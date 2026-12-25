@@ -621,10 +621,9 @@ ranges, not bounds.
 | `SPACE_MAILBOX_BOUNDS.requestDeadlineMs` | 30000 | As above | not reached (1.4 to 1.7 s oldest wait) |
 | `SPACE_MAILBOX_BOUNDS.retryAfterSeconds` | 1 | As above | a hint: about 24 entries freed a second |
 
-**Busy place.** Acts a second at 1, 8 and 32 clients (2a36df8b, three runs): over HTTP
-4–13, 19–60, 47–73, and with the database 33 ms away 1, 3, 14; at the owner 22–33, 184–223, 212–277,
-and 33 ms away 9–10, 40–43, 70–122. The target, 400, is not reached:
-an act is three kernel runs.
+**Busy place.** Acts a second at 1, 8 and 32 clients (9999e592, two quiet-host runs): at the owner
+35–37, 316–324, 402–429 (target: 400), and 33 ms away 10, 41–43, 102–105; over HTTP, on the owner's
+own thread, 11, 57–59, 79–81, and 33 ms away 1, 3, 15. A busy host gave 45–323.
 
 **Seams.** A space needing more needs its lane split. In those runs one world drained 14 to 18
 advances a second, and 8 waking together caught up in 29 to 40 s. A clock earning work faster needs
