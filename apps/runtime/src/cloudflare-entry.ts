@@ -362,6 +362,7 @@ import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js
 import { worldMcpEvents } from "./world-mcp-events.js";
 import { answerStatelessMcp, worldWebhookSender } from "./world-mcp-server.js";
 import { webhookCredential, webhookCredentials } from "./world-mcp-subscriptions.js";
+import { worldNews } from "./world-news.js";
 
 installEngineTelemetry(workerEnv, waitUntil);
 
@@ -3677,6 +3678,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       mcpStrictlyPublic,
       identityLinking: dependencies.identityLinking,
       privateWorlds,
+      worldNews: worldNews(
+        (operation) => withHyperdrivePostgreSqlClient(connection, operation),
+        installedPolicies,
+      ),
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       personalDetails: sharedPersonalDetailsPort(env),
       safetyRules: rules,

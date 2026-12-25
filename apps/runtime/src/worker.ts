@@ -420,6 +420,8 @@ import {
   worldAuthorization,
   worldCommandGrant,
 } from "./world-commands.js";
+import { decodeWorldNewsBody, type WorldNewsPort } from "./world-news.js";
+import { WORLD_NEWS_ROUTE } from "./world-news-kinds.js";
 
 export interface RuntimeRequestAuthenticator {
   /** Returns a context established by the trusted composition boundary. */
@@ -445,6 +447,8 @@ export interface RuntimeOwnerBindings {
   ) => Promise<Response>;
   /** Worlds people start and enter by invitation; absent, their routes answer 503. */
   readonly privateWorlds?: PrivateWorldsPort;
+  /** Members' own agreements to be told of news; absent, their route answers 503. */
+  readonly worldNews?: WorldNewsPort;
   /** Management's identity links (`IDENTITY_LINK_ROUTE`); absent, linking answers 503. */
   readonly identityLinking?: IdentityLinkPort | undefined;
   /** Signs and checks scene stream connection tickets; absent, the exchange and the join answer 503. */
@@ -1188,6 +1192,8 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "visitorPlot"),
       );
+    if (request.method === "POST" && url.pathname === WORLD_NEWS_ROUTE)
+      return this.answer("runtime_action_answered", (note) => this.worldNews(request, note));
     if (request.method === "POST" && url.pathname === GUEST_PERCEPTIONS_ROUTE)
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "guestPerceptions"),
@@ -1745,6 +1751,37 @@ export class RuntimeWorker {
       const port = this.bindings.privateWorlds;
       if (port === undefined) throw new WorldOwnerUnavailableError();
       return await privateWorldAnswer(action, body, context, port, note);
+    } catch (error) {
+      return this.worldCommandFailure(note, error, true, true);
+    }
+  }
+
+  /** The caller's own agreement to be told of news here: anyone who may observe the world has one. */
+  private async worldNews(request: Request, note: RequestNote): Promise<Response> {
+    try {
+      let body!: ReturnType<typeof decodeWorldNewsBody>;
+      const identified = await this.authenticator.identifyWith(request, async () => {
+        body = decodeWorldNewsBody(JSON.parse((await readBoundedText(request, 4096)) ?? ""));
+        return body.scope;
+      });
+      const { scope, change } = body;
+      const metadata = readMetadata(identified.correlationHeader);
+      note.ids = { ...scope, ...metadata };
+      const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      note.authorization = "authorized";
+      const port = this.bindings.worldNews;
+      if (port === undefined) throw new WorldOwnerUnavailableError();
+      const sensitive = await this.sensitiveText(stringLeaves(change), scope, context, note);
+      if (sensitive) return sensitive;
+      const kept = await port.agree(scope, context, change);
+      if (kept === undefined) throw new AuthorizationRefusedError(VISITOR_DENIED);
+      const refused = typeof kept === "string";
+      note.outcome = refused ? "refused" : change ? "committed" : "read";
+      return jsonResponse(
+        refused ? { error: "news-refused", reason: kept } : kept,
+        refused ? 400 : 200,
+        { "cache-control": "no-store" },
+      );
     } catch (error) {
       return this.worldCommandFailure(note, error, true, true);
     }

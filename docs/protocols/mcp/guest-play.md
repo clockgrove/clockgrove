@@ -17,8 +17,8 @@ Later tools take `{gameId,token}`. Reads preserve turn/journal. Hide app-only tw
   `use_pass {pass,endOld?}`, like `join_game` or `shared_join`.
 - `game_media`/`game_media_page`/`game_media_bring`/`game_media_delete`:
   [media](../private-games/media.md); then `act` `bring {item}`/`play {objectId}`.
-- `news {on?,kinds?,timeZone?,quietHours?,limit?,handle?}` sets the player's
-  [news agreement](../private-games/news.md).
+- `news {on?,kinds?,timeZone?,quietHours?,limit?,handle?}` sets a
+  [game's](../private-games/news.md) or [world's](../world-news.md) news agreement.
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](../private-games/perceptions.md) from `after`
   (default 0). `waitMs`: 0–30000. Timeout: `{perceptions:[]}`.
 - `view_perceptions`: app-only `wait_for_perceptions`.
@@ -36,7 +36,7 @@ Later tools take `{gameId,token}`. Reads preserve turn/journal. Hide app-only tw
 - `why {event?,topic?,eventIds?,day?}` accepts one-based `event` (perceived `chain`, selected first) or
   `topic` (default `refusal`, latest only, or `score` with causes).
 - `recap` returns `{place,carried,score,maximumScore?,goal,answers}` (answers with positions).
-  `goal` is the stated goal or plain scoring words.
+  `goal`: the stated goal or scoring words.
 - `hint {level?}` previews `{hint:{level,text}}` or `{refusal}`. After committed hints, escalate `level`:
   `nudge` (default), `pointer`, `answer`. Previews ignore assists, respect disabled hints.
 - `gazette {day}`: finished day's [paper](../gazette.md); `why`/`shared_open` [take](../gazette.md#citations)

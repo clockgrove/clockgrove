@@ -185,7 +185,7 @@
         },
         {
           "name": "news",
-          "description": "Whether this private game may tell the player when there is news while they are away. Off until they turn it on. With only gameId and token it returns {on, kinds, timeZone, quietHours, limit, handle, used, offered}; offered lists the kinds of news this world has. Pass only the fields to change, and only as the player asked: never turn it on for them. The agreement is theirs alone and holds in every app they play from.",
+          "description": "Whether this world may tell the player when there is news while they are away. Pass gameId and token for a private game, or the token alone for the world a shared_* token plays in. Off until they turn it on. With nothing more it returns {on, kinds, timeZone, quietHours, limit, handle, used, offered}; offered lists the kinds of news it has. Pass only the fields to change, and only as the player asked: never turn it on for them. The agreement is theirs alone and holds in every app they play from.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -210,7 +210,10 @@
                     "speech",
                     "visitor",
                     "act",
-                    "outcome"
+                    "outcome",
+                    "skip",
+                    "friend",
+                    "claim"
                   ]
                 },
                 "description": "The kinds they want, from offered. Replaces the earlier choice."
@@ -259,7 +262,7 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 256,
-                "description": "The most signals this game ever sends them."
+                "description": "The most signals it ever sends them."
               },
               "handle": {
                 "anyOf": [
@@ -276,7 +279,6 @@
               }
             },
             "required": [
-              "gameId",
               "token"
             ],
             "additionalProperties": false
@@ -3554,7 +3556,7 @@
         },
         {
           "name": "news",
-          "description": "Whether this private game may tell the player when there is news while they are away. Off until they turn it on. With only gameId and token it returns {on, kinds, timeZone, quietHours, limit, handle, used, offered}; offered lists the kinds of news this world has. Pass only the fields to change, and only as the player asked: never turn it on for them. The agreement is theirs alone and holds in every app they play from.",
+          "description": "Whether this world may tell the player when there is news while they are away. Pass gameId and token for a private game, or the token alone for the world a shared_* token plays in. Off until they turn it on. With nothing more it returns {on, kinds, timeZone, quietHours, limit, handle, used, offered}; offered lists the kinds of news it has. Pass only the fields to change, and only as the player asked: never turn it on for them. The agreement is theirs alone and holds in every app they play from.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -3579,7 +3581,10 @@
                     "speech",
                     "visitor",
                     "act",
-                    "outcome"
+                    "outcome",
+                    "skip",
+                    "friend",
+                    "claim"
                   ]
                 },
                 "description": "The kinds they want, from offered. Replaces the earlier choice."
@@ -3628,7 +3633,7 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 256,
-                "description": "The most signals this game ever sends them."
+                "description": "The most signals it ever sends them."
               },
               "handle": {
                 "anyOf": [
@@ -3645,7 +3650,6 @@
               }
             },
             "required": [
-              "gameId",
               "token"
             ],
             "additionalProperties": false

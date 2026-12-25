@@ -161,6 +161,10 @@ export const WORLD_KINDS = [
     ],
   ],
   [
+    "A world started for one person has nobody else whose acts could be news to them.",
+    ["db/schema/29_member_news.sql:hold_member_news"],
+  ],
+  [
     "A guest is a guest of the town, and their token may name a private world it plays in: every call and every keyed act is then that world's, and nobody is admitted to the town again.",
     ["apps/runtime/src/guest-tools/private-world.ts", "apps/runtime/src/private-games.ts"],
   ],
