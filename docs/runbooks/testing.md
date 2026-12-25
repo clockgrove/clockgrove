@@ -54,7 +54,7 @@ Output ranks per-file increases and lists changed toolchain versions. Partial ru
 
 ### Tier 1's time
 
-`scripts/ci/tier1-evidence.mjs` runs the package tests, not their `check` (Quality's job), beside the runtime suite, which sets the step's length on `availableParallelism() / 2` lanes, two on CI. Native files go first, each lane keeping its runtime. Their time: CPU and real waits. Budget holds (issue 1191): the native bridge reuses runtime sessions (10 backend starts a file, not 1,150), admin SQL runs in-process, waits end on facts. A new tier 1 file adds its seconds across lanes.
+`scripts/ci/tier1-evidence.mjs` runs the package tests, not their `check` (Quality's job), beside the runtime suite, which sets the step's length on `availableParallelism() / 2` lanes, two on CI. Native files go first, each lane keeping its runtime; one file's `concurrent` tests run two worlds at once. Setup makes server and Workers together. The native bridge reuses runtime sessions (10 backend starts a file, not 1,150), waits end on facts. A new tier 1 file adds its seconds across lanes.
 
 ## A slow test must earn its time
 
@@ -72,7 +72,7 @@ Moving a slow test nightly does not answer these questions.
 
 Name the package and package-relative path: `pnpm --filter @clockgrove/runtime test test/material-scene.journey.contract.test.ts`. Root `pnpm test <file>` fails with "Could not find task": Turborepo interprets paths as task names.
 
-`pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts` runs on half the CPUs, then `alone` files serially. Cave, referee and Wave 7/8 previews reuse one local Worker build. Tests copy a shared PostgreSQL baseline. Visitor journal copies a private cluster’s baseline for snapshot xmin. Other files stopping PostgreSQL or asserting server-wide state call [`needsOwnDatabaseServer("<why>")`](database.md#one-shared-server-per-test-run).
+`pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts` runs on half the CPUs, then `alone` files serially. Tier 1 and `alone` files reuse one local Worker build. Tests copy a shared PostgreSQL baseline. Visitor journal copies a private cluster’s baseline for snapshot xmin. Other files stopping PostgreSQL or asserting server-wide state call [`needsOwnDatabaseServer("<why>")`](database.md#one-shared-server-per-test-run).
 
 ## The native runtime
 
