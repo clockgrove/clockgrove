@@ -5,5 +5,6 @@
 export const VISITOR_SENSE = "visitor.sense";
 export const VISITOR_HEARING = "visitor.hearing";
 export const VISITOR_MOBILITY = "visitor.mobility";
+export const VISITOR_USE = "visitor.use";
 export const VISITOR_COMMONS = "visitor.commons";
 export const VISITOR_TRANSITION = "VisitorTransition";

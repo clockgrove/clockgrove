@@ -1,4 +1,9 @@
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import {
+  type ExecFileOptionsWithStringEncoding,
+  execFile,
+  execFileSync,
+  spawnSync,
+} from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   appendFile,
@@ -126,7 +131,17 @@ it("packed create bin scaffolds a real checked world and stores committed art in
     run("git", ["init", "--bare", "--initial-branch=main", remote]);
     // Leave the vendored archives in the incoming Git pack on the bare remote.
     run("git", ["config", "receive.unpackLimit", "1"], remote);
-    const exec = promisify(execFile);
+    const execute = promisify(execFile);
+    // A child killed at its timeout has no message of its own: say so and show its output so far.
+    const exec = (command: string, args: string[], options: ExecFileOptionsWithStringEncoding) => {
+      const running = execute(command, args, options);
+      const reported = running.catch((error) => {
+        if (error.killed)
+          error.message += `\nKilled (${error.signal}) after ${options.timeout} ms. Output so far:\n${error.stdout}${error.stderr}`;
+        throw error;
+      });
+      return Object.assign(reported, { child: running.child });
+    };
     const cli = (args: string[], extraEnv = {}) =>
       exec(process.execPath, [bin, ...args], {
         cwd: scratch,
@@ -217,10 +232,14 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
         GIT_CONFIG_VALUE_0: sharedHooks,
       },
     );
-    let output = "";
+    let output = `[${performance.now()} ms] started`;
     creation.child.stdout?.on("data", (chunk) => {
-      output += chunk;
+      output += `\n[${performance.now()} ms] ${chunk}`;
       if (output.includes("scaffold inputs ready")) ready.resolve();
+    });
+    // A creator killed at its time limit names no step itself: say how far it came, and when.
+    creation.catch((error) => {
+      error.message += `\nSignal ${error.signal}; its output until then:\n${output}`;
     });
     void creation.then(() => ready.reject(new Error("Checker did not start")), ready.reject);
     const cleanReplay = async () => {
@@ -233,12 +252,14 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
       }
       await exec("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
         cwd: fresh,
+        encoding: "utf8",
         env: clean,
         timeout: 30_000,
       });
       await writeFile(path.join(fresh, "artifact.json"), "{}\n");
       return exec("npm", ["run", "check"], {
         cwd: fresh,
+        encoding: "utf8",
         env: { ...clean, NODE_OPTIONS: `--import=${parent}` },
         timeout: 30_000,
       });
@@ -401,6 +422,6 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
     );
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(scratch, { recursive: true, force: true });
+    await rm(scratch, { recursive: true, force: true, maxRetries: 10 });
   }
 });

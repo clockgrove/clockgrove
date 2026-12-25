@@ -63,15 +63,18 @@ it("tells a guest the same instructions, tools, schemas and events in the same o
 
 it("lets shared_retry resend exactly the commands the shared tools declare", () => {
   expect([...retryableCommands].sort()).toEqual([
+    "visitor.ask",
     "visitor.bring",
     "visitor.commons",
     "visitor.emote",
     "visitor.join",
     "visitor.leave",
+    "visitor.mobility",
     "visitor.move",
     "visitor.play",
     "visitor.referee",
     "visitor.say",
+    "visitor.use",
     "visitor.whisper",
   ]);
 });

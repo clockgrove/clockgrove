@@ -1,5 +1,6 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import type { PortalState } from "../components/catalog/index.js";
+import { findEntity, withEntities } from "../entity-list.js";
 import { exactRecord, fail, literal, text } from "../spatial/parse.js";
 import { portalInTransit } from "../spatial/portal.js";
 import { createWorldState, type WorldEntity, type WorldState } from "../world.js";
@@ -15,7 +16,7 @@ export function applyPortalComponent(
   state: WorldState,
   change: AuthoredPortal,
 ): readonly WorldEntity[] {
-  const host = state.entities.find((entity) => entity.objectId === change.objectId);
+  const host = findEntity(state.entities, change.objectId);
   if (!host || (host.lifecycle && host.lifecycle.status !== "active"))
     return fail("payload.id", "active portal host required");
   if (portalInTransit(state, change.objectId) !== undefined)
@@ -28,9 +29,9 @@ export function applyPortalComponent(
   if ((change.action === "remove") !== (change.portal === null))
     return fail("payload.portal", "portal state must match the declared action");
   const { portal: _old, ...physical } = host;
-  return state.entities.map((entity) =>
-    entity === host ? { ...physical, ...(change.portal ? { portal: change.portal } : {}) } : entity,
-  );
+  return withEntities(state.entities, [
+    [host.objectId, { ...physical, ...(change.portal ? { portal: change.portal } : {}) }],
+  ]);
 }
 
 export function authoredPortal(
@@ -59,7 +60,7 @@ export function authoredPortal(
     action === "create" ? text(p.id, "payload.id") : ref("id"),
     "ObjectId",
   );
-  const host = state.entities.find((entity) => entity.objectId === objectId);
+  const host = findEntity(state.entities, objectId);
   if ((action === "create") === !!host?.portal)
     return fail(
       "payload.id",

@@ -247,6 +247,23 @@ units, so a short caption and the text fit one 4096-unit perception description.
 
 Optional `assetId` names the author's file. The engine holds no media files: it
 checks only that the id has identity form and does not require it in `assets`.
+Optional `file`, with an `assetId`, is the path of that file inside the pack's own
+`media/` directory. The build refuses one the pack doesn't carry, reaches through a
+symbolic link, or whose bytes are of the wrong kind, naming the thing and the file:
+
+| Kind | Formats | At most |
+| --- | --- | --- |
+| `photograph` | JPEG, PNG, WebP | 3,750,000 bytes, what a guest tool's answer can hold |
+| `recording` | M4A, MP3, WAV | the same |
+| `film` | MP4 with a picture track; one with sound alone is a `recording` | 25 MiB |
+
+Things that share an `assetId` name the same file. The world's deploy gives the files
+to its [media desk](../../../docs/protocols/media-desk.md#opening-it), from which only a player who has
+played or viewed the thing gets one. It is sent exactly as given, so remove any
+metadata, such as where a photo was taken, before you add it. A built artifact holds
+nothing of the file, not even a hash. It does hold this policy, so keep it to yourself.
+A [published web page](../../simulator/docs/cli.md#published-copies) leaves out the file's name,
+its `assetId` and its words.
 Optional `playerId` names another entity that must be in reach and working to
 play the media. Optional `"needsLight": true` requires light to view it. Other
 fields and invalid values fail with `INVALID_POLICY`; a malformed asset id fails
@@ -255,7 +272,8 @@ with `INVALID_IDENTITY`.
 A visitor plays, views or watches the media with the `visitor.play` command (see
 `docs/protocols/visitor-anchors.md`), and its text reaches the perception feed.
 With no asset id, a client may make the media live from the text, the object's
-current state and the world's reference media; with one, it plays the author's file.
+current state and the world's reference media; with one, it plays the author's file,
+its own copy by the id or the one the world opens.
 
 ```json
 {"id":"cave.cassette","name":"cassette","article":"a","description":"A cassette with a cracked case.","media":{"kind":"recording","transcript":"Day nine. The river took the lower passage.","assetId":"cave.cassette-tape","playerId":"cave.walkman"}}
@@ -312,7 +330,7 @@ An optional `mobility` record has three lists.
   `container: {open: true}` marks an openable container and its initial state. Capacity
   belongs to the physical Containment component.
 - `acceptsGifts` lists unique public entity IDs that opt in to receiving gifts.
-  The recipient must still be a present character.
+  The recipient must still be a present character. Its [`manner`](#manner) may narrow what it takes.
 - `bindings` contains exactly one world default and at most one binding per other target.
   Each binding has `policyId`, `policyVersion` (both strings), `scopeType`, `scopeId` and
   `rules`. The world target is the pack ID. Space, object and archetype targets name
@@ -323,6 +341,18 @@ Rules may specify `pickup`, `drop`, `give`, `moveWithinSpace`, `crossSpace`,
 `placeInContainer` and `removeFromContainer`. Each value is `inherit` (also the meaning
 of omission), `allow` or `deny`. Restrictions narrow the world default. An allow cannot
 override a denial or the archetype ceiling. These bindings confer no object-use permission.
+
+## Manner
+
+An entity that is a character may have a `manner`: how it answers visitors
+([characters](../../kernel/docs/characters.md)). Each list is optional, with unique members.
+
+- `wants`: the only things it takes as gifts. Without it, a character in `acceptsGifts` takes any.
+- `keeps`: things it never gives up when asked.
+- `heeds`: the acts it does when asked, of `go`, `take`, `drop`, `give` and `use`. Without it, it
+  declines them all.
+
+`wants` and `keeps` name listed entities or mobility archetypes.
 
 ## Commons
 

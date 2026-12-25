@@ -7,7 +7,7 @@ import {
 } from "../../perception/resolver.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";
-import { roomsWithBuilt, routes } from "../ways.js";
+import { roomsWithBuilt, routes } from "../routes.js";
 import { visitorWitnesses } from "../witnesses.js";
 
 /**

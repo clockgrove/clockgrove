@@ -1,12 +1,9 @@
 import { Buffer } from "node:buffer";
+import { MAX_SHOWN_BYTES } from "@clockgrove/contracts";
 import { NO_FILE } from "../media-desk.js";
 import { type Fields, message } from "./schema.js";
 
-/**
- * The largest file a tool's answer carries. Decision: 5 MB once in base64, about the largest picture
- * AI apps read; more, and the app could drop the answer with its words.
- */
-export const MAX_SHOWN_BYTES = 3_750_000;
+const NO_FILM = "A film can't come with this answer, so it comes to you in words.";
 const TOO_LARGE = "The file is too large to show in this app, so it comes to you in words.";
 
 /** A picture or a sound as the protocol carries it, beside an answer's text. */
@@ -55,6 +52,10 @@ export async function withFile(
       return { media: { ...words, reason } };
     }
     const mimeType = response.headers.get("content-type") ?? "";
+    if (mimeType.startsWith("video/")) {
+      await response.body?.cancel().catch(() => undefined);
+      return { media: { ...words, reason: NO_FILM } };
+    }
     const bytes = await readCapped(response, MAX_SHOWN_BYTES);
     if (bytes === undefined) return { media: { ...words, reason: TOO_LARGE } };
     const type = mimeType.startsWith("image/") ? "image" : "audio";

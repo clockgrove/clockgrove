@@ -111,6 +111,23 @@ it("records only the proposed weaker mark even when a strike would break the tar
     state: expected,
     reason: "The existing mark is at least that strong.",
   });
+
+  // A bandage holds the wound it was put on: a deeper one is open again.
+  const bandaged = result.state.entities.map((e) =>
+    e.objectId === "desk" ? { ...e, useCondition: { mark: 1 as const, bound: true as const } } : e,
+  );
+  const deeper = decideVisitorReferee(
+    policy,
+    { state: { ...result.state, entities: bandaged }, possessions: [] },
+    visitor,
+    pair,
+    "deeper" as EventId,
+    { ...scratch, grade: 2 },
+  );
+  expect(deeper.changed && deeper.transition.condition).toEqual({
+    mark: 2,
+    damageEventId: "deeper",
+  });
 });
 
 it("rejects gold, teleportation and edits outside the allowed local mark", async () => {

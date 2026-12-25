@@ -34,16 +34,17 @@ export interface Visit {
 /**
  * What a visitor's act on a live world reads (#1964): the room they are in, or enter by, and the one
  * they move to; and, wherever they are, the things the act names, what its visitor and whoever it
- * gives to hold, what burns, what sounds, and whoever the world's perception policy names. The kernel's
- * place adds every actor, and what is inside the things the act names or those people hold.
- * `undefined` for an act that makes or removes things or tends plants, and for a referee's, which
- * read the world whole (`reads` of its family).
+ * gives to hold, what burns, what sounds, and whoever the world's perception policy names; for an act
+ * on a plot or an offer, the goods of everyone it is between. The kernel's place adds every actor, and
+ * what is inside the things the act names or those people hold. `undefined` for an act that makes or
+ * removes things, and for a referee's, which read the world whole (`reads` of its family).
  */
 export function visitorPlace(
   { admitted, installed: { policy } }: Visit,
   request: JournalExecuteRequest,
+  behavior: WorldBehaviorPack["policy"],
   locked: LockedPartitionState,
-  world: Pick<WorldState, "commons" | "simulationTime">,
+  world: Pick<WorldState, "commons" | "plots" | "simulationTime" | "trades">,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
   const personaId = request.authorityDecision.inputs.personaId!;
@@ -51,7 +52,7 @@ export function visitorPlace(
   const { type, payload } = request.command;
   const reads = admitted.family.reads?.(
     { type, payload: payload as VisitorPayload },
-    { policy, anchor, personaId, world },
+    { policy, anchor, personaId, world, behavior },
   );
   if (reads === undefined) return undefined;
   const spaces = [anchor ?? policy.entrySpaceId, ...(reads.spaces ?? [])];
@@ -65,7 +66,7 @@ export function visitorPlace(
   for (const { entityId } of policy.standingSounds ?? [])
     if (entityId !== undefined) referenced.add(entityId);
   if (perceiver) for (const name of perceptionNames(perceiver)) referenced.add(name);
-  return { spaces, named: [...named], referenced: [...referenced] };
+  return { spaces, things: reads.things ?? [], named: [...named], referenced: [...referenced] };
 }
 
 /** Judges an admitted act on the locked state: its family records it, or it is refused. */

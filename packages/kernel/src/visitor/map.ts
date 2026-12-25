@@ -60,11 +60,19 @@ export interface VisitorMap {
     readonly visitorUses?: readonly ObjectUse[];
     readonly irreversible?: boolean;
     readonly irreversibleUses?: readonly ObjectUse[];
+    /** A character's own rules for what visitors offer it and ask of it. */
+    readonly manner?: {
+      readonly wants?: readonly string[];
+      readonly keeps?: readonly string[];
+      readonly heeds?: readonly AskedActKind[];
+    };
     readonly media?: {
       readonly kind: "recording" | "photograph" | "film";
       readonly transcript?: string;
       readonly description?: string;
       readonly assetId?: string;
+      /** The file the pack carries for `assetId`, for the host's media desk; never in an event. */
+      readonly file?: string;
       readonly playerId?: string;
       /** Absent, a photograph or film needs light and a recording doesn't. */
       readonly needsLight?: boolean;
@@ -82,3 +90,6 @@ export interface VisitorMap {
 }
 
 export type ObjectUse = "strike" | "pry" | "open" | "consume";
+
+/** What a visitor may ask a character to do. */
+export type AskedActKind = "go" | "take" | "drop" | "give" | "use";

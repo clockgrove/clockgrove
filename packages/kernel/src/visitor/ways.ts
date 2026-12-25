@@ -1,65 +1,60 @@
-import type { CommonsState } from "@clockgrove/domain";
+import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
+import type { VisitorObserver, VisitorTransition } from "./knowledge.js";
+import { visitorDark } from "./light.js";
 import type { VisitorMap } from "./map.js";
+import {
+  entryDenial,
+  notJoined,
+  remembersVisitorExit,
+  unknownSpace,
+  type VisitorRefusal,
+} from "./rooms.js";
 
-type Ways = Pick<VisitorMap, "spaces">;
-export type Rooms = ReadonlyMap<
-  string,
-  { readonly exits: readonly { readonly name: string; readonly to: string }[] }
->;
-
-/** The rooms sound passes between: the pack's own that visitors may enter. */
-export function openRooms(policy: Ways): Rooms {
-  return new Map(
-    policy.spaces.filter((room) => room.denyEntry === undefined).map((room) => [room.id, room]),
-  );
-}
-
-/**
- * The open rooms with those visitors built and the ways to and from them. Who a built room admits
- * shuts out people, not sound.
- */
-export function roomsWithBuilt(policy: Ways, commons: CommonsState | undefined): Rooms {
-  const rooms = new Map(openRooms(policy));
-  const built = commons?.rooms ?? [];
-  for (const { id, exits } of policy.spaces) {
-    const room = built.find(({ spaceId }) => spaceId === id);
-    if (!room && !rooms.has(id)) continue;
-    rooms.set(id, {
-      exits: [
-        ...exits,
-        ...built
-          .filter(({ fromSpaceId }) => fromSpaceId === id)
-          .map(({ exit, spaceId }) => ({ name: exit, to: spaceId })),
-        ...(room ? [{ name: room.returnExit, to: room.fromSpaceId }] : []),
-      ],
-    });
+/** Resolve an authorized action against the latest anchor. Resuming emits no transition. */
+export function decideVisitorAction(
+  policy: VisitorMap,
+  anchor: SpaceId | null,
+  action:
+    | { readonly kind: "join" }
+    | { readonly kind: "leave" }
+    | { readonly kind: "move"; readonly exit: string },
+  visitor?: VisitorObserver & { readonly state: WorldState },
+):
+  | VisitorRefusal
+  | {
+      readonly ok: true;
+      readonly spaceId: SpaceId;
+      readonly transition: VisitorTransition | null;
+    } {
+  if (anchor === null) {
+    if (action.kind !== "join") return notJoined;
+    const spaceId = decodeOpaqueId(policy.entrySpaceId, "SpaceId");
+    return { ok: true, spaceId, transition: { kind: "joined", spaceId } };
   }
-  return rooms;
-}
-
-export interface Route {
-  /** How many ways out lie between the two rooms. */
-  readonly ways: number;
-  /** The first of them; none for the starting room itself. */
-  readonly exit?: string;
-}
-
-/** Each room within `radius` ways out of `start`, on a shortest path; ties follow exit order. */
-export function routes(rooms: Rooms, start: string, radius: number): ReadonlyMap<string, Route> {
-  const found = new Map<string, Route>();
-  if (!rooms.has(start)) return found;
-  found.set(start, { ways: 0 });
-  let frontier = [start];
-  for (let ways = 1; ways <= radius && frontier.length; ways++) {
-    const next: string[] = [];
-    for (const id of frontier) {
-      for (const { name, to } of rooms.get(id)!.exits) {
-        if (!rooms.has(to) || found.has(to)) continue;
-        found.set(to, { ways, exit: found.get(id)!.exit ?? name });
-        next.push(to);
-      }
-    }
-    frontier = next;
+  if (action.kind === "leave")
+    return { ok: true, spaceId: anchor, transition: { kind: "left", spaceId: anchor } };
+  const current = policy.spaces.find(({ id }) => id === anchor);
+  if (!current) return unknownSpace;
+  if (action.kind === "join") {
+    if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
+    return { ok: true, spaceId: anchor, transition: null };
   }
-  return found;
+  const exit = current.exits.find(({ name }) => name === action.exit);
+  if (
+    visitorDark(policy, anchor, visitor?.state, visitor?.senses) &&
+    !exit?.lit &&
+    !(visitor && exit && remembersVisitorExit(policy, visitor, current, exit))
+  )
+    return { ok: false, code: "too-dark", reason: "It is too dark to find that way." };
+  if (!exit) return { ok: false, code: "no-exit", reason: "There is no such exit here." };
+  const destination = policy.spaces.find(({ id }) => id === exit.to);
+  if (!destination) return unknownSpace;
+  if (destination.denyEntry !== undefined) return entryDenial(destination.denyEntry);
+  const spaceId = decodeOpaqueId(destination.id, "SpaceId");
+  return {
+    ok: true,
+    spaceId,
+    transition: { kind: "moved", fromSpaceId: anchor, exit: exit.name, spaceId },
+  };
 }

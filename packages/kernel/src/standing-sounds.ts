@@ -3,7 +3,7 @@ import type { WorldState } from "@clockgrove/domain";
 
 import type { ThingLookup } from "./live-world/world-rows.js";
 import type { VisitorMap } from "./visitor/map.js";
-import { openRooms, type Rooms, routes } from "./visitor/ways.js";
+import { openRooms, type Rooms, routes } from "./visitor/routes.js";
 
 export interface StandingSound {
   readonly id: string;

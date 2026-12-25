@@ -14,9 +14,12 @@ import {
 import {
   buildWorldPack,
   decodeResource,
+  namedMediaFiles,
+  type PackMedia,
   parseVisitorPolicy,
   VISITOR_POLICY_TYPE,
   validateWorldPack,
+  type WorldPackIssue,
 } from "@clockgrove/world-pack-sdk";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
 import { seedProvisioningBirth } from "../src/provisioning-birth.js";
@@ -41,9 +44,14 @@ export class WorldRefusal extends Error {
 
 const hashPorts = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
 
+/** A pack's refusal by its code; for a thing's file, also the message, which names both. */
+const refusedFor = ({ code, path: at, message }: WorldPackIssue) =>
+  /\.media\.(?:file|assetId)$/u.test(at) ? `${code}: ${message}` : code;
+
 interface PackSource {
   readonly manifest: Record<string, unknown>;
   readonly resources: Readonly<Record<string, Uint8Array>>;
+  readonly media?: Readonly<Record<string, PackMedia>>;
   readonly dependencyArtifacts: readonly unknown[];
 }
 
@@ -88,14 +96,32 @@ export async function localWorldSource(
     })),
   };
   const preview = await previewSeedProjection({ ...source, manifest }, hashPorts);
-  if (!preview.ok) throw new WorldRefusal(`the pack cannot be seeded: ${preview.error.code}`);
+  if (!preview.ok)
+    throw new WorldRefusal(`the pack cannot be seeded: ${refusedFor(preview.error)}`);
   return { ...source, manifest: { ...manifest, expectedSeedProjectionHash: preview.value.actual } };
+}
+
+/**
+ * The files the pack in `directory` carries for its things' photographs, recordings and films, for
+ * its deploy to give the world's media desk.
+ */
+export async function packMediaFiles(directory: string) {
+  const files = await readPackDirectory(directory);
+  if (namedMediaFiles(files.resources).length === 0) return [];
+  const validated = await validateWorldPack(sdkSource(files), createSimulatorPackPorts(hashPorts));
+  if (!validated.ok) throw new WorldRefusal(`the pack is invalid: ${refusedFor(validated.error)}`);
+  return (validated.value.mediaFiles ?? []).map(({ assetId, path: file, mediaType }) => ({
+    assetId,
+    path: file,
+    mediaType,
+    bytes: files.media![file]!.bytes,
+  }));
 }
 
 /** The world a pack source seeds: its built artifact and genesis birth. */
 export async function localWorldBirth(source: PackSource) {
   const built = await buildWorldPack(source, createSimulatorPackPorts(hashPorts));
-  if (!built.ok) throw new WorldRefusal(`the pack does not build: ${built.error.code}`);
+  if (!built.ok) throw new WorldRefusal(`the pack does not build: ${refusedFor(built.error)}`);
   const { artifact } = built.value;
   const seeded = await seedProvisioningBirth(artifact, source);
   if (!seeded.ok) throw new WorldRefusal(`the pack cannot be seeded: ${seeded.refusal.code}`);

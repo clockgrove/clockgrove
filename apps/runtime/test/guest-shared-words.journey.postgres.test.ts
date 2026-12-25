@@ -84,6 +84,21 @@ const lighthouse = {
       },
     ],
   },
+  tending: {
+    words: "Keeper, have a look at this axe.",
+    picks: act("show", { toolId: "beacon.axe-01", targetId: "beacon.master" }),
+    records: [{ type: "visitor.use", payload: { targetId: "beacon.master", use: "show" } }],
+  },
+  asking: {
+    words: "Keeper, would you mind that chair for me?",
+    picks: act("ask", { characterId: "beacon.master", act: "take", thingId: "beacon.chair" }),
+    records: [
+      {
+        type: "visitor.mobility",
+        payload: { asked: "beacon.master", action: { kind: "give", objectId: "beacon.chair" } },
+      },
+    ],
+  },
   putting: {
     words: "Stow it in the sea chest.",
     picks: act("put", { objectId: "beacon.axe-01", containerId: "beacon.chest" }),
@@ -379,7 +394,9 @@ it("turns a guest's own words into one act of every family, or none", {
           ? { ...item, media: { kind: "recording", transcript: "Day nine. Fog." } }
           : item.id === "beacon.glass"
             ? { ...item, light: true }
-            : item,
+            : item.id === "beacon.master"
+              ? { ...item, manner: { heeds: ["take"] } }
+              : item,
       ),
     }),
   });

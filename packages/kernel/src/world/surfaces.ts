@@ -7,7 +7,6 @@ import {
   planSurfaceRainSettlement,
   planSurfaceRepair,
   planSurfaceTraffic,
-  reduceWorldEvent,
   type SurfaceInteractPayload,
   type SurfaceRepairPayload,
   surfaceRainHold,
@@ -15,6 +14,8 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
+import { reduceOnce } from "../reducers/world.js";
+import { surfaceScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
 import { executing } from "./executing.js";
 import type { WorldSemanticEvent } from "./input.js";
@@ -94,7 +95,7 @@ export function surfaceJournalDisagreement(
       }
       for (; applied < index; applied++) {
         try {
-          state = reduceWorldEvent(state, events[applied]!);
+          state = reduceOnce(state, events[applied]!);
         } catch {
           return `events[${applied}]`;
         }
@@ -235,6 +236,7 @@ export function surfaceJournalDisagreement(
 export const surfaceActs: WorldActs = {
   acts: {
     "surface.interact": {
+      scope: surfaceScope,
       emits: ["surface.interacted"],
       run: ({ state, input, payload, emit }) => {
         const p = payload as SurfaceInteractPayload;
@@ -250,6 +252,7 @@ export const surfaceActs: WorldActs = {
       },
     },
     "surface.repair": {
+      scope: surfaceScope,
       emits: ["surface.repaired"],
       run: ({ state, input, payload, emit }) => {
         const planned = planSurfaceRepair(

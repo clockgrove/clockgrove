@@ -4,6 +4,7 @@ import {
   portalScopeIssues,
 } from "../components/catalog/index.js";
 import { CompositionError, type DomainIssue } from "../components/registry/index.js";
+import { entitiesCrossing, entityIndex, findEntity, withEntities } from "../entity-list.js";
 import type { PortalEventData } from "../events/portal-events.js";
 import type { WorldEntity, WorldState } from "../world.js";
 import { type Anchor, type AnchorGraph, distanceFloor, findAnchor } from "./anchors.js";
@@ -236,28 +237,31 @@ export function portalSides(
  * `.endpoints[j].anchorId` or `.endpoints[j].regionId`.
  */
 export function validatePortals(state: WorldState): void {
-  for (const [index, entity] of state.entities.entries()) {
-    if (entity.portal === undefined) continue;
-    const path = `state.entities[${index}].portal`;
-    const portal = portalSchema.parse(entity.portal);
-    const issues: DomainIssue[] = portalScopeIssues(portal, state, path);
-    portal.endpoints.forEach((endpoint, at) => {
-      const known =
-        endpoint.kind === "anchor"
-          ? findAnchor(state.anchorGraphs ?? [], endpoint.anchorId) !== undefined
-          : (state.spatialRegions ?? []).some((region) => region.regionId === endpoint.regionId);
-      if (!known)
-        issues.push({
-          code: "unknown-endpoint",
-          path: `${path}.endpoints[${at}].${endpoint.kind === "anchor" ? "anchorId" : "regionId"}`,
-          message: "does not reference a declared anchor or region of the partition",
-        });
-    });
-    const first = issues.sort(
-      (left, right) => compareText(left.path, right.path) || compareText(left.code, right.code),
-    )[0];
-    if (first !== undefined) throw new CompositionError(first.code, first.path, first.message);
-  }
+  for (const [index, entity] of state.entities.entries()) validatePortal(state, entity, index);
+}
+
+/** The same for one entity, at `index` of the state's entities; one without a portal passes. */
+export function validatePortal(state: WorldState, entity: WorldEntity, index: number): void {
+  if (entity.portal === undefined) return;
+  const path = `state.entities[${index}].portal`;
+  const portal = portalSchema.parse(entity.portal);
+  const issues: DomainIssue[] = portalScopeIssues(portal, state, path);
+  portal.endpoints.forEach((endpoint, at) => {
+    const known =
+      endpoint.kind === "anchor"
+        ? findAnchor(state.anchorGraphs ?? [], endpoint.anchorId) !== undefined
+        : (state.spatialRegions ?? []).some((region) => region.regionId === endpoint.regionId);
+    if (!known)
+      issues.push({
+        code: "unknown-endpoint",
+        path: `${path}.endpoints[${at}].${endpoint.kind === "anchor" ? "anchorId" : "regionId"}`,
+        message: "does not reference a declared anchor or region of the partition",
+      });
+  });
+  const first = issues.sort(
+    (left, right) => compareText(left.path, right.path) || compareText(left.code, right.code),
+  )[0];
+  if (first !== undefined) throw new CompositionError(first.code, first.path, first.message);
 }
 
 /** The open portal edge joining two anchors through `portalId`, or undefined. */
@@ -316,7 +320,7 @@ export function reducePortalEvent(
   state: WorldState,
   event: PortalEventData,
 ): readonly WorldEntity[] {
-  const entity = state.entities.find((candidate) => candidate.objectId === event.payload.portalId);
+  const entity = findEntity(state.entities, event.payload.portalId);
   if (entity?.portal === undefined)
     fail("event.portalId", "does not reference an object with a Portal component");
   if (!isActive(entity)) fail("event.portalId", "the portal object is not active");
@@ -324,9 +328,9 @@ export function reducePortalEvent(
   if (entity.portal.status === status) fail("event.portalId", `the portal is already ${status}`);
   if (status === "closed" && portalInTransit(state, entity.objectId) !== undefined)
     fail("event.portalId", "an active movement still has to cross the portal");
-  return state.entities.map((candidate) =>
-    candidate === entity ? { ...entity, portal: { ...entity.portal!, status } } : candidate,
-  );
+  return withEntities(state.entities, [
+    [entity.objectId, { ...entity, portal: { ...entity.portal, status } }],
+  ]);
 }
 
 /** The portal steps of an active movement that it has not crossed yet. */
@@ -339,16 +343,22 @@ export function pendingPortalSteps(movement: MovementRecord): readonly PortalSte
 
 /** The index of the first entity whose active movement still has to cross `portalId`, if any. */
 export function portalInTransit(state: WorldState, portalId: string): number | undefined {
-  const index = state.entities.findIndex(
-    (entity) =>
-      entity.movement !== undefined &&
-      pendingPortalSteps(entity.movement).some((step) => step.portalId === portalId),
-  );
-  return index < 0 ? undefined : index;
+  let first: number | undefined;
+  for (const id of entitiesCrossing(state.entities, portalId)) {
+    const index = entityIndex(state.entities, id);
+    if (
+      (first === undefined || index < first) &&
+      pendingPortalSteps(state.entities[index]!.movement!).some(
+        (step) => step.portalId === portalId,
+      )
+    )
+      first = index;
+  }
+  return first;
 }
 
 /** Whether `portalId` names an active object whose Portal is open in `state`. */
 export function portalIsOpen(state: WorldState, portalId: string): boolean {
-  const entity = state.entities.find((candidate) => candidate.objectId === portalId);
+  const entity = findEntity(state.entities, portalId);
   return entity?.portal?.status === "open" && isActive(entity);
 }
