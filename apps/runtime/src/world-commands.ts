@@ -1755,6 +1755,7 @@ export class PostgreSqlCommandOwner {
     place?: OwnedPlace,
   ): Promise<WorldCommandResult> {
     assertWorldCommandContext(context, input.scope, worldCommandGrant(input));
+    if (input.command.type === READ_HOLDINGS) assertReadsHoldings(context);
     const authorization = worldAuthorization(context);
     // Read under the caller's row security, so remembered per caller, beside the place's memory.
     const route = () => this.reader.route(authorization, input.scope);
@@ -3171,6 +3172,25 @@ export function worldCommandGrant(input: WorldCommandInput): string {
   if (input.command.type === "object.move_within_space") return "runtime:world-move-object";
   if (isVisitorCommand(input.command.type)) return visitorCommandGrant(input.command.type);
   return input.command.type === "surface.repair" ? "runtime:world-repair" : "runtime:world-command";
+}
+
+/**
+ * Every hand is the world owner's to read, under the evidence ceiling. Others hold
+ * `runtime:world-inspect` too, and an actor or system identity is never the owner.
+ */
+export function assertReadsHoldings({
+  roles,
+  principalId,
+  privacyCeiling,
+}: TrustedExecutionContext): void {
+  const held = roles.map(String);
+  if (
+    !held.includes("owner") ||
+    held.includes("actor") ||
+    principalId.startsWith("system:") ||
+    !privacyCeiling.allowedCategories.includes("operator_evidence")
+  )
+    throw new AuthorizationRefusedError("reading holdings requires a world owner");
 }
 
 export function assertWorldCommandContext(

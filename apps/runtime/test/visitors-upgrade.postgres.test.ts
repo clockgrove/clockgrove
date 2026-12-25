@@ -39,10 +39,13 @@ import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 const migrations = new URL("../../../db/migrations/", import.meta.url);
-const release = readdirSync(migrations).find((name) =>
-  name.endsWith("-hold-visitors-in-the-world.sql"),
-)!;
-const upgrade = readFileSync(new URL(release, migrations), "utf8");
+const migration = (suffix: string) => {
+  const release = readdirSync(migrations).find((name) => name.endsWith(suffix))!;
+  return readFileSync(new URL(release, migrations), "utf8");
+};
+const upgrade = migration("-hold-visitors-in-the-world.sql");
+/** The release since that replaced a function of it again. */
+const later = migration("-private-holdings.sql");
 
 /** The state as the release before held it: nothing in it says what visitors did. */
 function forgetVisitors({ visitors: _, ...state }: WorldState): WorldState {
@@ -97,11 +100,11 @@ it("gives a stored world the visitors its journal tells of", async () => {
     const before = forgetVisitors(state);
     const old = encodePartitionState({ state: before, schedules: [], randomState });
     const kept = encodePartitionState({ state, schedules: [], randomState });
-    const apply = () =>
-      psqlQuery(fixture.tools, fixture.environment, `BEGIN; ${upgrade} COMMIT;`, {
+    const apply = (release = upgrade) =>
+      psqlQuery(fixture.tools, fixture.environment, `BEGIN; ${release} COMMIT;`, {
         viaStdin: true,
       });
-    // What it replaces of the database's functions is what a new database has.
+    // What it replaces of the database's functions, and a later release again, is what a new database has.
     const functions = () =>
       sql(`SELECT string_agg(pg_get_functiondef(p.oid), '' ORDER BY p.oid::regprocedure::text)
         FROM pg_proc AS p WHERE p.pronamespace='clockgrove'::regnamespace AND p.prokind='f'`);
@@ -119,6 +122,7 @@ it("gives a stored world the visitors its journal tells of", async () => {
         stateHash: written.stateHash,
       });
     }
+    await apply(later);
     expect(await functions()).toBe(declared);
 
     // Found after another thing, one whose ID is a word of the stored form is still found.

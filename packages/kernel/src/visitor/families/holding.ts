@@ -173,7 +173,6 @@ export function holdingView(
     const hand = handIn(deck, person);
     return hand ? [{ deck, hand }] : [];
   });
-  if (!own.length) return undefined;
   const counted = (held ?? []).filter(
     ({ holding }) => declared?.find(({ id }) => id === holding)?.outside === "count",
   );
@@ -182,6 +181,7 @@ export function holdingView(
     const count = hands.reduce((sum, { pieces }) => sum + pieces.length, 0);
     return hands.length ? [{ id: one.personaId, name: one.name, count }] : [];
   });
+  if (!own.length && !others.length) return undefined;
   return {
     pieces: own.flatMap(({ deck, hand }) =>
       hand.pieces.map((id) => ({

@@ -98,7 +98,14 @@ it("deals each visitor their own pieces and tells the others only how many", asy
   expect(new Set(hands.flat()).size).toBe(6);
   const lamp = ada.read().holding!.pieces.find(({ id }) => id === "lamp");
   if (lamp)
-    expect(lamp).toEqual({ id: "lamp", name: "Lamp", description: "A small brass lamp card." });
+    expect(lamp).toEqual({
+      id: "lamp",
+      name: "Lamp",
+      description: "A small brass lamp card.",
+      private: true,
+    });
+  for (const game of [ada, bo, cal])
+    for (const piece of game.read().holding!.pieces) expect(piece.private).toBe(true);
   expect(ada.read().holding!.others).toEqual([
     { id: "visitor-person-2", name: "Bo", count: 2 },
     { id: "visitor-person-3", name: "Cal", count: 2 },

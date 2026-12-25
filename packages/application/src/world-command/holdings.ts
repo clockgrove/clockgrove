@@ -1,5 +1,5 @@
 import type { SimTimeMs } from "@clockgrove/contracts";
-import { withPrivateHoldings } from "@clockgrove/domain";
+import { type WorldState, withPrivateHoldings } from "@clockgrove/domain";
 import {
   isPlaced,
   restoreNamedRandomState,
@@ -14,7 +14,32 @@ import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { verifyJournalRequest } from "../journal-verification.js";
 import { encodePartitionState } from "../partition-state.js";
 import { holdingEvent } from "./record.js";
-import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
+import type { Dealt, LockedPartitionState, WorldCommandAppend } from "./types.js";
+
+/** `before`, with the hands these visitors and `games` call for dealt, and the others put away. */
+export function dealHands(
+  declared: NonNullable<VisitorMap["holdings"]>,
+  before: Dealt,
+  visitors: ReturnType<typeof visitorsOf>,
+  games: WorldState["games"],
+): Dealt {
+  let { randomState } = before;
+  const { held, facts } = settleHoldings(
+    declared,
+    before.held,
+    { visitors: visitors.all().filter(isPlaced), games },
+    (stream, pieces) => {
+      const shuffled = shuffleNamedRandomStream(
+        restoreNamedRandomState(randomState),
+        stream,
+        pieces,
+      );
+      randomState = serializeNamedRandomState(shuffled.randomState);
+      return shuffled.order;
+    },
+  );
+  return { held, facts: [...before.facts, ...facts], randomState };
+}
 
 /**
  * The act with what it did to the pieces the world deals, each as a private event after all the
@@ -28,7 +53,7 @@ export function withHoldings(
   policy: Pick<VisitorMap, "holdings"> | undefined,
 ): WorldCommandAppend {
   // The state an act left is handed over for what follows from it alone, and goes no further.
-  const { after, ...act } = append;
+  const { after, dealt, ...act } = append;
   const { events, state, rowChanges } = act;
   if (
     !policy?.holdings?.length ||
@@ -43,23 +68,20 @@ export function withHoldings(
   const live = rowChanges && locked.live;
   if (!live && !after) throw new TypeError("an act's state is unavailable to its holdings");
   const left = live ? live.head : after!.state;
-  let random = live ? live.randomState : after!.randomState;
-  const { held, facts } = settleHoldings(
+  // What the games asked of was dealt before any of them ended: go on from there.
+  const {
+    held,
+    facts,
+    randomState: random,
+  } = dealHands(
     policy.holdings,
-    left.privateHoldings,
-    {
-      visitors: (live ? live.visitors : visitorsOf(left)).all().filter(isPlaced),
-      games: left.games,
+    dealt ?? {
+      held: left.privateHoldings,
+      facts: [],
+      randomState: live ? live.randomState : after!.randomState,
     },
-    (stream, pieces) => {
-      const { order, randomState } = shuffleNamedRandomStream(
-        restoreNamedRandomState(random),
-        stream,
-        pieces,
-      );
-      random = serializeNamedRandomState(randomState);
-      return order;
-    },
+    live ? live.visitors : visitorsOf(left),
+    left.games,
   );
   if (!facts.length) return act;
   const time = events.at(-1)!.simulationTime as SimTimeMs;

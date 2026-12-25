@@ -237,6 +237,7 @@ import type { RuntimeInstanceId, RuntimeScope } from "./types.js";
 import type { ClientViewInput } from "./view-trace.js";
 import { VISITOR_DENIED } from "./visitors.js";
 import {
+  assertReadsHoldings,
   authorizeVisitorReceipt,
   decodeWorldCommandInput,
   generatedId,
@@ -1028,7 +1029,14 @@ export class RuntimeWorker {
       const physicalBranch =
         options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
       const privateRetry = prepared.stored !== undefined && privateVisitorReceipt(prepared.stored);
-      if (prepared.stored !== undefined && !privateRetry && options.authorizeFirst !== true)
+      // The stored answer to an owner's read names every hand: only who may read them gets it again.
+      const readsHoldings = input.command.type === READ_HOLDINGS;
+      if (
+        prepared.stored !== undefined &&
+        !privateRetry &&
+        !readsHoldings &&
+        options.authorizeFirst !== true
+      )
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       if (!prepared.ready) return refusal(note, "world_not_ready", 409);
       let context: TrustedContext;
@@ -1093,6 +1101,7 @@ export class RuntimeWorker {
         throw new AuthorizationRefusedError("world persona required");
       if (options.grant === PURCHASE_GRANT && !mayHoldPurchaseGrant(context))
         throw new AuthorizationRefusedError("an actor or system identity never grants a purchase");
+      if (readsHoldings) assertReadsHoldings(context);
       note.authorization = "authorized";
       if (decoded.sensitive !== undefined) {
         const refused = await this.sensitiveText(decoded.sensitive, input.scope, context, note);
@@ -1109,7 +1118,7 @@ export class RuntimeWorker {
         (prepared.mode.mode === "read_only" || prepared.mode.mode === "paused") &&
         input.clockCommand === undefined &&
         !isRuleControlCommand(input.command.type) &&
-        input.command.type !== READ_HOLDINGS &&
+        !readsHoldings &&
         options.modeExempt !== true
       ) {
         note.code = "world_mode_refused";

@@ -494,6 +494,9 @@ it("lets a guest show, pass and play a piece over the act route and MCP, telling
   const answerOf = (body: { answer: unknown }) => decodePrivateGameAnswer(body.answer);
   const [first, second] = answerOf(ada).holding!.pieces;
   const own = answerOf(bo).holding!;
+  expect([first, second, ...own.pieces].map((piece) => piece!.private)).toEqual(
+    Array(4).fill(true),
+  );
   expect(own).toMatchObject({ others: [{ id: "visitor-person-1", name: "Ada", count: 2 }] });
 
   // A guest's app plays through the MCP act tool, which reaches the same route.

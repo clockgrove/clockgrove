@@ -162,7 +162,8 @@ export async function readGuestPerceptions(
             } else {
               items.push({ ...item, eventIds: [eventId] });
               if ("speech" in item) heard.push(item.speech);
-              else perceived.push(item.text);
+              // Plain text carries no mark, so what is for this guest alone is told by its item only.
+              else if (!item.private) perceived.push(item.text);
             }
           },
         },

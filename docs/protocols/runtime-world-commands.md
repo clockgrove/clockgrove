@@ -60,9 +60,10 @@ an out-of-envelope measurement, which stays reportable.
 ## Private holdings
 
 `ReadHoldings` accepts `{ schemaVersion: 1 }` in the same command envelope and requires
-`runtime:world-inspect`, which guests never have. Its result's `value.holdings` lists every deck of
+the world's owner (role `owner`, never an actor or system identity) with `runtime:world-inspect` and the
+`operator_evidence` ceiling. Its result's `value.holdings` lists every deck of
 [private holdings](../../packages/domain/docs/private-holdings.md) with its hands and pile, by piece
-`id` and `name`. It changes nothing in the world, commits one `HoldingsRead` event naming who read
+`id` and `name`. It changes nothing in the world, settles no game or hand, commits one `HoldingsRead` event naming who read
 them, and works while the world is paused. The causal inspector shows that event but withholds the result.
 
 ## Timeline clock controls
@@ -291,4 +292,4 @@ Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
 [Promises](../../packages/kernel/docs/tell.md#deadline-promises).
 
-[word-budget]: # (2443)
+[word-budget]: # (2460)

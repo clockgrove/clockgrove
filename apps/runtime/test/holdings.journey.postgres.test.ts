@@ -52,9 +52,16 @@ const GAMES = [
       {
         id: "dusk",
         name: "Dusk",
-        how: "A thousand hours pass.",
+        how: "A thousand hours pass, or a hidden thing is out.",
         says: "Dusk falls on the moot.",
-        when: { is: "elapsed", ms: 1000 * HOUR },
+        // Asked of the planted card, which no player may read here.
+        when: {
+          is: "all",
+          of: [
+            { is: "elapsed", ms: 1000 * HOUR },
+            { is: "not", of: { is: "player-holds-piece", piece: "planted" } },
+          ],
+        },
         ...ended,
       },
     ],
@@ -140,10 +147,15 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
           pieces: Piece[];
           others?: { id: string; name: string; count: number }[];
         };
-      const told = async (who: Guest) =>
-        ((await ask(who, "shared_wait")).items as Item[]).filter(({ text }) =>
+      const told = async (who: Guest) => {
+        const { items, perceived } = await ask(who, "shared_wait");
+        // The plain text, which has no mark, tells nothing that is for one player alone.
+        const open = (items as Item[]).filter(({ text, private: alone }) => text && !alone);
+        expect(perceived).toEqual(open.map(({ text }) => text));
+        return (items as Item[]).filter(({ text }) =>
           /piece|dealt|showed|passed|played/u.test(text ?? ""),
         );
+      };
       const act = async (
         who: Guest,
         { kind, ...args }: { kind: string; [field: string]: unknown },
@@ -205,6 +217,13 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       // A moot deals its two players a role each; nobody else can tell that they have one.
       expect(await act(ada, { kind: "game-start", game: "moot" })).toMatchObject(done);
       const { playing } = await ask(ada, "shared_games");
+      expect(playing[0].endsWhen[0].when).toEqual({
+        is: "all",
+        of: [
+          { is: "elapsed", ms: 1000 * HOUR },
+          { is: "not", of: { is: "player-holds-piece" } },
+        ],
+      });
       const gameId = playing[0].id;
       const invite = { kind: "game-invite", gameId, personaId: bo.personaId };
       expect(await act(ada, invite)).toMatchObject(done);
@@ -294,6 +313,13 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       };
       const refused = await command(cal.token, "ReadHoldings");
       expect([refused.status, found(refused.text)]).toEqual([403, []]);
+      // Another member who may inspect the world is not its owner.
+      await sql(`UPDATE clockgrove.world_memberships
+        SET grants=array_append(grants,'runtime:world-inspect'),
+          privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}'
+        WHERE principal_id='${world.player.principalId}'`);
+      const inspector = await command(world.player.credential, "ReadHoldings");
+      expect([inspector.status, found(inspector.text)]).toEqual([403, []]);
       const read = await command(world.owner.credential, "ReadHoldings");
       expect(read.status).toBe(200);
       const { value } = decodeCanonicalNode(JSON.parse(read.text)) as any;

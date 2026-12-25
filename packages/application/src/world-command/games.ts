@@ -41,8 +41,9 @@ import {
 } from "../world-continuation.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
+import { dealHands } from "./holdings.js";
 import { followingEvent, headOf, worldReactionDispatches } from "./record.js";
-import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
+import type { Dealt, LockedPartitionState, WorldCommandAppend } from "./types.js";
 
 /** What a visitor may still do in a world whose game stopped it: come, go, and take out their media. */
 const AFTER_THE_END: ReadonlySet<string> = new Set([VISITOR_JOIN, VISITOR_LEAVE, VISITOR_WITHDRAW]);
@@ -214,16 +215,32 @@ export function withGames(
     const holder = thing(id)?.heldBy;
     return holder?.kind === "persona" && holder.personaId === personaId;
   };
+  const { holdings } = policy;
+  const found = live ? live.head : after!.state;
+  let dealt: Dealt | undefined;
   const settled = settleGames(
     policy.games,
-    (live ? live.head : after!.state).games,
+    found.games,
     {
       time,
       thing,
       visitors,
       holds,
-      ...(policy.holdings && {
-        pieces: piecesOf(policy.holdings, (live ? live.head : after!.state).privateHoldings),
+      // The hands of the games just started are part of the state their conditions are asked of.
+      ...(holdings && {
+        dealt: (games: GamesState | undefined) => {
+          dealt = dealHands(
+            holdings,
+            {
+              held: found.privateHoldings,
+              facts: [],
+              randomState: live ? live.randomState : after!.randomState,
+            },
+            live ? live.visitors : visitorsOf(found),
+            games,
+          );
+          return piecesOf(holdings, dealt.held);
+        },
       }),
     },
     {
@@ -305,6 +322,7 @@ export function withGames(
     ...(act.dispatches && { dispatches: worldReactionDispatches(request, all) }),
     state: next,
     ...(left && { after: left }),
+    ...(dealt && { dealt }),
     ...(commit && { rowChanges: commit.rowChanges }),
     ...(clockPolicy && { clockPolicy }),
     stableResult: {

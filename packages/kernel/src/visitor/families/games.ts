@@ -41,9 +41,12 @@ export interface GameWorld {
   readonly visitors: readonly (GamePerson & { readonly spaceId: string })[];
   /** Hands are a persona's, whoever uses it. */
   readonly holds: (personaId: string, thing: string) => boolean;
-  /** The pieces a player holds unseen in a game; `undefined` while they await their hand. */
-  readonly pieces?: (player: GamePerson, game: OpenGame) => ReadonlySet<string> | undefined;
+  /** Deals what these games call for, once every start is settled, and finds what each player holds. */
+  readonly dealt?: (games: GamesState | undefined) => PiecesOf;
 }
+
+/** The pieces a player holds unseen in a game; `undefined` when they have no hand to ask of. */
+type PiecesOf = (player: GamePerson, game: OpenGame) => ReadonlySet<string> | undefined;
 
 /** What just happened, as the declared starts read it. */
 export interface GameHappenings {
@@ -60,7 +63,11 @@ export interface GameHappenings {
   readonly mayStop: boolean;
 }
 
-type Playing = { readonly game: OpenGame; readonly player: GamePlayer };
+type Playing = {
+  readonly game: OpenGame;
+  readonly player: GamePlayer;
+  readonly pieces: PiecesOf | undefined;
+};
 
 /** How deep a thing may lie in others and still count as inside; a decision of issue 2173. */
 const MAX_NESTING = 16;
@@ -82,7 +89,7 @@ function asksForPiece(condition: GameCondition): boolean {
 }
 
 function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing): boolean {
-  const { player, game } = playing;
+  const { player, game, pieces } = playing;
   const present = (id: string) => {
     const thing = world.thing(id);
     return thing !== undefined && entityIsActive(thing) ? thing : undefined;
@@ -112,7 +119,7 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
         present(condition.thing) !== undefined && world.holds(player.personaId, condition.thing)
       );
     case "player-holds-piece":
-      return world.pieces?.(player, game)?.has(condition.piece) === true;
+      return pieces?.(player, game)?.has(condition.piece) === true;
     case "score":
       return player.score >= condition.atLeast;
     case "elapsed": {
@@ -348,6 +355,7 @@ export function settleGames(
     }
   }
 
+  const pieces = world.dealt?.(games);
   for (const { gameId } of games?.open ?? []) {
     const current = () => games!.open.find((open) => open.gameId === gameId)!;
     const game = declared.find(({ id }) => id === current().game);
@@ -371,8 +379,8 @@ export function settleGames(
       const dealt = asksForPiece(condition);
       return stillPlaying(open).filter(
         (player) =>
-          (!dealt || world.pieces?.(player, open) !== undefined) &&
-          holdsFor(condition, world, { game: open, player }),
+          (!dealt || pieces?.(player, open) !== undefined) &&
+          holdsFor(condition, world, { game: open, player, pieces }),
       );
     };
     for (const { id, worth, when } of game.score?.points ?? [])
@@ -441,6 +449,27 @@ export const forgottenTables = (
     return key && !games?.tables.some((table) => table.key === key) ? [key] : [];
   });
 
+/** A game's condition as its players read it: that a piece decides it, never which one. */
+type PublicCondition =
+  | Exclude<GameCondition, { readonly is: "player-holds-piece" | "all" | "any" | "not" }>
+  | { readonly is: "player-holds-piece" }
+  | { readonly is: "all" | "any"; readonly of: readonly PublicCondition[] }
+  | { readonly is: "not"; readonly of: PublicCondition };
+
+function publicCondition(condition: GameCondition): PublicCondition {
+  switch (condition.is) {
+    case "player-holds-piece":
+      return { is: condition.is };
+    case "all":
+    case "any":
+      return { is: condition.is, of: condition.of.map(publicCondition) };
+    case "not":
+      return { is: condition.is, of: publicCondition(condition.of) };
+    default:
+      return condition;
+  }
+}
+
 const about = ({ id, name, about }: GameDeclaration) => ({ id, name, about });
 
 /**
@@ -500,7 +529,11 @@ export function gamesView(
           }),
           endsWhen: [
             ...game.endings.map((ending) =>
-              stop(ending, ending.how, { by: "goal", when: ending.when, who: ending.who }),
+              stop(ending, ending.how, {
+                by: "goal",
+                when: publicCondition(ending.when),
+                who: ending.who,
+              }),
             ),
             stop(
               game.givingUp,

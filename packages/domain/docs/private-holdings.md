@@ -48,11 +48,12 @@ when the other is not in the same place; and `not-playing`, when they have no ha
 ## Who may read it
 
 A holder's look lists their own pieces, each with `private: true`. Under `others` it says how many
-pieces each visitor beside them holds, if the pack declares `outside: "count"`.
+pieces each visitor beside them holds, if the pack declares `outside: "count"`, also to a visitor with no hand.
 
 The world's owner reads every hand and pile with
 [`ReadHoldings`](../../../docs/protocols/runtime-world-commands.md#private-holdings), and the journal
 says when they did. A pack that names a piece in a game's condition lets the players see what follows
-from it, such as points, so those words are the pack author's to choose.
+from it, such as points, and the ending's own words, which are the pack author's to choose. The condition
+itself is shown to them without the piece.
 
-[word-budget]: # (520)
+[word-budget]: # (532)

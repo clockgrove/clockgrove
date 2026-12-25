@@ -17,7 +17,7 @@ and `speech` (`kind`: `say`, `emote`, `whisper`). Pending/refused consume neithe
 in a group chat can send it privately. A whisper carries it on its `items`, `events`, `causes`
 and `speech` entries, for its listener only. So do a guest's own [holdings](../../../packages/domain/docs/private-holdings.md):
 each piece in their look, and the news of one dealt, shown or passed to them. Other parts have no `private` field.
-`perceived`, plain text, has no mark. The whisperer's own `outcome` has none: the listener heard it.
+`perceived`, plain text, has no mark, so it leaves that news out: read it in `items`. The whisperer's own `outcome` has none: the listener heard it.
 
 ## Identity and limits
 
@@ -35,4 +35,4 @@ per-subject request budget, 1,024 guests/world (`world-full`).
 - [Media](guest-shared-play/media.md)
 - [Talking](guest-shared-play/talking.md)
 
-[word-budget]: # (206)
+[word-budget]: # (216)

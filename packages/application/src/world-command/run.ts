@@ -221,20 +221,21 @@ export async function runWorldCommand(
         if (ruleControl !== undefined) {
           return settled(appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl));
         }
-        if (readsHoldings)
-          return settled(
-            appendControl(
-              journalRequest,
-              locked,
-              HOLDINGS_READ,
-              {},
-              {
-                receipt: {
-                  holdings: holdingsRead(games?.holdings, headOf(locked).privateHoldings),
-                },
+        if (readsHoldings) {
+          // A read is on record and moves nothing: no game or hand is settled by it.
+          const { after: _after, ...read } = appendControl(
+            journalRequest,
+            locked,
+            HOLDINGS_READ,
+            {},
+            {
+              receipt: {
+                holdings: holdingsRead(games?.holdings, headOf(locked).privateHoldings),
               },
-            ),
+            },
           );
+          return read;
+        }
         if (goneThing !== undefined)
           return settled(withdrawGone(journalRequest, locked, goneThing));
         if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");

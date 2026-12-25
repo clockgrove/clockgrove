@@ -1196,6 +1196,8 @@ export interface GameAnswer extends Guest {
       readonly id: string;
       readonly name: string;
       readonly description?: string;
+      /** Nobody else here can see it. */
+      readonly private: true;
     }[];
     readonly others?: readonly {
       readonly id: string;
@@ -3809,7 +3811,12 @@ export function createPrivateGameWorld(
       const rules = holdingRules!;
       const pieces = (holdings.hands.get(guestId) ?? []).map((id) => {
         const { name, description } = rules.pieces.find((piece) => piece.id === id)!;
-        return { id, name, ...(description !== undefined && { description }) };
+        return {
+          id,
+          name,
+          ...(description !== undefined && { description }),
+          private: true as const,
+        };
       });
       if (rules.outside !== "count" || departed) return { pieces };
       const counted = others(spaceId).map((member) => ({

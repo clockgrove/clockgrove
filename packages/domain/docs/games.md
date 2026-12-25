@@ -26,7 +26,7 @@ and the words it is told in, so a later pack never rewrites it.
 
 ## When they are decided
 
-After every committed act, and every control of the clock or the rules, the conditions are asked of the state it left, in the pack's order: starts, then points, then endings. What follows is written with the
+After every committed act, and every control of the clock or the rules, the conditions are asked of the state it left, new hands dealt, in the pack's order: starts, then points, then endings. What follows is written with the
 act or not at all. The first ending that holds ends the game. Time alone is noticed when the clock next
 moves, so an ending on elapsed time falls at that act, not between two.
 
@@ -62,11 +62,11 @@ The receipt of the act that brought it about does not say so: only those who may
 
 `POST /v1/runtime/visitors/games`, or the guests' `shared_games`, answers one visitor with
 `{playing, ended, invitations, mayStart, over}`. Each game in `playing` has its players (`you` marks the one
-asking), `turn`, `score` and `endsWhen`: each declared ending with its condition `when` and `who` it must hold
-for, giving up with the number of players it needs (`fewerThan`), and agreeing. `turn` is null: no game has turn rules yet.
+asking), `turn`, `score` and `endsWhen`: each declared ending with its condition `when` (which says that a
+[piece](private-holdings.md) decides it, never which) and `who` it must hold for, giving up with the number of players it needs (`fewerThan`), and agreeing. `turn` is null: no game has turn rules yet.
 
 Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, personaId}`, and `game-join`,
 `game-give-up` and `game-agree` with `{gameId}`. Refusals: `unknown-game`, `not-allowed`, `already-playing`,
 `game-running`, `not-invited`, `game-full`, `not-playing`, `absent`.
 
-[word-budget]: # (766)
+[word-budget]: # (775)

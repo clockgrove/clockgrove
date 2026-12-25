@@ -13,7 +13,7 @@ export const erasable = (result: Fields) =>
 /**
  * `result` with each brought thing's words, in item order, given by `words`. Those words can be
  * erased, so a kept answer never holds them: a repeat reads them again, while they last.
- * `perceived` ends with the descriptions of the items that aren't speech, in item order, so each
+ * `perceived` ends with the descriptions of the items that aren't speech or private, in item order, so each
  * brought line is known by its item, never by what it says.
  */
 export function broughtWords(result: Fields, words: (item: Fields) => string): Fields {
@@ -21,7 +21,9 @@ export function broughtWords(result: Fields, words: (item: Fields) => string): F
   if (items.length === 0) return result;
   const given = new Map(items.map((item) => [item, words(item)]));
   const perceived = Array.isArray(result.perceived) ? result.perceived : [];
-  const described = list(result.items).filter((item) => !("speech" in item));
+  const described = list(result.items).filter(
+    (item) => !("speech" in item) && item.private !== true,
+  );
   const before = perceived.length - described.length;
   return {
     ...result,

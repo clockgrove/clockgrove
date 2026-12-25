@@ -2,10 +2,12 @@
 // test-seconds: 4
 // test-claim: A world deals a hand from its named random stream to whoever is in it and to a game's
 //  players, takes a leaver's back under the pile and puts an ended game's away, live or decoded; a
-//  game may end on a piece once it is dealt; each move is one private event a replay folds to the
-//  same state; and an owner's read says every hand and is recorded without one.
+//  game may score or end on a piece in the act that deals it; each move is one private event a replay
+//  folds to the same state; and an owner's read says every hand, is recorded without one and settles
+//  nothing.
 import { createWorldState, type HoldingFact, type WorldState } from "@clockgrove/domain";
 import {
+  holdingView,
   initializeNamedRandomStreams,
   serializeNamedRandomState,
   shuffleNamedRandomStream,
@@ -61,10 +63,12 @@ const random = initializeNamedRandomStreams({ version: 1, seed: "holdings" }, [s
 const over = { name: "Over", says: "It is over.", result: "neither", others: "neither" };
 const pieces = (...ids: string[]) => ids.map((id) => ({ id, name: id.toUpperCase() }));
 const hand = { id: "hand", stream, pieces: pieces("a", "b", "c", "d", "e"), deal: 1 };
+const spark = { id: "spark", stream, pieces: pieces("spark"), deal: 1, game: "flash" };
 const seal = { id: "seal", stream, pieces: pieces("x", "y"), deal: 1, game: "g" };
 const holdings = [
   { ...hand, outside: "count" },
   { ...seal, outside: "nothing" },
+  { ...spark, outside: "nothing" },
 ];
 const kept = { is: "any", of: ["x", "y"].map((piece) => ({ is: "player-holds-piece", piece })) };
 const games = [
@@ -78,6 +82,27 @@ const games = [
     // Nobody has a seal before the deal, which is no end of the game.
     endings: [
       { ...over, id: "open", how: "All played.", when: { is: "not", of: kept }, who: "any" },
+    ],
+    // One seal is dealt, so its holder scores as the game starts, before they can play it.
+    score: { name: "Points", points: [{ id: "sealed", worth: 3, when: kept }] },
+    givingUp: over,
+    agreeing: over,
+  },
+  {
+    id: "flash",
+    name: "Flash",
+    about: "Over at once.",
+    players: { min: 1, max: 1 },
+    start: { on: "players" },
+    atOnce: 1,
+    endings: [
+      {
+        ...over,
+        id: "lit",
+        how: "The spark is dealt.",
+        when: { is: "player-holds-piece", piece: "spark" },
+        who: "any",
+      },
     ],
     givingUp: over,
     agreeing: over,
@@ -197,6 +222,12 @@ it.each([true, false])("deals, returns and puts away what is held unseen (live %
   const { act, commons, head, of, drawn } = world(on);
   // The shuffle is the named stream's own next draws, and leaves the stream where it stopped.
   const ids = hand.pieces.map(({ id }) => id);
+  // A read before anything is dealt deals nothing.
+  const early = await act(ada, "ReadHoldings");
+  expect(early.events.map(({ type }) => type)).toEqual(["HoldingsRead"]);
+  expect(early.stableResult).toMatchObject({ holdings: [] });
+  expect(early).not.toHaveProperty("after");
+  expect(head()).not.toHaveProperty("privateHoldings");
   const { order, randomState } = shuffleNamedRandomStream(random, stream, ids);
   const dealt = await act(ada, "ResumeWorld");
   expect(moved(dealt.events)).toEqual(["dealt hand ada", "dealt hand bo", "dealt hand cal"]);
@@ -227,9 +258,16 @@ it.each([true, false])("deals, returns and puts away what is held unseen (live %
     "committed",
     "dealt seal ada",
   ]);
-  expect(head().games!.open).toHaveLength(1);
+  expect(head().games!.open).toMatchObject([{ players: [{ score: 3, awarded: ["sealed"] }] }]);
   const [secret] = of(ada, "seal")!;
   expect(of(bo, "seal")).toBeUndefined();
+  // Whoever has no hand still sees how many pieces the others hold, where the pack lets that be told.
+  const seals = head().privateHoldings!.filter(({ holding }) => holding === "seal");
+  const beside = [{ ...ada, name: "Ada" }];
+  const seen = (outside: "count" | "nothing") =>
+    holdingView([{ ...seal, outside }], seals, bo, beside);
+  expect(seen("count")).toEqual({ pieces: [], others: [{ id: "ada", name: "Ada", count: 1 }] });
+  expect(seen("nothing")).toBeUndefined();
   expect(await commons(ada, { ...show(secret!, "bo"), kind: "pass" })).toEqual(["not-playing"]);
   expect(await commons(ada, { kind: "play", pieceId: secret })).toEqual([
     "committed",
@@ -237,6 +275,13 @@ it.each([true, false])("deals, returns and puts away what is held unseen (live %
     "cleared seal",
   ]);
   expect(head().games).toMatchObject({ open: [], ended: [{ ending: "open" }] });
+  // A game its first hand ends is over in the act that started it, and leaves no hand.
+  expect(await commons(ada, { kind: "game-start", game: "flash" })).toEqual([
+    "committed",
+    "dealt spark ada",
+    "cleared spark",
+  ]);
+  expect(head().games!.ended.map(({ ending }) => ending)).toContain("lit");
 
   // The owner's read says every hand and the pile, and its record says neither.
   const read = await act(ada, "ReadHoldings");
