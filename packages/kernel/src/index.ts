@@ -105,6 +105,7 @@ export {
 export { remembersVisitorExit, visitorSpace } from "./visitor/rooms.js";
 export * from "./visitor/scene.js";
 export { countListingSteps, type ListingSteps } from "./visitor/steps.js";
+export { validSpeechText } from "./visitor/text.js";
 export {
   addVisitorItem,
   hidesVisitorItems,
