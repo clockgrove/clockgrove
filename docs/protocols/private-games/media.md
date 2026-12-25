@@ -4,10 +4,10 @@ Where the pack's [bringing rules](../../../packages/world-pack-sdk/docs/visitors
 allow it and the world has a [media desk](../media-desk.md), hosted or in `pnpm dev:world`, a player
 brings their own photo or recording into their game. The desk's routes are the shared world's
 ([Routes](../media-desk.md#routes)) at `POST /v1/private-games/{gameId}/media/{route}`, `route` being
-`status`, `consent`, `ticket`, `report`, `receipt`, `collect`, `open`, `file` or `erase`, with the same
-bodies without the four scope ids: `{"version": 1, …}`. Over `/mcp` they are `game_media`,
-`game_media_page`, `game_media_bring` and `game_media_delete`. A world without a desk answers 503
-`media_desk_off`. Caves and expeditions take nothing in, so they give no ticket.
+`status`, `consent`, `send`, `collect`, `open`, `file` or `erase`, with the same fields without the
+four scope ids. A player in the game [sends a file](../media-desk.md#sending-a-file) with their own token.
+Over `/mcp` they are `game_media`, `game_media_send` (the app's alone), `game_media_bring` and
+`game_media_delete`. A world without a desk answers 503 `media_desk_off`. Caves and expeditions take nothing in.
 
 The desk knows a player as `game:<game id>:<player id>`, so an item and its receipt belong to one
 game. The rules' `perVisitor` and `worldTotal` count within that game.
@@ -64,9 +64,9 @@ runs with `by` `desk` ([how the world learns](../media-desk.md#when-the-desk-del
 
 **When the game expires**, its words go with it in the same transaction, and each file the desk
 still keeps is queued. The desk is asked until it confirms, after a minute, then twice as long each
-time up to a day. An upload the player never collected, from the page or sent straight to the desk,
-is erased too: 23 hours after the ticket, or whenever the desk is next reached, it tells the world
-which item the ticket gave. The Durable Object's alarm does this hosted; the running process, once a minute, in
+time up to a day. An upload the player never collected
+is erased too: 23 hours after it was sent, or whenever the desk is next reached, it tells the world
+which item the upload gave. The Durable Object's alarm does this hosted; the running process, once a minute, in
 `pnpm dev:world`.
 
 An item has one owner, so the world owner's copy of a game something was brought into answers 409

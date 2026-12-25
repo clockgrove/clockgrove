@@ -222,7 +222,7 @@ import {
   mediaDeskSigner,
   OPEN_WITHIN_S,
   PostgreSqlMediaItems,
-  PostgreSqlMediaTickets,
+  PostgreSqlMediaUploads,
 } from "./media-desk.js";
 import {
   catchUpWithDesk,
@@ -531,9 +531,9 @@ function mediaDeskPort(
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaItems(client)),
       ),
-    tickets: (operation) =>
+    uploads: (operation) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
-        operation(new PostgreSqlMediaTickets(client)),
+        operation(new PostgreSqlMediaUploads(client)),
       ),
     brought: {
       find: (authorization, asked, key) =>

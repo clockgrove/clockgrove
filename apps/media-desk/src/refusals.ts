@@ -24,7 +24,7 @@ export type RefusalCategory = (typeof REFUSAL_CATEGORIES)[number];
 
 /** One fixed plain sentence per category; never names the detail. */
 export const REFUSAL_REASONS: Readonly<Record<RefusalCategory, string>> = {
-  ticket: "This upload had no valid ticket from the world, so nothing was kept.",
+  ticket: "This file came without a valid request from the world, so nothing was kept.",
   "too-large": "This file is too large to send, so nothing was kept.",
   "unsupported-type":
     "This kind of file can't be sent here. Send a photo or a voice recording instead.",

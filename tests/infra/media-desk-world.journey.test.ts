@@ -347,7 +347,7 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
     );
 
     // Uploads are off on this desk, and say so.
-    const upload = await deskFetch(`${worldConfig.url}/upload/intake`, { method: "POST" });
+    const upload = await deskFetch(`${worldConfig.url}/intake`, { method: "POST" });
     expect(upload.status).toBe(503);
     expect(await upload.json()).toEqual({ error: "media-part-off", part: "uploads" });
   } finally {

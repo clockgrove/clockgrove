@@ -1,5 +1,4 @@
-// Tickets between a world and the media desk: the world signs upload tickets and file or erase
-// requests with its Ed25519 key; the desk signs receipts and appeals with its own. Every token the
+// Tokens between a world and the media desk: the world signs intake, file and erase requests with its Ed25519 key; the desk signs receipts and appeals with its own. Every token the
 // world signs is accepted once only, except a media pass and a budget request, which make and
 // keep nothing. No token is ever echoed in an error.
 import { errors, importJWK, type JWK, type JWTPayload, jwtVerify, SignJWT } from "jose";
@@ -8,7 +7,7 @@ import { REFUSAL_CATEGORIES, type RefusalCategory } from "./refusals.js";
 
 const DESK = "clockgrove-media-desk";
 const ALG = "EdDSA";
-const UPLOAD_TYPE = "media-ticket+jwt";
+const INTAKE_TYPE = "media-intake+jwt";
 const REQUEST_TYPES = { file: "media-file+jwt", erase: "media-erase+jwt" } as const;
 const ANSWER_TYPE = "media-answer+jwt";
 const PASS_TYPE = "media-pass+jwt";
@@ -17,7 +16,7 @@ const COMPARE_TYPE = "media-compare+jwt";
 const GONE_TYPE = "media-gone+jwt";
 const RECEIPT_TYPE = "media-receipt+jwt";
 const APPEAL_TYPE = "media-appeal+jwt";
-const UPLOAD_LIFETIME_S = 600;
+const PASS_LIFETIME_S = 600;
 const REQUEST_LIFETIME_S = 300;
 // The world takes the receipt as soon as the sender returns; a week covers a dropped connection.
 const RECEIPT_LIFETIME_S = 7 * 24 * 60 * 60;
@@ -26,7 +25,8 @@ const APPEAL_LIFETIME_S = 30 * 24 * 60 * 60;
 const MAX_TOKEN_LENGTH = 4096;
 const MAX_CLAIM_LENGTH = 256;
 
-export interface UploadTicket {
+/** The world passing the desk one file its `sender` sent; it never leaves the world and the desk. */
+export interface IntakeRequest {
   readonly world: string;
   readonly sender: string;
   readonly kind: MediaKind;
@@ -46,12 +46,12 @@ export interface WorldRequest {
   readonly jti: string;
   readonly exp: number;
 }
-/** The world asks, for its sender, what the desk answered an upload through the page. */
+/** The world asks, for its sender, what the desk answered a file it was passed. */
 export interface AnswerRequest {
   readonly world: string;
   readonly sender: string;
-  /** The upload ticket's `jti`. */
-  readonly ticket: string;
+  /** The intake request's `jti`. */
+  readonly upload: string;
 }
 export interface AppealClaims {
   readonly world: string;
@@ -92,7 +92,7 @@ export interface MediaPass {
 }
 
 export interface TicketBook {
-  verifyUpload(token: string): Promise<UploadTicket>;
+  verifyIntake(token: string): Promise<IntakeRequest>;
   verifyWorldRequest(token: string, purpose: "file" | "erase"): Promise<WorldRequest>;
   verifyAnswerRequest(token: string): Promise<AnswerRequest>;
   /**
@@ -227,14 +227,14 @@ export function createTicketBook(options: {
   return {
     deskPublicKey,
 
-    async verifyUpload(token) {
+    async verifyIntake(token) {
       const { payload, jti, exp, at } = await verifyWorldSigned(
         token,
-        UPLOAD_TYPE,
-        UPLOAD_LIFETIME_S,
+        INTAKE_TYPE,
+        REQUEST_LIFETIME_S,
         ["iss", "aud", "sub", "kind", "mode", "keep", "filters", "iat", "exp", "jti"],
       );
-      const ticket: UploadTicket = {
+      const ticket: IntakeRequest = {
         world: text(payload.iss, "iss"),
         sender: text(payload.sub, "sub"),
         kind: oneOf(payload.kind, ["photo", "sound"], "kind"),
@@ -276,19 +276,19 @@ export function createTicketBook(options: {
         token,
         ANSWER_TYPE,
         REQUEST_LIFETIME_S,
-        ["iss", "aud", "sub", "ticket", "iat", "exp", "jti"],
+        ["iss", "aud", "sub", "upload", "iat", "exp", "jti"],
       );
       const request: AnswerRequest = {
         world: text(payload.iss, "iss"),
         sender: text(payload.sub, "sub"),
-        ticket: text(payload.ticket, "ticket"),
+        upload: text(payload.upload, "upload"),
       };
       await useOnce(jti, exp, at);
       return request;
     },
 
     async verifyPass(token) {
-      const { payload } = await verifyWorldSigned(token, PASS_TYPE, UPLOAD_LIFETIME_S, [
+      const { payload } = await verifyWorldSigned(token, PASS_TYPE, PASS_LIFETIME_S, [
         "iss",
         "aud",
         "sub",

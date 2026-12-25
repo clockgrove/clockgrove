@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { BlobStore, FileEntry, FileStore } from "@clockgrove/grovestore";
 import { openFiles } from "@clockgrove/grovestore";
+import type { DeskAnswer, DeskAnswers } from "./answers.js";
 import type {
   Appeal,
   HeldItem,
@@ -12,7 +13,6 @@ import type {
   PaintingShelf,
 } from "./ports.js";
 import type { UsedTokens } from "./tickets.js";
-import type { PageAnswer, PageAnswers } from "./upload.js";
 
 /**
  * Decision: a kept file is read for at most 5 minutes, as fast as the player takes it: the largest
@@ -578,13 +578,13 @@ export function groveUsedTokens(
 }
 
 /**
- * Answers of page uploads, shared by every desk on the store and kept across restarts until each
+ * The desk's answers, shared by every desk on the store and kept across restarts until each
  * expires or its item is erased. An answer names its own item, so no two items' answers share a
  * blob, and an expired one is dropped by a sweep of its own hash, as used token claims are.
  */
-export function grovePageAnswers(
+export function groveAnswers(
   store: BlobStore,
-): PageAnswers & { sweep(atMs: number): Promise<void> } {
+): DeskAnswers & { sweep(atMs: number): Promise<void> } {
   if (!store.removeIf) throw new Error("The store must remove blobs");
   const removeIf = store.removeIf.bind(store);
   const files = openFiles(store);
@@ -604,7 +604,7 @@ export function grovePageAnswers(
       if (entry === undefined || (entry.expiresAt?.getTime() ?? 0) <= atMs) return undefined;
       return JSON.parse(
         new TextDecoder().decode(await readAll(await files.read(entry, limit()))),
-      ) as PageAnswer;
+      ) as DeskAnswer;
     },
 
     async erase(item) {

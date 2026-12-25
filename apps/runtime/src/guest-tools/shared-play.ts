@@ -17,7 +17,17 @@ import { guestCommands, guestFamilies, guestTalk, inOrder, namedParts } from "./
 import { type ShownFile, withFile } from "./opened-file.js";
 import { placeActions } from "./place-actions.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
-import { type Fields, KEY_REUSED, KEYED, key, list, message, object, presents } from "./schema.js";
+import {
+  appOnly,
+  type Fields,
+  KEY_REUSED,
+  KEYED,
+  key,
+  list,
+  message,
+  object,
+  presents,
+} from "./schema.js";
 
 const lookFields = inOrder(namedParts((family) => family.look?.fields));
 const lookActions = inOrder(
@@ -254,7 +264,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     body?: unknown,
     ticket?: string,
   ): Promise<Response> {
-    const headers = new Headers({ "content-type": "application/json" });
+    const file = body instanceof ReadableStream;
+    const headers = new Headers({
+      "content-type": file ? "application/octet-stream" : "application/json",
+    });
     if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const handler = serve === "games" ? guest.games : guest.runtime;
@@ -263,16 +276,22 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       new Request(`${origin}${path}`, {
         method: body === undefined ? "GET" : "POST",
         headers,
-        ...(body !== undefined && { body: typeof body === "string" ? body : JSON.stringify(body) }),
-      }),
+        ...(body !== undefined && {
+          body: file || typeof body === "string" ? body : JSON.stringify(body),
+        }),
+        ...(file && { duplex: "half" }),
+      } as RequestInit),
     );
   }
   async function call(...args: Parameters<typeof send>) {
     const response = await send(...args);
     return { status: response.status, ok: response.ok, body: await parsed(response) };
   }
-  async function required(...args: Parameters<typeof call>): Promise<Fields> {
-    const { ok, status, body } = await call(...args);
+  const required = async (...args: Parameters<typeof send>) => accepted(await send(...args));
+  /** The world's answer, or its refusal as the tool's. */
+  async function accepted(response: Response): Promise<Fields> {
+    const { ok, status } = response;
+    const body = await parsed(response);
     const value = message(body);
     if (ok && value !== undefined) return value;
     throw new SharedRefusal({
@@ -733,6 +752,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   return {
     retrySecret: guest.retrySecret,
     required,
+    accepted,
     observe,
     perceptions,
     placeActions,
@@ -835,6 +855,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly opens?: boolean;
   /** Takes an optional `key` that makes repeating the same action answer as the first did. */
   readonly keyed?: boolean;
+  /** Only the player's app is offered the tool, never the model. */
+  readonly appOnly?: boolean;
 }): GuestTool {
   const { name, run, readOnly = false, commands = [], keyed = false, opens = false } = spec;
   const description = keyed ? `${spec.description}${KEYED}` : spec.description;
@@ -854,6 +876,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             required: Object.keys(properties).filter((key) => !optional.includes(key)),
           } as JsonSchemaType),
           annotations: { readOnlyHint: readOnly },
+          ...(spec.appOnly && { _meta: appOnly }),
         },
         async (args) => {
           try {

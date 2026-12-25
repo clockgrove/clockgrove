@@ -1,5 +1,5 @@
 // Photos and recordings brought into private games (issue 1930): the media desk's world routes
-// (media-desk.ts) over one game's own items and tickets, and the desk work a game leaves behind.
+// (media-desk.ts) over one game's own items and uploads, and the desk work a game leaves behind.
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type BringingCap,
@@ -19,11 +19,11 @@ import { broughtObjectId } from "@clockgrove/kernel";
 import { type GameEvent, type GameRows, ownJournal } from "@clockgrove/simulator";
 import {
   answerMedia,
+  askDeskAnswer,
   type DeskAccess,
   decodeMediaRequest,
   deskErase,
   deskMissing,
-  deskPageAnswer,
   findersNotice,
   MEDIA_ROUTES,
   type MediaAnswer,
@@ -38,6 +38,7 @@ import {
   NOT_OPENED,
   type Openable,
   ownMedia,
+  type SentFile,
 } from "./media-desk.js";
 import { deskSender, everBrought, type MediaDeskJob } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
@@ -215,13 +216,14 @@ export async function answerGameMedia(
   route: MediaRoute,
   body: Record<string, unknown>,
   { gameId, viewer, owner }: GameMediaCaller,
+  file?: SentFile,
 ): Promise<MediaAnswer> {
   const { tenantId, worldId } = scope;
   const world: MediaWorld = { tenantId, worldId };
   const input = decodeMediaRequest(route, { ...body, ...scope });
   const { media } = store;
   const items = media.items(gameId, viewer, world);
-  const tickets = media.tickets(gameId, viewer, world);
+  const uploads = media.uploads(gameId, viewer, world);
   // One rule for the whole deletion, decided from the item before the desk is asked: its bringer or
   // the world's owner. What they are admitted to, they finish.
   const deletable = (key: string) => {
@@ -241,7 +243,7 @@ export async function answerGameMedia(
       mode: async () => "invited",
       bringing: async () => policy && capBringing(policy, cap),
       items: (operation) => operation(items),
-      tickets: (operation) => operation(tickets),
+      uploads: (operation) => operation(uploads),
       brought: {
         async find(_authorization, _asked, key) {
           const found = deletable(key);
@@ -259,15 +261,14 @@ export async function answerGameMedia(
         },
         async begin(_authorization, _asked, item) {
           admitted = deletable(item);
-          // The desk's receipt alone proves an item the game never kept to be the caller's: the one
-          // an erase names, or the one another route is about.
-          return admitted !== undefined || route !== "erase" || input.receipt !== undefined;
+          // An item the game never kept is the caller's by the desk's receipt for their own upload.
+          return admitted !== undefined || route !== "erase";
         },
         async forget(_authorization, _asked, item, own) {
           const target = admitted ?? (own && { item, kind: own.kind, viewer });
           if (!target) return undefined;
-          // Whoever proved the item theirs by its receipt is its bringer, also of one they registered
-          // and brought while the desk was asked: the journal in this transaction says if they did.
+          // The sender of an upload is its bringer, also of one they brought while the desk was
+          // asked: the journal in this transaction says if they did.
           const deletesAs = admitted?.deletesAs ?? "bringer";
           const thing = broughtObjectId(item);
           let brought = false;
@@ -285,6 +286,7 @@ export async function answerGameMedia(
     input,
     context,
     {} as RuntimeAuthorizationContext,
+    file,
   );
 }
 
@@ -345,7 +347,7 @@ async function settled(
   const { gameId, viewer, world, subject } = job;
   const sender = deskSender(gameId, viewer);
   if (job.kind === "erase") return deskErase(desk, world, sender, subject);
-  // Whatever the desk still has goes first, a page upload's kept answer included.
+  // Whatever the desk still has goes first, its kept answer included.
   if (job.kind === "gone") {
     if (!(await deskErase(desk, world, sender, subject))) return false;
     if (forget) return forget(job);
@@ -356,10 +358,10 @@ async function settled(
     store.eraseMedia(gameId, held, world, () => undefined);
     return false;
   }
-  const answer = await deskPageAnswer(desk, world, sender, subject);
+  const answer = await askDeskAnswer(desk, world, sender, subject);
   if (answer === undefined) return false;
-  // `waiting` is no sign that nothing was sent: a file sent straight to the desk has no answer kept,
-  // and a page's answer is kept a day. The desk still says which item the ticket gives.
+  // `waiting` is no sign that nothing was sent: the desk keeps an answer a day. It still says which
+  // item the upload gives.
   if (answer.status !== "refused") store.media.abandon(job, answer.item);
   return true;
 }

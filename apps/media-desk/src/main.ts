@@ -6,9 +6,9 @@ import type { TranscriptionBilling } from "./adapters/openai.js";
 import type { UploadChecks } from "./checks.js";
 import { createDesk, type Desk } from "./desk.js";
 import {
+  groveAnswers,
   groveKeeper,
   groveLedger,
-  grovePageAnswers,
   groveShelf,
   groveUsedTokens,
   storesOverlap,
@@ -547,7 +547,7 @@ export async function startDesk(
   };
   const sounds = pictures === undefined ? undefined : await loadSounds(pictures);
   const usedTokens = groveUsedTokens(kept);
-  const pageAnswers = grovePageAnswers(kept);
+  const answers = groveAnswers(kept);
   const tickets = createTicketBook({
     worldKey: config.worldKey,
     deskKey: config.deskKey,
@@ -561,7 +561,7 @@ export async function startDesk(
     ...checks,
     keeper: groveKeeper({ hold, kept }),
     ledger: groveLedger(kept),
-    pageAnswers,
+    answers,
     tellWorld: tell,
     // Drawn pictures alone cost nothing, and take no budget.
     budgetMicrousd: config.budgetMicrousd ?? Number.POSITIVE_INFINITY,
@@ -588,7 +588,7 @@ export async function startDesk(
   });
   const tidy = setInterval(() => {
     void usedTokens.sweep(Date.now()).catch(() => undefined);
-    void pageAnswers.sweep(Date.now()).catch(() => undefined);
+    void answers.sweep(Date.now()).catch(() => undefined);
   }, 60_000);
   tidy.unref();
   await new Promise<void>((resolve, reject) => {

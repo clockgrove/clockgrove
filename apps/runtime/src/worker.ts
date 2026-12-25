@@ -328,6 +328,7 @@ import {
   NOT_OPENED,
   type Openable,
   ownMedia,
+  sendFields,
 } from "./media-desk.js";
 import { decodeModelCallSearch, type ModelCallPage, type ModelCallSearch } from "./model-calls.js";
 import { decodeModelCostQuery, type ModelCostQuery } from "./model-costs.js";
@@ -3173,10 +3174,16 @@ export class RuntimeWorker {
         503,
       );
     }
-    const original = request.clone();
+    // A sent file is the body, and stays unread until the sender may bring it: what it is comes in
+    // the address, and nothing here copies it.
+    const { url, headers } = request;
+    const sent = route === "send" ? sendFields(url) : undefined;
+    const original = sent ? new Request(url, { method: "POST", headers }) : request.clone();
     try {
-      const identified = await this.authenticator.identify(request.clone());
-      const input = decodeMediaRequest(route, await request.json());
+      const identified = sent
+        ? await this.authenticator.identifyWith(original, async () => sent)
+        : await this.authenticator.identify(request.clone());
+      const input = decodeMediaRequest(route, sent ?? (await request.json()));
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...input.scope, ...metadata };
       // What was brought on a branch is deleted there, as it was brought: by its members' own right.
@@ -3206,7 +3213,9 @@ export class RuntimeWorker {
         if (!file.ok) note.outcome = "refused";
         return file;
       }
-      const answer = await answerMedia(desk, route, input, context, worldAuthorization(context));
+      const file = { body: request.body, length: headers.get("content-length") };
+      const authorization = worldAuthorization(context);
+      const answer = await answerMedia(desk, route, input, context, authorization, file);
       note.outcome = answer.status < 400 ? "read" : "refused";
       if (answer.withdraw !== undefined) {
         const gone = await this.withdrawMedia(original, input.scope, context, answer.withdraw);

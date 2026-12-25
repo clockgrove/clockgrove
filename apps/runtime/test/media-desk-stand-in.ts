@@ -8,20 +8,27 @@ const pair = async () => {
   return { publicKey, privateKey, publicJwk: { kty, crv, x }, privateJwk: { kty, crv, x, d } };
 };
 
+/** The desk's fixed sentence (apps/media-desk/docs/media-desk.md, Refusals), as a literal. */
+export const PERSONAL_TEXT =
+  "This photo shows readable personal details, so it was deleted and nothing was kept.";
+
 /**
- * A loopback media desk as a world sees it (docs/protocols/media-desk.md): it takes one upload on a
- * ticket the world signed, passes it with `words`, answers for a page's only to that world and
- * sender, names the item a ticket gives, erases a file only for the sender whose file it is, and sends
- * a file it still has on its world's signed request, taken once (`asked` keeps what each held). The desk's own checks are proved in apps/media-desk/test.
+ * A loopback media desk as a world sees it (docs/protocols/media-desk.md): it takes one file on a
+ * request the world signed, once, refuses one that says `personal` and passes any other with
+ * `words`, keeps its answer for that world and sender, erases a file only for the sender whose file
+ * it is, and sends a file it still has on its world's signed request, taken once (`asked` keeps what
+ * each held). `intakes` holds every file that began to reach it, whoever sent it. The desk's own
+ * checks are proved in apps/media-desk/test.
  */
 export async function standInDesk(words: () => string) {
   const [world, desk] = await Promise.all([pair(), pair()]);
   const files = new Map<string, { owner: string; bytes: Buffer }>();
-  /** The page uploads' kept answers by item; the real desk drops each after a day. */
-  const answers = new Map<string, string>();
-  const itemOf = (owner: unknown, ticket: unknown) =>
+  /** The kept answers by item; the real desk drops each after a day. */
+  const answers = new Map<string, Record<string, unknown>>();
+  const intakes: { claims: Record<string, unknown>; bytes: Buffer }[] = [];
+  const itemOf = (owner: unknown, upload: unknown) =>
     createHash("sha256")
-      .update(`${owner} ${ticket}`)
+      .update(`${owner} ${upload}`)
       .digest("hex")
       .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/u, "$1-$2-$3-$4-$5");
   const erased: string[] = [];
@@ -30,10 +37,19 @@ export async function standInDesk(words: () => string) {
     down: false,
     /** What happens elsewhere while the desk is asked to erase. */
     meanwhile: async () => {},
+    /** Drops the connection once the whole file is there, so the world has no answer yet. */
+    silent: false,
+    /** Another receipt than the desk's own, for the item it gave. */
+    receipt: undefined as ((item: string) => Promise<string>) | undefined,
   };
+  /** A receipt as the desk signs it, or with other claims or another key. */
+  const receipt = (claims: Record<string, unknown>, key: CryptoKey = desk.privateKey) =>
+    new SignJWT({ iss: "clockgrove-media-desk", ...claims })
+      .setProtectedHeader({ alg: "EdDSA", typ: "media-receipt+jwt" })
+      .setIssuedAt()
+      .setExpirationTime("7d")
+      .sign(key);
   const server = createServer(async (request, response) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(chunk as Buffer);
     const answer = (status: number, body: object) => {
       response.writeHead(status, { "content-type": "application/json" });
       response.end(JSON.stringify(body));
@@ -49,14 +65,10 @@ export async function standInDesk(words: () => string) {
     };
     if (state.down) return answer(503, { error: "down" });
     try {
-      if (request.url === "/upload/answer") {
-        const { owner, ticket } = (await signed("media-answer+jwt")) as Record<string, unknown>;
-        const item = itemOf(owner, ticket);
-        const receipt = answers.get(item);
-        return answer(
-          200,
-          receipt === undefined ? { item, status: "waiting" } : { item, status: "passed", receipt },
-        );
+      if (request.url === "/intake/answer") {
+        const { owner, upload } = (await signed("media-answer+jwt")) as Record<string, unknown>;
+        const item = itemOf(owner, upload);
+        return answer(200, { item, ...(answers.get(item) ?? { status: "waiting" }) });
       }
       if (request.url === "/file") {
         const claims = (await signed("media-file+jwt")) as Record<string, unknown>;
@@ -80,24 +92,35 @@ export async function standInDesk(words: () => string) {
         erased.push(String(item));
         return answer(200, { erased: true });
       }
-      const ticket = (await signed("media-ticket+jwt")) as Record<string, unknown>;
-      const item = itemOf(ticket.owner, ticket.jti);
-      files.set(item, { owner: String(ticket.owner), bytes: Buffer.concat(chunks) });
-      const receipt = await new SignJWT({
-        item,
-        kind: ticket.kind,
-        keep: ticket.keep,
-        words: words(),
-      })
-        .setProtectedHeader({ alg: "EdDSA", typ: "media-receipt+jwt" })
-        .setIssuer("clockgrove-media-desk")
-        .setAudience(String(ticket.iss))
-        .setSubject(String(ticket.sub))
-        .setIssuedAt()
-        .setExpirationTime("7d")
-        .sign(desk.privateKey);
-      if (request.url === "/upload/intake") answers.set(item, receipt);
-      return answer(200, { status: "passed", item, receipt });
+      if (request.url !== "/intake") return answer(404, { error: "not-found" });
+      const intake = { claims: {} as Record<string, unknown>, bytes: Buffer.alloc(0) };
+      intakes.push(intake);
+      const claims = (await signed("media-intake+jwt")) as Record<string, unknown>;
+      const used = intakes.some((one) => one.claims.jti === claims.jti);
+      if (used) return answer(401, { error: "media-refused", category: "ticket" });
+      intake.claims = claims;
+      const chunks: Buffer[] = [];
+      try {
+        for await (const chunk of request) chunks.push(chunk as Buffer);
+      } finally {
+        intake.bytes = Buffer.concat(chunks);
+      }
+      const { owner, iss, sub, kind, keep, jti } = claims;
+      const item = itemOf(owner, jti);
+      const refusal = { category: "personal-text", reason: PERSONAL_TEXT };
+      const refused = intake.bytes.includes("personal");
+      if (!refused) files.set(item, { owner: String(owner), bytes: intake.bytes });
+      const kept = { item, kind, keep, words: words(), aud: iss, sub };
+      const passed = async () => ({
+        status: "passed",
+        receipt: await (state.receipt?.(item) ?? receipt(kept)),
+      });
+      const said = refused ? { status: "refused", ...refusal } : await passed();
+      answers.set(item, said);
+      if (state.silent) return request.socket.destroy();
+      return refused
+        ? answer(422, { error: "media-refused", ...refusal })
+        : answer(200, { ...said, item });
     } catch {
       return answer(401, { error: "invalid-request" });
     }
@@ -110,27 +133,11 @@ export async function standInDesk(words: () => string) {
     answers,
     erased,
     asked,
+    intakes,
+    receipt,
     settings: {
       MEDIA_DESK: JSON.stringify({ url, publicKey: desk.publicJwk }),
       MEDIA_DESK_SIGNING_JWK: JSON.stringify(world.privateJwk),
-    },
-    /** What the player's browser does on the upload page the link opens. */
-    upload: async (pageUrl: string, file: string, name: string) => {
-      const sent = await fetch(`${url}/upload/intake`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${new URL(pageUrl).hash.slice(1)}`, "x-file-name": name },
-        body: file,
-      });
-      return ((await sent.json()) as { item: string }).item;
-    },
-    /** What an app that can send a file does itself; answers what the desk told it. */
-    intake: async (deskUrl: string, ticket: string, file: string) => {
-      const sent = await fetch(deskUrl, {
-        method: "POST",
-        headers: { authorization: `Bearer ${ticket}` },
-        body: file,
-      });
-      return (await sent.json()) as { item: string; receipt: string };
     },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };

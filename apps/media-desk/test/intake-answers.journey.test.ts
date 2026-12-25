@@ -1,0 +1,200 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readdir, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openBlobStore } from "@clockgrove/grovestore";
+import { decodeJwt } from "jose";
+import { describe, expect, it, vi } from "vitest";
+import { memoryAnswers } from "../src/answers.js";
+import { groveAnswers } from "../src/keep.js";
+import { REFUSAL_REASONS } from "../src/refusals.js";
+import { fixture, startDesk } from "./recorded.js";
+
+const sound = fixture("voice-memo.m4a");
+
+describe("the desk takes a file only from its world and keeps its answer for it", () => {
+  it("opens its intake only to the world's own intake request, and has no page or other way in", async () => {
+    const desk = await startDesk("clear");
+    const id = randomUUID();
+    const post = (path: string, token: string) =>
+      fetch(`${desk.url}${path}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: sound.slice(),
+      });
+    // A player's app holds a media pass; the rest never leave the world. None carries a file in.
+    for (const token of [
+      await desk.worldPass("picture voice"),
+      await desk.answerRequest(id),
+      await desk.worldRequest("file", id),
+      await desk.worldTicket({ kind: "sound", mode: "invited", forged: true }),
+    ])
+      expect((await post("/intake", token)).status).toBe(401);
+    for (const path of ["/upload", "/upload/page.js", "/upload/say.js", "/upload/page.css"])
+      expect((await fetch(`${desk.url}${path}`)).status).toBe(404);
+    const request = await desk.worldTicket({ kind: "sound", mode: "invited" });
+    expect((await post("/upload/intake", request)).status).toBe(404);
+    expect(desk.calls).toEqual([]);
+    // It was not spent by the routes that are gone.
+    expect((await post("/intake", request)).status).toBe(200);
+    await desk.close();
+  });
+
+  it("keeps each answer for its own world and player, and takes a request once", async () => {
+    const desk = await startDesk("clear");
+    const upload = (ticket: string, bytes: Uint8Array) =>
+      fetch(`${desk.url}/intake`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${ticket}` },
+        body: bytes.slice(),
+      });
+    const answer = async (request: string) => {
+      const response = await fetch(`${desk.url}/intake/answer`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${request}` },
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const ticket = await desk.worldTicket({ kind: "sound", mode: "invited" });
+    const jti = decodeJwt(ticket).jti as string;
+    const before = await answer(await desk.answerRequest(jti));
+    const { item } = before.body as { item: string };
+    expect(before).toEqual({ status: 200, body: { status: "waiting", item } });
+
+    const passed = await upload(ticket, sound);
+    expect(passed.status).toBe(200);
+    const { receipt, ...sent } = (await passed.json()) as { receipt: string; item: string };
+    // The world knew the item's id from its request alone, before anything was sent.
+    expect(sent.item).toBe(item);
+    expect(await answer(await desk.answerRequest(jti))).toEqual({
+      status: 200,
+      body: { status: "passed", item, receipt },
+    });
+    // Another player of the world learns nothing of it; a request the world didn't sign is refused.
+    const { body: another } = await answer(await desk.answerRequest(jti, "player-8"));
+    expect(another).toEqual({ status: "waiting", item: expect.not.stringMatching(item) });
+    expect(await answer(await desk.answerRequest(jti, undefined, true))).toEqual({
+      status: 401,
+      body: { error: "invalid-request" },
+    });
+    // Once used, the request is refused, and the answer kept stays the pass.
+    expect((await upload(ticket, sound)).status).toBe(401);
+    expect((await answer(await desk.answerRequest(jti))).body).toEqual({
+      status: "passed",
+      item,
+      receipt,
+    });
+
+    // Erasing the item erases its kept answer too, whose receipt holds the words.
+    const erase = async (id: string) =>
+      (
+        await fetch(`${desk.url}/erase`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${await desk.worldRequest("erase", id)}` },
+        })
+      ).json();
+    expect(await erase(item)).toEqual({ erased: true });
+    expect((await answer(await desk.answerRequest(jti))).body).toEqual({ status: "waiting", item });
+
+    const other = await desk.worldTicket({ kind: "sound", mode: "invited" });
+    expect((await upload(other, new Uint8Array(64))).status).toBe(415);
+    expect((await answer(await desk.answerRequest(decodeJwt(other).jti as string))).body).toEqual({
+      item: expect.any(String),
+      status: "refused",
+      category: "unsupported-type",
+      reason: REFUSAL_REASONS["unsupported-type"],
+    });
+    await desk.close();
+  });
+
+  it("keeps an author's filter refusal for the world, with that filter's category", async () => {
+    const desk = await startDesk("clear", {
+      transcriber: {
+        maxCostMicrousd: () => 800,
+        transcribe: async () => ({ text: "Drat, the bell rang late again.", costMicrousd: 800 }),
+      },
+    });
+    const ticket = await desk.worldTicket({
+      kind: "sound",
+      mode: "invited",
+      filters: { violence: false, hate: false, words: ["drat"] },
+    });
+    const response = await fetch(`${desk.url}/intake`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${ticket}` },
+      body: sound.slice(),
+    });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ category: "bad-language" });
+    const read = await fetch(`${desk.url}/intake/answer`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${await desk.answerRequest(decodeJwt(ticket).jti as string)}`,
+      },
+    });
+    expect(await read.json()).toEqual({
+      item: expect.any(String),
+      status: "refused",
+      category: "bad-language",
+      reason: REFUSAL_REASONS["bad-language"],
+    });
+    await desk.close();
+  });
+
+  it("erases a file whose pass it could not keep for the world, and says so", async () => {
+    const kept = memoryAnswers();
+    const desk = await startDesk("clear", {
+      answers: {
+        async record(answer, untilMs) {
+          if (answer.status === "passed") throw new Error("the store is out");
+          await kept.record(answer, untilMs);
+        },
+        read: (item, atMs) => kept.read(item, atMs),
+        erase: (item) => kept.erase(item),
+      },
+    });
+    const ticket = await desk.worldTicket({ kind: "sound", mode: "invited" });
+    const response = await fetch(`${desk.url}/intake`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${ticket}` },
+      body: sound.slice(),
+    });
+    expect(response.status).toBe(503);
+    const request = await desk.answerRequest(decodeJwt(ticket).jti as string);
+    expect(await desk.desk.answer(request)).toMatchObject({
+      status: "refused",
+      category: "check-failed",
+    });
+    expect(desk.desk.counts()).toMatchObject({ passed: 0, refused: { "check-failed": 1 } });
+    await desk.close();
+  });
+
+  it("keeps answers in the owner's store across restarts until they expire or are erased", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "answers-"));
+    const store = await openBlobStore(`file://${folder}`);
+    const item = randomUUID();
+    const answer = { item, status: "passed", receipt: "PLANTED-RECEIPT" } as const;
+    const until = Date.now() + 60_000;
+    await groveAnswers(store).record(answer, until);
+    expect(await groveAnswers(store).read(item, Date.now())).toEqual(answer);
+    expect(await groveAnswers(store).read(randomUUID(), Date.now())).toBeUndefined();
+    expect(await groveAnswers(store).read(item, until)).toBeUndefined();
+
+    const holding = async () => {
+      const files = await readdir(folder, { recursive: true, withFileTypes: true });
+      const bytes = await Promise.all(
+        files
+          .filter((file) => file.isFile())
+          .map((file) => readFile(join(file.parentPath, file.name))),
+      );
+      return bytes.filter((found) => found.includes("PLANTED-RECEIPT")).length;
+    };
+    expect(await holding()).toBe(1);
+    // An erase that failed once its bytes were gone is done again, and one of nothing is no failure.
+    vi.spyOn(store, "has").mockRejectedValueOnce(new Error("the store is out"));
+    await expect(groveAnswers(store).erase(item)).rejects.toThrow("the store is out");
+    for (const _ of [1, 2]) await groveAnswers(store).erase(item);
+    expect(await holding()).toBe(0);
+    expect(await groveAnswers(store).read(item, Date.now())).toBeUndefined();
+  });
+});

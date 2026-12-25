@@ -5,12 +5,10 @@ import {
 } from "@clockgrove/application";
 import type { PrincipalId } from "@clockgrove/contracts";
 import { isGuestPrincipal } from "./guest-shared.js";
+import { type McpExchange, readMcpExchange } from "./mcp-file.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
-import {
-  boundedWorldMcpBody,
-  handleWorldMcpRequest,
-  WORLD_MCP_MAX_REQUEST_BYTES,
-} from "./world-mcp-server.js";
+import { sendMemberFile } from "./world-mcp-media.js";
+import { handleWorldMcpRequest, WORLD_MCP_MAX_REQUEST_BYTES } from "./world-mcp-server.js";
 
 function refusal(status: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status });
@@ -36,18 +34,30 @@ export async function handleAdmittedWorldMcpRequest(
     const principalId = await admission.begin(credential);
     if (application.owner !== undefined && principalId !== application.owner)
       return refusal(403, "authorization_refused");
-    let body = { text: "", byteLength: 0 };
+    let body: McpExchange | Response = { text: "", byteLength: 0 };
     let invalidBody = false;
+    let charged = false;
     try {
-      body = await boundedWorldMcpBody(request);
-    } catch {
+      body = await readMcpExchange(
+        request,
+        WORLD_MCP_MAX_REQUEST_BYTES,
+        sendMemberFile(application, credential, async () => {
+          // A file's exchange takes the most an exchange can, before any of the file is read.
+          charged = true;
+          await admission.chargeBody(principalId, WORLD_MCP_MAX_REQUEST_BYTES);
+        }),
+      );
+    } catch (error) {
+      if (error instanceof WorldMcpAdmissionRefusedError) throw error;
       invalidBody = true;
     }
     // Oversized/invalid encodings consume the maximum body-work reservation before refusing.
-    await admission.chargeBody(
-      principalId,
-      invalidBody ? WORLD_MCP_MAX_REQUEST_BYTES : body.byteLength,
-    );
+    if (!charged)
+      await admission.chargeBody(
+        principalId,
+        invalidBody || body instanceof Response ? WORLD_MCP_MAX_REQUEST_BYTES : body.byteLength,
+      );
+    if (body instanceof Response) return body;
     if (invalidBody) return refusal(413, "invalid_request_body");
     if (request.method !== "POST") return refusal(405, "method_refused");
     const admitted = admitWorldMcpGames(application, admission, credential, principalId);
@@ -60,6 +70,7 @@ export async function handleAdmittedWorldMcpRequest(
         signal: request.signal,
       }),
       isGuestPrincipal(principalId) ? undefined : { principalId, clientOrigins },
+      body.sent,
     );
   } catch (error) {
     return admissionFailure(error);
