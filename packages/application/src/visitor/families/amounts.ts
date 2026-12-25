@@ -1,14 +1,18 @@
-import { parseVisitorAmountFact } from "@clockgrove/domain";
+import { amountKind, parseVisitorAmountFact } from "@clockgrove/domain";
 import {
   applyVisitorAmountFact,
+  countedAmounts,
   decideVisitorAmount,
+  heldAmounts,
   type VisitorAmountAction,
   withAmounts,
 } from "@clockgrove/kernel";
+import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordAmounts, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { handsMap, heldByActor, movePossessions, moveThing, refusedMovement } from "../mobility.js";
+import { giftTakers, mostOf, offer, type SceneThing } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -24,6 +28,19 @@ const AMOUNT_ACTION_FIELDS: Readonly<Record<VisitorAmountAction["kind"], readonl
   "amount-give": ["objectId", "quantity", "to"],
   "amount-make": ["recipeId", "times"],
 };
+
+/** Judges an act on amounts by the hands, roles and company of the visitor whose act it is. */
+function decideAmount(act: VisitorAct, amount: VisitorAmountAction) {
+  const { holdings } = act.locked;
+  if (!holdings) throw new TypeError("visitor inventory unavailable");
+  const visitor = {
+    ...act,
+    roles: act.request.authorityDecision.inputs.roles,
+    presentPersonas: holdings.presentPersonas,
+  };
+  const map = handsMap(act.installed, act.policy);
+  return decideVisitorAmount(act.behavior.policy, map, act.current, visitor, amount);
+}
 
 export const amountsFamily: VisitorFamily<"amounts"> = {
   id: "amounts",
@@ -41,18 +58,130 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     );
     return amount && joined({ amount });
   },
+  offers(scene) {
+    const { act, behavior, things, personaId } = scene;
+    if (!behavior.amounts) return [];
+    const allowed = (action: VisitorAmountAction) => decideAmount(act, action).ok;
+    const open = (
+      action: Extract<VisitorAmountAction, { kind: "amount-join" | "amount-single" }>,
+      says: string,
+    ) => (allowed(action) ? [offer(action, says, VISITOR_COMMONS, { action })] : []);
+    // As in a look, only what is in the visitor's own hands is told by number.
+    const counted = new Map(
+      countedAmounts(behavior, act.current, personaId as VisitorAct["personaId"]).map(
+        ({ id, count, unit }) => [id, `${count} ${unit}`],
+      ),
+    );
+    const told = ({ objectId, name }: SceneThing) =>
+      counted.has(objectId) ? `${name} (${counted.get(objectId)})` : name;
+    // Dividing leaves many alike, which no words tell apart: two of them stand for all, and can be
+    // joined, so what is judged under the lock grows with how many differ and not with how many lie here.
+    const alike = new Map<string, number>();
+    const amounts = things.filter((thing) => {
+      const { held, loose, description, entity } = thing;
+      if (!amountKind(behavior, entity.resource?.kind)) return false;
+      const { archetypeId } = entity;
+      const key = JSON.stringify([held, loose, archetypeId, told(thing), description]);
+      const before = alike.get(key) ?? 0;
+      alike.set(key, before + 1);
+      return before < 2;
+    });
+    const takers = giftTakers(scene);
+    return [
+      ...amounts.flatMap((thing) => {
+        const { id, held, entity } = thing;
+        const { kind, quantity: count } = entity.resource!;
+        const some = (
+          action:
+            | { readonly kind: "amount-divide"; readonly objectId: string }
+            | { readonly kind: "amount-give"; readonly objectId: string; readonly to: string },
+          says: string,
+          amount: string,
+        ) => {
+          const most = mostOf(held ? count : 1, (quantity) => allowed({ ...action, quantity }));
+          if (most === 0) return [];
+          return [
+            offer(
+              action,
+              says,
+              VISITOR_COMMONS,
+              { action },
+              {
+                quantity: {
+                  kind: "amount",
+                  says: amount,
+                  // The most would tell how many there are to one who has not counted them.
+                  most: held ? most : Number.MAX_SAFE_INTEGER,
+                },
+              },
+            ),
+          ];
+        };
+        return [
+          ...some(
+            { kind: "amount-divide", objectId: id },
+            `divide some off from ${told(thing)}`,
+            "how many they divide off",
+          ),
+          ...open(
+            { kind: "amount-single", objectId: id },
+            `single one out from ${told(thing)}, to stand apart as an individual`,
+          ),
+          ...amounts
+            .filter((other) => other !== thing && other.entity.resource!.kind === kind)
+            .flatMap((other) =>
+              open(
+                { kind: "amount-join", objectId: id, withObjectId: other.id },
+                `put all of ${told(thing)} in with ${told(other)}`,
+              ),
+            ),
+          // The only one there is goes whole, as any other thing is given.
+          ...(held && count > 1 ? takers : []).flatMap((taker) =>
+            some(
+              { kind: "amount-give", objectId: id, to: taker.id },
+              `give some of ${told(thing)} to ${taker.name}`,
+              "how many they give",
+            ),
+          ),
+        ];
+      }),
+      ...(behavior.amounts.recipes ?? []).flatMap(({ id: recipeId, name, makes }) => {
+        const action = { kind: "amount-make", recipeId } as const;
+        // Each time uses up one unit at least, so nothing is made more times than units are held.
+        const units = heldAmounts(act.current, personaId).reduce(
+          (sum, { resource }) => sum + resource!.quantity,
+          0,
+        );
+        const most = mostOf(Math.min(units, Number.MAX_SAFE_INTEGER), (times) =>
+          allowed({ ...action, times }),
+        );
+        if (most === 0) return [];
+        const unit = amountKind(behavior, makes.kind);
+        const made = unit ? (makes.quantity === 1 ? unit.one : unit.many) : makes.kind;
+        return [
+          offer(
+            action,
+            `make ${name} from what you hold`,
+            VISITOR_COMMONS,
+            { action },
+            {
+              times: {
+                kind: "amount",
+                says: `how many times they make it, ${makes.quantity} ${made} each time`,
+                most,
+              },
+            },
+          ),
+        ];
+      }),
+    ];
+  },
   run(act, { amount }) {
     const { holdings, visitorAnchor: anchor } = act.locked;
     if (!holdings || !anchor) throw new TypeError("visitor inventory unavailable");
     const held = { ok: true, holdings, anchor } as const;
-    const { behavior, current, policy, installed, personaId } = act;
-    const map = handsMap(installed, policy);
-    const visitor = {
-      ...act,
-      roles: act.request.authorityDecision.inputs.roles,
-      presentPersonas: holdings.presentPersonas,
-    };
-    const decision = decideVisitorAmount(behavior.policy, map, current, visitor, amount);
+    const { behavior, policy, installed, personaId } = act;
+    const decision = decideAmount(act, amount);
     const made = decision.ok
       ? decision.fact.changes.flatMap(({ type, payload }) =>
           type === "amount.divided"

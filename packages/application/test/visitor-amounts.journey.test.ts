@@ -2,7 +2,8 @@
 // test-seconds: 1.5
 // test-claim: Visitors divide, join, give, trade and make what comes in amounts with their own
 //   hands, single one out, strike a group for a loss that is told, and see amounts in words, with
-//   exact numbers only of what they hold, within what the pack lets move and the world has room for
+//   exact numbers only of what they hold, within what the pack lets move and the world has room for;
+//   their own words can become just the acts on amounts that are open to them
 
 import type {
   EventId,
@@ -34,6 +35,7 @@ import {
   visitorPossession,
   type WorldCommandAppend,
 } from "../src/index.js";
+import type { VisitorOffer } from "../src/visitor/offers.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const yard = "yard" as SpaceId;
@@ -96,6 +98,7 @@ const amounts = {
       uses: ["strike"],
       physics: { material: "oak", shape: "box", breakable: true },
     }),
+    kind("bell", "bells", 200, { splits: false }),
   ],
   recipes: [
     {
@@ -212,6 +215,17 @@ function theYard({ more = [], held: besides = {}, map = policy, facts = [] }: Ya
       } as never,
       {
         visitors: { policy: map, contentHash: "pack", spaceDefinitions, facts },
+        referee: {
+          alias: "judge",
+          words: {
+            alias: "words",
+            around: {
+              people: [personaId === "ada" ? "bob" : "ada"].map((id) => ({ id, name: id })),
+              residents: [],
+              passed: [],
+            },
+          },
+        },
         behavior: {
           behaviorFor: async () =>
             ({
@@ -265,6 +279,17 @@ function theYard({ more = [], held: besides = {}, map = policy, facts = [] }: Ya
     ) => Promise<{ made: string; lost: object } & string>,
     change: (personaId: "ada" | "bob", action: object) =>
       act(personaId, "visitor.commons", { action }) as Promise<{ made: string } & string>,
+    /** What `personaId`'s own words can become on amounts and trades, with the most of each amount. */
+    offers: (personaId: "ada" | "bob") =>
+      act(personaId, "visitor.referee", { action: "What now?" }).then(
+        () => expect.unreachable("nobody was asked"),
+        (asked: { prepared: { request: { menu: { acts: readonly VisitorOffer[] } } } }) =>
+          asked.prepared.request.menu.acts.flatMap(({ act: { kind }, says, asks = {} }) =>
+            /^(amount|trade)-/u.test(kind)
+              ? [[says, ...Object.values(asks).map((ask) => "most" in ask && ask.most)]]
+              : [],
+          ),
+      ),
     /** What `personaId` counts in their own hands. */
     hands(personaId: "ada" | "bob") {
       const current = { state, possessions: possessions() };
@@ -517,4 +542,49 @@ it("replays from the public journal how many a referee's blow took", () => {
   });
   expect(total(settled.state, "sheep")).toBe(320);
   expect(replayRecordedReferee(start, effect)).toEqual(settled.state);
+});
+
+it("lists for a player's own words only what the engine would allow, and counts for nobody else", async () => {
+  // Three lots of logs lie alike: two stand for them all, so a room full of them stays a short list.
+  const lots = ["lot", "lot-2", "lot-3"].map((id) => ({
+    ...heap(id, "log", 7),
+    made: true as const,
+  }));
+  const world = theYard({ more: [...lots, heap("bells", "bell", 3)], held: { bells: "bob" } });
+  const any = Number.MAX_SAFE_INTEGER;
+  // What lies loose is counted for nobody, so neither its name nor the most of it says how many.
+  const loose = (name: string, ...others: string[]) => [
+    [`divide some off from ${name}`, any],
+    [`single one out from ${name}, to stand apart as an individual`],
+    ...others.map((other) => [`put all of ${name} in with ${other}`]),
+  ];
+  const herds = [...loose("crowd", "flock"), ...loose("flock", "crowd")];
+  expect(await world.offers("ada")).toEqual([
+    ...herds,
+    ["divide some off from logs (20 logs)", 19],
+    ["single one out from logs (20 logs), to stand apart as an individual"],
+    ["put all of logs (20 logs) in with logs"],
+    ["put all of logs (20 logs) in with logs"],
+    ["give some of logs (20 logs) to bob", 20],
+    ...loose("logs", "logs (20 logs)", "logs"),
+    ...loose("logs", "logs (20 logs)", "logs"),
+    ["make A fence from what you hold", 6],
+    ["offer bob some of your logs for some coins", 20, any],
+    ["offer bob some of your logs for some bells", 20, any],
+  ]);
+
+  await world.change("ada", { ...offer, giveQuantity: 6 });
+  expect(await world.offers("bob")).toEqual([
+    ...herds,
+    ...loose("logs", "logs"),
+    ...loose("logs", "logs"),
+    ["divide some off from purse (12 coins)", 11],
+    ["single one out from purse (12 coins), to stand apart as an individual"],
+    ["give some of purse (12 coins) to ada", 12],
+    ["offer ada some of your coins for some logs", 12, any],
+    // Bells are never split up, so they are offered all together or not at all.
+    ["offer ada all of your bells for some logs", any],
+    ["accept the offer of 6 logs for 1 coin from ada"],
+    ["decline the offer of 6 logs for 1 coin from ada"],
+  ]);
 });

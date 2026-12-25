@@ -1,13 +1,21 @@
-import { parseVisitorTradeFact } from "@clockgrove/domain";
+import {
+  amountKind,
+  isVisitorTradeOffer,
+  parseVisitorTradeFact,
+  visitorTradeHolder,
+} from "@clockgrove/domain";
 import {
   applyVisitorTradeFact,
   decideVisitorTrade,
+  heldAmounts,
   type VisitorTradeAction,
 } from "@clockgrove/kernel";
+import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordAmounts, recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { handsMap } from "../mobility.js";
+import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -35,6 +43,19 @@ function tradeField(field: string, value: unknown): boolean {
   return typeof value === "string";
 }
 
+/** Judges a trade by the plot, hands and roles of the visitor whose act it is. */
+function decideTrade(act: VisitorAct, action: VisitorTradeAction) {
+  const { personaId, spaceId, current, state } = act;
+  const visitor = {
+    personaId,
+    spaceId,
+    current,
+    policy: handsMap(act.installed, act.policy),
+    roles: act.request.authorityDecision.inputs.roles,
+  };
+  return decideVisitorTrade(act.behavior.policy, state, visitor, action);
+}
+
 export const tradesFamily: VisitorFamily<"trades"> = {
   id: "trades",
   commands: [VISITOR_COMMONS],
@@ -48,17 +69,99 @@ export const tradesFamily: VisitorFamily<"trades"> = {
     );
     return commons && joined({ commons });
   },
+  offers({ act, behavior, state, things, people, personaId }) {
+    if (!behavior.trading || !state.trades) return [];
+    const names = new Map([...things, ...people].map(({ id, name }) => [id, name]));
+    const open = (action: VisitorTradeAction, says: string) =>
+      decideTrade(act, action).ok ? [offer(action, says, VISITOR_COMMONS, { action })] : [];
+    const declared = (kind: string | undefined) => amountKind(behavior, kind);
+    const unitsOf = (kind: string, count = 2) => {
+      const unit = declared(kind);
+      return unit ? (count === 1 ? unit.one : unit.many) : kind;
+    };
+    /** A plot's food and water, and each declared kind in someone's hands. */
+    const goodsOf = (who: string) => [
+      ...new Set([
+        "food",
+        "water",
+        ...heldAmounts(act.current, who).flatMap(({ resource }) =>
+          declared(resource!.kind) ? [resource!.kind] : [],
+        ),
+      ]),
+    ];
+    const held = (kind: string) => {
+      if (declared(kind)) return heldAmounts(act.current, personaId, kind)[0]?.resource?.quantity;
+      const holder = visitorTradeHolder(behavior, state, personaId, kind);
+      return state.entities.find(({ objectId }) => objectId === holder?.objectId)?.resource
+        ?.quantity;
+    };
+    const partners = [
+      ...things.filter(({ id, objectId, entity }) => entity.needs && id === String(objectId)),
+      ...people,
+    ];
+    return [
+      ...partners.flatMap(({ id, name }) =>
+        goodsOf(personaId).flatMap((give) => {
+          const most = held(give) ?? 1;
+          // What cannot be split is offered all together, so its quantity is not theirs to say.
+          const whole = declared(give)?.splits === false;
+          return goodsOf(id)
+            .filter((want) => want !== give)
+            .flatMap((want) => {
+              const some = {
+                kind: "trade-offer",
+                to: id,
+                give,
+                want,
+                ...(whole && { giveQuantity: most }),
+              } as const;
+              // Who may trade with whom does not turn on the amounts, except what one has to give.
+              if (!decideTrade(act, { giveQuantity: 1, ...some, wantQuantity: 1 }).ok) return [];
+              return [
+                offer(
+                  some,
+                  `offer ${name} ${whole ? "all" : "some"} of your ${unitsOf(give)} for some ${unitsOf(want)}`,
+                  VISITOR_COMMONS,
+                  { action: some },
+                  {
+                    ...(!whole && {
+                      giveQuantity: {
+                        kind: "amount",
+                        says: `how much ${unitsOf(give)} they offer to give`,
+                        most,
+                      },
+                    }),
+                    // What is asked for is bounded by no rule but being a whole number.
+                    wantQuantity: {
+                      kind: "amount",
+                      says: `how much ${unitsOf(want)} they ask for`,
+                      most: Number.MAX_SAFE_INTEGER,
+                    },
+                  },
+                ),
+              ];
+            });
+        }),
+      ),
+      ...state.trades.flatMap((trade) => {
+        if (!isVisitorTradeOffer(trade)) return [];
+        const { tradeId, give, want } = trade;
+        const goods = [give, want]
+          .map(({ kind, quantity }) => `${quantity} ${unitsOf(kind, quantity)}`)
+          .join(" for ");
+        if (trade.personaId === personaId)
+          return open({ kind: "trade-withdraw", tradeId }, `withdraw your offer of ${goods}`);
+        const from = names.get(trade.personaId) ?? "another visitor";
+        return [
+          ...open({ kind: "trade-accept", tradeId }, `accept the offer of ${goods} from ${from}`),
+          ...open({ kind: "trade-decline", tradeId }, `decline the offer of ${goods} from ${from}`),
+        ];
+      }),
+    ];
+  },
   // Trade actions need no commons policy or role: any joined visitor may trade a plot's goods.
   run(act, { commons }) {
-    const { personaId, spaceId, current, state } = act;
-    const visitor = {
-      personaId,
-      spaceId,
-      current,
-      policy: handsMap(act.installed, act.policy),
-      roles: act.request.authorityDecision.inputs.roles,
-    };
-    const decision = decideVisitorTrade(act.behavior.policy, state, visitor, commons);
+    const decision = decideTrade(act, commons);
     return decision.ok && "hands" in decision
       ? recordAmounts(act, decision)
       : recordFact(act, decision);

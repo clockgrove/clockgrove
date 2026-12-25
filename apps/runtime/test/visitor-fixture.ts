@@ -3,7 +3,7 @@ import {
   executeWorldCommand,
   type WorldCommandPorts,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import {
@@ -12,7 +12,10 @@ import {
   parseVisitorPolicy,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
-import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import {
+  type FixtureSource,
+  sha256Hex,
+} from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations } from "../../../scripts/database/lib.mjs";
@@ -47,6 +50,42 @@ const CARRYING_FACTS = [
   { subject: "beacon.chest", fact: "size", value: "hand" },
 ];
 
+/** Makes things of the lighthouse amounts, each a stack of units of a kind of its own. */
+export async function comeInAmounts(
+  { manifest, resources }: FixtureSource,
+  stacks: Readonly<Record<string, readonly [kind: string, quantity: number]>>,
+) {
+  const edit = async (list: "archetypes" | "policies", path: string, change: object) => {
+    const bytes = encodeResource({
+      ...(decodeResource(resources[path]!, path) as object),
+      ...change,
+    });
+    resources[path] = bytes;
+    manifest[list].find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  };
+  const type = "clockgrove.resource";
+  for (const [name, [kind, quantity]] of Object.entries(stacks)) {
+    const path = `archetypes/${name}.json`;
+    const { components } = decodeResource(resources[path]!, path) as { components: object };
+    const resource = { type, version: 1, state: { kind, quantity } };
+    await edit("archetypes", path, { components: { ...components, [type]: resource } });
+  }
+  const path = "policies/behavior.json";
+  const { policy } = decodeResource(resources[path]!, path) as { policy: object };
+  const kinds = Object.entries(stacks).map(([archetype, [kind]]) => ({
+    kind,
+    one: kind,
+    many: `${kind}s`,
+    mass: 10,
+    splits: true,
+    archetypeId: `beacon.${archetype}-kind@1`,
+  }));
+  await edit("policies", path, {
+    policy: { ...policy, trading: { schemaVersion: 1 }, amounts: { schemaVersion: 1, kinds } },
+  });
+}
+
 /** Share the installed policy between direct journal and native Worker journeys. */
 export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
   const carrying = asked === "dark-carrying";
@@ -55,45 +94,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
   const pebble = variant === "pebble-day" || variant === "pebble-dark";
   const dark = variant === "dark" || variant === "media";
   if (variant === "amounts") {
-    // The axe is a stack of twenty logs, and the hammer a purse of twelve coins.
-    const edit = async (list: "archetypes" | "policies", path: string, change: object) => {
-      const bytes = encodeResource({
-        ...(decodeResource(source.resources[path]!, path) as object),
-        ...change,
-      });
-      source.resources[path] = bytes;
-      source.manifest[list].find((entry: { path: string }) => entry.path === path).sha256 =
-        await sha256Hex(bytes);
-    };
-    const type = "clockgrove.resource";
-    for (const [name, kind, quantity] of [
-      ["axe-01", "log", 20],
-      ["hammer", "coin", 12],
-    ] as const) {
-      const path = `archetypes/${name}.json`;
-      const { components } = decodeResource(source.resources[path]!, path) as {
-        components: object;
-      };
-      const resource = { type, version: 1, state: { kind, quantity } };
-      await edit("archetypes", path, { components: { ...components, [type]: resource } });
-    }
-    const path = "policies/behavior.json";
-    const { policy } = decodeResource(source.resources[path]!, path) as { policy: object };
-    const kind = (one: string, archetype: string) => ({
-      kind: one,
-      one,
-      many: `${one}s`,
-      mass: 10,
-      splits: true,
-      archetypeId: `beacon.${archetype}-kind@1`,
-    });
-    await edit("policies", path, {
-      policy: {
-        ...policy,
-        trading: { schemaVersion: 1 },
-        amounts: { schemaVersion: 1, kinds: [kind("log", "axe-01"), kind("coin", "hammer")] },
-      },
-    });
+    await comeInAmounts(source, { "axe-01": ["log", 20], hammer: ["coin", 12] });
     source.manifest.expectedSeedProjectionHash =
       "fc7b2bb7c4dfe00792be39bb7b1e21ee478078edf229c688ce22452b318ae9c7";
   } else if (variant === "two-players") {
@@ -309,6 +310,7 @@ export async function visitorFixture(
     ordinary?: string,
     timelineId = target.timelineId,
     journal?: WorldCommandPorts["journal"],
+    visitorSpaceId?: SpaceId,
   ) => {
     const exit = typeof input === "string" ? input : undefined;
     const base = advanceCommand(world, key, 0n, expected);
@@ -338,6 +340,7 @@ export async function visitorFixture(
       executeWorldCommand(
         {
           ...commandRequest(provisioned, command),
+          ...(visitorSpaceId && { visitorSpaceId }),
           authorization: { ...authorization, principalId: actor.principalId },
           authorityDecision: allowDecision({
             ...target,

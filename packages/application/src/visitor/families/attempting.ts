@@ -40,6 +40,8 @@ import { WORLD_COMMAND_ID_STREAM } from "../../world-command/types.js";
 import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import type { VisitorFamily } from "../family.js";
+import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
+import { type VisitorOperands, withOperands } from "../operands.js";
 import { joined } from "../reading.js";
 
 export const VISITOR_REFEREE = "visitor.referee";
@@ -141,7 +143,6 @@ function unpairedMenu(context: Context, hints: Partial<VisitorRefereePair>) {
 interface Receipt {
   readonly callId: string;
   readonly alias: string;
-  readonly decision: string;
   readonly attribution: {
     readonly tenantId: string;
     readonly worldId: string;
@@ -150,25 +151,45 @@ interface Receipt {
     readonly actorId: string | null;
     readonly audience?: { readonly kind: string; readonly id: string };
   };
-  readonly attempts: readonly {
-    readonly model: string;
-    readonly inputTokens: number | null;
-    readonly outputTokens: number | null;
-    readonly costMicrousd: number | null;
-  }[];
   readonly costMicrousd: number | null;
 }
 
-type Reply = { readonly record: Receipt } & (
+type Reply = {
+  readonly record: Receipt;
+  /** The second call, which found in the player's words what the chosen act still takes. */
+  readonly operandsRecord?: Receipt;
+} & (
   | { readonly status: "completed"; readonly value: { readonly proposal: unknown } }
   | { readonly status: "failed"; readonly code?: string; readonly rejectedProposal?: unknown }
 );
+
+/** What a player's words alone are asked against: every act open to them, and what is around them. */
+export interface VisitorWordsMenu {
+  readonly acts: readonly VisitorOffer[];
+  readonly place: { readonly name: string; readonly description: string };
+  readonly exits: readonly { readonly name: string; readonly description: string }[];
+  readonly things: readonly (Named & { readonly description: string })[];
+  readonly people: readonly Named[];
+}
+
+function wordsMenu(scene: VisitorScene): VisitorWordsMenu {
+  const { act, place, exits, things, people } = scene;
+  return {
+    acts: act.offers(scene),
+    place,
+    exits,
+    things: things.map(({ id, name, description }) => ({ id, name, description })),
+    people,
+  };
+}
 
 /** The caller resolves visitor-facing handles before passing canonical IDs here. */
 export function prepareVisitorReferee(
   context: Context,
   call: { readonly alias: string; readonly callId: string; readonly action: string },
   hints: Partial<VisitorRefereePair> = {},
+  /** Given for words that name no thing: they may become any act it lists. */
+  menu?: VisitorWordsMenu,
 ) {
   const { action, alias, callId } = call;
   const { policy, current, visitor, lifecycle } = context;
@@ -213,6 +234,7 @@ export function prepareVisitorReferee(
             }),
           }
         : unpairedMenu(context, hints)),
+      ...(menu && { menu }),
     },
     ...(pair && { pair }),
     timelineId,
@@ -220,6 +242,23 @@ export function prepareVisitorReferee(
     revision,
   } as const;
 }
+
+/** The private record of one ruling: the words, what was chosen for them, and the call's receipt. */
+export interface RefereeEvidence {
+  readonly action: string;
+  pair?: VisitorRefereePair;
+  /** The act the model picked from the list. */
+  readonly chosen?: VisitorOffer["act"];
+  readonly receipt: Receipt;
+  /** The call that found what the act takes from the player's words, when it takes any. */
+  readonly operandsReceipt?: Receipt;
+}
+
+/** The receipts of a reply's calls, as the evidence keeps them. */
+const receiptsOf = ({ record, operandsRecord }: Reply) => ({
+  receipt: record,
+  ...(operandsRecord && { operandsReceipt: operandsRecord }),
+});
 
 type Prepared = Extract<ReturnType<typeof prepareVisitorReferee>, { ok: true }>;
 
@@ -232,17 +271,9 @@ export interface RecordedRefereeEffect {
   readonly simulationTime: string;
 }
 
-export function settleVisitorReferee(
-  context: Context,
-  prepared: Prepared,
-  reply: Reply,
-  eventId: EventId,
-) {
-  const { policy, current, visitor, lifecycle } = context;
+/** Refuses a receipt that is not this request's own, or a context it was not prepared in. */
+function verifyReply({ current, visitor }: Context, prepared: Prepared, { record }: Reply) {
   const { request } = prepared;
-  let { pair } = prepared;
-  let publicTargetId: ObjectId | undefined;
-  const { record } = reply;
   const a = record.attribution;
   if (
     record.callId !== request.callId ||
@@ -266,8 +297,79 @@ export function settleVisitorReferee(
     visitor.personaId !== request.personaId
   )
     throw new TypeError("Visitor referee settlement context does not match the prepared request.");
+}
 
-  const evidence = { action: request.action, ...(pair && { pair }), receipt: record };
+/** An act the player's words fit, though they leave out something it takes, or ask too much. */
+interface Unfit {
+  readonly offer: VisitorOffer;
+  readonly operands: Exclude<VisitorOperands, { given: unknown }>;
+}
+
+/** What the model chose of a words menu: an act of the list, or none. A strike or find is neither. */
+function chosenOf(
+  { request: { menu } }: Prepared,
+  reply: Reply,
+): VisitorOffer | Unfit | "none" | undefined {
+  if (!menu || reply.status !== "completed") return undefined;
+  const { proposal } = reply.value;
+  if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
+  if (proposal.kind === "none") return "none";
+  const offer =
+    proposal.kind === "act" && "offer" in proposal ? menu.acts[Number(proposal.offer)] : undefined;
+  if (!offer?.asks) return offer;
+  const operands = "operands" in proposal ? (proposal.operands as VisitorOperands) : undefined;
+  if (!operands) return undefined;
+  return "given" in operands ? withOperands(offer, operands.given) : { offer, operands };
+}
+
+const inWords = (parts: readonly string[], joint: string) =>
+  parts.length > 1 ? `${parts.slice(0, -1).join("; ")}; ${joint} ${parts.at(-1)}` : parts[0];
+
+/** The refusal of words that fit an act but leave out what it takes, or ask more than it could. */
+const unfit = ({ offer, operands }: Unfit) =>
+  refused({
+    code: "no-effect",
+    reason: `You could ${offer.says}, but your words ${
+      "over" in operands
+        ? `ask for too much. Say it again with ${inWords(operands.over, "and")}`
+        : `leave something out. Say it again with ${inWords(operands.missing, "and")}`
+    }.`,
+  });
+
+/** How many open acts a refusal names: enough to show the sort of thing, few enough to read. */
+const SUGGESTED = 4;
+
+/** The refusal of words that fit no act, naming a few of different kinds that are open now. */
+function fitsNone({ acts }: VisitorWordsMenu) {
+  const kinds = new Map<string, string>();
+  // Leaving is always open, and is no answer to someone looking for what to do here.
+  for (const { act, says } of acts)
+    if (act.kind !== "leave" && !kinds.has(act.kind)) kinds.set(act.kind, says);
+  const open = inWords([...kinds.values()].slice(0, SUGGESTED), "or");
+  const reason = "Nothing you can do here matches that.";
+  return refused({
+    code: "no-effect",
+    reason: open ? `${reason} You could ${open}.` : reason,
+  });
+}
+
+export function settleVisitorReferee(
+  context: Context,
+  prepared: Prepared,
+  reply: Reply,
+  eventId: EventId,
+) {
+  verifyReply(context, prepared, reply);
+  const { policy, current, visitor, lifecycle } = context;
+  const { request } = prepared;
+  const { state } = current;
+  let { pair } = prepared;
+  let publicTargetId: ObjectId | undefined;
+  const evidence: RefereeEvidence = {
+    action: request.action,
+    ...(pair && { pair }),
+    ...receiptsOf(reply),
+  };
   const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
   const unchanged = (reason: string, code?: string) =>
     ({
@@ -515,6 +617,11 @@ function refereeDeathEvents(
   return events;
 }
 
+const unavailable = {
+  code: "unavailable",
+  reason: "The referee is unavailable for this action.",
+};
+
 /** Finds what the visitor names and leaves the attempt to the referee, or says why it can't. */
 function prepare(
   act: VisitorAct,
@@ -527,17 +634,18 @@ function prepare(
   const target = targetId && resolve(targetId);
   if (target && !target.ok && target.code === "group") return refused(target);
   if (tool && !tool.ok && tool.code === "group") return refused(tool);
-  if (!act.referee)
-    return refused({
-      code: "unavailable",
-      reason: "The referee is unavailable for this action.",
-    });
+  if (!act.referee) return refused(unavailable);
   if (tool && !tool.ok) return refused(tool);
   if (target && !target.ok) return refused(target);
+  const { alias, words } = act.referee;
+  const alone = toolId === undefined && targetId === undefined;
+  if (alone && !words) return refused(unavailable);
+  const scene = alone && words && visitorScene(act, action, words.around);
   const prepared = prepareVisitorReferee(
     context,
-    { alias: act.referee.alias, action, callId: act.eventId },
+    { alias: alone && words ? words.alias : alias, action, callId: act.eventId },
     { ...(tool && { toolId: tool.objectId }), ...(target && { targetId: target.objectId }) },
+    scene ? wordsMenu(scene) : undefined,
   );
   if (!prepared.ok)
     return refused({
@@ -569,6 +677,8 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     };
     return joined({ referee, ...confirmation });
   },
+  // Its own strikes and finds are ruled by this step itself, beside the acts the others offer.
+  offers: () => [],
   run(act, { referee, confirmCommandId }) {
     const { spaceId, commandId } = act;
     const held = heldBy(act);
@@ -591,6 +701,30 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
         // The journal classifies dispatch failures as unavailable even for a more specific player refusal.
         visitorDenial: "unavailable",
       };
+    const { reply } = answer;
+    const chosen = chosenOf(prepared, reply);
+    // An act chosen for another room is not one for this room: that settles as a changed scene.
+    if (chosen === "none" || (chosen && spaceId === prepared.request.spaceId)) {
+      verifyReply(context, prepared, reply);
+      const { action, menu } = prepared.request;
+      const evidence: RefereeEvidence = { action, ...receiptsOf(reply) };
+      if (chosen === "none")
+        return { ...fitsNone(menu!), visitorDenial: "policy-denied", referee: evidence };
+      if ("operands" in chosen)
+        return {
+          ...unfit(chosen),
+          visitorDenial: "policy-denied",
+          referee: { ...evidence, chosen: chosen.offer.act },
+        };
+      // The act is the sender's own next command, judged then as any other they send. Here only the
+      // choice is recorded: it changes nothing and says nothing in the world.
+      return {
+        ...act.append(VISITOR_REFEREE, null, {
+          receipt: { chosen },
+        }),
+        referee: { ...evidence, chosen: chosen.act },
+      };
+    }
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
     if (transition) {
