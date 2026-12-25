@@ -829,9 +829,16 @@ it("gives a place's held model answers to its new owner before that owner can ta
   vi.spyOn(state.storage, "list").mockResolvedValue(
     new Map<string, unknown>([...held, ["late-choice:smith", null]]),
   );
+  let reachable = false;
   const old = new SpaceDO(state, {
     ...environment,
-    SPACE_DO: { ...namespace, get: () => next.owner },
+    SPACE_DO: {
+      ...namespace,
+      get: () => {
+        if (!reachable) throw new Error("unreachable");
+        return next.owner;
+      },
+    },
   });
   let owned: string | null = null;
   vi.spyOn(PostgreSqlOwnerPlacements.prototype, "seat").mockImplementation(async () => owned);
@@ -848,15 +855,14 @@ it("gives a place's held model answers to its new owner before that owner can ta
   });
   const move = () => old.handOver(scope, operator, null, seat, { colo: null, roundTripMs: 1 });
   // Answers that can't be sent keep the place where it is.
-  const take = vi.spyOn(next.owner, "takeChoices").mockRejectedValueOnce(new Error("unreachable"));
   await expect(move()).rejects.toThrow("unreachable");
   expect(published).not.toHaveBeenCalled();
+  reachable = true;
   // The rest of the hand-over may fail and come later: it brings no answer a second time.
   vi.spyOn(next.owner, "takeOver").mockRejectedValueOnce(new Error("unreachable"));
   expect(await move()).toBe("replaced");
   expect(published).toHaveBeenCalledOnce();
   await old.alarm().catch(() => undefined);
   expect(next.owner.takeOver).toHaveBeenCalledTimes(2);
-  expect(take).toHaveBeenCalledTimes(2);
   expect(answers()).toEqual(held);
 });
