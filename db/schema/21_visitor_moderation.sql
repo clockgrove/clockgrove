@@ -101,8 +101,9 @@ BEGIN
       FROM (SELECT body.row_key::jsonb AS visitor FROM clockgrove.partition_state_rows body
         WHERE body.tenant_id=NEW.tenant_id AND body.timeline_id=NEW.timeline_id
           AND body.partition_id=NEW.partition_id AND body.collection='visitor'
-          AND body.value->1 @> jsonb_build_array(jsonb_build_array('spaceId',
-            jsonb_build_array('string',NEW.payload->>'spaceId')))) AS standing
+          -- By equality: containment would find a room 'string' in every canonical string.
+          AND jsonb_build_array('spaceId',jsonb_build_array('string',NEW.payload->>'spaceId'))
+            IN (SELECT jsonb_array_elements(body.value->1))) AS standing
       WHERE visitor->>0<>NEW.principal_id
     ), listeners AS MATERIALIZED (
       SELECT m.principal_id,m.persona_id

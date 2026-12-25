@@ -23,12 +23,16 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { fixedPoint, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
+import {
+  fixedPoint,
+  visitorKey,
+  type WorldBehaviorPolicy,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   CANDIDATE_SOURCES,
   commonsVisitorMap,
   emptyVisitorSenses,
-  isBroughtObjectId,
   lookAsVisitor,
   mediaModality,
   PERCEIVABLE_EVENT_TYPES,
@@ -586,12 +590,15 @@ export async function readScenePerceptions(
   const unjoined = visitors && watching ? watcherPlace(visitors) : audience.spaceId;
   /** Null once the visitor left the world; undefined for an observer who never joined it. */
   const placeIn = (state: WorldState) =>
-    visitors ? visitorsOf(state).body(identity)?.spaceId : undefined;
+    visitors
+      ? state.visitors?.find((body) => visitorKey(body) === visitorKey(identity))?.spaceId
+      : undefined;
   const anchorIn = (state: WorldState): SpaceId => placeIn(state) ?? unjoined;
   /** What visitors hold, without what was withdrawn since from this place's past. */
   const holdingsIn = async (state: WorldState): Promise<readonly Possession[]> => {
-    const held = visitorsOf(state).held();
-    if (!visitors || !held.some(({ objectId }) => isBroughtObjectId(objectId))) return held;
+    const { held: all, isBrought } = visitorsOf(state);
+    const held = all();
+    if (!visitors || !held.some(({ objectId }) => isBrought(objectId))) return held;
     const gone = await withdrawnThings(client, authorization, scope);
     return held.filter(({ objectId }) => !gone.has(objectId));
   };
@@ -746,9 +753,6 @@ export async function readScenePerceptions(
     frames.push(gap);
     after = floor;
   }
-  let spaceId = unjoined;
-  // A guest who left perceives nothing until they join again.
-  let away = false;
   const observerId = `scene:${personaId}`;
   const hearings: {
     eventId: string;
@@ -808,10 +812,6 @@ export async function readScenePerceptions(
     {
       ...request,
       ...(after === previous ? {} : { cursor: position(after) }),
-      onOpen: (opening) => {
-        spaceId = anchorIn(opening);
-        away = request.after !== undefined && placeIn(opening) === null;
-      },
     },
   )) {
     if (!entry) {
@@ -826,7 +826,9 @@ export async function readScenePerceptions(
       event.principalId === principalId &&
       event.attribution.personaId === personaId &&
       event.attribution.worldMembershipId === worldMembershipId;
-    if (away && !ownVisit) continue;
+    const spaceId = anchorIn(at);
+    // A guest who left perceives nothing until they join again.
+    if (request.after !== undefined && placeIn(at) === null && !ownVisit) continue;
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     const visitor = observerIn(at, heard !== undefined);
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
@@ -985,11 +987,8 @@ export async function readScenePerceptions(
     }
     if (event.type === VISITOR_TRANSITION) {
       if (ownVisit) {
-        const visit = decodeVisitorTransition(event);
-        if (visit.kind === "joined") request.guestEvidence?.joined(event.partitionSequence);
-        const place = placeAfter(visit);
-        spaceId = place ?? unjoined;
-        away = request.after !== undefined && place === null;
+        if (decodeVisitorTransition(event).kind === "joined")
+          request.guestEvidence?.joined(event.partitionSequence);
       } else if (
         (request.after !== undefined || request.onVisibleTransition) &&
         event.attribution.personaId &&

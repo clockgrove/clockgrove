@@ -1,23 +1,42 @@
 // test-tier: 0
 // test-seconds: 4
 // test-claim: the release that made visitors world state writes a stored world the rows and hashes its
-//   own commands wrote, whichever form of state hash it carried, and refuses a changed one
+//   own commands wrote, whichever form of state hash it carried, and refuses a changed one; the
+//   snapshots and timelines cut before it still give their visitors
 
 import { readdirSync, readFileSync } from "node:fs";
 import {
+  compatibilityBeforeVisitors,
+  decodeForkRequest,
+  decodePartitionState,
+  encodePartitionSnapshot,
   encodePartitionState,
+  encodeSnapshotState,
+  type ForkResult,
+  forkManifestHash,
   legacyWorldStateHash,
   previousWorldStateHash,
   VISITOR_SENSE,
+  worldStateHash,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { type ArtifactId, decodeOpaqueId } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { WorldState } from "@clockgrove/domain";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
+  PostgreSqlSnapshotStore,
+  PostgreSqlTimelineForks,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { decodeStored, replaceStoredState, storedState } from "./stored-state.js";
+import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
-import type { DatabaseFixture } from "./world-fixture.js";
+import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 const migrations = new URL("../../../db/migrations/", import.meta.url);
 const release = readdirSync(migrations).find((name) =>
@@ -96,8 +115,186 @@ it("gives a stored world the visitors its journal tells of", async () => {
       });
     }
 
+    // Found after another thing, one whose ID is a word of the stored form is still found.
+    await sql(`SET session_replication_role=replica;
+      INSERT INTO clockgrove.events OVERRIDING SYSTEM VALUE
+        SELECT (jsonb_populate_record(e, jsonb_build_object(
+          'journal_position', (SELECT max(journal_position) + 1 FROM clockgrove.events),
+          'event_id', 'find-string', 'stream_sequence', s.covered_head_sequence + 1,
+          'partition_sequence', s.covered_head_sequence + 1, 'command_event_index', 99,
+          'payload', jsonb_set(e.payload, '{objectId}', '"string"')))).*
+        FROM clockgrove.events e, clockgrove.partition_states s
+       WHERE e.event_type = 'visitor.sense' AND e.payload->>'kind' = 'discovered';
+      UPDATE clockgrove.partition_states SET covered_head_sequence = covered_head_sequence + 1`);
+    await sql(replaceStoredState(partition, old));
+    await apply();
+    expect(decodeStored((await read()).stored).state.visitors?.[1]?.discoveries).toEqual([
+      "beacon.axe-01",
+      "string",
+    ]);
+
     const changed = { ...old, stateHash: "0".repeat(64) };
     await sql(replaceStoredState(partition, changed));
     await expect(apply()).rejects.toThrow(/does not match its hashes/u);
+  });
+});
+
+it("keeps the visitors of timelines and snapshots cut before the upgrade", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { sql, submit, identity, target, route, authorization } = await visitorFixture(
+      fixture,
+      "dark",
+    );
+    const privacyCeiling = {
+      version: 1,
+      allowedCategories: ["public_scene", "private_cognition"],
+    } as const;
+    const grants = ["command", "observe", "author", "inspect"].map((one) => `runtime:world-${one}`);
+    await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY['${grants.join("','")}'],
+      privacy_ceiling='${JSON.stringify(privacyCeiling)}' WHERE principal_id='reader'`);
+    const sense = (action: object) => [{ action }, null, identity, VISITOR_SENSE] as const;
+    await submit("join");
+    await submit("hear", ...sense({ kind: "listen" }));
+    await submit("light", ...sense({ kind: "light", target: "beacon.hammer" }));
+    const taken = await submit("take", { kind: "pickup", objectId: "beacon.hammer" }, 0n);
+    const cut = taken.events.at(-1)!.partitionSequence;
+    const contextOn = (timelineId: string, ceiling: object = privacyCeiling) =>
+      constructTrustedExecutionContext({
+        version: 1,
+        ...target,
+        timelineId,
+        spaceId: route.spaceId,
+        ...identity,
+        ...testPlayerCaller,
+        roles: ["member"],
+        grants,
+        privacyCeiling: ceiling,
+        correlationId: "upgrade",
+        requestId: "upgrade",
+        codeVersion: "test",
+        protocolVersion: 1,
+      });
+
+    await withClient(fixture.environment, async (client) => {
+      const artifacts = new PostgreSqlArtifactStore(client);
+      const snapshots = new PostgreSqlSnapshotStore(client);
+      const branches = new PostgreSqlBranchTimelines(client, { artifacts, decodeResource });
+      const owner = { submit: () => Promise.reject(new Error("unexpected rule command")) };
+      for (let remaining = cut; remaining > 0n; remaining--) {
+        const at = { scope: { ...target, ...route }, partitionSequence: cut };
+        if (!(await recordCommittedRuleFirings(client, artifacts, at, owner, false)).continue)
+          break;
+      }
+      const fork = (forkRequestId: string) =>
+        new PostgreSqlTimelineForks(client, { artifacts }).fork(
+          contextOn(target.timelineId),
+          decodeForkRequest({
+            version: 1,
+            tenantId: target.tenantId,
+            worldId: target.worldId,
+            parentTimelineId: target.timelineId,
+            forkRequestId,
+          }),
+        );
+
+      // The snapshot the release before took of this head.
+      const live = { ...target, partitionId: route.partitionId };
+      const committed = (await snapshots.readCommitted(authorization, live))!;
+      const document = decodePartitionState(committed.stored);
+      const { visitors, entities } = document.state;
+      expect(visitors).toMatchObject([{ ...identity, discoveries: ["beacon.axe-01"] }]);
+      const before = { ...document, state: forgetVisitors(document.state) };
+      const { scope, streamId, coveredPartitionSequence, coveredStreamSequence } = committed;
+      const old = encodeSnapshotState(before, encodePartitionState(before));
+      const compatibility = compatibilityBeforeVisitors(committed.packContentHash);
+      const covering = {
+        scope,
+        streamId,
+        coveredPartitionSequence,
+        coveredStreamSequence,
+        compatibility,
+      };
+      const artifact = await artifacts.put(authorization, {
+        ...scope,
+        artifactId: "snapshot-before-visitors" as ArtifactId,
+        bytes: encodePartitionSnapshot({ ...covering, stored: old }),
+        mediaType: "application/json",
+        privacyClass: "public_scene",
+        retentionClass: "durable",
+      });
+      await snapshots.record(authorization, {
+        ...covering,
+        snapshotId: `snapshot:${encodeURIComponent(live.timelineId)}:${encodeURIComponent(live.partitionId)}:${coveredPartitionSequence}`,
+        stateHash: old.stateHash,
+        artifactId: artifact.artifactId,
+        privacyClass: artifact.privacyClass,
+      });
+
+      /** The timeline as the release before cut it, with or without a snapshot to start from. */
+      const cutBefore = async ({ manifest, branchTimelineId }: ForkResult, pinned: boolean) => {
+        const branchStateHash = worldStateHash({ ...before.state, timelineId: branchTimelineId });
+        const { packContentHash: _pack, ...recorded } = compatibility;
+        const earlier = {
+          ...manifest,
+          partitionHeads: manifest.partitionHeads.map((head) => ({
+            ...head,
+            stateHash: old.stateHash,
+            branchStateHash,
+          })),
+          policyVersions: { ...manifest.policyVersions, compatibility: recorded },
+          baseSnapshots: pinned ? manifest.baseSnapshots : [],
+        };
+        await sql(`SET session_replication_role=replica;
+          UPDATE clockgrove.fork_manifests SET manifest='${JSON.stringify(earlier)}'::jsonb,
+            manifest_hash='${forkManifestHash(earlier)}' WHERE branch_timeline_id='${branchTimelineId}'`);
+      };
+      const holdsVisitors = async (timelineId: string) => {
+        const branch = { ...live, timelineId: decodeOpaqueId(timelineId, "TimelineId") };
+        const at = await branches.readHistoryStart(contextOn(timelineId), {
+          ...branch,
+          spaceId: route.spaceId,
+        });
+        expect(at?.state).toMatchObject({ visitors, entities });
+        const replay = await branches.verifyReplay(
+          contextOn(target.timelineId),
+          branch,
+          "diagnostic",
+        );
+        expect(replay).toMatchObject({ verified: true, replay: { state: { visitors } } });
+        return branch;
+      };
+      // The head has not moved since that snapshot, and a timeline is cut from it all the same.
+      const now = await fork("cut-now");
+      expect(now.manifest.baseSnapshots).toMatchObject([{ artifactId: artifact.artifactId }]);
+      const pinned = await fork("cut-before");
+      await cutBefore(pinned, true);
+      const unpinned = await fork("cut-before-unpinned");
+      await cutBefore(unpinned, false);
+      await holdsVisitors(unpinned.branchTimelineId);
+      // One nobody has acted on yet takes its first act, by a visitor who still holds the light.
+      for (const { branchTimelineId } of [now, pinned]) {
+        const branch = await holdsVisitors(branchTimelineId);
+        await branches.materialize(
+          contextOn(branchTimelineId, authorization.privacyCeiling),
+          branch,
+        );
+        const drop = { kind: "drop", objectId: "beacon.hammer" };
+        const { outcome } = await submit(
+          `drop-${branchTimelineId}`,
+          drop,
+          1n,
+          identity,
+          undefined,
+          branch.timelineId,
+        );
+        expect(outcome).toBe("committed");
+        const replay = await branches.verifyReplay(
+          contextOn(target.timelineId),
+          branch,
+          "diagnostic",
+        );
+        expect(replay).toMatchObject({ verified: true, replay: { state: { visitors } } });
+      }
+    });
   });
 });

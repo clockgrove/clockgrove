@@ -15,6 +15,8 @@ export const THRESHOLD_QUANTITIES = [
   "resource.quantity",
   /** 1 while a thing burns, else 0. */
   "thing.burning",
+  /** 1 while someone holds a thing, else 0. */
+  "thing.held",
 ] as const;
 export type ThresholdQuantity = (typeof THRESHOLD_QUANTITIES)[number];
 

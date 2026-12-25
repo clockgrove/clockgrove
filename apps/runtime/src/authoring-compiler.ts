@@ -7,7 +7,7 @@ import {
   type RuntimeAuthorizationScope,
 } from "@clockgrove/application";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { compileWorldChangeset, physicalWorldState } from "@clockgrove/domain";
+import { compileWorldChangeset, physicalWorldState, type WorldState } from "@clockgrove/domain";
 import { sha256Hex } from "@clockgrove/kernel";
 import { type ModelCallRecord, type ModelGateway, z } from "@clockgrove/model-gateway";
 import { type PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
@@ -22,6 +22,14 @@ export const AUTHORING_COMPILER_VERSION = "world-changeset@1";
 // The canonical-node transport preserves bigint revisions and quantities. The node is JSON text:
 // it nests to any depth, and a structured-output schema can be neither recursive nor untyped.
 export const AUTHORING_COMPILER_OUTPUT = z.strictObject({ changeset: z.string() });
+
+/**
+ * The world as an author may show it to a model: not who visits it, what each of them found, or what is
+ * in whose hands. A proposal is still validated against the world whole.
+ */
+export function authoringView({ visitors: _, ...world }: WorldState): WorldState {
+  return { ...world, entities: world.entities.map(({ heldBy: _held, ...thing }) => thing) };
+}
 
 /** Retrieve only authorized physical and installed authoring context, propose, then validate.
  * The caller owns durable evidence and changeset storage; this service performs no writes. */
@@ -62,7 +70,7 @@ export async function compileAuthoringRequest(options: {
   const world = physicalWorldState(owner.document.state);
   const catalog = installedChangesetCatalog(installed, options.commandCatalog);
   const context = {
-    world,
+    world: authoringView(world),
     pack: catalog.pack,
     commands: catalog.commands,
     commandEffects: catalog.commandEffects,
@@ -80,7 +88,7 @@ export async function compileAuthoringRequest(options: {
     },
   };
   const citations = [
-    { kind: "physical-world", hash: sha256Hex(canonicalBytes(world)) },
+    { kind: "physical-world", hash: sha256Hex(canonicalBytes(context.world)) },
     { kind: "installed-authoring", hash: sha256Hex(canonicalBytes(context)) },
   ];
   const system = [

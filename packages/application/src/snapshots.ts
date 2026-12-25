@@ -6,6 +6,7 @@ import {
   canonicalSerialize,
   RANDOM_CONTRACT_VERSION,
   sha256Hex,
+  withoutVisitorFacts,
   worldRegistryIdentity,
 } from "@clockgrove/kernel";
 
@@ -27,6 +28,7 @@ import {
   resumePartitionState,
   scheduleQueueHash,
   verifyDecodedState,
+  worldStateHashMatches,
 } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import { VISITOR_FACT_TYPES } from "./visitor/registered.js";
@@ -70,6 +72,23 @@ export function snapshotCompatibility(packContentHash: string): SnapshotCompatib
     packContentHash,
   };
 }
+
+/**
+ * What the releases before issue 2170 wrote for the same pack: the state without its visitors. Such a
+ * snapshot is no start for a replay, but it stays the base of the branches that pin it, whose visitors
+ * the journal tells of (`branchBaseState`).
+ */
+export function compatibilityBeforeVisitors(packContentHash: string): SnapshotCompatibility {
+  return {
+    ...snapshotCompatibility(packContentHash),
+    kernelRegistryHash: sha256Hex(canonicalBytes(worldRegistryIdentity())),
+  };
+}
+
+/** Whether `state` has the recorded hash, or had it before a state held its visitors. */
+export const matchesBeforeVisitors = (state: WorldState, recorded: string): boolean =>
+  worldStateHashMatches(state, recorded) ||
+  worldStateHashMatches(withoutVisitorFacts(state), recorded);
 
 /** A partition state as a snapshot holds it: the whole physical state in one hashed document. */
 export type SnapshotPartitionState = Omit<EncodedPartitionState, "rows">;
@@ -394,7 +413,8 @@ export function partitionSnapshotId(scope: WorldPartitionScope, covered: bigint)
  * Snapshots the committed head of a partition: reads it (or takes the read a caller already verified,
  * so the snapshot covers exactly that head), verifies it, stores it as one public artifact and appends
  * its row. Never inside a journal transaction, and never writes canonical state. A crash between the
- * artifact and the row is repaired by a retry, which reuses both derived IDs.
+ * artifact and the row is repaired by a retry, which reuses both derived IDs. A head that already has
+ * a snapshot from before its state held visitors keeps that one, which is returned.
  */
 export async function createPartitionSnapshot(
   authorization: RuntimeAuthorizationContext,
@@ -441,21 +461,33 @@ export async function createPartitionSnapshot(
     privacyClass: "public_scene",
     retentionClass: "durable",
   });
-  const ref = await ports.snapshots.record(
-    authorization,
-    {
-      snapshotId,
-      scope: committed.scope,
-      streamId: committed.streamId,
-      coveredPartitionSequence: committed.coveredPartitionSequence,
-      coveredStreamSequence: committed.coveredStreamSequence,
-      stateHash: physical.stateHash,
-      artifactId: artifact.artifactId,
-      privacyClass: artifact.privacyClass,
-      compatibility,
-    },
-    cognition,
-  );
+  const covering: SnapshotRef = {
+    snapshotId,
+    scope: committed.scope,
+    streamId: committed.streamId,
+    coveredPartitionSequence: committed.coveredPartitionSequence,
+    coveredStreamSequence: committed.coveredStreamSequence,
+    stateHash: physical.stateHash,
+    artifactId: artifact.artifactId,
+    privacyClass: artifact.privacyClass,
+    compatibility,
+  };
+  let ref: SnapshotRef;
+  try {
+    ref = await ports.snapshots.record(authorization, covering, cognition);
+  } catch (error) {
+    if (!(error instanceof SnapshotConflictError)) throw error;
+    const through = committed.coveredPartitionSequence;
+    const kept = (await ports.snapshots.list(authorization, scope, through)).at(-1);
+    const before = compatibilityBeforeVisitors(committed.packContentHash);
+    if (
+      kept?.snapshotId !== snapshotId ||
+      !isSnapshotCompatible(kept.compatibility, before) ||
+      !matchesBeforeVisitors(decoded.state, kept.stateHash)
+    )
+      throw error;
+    return kept;
+  }
   const point = { tenantId: scope.tenantId, worldId: scope.worldId, label: "written" } as const;
   recordMetric(ports.metrics, {
     ...point,
@@ -497,13 +529,15 @@ function rowView(ref: Omit<SnapshotRef, "snapshotId" | "artifactId" | "privacyCl
  * failure nothing is returned and no other snapshot is tried; callers choose full replay explicitly.
  * The snapshot's cognition record is verified and joined when the reader's ceiling reads it; without
  * it the document is the physical state, whose hash is the one replay compares. The document is
- * returned only; it never replaces the live projection.
+ * returned only; it never replaces the live projection. `current` is the compatibility set the caller
+ * can restore, today's unless given.
  */
 export async function loadPartitionSnapshot(
   authorization: RuntimeAuthorizationContext,
   ref: SnapshotRef,
   packContentHash: string,
   ports: Pick<PartitionSnapshotPorts, "artifacts" | "snapshots">,
+  current = snapshotCompatibility(packContentHash),
 ): Promise<{ readonly ref: SnapshotRef; readonly document: PartitionStateDocument }> {
   const { bytes } = await ports.artifacts.get(authorization, {
     ...ref.scope,
@@ -513,11 +547,7 @@ export async function loadPartitionSnapshot(
   if (rowView(ref) !== rowView({ ...content, stateHash: content.stored.stateHash })) {
     throw new SnapshotIntegrityError(ref.snapshotId, "row-mismatch");
   }
-  requireSnapshotCompatibility(
-    ref.snapshotId,
-    ref.compatibility,
-    snapshotCompatibility(packContentHash),
-  );
+  requireSnapshotCompatibility(ref.snapshotId, ref.compatibility, current);
   const cognition = await ports.snapshots.readCognition(authorization, ref);
   if (cognition === undefined) return { ref, document };
   try {

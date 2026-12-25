@@ -3,11 +3,12 @@
 // test-claim: Over a long random run of guest acts the live world, its replay from birth, its replay
 //   from a snapshot and a timeline cut from any point hold the visitors, held things, flames and
 //   finds the per-visitor replay gave, and what a visitor changed reads the same to another visitor,
-//   to a character's act and to a rule, and who has died stays while any visitor knows of them
+//   to a character's act and to a rule, a pack's thing is never taken for a brought one, and who has died stays while any visitor knows of them
 
 import type { ObjectId, TimelineId } from "@clockgrove/contracts";
 import { createWorldState, type VisitorIdentity, type WorldState } from "@clockgrove/domain";
 import {
+  BROUGHT_ARCHETYPES,
   evaluateRules,
   LiveWorld,
   recordDiscovery,
@@ -494,24 +495,16 @@ it("gives another visitor, a character's act and a rule the one value a visitor 
     heldBy: { kind: "persona", personaId: ada.personaId },
   });
 
-  // Another visitor sees it burn, and cannot take it from the hand that holds it.
-  expect(visitorView(place.state, bob, []).senses.burning).toEqual(["lamp"]);
-  const grab = { action: { kind: "pickup", objectId: "lamp" } };
-  expect((await place.act("visitor.mobility", grab, bob)).outcome).toBe("rejected");
-  // Nor can a character put it away while that hand holds it.
-  const put = await place.act("containment.put", { objectId: "lamp", containerId: "bag" });
-  expect(put.stableResult).toMatchObject({ refusal: { check: "containment.possession" } });
-
-  const kindled = {
+  const watching = (quantity: string, direction: string) => ({
     schemaVersion: 1,
-    id: "test.kindled",
+    id: "test.watching",
     version: 1,
     trigger: {
       kind: "threshold",
       objectId: null,
-      quantity: "thing.burning",
-      direction: "rising",
-      value: 1n,
+      quantity,
+      direction,
+      value: direction === "rising" ? 1n : 0n,
     },
     bindings: [],
     condition: null,
@@ -523,20 +516,62 @@ it("gives another visitor, a character's act and a rule the one value a visitor 
       },
     ],
     budget: { maxFanout: 4, maxDepth: 4, cooldownMs: 0n },
-  };
+  });
   const at = unlit.simulationTime;
-  const fired = (before: WorldState, after: WorldState) =>
+  const fired = (rule: object, before: WorldState, after: WorldState) =>
     evaluateRules({
-      rules: [kindled],
+      rules: [rule],
       catalog: [{ type: "world.notify", version: 1 }],
       transition: { from: at, to: at, before, after, events: [] },
       cooldowns: [],
       depth: 0,
     });
-  expect(fired(unlit, place.state)).toMatchObject({
-    ok: true,
-    result: { intents: [{ payload: { who: "lamp" } }] },
+  const ofLamp = { ok: true, result: { intents: [{ payload: { who: "lamp" } }] } };
+
+  // Whose hand it is in: another visitor, a character and a rule each act on that one fact.
+  const grab = { action: { kind: "pickup", objectId: "lamp" } };
+  const putAway = () => place.act("containment.put", { objectId: "lamp", containerId: "bag" });
+  const held = place.state;
+  expect(visitorView(held, bob, []).possessions).toEqual([
+    { objectId: "lamp", holder: lamp.heldBy },
+  ]);
+  expect((await place.act("visitor.mobility", grab, bob)).outcome).toBe("rejected");
+  expect((await putAway()).stableResult).toMatchObject({
+    refusal: { check: "containment.possession" },
   });
+  expect(fired(watching("thing.held", "rising"), unlit, held)).toMatchObject(ofLamp);
+  // Put down, it is free to all three.
+  await place.act("visitor.mobility", { action: { kind: "drop", objectId: "lamp" } }, ada);
+  const freed = place.state;
+  expect(visitorView(freed, bob, []).possessions).toEqual([]);
+  expect(fired(watching("thing.held", "falling"), held, freed)).toMatchObject(ofLamp);
+  expect((await putAway()).outcome).toBe("committed");
+  const unpack = { kind: "removeFromContainer", objectId: "lamp", containerId: "bag" };
+  expect((await place.act("visitor.mobility", { action: unpack }, bob)).outcome).toBe("committed");
+
+  // That it burns: the same row again, still so once it changed hands.
+  expect(visitorView(held, bob, []).senses.burning).toEqual(["lamp"]);
+  expect(fired(watching("thing.burning", "rising"), unlit, held)).toMatchObject(ofLamp);
+  expect(visitorView(place.state, ada, []).senses.burning).toEqual(["lamp"]);
+});
+
+it("keeps a held thing held though its ID looks like one a player brought", () => {
+  const objectId = `brought.${"0123456789abcdef".repeat(2)}` as ObjectId;
+  const holder = { kind: "persona", personaId: ada.personaId } as const;
+  const named = (archetypeId: string) =>
+    createWorldState({
+      ...birth,
+      entities: birth.entities.map((entity) =>
+        entity.objectId === "stone" ? { ...entity, objectId, archetypeId, heldBy: holder } : entity,
+      ),
+    });
+  const seen = (state: WorldState, brought: { objectId: string }[]) =>
+    visitorView(state, bob, brought, LiveWorld.from(state).visitors).possessions;
+  expect(seen(named("reference.weather@1"), [])).toEqual([{ objectId, holder }]);
+  // One a player did bring is gone once it was withdrawn.
+  const photo = named(BROUGHT_ARCHETYPES.photo);
+  expect(seen(photo, [])).toEqual([]);
+  expect(seen(photo, [{ objectId }])).toEqual([{ objectId, holder }]);
 });
 
 it("keeps the dead a visitor elsewhere still knows of among the world's things", async () => {

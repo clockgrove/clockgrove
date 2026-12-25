@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 4
 // test-claim: What a visitor holds in a closed hand and what they alone found, now rows of the
-//   world's state, are in no answer another visitor is given
+//   world's state, are in no answer another visitor is given and in no author's prompt
 
 import { VISITOR_SENSE } from "@clockgrove/application";
 import { decodeOpaqueId, NO_SCENE_INTEREST } from "@clockgrove/contracts";
@@ -14,6 +14,7 @@ import {
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { compileAuthoringRequest } from "../src/authoring-compiler.js";
 import { readGuestPerceptions, readVisitorPage } from "../src/guest-perceptions.js";
 import {
   PostgreSqlAwaySummaryReader,
@@ -138,6 +139,34 @@ it("answers another visitor without what is held or was found", async () => {
     for (const value of ["beacon.hammer", PLANTED.found]) expect(own).toContain(value);
     for (const value of ["heldBy", "beacon.desk", finder.worldMembershipId])
       expect(rows).toContain(value);
+    // What an author's request shows a model holds the things, and nothing of who visits.
+    let prompt = "";
+    await sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author')
+      WHERE principal_id='alice'`);
+    await withClient(fixture.environment, (client: PostgreSqlClient) =>
+      compileAuthoringRequest({
+        client,
+        author: constructTrustedExecutionContext({
+          ...contextOf(other),
+          grants: ["runtime:world-author"],
+        }),
+        scope,
+        gateway: {
+          generateObject: async ({ system }: { system: string }) => {
+            prompt = system;
+            return { status: "failed", code: "refused", record: {} };
+          },
+        } as never,
+        alias: "compiler",
+        runId: "secrets",
+        request: "Move the desk.",
+        commandCatalog: { commands: [], commandEffects: [] },
+      }),
+    );
+    expect(prompt).toContain("beacon.hammer");
+    for (const value of [finder.worldMembershipId, finder.personaId, "heldBy", "discoveries"])
+      expect(prompt, value).not.toContain(value);
+
     // The other visitor was told the finder is there, and what they said, but none of the rest.
     expect(text(answers)).toContain("Hello again");
     for (const value of [...planted, finder.worldMembershipId, "heldBy", "discoveries"])

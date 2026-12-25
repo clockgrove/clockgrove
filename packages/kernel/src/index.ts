@@ -78,6 +78,7 @@ export {
   visitorRoute,
   visitorsOf,
   type WorldVisitors,
+  withoutVisitorFacts,
 } from "./visitor/bodies.js";
 export { heldByCharacter, isCharacter } from "./visitor/characters.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";

@@ -1603,12 +1603,7 @@ export class PostgreSqlBranchTimelines {
     to: bigint,
     ruleReplay = false,
   ) {
-    const ports = {
-      ...this.ports(scope),
-      ...(ruleReplay
-        ? { events: new PostgreSqlRuleReplayReader(this.client, authorization, scope.worldId) }
-        : {}),
-    };
+    const ports = this.ports(scope);
     const base = await branchBaseState(authorization, scope, record, ports, {
       requireExactSnapshot: true,
     });
@@ -1616,7 +1611,12 @@ export class PostgreSqlBranchTimelines {
       scope,
       { state: base.branchState, coveredPartitionSequence: base.base.coveredPartitionSequence },
       to,
-      ports,
+      ruleReplay
+        ? {
+            ...ports,
+            events: new PostgreSqlRuleReplayReader(this.client, authorization, scope.worldId),
+          }
+        : ports,
     );
   }
 

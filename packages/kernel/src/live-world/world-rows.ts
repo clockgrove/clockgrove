@@ -13,6 +13,7 @@ import {
   type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
+import { isBroughtArchetype } from "../brought.js";
 import { byId, possessionOf, type WorldVisitors } from "../visitor/bodies.js";
 import { fingerprintOfRows } from "./fingerprint.js";
 import {
@@ -1149,6 +1150,7 @@ export class LiveWorld implements LiveRows<WorldState> {
     heldBy: (holders) =>
       this.#possessions([...new Set(holders)].flatMap((id) => this.#indexes.keys("hands", id))),
     burning: () => this.#indexes.keys("burning", "burning").sort() as ObjectId[],
+    isBrought: (objectId) => isBroughtArchetype(this.thing(objectId)?.archetypeId ?? ""),
   };
 
   readonly #body = (key: string) => this.#rows.value("visitor", key) as VisitorBody;

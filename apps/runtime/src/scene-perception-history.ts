@@ -59,8 +59,6 @@ export async function* sceneHistory(
   head: bigint,
   request: SceneFeedRequest & {
     readonly firstEventIsVisitor?: boolean;
-    /** Told the state as it stood at `after`, unless a gap hides it. */
-    readonly onOpen?: (state: WorldState) => void;
   },
   onComplete?: (state: WorldState) => void,
 ) {
@@ -133,15 +131,7 @@ export async function* sceneHistory(
   }
   // Row-level security hides private entries. Their positions are holes in a public read,
   // so verify each visible envelope without requiring consecutive sequence numbers.
-  let opened = false;
-  const open = () => {
-    if (!opened) request.onOpen?.(state);
-    opened = true;
-  };
-  if (through >= head) {
-    open();
-    return onComplete?.(state);
-  }
+  if (through >= head) return onComplete?.(state);
   const range = { from: through + 1n, to: head };
   const decode = (bytes: Uint8Array): StoredEvent =>
     decodeEventBytes(bytes, actorDecodeOptions(bytes));
@@ -167,7 +157,6 @@ export async function* sceneHistory(
       throw new JournalReadIntegrityError("malformed-event", event.eventId);
     if (computePayloadHash(event.payload) !== event.payloadHash)
       throw new JournalReadIntegrityError("payload-hash-mismatch", event.eventId);
-    if (event.partitionSequence > after) open();
     through = event.partitionSequence;
     let kernelEvent: WorldEvent | undefined;
     if (physical.has(event.type)) {
@@ -180,7 +169,6 @@ export async function* sceneHistory(
     if (through > after && (kernelEvent !== undefined || isShown(event)))
       yield { state, event, kernelEvent };
   }
-  open();
   onComplete?.(state);
 }
 

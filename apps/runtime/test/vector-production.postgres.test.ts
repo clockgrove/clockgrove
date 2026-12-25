@@ -667,7 +667,8 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
           (tenant_id,pack_id,pack_version,resource_kind,resource_id,resource_version,path,sha256,content)
         SELECT 'tenant-a','pack','1','policies','visitor',1,'policies/visitor.json',encode(sha256(content),'hex'),content
         FROM (SELECT convert_to('{"type":"clockgrove.visitor-policy","entities":[
-          {"id":"snack-dish","name":"Platter","group":"dishes","discoverBy":"touch"}
+          {"id":"snack-dish","name":"Platter","group":"dishes","discoverBy":"touch"},
+          {"id":"string","name":"Twine","discoverBy":"touch"}
         ]}','UTF8') AS content) policy;
         INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
           VALUES ('tenant-a','session-m3','principal-a','persona-a');
@@ -701,6 +702,17 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
       expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
       await recordFinder("principal-a", "persona-a", "another-dish");
       expect(await exact(participant, "session-m3", "Platter")).toEqual([]);
+      // A thing whose ID is a word of the stored form is found no sooner than any other.
+      const believeOf = (subject: string) =>
+        sql(`SET session_replication_role=replica;
+          UPDATE clockgrove.cognitive_events
+             SET payload=jsonb_set(payload,'{proposition,subject}','"${subject}"')
+           WHERE event_id IN (SELECT event_id FROM clockgrove.cognitive_search WHERE source_id='belief-x')`);
+      await believeOf("string");
+      expect(await exact(participant, "session-m3", "Twine")).toEqual([]);
+      await recordFinder("principal-a", "persona-a", "string");
+      expect(await exact(participant, "session-m3", "Twine")).toEqual([{ id: "belief-x" }]);
+      await believeOf("snack-dish");
       await recordFinder("principal-a", "persona-a");
       expect(await exact(reader, "session-m2", "snack-dish")).toEqual([{ id: "belief-x" }]);
       expect(await exact(reader, "session-m2", "Platter")).toEqual([]);

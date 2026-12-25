@@ -325,8 +325,9 @@ CREATE FUNCTION clockgrove.turn_exact_candidates(t text,sid text,tokens text[],r
      JOIN clockgrove.partition_state_rows body ON body.tenant_id=t AND body.timeline_id=s.timeline_id
       AND body.partition_id=s.partition_id AND body.collection='visitor'
       AND body.row_key::jsonb->>0=p.principal_id AND body.row_key::jsonb->>2=p.persona_id
-     WHERE body.value->1 @> jsonb_build_array(jsonb_build_array('discoveries',jsonb_build_array('array',
-        jsonb_build_array(jsonb_build_array('string',entity->>'id')))))
+     -- By equality: containment would find the id 'string' in every canonical string.
+     WHERE jsonb_build_array('string',entity->>'id') IN (SELECT jsonb_array_elements(member #> '{1,1}')
+        FROM jsonb_array_elements(body.value->1) AS member WHERE member->>0='discoveries')
       AND clockgrove.visitor_authorized(t,s.world_id,s.timeline_id,s.partition_id,s.space_id,
         body.row_key::jsonb->>1,p.persona_id)
     )))

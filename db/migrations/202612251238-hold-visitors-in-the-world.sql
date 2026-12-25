@@ -79,7 +79,8 @@ BEGIN
     ('asset-binding', 'assetBindings', NULL), ('surface-carried', 'surfaces', 'carried')
   ) AS places (collection, member, field)
   LOOP
-    CONTINUE WHEN NOT pg_temp.member(v_header, 'rowed')->1 @> jsonb_build_array(jsonb_build_array('string', v_place.collection));
+    CONTINUE WHEN jsonb_build_array('string', v_place.collection) NOT IN (
+      SELECT jsonb_array_elements(pg_temp.member(v_header, 'rowed')->1));
     SELECT jsonb_build_array('array', coalesce(jsonb_agg(held.value
              ORDER BY (rank.value->>1)::bigint, pg_temp.utf16(held.row_key)), '[]'::jsonb)) INTO v_items
       FROM clockgrove.partition_state_rows AS held
@@ -156,12 +157,12 @@ BEGIN
           UPDATE pg_temp.bodies SET crossed = crossed || jsonb_build_array(way)
             FROM (SELECT pg_temp.strings('exit', v_event.payload->>'exit', 'fromSpaceId',
               v_event.payload->>'fromSpaceId', 'spaceId', v_event.payload->>'spaceId') AS way) AS gone
-           WHERE row_key = v_key AND NOT crossed @> jsonb_build_array(way);
+           WHERE row_key = v_key AND way NOT IN (SELECT jsonb_array_elements(crossed));
         END IF;
       ELSIF v_event.event_type = 'visitor.sense' AND v_event.payload->>'kind' = 'discovered' THEN
         UPDATE pg_temp.bodies SET finds = finds || jsonb_build_array(thing)
           FROM (SELECT jsonb_build_array('string', v_event.payload->>'objectId') AS thing) AS seen
-         WHERE row_key = v_key AND NOT finds @> jsonb_build_array(thing);
+         WHERE row_key = v_key AND thing NOT IN (SELECT jsonb_array_elements(finds));
       ELSIF v_event.event_type = 'visitor.sense' THEN
         INSERT INTO pg_temp.changed VALUES (v_event.payload->>'objectId', 'burning',
             CASE WHEN (v_event.payload->>'burning')::boolean THEN '["boolean", true]'::jsonb END)
@@ -410,8 +411,9 @@ BEGIN
       FROM (SELECT body.row_key::jsonb AS visitor FROM clockgrove.partition_state_rows body
         WHERE body.tenant_id=NEW.tenant_id AND body.timeline_id=NEW.timeline_id
           AND body.partition_id=NEW.partition_id AND body.collection='visitor'
-          AND body.value->1 @> jsonb_build_array(jsonb_build_array('spaceId',
-            jsonb_build_array('string',NEW.payload->>'spaceId')))) AS standing
+          -- By equality: containment would find a room 'string' in every canonical string.
+          AND jsonb_build_array('spaceId',jsonb_build_array('string',NEW.payload->>'spaceId'))
+            IN (SELECT jsonb_array_elements(body.value->1))) AS standing
       WHERE visitor->>0<>NEW.principal_id
     ), listeners AS MATERIALIZED (
       SELECT m.principal_id,m.persona_id
@@ -492,8 +494,9 @@ CREATE OR REPLACE FUNCTION clockgrove.turn_exact_candidates(t text,sid text,toke
      JOIN clockgrove.partition_state_rows body ON body.tenant_id=t AND body.timeline_id=s.timeline_id
       AND body.partition_id=s.partition_id AND body.collection='visitor'
       AND body.row_key::jsonb->>0=p.principal_id AND body.row_key::jsonb->>2=p.persona_id
-     WHERE body.value->1 @> jsonb_build_array(jsonb_build_array('discoveries',jsonb_build_array('array',
-        jsonb_build_array(jsonb_build_array('string',entity->>'id')))))
+     -- By equality: containment would find the id 'string' in every canonical string.
+     WHERE jsonb_build_array('string',entity->>'id') IN (SELECT jsonb_array_elements(member #> '{1,1}')
+        FROM jsonb_array_elements(body.value->1) AS member WHERE member->>0='discoveries')
       AND clockgrove.visitor_authorized(t,s.world_id,s.timeline_id,s.partition_id,s.space_id,
         body.row_key::jsonb->>1,p.persona_id)
     )))

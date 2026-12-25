@@ -9,6 +9,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { isBroughtArchetype } from "../brought.js";
 import {
   placeAfter,
   placeBefore,
@@ -34,6 +35,8 @@ export interface WorldVisitors {
   /** What the personas and characters `holders` name hold, in ID order. */
   readonly heldBy: (holders: Iterable<string>) => readonly Possession[];
   readonly burning: () => readonly ObjectId[];
+  /** Whether a player brought this thing in, as its archetype says: a pack may name its things anything. */
+  readonly isBrought: (objectId: string) => boolean;
 }
 
 export const holderId = (holder: Holder): string =>
@@ -69,6 +72,10 @@ function walk({ visitors: bodies = [], entities }: WorldState): WorldVisitors {
       return held.filter(({ holder }) => wanted.has(holderId(holder)));
     },
     burning: () => burning,
+    isBrought: (id) =>
+      entities.some(
+        ({ objectId, archetypeId }) => objectId === id && isBroughtArchetype(archetypeId),
+      ),
   };
 }
 
@@ -213,6 +220,17 @@ export function recordHolder(
   return withThing(state, objectId, ({ heldBy: _, ...thing }) =>
     holder === null ? thing : { ...thing, heldBy: holder },
   );
+}
+
+/**
+ * The state as releases before issue 2170 held it, with nothing of its visitors: what those releases
+ * hashed, so a hash they recorded is checked against it.
+ */
+export function withoutVisitorFacts({ visitors: _, ...state }: WorldState): WorldState {
+  return {
+    ...state,
+    entities: state.entities.map(({ heldBy: _held, burning: _lit, ...thing }) => thing),
+  };
 }
 
 /** Whether a visitor has a place now: one who left the world has none until they join again. */

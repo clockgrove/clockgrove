@@ -146,7 +146,8 @@ export class PlaceVisitors {
 
   /** Everything held here, in ID order. */
   get possessions(): Holdings["possessions"] {
-    return heldHere(this.world.visitors.held(), this.#brought);
+    const { visitors } = this.world;
+    return heldHere(visitors.held(), this.#brought, visitors);
   }
 
   get brought(): readonly Brought[] {

@@ -12,7 +12,6 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
-  isBroughtObjectId,
   type Possession,
   placeBody,
   recordDiscovery,
@@ -82,10 +81,13 @@ type Brought = readonly { readonly objectId: string }[];
  * `held` without the things withdrawn since: a branch keeps what its cut held, but a deleted photo or
  * recording is gone from its past too. `brought` lists the ones that are not.
  */
-export function heldHere(held: readonly Possession[], brought: Brought): readonly Possession[] {
-  if (!held.some(({ objectId }) => isBroughtObjectId(objectId))) return held;
+export function heldHere(
+  held: readonly Possession[],
+  brought: Brought,
+  { isBrought }: Pick<WorldVisitors, "isBrought">,
+): readonly Possession[] {
   const kept = new Set(brought.map(({ objectId }) => objectId));
-  return held.filter(({ objectId }) => !isBroughtObjectId(objectId) || kept.has(objectId));
+  return held.filter(({ objectId }) => kept.has(objectId) || !isBrought(objectId));
 }
 
 /** A visitor whose view is taken. One invited only to watch never joins, and sees from `watchesFrom`. */
@@ -131,6 +133,7 @@ export function visitorView(
     possessions: heldHere(
       [...held.values()].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)),
       brought,
+      visitors,
     ),
   };
 }

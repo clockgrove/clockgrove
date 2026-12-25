@@ -24,9 +24,6 @@ export function broughtObjectId(item: string): ObjectId {
   return decodeOpaqueId(`brought.${digest}`, "ObjectId");
 }
 
-/** Whether an ID is one `broughtObjectId` gives. */
-export const isBroughtObjectId = (objectId: string) => /^brought\.[0-9a-f]{32}$/u.test(objectId);
-
 /** The rule that takes a kind, if the world takes it at all. */
 export function bringingRule(bringing: BringingPolicy | undefined, kind: BroughtKind) {
   if (!bringing || bringing.level === "off") return;
