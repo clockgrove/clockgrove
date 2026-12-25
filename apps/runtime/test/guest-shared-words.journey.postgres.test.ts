@@ -124,6 +124,20 @@ const lighthouse = {
       },
     ],
   },
+  lifting: {
+    words: "Keeper, take one end of that hammer with me.",
+    picks: act("lift", { objectId: "beacon.hammer", personId: "beacon.master" }),
+    // It takes three, so both have agreed and it stays down.
+    records: [
+      { type: "lift.asked", payload: {} },
+      { type: "lift.answered", payload: {} },
+    ],
+  },
+  knowing: {
+    words: "Is there anything scratched on that desk worth learning?",
+    picks: act("read", { objectId: "beacon.desk" }),
+    records: [{ type: "person.learned", payload: {} }],
+  },
   putting: {
     words: "Stow it in the sea chest.",
     picks: act("put", { objectId: "beacon.axe-01", containerId: "beacon.chest" }),
@@ -428,6 +442,7 @@ it("turns a guest's own words into one act of every family, or none", {
   const world = await start("hall", true, undefined, {
     refereeScript,
     stacks: { "axe-01": ["log", 20] },
+    facts: [{ subject: "beacon.hammer", fact: "people", value: 3 }],
     policy: (policy) => ({
       games: [
         {
@@ -448,6 +463,14 @@ it("turns a guest's own words into one act of every family, or none", {
           ],
         },
       ],
+      knowHow: [
+        {
+          id: "knots",
+          name: "tying knots",
+          opens: [{ use: "pry", targetId: "beacon.chest" }],
+          readIn: ["beacon.desk"],
+        },
+      ],
       bringing: {
         level: "words",
         photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 9 },
@@ -460,7 +483,7 @@ it("turns a guest's own words into one act of every family, or none", {
             : item.id === "beacon.glass"
               ? { ...item, light: true }
               : item.id === "beacon.master"
-                ? { ...item, manner: { heeds: ["take"] } }
+                ? { ...item, manner: { heeds: ["take", "lift"] } }
                 : item,
       ),
     }),

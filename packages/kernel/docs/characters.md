@@ -51,6 +51,7 @@ something that stays cannot be led out. Of an animal they have not found, a visi
 - `{kind:"take", objectId}` or `{kind:"drop", objectId}`
 - `{kind:"give", objectId, recipient}`
 - `{kind:"use", toolId, targetId, use}`, with `strike`, `pry`, `open` or `consume`
+- `{kind:"teach", knowHow}`: it [teaches](../../domain/docs/people.md#know-how) the asker, as `taught` says
 
 The character does only what its `manner.heeds` lists, never parts with what `keeps`
 lists, and does nothing irreversible. The act is judged as the asker's own,
@@ -123,6 +124,7 @@ read. A character never answers what it missed.
 | `character.turn` | `towardId` | the thing is not in the character's room |
 | `character.call` | `text`, at most 512 characters | |
 | `character.go` | `toSpaceId`, `reason` | no open exit of its room leads there; it is on a lead or has promised to go; it, or whoever it leads, cannot take the way ([leading](#leading)), or the mobility policy keeps something they take in the room |
+| `character.teach`, `character.lift`, `character.let-go` | `knowHow`, `toId`; `objectId`, `personId`; none | the rules of [people](../../domain/docs/people.md) refuse it |
 | `portal.open`, `portal.close` | `portalId` | the door is not in the character's room |
 
 A rule may name any catalogued command. Each runs as the character; a gone, dead or carried one is refused. `character.go` crosses one room by the visitor policy's ways, without closed rooms and ways that take two people. It ends its walk and records `character.left` and `character.arrived`. What it holds and whoever it leads go too
@@ -145,4 +147,4 @@ A character stays while a [player](../../../docs/world-and-play.md#player) talks
 
 Whispers, emotes and a member's private Talk open none.
 
-[word-budget]: # (1236)
+[word-budget]: # (1270)
