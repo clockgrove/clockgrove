@@ -30,7 +30,8 @@ world, since nobody plays in it.
 Each kind of act has a length. The defaults are the `lengths` of each
 [family of act](../../packages/kernel/docs/visitor-families.md), and a pack's
 [`actLengths`](../../packages/world-pack-sdk/docs/visitors.md#act-lengths-and-what-rouses-a-player)
-changes them, except for talk, sounds, showing, listening and touching, which never take time.
+changes them, except for talk, sounds, showing, listening, touching and a game's acts, which never
+take time.
 
 | What | Takes |
 | --- | --- |
@@ -47,7 +48,7 @@ sending the same command again waits for the same act; a guest's tool answers `p
 `retry` that `shared_retry` takes. An act that follows waits too, and so does
 a player's look. An act that takes no time also answers once the work due before it, and the rules it
 set off, are done. What a restart leaves undone, also past the last deadline, is lived through by the
-world's alarm, or before the next act.
+world's alarm, or before the next act or look, the rules of its last step included.
 
 ## Waiting
 

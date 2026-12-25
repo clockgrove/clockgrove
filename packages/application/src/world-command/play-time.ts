@@ -70,8 +70,8 @@ export function visitorActKind(type: string, payload: unknown): string {
 
 /**
  * Where time moves with play, an accepted act takes the clock on by its length, in the act's own
- * transaction. A refusal, and an act that takes no time, leaves it alone. The world lives through the
- * time in due-work steps of its own.
+ * transaction. A refusal, and an act that takes no time, leaves it alone, and so does any act once a
+ * game's ending stopped it. The world lives through the time in due-work steps of its own.
  */
 export function takingTime(
   request: JournalExecuteRequest,
@@ -82,6 +82,7 @@ export function takingTime(
 ): WorldCommandAppend {
   if (
     clockPolicy?.time !== "play" ||
+    !clockPolicy.running ||
     append.outcome !== "committed" ||
     append.clockPolicy !== undefined ||
     append.takesNoTime

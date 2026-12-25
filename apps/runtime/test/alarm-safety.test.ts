@@ -274,7 +274,8 @@ it("answers a read after a restart only once what an act left is lived through",
   // A new owner: only the record says an act's time is still to be lived through.
   const { owner } = await alarmFixture();
   clock.unattended.mockResolvedValue(false);
-  clock.plan.mockResolvedValue({ policyVersion: 7n, nextAlarmAt: 12345, played: true });
+  // Nothing is due any more, but the rules of the last deadline may not have run: no plan shows it.
+  clock.plan.mockResolvedValue({ policyVersion: 7n, nextAlarmAt: null, played: true });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   // An attempt that fails leaves it to the next read.
   clock.live.mockRejectedValueOnce(new WorldCatchingUpError());
@@ -292,6 +293,70 @@ it("answers a read after a restart only once what an act left is lived through",
   living.resolve({ owner: {}, lived: true } as Awaited<typeof living.promise>);
   expect(await read).toMatchObject({ ok: true });
   expect(await owner.mayRest(scope)).toBe(false);
+});
+
+it("starts a visitor's act only once the time of the one before it is lived through", async () => {
+  const { owner } = await alarmFixture();
+  clock.plan.mockResolvedValue({ policyVersion: 7n, nextAlarmAt: null, played: true });
+  const lived = { owner: {}, lived: true } as Awaited<ReturnType<typeof clock.live>>;
+  const order: string[] = [];
+  const { spaceId: _here, ...world } = scope;
+  const target = { ...world, kind: "world", id: scope.worldId } as const;
+  const say = (commandId: string): WorldCommandInput => ({
+    scope,
+    epochs: { routingEpoch: 1n, authorityEpoch: 1n },
+    command: decodeCommandEnvelope(
+      {
+        schemaVersion: 1,
+        commandId,
+        type: "visitor.say",
+        target: { version: 1, ...target },
+        expected: {},
+        issuedAt: "2026-10-01T00:00:00.000Z",
+        context: { version: 1, correlationId: "together", requestId: commandId },
+        attribution: { effectiveActorId: "alarm-test", causalRootActionId: "together" },
+        payload: { schemaVersion: 1, text: "Hello." },
+      },
+      target,
+      (value) => value,
+    ),
+  });
+  const written = Promise.withResolvers<void>();
+  const living = Promise.withResolvers<void>();
+  clock.submit.mockImplementation(async (input, _context, _time, _generation, place) => {
+    order.push(input.command.commandId);
+    place?.stepped?.();
+    await written.promise;
+    return {
+      commandId: input.command.commandId,
+      outcome: "committed",
+      events: [],
+      value: {},
+    } as never;
+  });
+  // A new owner first lives through what the record may still hold.
+  clock.live.mockImplementationOnce(async () => {
+    order.push("recovered");
+    return lived;
+  });
+  clock.live.mockImplementationOnce(async () => {
+    order.push("living");
+    await living.promise;
+    order.push("lived");
+    return lived;
+  });
+  clock.live.mockResolvedValue(lived);
+  const acts = [say("first"), say("second")].map((input) =>
+    owner.submitWorldCommand(input, context),
+  );
+  await vi.waitFor(() => expect(order).toEqual(["recovered", "first"]));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(order).toEqual(["recovered", "first"]);
+  written.resolve();
+  await vi.waitFor(() => expect(order).toContain("living"));
+  living.resolve();
+  expect(await Promise.all(acts)).toMatchObject([{ ok: true }, { ok: true }]);
+  expect(order).toEqual(["recovered", "first", "living", "lived", "second"]);
 });
 
 it("retains recovery alarm and activation identity when processing fails", async () => {

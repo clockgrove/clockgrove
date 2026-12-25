@@ -695,6 +695,10 @@ function assertFixturesAreRejected(files) {
       'import { decideCommons } from "@clockgrove/kernel";',
       `decideCommons from ${kernel}/visitor/families/commons.ts`,
     ],
+    [
+      'import { decideVisitorWait } from "@clockgrove/kernel";',
+      `decideVisitorWait from ${kernel}/visitor/families/waiting.ts`,
+    ],
     ['import * as all from "@clockgrove/kernel";', `* from ${kernel}/index.ts`],
   ])
     assert(

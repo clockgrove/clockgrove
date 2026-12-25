@@ -78,7 +78,12 @@ function world(declared: object, isLive: boolean, state = start, clock?: Timelin
   let clockPolicy = clock ?? createTimelineClockPolicy(genesis, start.simulationTime, 0n);
   let continuation: LockedPartitionState["continuation"];
   let append!: WorldCommandAppend;
-  const policy = { spaces: [{ id: spaceId, exits: [] }], entities: [], games: [declared] };
+  const policy = {
+    spaces: [{ id: spaceId, exits: [] }],
+    entities: [],
+    games: [declared],
+    actLengths: { leave: 60_000 },
+  };
   const ports = {
     behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => policy },
     mayStop: async () => true,
@@ -95,6 +100,7 @@ function world(declared: object, isLive: boolean, state = start, clock?: Timelin
           revision: document.state.revision,
           packContentHash: behavior.contentHash,
           visitorAnchor: spaceId,
+          holdings: { possessions: [] },
           visitorListeners: [{ ...ada, spaceId }],
           clockPolicy,
           ...(continuation && { continuation }),
@@ -330,6 +336,10 @@ it("ends a wait where a game's time limit stops the world", async () => {
   expect(clock().simulationAnchor).toBeLessThan(targetTime);
   // The sleeper is not roused by it: their wait is over, as time is.
   expect(clock().wait).toEqual({ commandId: "nap" });
+  // They may still leave. A pack's length for that moves a stopped clock no further.
+  const stopped = clock();
+  expect((await act("visitor.leave", {})).outcome).toBe("committed");
+  expect(clock()).toEqual(stopped);
 });
 
 it("leaves the games an act touched out of its receipt", () => {

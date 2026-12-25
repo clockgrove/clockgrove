@@ -1544,8 +1544,9 @@ export class SpaceDO extends OwnerAdapter {
             return owner.clockAlarmPlan(scope, this.now(), generation);
           }, true);
           this.mayHaveRested = false;
-          // A restart lost what an act left to live through; the record still says how far time goes.
-          if (plan.played && plan.nextAlarmAt !== null) return this.livePlayed(scope);
+          // A restart lost what an act left to live through, or only the rules of its last deadline,
+          // which no plan shows; the record still says how far both go.
+          if (plan.played) return this.livePlayed(scope);
           this.notifyScene();
           await this.reconcile(scope, generation, plan);
         });
@@ -2479,6 +2480,8 @@ export class SpaceDO extends OwnerAdapter {
   }
   /** The world living through the time a player's act took, until it has. */
   private played: Promise<void> | undefined;
+  /** Whether this owner knows of all the time still to live through: a new one, or one that failed, asks the record. */
+  private playedKnown = false;
 
   /**
    * Lives through the time a player's act took, after whatever an earlier act left. It runs on by
@@ -2497,6 +2500,7 @@ export class SpaceDO extends OwnerAdapter {
         .catch((error: unknown) => {
           // The next read lives through what is left (`liveThrough`), if no alarm has by then.
           this.mayHaveRested = true;
+          this.playedKnown = false;
           console.error("played time not lived through", error instanceof Error ? error.name : "");
         })
         .finally(() => {
@@ -2531,7 +2535,10 @@ export class SpaceDO extends OwnerAdapter {
           return step;
         },
       );
-      if (lived) return;
+      if (lived) {
+        this.playedKnown = true;
+        return;
+      }
       const head = owner.unsettledRuleHead;
       // A lost notification or a failed pass gets one more pass; then time goes on, as a town's does.
       if (head !== undefined && head !== recovered) {
@@ -2592,54 +2599,77 @@ export class SpaceDO extends OwnerAdapter {
         // waits for the commit.
         if (!input.previewStep && !input.scope.timelineId.startsWith("branch:")) {
           const visiting = isVisitorCommand(input.command.type);
-          // What an earlier act of theirs left to live through comes before the next.
-          if (visiting) await this.lived();
           let played = false;
-          const answered = await this.admit(
-            entry,
-            input.scope,
-            async (activation, _entry, release) => {
-              this.placeActsInFlight += 1;
-              try {
-                const generation = await this.claimAlarmGeneration(input.scope);
-                await this.retainAlarm(input.scope, generation);
-                const journal = this.placeJournal(input.scope, generation);
-                const result = await this.withOwner(
-                  (owner) =>
-                    owner.submit(input, context, () => this.now(), generation, {
-                      journal,
-                      stepped: release,
-                      meter: (client) => activation.counted(client),
-                    }),
-                  input,
-                );
-                const plan = await this.withOwner((owner) =>
-                  owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
-                );
-                this.hydrated([result]);
-                // An act that takes no time may still have run due work before it, whose rules now
-                // fire. Answered sooner, its player's next act would name a revision they move past.
-                if (visiting && plan.played) {
-                  played = true;
-                  this.livePlayed(input.scope);
+          /** The act's answer; `undefined` when time an earlier one took is still to be lived through. */
+          const act = () =>
+            this.admit(
+              entry,
+              input.scope,
+              async (activation, _entry, release) => {
+                // An act ahead of this one in the lane has left its time since this one was admitted.
+                if (visiting && this.played !== undefined) return undefined;
+                this.placeActsInFlight += 1;
+                try {
+                  const generation = await this.claimAlarmGeneration(input.scope);
+                  await this.retainAlarm(input.scope, generation);
+                  const journal = this.placeJournal(input.scope, generation);
+                  if (visiting && !this.playedKnown) {
+                    const before = await this.withOwner((owner) =>
+                      owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
+                    );
+                    if (before.played) {
+                      this.livePlayed(input.scope);
+                      return undefined;
+                    }
+                    this.playedKnown = true;
+                  }
+                  // Where time moves with play, the next act waits until this one's time is known.
+                  const stepped = () => {
+                    const facts = visiting ? journal.clockFacts(input.scope) : undefined;
+                    if (!visiting || (facts && facts.policy.time !== "play")) release();
+                  };
+                  const result = await this.withOwner(
+                    (owner) =>
+                      owner.submit(input, context, () => this.now(), generation, {
+                        journal,
+                        stepped,
+                        meter: (client) => activation.counted(client),
+                      }),
+                    input,
+                  );
+                  const plan = await this.withOwner((owner) =>
+                    owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
+                  );
+                  this.hydrated([result]);
+                  // An act that takes no time may still have run due work before it, whose rules now
+                  // fire. Answered sooner, its player's next act would name a revision they move past.
+                  if (visiting && plan.played) {
+                    played = true;
+                    this.livePlayed(input.scope);
+                    return result;
+                  }
+                  // A later act (a ResumeWorld, say) may have set its recovery alarm and not yet be in
+                  // the memory this plan read: while one is in flight, this act keeps a recovery wake.
+                  await this.reconcile(
+                    input.scope,
+                    generation,
+                    plan,
+                    false,
+                    () => this.placeActsInFlight > 1,
+                  );
                   return result;
+                } finally {
+                  this.placeActsInFlight -= 1;
                 }
-                // A later act (a ResumeWorld, say) may have set its recovery alarm and not yet be in
-                // the memory this plan read: while one is in flight, this act keeps a recovery wake.
-                await this.reconcile(
-                  input.scope,
-                  generation,
-                  plan,
-                  false,
-                  () => this.placeActsInFlight > 1,
-                );
-                return result;
-              } finally {
-                this.placeActsInFlight -= 1;
-              }
-            },
-            true,
-          );
+              },
+              true,
+            );
+          let answered: Awaited<ReturnType<typeof act>>;
+          do {
+            // What an earlier act of theirs left to live through comes before the next.
+            if (visiting) await this.lived();
+            answered = await act();
+          } while (answered === undefined);
           if (played) await this.lived();
           const { value } = answered;
           if (input.command.type !== VISITOR_WAIT || value.status !== "committed") return answered;
