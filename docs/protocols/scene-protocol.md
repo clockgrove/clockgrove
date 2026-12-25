@@ -306,9 +306,9 @@ movement and activity lists. Validate the complete snapshot before display. Disc
 - Runtime cues supply both optional fields, use `<sourceEventId>:<kind>` as `dedupeKey`
   and expire two seconds after commit.
 
-The persona feed resolves live `visitor.use` sounds from target to listener anchor regardless
-of projection visibility, omitting participant IDs. Public `visitor.referee` events qualify only
-for changed marks, using their event IDs as sound sources.
+The persona feed resolves `visitor.use` sounds from the recorded event, live or replayed, from
+target to listener anchor regardless of projection visibility, omitting participant IDs. Public
+`visitor.referee` events qualify only for changed marks.
 
 Display at most `expiresAt` minus `sentAt` from client arrival, ignoring skew.
 Ignore duplicates throughout without extending it. Retain keys across reconnects

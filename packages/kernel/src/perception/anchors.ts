@@ -1,9 +1,10 @@
 import type { WorldState } from "@clockgrove/domain";
 import {
   type PerceptionSourceEvent,
+  perceptionInputOf,
   roomAcoustics,
+  type UseSource,
   type WorldPerceptionPolicy,
-  worldPerceptionInput,
 } from "../cognition/perceptions.js";
 import type { VisitorObserver } from "../visitor/knowledge.js";
 import { visitorDark } from "../visitor/light.js";
@@ -24,13 +25,13 @@ export type PerceptionAnchor = NonNullable<ResolveAudienceOptions["anchor"]> & {
 /** Project one public event from post-event state without writing an observer into the world. */
 export function resolveAnchoredPerception(
   state: WorldState,
-  source: PerceptionSourceEvent,
+  source: PerceptionSourceEvent | UseSource,
   policy: WorldPerceptionPolicy,
   anchor: PerceptionAnchor,
   visitor?: VisitorObserver & { readonly policy: VisitorMap },
 ) {
   if (anchor.ceiling === "none") return;
-  const input = worldPerceptionInput(state, source, policy);
+  const input = perceptionInputOf(state, source, policy);
   if (!("event" in input) || input.recipientId !== undefined) return;
   const { event } = input;
   const outcome = resolveAudience(event, perceptionStateAtEvent(state), policy.policy, {
@@ -58,7 +59,8 @@ export function resolveAnchoredPerception(
     reasonCode: reason.code,
     modality: sensed.modality,
     detailLevel,
-    simulationTime: source.kernelEvent.simulationTime,
+    simulationTime:
+      "kernelEvent" in source ? source.kernelEvent.simulationTime : state.simulationTime,
     spaceId: anchor.spaceId,
     ...(detailLevel === "full" && actorId ? { actorId } : {}),
     ...(detailLevel === "full" && targetId ? { targetId } : {}),
