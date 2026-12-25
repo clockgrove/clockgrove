@@ -63,6 +63,8 @@ export interface ControlRecord {
   readonly movement?: Movement;
   /** What the visitor put down first, one event for each; `changed` holds the state it left. */
   readonly putDown?: PutDown;
+  /** What came into or left someone's hands by the act, one event for each after its own. */
+  readonly hands?: PutDown;
   /** The senses the act is settled with: what its visitor finds, and who hears a change. */
   readonly settlement?: Omit<Settlement, "firstEventIndex">;
   /** World events the act caused, such as a death. */
@@ -83,7 +85,8 @@ export function appendControl(
   payload: object | null,
   record: ControlRecord = {},
 ): WorldCommandAppend {
-  const { clockPolicy, visitorSpaceId, movement, putDown, settlement, changed, remaining } = record;
+  const { clockPolicy, visitorSpaceId, movement, putDown, hands, settlement, changed, remaining } =
+    record;
   const { simulationTime = headOf(locked).simulationTime, lifecycle = [] } = record;
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -128,6 +131,7 @@ export function appendControl(
       payload,
     });
   if (movement) journalMobility(movement.payload);
+  hands?.payloads.forEach(journalMobility);
   for (const event of lifecycle)
     events.push(draftOf(request, event.attribution, event, events.length, lifecycle));
   // The public receipt must not reveal how many other visitors heard the act.
@@ -140,7 +144,7 @@ export function appendControl(
   }
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   const next = movement?.next ?? changed;
-  const mobility = (movement ?? putDown)?.evidence;
+  const mobility = (movement ?? hands ?? putDown)?.evidence;
   const live = next ? locked.live?.move(next, remaining) : locked.live?.unchanged();
   const after = live
     ? undefined
@@ -159,9 +163,10 @@ export function appendControl(
     ...(lifecycle.length && {
       startingThings: thingsBefore(lifecycle, thingsOf(versionOf(locked.document.state))),
     }),
-    schedules: lifecycle.length
-      ? scheduleChanges(locked.schedules, state.schedules)
-      : { done: [], put: [] },
+    schedules:
+      lifecycle.length || remaining
+        ? scheduleChanges(locked.schedules, state.schedules)
+        : { done: [], put: [] },
     continuation:
       locked.continuation === undefined
         ? null

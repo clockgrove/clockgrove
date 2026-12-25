@@ -1,4 +1,9 @@
 command actor.policy-propose 1
+command amount.divide 1
+command amount.join 1
+command amount.make 1
+command amount.settle 1
+command amount.single 1
 command boundary.exchange 1
 command confrontation.act 1
 command confrontation.start 1
@@ -39,6 +44,7 @@ command social.wait 1
 command surface.interact 1
 command surface.repair 1
 command trade.accept 1
+command trade.decline 1
 command trade.offer 1
 command trade.withdraw 1
 command water.draw 1
@@ -73,6 +79,10 @@ command world.space.move 1
 command world.space.remove 1
 command world.space.update 1
 command world.weather.set 2
+event amount.divided 1
+event amount.joined 1
+event amount.made 1
+event amount.settled 1
 event asset.bound 1
 event asset.rebound 1
 event asset.unbound 1
@@ -156,12 +166,17 @@ event surface.carried-drained 1
 event surface.interacted 1
 event surface.repaired 1
 event time.advanced 1
+event trade.declined 1
 event trade.offered 1
 event trade.settled 1
 event trade.withdrawn 1
 event weather.changed 1
 event weather.transitioned 1
 event wellbeing.integrated 1
+reducer amount.divided 1
+reducer amount.joined 1
+reducer amount.made 1
+reducer amount.settled 1
 reducer asset.bound 1
 reducer asset.rebound 1
 reducer asset.unbound 1
@@ -245,6 +260,7 @@ reducer surface.carried-drained 1
 reducer surface.interacted 1
 reducer surface.repaired 1
 reducer time.advanced 1
+reducer trade.declined 1
 reducer trade.offered 1
 reducer trade.settled 1
 reducer trade.withdrawn 1

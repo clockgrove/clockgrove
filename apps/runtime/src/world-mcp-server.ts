@@ -19,6 +19,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
+import { registerMediaTools } from "./world-mcp-media.js";
 import {
   operateWorldMcpTool,
   WORLD_MCP_OPERATION_TOOLS,
@@ -262,6 +263,8 @@ export async function handleWorldMcpRequest(
   application: WorldMcpApplication,
   request: Request,
   subscriber?: { principalId: PrincipalId; clientOrigins: ReadonlySet<string> | undefined },
+  /** The world's answer to the file this exchange's `media_send` carried. */
+  sent?: Response,
 ): Promise<Response> {
   const credential = /^Bearer (\S+)$/u.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
   const authentication = await readWorldMcpTool(
@@ -357,6 +360,7 @@ export async function handleWorldMcpRequest(
           },
         );
       }
+      registerMediaTools(server, { application, credential, fail, sent });
       server.registerTool(
         "command_submit",
         {
@@ -497,10 +501,13 @@ export async function answerStatelessMcp(
         maxRequestBodySize: WORLD_MCP_MAX_REQUEST_BYTES,
       },
     );
+    // The length the caller named counts a file that was taken out of the body.
+    const received = new Headers(request.headers);
+    received.delete("content-length");
     const response = await handler.fetch(
       new Request(request.url, {
         method: "POST",
-        headers: request.headers,
+        headers: received,
         body,
         signal: request.signal,
       }),
@@ -553,6 +560,30 @@ export async function answerStatelessMcp(
   } catch {
     return refusal(400, "mcp_request_refused");
   }
+}
+
+/**
+ * Whether the MCP SDK would run a tool called `name` with `schema` on `message`, as `request`'s
+ * headers and the whole message stand: tried on a tool that does nothing.
+ */
+export async function runsTool(
+  request: Request,
+  message: string,
+  name: string,
+  schema: JsonSchemaType,
+): Promise<boolean> {
+  let ran = false;
+  await answerStatelessMcp(
+    request,
+    message,
+    (server) =>
+      server.registerTool(name, { inputSchema: fromJsonSchema(schema) }, () => {
+        ran = true;
+        return { content: [] };
+      }),
+    { name: "clockgrove-world-file", instructions: "" },
+  );
+  return ran;
 }
 
 // The callback is deployment-owned. The subscriber can never choose another destination.

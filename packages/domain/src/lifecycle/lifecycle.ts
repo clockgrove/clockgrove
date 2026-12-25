@@ -1,5 +1,6 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 
+import type { AmountLoss } from "../amounts.js";
 import { entitiesMentioning, findEntity, withEntities } from "../entity-list.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
 import type { WellbeingPolicy, WellbeingState } from "../wellbeing/wellbeing.js";
@@ -162,7 +163,13 @@ export type LifecycleEventData =
     }>
   | Readonly<{
       type: "lifecycle.died";
-      payload: Readonly<{ objectId: ObjectId; cause: LifecycleCause; health: number }>;
+      /** `lost` is how many died, when the dead is a group of a declared kind. */
+      payload: Readonly<{
+        objectId: ObjectId;
+        cause: LifecycleCause;
+        health: number;
+        lost?: AmountLoss;
+      }>;
     }>
   | Readonly<{
       type: "lifecycle.successor-intended";
@@ -718,16 +725,22 @@ type CompactableState = Readonly<{
 export interface Elsewhere {
   readonly things: number;
   readonly assetBindings: number;
+  /** How many of those things an act made. */
+  readonly made: number;
   /** Whether a thing outside the part has this id. */
   readonly holds: (objectId: string) => boolean;
   /** Whether a record outside the part names this id anywhere in it. */
   readonly names: (objectId: string) => boolean;
+  /** Whether an individual outside the part has this name. */
+  readonly individual: (name: string) => boolean;
 }
 export const NOTHING_ELSEWHERE: Elsewhere = Object.freeze({
   things: 0,
   assetBindings: 0,
+  made: 0,
   holds: () => false,
   names: () => false,
+  individual: () => false,
 });
 
 function collectStrings(value: unknown, into: Set<string>): void {

@@ -1,6 +1,7 @@
 import {
   ABANDONED,
   AGREED,
+  eventRefersToThings,
   GAVE_UP,
   type GameCondition,
   type GameDeclaration,
@@ -195,9 +196,12 @@ export function parseGames(
     if (on === "event") {
       const input = record(raw.start, `${at}.start`, ["on", "type"], ["thing"]);
       if (roles) fail(CODE, `${at}.players.roles`, "an event takes in whoever is there");
+      const type = text(input.type, `${at}.start.type`, CODE);
+      if (input.thing !== undefined && !eventRefersToThings(type))
+        fail(CODE, `${at}.start.thing`, `a "${type}" event refers to no thing`);
       start = {
         on,
-        type: text(input.type, `${at}.start.type`, CODE),
+        type,
         ...(input.thing !== undefined && { thing: thing(input.thing, `${at}.start.thing`) }),
       };
     } else {

@@ -1,0 +1,102 @@
+import type { WorldEvent } from "../world.js";
+import { worldEventDeclaration } from "./world-events.js";
+
+/** The dotted paths to a payload's fields; a list on the way stands for each of its entries. */
+type Field<T> = T extends readonly (infer Item)[]
+  ? Field<Item>
+  : T extends object
+    ? { [K in keyof T & string]: K | `${K}.${Field<T[K]>}` }[keyof T & string]
+    : never;
+type Payload<T extends WorldEvent["type"]> = Extract<WorldEvent, { readonly type: T }>["payload"];
+
+/** What a world event's payload refers to beside the actor and target its vocabulary declares. */
+const ALSO: {
+  // An authored rule nests without end, and refers to no thing.
+  readonly [T in Exclude<WorldEvent["type"], "rule.authored">]?: readonly Field<Payload<T>>[];
+} = {
+  "relationship.authored": ["relationship.fromId", "relationship.toId"],
+  "entity.relocated": ["toLocationId"],
+  "plot.watered": ["fromObjectId"],
+  "trade.offered": ["give.objectId", "want.objectId", "receiveObjectId"],
+  "trade.settled": ["receiveObjectId"],
+  "routine.selected": ["action.thingId"],
+  "social.promise-expired": ["recipientId"],
+  "social.lead-offered": ["destinationId"],
+  "social.demonstrated": ["recipientId"],
+  "social.taught": ["subjectId", "placeId"],
+  "social.told": ["subjectId", "placeId"],
+  "confrontation.resolved": ["playerId", "playerTo"],
+  "object.created": ["object.containment.containerId"],
+  "containment.transferred": ["fromContainerId"],
+  "belief.acted": ["objectId"],
+  "amount.divided": ["objectId"],
+  "amount.joined": ["fromObjectId"],
+  "amount.made": ["used.objectId"],
+  "lifecycle.conceived": ["coParentId"],
+  "lifecycle.gestation-milestone": ["childId"],
+  "lifecycle.born": ["coParentId"],
+};
+
+/** What the payload of each event a visitor's act records refers to. */
+const VISITOR: Readonly<Record<string, readonly string[]>> = {
+  VisitorSpeech: ["recipientActorId", "speakerActorId"],
+  "visitor.brought": ["objectId"],
+  "visitor.withdrawn": ["objectId"],
+  "visitor.media": ["objectId"],
+  "visitor.sense": ["objectId"],
+  "visitor.sound": ["at.characterId", "at.objectId"],
+  "visitor.use": ["toolId", "targetId", "asked"],
+  "visitor.referee": ["effect.transition.targetId"],
+  "visitor.mobility": [
+    "objectIds",
+    "action.objectId",
+    "action.containerId",
+    "action.recipient.objectId",
+    "asked",
+  ],
+  "visitor.commons": [
+    "fact.objectId",
+    "fact.plantId",
+    "fact.fromObjectId",
+    "fact.toObjectId",
+    "fact.receiveObjectId",
+    "fact.helperActorId",
+    "fact.offer.toActorId",
+    "fact.offer.receiveObjectId",
+    "fact.offer.give.objectId",
+    "fact.offer.want.objectId",
+    "fact.changes.objectId",
+    "fact.changes.fromObjectId",
+    "fact.changes.toObjectId",
+    "fact.changes.used.objectId",
+    "fact.changes.made.objectId",
+  ],
+};
+
+function fieldsOf(type: string): readonly string[] {
+  const declared = worldEventDeclaration(type);
+  if (!declared) return Object.hasOwn(VISITOR, type) ? VISITOR[type]! : [];
+  const roles = [declared.actor, declared.target].flatMap((path) =>
+    path?.[0] === "payload" ? [path.slice(1).join(".")] : [],
+  );
+  return [...roles, ...(ALSO[type as keyof typeof ALSO] ?? [])];
+}
+
+function at(value: unknown, path: readonly string[]): readonly unknown[] {
+  if (Array.isArray(value)) return value.flatMap((item) => at(item, path));
+  const [field, ...rest] = path;
+  if (field === undefined) return [value];
+  return typeof value === "object" && value !== null && Object.hasOwn(value, field)
+    ? at((value as Readonly<Record<string, unknown>>)[field], rest)
+    : [];
+}
+
+/** Whether an event of this journaled type can refer to a thing. */
+export const eventRefersToThings = (type: string): boolean => fieldsOf(type).length > 0;
+
+/**
+ * Whether the event's own payload (a world event's decoded) refers to `thing`: in the fields that do so
+ * for its type, never in its words or in what wraps the payload, whose ids a caller may have chosen.
+ */
+export const eventRefersTo = (type: string, payload: unknown, thing: string): boolean =>
+  fieldsOf(type).some((field) => at(payload, field.split(".")).includes(thing));

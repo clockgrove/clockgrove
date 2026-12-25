@@ -43,7 +43,12 @@ and reads the journal without queueing unsent records on the socket. The attachm
 cut page with `morePerceptions`, so after hibernation only that page's acknowledgement resumes
 the feed; acknowledging a complete page starts no delivery.
 
-Transient cues apply only to live delivery and retain their expiration.
+A visitor's recorded use of a thing is heard from its event, live or replayed. A shared guest's
+read omits their own.
+
+Transient cues apply only to live delivery and retain their expiration. Whichever delivery first
+reads an event on a connected socket carries its live cues, an earlier commit's included. A new
+connection's replay carries none for events before its resume.
 
 ## Found media
 

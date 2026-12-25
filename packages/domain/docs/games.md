@@ -26,15 +26,14 @@ and the words it is told in, so a later pack never rewrites it.
 
 ## When they are decided
 
-After every committed act, a character's, a visitor's or the clock's, and every control of the clock or
-the rules, the conditions are asked of the state it left, in the pack's order: starts, then points, then endings. What follows is written with the
+After every committed act, and every control of the clock or the rules, the conditions are asked of the state it left, in the pack's order: starts, then points, then endings. What follows is written with the
 act or not at all. The first ending that holds ends the game. Time alone is noticed when the clock next
 moves, so an ending on elapsed time falls at that act, not between two.
 
 - A game that starts with the world starts with its first act, and whoever arrives joins. Play begins once
   it has its fewest players, but its `elapsed` time runs from the world's start.
-- One that starts on an event takes in the visitors there, whoever caused it first. An event names a `thing`
-  by its ids, never by words said or written. An event of an act done in several parts counts at its last.
+- One that starts on an event takes in the visitors there, whoever caused it first. An event names a
+  `thing` only in the payload fields `src/events/event-things.ts` lists for its type, never in words. An event of an act done in several parts counts at its last.
 - One that players start needs an invitation to join, given by a player to someone in the world. It begins
   once it has its fewest players.
 - Giving up leaves the others playing while enough are left; otherwise the game ends `gave-up`. Before play

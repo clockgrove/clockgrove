@@ -1,5 +1,9 @@
 import { decodeCanonicalNode, type RuntimeAuthorizationContext } from "@clockgrove/application";
-import type { PerceptionRecordedPayload } from "@clockgrove/contracts";
+import {
+  type BelievedDeed,
+  beliefWords,
+  type PerceptionRecordedPayload,
+} from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 export type CognitiveEmbeddingItem = Pick<
@@ -58,6 +62,7 @@ interface MemoryDetails {
   actor_id: string;
   payload: {
     proposition: { subject: string; relation: string; object: string };
+    deed?: BelievedDeed;
     status: string;
     confidence: number;
     participants: string[];
@@ -124,8 +129,12 @@ export class PostgreSqlCognitiveEmbeddings {
     const nameOf = (id: string) => labels.find((item) => item.id === id)?.name ?? id;
     const words = (value: string) => value.replace(/[._-]+/g, " ");
     if (item.sourceKind === "belief") {
-      const { subject, relation, object } = payload.proposition;
-      return `belief: ${nameOf(subject)} ${words(relation)} ${nameOf(object)} (${payload.status}, confidence ${payload.confidence}).`;
+      const { proposition } = payload;
+      const said = beliefWords(
+        { ...payload, proposition: { ...proposition, relation: words(proposition.relation) } },
+        nameOf,
+      );
+      return `belief: ${said} (${payload.status}, confidence ${payload.confidence}).`;
     }
     const { sourceEventType: type, participants, place } = payload;
     const event = row.kernel_event === null ? undefined : decodeCanonicalNode(row.kernel_event);

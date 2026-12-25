@@ -1,5 +1,6 @@
 import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import {
+  eventRefersTo,
   type GameDeclaration,
   type GamePerson,
   type GamesState,
@@ -146,25 +147,12 @@ function holdersAfter(locked: LockedPartitionState, events: readonly JournalEven
   };
 }
 
-/** A field that holds the id of a thing, a place or a person, or a list of them; never words. */
-const ID_FIELD = /^id$|Ids?$/u;
-
-function* idsIn(value: unknown): Iterable<string> {
-  if (Array.isArray(value)) for (const item of value) yield* idsIn(item);
-  else if (isRecord(value))
-    for (const [name, item] of Object.entries(value)) {
-      if (!ID_FIELD.test(name)) yield* idsIn(item);
-      else
-        for (const id of Array.isArray(item) ? item : [item]) if (typeof id === "string") yield id;
-    }
-}
-
-/** Whether the event is about `thing`: names it as a reference, whatever its words say. */
-function names({ payload }: JournalEventDraft, thing: string): boolean {
+/** Whether the event is about `thing`: its own payload refers to it, whatever its words say. */
+function names({ type, payload }: JournalEventDraft, thing: string): boolean {
   const kernelEvent = isRecord(payload) ? payload.kernelEvent : undefined;
-  const told =
-    kernelEvent === undefined ? payload : plainValue(decodeCanonicalNode(kernelEvent as never));
-  return [...idsIn(told)].includes(thing);
+  if (kernelEvent === undefined) return eventRefersTo(type, payload, thing);
+  const told = plainValue(decodeCanonicalNode(kernelEvent as never));
+  return isRecord(told) && eventRefersTo(type, told.payload, thing);
 }
 
 /** What the act's events start, with what its unfinished earlier parts left to start. */

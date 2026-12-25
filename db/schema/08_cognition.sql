@@ -243,6 +243,7 @@ $$;
 -- Recalled episodes' owner, source type, own perception, public visitor.media fields and visitor policy (#1894).
 -- VisitorSpeech gives its kind and speaker persona, with the words only for a say or emote the actor witnessed
 -- or a whisper the actor itself heard: a recipient that could not hear it is recorded recipientUnheard.
+-- A visitor's sound gives its kind, with who made it and at what only to an actor who saw them (#2058).
 -- Gated by actor_memory_scope like the other memory reads; a live recall also drops an episode made inaccessible,
 -- as actor_memory_accessible_episodes does, even when a caller names it directly.
 -- A historical evidence reader of a dead actor without private_cognition gets only episodes cited as included
@@ -274,6 +275,9 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
                               AND NOT e.payload ? 'recipientUnheard')
                         THEN e.payload -> 'text' END)
               WHEN e.event_type = 'visitor.commons' THEN jsonb_build_object('text', e.payload #> '{fact,says}')
+              WHEN e.event_type = 'visitor.sound' THEN jsonb_build_object('kind', e.payload -> 'kind')
+                || CASE WHEN e.payload -> 'saw' ? c.actor_id THEN jsonb_strip_nulls(jsonb_build_object(
+                  'speakerPersonaId', e.attribution ->> 'personaId', 'at', e.payload -> 'at')) ELSE '{}'::jsonb END
               WHEN e.event_id IS NOT NULL THEN jsonb_build_object(
            'kind', e.payload -> 'kind', 'objectId', e.payload -> 'objectId', 'mediaId', e.payload -> 'mediaId',
            -- A brought thing's words are in no event: its own row holds them until they are erased (#1930).
@@ -299,7 +303,7 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
     LEFT JOIN clockgrove.events AS e
       ON e.tenant_id = c.tenant_id AND e.world_id = c.world_id AND e.timeline_id = c.timeline_id
      AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type = c.payload ->> 'sourceEventType'
-     AND e.privacy_class = 'public_scene' AND e.event_type IN ('visitor.commons', 'visitor.media', 'VisitorSpeech')
+     AND e.privacy_class = 'public_scene' AND e.event_type IN ('visitor.commons', 'visitor.media', 'visitor.sound', 'VisitorSpeech')
    WHERE item.source_kind = 'episode' AND item.source_id = ANY(requested_episode_ids)
      AND (historical OR NOT EXISTS (
        SELECT 1 FROM clockgrove.cognitive_events AS accessibility
@@ -544,16 +548,52 @@ CREATE FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_
   END
 $_$;
 
+CREATE FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    SET search_path TO 'pg_catalog'
+    AS $$
+  -- The words of deedWords in packages/contracts/src/deeds.ts, each absent part left out.
+  SELECT coalesce(deed #>> '{doer,personId}', 'someone ' || (deed #>> '{doer,height}'), 'someone')
+    || ' ' || kind
+    || CASE WHEN deed ? 'part' THEN ' some of' ELSE '' END
+    || CASE WHEN kind = 'shoved' THEN '' ELSE ' ' || coalesce(deed ->> 'thingId', 'something') END
+    || CASE WHEN deed ? 'ownerId' THEN
+         CASE WHEN kind = 'shoved' THEN ' ' WHEN kind IN ('gave', 'returned') THEN ' to ' ELSE ' of ' END
+           || (deed ->> 'ownerId')
+         WHEN kind = 'shoved' THEN ' someone' ELSE '' END
+    || coalesce(' in ' || (deed ->> 'placeId'), '')
+    || coalesce(' toward ' || (deed #>> '{heard,way}'), '')
+    || ' ' || coalesce('told by ' || (deed ->> 'tellerId'), deed ->> 'source')
+    || coalesce((
+      SELECT string_agg(
+        '; ' || part.label || ': ' || coalesce('told by ' || (part.known ->> 'tellerId'), part.known ->> 'source')
+          || ', confidence ' || (part.known ->> 'confidence'), '' ORDER BY part.place)
+        FROM (VALUES (1, 'who', deed -> 'doer'),
+          (2, 'what', deed #> '{details,thingId}'),
+          (3, 'whose', deed #> '{details,ownerId}'),
+          (4, 'where', deed #> '{details,placeId}'),
+          (5, 'sound', deed #> '{details,heard}')) AS part (place, label, known)
+       WHERE part.known IS NOT NULL
+         AND (part.known ->> 'source' IS DISTINCT FROM deed ->> 'source'
+           OR part.known ->> 'tellerId' IS DISTINCT FROM deed ->> 'tellerId'
+           OR (part.known ->> 'confidence')::integer <> confidence)), '')
+$$;
+
 CREATE FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     SET search_path TO 'pg_catalog'
     AS $$
   SELECT CASE row_event_type
     WHEN 'BeliefRevised' THEN format(
-      'belief %s %s %s (%s, confidence %s)',
-      row_payload -> 'proposition' ->> 'subject',
-      row_payload -> 'proposition' ->> 'relation',
-      row_payload -> 'proposition' ->> 'object',
+      'belief %s (%s, confidence %s)',
+      CASE WHEN row_payload ? 'deed' THEN clockgrove.deed_words(
+        row_payload -> 'proposition' ->> 'relation', row_payload -> 'deed',
+        (row_payload ->> 'confidence')::integer)
+      ELSE format('%s %s %s',
+        row_payload -> 'proposition' ->> 'subject',
+        row_payload -> 'proposition' ->> 'relation',
+        row_payload -> 'proposition' ->> 'object')
+      END,
       row_payload ->> 'status',
       row_payload ->> 'confidence')
     WHEN 'EpisodeRecorded' THEN format(
@@ -2032,6 +2072,8 @@ GRANT ALL ON FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_sess
 REVOKE ALL ON FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) TO clockgrove_runtime;
 
+REVOKE ALL ON FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer) TO clockgrove_runtime;
 REVOKE ALL ON FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) TO clockgrove_runtime;
 

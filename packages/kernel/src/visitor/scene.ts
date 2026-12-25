@@ -1,6 +1,7 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";
+import { describeAmount } from "./amounts.js";
 import { describeUseCondition } from "./effects.js";
 import type { VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
@@ -110,7 +111,10 @@ function look(
       return [
         {
           ...view,
-          description: view.description + describeUseCondition(entity.useCondition),
+          description:
+            view.description +
+            describeAmount(policy, entity) +
+            describeUseCondition(entity.useCondition),
           ...(entity.useCondition?.damageEventId && {
             damageEventId: entity.useCondition.damageEventId,
           }),

@@ -18,7 +18,7 @@ const RULE_KEYS = {
   recording: ["becomes", "needsPlayer", "perVisitor", "worldTotal"],
 } as const;
 const FILTER_KEYS = ["violence", "hate", "badLanguage"];
-// Decision: the world signs the list into each media-desk upload ticket, which the desk takes only
+// Decision: the world signs the list into each media-desk intake request, which the desk takes only
 // up to 4,096 characters; 2,048 bytes of list leave room for the other claims at their longest.
 const MAX_WORDS_JSON_BYTES = 2048;
 

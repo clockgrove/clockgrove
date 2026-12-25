@@ -5,6 +5,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   type ArchetypeDefinition,
+  amountsDisagreement,
   boundaryExchangeDisagreement,
   compareUtf16,
   confrontationDisagreement,
@@ -42,6 +43,7 @@ import {
   type WorldBehaviorPack,
   type WorldState,
   wellbeingDisagreement,
+  workDisagreement,
   worldProcessDisagreement,
 } from "@clockgrove/domain";
 import {
@@ -544,6 +546,8 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
     plotDisagreement(policy, next) ??
     plotOwnerDisagreement(policy, next) ??
     tradeDisagreement(policy, next) ??
+    workDisagreement(policy, next) ??
+    amountsDisagreement(policy, next) ??
     wellbeingDisagreement(policy, next) ??
     lifecycleDisagreement(policy, next) ??
     confrontationDisagreement(policy, next);

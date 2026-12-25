@@ -74,7 +74,7 @@ the runtime's 1024-octet text bound.
 Authored `scriptedConversationLines` take precedence: an exact matching line answers the input,
 otherwise the first line answers it. Without authored lines, questions ending in `?`, except inputs
 whose trimmed text starts with `fixture:`, use an actor's authored disclosure policy and model-free
-admitted-memory answer, including `I don't know.` when no memories are admitted. Remaining inputs
+admitted-memory answer, met by its [regard](../../kernel/docs/deeds.md#regard) for an optional `from`, including `I don't know.` when no memories are admitted. Remaining inputs
 use the styled count reply (so `fixture:snack?` bypasses memory disclosure). The host executes no
 fixture tool or command directives and calls no model.
 

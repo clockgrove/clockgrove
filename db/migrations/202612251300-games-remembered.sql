@@ -27,6 +27,9 @@ CREATE OR REPLACE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, ro
                               AND NOT e.payload ? 'recipientUnheard')
                         THEN e.payload -> 'text' END)
               WHEN e.event_type = 'visitor.commons' THEN jsonb_build_object('text', e.payload #> '{fact,says}')
+              WHEN e.event_type = 'visitor.sound' THEN jsonb_build_object('kind', e.payload -> 'kind')
+                || CASE WHEN e.payload -> 'saw' ? c.actor_id THEN jsonb_strip_nulls(jsonb_build_object(
+                  'speakerPersonaId', e.attribution ->> 'personaId', 'at', e.payload -> 'at')) ELSE '{}'::jsonb END
               WHEN e.event_id IS NOT NULL THEN jsonb_build_object(
            'kind', e.payload -> 'kind', 'objectId', e.payload -> 'objectId', 'mediaId', e.payload -> 'mediaId',
            -- A brought thing's words are in no event: its own row holds them until they are erased (#1930).
@@ -52,7 +55,7 @@ CREATE OR REPLACE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, ro
     LEFT JOIN clockgrove.events AS e
       ON e.tenant_id = c.tenant_id AND e.world_id = c.world_id AND e.timeline_id = c.timeline_id
      AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type = c.payload ->> 'sourceEventType'
-     AND e.privacy_class = 'public_scene' AND e.event_type IN ('visitor.commons', 'visitor.media', 'VisitorSpeech')
+     AND e.privacy_class = 'public_scene' AND e.event_type IN ('visitor.commons', 'visitor.media', 'visitor.sound', 'VisitorSpeech')
    WHERE item.source_kind = 'episode' AND item.source_id = ANY(requested_episode_ids)
      AND (historical OR NOT EXISTS (
        SELECT 1 FROM clockgrove.cognitive_events AS accessibility
@@ -120,3 +123,8 @@ CREATE OR REPLACE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_
           AND accessibility.payload ->> 'episodeId' = heard.source_id
           AND accessibility.payload ->> 'accessibility' = 'inaccessible')
 $$;
+
+-- A score carried across games is found again by its key once the world's state no longer keeps it
+-- (issue 2173).
+CREATE INDEX events_game_table_idx ON clockgrove.events (tenant_id, timeline_id, partition_id, (payload #>> '{fact,table,key}'), partition_sequence DESC)
+  WHERE event_type = 'visitor.commons' AND payload #>> '{fact,table,key}' IS NOT NULL;

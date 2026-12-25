@@ -25,6 +25,7 @@ import {
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_SOUND,
   VISITOR_USE,
   VISITOR_WITHDRAWN,
   type VisitorRefereePayload,
@@ -213,10 +214,11 @@ export async function* sceneHistory(
       state = reduceWorldEvent(state, kernelEvent);
       if (through > after) yield { state, event, kernelEvent };
     } else if (
-      // Presence, speech and found media leave the physical state unchanged.
+      // Presence, speech, sounds and found media leave the physical state unchanged.
       through > after &&
       (event.type === "VisitorTransition" ||
         event.type === "VisitorSpeech" ||
+        event.type === VISITOR_SOUND ||
         event.type === VISITOR_MEDIA)
     ) {
       yield { state, event, kernelEvent: undefined };

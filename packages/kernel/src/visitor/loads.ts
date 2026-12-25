@@ -1,5 +1,5 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { amountKind, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { VisitorMap } from "./map.js";
 import { visitorItemById } from "./things.js";
 
@@ -171,9 +171,19 @@ function contents(state: WorldState, id: string): string[] {
   return inside.flatMap((child) => [child, ...contents(state, child)]);
 }
 
-/** A thing's own mass and its contents', in grams. */
+/** What the units of an amount weigh: each unit's grams, however many there are. */
+function unitsMass(policy: CarryingMap, state: WorldState, id: string) {
+  if (policy.amounts === undefined) return 0;
+  const resource = state.entities.find((entity) => entity.objectId === id)?.resource;
+  return (amountKind(policy, resource?.kind)?.mass ?? 0) * (resource?.quantity ?? 0);
+}
+
+/** A thing's own mass, its units' and its contents', in grams. */
 export function thingMass(policy: CarryingMap, state: WorldState, id: string) {
-  return [id, ...contents(state, id)].reduce((total, each) => total + mass(policy, each), 0);
+  return [id, ...contents(state, id)].reduce(
+    (total, each) => total + mass(policy, each) + unitsMass(policy, state, each),
+    0,
+  );
 }
 
 /**

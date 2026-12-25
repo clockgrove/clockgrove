@@ -109,6 +109,28 @@ it("accepts a speech hint and refuses ambiguous, oversized or factual narrator f
   }
 });
 
+it("starts a game on a thing only for an event that refers to one", () => {
+  const lamp = { id: "beacon.lamp", name: "Lamp", description: "A lamp." };
+  const parse = (type: string) => {
+    const ending = { id: "dark", name: "Dark", how: "The lamp goes.", says: "It is dark." };
+    const game = {
+      id: "watch",
+      name: "Watch",
+      about: "Keep the lamp.",
+      players: { min: 1, max: 1 },
+      start: { on: "event", type, thing: lamp.id },
+      endings: [
+        { ...ending, when: { is: "thing-state", thing: lamp.id, state: "gone" }, result: "loss" },
+      ],
+    };
+    return parseVisitorPolicy({ ...policy, entities: [lamp], games: [game] }).games?.[0]?.start;
+  };
+  for (const type of ["containment.put", "visitor.mobility"])
+    expect(parse(type)).toMatchObject({ type, thing: lamp.id });
+  for (const type of ["weather.changed", "process.command-attempted", "ClockPolicyChanged"])
+    expect(() => parse(type)).toThrow(`a "${type}" event refers to no thing`);
+});
+
 it("accepts a named gazette and refuses blank, oversized or extra gazette fields", async () => {
   const gazette = { name: "The Beacon Bell", masthead: "All the news the lamp can light." };
   expect(parseVisitorPolicy({ ...policy, gazette }).gazette).toEqual(gazette);

@@ -108,7 +108,7 @@ function world(declared: object, isLive: boolean, state = start) {
   const request = fixtureRequest(scope, "act", []);
   let acts = 0;
   return {
-    async act(type: string, payload: object) {
+    async act(type: string, payload: object, commandId = `act-${(acts += 1)}`) {
       const visits = type.startsWith("visitor.");
       const person = { callerKind: "person", authentication: { method: "issuer-token" } };
       const inputs = { ...request.authorityDecision.inputs, ...person, ...ada };
@@ -125,7 +125,7 @@ function world(declared: object, isLive: boolean, state = start) {
           }),
           command: {
             ...request.command,
-            commandId: `act-${(acts += 1)}`,
+            commandId,
             schemaVersion: 1,
             type,
             payload: { schemaVersion: 1, ...payload },
@@ -188,6 +188,18 @@ it("starts no game for a thing that is only spoken of", async () => {
   const { act, games } = world(game({ type: "VisitorSpeech", thing: "den-mouth" }), true);
   expect((await act("visitor.say", { text: "den-mouth" })).outcome).toBe("committed");
   expect(games()).toBeUndefined();
+});
+
+it("starts no game for a thing whose id the caller gave its command", async () => {
+  const started = async (thing?: string) => {
+    const { act, games } = world(game({ type: "weather.changed", ...(thing && { thing }) }), true);
+    const rain = { schemaVersion: 2, rainIntensity: 1 };
+    const { events } = await act("world.weather.set", rain, "den-mouth");
+    expect(events.map(({ type }) => type)).toContain("weather.changed");
+    return games();
+  };
+  expect(await started("den-mouth")).toBeUndefined();
+  expect((await started())!.open).toMatchObject(playing);
 });
 
 const hours = (count: bigint, maxInputs = 1024) => ({

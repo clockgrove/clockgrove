@@ -64,6 +64,7 @@ import {
   type RunWalk,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { isBuiltInKind } from "@clockgrove/domain";
 import { sha256Hex } from "@clockgrove/kernel";
 import type { DecisionAdapter, RouteAdapter } from "@clockgrove/model-gateway";
 import {
@@ -223,7 +224,7 @@ import {
   mediaDeskSigner,
   OPEN_WITHIN_S,
   PostgreSqlMediaItems,
-  PostgreSqlMediaTickets,
+  PostgreSqlMediaUploads,
 } from "./media-desk.js";
 import {
   catchUpWithDesk,
@@ -532,9 +533,9 @@ function mediaDeskPort(
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaItems(client)),
       ),
-    tickets: (operation) =>
+    uploads: (operation) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
-        operation(new PostgreSqlMediaTickets(client)),
+        operation(new PostgreSqlMediaUploads(client)),
       ),
     brought: {
       find: (authorization, asked, key) =>
@@ -1276,9 +1277,14 @@ export async function perceiveScene(
       const { scene, stored, authorization } = await new PostgreSqlLivingSceneReader(
         reader,
       ).observeCanonical(scope, context);
-      // Only a world with plots pays for this read: the actor is told of the ones it tends.
+      // Only a world with plots or with amounts of its own pays for this read: the actor is told of
+      // the plots it tends, and of amounts in their units.
       const policy =
-        focus?.actorId !== undefined && stored.document.state.plots !== undefined
+        focus?.actorId !== undefined &&
+        (stored.document.state.plots !== undefined ||
+          stored.document.state.entities.some(
+            ({ resource }) => resource !== undefined && !isBuiltInKind(resource.kind),
+          ))
           ? await scenePolicy(reader, authorization, scope)
           : undefined;
       const { worldMembershipId, personaId } = context;

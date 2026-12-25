@@ -34,7 +34,7 @@ import "./shared-commons.js";
 import "./shared-plot.js";
 import "./shared-games.js";
 import "./shared-media.js";
-import "./shared-media-page.js";
+import "./shared-media-send.js";
 import "./shared-media-bring.js";
 import "./shared-media-delete.js";
 import "./pass.js";

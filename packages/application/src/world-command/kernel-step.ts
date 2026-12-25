@@ -379,6 +379,7 @@ export function runKernel(
       thingsOf(basis),
       locked.holdings,
       judged,
+      request.command.type === "world.advance",
     );
   if (
     possessionChange ||

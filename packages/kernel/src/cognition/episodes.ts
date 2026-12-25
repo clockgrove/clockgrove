@@ -66,7 +66,7 @@ export function episodeSaliencePolicy(
         "visitor.media": SALIENCE_POLICY.threshold,
       },
     };
-  // A game's ending is the only commons event anyone perceives.
+  // A game's ending, the only commons event told aloud (`perceptionSalience`).
   if (sourceEventType === "visitor.commons")
     return {
       ...SALIENCE_POLICY,
@@ -83,6 +83,16 @@ export function episodeSaliencePolicy(
       eventWeights: {
         ...SALIENCE_POLICY.eventWeights,
         VisitorSpeech: SALIENCE_POLICY.threshold,
+      },
+    };
+  if (sourceEventType === "visitor.sound")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-visitor-sound-salience@1",
+      eventWeights: {
+        ...SALIENCE_POLICY.eventWeights,
+        // Even one heard faintly, from another room, is remembered.
+        "visitor.sound": SALIENCE_POLICY.threshold + SALIENCE_POLICY.reducedPenalty,
       },
     };
   if (sourceEventType === "belief.acted")
@@ -127,7 +137,10 @@ export function perceptionSalience(perception: PerceptionRecordedPayload): {
     perception.sourceEventType === "movement.completed" &&
     perception.perceived?.targetId !== undefined
       ? policy.emptyArrivalWeight
-      : (policy.eventWeights[perception.sourceEventType] ?? 0);
+      : // A change of amounts is only seen, and remembered for its deeds alone (`DEED_SALIENCE_POLICY`).
+        perception.sourceEventType === "visitor.commons" && perception.modality !== "sound"
+        ? 0
+        : (policy.eventWeights[perception.sourceEventType] ?? 0);
   const score =
     weight +
     (participant ? policy.participantBonus : 0) -
@@ -168,6 +181,15 @@ export const TESTIMONY_EVENT_TYPES: ReadonlySet<string> = new Set([
  */
 export const TESTIMONY_SALIENCE_POLICY = Object.freeze({
   version: "clockgrove-testimony-salience@1",
+  threshold: SALIENCE_POLICY.threshold,
+});
+
+/**
+ * A deed an observer can tell was done always forms an episode, however lightly its event would
+ * otherwise weigh: a belief cites the episode it came from. It scores its threshold.
+ */
+export const DEED_SALIENCE_POLICY = Object.freeze({
+  version: "clockgrove-deed-salience@1",
   threshold: SALIENCE_POLICY.threshold,
 });
 
@@ -254,6 +276,20 @@ export function formEpisode(
     policyVersion: policy.version,
     score,
     threshold: policy.threshold,
+    reason,
+  });
+}
+
+/** The episode a perception of a deed forms where `formEpisode` gives none, or undefined. */
+export function formDeedEpisode(perception: CognitiveEventDraft): CognitiveEventDraft | undefined {
+  if (perception.type !== "PerceptionRecorded") return undefined;
+  const perceived = decodePerceptionRecorded(perception.payload);
+  const { reason } = perceptionSalience(perceived);
+  if (reason === "unperceived" || perceived.perceived === undefined) return undefined;
+  return episodeDraft(perception, perceived, {
+    policyVersion: DEED_SALIENCE_POLICY.version,
+    score: DEED_SALIENCE_POLICY.threshold,
+    threshold: DEED_SALIENCE_POLICY.threshold,
     reason,
   });
 }

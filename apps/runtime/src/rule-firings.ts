@@ -257,16 +257,18 @@ export async function recordCommittedRuleFirings(
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     return { continue: moved === "recorded" && through < to };
   }
-  // A lethal referee strike, feeding someone or taking them to another room precedes kernel events
-  // in the same command.
-  const visitor = command.find((event) => changesWorld(event.type));
-  // What an act did to the world's games follows it, each an event of its own.
+  // What a visitor did comes before the kernel events of the same command (a lethal referee strike,
+  // feeding someone, taking them to another room), and one act may record several: what is let go, the
+  // act itself, and whose hands things are in. What an act did to the world's games follows them all.
   const replayVisitors = (state: WorldState, events: readonly PhysicalReplayEvent[]) =>
     events.reduce(
       (at, { type, payload }) => (changesWorld(type) ? replayVisitorEvent(at, type, payload) : at),
       state,
     );
-  if (visitor && !command.some((event) => KERNEL_EVENT_TYPES.has(event.type))) {
+  if (
+    command.some(({ type }) => changesWorld(type)) &&
+    !command.some(({ type }) => KERNEL_EVENT_TYPES.has(type))
+  ) {
     const cached = owner.reached?.state;
     const kept = reached(covered, cached?.packHash);
     const after = kept && replayVisitors(kept.state, command);

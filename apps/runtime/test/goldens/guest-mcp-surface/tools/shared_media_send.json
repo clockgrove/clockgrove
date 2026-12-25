@@ -1,0 +1,45 @@
+{
+  "name": "shared_media_send",
+  "description": "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) you chose into this world, and answers where it stands, as `shared_media_bring` does. For your app, which holds the file. Before your first one, read `notice` from `shared_media` and pass its `version` as `agree` to say yes to it. A file the media desk refused may come with an `appealToken`.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "agree": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$",
+        "description": "The `version` of the notice `shared_media` shows, to say yes to it first."
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "photo",
+          "sound"
+        ]
+      },
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "upload": {
+        "type": "string",
+        "description": "The file's bytes in base64. Put it last: the world checks who is sending before it reads the file."
+      }
+    },
+    "required": [
+      "kind",
+      "token",
+      "upload"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  },
+  "_meta": {
+    "ui": {
+      "visibility": [
+        "app"
+      ]
+    }
+  }
+}

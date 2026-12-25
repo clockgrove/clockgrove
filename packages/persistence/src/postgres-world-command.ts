@@ -52,6 +52,7 @@ import {
   NO_METRICS,
   PartitionStateIntegrityError,
   RefereePrepared,
+  readsPossessions,
   recordMetric,
   stateRowChanges,
   UtilityPrepared,
@@ -680,15 +681,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               >;
             }
           }
-          if (
-            request.command.type.startsWith("containment.") ||
-            request.command.type === "object.retire" ||
-            request.command.type === "object.create" ||
-            request.command.type === "world.space.move" ||
-            request.command.type.startsWith("world.component.") ||
-            request.command.type.startsWith("world.entity.") ||
-            learning?.possessions
-          ) {
+          if (readsPossessions(request.command) || learning?.possessions) {
             visitor = {
               holdings: {
                 possessions: await possessionsAt(

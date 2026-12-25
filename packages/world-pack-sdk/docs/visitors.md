@@ -73,8 +73,8 @@ recording, and in a world without one nothing does.
 Optional `filters` turns on `violence`, `hate` and `badLanguage` with an editable list of `words`,
 each listed once ignoring case. All are off by default. They add to the fixed checks
 `sexual_minors` and `personal_details`, which always run and cannot be named, turned off or
-replaced. The world signs them into each media-desk ticket, so the word list takes at most 2,048
-bytes as JSON: room for it in the desk's 4,096-character ticket. The deployment can only lower the
+replaced. The world signs them into each request that passes a file to the media desk, so the word list takes
+at most 2,048 bytes as JSON: room for it in the desk's 4,096-character token. The deployment can only lower the
 level and the counts
 ([Settings](../../../docs/protocols/settings.md)).
 
@@ -423,7 +423,8 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
 - `id`, `name` and `about` say what it is.
 - `players` is `{min, max, roles?}`, at most 16. `roles` limits who may play.
 - `start` is `{on: "world"}`, `{on: "players"}` or `{on: "event", type, thing?}`, a journaled event type and
-  a listed entity one of its ids must name. An event cannot be limited by `roles`.
+  a listed entity its payload must refer to; an event that refers to none, such as `weather.changed`, takes
+  no `thing`. An event cannot be limited by `roles`.
 - `atOnce` is how many may run at the same time, 1 to 8, by default 1. One that starts with the world runs once.
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
 - `score` is `{name, points?, carry?}`. Each of `points` is `{id, worth, when}` and is earned once per

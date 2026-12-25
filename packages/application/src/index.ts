@@ -86,6 +86,7 @@ export * from "./timeline-branches.js";
 export * from "./timeline-clock.js";
 export * from "./timeline-forks.js";
 export * from "./visitor/events.js";
+export { commonsReceipt } from "./visitor/facts.js";
 export * from "./visitor/families.js";
 export {
   publicVisitorInventory,

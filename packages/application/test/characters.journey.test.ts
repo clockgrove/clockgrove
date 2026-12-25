@@ -30,6 +30,7 @@ import {
   decodeStoredPartitionDocument,
   executeWorldCommand,
   LivePartition,
+  replayCommons,
   replayMobility,
   replayRecordedUse,
   type WorldCommandAppend,
@@ -257,6 +258,7 @@ async function live(
   // What the journal says happened gives the same world, whatever it was decided from.
   const replayed = append.events.reduce((at, { type: told, payload: fact }) => {
     if (told === "visitor.mobility") return replayMobility(at, fact);
+    if (told === "visitor.commons") return replayCommons(at, fact);
     if (told === "visitor.use") return replayRecordedUse(at, fact);
     const { kernelEvent } = (fact ?? {}) as { kernelEvent?: never };
     return kernelEvent ? reduceWorldEvent(at, decodeCanonicalNode(kernelEvent) as WorldEvent) : at;
@@ -678,4 +680,88 @@ it("never names a led animal the visitor has not found", async () => {
   const climb = await led(hidden({ climb: true }), {});
   expect(climb.refusal?.[0]).toBe("will-not-climb");
   expect(climb.refusal?.[1]).toMatch(/^What you lead has no hands to climb north with\./);
+});
+
+it("feeds, gives and asks for what comes in amounts by whole units, and a no divides nothing", async () => {
+  const kind = { mass: 5, splits: true, archetypeId: "glass-kind@1" };
+  const amounts = {
+    schemaVersion: 1,
+    kinds: [
+      { ...kind, kind: "ham", one: "ham", many: "hams", food: "meat", feeds: 3000 },
+      { ...kind, kind: "bead", one: "bead", many: "beads", archetypeId: "stone-kind@1" },
+    ],
+  };
+  const counts: Record<string, [string, number]> = {
+    ham: ["ham", 3],
+    glass: ["ham", 4],
+    stone: ["bead", 9],
+    rope: ["bead", 2],
+  };
+  const stocked = createWorldState({
+    ...world,
+    entities: world.entities.map((e) => {
+      const [name, quantity] = counts[e.objectId] ?? [];
+      return name ? { ...e, resource: { kind: name, quantity } } : e;
+    }),
+  } as never);
+  const act = (type: string, payload: object, state = stocked, carries = HELD, map = policy) =>
+    live(type, payload, state, carries, { map, rules: { ...behavior, amounts } });
+  const count = (state: WorldState, name: string) =>
+    state.entities.flatMap(({ resource }) => (resource?.kind === name ? [resource.quantity] : []));
+
+  // One of three is eaten, and the rest are whole.
+  const feed = { toolId: "ham", targetId: "dog", use: "feed" };
+  const fed = await act("visitor.use", feed);
+  expect(fed.of("dog")?.needs?.hunger).toBe(2000);
+  expect(fed.of("ham")).toMatchObject({ resource: { kind: "ham", quantity: 2 } });
+  expect(fed.of("ham")?.useCondition).toBeUndefined();
+
+  // A part has no facts of its own, and is the food its kind is.
+  const divide = { action: { kind: "amount-divide", objectId: "ham", quantity: 1 } };
+  const divided = await act("visitor.commons", divide, stocked, ["ham"]);
+  expect(divided.refusal).toBeUndefined();
+  const part = divided.state.entities.find(({ made }) => made)!.objectId;
+  const last = await act("visitor.use", { ...feed, toolId: part }, divided.state, ["ham", part]);
+  expect(last.of("dog")?.needs?.hunger).toBe(2000);
+  // The last one is gone from the count, so nothing is left to eat again.
+  expect(last.of(part)).toMatchObject({
+    resource: { kind: "ham", quantity: 0 },
+    useCondition: { consumed: true },
+  });
+  // What was eaten goes in with nothing, nor anything in with it.
+  for (const [objectId, withObjectId] of [
+    [part, "ham"],
+    ["ham", part],
+  ]) {
+    const join = { action: { kind: "amount-join", objectId, withObjectId } };
+    const joined = await act("visitor.commons", join, last.state, ["ham", part]);
+    expect(joined.refusal?.[0]).toBe("not-possible");
+  }
+
+  // The part is a new thing: whoever wants its kind of thing takes it, and the rest stays in hand.
+  const some = (wants: string) => {
+    const entities = policy.entities.map((entity) =>
+      entity.id === "keeper" ? { ...entity, manner: { wants: [wants] } } : entity,
+    );
+    const action = { kind: "amount-give", objectId: "glass", quantity: 1, to: "keeper" };
+    const map = { ...policy, entities } as typeof policy;
+    return act("visitor.commons", { action }, stocked, HELD, map);
+  };
+  const unwanted = await some("stone-kind");
+  expect(unwanted.refusal).toEqual(["gift-refused", "The keeper does not want one ham."]);
+  expect(unwanted.state).toBe(stocked);
+  const wanted = await some("glass-kind");
+  expect(wanted.refusal).toBeUndefined();
+  expect(count(wanted.state, "ham")).toEqual([1, 3, 3]);
+
+  // Asked to take them, the keeper takes them all.
+  const loose = HELD.filter((id) => id !== "glass");
+  const take = { characterId: "keeper", action: { kind: "take", objectId: "glass" } };
+  const taken = await act("visitor.ask", take, stocked, loose);
+  expect(taken.answer?.outcome).toBe("done");
+  expect(count(taken.state, "ham")).toEqual(count(stocked, "ham"));
+
+  // A lead is one thing: an amount can go into another, with whoever is on it.
+  const lead = await act("visitor.use", { toolId: "rope", targetId: "dog", use: "lead" });
+  expect(lead.refusal?.[0]).toBe("tool-unsupported");
 });

@@ -72,7 +72,8 @@ export function selectUtility(
 ): RoutineSelection {
   const scored = scoreUtility(state, actor, time, policy, commandId, learned, randomState);
   const utility = policy.utility;
-  if (!utility?.ambiguity) return scored;
+  // Work follows the resident's own rules, so no model is asked about it.
+  if (!utility?.ambiguity || scored.work !== undefined) return scored;
   const request = planningRequestFor(scored.trace, utility.ambiguity, commandId);
   if (!request) return scored;
   const fixed = { ...scored, request };
