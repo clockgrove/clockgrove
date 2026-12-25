@@ -1,5 +1,6 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 
+import { findEntity } from "../entity-list.js";
 import { type EnvironmentPolicy, EnvironmentValidationError } from "../environment/environment.js";
 import type { WorldEntity } from "../world.js";
 
@@ -467,7 +468,7 @@ export function settleArrivals(
 ): EcologyState | undefined {
   if (ecology === undefined) return undefined;
   const quantity = (entities: readonly WorldEntity[], id: string): number =>
-    entities.find((entity) => entity.objectId === id)?.resource?.quantity ?? 0;
+    findEntity(entities, id)?.resource?.quantity ?? 0;
   return {
     ...ecology,
     perishables: ecology.perishables.map((entry) => {
@@ -652,7 +653,7 @@ function waterDisagreement(
   state: EcologyStateHost,
 ): string | undefined {
   const at = `state.ecology.waterHolders[${index}]`;
-  const entity = state.entities.find((candidate) => candidate.objectId === holder.objectId);
+  const entity = findEntity(state.entities, holder.objectId);
   if (entry.objectId !== holder.objectId || entity?.resource?.kind !== "water")
     return `${at}.objectId`;
   if (entity.resource.quantity > holder.capacity)
@@ -669,7 +670,7 @@ function perishableDisagreement(
 ): string | undefined {
   const at = `state.ecology.perishables[${index}]`;
   if (entry.objectId !== holder.objectId) return `${at}.objectId`;
-  const entity = state.entities.find((candidate) => candidate.objectId === holder.objectId);
+  const entity = findEntity(state.entities, holder.objectId);
   if (entity === undefined) return `${at}.objectId`;
   if (entity.resource?.kind !== "food") return `${at}.objectId`;
   const holds = entity.resource.quantity > 0;
@@ -691,7 +692,7 @@ function plantDisagreement(
 ): string | undefined {
   const at = `state.ecology.plants[${index}]`;
   if (entry.objectId !== plant.objectId) return `${at}.objectId`;
-  const entity = state.entities.find((candidate) => candidate.objectId === plant.objectId);
+  const entity = findEntity(state.entities, plant.objectId);
   if (entity === undefined) return `${at}.objectId`;
   if (plant.stages.some((stage) => stage.yield !== undefined)) {
     if (entity.resource?.kind !== "food") return `policy.ecology.plants[${index}].objectId`;

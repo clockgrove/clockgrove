@@ -288,7 +288,8 @@ export function runKernel(
   }
   const basis = world?.version() ?? versionOf(state);
   if (visit) {
-    const seeds = live && visitorPlace(visit, request, locked, state, perception?.policy);
+    const seeds =
+      live && visitorPlace(visit, request, behavior.policy, locked, state, perception?.policy);
     state = live && seeds ? live.place(seeds) : basis.state();
     const senses = locked.visitorSenses ?? emptyVisitorSenses;
     return runVisit(visit, request, locked, attribution, behavior, state, senses, perception);
@@ -369,7 +370,7 @@ export function runKernel(
       return decisions;
     });
   }
-  const judged = goneAsPromised(result.events, basis);
+  const judged = goneAsPromised(result.events, () => result.place ?? basis.state());
   const possessionChange =
     locked.holdings?.possessions.length &&
     changesPossessions(

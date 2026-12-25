@@ -1,4 +1,5 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
+import { findEntity, withEntities } from "../entity-list.js";
 import { exactRecord, fail, fixed, literal, oneOf, text } from "../spatial/parse.js";
 import { type SemanticPose } from "../spatial.js";
 import type { WorldEntity, WorldState } from "../world.js";
@@ -56,7 +57,7 @@ function carriedPose(
 
 /** Relocate the complete occupied structure atomically so no replay point splits a shelter and its occupants. */
 export function applyAuthoredMove(state: WorldState, move: AuthoredMove): readonly WorldEntity[] {
-  const root = state.entities.find((e) => e.objectId === move.objectId);
+  const root = findEntity(state.entities, move.objectId);
   if (!root) return fail("payload.entityId", "entity does not exist");
   const occupants = new Map<ObjectId, WorldEntity[]>();
   for (const entity of state.entities) {
@@ -92,8 +93,7 @@ export function applyAuthoredMove(state: WorldState, move: AuthoredMove): readon
   const evicted = new Set(
     move.occupancy === "evict" ? [...source, ...target].map((e) => e.objectId) : [],
   );
-  return state.entities.map((entity) => {
-    if (!moved.has(entity.objectId) && !evicted.has(entity.objectId)) return entity;
+  const relocated = (entity: WorldEntity): WorldEntity => {
     if (entity.lifecycle && entity.lifecycle.status !== "active")
       return fail("payload.entityId", "only active entities can be relocated");
     const { locationId, ...unlocated } = entity;
@@ -107,5 +107,12 @@ export function applyAuthoredMove(state: WorldState, move: AuthoredMove): readon
       pose: isRoot ? destination : carriedPose(entity, root.pose, destination),
       ...(nextLocation ? { locationId: nextLocation } : {}),
     };
-  });
+  };
+  return withEntities(
+    state.entities,
+    [...new Set([...moved, ...evicted])].map((id) => [
+      id,
+      relocated(findEntity(state.entities, id)!),
+    ]),
+  );
 }

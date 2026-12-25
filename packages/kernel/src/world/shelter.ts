@@ -11,6 +11,7 @@ import {
 import { canonicalSerialize } from "../canonical.js";
 import { coversWalk } from "../systems/utility/score.js";
 import type { worldContinuousAt } from "./continuous.js";
+import { needRoom } from "./executing.js";
 import type { WorldContext } from "./input.js";
 import type { physicalEmitter } from "./results.js";
 import { active } from "./things.js";
@@ -27,6 +28,7 @@ export function shelterAt(
   position: readonly bigint[],
   preferred?: string,
 ): string | null {
+  needRoom(actor.spaceId);
   const here = state.entities
     .filter((entity) => shelterMatches(actor, entity, position))
     .map((entity) => entity.objectId as string);
@@ -58,6 +60,7 @@ export function startLocation(
   followed: boolean,
 ): string | null | undefined {
   if (!leavesStart(movement)) return undefined;
+  needRoom(actor.spaceId);
   const here = actor.locationId ?? null;
   const location =
     here === null ? undefined : state.entities.find((entity) => entity.objectId === here);

@@ -7,6 +7,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { needRoom } from "./executing.js";
 import type { OutOfReach } from "./input.js";
 import {
   active,
@@ -32,6 +33,8 @@ export function beliefActAt(
   const place = byId.get(targetObjectId ?? "");
   if (!isBeliefAct(kind) || place === undefined || thingId === undefined || beliefRef === undefined)
     throw new RangeError("arrival without the act on a belief it was for");
+  // The place is in the actor's room, and a thing in any other is no more at the place than none.
+  needRoom(actor.spaceId);
   const carried = new Set(outOfReach?.carried);
   const visitorHas = (id: string): boolean =>
     containmentPath(byId, id).some((at) => carried.has(at));
