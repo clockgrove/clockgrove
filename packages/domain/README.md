@@ -5,22 +5,7 @@ search, persistence, rendering or process execution.
 
 ## Subsystem contracts
 
-- [Spatial](docs/spatial.md): frames, regions, anchors and movement records.
-- [Environment](docs/environment.md): policy and state.
-- [Ecology](docs/ecology.md): policy and state.
-- [Plots](docs/plots.md): owned plots and grants.
-- [Claims](docs/claims.md): giving up, lapse.
-- [Trades](docs/trades.md): trading goods.
-- [Work](docs/work.md): residents' work.
-- [Wellbeing](docs/wellbeing.md): policy and state.
-- [Utility](docs/utility.md): policy and scripted cognition.
-- [Lifecycle](docs/lifecycle.md): policy and state.
-- [Rules](docs/rules.md): rule primitives.
-- [World changesets](../../docs/protocols/changesets.md): the changeset validator (cross-package protocol).
-- [Components](docs/components.md): the physical world adapter.
-- [Component catalog](docs/component-catalog.md): the bounded catalog.
-- [Component composition](docs/component-composition.md): versions and pinning.
-- [Surfaces](docs/surfaces.md): zones, channels, bands, marks and carried matter.
-- [Commons](docs/commons.md): visitor commons state and facts.
+Each subsystem's contract is a file in [docs](docs/), named by subject. World changesets, a cross-package
+protocol, are in [changesets](../../docs/protocols/changesets.md).
 
-[word-budget]: # (124)
+[word-budget]: # (44)

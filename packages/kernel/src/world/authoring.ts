@@ -22,6 +22,15 @@ import {
 } from "@clockgrove/domain";
 import type { RegistrationResult } from "../execute/refusal.js";
 import { WORLD_OWNER } from "../reducers/world.js";
+import {
+  authoredScope,
+  bindingScope,
+  headerScope,
+  regionScope,
+  relationshipScope,
+  seedScope,
+  timedScope,
+} from "../scopes.js";
 import { runWorldCommand } from "./advancing.js";
 import { runContainmentCommand } from "./containment.js";
 import { worldContinuousAt } from "./continuous.js";
@@ -89,6 +98,7 @@ export function registerAuthoringCommands(commands: WorldCommandRegistry): Regis
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: regionScope,
       validatePayload: (value, { state }) => {
         const change = decodeAuthoredSpace(action, value);
         createWorldState({ ...state, spatialRegions: applyAuthoredSpace(state, change) });
@@ -112,6 +122,7 @@ export function registerAuthoringCommands(commands: WorldCommandRegistry): Regis
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: authoredScope,
       validatePayload: (value, { state, input }) => {
         change(state, value, input);
       },
@@ -128,6 +139,7 @@ export function registerAuthoringCommands(commands: WorldCommandRegistry): Regis
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: headerScope,
       validatePayload: (value, { state, input }) => {
         const lifecycle = input.pack.pack.policy.lifecycle;
         if (!state.lifecycle || !lifecycle) throw new RangeError("lifecycle required");
@@ -158,6 +170,7 @@ export function registerAuthoringCommands(commands: WorldCommandRegistry): Regis
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: authoredScope,
       validatePayload: (value, { state, input }) => {
         const component = change(state, value, input);
         if (component.type === "clockgrove.resource") {
@@ -204,6 +217,7 @@ export function registerAuthoringCommands(commands: WorldCommandRegistry): Regis
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: relationshipScope,
       validatePayload: (value, { state, input }) => {
         applyStructuralRelationship(state, change(state, value, input));
       },
@@ -220,6 +234,7 @@ export function registerAuthoringCommands(commands: WorldCommandRegistry): Regis
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: authoredScope,
     validatePayload: (value, { state }) => {
       createWorldState({ ...state, entities: applyAuthoredMove(state, decodeAuthoredMove(value)) });
     },
@@ -243,6 +258,7 @@ export function registerAuthoringCommands(commands: WorldCommandRegistry): Regis
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: headerScope,
       validatePayload: (value, { input }) => {
         decode(value, input);
       },
@@ -267,6 +283,7 @@ export function registerAuthoringCommands(commands: WorldCommandRegistry): Regis
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: headerScope,
       validatePayload: (value, { input }) => decode(value, input),
       handler: (context) =>
         emitAuthoredChange(context, {
@@ -295,6 +312,7 @@ export function registerAuthoringCommands(commands: WorldCommandRegistry): Regis
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: authoredScope,
     validatePayload: (value, { state }) => {
       removalId(state, value);
     },
@@ -357,6 +375,7 @@ export function registerAuthoringCommands(commands: WorldCommandRegistry): Regis
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: type.startsWith("world.entity.") ? authoredScope : bindingScope,
       validatePayload: (payload, { state, input }) => {
         change(state, payload, input);
       },
@@ -378,6 +397,7 @@ export function registerAuthoringCommands(commands: WorldCommandRegistry): Regis
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: seedScope,
     validatePayload: (payload, { state, input }) => {
       seedTransfer(state, payload, input);
     },
@@ -393,6 +413,7 @@ export function registerAuthoringCommands(commands: WorldCommandRegistry): Regis
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: timedScope,
     validatePayload: decodeAuthoredRain,
     handler: (context) =>
       runWorldCommand(context, {

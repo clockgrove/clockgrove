@@ -9,6 +9,7 @@ import {
   type WorldClaim,
   type WorldState,
 } from "@clockgrove/domain";
+import { needRoom } from "./executing.js";
 import { active } from "./things.js";
 
 export function plotNamed(policy: WorldBehaviorPolicy, plotId: string) {
@@ -70,6 +71,9 @@ export function claimLapse(
   const ends =
     state.commons === undefined || standing !== "clears"
       ? "stays"
-      : commonsStanding(state.commons, id, standing, spaceOccupied(state, id));
+      : commonsStanding(state.commons, id, standing, () => {
+          needRoom(id);
+          return spaceOccupied(state, id);
+        });
   return { place, spaceId: id, holders: [...holders], ...cause, standing: ends };
 }

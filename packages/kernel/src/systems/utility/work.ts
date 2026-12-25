@@ -3,6 +3,7 @@ import {
   cropSpent,
   distanceFloor,
   entityIsActive,
+  isBuiltInKind,
   isVisitorTradeOffer,
   MAX_OPEN_TRADES,
   type PlotDeclaration,
@@ -94,7 +95,7 @@ export function workRest(policy: WorldBehaviorPolicy, work: WorkPolicy, time: bi
 /**
  * What a resident could do at `time`, most needed first ([work](../../../../domain/docs/work.md)).
  * Every option is one the world's ordinary rules would allow it where the work is. It reads no
- * random stream and asks no model.
+ * random stream and asks no model. `walkable` says whether the actor could walk to where an option is.
  */
 export function workOptions(
   state: WorldState,
@@ -102,6 +103,7 @@ export function workOptions(
   position: readonly bigint[],
   time: SimTimeMs,
   policy: WorldBehaviorPolicy,
+  walkable: (action: RoutineAction, target: WorldEntity) => boolean,
 ): readonly WorkOption[] {
   const work = policy.utility?.work;
   const resident = workResident(policy, actor.objectId);
@@ -111,14 +113,18 @@ export function workOptions(
   const reach = BigInt(work.reach);
   const byId = new Map<string, WorldEntity>(state.entities.map((item) => [item.objectId, item]));
   const options: WorkOption[] = [];
-  /** Adds the option when the ordinary checks would pass for the actor standing at its target. */
+  /**
+   * Adds the option when the ordinary checks would pass for the actor standing at its target, and
+   * says whether it did and the actor could get there. One it cannot walk to stays in the list, for
+   * the scorer to record as unreachable.
+   */
   const add = (
     kind: RoutineAction["kind"],
     target: WorldEntity | undefined,
     need: bigint,
     command: WorkCommand,
     within = reach,
-  ): void => {
+  ): boolean => {
     if (
       target !== undefined &&
       (!entityIsActive(target) ||
@@ -126,7 +132,7 @@ export function workOptions(
         target.pose.frameId !== actor.pose.frameId ||
         target.pose.frameVersion !== actor.pose.frameVersion)
     )
-      return;
+      return false;
     const inPlace =
       target === undefined || distanceFloor(position, target.pose.coordinates) <= within;
     const { movement: _movement, ...still } = actor;
@@ -142,17 +148,14 @@ export function workOptions(
       simulationTime: time,
       entities: state.entities.map((item) => (item.objectId === actor.objectId ? there : item)),
     };
-    if (ordinaryRefusal(policy, standing, command.type, command.payload, actor.objectId)) return;
-    options.push({
-      action: Object.freeze({
-        kind,
-        ...(target === undefined ? {} : { targetObjectId: target.objectId }),
-      }),
-      target,
-      need,
-      inPlace,
-      command,
+    if (ordinaryRefusal(policy, standing, command.type, command.payload, actor.objectId))
+      return false;
+    const action: RoutineAction = Object.freeze({
+      kind,
+      ...(target === undefined ? {} : { targetObjectId: target.objectId }),
     });
+    options.push({ action, target, need, inPlace, command });
+    return inPlace || walkable(action, target);
   };
   const can = carriedHolder(state, actor.objectId, "water");
   const basket = carriedHolder(state, actor.objectId, "food");
@@ -244,8 +247,8 @@ export function workOptions(
     });
   }
   /**
-   * Fills its can at the nearest well or barrel holding water, when it is half empty or more, or
-   * when an offer it would take waits for the water to pay it.
+   * Fills its can at the nearest well or barrel it may draw from and can get to, when it is half empty
+   * or more, or when an offer it would take waits for the water to pay it.
    */
   function drawWater(): void {
     const water = policy.plots?.water;
@@ -254,7 +257,7 @@ export function workOptions(
     const capacity = vesselCapacity(policy, can);
     if (held.water * 2 > capacity && !offersTo(resident!).some(({ answer }) => answer === "wait"))
       return;
-    const source = water.sources
+    const sources = water.sources
       .flatMap((id) => {
         const entity = byId.get(id);
         return entity === undefined ||
@@ -273,17 +276,19 @@ export function workOptions(
           : left.entity.objectId < right.entity.objectId
             ? -1
             : 1,
-      )[0]?.entity;
-    if (source === undefined) return;
+      );
     const empty = (NEED.drawEmpty * BigInt(capacity - held.water)) / BigInt(capacity);
-    const payload = {
-      schemaVersion: 1,
-      actorId: actor.objectId,
-      sourceObjectId: source.objectId,
-      vesselObjectId: can,
-    };
     const within = reach < BigInt(water.reach) ? reach : BigInt(water.reach);
-    add("draw-water", source, NEED.draw + empty, { type: "water.draw", payload }, within);
+    for (const { entity: source } of sources) {
+      const payload = {
+        schemaVersion: 1,
+        actorId: actor.objectId,
+        sourceObjectId: source.objectId,
+        vesselObjectId: can,
+      };
+      const command = { type: "water.draw", payload } as const;
+      if (add("draw-water", source, NEED.draw + empty, command, within)) return;
+    }
   }
   /** Carries the food above what it keeps to its store, once the day's market is over. */
   function storeFood(): void {
@@ -311,7 +316,7 @@ export function workOptions(
     for (const { offer, answer } of offersTo(self)) {
       if (answer === "wait") continue;
       const before = options.length;
-      if (answer === "accept")
+      if (answer === "accept" && isBuiltInKind(offer.give.kind))
         say(NEED.answer, "trade.accept", {
           tradeId: offer.tradeId,
           receiveObjectId: mine[offer.give.kind],
@@ -322,6 +327,8 @@ export function workOptions(
     }
     for (const offer of offered) {
       const { give, want } = offer;
+      // Its interests say nothing of a declared kind: it stands by such an offer, made when asked to.
+      if (!isBuiltInKind(give.kind) || !isBuiltInKind(want.kind)) continue;
       const told = "toActorId" in offer;
       const wanting = held[want.kind] < interests.keeps[want.kind];
       // One it made of its own accord comes out of what it does not keep, wherever its goods went since.
@@ -404,6 +411,8 @@ export function workOptions(
     { worth, keeps }: WorkInterests,
   ): "accept" | "decline" | "wait" {
     const { give: gets, want: pays } = offer;
+    // Its interests are in food and water alone, and it parts with nothing else unasked.
+    if (!isBuiltInKind(gets.kind) || !isBuiltInKind(pays.kind)) return "decline";
     const capacity =
       can !== undefined && policy.plots?.water?.vessels.some((vessel) => vessel.objectId === can)
         ? vesselCapacity(policy, can)

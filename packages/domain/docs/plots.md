@@ -178,8 +178,9 @@ The kernel's `decideVisitorPlot(policy, state, {personaId, spaceId}, action)` re
 | `{kind: "plot-fill", plotId, sourceObjectId}` | `{action: "plot-fill", personaId, plotId, fromObjectId, toObjectId, quantity}` |
 
 - A persona holds at most one plot. Claiming needs the visitor where the plant grows; releasing does
-  not. A release ends its helpers and its holder's open trade offers, and `standing` says what
-  became of the crop. A vacated owned plot is for actors to claim: it has no can or basket.
+  not. A release ends its helpers, growers among them, and its holder's open offers in which food
+  or water changes hands, since those are its can's and basket's; an offer of declared kinds alone stands.
+  A lapse does the same. `standing` says what became of the crop. A vacated owned plot is for actors to claim: it has no can or basket.
 - A fact that tends the claim also carries its `term` ([claims](claims.md)).
 - Only the holder allows. `uses` is sorted and deduplicated; empty `uses` revokes. `personaId` may be
   the actor id of a grower in the plant's space, which agrees only to uses in its

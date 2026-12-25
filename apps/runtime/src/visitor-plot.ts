@@ -203,6 +203,11 @@ function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): A
         },
       ];
     }
+    case "amounts":
+      // Food or water traded for something carried by hand goes between two plots as any other.
+      return (Array.isArray(fact.changes) ? fact.changes : [])
+        .filter(({ type }) => type === "resource.transferred")
+        .map(({ type, payload }) => ({ type, simulationTime, payload }));
     default:
       return [];
   }
@@ -343,35 +348,6 @@ export async function readVisitorPlot(
         (entry.holderPersonaId === personaId ||
           entry.helpers?.some((helper) => helper.personaId === personaId) === true),
   );
-  const growers = visibleGrowersPlots(policy, state, read.installed, read.sight.observer);
-  const tended = cursor === undefined ? growers.find((entry) => entry.id === plotId) : undefined;
-  if (tended !== undefined && tended.placeId !== read.sight.anchor) {
-    const refusal: Refusal = {
-      ok: false,
-      error: "not-here",
-      reason: `You must be where ${tended.name} grows to see it.`,
-    };
-    return refusal;
-  }
-  const plot = policy?.plots?.entries.find((entry) => entry.id === (tended?.id ?? cursor?.plotId));
-  const holder = cursor?.holderPersonaId;
-  if (plot === undefined || (tended === undefined && holder === undefined)) {
-    if (plotId !== undefined) {
-      const refusal: Refusal = {
-        ok: false,
-        error: "not-yours",
-        reason: "You neither hold that plot nor help on it.",
-      };
-      return refusal;
-    }
-    // A visitor with no plot learns which open plots there are, and which are free to claim.
-    return {
-      ok: true as const,
-      plot: null,
-      open: discoverableOpenPlots(policy, state, read.installed),
-      growers: growers.map(({ cropId: _crop, ...grower }) => grower),
-    };
-  }
   const entities = new Map(read.installed.policy.entities.map((entry) => [entry.id, entry]));
   // A name only for a thing the visitor policy lists and this visitor can tell apart; never an id.
   // Each caller says something neutral for anything else.
@@ -383,13 +359,6 @@ export async function readVisitorPlot(
     const known = knownItem(id);
     return known && named(known);
   };
-  const objects = [plot.plantId, plot.waterObjectId, plot.foodObjectId].filter(
-    (id) => id !== undefined,
-  );
-  const quantity = (id: string) =>
-    state.entities.find((entity) => entity.objectId === id)?.resource?.quantity ?? 0;
-  const growth = state.ecology?.plants.find((entry) => entry.objectId === plot.plantId);
-  const stages = policy?.ecology?.plants.find((entry) => entry.objectId === plot.plantId)?.stages;
   const person = (id: string) => ({ id, name: read.personaName(id) });
   // A grower goes by the handle and name this visitor knows it by. One they cannot tell apart is
   // "Someone", with its id only when the policy leaves it out and the reader named it themselves.
@@ -417,7 +386,44 @@ export async function readVisitorPlot(
       },
     ];
   });
-
+  const growers = visibleGrowersPlots(policy, state, read.installed, read.sight.observer);
+  const tended = cursor === undefined ? growers.find((entry) => entry.id === plotId) : undefined;
+  if (tended !== undefined && tended.placeId !== read.sight.anchor) {
+    const refusal: Refusal = {
+      ok: false,
+      error: "not-here",
+      reason: `You must be where ${tended.name} grows to see it.`,
+    };
+    return refusal;
+  }
+  const plot = policy?.plots?.entries.find((entry) => entry.id === (tended?.id ?? cursor?.plotId));
+  const holder = cursor?.holderPersonaId;
+  if (plot === undefined || (tended === undefined && holder === undefined)) {
+    if (plotId !== undefined) {
+      const refusal: Refusal = {
+        ok: false,
+        error: "not-yours",
+        reason: "You neither hold that plot nor help on it.",
+      };
+      return refusal;
+    }
+    // A visitor with no plot learns which open plots there are, which are free to claim, the growers'
+    // plots, and the offers of what is in their hands or another's.
+    return {
+      ok: true as const,
+      plot: null,
+      open: discoverableOpenPlots(policy, state, read.installed),
+      growers: growers.map(({ cropId: _crop, ...grower }) => grower),
+      offers,
+    };
+  }
+  const objects = [plot.plantId, plot.waterObjectId, plot.foodObjectId].filter(
+    (id) => id !== undefined,
+  );
+  const quantity = (id: string) =>
+    state.entities.find((entity) => entity.objectId === id)?.resource?.quantity ?? 0;
+  const growth = state.ecology?.plants.find((entry) => entry.objectId === plot.plantId);
+  const stages = policy?.ecology?.plants.find((entry) => entry.objectId === plot.plantId)?.stages;
   // The wells and barrels the visitor sees beside the plot, to fill the can from.
   const placeId = state.entities.find((entity) => entity.objectId === plot.plantId)?.spaceId;
   const sources = visiblePlotSources(policy, state, placeId, read.sight);

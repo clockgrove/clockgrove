@@ -1,4 +1,5 @@
 import { DomainValidationError } from "../actor-process.js";
+import { findEntity, withEntities } from "../entity-list.js";
 import type { MovementEventData } from "../events/movement-events.js";
 import type { FixedPoint } from "../spatial.js";
 import type { WorldEntity, WorldState } from "../world.js";
@@ -276,7 +277,7 @@ export function validateEntityMovement(
 }
 
 function requireEntity(state: WorldState, objectId: string): WorldEntity {
-  const entity = state.entities.find((candidate) => candidate.objectId === objectId);
+  const entity = findEntity(state.entities, objectId);
   if (entity === undefined) fail("event.objectId", "does not reference a declared entity");
   if (entity.lifecycle !== undefined && entity.lifecycle.status !== "active")
     fail("event.objectId", "entity is not active");
@@ -284,9 +285,7 @@ function requireEntity(state: WorldState, objectId: string): WorldEntity {
 }
 
 function replace(state: WorldState, entity: WorldEntity): readonly WorldEntity[] {
-  return state.entities.map((candidate) =>
-    candidate.objectId === entity.objectId ? entity : candidate,
-  );
+  return withEntities(state.entities, [[entity.objectId, entity]]);
 }
 
 function withPose(entity: WorldEntity, coordinates: readonly FixedPoint[]): WorldEntity["pose"] {

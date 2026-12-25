@@ -1,6 +1,12 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
-import { materialQuantitySchema } from "./components/catalog/index.js";
+import { isBuiltInKind } from "./amounts.js";
+import {
+  materialQuantitySchema,
+  RESOURCE_KINDS,
+  resourceKindSchema,
+} from "./components/catalog/index.js";
+import { findEntity } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import { openPlotHolderInPlace, type PlotDeclaration } from "./plots.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
@@ -19,7 +25,7 @@ const name = z
   .refine((value) => value.trim() === value);
 const side = z.strictObject({
   objectId: name,
-  kind: z.enum(["food", "water"]),
+  kind: resourceKindSchema,
   quantity: materialQuantitySchema.refine((value) => value > 0),
 });
 const offer = z.strictObject({
@@ -30,14 +36,15 @@ const offer = z.strictObject({
   toActorId: name,
   want: side,
 });
-/** A grower's offer to a visitor, whose goods are its plot's can and basket. */
+const plotSide = side.extend({ kind: z.enum(RESOURCE_KINDS) });
+/** A grower's offer to a visitor, whose goods are its plot's can and basket: food and water alone. */
 const offerToVisitor = z.strictObject({
   tradeId: name,
   actorId: name,
-  give: side,
+  give: plotSide,
   receiveObjectId: name,
   toPersonaId: name,
-  want: side,
+  want: plotSide,
 });
 const visitorFields = {
   tradeId: name,
@@ -209,12 +216,13 @@ export function visitorTradeHolder(
   policy: WorldBehaviorPolicy,
   state: WorldState,
   personaId: string,
-  kind: "food" | "water",
+  kind: string,
 ): Readonly<{ plot: PlotDeclaration; objectId: string; spaceId: string }> | undefined {
   const plotId = state.plots?.find((entry) => entry.holderPersonaId === personaId)?.plotId;
   const plot = policy.plots?.entries.find((entry) => entry.id === plotId);
+  if (!isBuiltInKind(kind)) return undefined;
   const key = kind === "water" ? "waterObjectId" : "foodObjectId";
   if (plot === undefined || !openPlotHolderInPlace(state, plot, key)) return undefined;
-  const spaceId = state.entities.find((entry) => entry.objectId === plot.plantId)!.spaceId;
+  const spaceId = findEntity(state.entities, plot.plantId)!.spaceId;
   return { plot, objectId: plot[key]!, spaceId };
 }

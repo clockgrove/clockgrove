@@ -12,8 +12,8 @@ import {
 import { expect, it } from "vitest";
 import { commonsVisitorMap } from "../src/visitor/commons-map.js";
 import { type CommonsAction, decideCommons } from "../src/visitor/families/commons.js";
-import { decideVisitorAction } from "../src/visitor/families/moving.js";
 import type { VisitorMap } from "../src/visitor/map.js";
+import { decideVisitorAction } from "../src/visitor/ways.js";
 
 const bare = { description: "Bare earth.", denyEntry: "Nothing is built here." };
 const map = (claims?: CommonsPolicy["claims"]): VisitorMap => ({

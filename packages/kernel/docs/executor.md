@@ -8,7 +8,7 @@ Every outcome is `{ ok: true, result }` or `{ ok: false, error }`.
 
 | Part | Call | Notes |
 | --- | --- | --- |
-| Command | `commands.register({ type, version, owner, expectedRevision, idempotentNoOp?, validatePayload, handler })` | Keyed by type and integer version ≥ 1, which is the payload `schemaVersion`. The handler emits through `context.emit`, reads `context.workingState()` and returns a `projectionDelta`. |
+| Command | `commands.register({ type, version, owner, expectedRevision, idempotentNoOp?, scope?, validatePayload, handler })` | Keyed by type and integer version ≥ 1, which is the payload `schemaVersion`. The handler emits through `context.emit`, reads `context.workingState()` and returns a `projectionDelta`. `scope(payload, input)` says what it reads; the world's registries require one. |
 | Event | `events.register({ type, version, owner })` | |
 | Reducer | `reducers.register({ type, version, reduce })` | Exactly one pure reducer per event type and version; reducers define authoritative state. `createKernel` runs `verifyReducers`. |
 | Precondition | `preconditions.register({ name, version, commands?, check })` | `check` gets the decoded state, command and payload, runs before the handler, and returns the offending canonical path or `undefined`. |
@@ -68,14 +68,13 @@ The kernel performs no persistence.
 
 ## Acts on a live state
 
-`{ mode, live }` runs an act on a state its owner keeps live: the partition is not decoded again,
+`{ mode, live }` runs an act on a state its owner keeps live: the partition is not decoded,
 the act's changed rows are written in one transaction, rolled back on a refusal, and the result's
 `access` lists the rows read and changed. See [live rows](live-world.md#a-live-world).
 
-An act the definition's `scope(input)` names runs on its place: `decodeInput` gets
-`{ holds, state, place }`. `holds(partition.state)` says whether the input names the live state
-(`LiveRows.holds`, which never puts the whole state together); `state` is the place or the whole
-state; `place` says which. See [acts on a place](live-world.md#acts-on-a-place).
+An act runs on the place its `scope` names, or the definition's wider: `decodeInput` gets
+`{ holds, state, place }`. `holds(partition.state)` says whether the input names the live state;
+`place` says which `state` is. See [acts on a place](live-world.md#acts-on-a-place).
 
 ## Refusal codes
 

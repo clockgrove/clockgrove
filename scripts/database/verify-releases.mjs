@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { baseCommit } from "../check-test-budget.mjs";
@@ -34,6 +34,27 @@ export function isShallowCheckout() {
 }
 
 /**
+ * Fetches `commit` from origin to `depth`. Git lets one process at a time change how deep a checkout
+ * is and fails any other at once, so wait while a check running beside this one does it.
+ */
+export function deepen(root, commit, depth, waitMs = 60_000) {
+  const fetch = ["fetch", "--quiet", "--no-tags", `--depth=${depth}`, "origin", commit];
+  for (const until = Date.now() + waitMs; ; ) {
+    const { status, stderr, error } = spawnSync("git", ["-c", "credential.helper=", ...fetch], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" },
+    });
+    if (error) throw error;
+    if (status === 0) return;
+    if (!/shallow\.lock|shallow file has changed/u.test(stderr) || Date.now() > until)
+      throw new Error(`git fetch of ${commit} failed: ${stderr.trim()}`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+  }
+}
+
+/**
  * What `find` returns for the commits of `main` that changed the database, newest first, starting
  * with the accepted base itself. Only its first-parent history represents deployed states.
  *
@@ -53,24 +74,7 @@ function fromMain(find) {
     if (found) return found;
     if (!shallow || depth > 8192)
       throw new Error("previous schema release unavailable, db:verify needs full Git history");
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "credential.helper=",
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        `--depth=${depth}`,
-        "origin",
-        base,
-      ],
-      {
-        cwd: repositoryRoot,
-        stdio: ["ignore", "ignore", "inherit"],
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-      },
-    );
+    deepen(repositoryRoot, base, depth);
   }
 }
 

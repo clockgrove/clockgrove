@@ -358,12 +358,12 @@ export function commonsStanding(
   commons: CommonsState,
   spaceId: string,
   standing: CommonsStanding,
-  occupied: boolean,
+  occupied: () => boolean,
 ): CommonsStanding {
   return standing === "clears" &&
-    !occupied &&
     commons.rooms.some((entry) => entry.spaceId === spaceId) &&
-    !commons.rooms.some((entry) => entry.fromSpaceId === spaceId)
+    !commons.rooms.some((entry) => entry.fromSpaceId === spaceId) &&
+    !occupied()
     ? "clears"
     : "stays";
 }
@@ -380,7 +380,7 @@ export function endCommonsClaim(
   const owners = commons.owners.filter((entry) => entry.spaceId !== spaceId);
   if (owners.length === commons.owners.length) refuse("spaceId", "unowned space");
   const built = commons.rooms.find((entry) => entry.spaceId === spaceId);
-  if (standing !== commonsStanding(commons, spaceId, standing, false))
+  if (standing !== commonsStanding(commons, spaceId, standing, () => false))
     refuse("standing", "this space cannot clear");
   if (built === undefined) return { ...commons, owners };
   if (standing === "stays")

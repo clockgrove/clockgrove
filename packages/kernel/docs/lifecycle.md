@@ -38,7 +38,7 @@ Version 1, one reducer each, owner `clockgrove.world`, allowed by
 | `lifecycle.gestation-milestone` | `{objectId, childId, milestoneIndex, milestoneName}` at `conceivedAt + atMs` |
 | `lifecycle.born` | `{childId, gestatingParentId, coParentId}` at `dueAt`. Adds the child (active, parent's space, archetype and pose, zero needs) with wellbeing and lifecycle entries |
 | `lifecycle.stage-changed` | `{objectId, stageIndex, stageName}` at `bornAt + startsAtAgeMs`, one per stage in order |
-| `lifecycle.died` | `{objectId, cause: "health" \| "lifespan", health}`. Sets status `dead`, records `death: {diedAt, cause}`, clears gestation |
+| `lifecycle.died` | `{objectId, cause: "health" \| "lifespan", health, lost?}`. `lost` counts a [group](../../domain/docs/amounts.md#acts). Sets status `dead`, records `death: {diedAt, cause}`, clears gestation |
 | `lifecycle.successor-intended` | `{objectId, successorId, rule}` right after each death when `successorRule` is not `null` |
 
 ## Conception

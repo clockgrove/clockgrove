@@ -727,13 +727,17 @@ export function readsEveryone(
   );
 }
 
-/** Whom a visitor act names, if it names a persona, and whether it gives them something. */
+/** Whom a visitor act names or is aimed at, if a persona, and whether it gives them something. */
 export function namedPersona(
   payload: unknown,
 ): { readonly personaId: string; readonly gift: boolean } | undefined {
   type Targeted = { recipient?: { kind: string; personaId: string } };
-  const input = payload as (Targeted & { action?: Targeted }) | null;
-  const recipient = input?.action?.recipient ?? input?.recipient;
+  type Given = Targeted & { kind?: unknown; to?: unknown; at?: Targeted["recipient"] };
+  const input = payload as (Targeted & { action?: Given }) | null;
+  // Part of an amount is given to whoever is named, a visitor or a character.
+  if (input?.action?.kind === "amount-give" && typeof input.action.to === "string")
+    return { personaId: input.action.to, gift: true };
+  const recipient = input?.action?.recipient ?? input?.recipient ?? input?.action?.at;
   return recipient?.kind === "persona"
     ? { personaId: recipient.personaId, gift: input?.action?.recipient !== undefined }
     : undefined;
@@ -948,6 +952,7 @@ export function currentVisitorTransition(
     const { rows } = await client.query(
       `${speakerHistory} AND partition_sequence<=$10 AND event_type='visitor.mobility'
         AND payload->'witnesses' ? $11 AND payload->>'kind' IN ('pickup','drop','give')
+        AND NOT payload ? 'asked'
         ORDER BY partition_sequence DESC LIMIT 1`,
       [...values, through.toString(), actorId],
     );

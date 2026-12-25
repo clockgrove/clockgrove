@@ -98,7 +98,7 @@ export function validateDecisionQueue(
   actors: readonly WorldEntity[],
   allowHeldDecisions = false,
 ): void {
-  // On a place, `state` holds every actor and every thing a scheduled item names (`worldScope`),
+  // On a place, `state` holds every actor and every thing a scheduled item names (`commonSeeds`),
   // so the whole queue is checked against the whole world's actors.
   const decisions = decisionsOf(schedules);
   if (

@@ -147,6 +147,7 @@ export type {
   ScenarioResult,
 } from "./scenario/index.js";
 export {
+  referencedBundle,
   runScenario,
   runtimeLexemes,
   SCENARIO_BUNDLE_KIND,

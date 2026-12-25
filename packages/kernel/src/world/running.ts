@@ -19,6 +19,7 @@ import {
   isRegionCrossing,
   isWorkAction,
   lifecycleForKind,
+  lostWith,
   type MovementRecord,
   movementCompletionTime,
   type NamedRandomState,
@@ -38,10 +39,13 @@ import {
   sameCoordinates,
   shelterMatches,
   surfaceRainHold,
+  taskBodies,
+  taskDone,
   type WorldEntity,
   type WorldEvent,
   type WorldNeeds,
   type WorldState,
+  withContents,
   workResident,
   worldEventVersion,
 } from "@clockgrove/domain";
@@ -72,6 +76,7 @@ import {
   dwellHolds,
   isDwellItem,
   remainedPayload,
+  spentDwells,
 } from "../spatial/dwell.js";
 import { crossingEvent, movementIdFor } from "../spatial/movement.js";
 import { createQuadtreeSpatialIndex } from "../spatial/quadtree.js";
@@ -117,8 +122,8 @@ import {
   waterAt,
   wellbeingAt,
 } from "./continuous.js";
-import { handlerTypes } from "./events.js";
-import { executing } from "./executing.js";
+import { handlerTypes, REPEATABLE_MOVING_TYPES, spentBy } from "./events.js";
+import { executing, needRoom, thingsInWorld } from "./executing.js";
 import type {
   ContainmentKernelInput,
   WorldContext,
@@ -205,6 +210,7 @@ export function runWorld(
     if (shelter?.shelter === undefined) return undefined;
     const departing = data.movement !== undefined && leavesStart(data.movement);
     if (data.movement !== undefined && !departing) return undefined;
+    needRoom(shelter.spaceId);
     const after = departing
       ? {
           ...before,
@@ -361,7 +367,9 @@ export function runWorld(
       const before = current();
       executing.surfaceStates.set(before.revision, before);
     }
+    const before = current();
     context.emit(event);
+    const after = current();
     for (const change of affected) {
       emit({ ...event, type: "location.changed", payload: change } as WorldEvent);
     }
@@ -372,6 +380,20 @@ export function runWorld(
       else {
         schedules = upsertSchedule(schedules, change.item);
         if (armedDue === undefined || change.dueAt < armedDue) armedDue = change.dueAt;
+      }
+    }
+    if (REPEATABLE_MOVING_TYPES.has(event.type)) {
+      const spent = objectsOf(before, spentBy(event) ?? "");
+      // What a used-up amount held takes its place, so all of it must be on the place.
+      if (
+        spent?.made &&
+        objectsOf(after, spent.objectId) === undefined &&
+        executing.place?.elsewhere.names(spent.objectId)
+      )
+        needRoom(spent.spaceId);
+      for (const { id } of spentDwells(schedules, before, after)) {
+        schedules = cancelSchedule(schedules, id);
+        scheduleMutations.push(Object.freeze({ kind: "cancel", scheduleId: id }));
       }
     }
   }
@@ -405,8 +427,32 @@ export function runWorld(
   function firePromises(at: SimTimeMs): boolean {
     for (const promise of current().promises ?? []) {
       if (promise.deadline > at) continue;
-      if (context.eventCount() >= payload.maxEvents) return false;
-      emit(event("social.promise-expired", promise.deadline, promise));
+      const { task } = promise;
+      const { entities } = current();
+      const bodies = taskBodies(promise, entities);
+      const moving = withContents(entities, bodies);
+      // A promised act is done at its time; one its promisor can no longer do is broken off, as is
+      // one that would take along what nobody judged, or a mover whose own command is what passes this time.
+      const goes =
+        task !== undefined &&
+        (mover === undefined || !moving.has(mover)) &&
+        taskDone(current(), promise) !== undefined;
+      const leaving = goes
+        ? livingActorsOf(current()).filter(({ objectId }) => moving.has(objectId))
+        : [];
+      const size = leaving.reduce((sum, actor) => sum + integrationEvents(actor, at), 1);
+      if (context.eventCount() + size > payload.maxEvents) {
+        if (context.eventCount() === 0) invalid("payload.maxEvents");
+        return false;
+      }
+      if (!goes) {
+        emit(event("social.promise-expired", promise.deadline, promise));
+        continue;
+      }
+      // What the old place did to them is settled before they leave it.
+      for (const actor of leaving) integrateActor(actor, at);
+      emit(event("social.promise-kept", promise.deadline, promise));
+      shelterChanged = true;
     }
     return true;
   }
@@ -473,6 +519,7 @@ export function runWorld(
         at,
         payload: canonicalSerialize(process.command.payload),
         refusal: nested.ok ? undefined : nested.error,
+        done: nested.ok ? nested.result.events[0] : undefined,
       });
       emit({
         ...event("process.command-attempted", at, {
@@ -1392,8 +1439,8 @@ export function runWorld(
             new Set(group.deaths),
             lifecycleRandom,
             {
-              entities: current().entities.length,
-              removable: () => removableLifecycleDead(current()).length,
+              entities: thingsInWorld(current()),
+              removable: () => removableLifecycleDead(current(), executing.place?.elsewhere).length,
             },
           );
     const dying = new Set<string>(plan?.dying ?? []);
@@ -1822,11 +1869,16 @@ export function runWorld(
           if (kind === undefined) throw new RangeError("dying actor has no lifecycle kind");
           if (action.cause === "health" && entry.health > kind.deathHealth)
             throw new RangeError("health death disagrees with the integrator");
+          // What the dead held is put down, so all of it must be on the place.
+          if (executing.place?.elsewhere.names(action.objectId))
+            needRoom(currentActorOf(action.objectId as ObjectId).spaceId);
+          const lost = lostWith(objectsOf(current(), action.objectId)!);
           emit(
             event("lifecycle.died", at, {
               objectId: action.objectId,
               cause: action.cause,
               health: entry.health,
+              ...(lost && { lost }),
             }),
           );
           const carried = (current().surfaces?.carried ?? []).filter(
@@ -2187,6 +2239,11 @@ export function runWorld(
             complete = false;
             break;
           }
+          if (shelterChanged) {
+            redecideImpossible(deadlineTime);
+            engine = run = buildRun();
+            shelterChanged = false;
+          }
           continue;
         }
         if (surfaceTime !== undefined && drain.time === surfaceTime) {
@@ -2230,6 +2287,7 @@ export function runWorld(
       );
       if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
       const resident = workResident(policy, dueActor.objectId) !== undefined;
+      needRoom(dueActor.spaceId, !resident);
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
       let scoringState = view;

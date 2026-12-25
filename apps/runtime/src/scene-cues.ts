@@ -24,6 +24,32 @@ export type SceneCueHint = Omit<SceneTransientCue, "objectId"> & {
   readonly objectId?: ObjectId;
 };
 
+/**
+ * The cues of events just committed, each kept until it expires. Only a commit's own fanout turn
+ * carries its cues, but any earlier turn or recovery still reading can reach its event first, and a
+ * feed reads each event once: whichever read that is finds the event's cues here.
+ */
+export class LiveCues {
+  private kept: { readonly at: number; readonly cue: SceneCueHint }[] = [];
+  /** How many cues came before the next one: a connection's events before it resumed are replay. */
+  position = 0;
+
+  add(cues: readonly SceneCueHint[]): void {
+    this.expire();
+    for (const cue of cues) this.kept.push({ at: this.position++, cue });
+  }
+
+  since(position: number): readonly SceneCueHint[] {
+    this.expire();
+    return this.kept.filter(({ at }) => at >= position).map(({ cue }) => cue);
+  }
+
+  private expire(): void {
+    const time = now();
+    this.kept = this.kept.filter(({ cue }) => Date.parse(cue.expiresAt) > time);
+  }
+}
+
 function movementKind(type: string): SceneCueKind | undefined {
   switch (type) {
     case "movement.started":
@@ -39,12 +65,14 @@ function movementKind(type: string): SceneCueKind | undefined {
   }
 }
 
-/** Only public physical changes can identify a visitor sound source. */
-export function visitorSoundTarget(event: StoredEvent): ObjectId | undefined {
+/** Where a visitor's recorded act on a thing sounds. Only public physical changes do. */
+export function visitorSoundSource(
+  event: StoredEvent,
+): Pick<VisitorUsePayload, "targetId" | "spaceId"> | undefined {
   if (event.privacyClass !== "public_scene") return undefined;
   if (event.type === VISITOR_REFEREE)
-    return (event.payload as VisitorRefereePayload).effect.transition?.targetId;
-  if (event.type === VISITOR_USE) return (event.payload as VisitorUsePayload)?.targetId;
+    return (event.payload as VisitorRefereePayload).effect.transition ?? undefined;
+  if (event.type === VISITOR_USE) return event.payload as VisitorUsePayload;
   return undefined;
 }
 
@@ -69,7 +97,7 @@ export function collectSceneCues(
         ? effect
         : undefined;
     const weather = event.type === "weather.changed" || event.type === "weather.transitioned";
-    const target = visitorSoundTarget(event);
+    const target = visitorSoundSource(event)?.targetId;
     const automatic = target ? "sound" : weather ? "particle" : movementKind(event.type);
     if (!automatic && !declared) continue;
     const add = (kind: SceneCueKind, objectId?: ObjectId, pose?: LivingPose) => {

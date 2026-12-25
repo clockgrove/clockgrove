@@ -1,7 +1,8 @@
 // test-tier: 1
 // test-seconds: 60
 // test-claim: over /mcp, a visitor to Wickerfold finds a plot its grower watered that morning, is
-//  helped by a willing grower, has its offers taken or declined, and takes one a grower made
+//  helped by a willing grower asked in its own words, has its offers taken or declined, and takes
+//  one a grower made in its own words
 // test-reason: a village of growers working a real day to one o'clock takes about a minute to pass
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,6 +13,26 @@ import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { HOUR, STILE, serving, wickerfold } from "./wickerfold-world.js";
 
+// The guest's own words, and the act each becomes with the model stubbed; "*" is the first listed.
+const ASK = "Tamsin, would you water and pick my bed?";
+const PICK = "Corwin, would you pick my bed?";
+const TAKE = "Done, Ansel: a bite of food for your three water.";
+const refereeScript = {
+  // Of clear, harvest, plant and water, all of which Tamsin is willing to do.
+  [ASK]: {
+    kind: "act",
+    act: { kind: "plot-allow", plotId: STILE, personaId: "wick.tamsin" },
+    answers: { first: "no", a0_1: "yes", a0_2: "no", a0_3: "yes" },
+  },
+  // Corwin is willing only to water, so that is all the words are asked about.
+  [PICK]: {
+    kind: "act",
+    act: { kind: "plot-allow", plotId: STILE, personaId: "wick.corwin" },
+    answers: { first: "no" },
+  },
+  [TAKE]: { kind: "act", act: { kind: "trade-accept", tradeId: "*" } },
+} as const;
+
 it("answers a visitor to Wickerfold: growers who tended their plots unasked help, trade and offer by their own interests", {
   timeout: 300_000,
 }, async ({ onTestFinished }) => {
@@ -19,7 +40,14 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const workerScript = bundleLocalWorker(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-    const serve = serving(fixture, workerScript, wickerfold, path.join(directory, "games"));
+    const serve = serving(
+      fixture,
+      workerScript,
+      wickerfold,
+      path.join(directory, "games"),
+      undefined,
+      refereeScript,
+    );
     await serve("provision", async (world, call) => {
       // A busy morning takes more than one call to pass.
       const advance = async (throughMs: number): Promise<void> => {
@@ -57,7 +85,17 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
         code: "unwilling",
         reason: "They will help you only to water.",
       });
-      expect(await allow("wick.tamsin", ["harvest", "water"])).toEqual(done);
+      const say = async (text: string) =>
+        (await call("shared_attempt", { token, text })).value.outcome;
+      expect(await say(PICK)).toMatchObject({
+        status: "refused",
+        code: "no-effect",
+        reason: expect.stringContaining("which of water they may do"),
+      });
+      expect(await say(ASK)).toMatchObject({
+        status: "committed",
+        ruling: { act: { personaId: "wick.tamsin", uses: "harvest,water" } },
+      });
 
       await advance(7 * HOUR);
       expect(await read({ plotId: "wick.plot-bettany" })).toMatchObject({
@@ -97,7 +135,10 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
       expect(await offer("wick.corwin", 3)).toEqual(done);
       expect(await offer("wick.dellis", 9)).toEqual(done);
       await advance(13.5 * HOUR);
-      expect(await commons({ kind: "trade-accept", tradeId: noon.offers[0].id })).toEqual(done);
+      expect(await say(TAKE)).toMatchObject({
+        status: "committed",
+        ruling: { act: { kind: "trade-accept", tradeId: noon.offers[0].id } },
+      });
       const answered = await read();
       expect(answered.plot).toMatchObject({ water: 6, food: 1 });
       expect(answered.offers).toEqual([]);

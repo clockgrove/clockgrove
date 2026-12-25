@@ -883,18 +883,24 @@ export function scoreUtility(
   if (work !== undefined && !familySafety && reflex.length === 0) {
     // A want done on a belief waits for idle time: only a need the actor seeks to meet holds work back.
     const seeks = eligible.some(({ action, score }) => !isBeliefAct(action.kind) && score > 0n);
+    // A walk already under way to this work goes on; it ends when it ends.
+    const walk = actor.movement?.status === "active" ? actor.movement : undefined;
+    const walkTo = (action: RoutineCandidate["action"], target: WorldEntity) =>
+      walk !== undefined && sameAction(actor.selectedAction, action) ? walk : movementPlan(target);
     const scored = (
-      comfort === "comfortable" || !seeks ? workOptions(state, actor, position, time, policy) : []
+      comfort === "comfortable" || !seeks
+        ? workOptions(
+            state,
+            actor,
+            position,
+            time,
+            policy,
+            (action, target) => walkTo(action, target) !== undefined,
+          )
+        : []
     ).map((option) => {
       const { action, target } = option;
-      // A walk already under way to this work goes on; it ends when it ends.
-      const walk = actor.movement?.status === "active" ? actor.movement : undefined;
-      const plan =
-        option.inPlace || target === undefined
-          ? undefined
-          : walk !== undefined && sameAction(actor.selectedAction, action)
-            ? walk
-            : movementPlan(target);
+      const plan = option.inPlace || target === undefined ? undefined : walkTo(action, target);
       const travelMs = plan === undefined ? 0n : movementCompletionTime(plan.segment) - time;
       const candidate: RoutineCandidate = Object.freeze({
         action,

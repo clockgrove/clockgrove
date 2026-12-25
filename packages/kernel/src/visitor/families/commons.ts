@@ -165,7 +165,7 @@ function decide(
       if (owners.length === 0) return refuse("unknown-space", "That is not a place you own.");
       if (!owners.includes(personaId)) return notOwner(policy, commons, spaceId);
       const rule = owners.length > 1 ? "stays" : (rules.claims?.standing ?? "stays");
-      const standing = commonsStanding(commons, spaceId, rule, occupied(spaceId));
+      const standing = commonsStanding(commons, spaceId, rule, () => occupied(spaceId));
       return { action: "release", personaId, spaceId, standing };
     }
     case "build": {

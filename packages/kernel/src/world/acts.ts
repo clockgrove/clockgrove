@@ -6,6 +6,7 @@ import type {
   WorldState,
 } from "@clockgrove/domain";
 import type { RegistrationResult } from "../execute/refusal.js";
+import type { Scope } from "../scopes.js";
 import type { WorldCheckRegistry, WorldInvariantSubject, WorldPrecondition } from "./checks.js";
 import type { WorldContext, WorldKernelInput } from "./input.js";
 import type { physicalEmitter } from "./results.js";
@@ -25,6 +26,8 @@ export interface ActRun {
 
 /** One containment command. */
 export interface WorldAct {
+  /** What it reads, for its registration. */
+  readonly scope: Scope;
   /** The events it may journal. */
   readonly emits: readonly string[];
   /** The version of the check that it journals no others, where that is not 1. */

@@ -2,13 +2,14 @@ import {
   AuthorizationRefusedError,
   broughtNeedsLight,
   decodeVisitorMedia,
+  decodeVisitorSound,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   installedWorldBehaviorPack,
   perceivedWords,
   VISITOR_MEDIA,
+  VISITOR_SOUND,
   VISITOR_TRANSITION,
-  VISITOR_USE,
 } from "@clockgrove/application";
 import type {
   PrincipalId,
@@ -38,12 +39,16 @@ import {
   placeBefore,
   resolveAnchoredPerception,
   resolveAudience,
+  resolveVisitorSoundAudience,
   sha256Hex,
   usesVisitorSenses,
+  VISITOR_SOUNDS,
   type VisitorMap,
   type VisitorObserver,
   visitorDark,
   visitorItem,
+  visitorSoundComesBy,
+  visitorSoundReach,
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import {
@@ -63,7 +68,7 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { OBSERVE_GRANT } from "./inspector.js";
-import { type SceneCueHint, visitorSoundTarget } from "./scene-cues.js";
+import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
 import { sceneHistory, sceneSenses } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
@@ -167,14 +172,13 @@ function senseSubject(
   subject: WorldState["entities"][number] | undefined,
   eventId: string,
   modality: "sound" | "sight",
-  type: "object.created" | typeof VISITOR_USE = "object.created",
 ) {
   const target = subject ?? visitorAtOrigin(state, anchor);
   const source = subject ? state : { ...state, entities: [...state.entities, target] };
   return resolveAudience(
     {
       version: PERCEPTION_EVENT_VERSION,
-      type,
+      type: "object.created",
       eventId,
       modality,
       sourceRevision: state.revision,
@@ -256,6 +260,76 @@ export function perceivesVisitor(
     senseSubject(state, policy, anchor, undefined, eventId, modality),
     anchor.observerId,
   );
+}
+
+/**
+ * A visitor's sound as a listener at `anchor` hears it: in the room, with who made it and at what
+ * when they can see; from another room, only its kind and the way it came by. Undefined unheard.
+ */
+function describeSound(
+  sound: ReturnType<typeof decodeVisitorSound>,
+  makerId: WorldPersonaId,
+  eventId: string,
+  {
+    state,
+    policy,
+    anchor,
+    listenerId,
+    visitors,
+    visitor,
+    dark,
+  }: {
+    readonly state: WorldState;
+    readonly policy: WorldPerceptionPolicy | undefined;
+    readonly anchor: PerceptionAnchor;
+    readonly listenerId: WorldPersonaId;
+    readonly visitors: VisitorMap | undefined;
+    readonly visitor: VisitorObserver | undefined;
+    readonly dark: boolean;
+  },
+) {
+  const { doing } = VISITOR_SOUNDS[sound.kind];
+  const { spaceId } = anchor;
+  if (sound.spaceId !== spaceId) {
+    if (!visitors) return undefined;
+    const reach = visitorSoundReach(visitors, state.commons, sound.spaceId, sound.carries);
+    if (!reach.has(spaceId)) return undefined;
+    // Heard by the rules the residents' own hearing was settled by, from the room it was made in.
+    const { observerId } = anchor;
+    if (
+      policy &&
+      !resolveVisitorSoundAudience(state, sound.spaceId, makerId, reach, policy.policy, {
+        observerId,
+        spaceId,
+      }).some((item) => item.observerId === observerId)
+    )
+      return undefined;
+    const way = visitorSoundComesBy(visitors, state.commons, spaceId, sound.spaceId);
+    return {
+      far: true,
+      text: `You hear someone ${doing}${way === undefined ? " somewhere near" : `, by the way “${way}”`}.`,
+    } as const;
+  }
+  if (policy && !perceivesVisitor(state, policy, anchor, eventId, "sound")) return undefined;
+  if (dark || (policy && !perceivesVisitor(state, policy, anchor, eventId, "sight")))
+    return { text: `You hear someone ${doing} here.` } as const;
+  const { at } = sound;
+  const shown = (id: string) => {
+    const item = visitors?.entities.find((entity) => entity.id === id);
+    return visitors && item && visitorItem(visitors, visitor, item, true)?.name;
+  };
+  const target =
+    at?.kind === "persona"
+      ? at.personaId === listenerId
+        ? "you"
+        : publicVisitor(at.personaId).name
+      : at?.kind === "exit"
+        ? `the way “${at.exit}”`
+        : at && shown(at.kind === "thing" ? at.objectId : at.characterId);
+  return {
+    maker: makerId,
+    text: `${publicVisitor(makerId).name} is ${doing}${target ? ` toward ${target}` : ""}.`,
+  } as const;
 }
 
 /** The perception policy an installed pack declares, if it does. */
@@ -348,7 +422,7 @@ export function publicLabels(visitor: SceneVisitor, lit: boolean): VisitorPolicy
 
 function senseCue(
   state: WorldState,
-  source: PerceptionSourceEvent | undefined,
+  source: PerceptionSourceEvent,
   policy: WorldPerceptionPolicy,
   anchor: PerceptionAnchor,
   cue: SceneCueHint,
@@ -379,7 +453,7 @@ function senseCue(
     };
   }
   // A directed or excluded event must never acquire a second, public route via its cue.
-  if (source && perceivable.has(source.kernelEvent.type))
+  if (perceivable.has(source.kernelEvent.type))
     return resolveAnchoredPerception(
       state,
       source,
@@ -399,15 +473,7 @@ function senseCue(
   if (!subject || cue.sourceEventId === undefined) return;
   // A public cue appears at its subject, or the room's first entity for weather,
   // just as positionedCues places it. The positioning reference isn't a participant.
-  const result = senseSubject(
-    state,
-    policy,
-    anchor,
-    subject,
-    cue.sourceEventId,
-    modality,
-    source ? "object.created" : VISITOR_USE,
-  );
+  const result = senseSubject(state, policy, anchor, subject, cue.sourceEventId, modality);
   if (!result.ok) return;
   const sensed = result.value.perceptions.find((p) => p.observerId === anchor.observerId);
   const reason = result.value.reasons.find(
@@ -420,7 +486,7 @@ function senseCue(
     detailLevel: anchor.ceiling === "reduced" ? "reduced" : sensed.detailLevel,
     modality: sensed.modality,
     spaceId: anchor.spaceId,
-    simulationTime: source?.kernelEvent.simulationTime ?? state.simulationTime,
+    simulationTime: source.kernelEvent.simulationTime,
   };
 }
 
@@ -864,6 +930,48 @@ export async function readScenePerceptions(
       });
       continue;
     }
+    if (event.type === VISITOR_SOUND) {
+      const makerId = event.attribution.personaId;
+      if (!makerId) continue;
+      // A shared guest is told of its own sound by the act's answer.
+      if (
+        request.after !== undefined &&
+        event.principalId === principalId &&
+        makerId === personaId &&
+        event.attribution.worldMembershipId === worldMembershipId
+      )
+        continue;
+      const heard = describeSound(decodeVisitorSound(event), makerId, event.eventId, {
+        state: at,
+        policy,
+        anchor,
+        listenerId: personaId,
+        visitors,
+        visitor,
+        dark: dark === true,
+      });
+      if (!heard) continue;
+      const far = "far" in heard;
+      emit(
+        event.partitionSequence,
+        event,
+        "sound",
+        {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-sound@1",
+          reasonCode: far ? "nearby-peer" : "space-contents",
+          modality: "sound",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: far ? "reduced" : "full",
+          description: heard.text,
+        },
+        "maker" in heard ? { personId: heard.maker, placeId: spaceId } : undefined,
+      );
+      continue;
+    }
     if (event.type === VISITOR_TRANSITION) {
       if (ownVisit) {
         const visit = decodeVisitorTransition(event);
@@ -940,13 +1048,13 @@ export async function readScenePerceptions(
           ))
       )
         continue;
-      const thing = visitors?.entities.find((entity) => entity.id === plant?.objectId);
-      const name =
-        thing === undefined
-          ? "this place"
-          : thing.article === undefined
-            ? thing.name
-            : `${thing.article} ${thing.name}`;
+      const map = visitors ?? visitor?.policy;
+      const item = map?.entities.find(({ id }) => id === plant?.objectId);
+      // Named only as this visitor's senses show it, by the id they know it by.
+      const shown = map && item && visitorItem(map, visitor, item, true);
+      const article = shown && "article" in shown ? `${shown.article} ` : "";
+      const name = shown === undefined ? "this place" : `${article}${shown.name}`;
+      const targetId = map === undefined ? plant?.objectId : shown?.id;
       emit(event.partitionSequence, event, "lapse", {
         protocolVersion: 1,
         type: "perception",
@@ -958,25 +1066,55 @@ export async function readScenePerceptions(
         spaceId,
         detailLevel: "full",
         description: `Nobody tended ${name}, and the claim on it has lapsed.`,
-        ...(plant === undefined ? {} : { targetId: plant.objectId }),
+        ...(targetId === undefined ? {} : { targetId }),
       });
       continue;
     }
     if (!policy) continue;
-    const source = kernelEvent
-      ? { eventId: event.eventId, commandId: event.commandId, kernelEvent }
-      : undefined;
-    let sensed = source && resolveAnchoredPerception(at, source, policy, anchor, visitor);
+    if (!kernelEvent) {
+      const act = visitorSoundSource(event);
+      // A guest's answer to its own act already tells it what came of it.
+      const own =
+        request.after !== undefined &&
+        event.principalId === principalId &&
+        event.attribution.personaId === personaId &&
+        event.attribution.worldMembershipId === worldMembershipId;
+      if (!act || own) continue;
+      const { eventId, commandId, partitionSequence } = event;
+      const { targetId, spaceId: actedAt } = act;
+      const heard = resolveAnchoredPerception(
+        at,
+        { eventId, commandId, targetId, spaceId: actedAt },
+        policy,
+        anchor,
+        visitor,
+      );
+      const reasonCode = CANDIDATE_SOURCES.find((code) => code === heard?.reasonCode);
+      if (!heard || !reasonCode) continue;
+      const { modality, detailLevel, simulationTime, resolverVersion } = heard;
+      // The sound names neither who acted nor on what.
+      emit(partitionSequence, event, modality, {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(partitionSequence),
+        modality,
+        simulationTime,
+        spaceId,
+        resolverVersion,
+        reasonCode,
+        detailLevel,
+        description:
+          detailLevel === "full"
+            ? captions.sound
+            : describePerception(visitors, { ...heard, type: event.type }),
+      });
+      continue;
+    }
+    const source = { eventId: event.eventId, commandId: event.commandId, kernelEvent };
+    let sensed = resolveAnchoredPerception(at, source, policy, anchor, visitor);
     const effects: string[] = [];
     for (const cue of request.cues) {
       if (cue.sourceEventId !== event.eventId || Date.parse(cue.expiresAt) <= now()) continue;
-      if (
-        !source &&
-        (cue.kind !== "sound" ||
-          cue.reference !== event.type ||
-          cue.objectId !== visitorSoundTarget(event))
-      )
-        continue;
       const modality = ["sound", "footstep", "splash"].includes(cue.kind) ? "sound" : "sight";
       if (dark && modality === "sight") continue;
       const heard = senseCue(at, source, policy, anchor, cue, modality, visitor);
@@ -998,13 +1136,10 @@ export async function readScenePerceptions(
       resolverVersion,
       reasonCode: inclusion,
     } as const;
-    let description =
-      !kernelEvent && sensed.detailLevel === "full"
-        ? captions.sound
-        : describePerception(visitor ? publicLabels(visitor, !dark) : visitors, {
-            ...sensed,
-            type: kernelEvent?.type ?? VISITOR_USE,
-          });
+    let description = describePerception(visitor ? publicLabels(visitor, !dark) : visitors, {
+      ...sensed,
+      type: kernelEvent.type,
+    });
     if (sensed.detailLevel === "reduced") {
       emit(event.partitionSequence, event, modality, {
         ...common,
@@ -1013,7 +1148,7 @@ export async function readScenePerceptions(
       });
       continue;
     }
-    if (kernelEvent && effects.length) {
+    if (effects.length) {
       const suffix = ` ${effects.join(" ")}`;
       const available = 4096 - suffix.length;
       if (description.length > available)

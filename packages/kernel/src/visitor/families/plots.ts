@@ -36,6 +36,8 @@ import {
   workResident,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../../canonical.js";
+import { reduceOnce } from "../../reducers/world.js";
+import { plotScope, thingsScope } from "../../scopes.js";
 import type { ActRun, WorldActs } from "../../world/acts.js";
 import { claimLapse, plotEnd, plotNamed, TENDED_AFTER } from "../../world/claims.js";
 import { worldContinuousAt } from "../../world/continuous.js";
@@ -59,9 +61,8 @@ export function wateredWetness(
 }
 /** The plant's `growth.integrated` payload at the command instant, or undefined when settled. */
 function plotGrowthAt(state: WorldState, policy: WorldBehaviorPolicy, plantId: string) {
-  const growth = worldContinuousAt(state, policy, state.simulationTime).plants.find(
-    (entry) => entry.objectId === plantId,
-  );
+  const growth = worldContinuousAt(state, policy, state.simulationTime, new Set([plantId]))
+    .plants[0];
   return growth === undefined ? undefined : { ...growth, integratedAt: state.simulationTime };
 }
 /** A draw fills the vessel as far as the source and the vessel's capacity allow. */
@@ -394,7 +395,7 @@ function plotJournalDisagreement(
         problem = "payload.toObjectId";
     }
     if (problem !== undefined) return `events[${index}].${problem}`;
-    state = reduceWorldEvent(state, event);
+    state = reduceOnce(state, event);
   }
   return samePlots(state, final) ? undefined : "state.plots";
 }
@@ -634,9 +635,8 @@ function misplaced(
 
 /** The plant's growth integrated to `state.simulationTime`, or null when already settled there. */
 function settledGrowth(policy: WorldBehaviorPolicy, state: WorldState, plantId: string) {
-  const integrated = worldContinuousAt(state, policy, state.simulationTime).plants.find(
-    (entry) => entry.objectId === plantId,
-  );
+  const integrated = worldContinuousAt(state, policy, state.simulationTime, new Set([plantId]))
+    .plants[0];
   return integrated === undefined ? null : { ...integrated, integratedAt: state.simulationTime };
 }
 
@@ -1038,6 +1038,7 @@ const plotActs: WorldActs = {
   refuses: (...asked) => (plotRefusal(...asked) ?? waterRefusal(...asked))?.path,
   acts: {
     "plot.grant": {
+      scope: plotScope,
       emits: ["plot.granted", "claim.tended"],
       run: ({ payload, emit }) => {
         const p = payload as PlotGrantPayload;
@@ -1046,6 +1047,7 @@ const plotActs: WorldActs = {
       },
     },
     "plot.water": {
+      scope: plotScope,
       emits: ["growth.integrated", "plot.watered", "claim.tended"],
       bringsDecisionsForward: true,
       run: ({ state, input, payload, emit }) => {
@@ -1070,6 +1072,7 @@ const plotActs: WorldActs = {
       },
     },
     "plot.harvest": {
+      scope: plotScope,
       emits: ["resource.transferred", "plot.seeds-gathered", "claim.tended"],
       bringsDecisionsForward: true,
       run: ({ input, payload, emit }) => {
@@ -1092,14 +1095,17 @@ const plotActs: WorldActs = {
       },
     },
     "plot.clear": {
+      scope: plotScope,
       emits: ["growth.integrated", "plot.cleared", "claim.tended"],
       run: restartPlot,
     },
     "plot.plant": {
+      scope: plotScope,
       emits: ["growth.integrated", "plot.planted", "claim.tended"],
       run: restartPlot,
     },
     "plot.claim": {
+      scope: plotScope,
       emits: ["plot.claimed", "claim.tended"],
       run: ({ input, payload, emit }) => {
         const p = payload as PlotClaimPayload;
@@ -1115,6 +1121,7 @@ const plotActs: WorldActs = {
       },
     },
     "plot.release": {
+      scope: plotScope,
       emits: ["growth.integrated", "plot.released"],
       bringsDecisionsForward: true,
       run: ({ state, input, payload, emit }) => {
@@ -1128,6 +1135,7 @@ const plotActs: WorldActs = {
       },
     },
     "water.draw": {
+      scope: thingsScope("actorId", "sourceObjectId", "vesselObjectId"),
       emits: ["resource.transferred"],
       bringsDecisionsForward: true,
       run: ({ state, input, payload, emit }) => {

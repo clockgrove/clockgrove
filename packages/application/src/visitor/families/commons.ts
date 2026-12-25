@@ -1,4 +1,4 @@
-import { ContractDecodeError } from "@clockgrove/contracts";
+import { ContractDecodeError, type SpaceId } from "@clockgrove/contracts";
 import { applyWorldCommonsFact, type CommonsFact, spaceOccupied } from "@clockgrove/domain";
 import { type CommonsAction, decideCommons } from "@clockgrove/kernel";
 import { VISITOR_COMMONS } from "../events.js";
@@ -276,7 +276,13 @@ export const commonsFamily: VisitorFamily<"commons"> = {
       ),
     ];
   },
-  reads: () => ({}),
+  // A room given up is read whole from anywhere: one something lies in does not clear.
+  reads({ payload }) {
+    const { kind, spaceId } = payload.action as Readonly<Record<string, unknown>>;
+    return kind === "release" && typeof spaceId === "string"
+      ? { spaces: [spaceId as SpaceId] }
+      : {};
+  },
   run(act, { commons }) {
     const { policy, state, personaId, spaceId } = act;
     const roles = act.request.authorityDecision.inputs.roles.map(String);

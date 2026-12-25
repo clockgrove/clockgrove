@@ -1,5 +1,6 @@
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { isBroughtArchetype } from "../brought.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { CarryingMap } from "./loads.js";
 
@@ -107,6 +108,11 @@ export interface Visitor {
   readonly steadying?: number;
   /** What others carry through a way at once with this visitor: the way bears it too. */
   readonly alongside?: readonly ObjectId[];
+  /**
+   * It is a character doing what the persona `by` asked, with its own kind of `body`: `personaId`
+   * stands for the character, and what it may do is what the asker may do.
+   */
+  readonly asked?: { readonly by: WorldPersonaId; readonly body: string };
 }
 
 const verbs = {
@@ -121,6 +127,15 @@ const verbs = {
 
 export function archetype(entity: WorldEntity) {
   return entity.archetypeId.split("@")[0]!;
+}
+
+/** How far an archetype lets a thing go, which no binding widens. */
+export function ceilingOf({ mobility }: Pick<InstalledMap, "mobility">, archetypeId: string) {
+  const id = archetypeId.split("@")[0]!;
+  return (
+    mobility?.archetypes.find((entry) => entry.id === id)?.mobility ??
+    (isBroughtArchetype(archetypeId) ? "world" : "anchored")
+  );
 }
 
 /** List directly held objects in stable identity order. */
@@ -206,7 +221,7 @@ export function resolve(
       [...rooms].map((room) => room.id),
     ),
     ...matching("role", visitor.roles),
-    ...matching("persona", [visitor.personaId]),
+    ...matching("persona", [visitor.asked?.by ?? visitor.personaId]),
     ...matching("archetype", objects.map(archetype)),
     ...matching(
       "object",
@@ -239,4 +254,27 @@ export function resolve(
     denial:
       chain[0]?.scopeType === "world" ? null : "No world mobility policy permits this action.",
   };
+}
+
+/** Why `giver` may not hand over what they hold, `objectId` and all that is in it, else undefined. */
+export function givingDenial(
+  policy: InstalledMap,
+  state: WorldState,
+  giver: Visitor,
+  objectId: ObjectId,
+  recipient: WorldPersonaId,
+): string | undefined {
+  const ids = new Set<string>([objectId]);
+  for (const id of ids)
+    for (const entity of state.entities)
+      if (entity.containment?.containerId === id) ids.add(entity.objectId);
+  const things = state.entities.filter((entity) => ids.has(entity.objectId));
+  const action = { kind: "give", objectId, recipient: { kind: "persona", personaId: recipient } };
+  const { denial } = resolve(policy, giver, action as MobilityAction, things);
+  if (denial !== null) return denial;
+  if (things.some((entity) => entity.needs || entity.conversationMode))
+    return "That object is unavailable here.";
+  return things.some(({ archetypeId }) => ceilingOf(policy, archetypeId) === "anchored")
+    ? "That object is fixed in place."
+    : undefined;
 }

@@ -5,6 +5,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   type ArchetypeDefinition,
+  amountsDisagreement,
   boundaryExchangeDisagreement,
   compareUtf16,
   confrontationDisagreement,
@@ -551,6 +552,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
     plotOwnerDisagreement(policy, next) ??
     tradeDisagreement(policy, next) ??
     workDisagreement(policy, next) ??
+    amountsDisagreement(policy, next) ??
     wellbeingDisagreement(policy, next) ??
     lifecycleDisagreement(policy, next) ??
     confrontationDisagreement(policy, next);

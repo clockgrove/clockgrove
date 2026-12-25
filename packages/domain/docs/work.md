@@ -49,10 +49,14 @@ an ordinary command, so every rule for that command holds and a task it would re
 On a visitor's plot a need counts half, so its own plot comes first. There it uses the plot's own can
 and basket.
 
+It draws at the nearest source that holds water, that the draw's own rules allow and that it can walk to.
+
 ## Trading
 
 - It accepts an offer when what it gets is worth at least what it pays, and it can pay from what it
   neither `keep`s nor has promised in an open offer of its own. A good it holds less of than it keeps is worth double to it.
+- It deals in food and water alone: it declines an offer with a [declared kind](amounts.md) on either
+  side, and leaves standing one it made in talk.
 - It lets an offer wait while only water is lacking and it can still draw some that day. It declines
   any other, and one whose goods have moved.
 - Within the market, a resident short of one good and with the other to spare offers a visitor an even

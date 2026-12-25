@@ -274,8 +274,10 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       "recap",
       "remove_visitor",
       ...[
+        "ask",
         "attempt",
         "bring",
+        "carry",
         "commons",
         "emote",
         "go",
@@ -292,6 +294,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
         "retry",
         "say",
         "talk",
+        "use",
         "wait",
         "whisper",
         "who_left",
@@ -782,6 +785,7 @@ function sharedWorld(
   observations: number[],
   speech: string[] = [],
   arrival?: string,
+  told: object = {},
 ) {
   const submitted: string[] = [];
   const reads: string[] = [];
@@ -810,7 +814,7 @@ function sharedWorld(
         if (status >= 500) return Response.json({ error: "owner_mailbox_timeout" }, { status });
         return Response.json(
           encodeCanonicalNode({
-            value: { status: "committed", visitorSpaceId: arrival ?? "beacon.hall" },
+            value: { status: "committed", visitorSpaceId: arrival ?? "beacon.hall", ...told },
           }),
         );
       }
@@ -898,6 +902,22 @@ it("names where a retried move arrived as the reply's exits name it, and never b
     expect(gone.outcome).toMatchObject({ status: "pending" });
     const again = await call("shared_retry", { token: "guest-token", retry: gone.outcome.retry });
     expect(again.outcome).toEqual({ status: "committed", placeId: arrival, text });
+  }
+});
+
+it("tells a guest how many a use took: named, asked of a character or in their own words", async () => {
+  const lost = { kind: "sheep", quantity: 2 };
+  const use = { targetId: "flock", use: "strike" };
+  const answer = { characterId: "keeper", outcome: "done" };
+  const ruling = { changed: true, act: { kind: "ask" }, reason: "ask the keeper to strike" };
+  for (const [name, args, told] of [
+    ["shared_use", { toolId: "stick", ...use }, {}],
+    ["shared_ask", { characterId: "keeper", act: "use", thingId: "stick", ...use }, { answer }],
+    ["shared_attempt", { text: "Have the keeper drive them off." }, { answer, ruling }],
+  ] as const) {
+    const { call } = sharedWorld([200], [], [], undefined, { lost, ...told });
+    const { outcome } = await call(name, { token: "guest-token", ...args });
+    expect(outcome, name).toMatchObject({ status: "committed", lost, ...told });
   }
 });
 

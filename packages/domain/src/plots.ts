@@ -1,5 +1,6 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import { z } from "zod";
+import { isBuiltInKind } from "./amounts.js";
 import {
   type ClaimLapsedPayload,
   type ClaimTerm,
@@ -10,6 +11,7 @@ import {
   type WorldClaim,
 } from "./claims.js";
 import type { EcologyEventData, EcologyPolicy } from "./ecology/ecology.js";
+import { findEntity, withEntities } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
@@ -404,7 +406,8 @@ export function openPlotHolderInPlace(
   plot: PlotDeclaration,
   key: "waterObjectId" | "foodObjectId",
 ): boolean {
-  const entity = (id: string | undefined) => state.entities.find((entry) => entry.objectId === id);
+  const entity = (id: string | undefined) =>
+    id === undefined ? undefined : findEntity(state.entities, id);
   const holder = entity(plot[key]);
   if (
     holder === undefined ||
@@ -433,7 +436,7 @@ export function plotOwnerDisagreement(
   for (const [index, plot] of (policy.plots?.entries ?? []).entries()) {
     const at = `policy.plots.entries[${index}]`;
     if (plot.ownerActorId !== undefined) {
-      const owner = state.entities.find((entry) => entry.objectId === plot.ownerActorId);
+      const owner = findEntity(state.entities, plot.ownerActorId);
       if (owner?.needs === undefined) return `${at}.ownerActorId`;
       continue;
     }
@@ -442,7 +445,7 @@ export function plotOwnerDisagreement(
   }
   const water = policy.plots?.water;
   const holdsWater = (id: string) => {
-    const entity = state.entities.find((entry) => entry.objectId === id);
+    const entity = findEntity(state.entities, id);
     return entity?.resource?.kind === "water" && entity.needs === undefined;
   };
   for (const [index, id] of (water?.sources ?? []).entries())
@@ -480,8 +483,8 @@ export function plotHeldBy(
 }
 
 /**
- * The sections of `state` after the claim on a plot ends: nobody holds it, helps on it or has an
- * open trade offer over its goods, and under `restarts` its settled plant loses its food and grows
+ * The sections of `state` after the claim on a plot ends: nobody holds it or helps on it, every
+ * open offer of a visitor's that needs its can or basket is gone, and under `restarts` its settled plant loses its food and grows
  * again from its first stage. The can, basket and seed store keep what they hold.
  */
 export function endPlotClaim(
@@ -514,10 +517,13 @@ export function endPlotClaim(
     ...(state.trades === undefined || holderPersonaId === undefined
       ? {}
       : {
+          // Food and water, whichever way they go, are the plot's; a declared kind is in their hands.
           trades: state.trades.filter(
             (offer) =>
-              !("personaId" in offer && offer.personaId === holderPersonaId) &&
-              !("toPersonaId" in offer && offer.toPersonaId === holderPersonaId),
+              !(
+                ("personaId" in offer && offer.personaId === holderPersonaId) ||
+                ("toPersonaId" in offer && offer.toPersonaId === holderPersonaId)
+              ) || !(isBuiltInKind(offer.give.kind) || isBuiltInKind(offer.want.kind)),
           ),
         }),
   };
@@ -526,13 +532,16 @@ export function endPlotClaim(
   const plant = ecology?.plants.find((entry) => entry.objectId === plantId);
   if (ecology === undefined || plant?.integratedAt !== state.simulationTime)
     throw new EnvironmentValidationError("plantId", "only a settled crop restarts");
+  const crop = findEntity(state.entities, plantId);
   return {
     ...next,
-    entities: state.entities.map((entity) =>
-      entity.objectId === plantId && entity.resource !== undefined
-        ? { ...entity, resource: { ...entity.resource, quantity: 0 } }
-        : entity,
-    ),
+    ...(crop?.resource === undefined
+      ? {}
+      : {
+          entities: withEntities(state.entities, [
+            [plantId, { ...crop, resource: { ...crop.resource, quantity: 0 } }],
+          ]),
+        }),
     ecology: {
       ...ecology,
       plants: ecology.plants.map((entry) =>
@@ -637,7 +646,7 @@ export function cropSpent(
 ): boolean {
   const stages = policy.ecology?.plants.find((entry) => entry.objectId === plantId)?.stages;
   const entry = state.ecology?.plants.find((value) => value.objectId === plantId);
-  const food = state.entities.find((value) => value.objectId === plantId)?.resource?.quantity ?? 0;
+  const food = findEntity(state.entities, plantId)?.resource?.quantity ?? 0;
   return (
     stages !== undefined &&
     entry !== undefined &&

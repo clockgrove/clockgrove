@@ -61,8 +61,8 @@ A holder may give a plot up from anywhere, and an untended claim lapses after 35
 ([claims](../../packages/domain/docs/claims.md)); any act on the plot, by its holder or a helper,
 starts the 35 days again. The holder is told from 7 days before. Either way the crop restarts from
 seed, any food on it is lost, and the plot is free. The growers' own plots follow the same rule from
-the first day. Growers do nothing until someone Talks with them, so a grower left alone for 35 days
-loses the plot. They, or another grower without one, can claim it back through Talk
+the first day. A grower's working day tends its plot, so its claim goes on; one left untended for 35
+days is lost all the same. They, or another grower without one, can claim it back through Talk
 (`plot.claim`); a visitor cannot, since it has no can or basket. `plot.release` is bound to the
 capability but not offered in Talk, so no one can talk a grower out of a plot.
 

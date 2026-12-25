@@ -25,10 +25,13 @@ import {
   MEMORY_WITHHOLDING_NOTICE,
 } from "@clockgrove/contracts";
 import {
+  amountInWords,
+  amountKind,
   CONTAINMENT_PAYLOAD_SCHEMAS,
   claimOn,
   compareUtf16,
   cropSpent,
+  isBuiltInKind,
   PLOT_USES,
   plotAllows,
   plotHeldBy,
@@ -38,6 +41,7 @@ import {
   type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
+import { heldBy } from "@clockgrove/kernel";
 import {
   AiSdkRouteAdapter,
   aliasesThroughGateway,
@@ -123,7 +127,10 @@ export interface PerceptionFocus {
   readonly sessionId?: string;
   /** Object ids a `scene.reference` decision judged the message to refer to (issue 1754). */
   readonly referred?: readonly string[];
-  /** The world's behavior policy, set when it has plots: the actor is told of those it tends. */
+  /**
+   * The world's behavior policy, set when it has plots or amounts: the actor is told of the plots it
+   * tends, and amounts in their own units.
+   */
   readonly policy?: WorldBehaviorPolicy;
 }
 
@@ -423,7 +430,21 @@ function listScene(
   focus: PerceptionFocus,
   visit: SceneVisit | undefined,
 ): { scene: ActorScene; perceived: LivingScene["entities"]; complete: boolean } {
-  const resources = new Map(state.entities.map((entity) => [entity.objectId, entity.resource]));
+  const held = new Map(state.entities.map((entity) => [entity.objectId, entity]));
+  /** What a thing holds, as this actor could know it: its own to the unit, others' at a glance. */
+  const holding = (objectId: LivingScene["entities"][number]["objectId"]) => {
+    const entity = held.get(objectId);
+    if (entity?.resource === undefined) return "";
+    const { kind, quantity } = entity.resource;
+    const unit = amountKind(focus.policy ?? {}, kind);
+    if (isBuiltInKind(kind)) return `, holds ${quantity} ${kind} (offerable)`;
+    if (entity.individual !== undefined) return `, ${entity.individual.name}`;
+    const own = focus.actorId !== undefined && heldBy(state, objectId, focus.actorId);
+    if (own) return `, exactly ${quantity} ${kind}`;
+    return `, ${amountInWords(unit ?? { one: kind, many: kind }, quantity)
+      .toLowerCase()
+      .slice(0, -1)}`;
+  };
   const perceived = perceivedEntities(scene, state, focus);
   let quote: ActorScene["quote"];
   let digest = `Scene revision ${scene.revision}, rain intensity ${scene.weather.rainIntensity}:`;
@@ -466,10 +487,7 @@ function listScene(
     digest += line;
   }
   for (const entity of perceived.slice(0, SCENE_DIGEST_ENTITIES)) {
-    const resource = resources.get(entity.objectId);
-    const holds =
-      resource === undefined ? "" : `, holds ${resource.quantity} ${resource.kind} (offerable)`;
-    const line = `\n- ${entity.objectId}: ${entity.presentation.label} (${entity.archetypeId})${holds}`;
+    const line = `\n- ${entity.objectId}: ${entity.presentation.label} (${entity.archetypeId})${holding(entity.objectId)}`;
     if (octets(digest) + octets(line) > room) break;
     digest += line;
     listed += 1;
@@ -1093,7 +1111,9 @@ export function actorWorldCommand(
             call.type === "plot.release" ||
             call.type === "plot.clear" ||
             call.type === "plot.plant" ||
-            call.type === "water.draw"
+            call.type === "water.draw" ||
+            call.type === "amount.join" ||
+            call.type === "amount.single"
               ? {}
               : { quantity: 1 }),
           },

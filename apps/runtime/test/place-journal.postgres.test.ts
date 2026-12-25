@@ -422,12 +422,22 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
       let release = () => {};
       let held: Promise<void> = Promise.resolve();
       let fail = false;
+      const head = async () =>
+        BigInt(await truth("SELECT max(partition_sequence) FROM clockgrove.events"));
+      // How many acts were notified once a read made between the commit and its notifiers went on.
+      const readers: Promise<number>[] = [];
       await withClient(fixture.environment, async (raw) => {
         const { client, statements } = recording(raw);
-        const journal = new PostgreSqlPlaceJournal(client, {
+        const journal: PostgreSqlPlaceJournal = new PostgreSqlPlaceJournal(client, {
           ownerGeneration: generation,
           notifier,
-          testHooks: { beforeWrite: () => held, failBeforeCommit: () => fail },
+          testHooks: {
+            beforeWrite: () => held,
+            failBeforeCommit: () => fail,
+            afterCommit: async () => {
+              readers.push(journal.notified(await head()).then(() => notified.length));
+            },
+          },
         });
         const [first, second, third] = weather(world, "held", 3);
         held = new Promise((resolve) => {
@@ -443,12 +453,15 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
         expect(answered).toEqual([]);
         expect(notified).toEqual([]);
+        // A read that saw nothing of the batch does not wait for it.
+        await journal.notified(await head());
         for (const command of [first!, second!, third!])
           expect(await commandCounts(truth, command.commandId)).toBe("0|0|0");
         release();
         await Promise.all(pending);
         expect(answered).toEqual([first!.commandId, second!.commandId, third!.commandId]);
         expect(notified).toHaveLength(3);
+        expect(await Promise.all(readers)).toEqual([1, 3]);
         const before = await canonicalRows(truth);
         // The write fails inside the batch function: no act is answered, notified or stored.
         fail = true;

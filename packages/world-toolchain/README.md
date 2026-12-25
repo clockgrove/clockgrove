@@ -115,6 +115,6 @@ Before 1.0, commands and pack formats can change between minor releases.
 
 ## Subsystem contracts
 
-[Distribution contract](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md) ·
+[Contracts](https://github.com/clockgrove/clockgrove/tree/main/packages/world-toolchain/docs) ·
 [create-clockgrove](https://www.npmjs.com/package/create-clockgrove) ·
 [@clockgrove/client](https://www.npmjs.com/package/@clockgrove/client)

@@ -3,10 +3,12 @@ import {
   type BeliefActEventData,
   type BeliefActOutcome,
   isBeliefAct,
+  isBuiltInKind,
   shelterMatches,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { needRoom } from "./executing.js";
 import type { OutOfReach } from "./input.js";
 import {
   active,
@@ -32,6 +34,8 @@ export function beliefActAt(
   const place = byId.get(targetObjectId ?? "");
   if (!isBeliefAct(kind) || place === undefined || thingId === undefined || beliefRef === undefined)
     throw new RangeError("arrival without the act on a belief it was for");
+  // The place is in the actor's room, and a thing in any other is no more at the place than none.
+  needRoom(actor.spaceId);
   const carried = new Set(outOfReach?.carried);
   const visitorHas = (id: string): boolean =>
     containmentPath(byId, id).some((at) => carried.has(at));
@@ -81,12 +85,15 @@ function isAt(thing: WorldEntity, place: WorldEntity): boolean {
   );
 }
 
-/** A thing to carry: no one, no food or water others walk to, and nothing the world stands on. */
+/**
+ * A thing to carry, an amount of a kind the pack declares included: no one, no food or water others
+ * walk to, and nothing the world stands on.
+ */
 function movable(state: WorldState, thing: WorldEntity): boolean {
   return (
     thing.containment !== undefined &&
     thing.needs === undefined &&
-    thing.resource === undefined &&
+    (thing.resource === undefined || !isBuiltInKind(thing.resource.kind)) &&
     thing.shelter === undefined &&
     thing.portal === undefined &&
     thing.blockingRadius === undefined &&

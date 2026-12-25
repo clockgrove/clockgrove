@@ -51,9 +51,11 @@ export async function privateWorld(town: NativeWorldOwner, scope: NativeWorldOwn
   );
   const post = (path: string, fields: object = {}, credential?: string) =>
     town.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields }, credential);
+  // The town itself may be driven this way too, and a command's id is its own among both.
+  const named = scope.worldId === town.scope.worldId ? "town" : "private";
   let commands = 0;
-  /** One world command, and then every perception it owes its characters. */
-  const act = async (type: string, payload: object, credential?: string, status = 200) => {
+  /** One world command and its answer, and then every perception it owes its characters. */
+  const command = async (type: string, payload: object, credential?: string, status = 200) => {
     // A join needs no revision of the place, which a running clock moves on.
     const revision =
       type === "visitor.join"
@@ -63,12 +65,12 @@ export async function privateWorld(town: NativeWorldOwner, scope: NativeWorldOwn
               `SELECT revision FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND space_id='${scope.spaceId}'`,
             ),
           );
-    const key = `private-${++commands}`;
-    const { target, ...command } = advanceCommand(town.world, key, 0n, revision);
+    const key = `${named}-${++commands}`;
+    const { target, ...envelope } = advanceCommand(town.world, key, 0n, revision);
     const { worldId, timelineId } = scope;
     const result = await town.submit(
       {
-        ...command,
+        ...envelope,
         target: { ...target, worldId, timelineId, id: worldId } as typeof target,
         type,
         payload: { schemaVersion: 1, ...payload },
@@ -78,8 +80,9 @@ export async function privateWorld(town: NativeWorldOwner, scope: NativeWorldOwn
     );
     expect(result.status, JSON.stringify(result.body)).toBe(status);
     await perceive();
-    return command.commandId;
+    return { commandId: envelope.commandId, body: result.body };
   };
+  const act = async (...sent: Parameters<typeof command>) => (await command(...sent)).commandId;
   const perceive = async () => {
     const passes = `/scene/perception-passes?${new URLSearchParams(scope)}`;
     expect((await town.request(passes, null)).status).toBe(200);
@@ -96,5 +99,5 @@ export async function privateWorld(town: NativeWorldOwner, scope: NativeWorldOwn
     await perceive();
     return talked.body as TalkReceipt;
   };
-  return { scope, post, act, talk };
+  return { scope, post, act, command, talk };
 }

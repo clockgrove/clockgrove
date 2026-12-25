@@ -105,6 +105,11 @@ it("frees a Tallowmere lot whose room nobody tended, and strands no one in it", 
       expect(kept.spaceId).toBe("tallowmere.east-plot");
       expect(Number(kept.lapsesAt)).toBeGreaterThanOrEqual(built + 32 * TICK);
       expect(kept.notice).toBeUndefined();
+      // A world whose pack lapses claims offers news of it.
+      expect((await call("news", { token: a.token })).value.offered).toContainEqual({
+        kind: "claim",
+        description: "A place you claimed is about to lapse.",
+      });
 
       await advance(built + 30 * TICK);
       const left = (await call("shared_look", { token: b.token })).value;

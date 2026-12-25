@@ -55,6 +55,11 @@ it("lets one visitor claim the Wickerfold plot another left to lapse", {
       const quiet = await read(call, a.token);
       expect(quiet.plot.claim).toMatchObject({ lapsesAt: String(36 * DAY) });
       expect(quiet.report.lines.join()).not.toContain("lapses");
+      // A world whose pack lapses claims offers news of it.
+      expect((await call("news", { token: a.token })).value.offered).toContainEqual({
+        kind: "claim",
+        description: "A place you claimed is about to lapse.",
+      });
       await advance(29 * DAY);
       expect((await read(call, a.token)).report.lines.at(-1)).toBe(
         "The claim on the Stile bed lapses at Day 37 00:00 unless it is tended.",

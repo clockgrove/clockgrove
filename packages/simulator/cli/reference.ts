@@ -10,23 +10,23 @@ import { REPO_ROOT } from "./repo.js";
 
 /**
  * A scenario's committed reference result: hashes of what a run records, not the run's output.
- * `sha256` covers the whole canonical output, so equal references mean equal bytes; `fields` and
- * each run's `parts` hash every top-level bundle field and every field of each named run, so a
- * mismatch names the part that differs. `bundleHash`, `pack`, `artifact` and each run's
- * `finalStateHash` are copied from the bundle for readers that report them, and each run's `parity`
+ * It leaves out `kernel`, the engine's own list, which `packages/simulator/engine-list.txt` holds once
+ * for every scenario, and `bundleHash`, which covers that list. `sha256` covers all the rest of the
+ * canonical output, so equal references mean equal bytes outside the list; `fields` and each run's
+ * `parts` hash every other top-level bundle field and every field of each named run, so a mismatch
+ * names the part that differs. `pack`, `artifact` and each run's `finalStateHash` are copied from the bundle for readers that report them, and each run's `parity`
  * holds the hashes the runtime's Journal parity compares a Journal run with.
  */
 export interface ScenarioReference {
   readonly kind: typeof REFERENCE_KIND;
-  readonly version: 1;
-  /** Byte length of the canonical output. */
+  readonly version: typeof REFERENCE_VERSION;
+  /** Byte length of the canonical output without the engine's list. */
   readonly size: number;
-  /** SHA-256 of the whole canonical output. */
+  /** SHA-256 of the canonical output without the engine's list (`outputHash`). */
   readonly sha256: string;
-  readonly bundleHash: string;
   readonly pack: unknown;
   readonly artifact: unknown;
-  /** SHA-256 of each top-level bundle field except `runs`, by field name. */
+  /** SHA-256 of each top-level bundle field except `runs`, `kernel` and `bundleHash`, by name. */
   readonly fields: Readonly<Record<string, string>>;
   readonly runs: readonly ReferenceRun[];
 }
@@ -88,11 +88,9 @@ export interface ReferenceStep {
 }
 
 export const REFERENCE_KIND = "clockgrove.scenario-reference";
+export const REFERENCE_VERSION = 2;
 
 const hex = (text: string | Uint8Array): string => createHash("sha256").update(text).digest("hex");
-
-/** SHA-256 of a scenario's full canonical output. */
-export const outputHash = (bytes: Uint8Array): string => hex(bytes);
 
 type Rec = Record<string, any>;
 
@@ -185,6 +183,35 @@ function recordEntries(node: unknown, what: string): [string, Node][] {
     throw new Error(`${what} is not a canonical record`);
   return node[1] as [string, Node][];
 }
+
+/** The top-level fields a reference leaves out, as `referencedBundle` does. */
+const UNREFERENCED: ReadonlySet<string> = new Set(["kernel", "bundleHash"]);
+
+/**
+ * The canonical output's top-level fields, and its canonical text without those a reference leaves
+ * out. Throws when the output is not a bundle whose `bundleHash` is the hash of everything else in it,
+ * so leaving that hash out of the reference hides no wrong one.
+ */
+function referencedOutput(bytes: Uint8Array): { top: Map<string, Node>; text: string } {
+  const text = new TextDecoder().decode(bytes);
+  const document: unknown = JSON.parse(text);
+  if (
+    !Array.isArray(document) ||
+    typeof document[0] !== "string" ||
+    JSON.stringify(document) !== text
+  )
+    throw new Error("the output is not canonical bytes");
+  const entries = recordEntries(document[1], "the output");
+  const without = (leftOut: (field: string) => boolean) =>
+    JSON.stringify([document[0], ["record", entries.filter(([field]) => !leftOut(field))]]);
+  const top = new Map(entries);
+  if (plain(top.get("bundleHash") ?? ["null"]) !== hex(without((field) => field === "bundleHash")))
+    throw new Error("the output's bundleHash is not the hash of its contents");
+  return { top, text: without((field) => UNREFERENCED.has(field)) };
+}
+
+/** The hash a reference records for a scenario's canonical output: all of it but the engine's list. */
+export const outputHash = (bytes: Uint8Array): string => hex(referencedOutput(bytes).text);
 
 /** A plain value of a canonical node (only strings and records of strings, as the copied fields are). */
 function plain(node: Node): unknown {
@@ -400,17 +427,15 @@ function decodedBundle(bytes: Uint8Array): unknown {
  * `decoded`, when given, is the caller's own `decodeCanonicalBytes(bytes)` value, not decoded again.
  */
 export function scenarioReference(bytes: Uint8Array, decoded?: unknown): ScenarioReference {
-  const document: unknown = JSON.parse(new TextDecoder().decode(bytes));
-  if (!Array.isArray(document) || typeof document[0] !== "string")
-    throw new Error("the output is not canonical bytes");
-  const top = new Map(recordEntries(document[1], "the output"));
+  const { top, text } = referencedOutput(bytes);
   const runsNode = top.get("runs");
   if (runsNode === undefined || runsNode[0] !== "array" || !Array.isArray(runsNode[1]))
     throw new Error("the output has no runs");
   const bundle = decoded ?? decodedBundle(bytes);
   const decodedRuns = (bundle as Rec).runs as Rec[];
   const fields: Record<string, string> = {};
-  for (const [key, node] of top) if (key !== "runs") fields[key] = hex(JSON.stringify(node));
+  for (const [key, node] of top)
+    if (key !== "runs" && !UNREFERENCED.has(key)) fields[key] = hex(JSON.stringify(node));
   const runs = (runsNode[1] as Node[]).map((runNode, index): ReferenceRun => {
     const entries = new Map(recordEntries(runNode, "a run"));
     const parts: Record<string, string> = {};
@@ -440,10 +465,9 @@ export function scenarioReference(bytes: Uint8Array, decoded?: unknown): Scenari
   });
   return {
     kind: REFERENCE_KIND,
-    version: 1,
-    size: bytes.length,
-    sha256: hex(bytes),
-    bundleHash: String(plain(top.get("bundleHash") ?? ["null"])),
+    version: REFERENCE_VERSION,
+    size: Buffer.byteLength(text),
+    sha256: hex(text),
     pack: plain(top.get("pack") ?? ["null"]),
     artifact: plain(top.get("artifact") ?? ["null"]),
     fields,
@@ -512,7 +536,7 @@ export function parseReference(bytes: Uint8Array): ScenarioReference | null {
     typeof value !== "object" ||
     value === null ||
     value.kind !== REFERENCE_KIND ||
-    value.version !== 1 ||
+    value.version !== REFERENCE_VERSION ||
     !Number.isSafeInteger(value.size) ||
     !isHash(value.sha256) ||
     !isHashes(value.fields) ||
@@ -559,8 +583,8 @@ const sameBytes = (left: Uint8Array, right: Uint8Array) =>
 
 /**
  * Compares a scenario's canonical output with its committed reference bytes. Equal only when the
- * committed file is byte for byte the reference of the output, so the output's SHA-256 is the
- * recorded one and every copied value is right; otherwise the differing parts are named. A reference
+ * committed file is byte for byte the reference of the output, so the SHA-256 of the output without
+ * the engine's list is the recorded one and every copied value is right; otherwise the differing parts are named. A reference
  * that is not a reference file differs in every part.
  */
 export function compareWithReference(
@@ -596,7 +620,7 @@ export function compareWithReference(
   }
   if (runParts.length > 0) fields.push("runs");
   parts.push(...runParts);
-  // Equal field and part hashes: the whole-output hash, a copied value or the file's layout differs.
+  // Equal field and part hashes: the output's hash, a copied value or the file's layout differs.
   if (parts.length === 0)
     parts.push(
       expected.sha256 === actual.sha256 ? "<reference file contents>" : "<canonical encoding>",
@@ -633,7 +657,7 @@ export function packOutputsDirectory(packDirectory: string): string {
 }
 
 /**
- * Keeps a scenario's full output as `<sha256>.json` in its `outputsDirectory` and returns its path. The
+ * Keeps a scenario's full output as `<outputHash>.json` in its `outputsDirectory` and returns its path. The
  * directory keeps the output the reference records (when it was ever run here), this output, and,
  * when those are one file, the newest other output: at most two per scenario.
  */
@@ -648,6 +672,7 @@ export async function keepOutput(
   const path = join(directory, `${hash}.json`);
   await mkdir(directory, { recursive: true });
   const present = await stat(path).then(
+    // Outputs that differ only in the engine's list share a name: this run's replaces an older one.
     (found) => found.size === output.length,
     () => false,
   );

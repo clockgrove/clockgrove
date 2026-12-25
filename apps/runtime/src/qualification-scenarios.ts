@@ -1,6 +1,7 @@
+import { canonicalBytes } from "@clockgrove/application";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { sha256Hex } from "@clockgrove/persistence";
-import { createSimulatorPackPorts, runScenario } from "@clockgrove/simulator";
+import { createSimulatorPackPorts, referencedBundle, runScenario } from "@clockgrove/simulator";
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { journalScenario } from "./qualification-products.js";
 
@@ -65,7 +66,7 @@ export async function qualifyScenario(
   };
   const replay = await runScenario(plan, ports);
   if (!replay.ok) throw new Error("Scenario refused");
-  const { bundle, bytes } = replay.value;
+  const { bundle } = replay.value;
   if (!bundle.replayVerified || !bundle.assertions.every(({ passed }) => passed))
     throw new Error("Scenario mismatch");
   return {
@@ -76,7 +77,7 @@ export async function qualifyScenario(
       : {}),
     scenario: bundle.scenario.name,
     assertions: bundle.assertions.length,
-    bundleHash: bundle.bundleHash,
-    sha256: await sha256Hex(bytes),
+    // The hash the scenario's committed reference records.
+    sha256: await sha256Hex(canonicalBytes(referencedBundle(bundle))),
   };
 }

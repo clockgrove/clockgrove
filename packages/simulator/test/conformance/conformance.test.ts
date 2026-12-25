@@ -92,9 +92,10 @@ const workersRuns = new Map<string, Promise<ReadonlyMap<string, EarlyRun>>>();
       };
       const ordered = [...pack.scenarios].sort((a, b) => size(b.name) - size(a.name));
       for (const scenario of ordered) {
-        const request = toWireRequest({
+        const request = await toWireRequest({
           manifestBytes: pack.manifestBytes,
           resourceBytes: pack.resourceBytes,
+          media: pack.source.media,
           scenarioBytes: scenario.bytes,
         });
         const run = previousRun
@@ -129,9 +130,10 @@ async function startNodeRunsWhile(waiting: () => boolean): Promise<void> {
       for (const scenario of pack.scenarios) {
         if (!selected.includes(scenario.name) || byName.has(scenario.name)) continue;
         if (!waiting()) return;
-        const request = toWireRequest({
+        const request = await toWireRequest({
           manifestBytes: pack.manifestBytes,
           resourceBytes: pack.resourceBytes,
+          media: pack.source.media,
           scenarioBytes: scenario.bytes,
         });
         const run = runInNode(request);

@@ -6,6 +6,7 @@ import {
   type PrivacyCeiling,
   type SelectionAction,
 } from "@clockgrove/contracts";
+import { isBuiltInKind } from "../amounts.js";
 import { compareUtf16, decodeCanonicalValue } from "../components/registry/index.js";
 import { sha256Hex } from "../sha256.js";
 import type { DecisionTrace, WorldState } from "../world.js";
@@ -186,9 +187,12 @@ export function previewPartitionMetrics(
   for (const entity of state.entities) {
     const resource = entity.resource;
     if (!resource) continue;
-    totals[resource.kind] += BigInt(resource.quantity);
+    const { kind } = resource;
+    // The comparison is of food and water; a declared kind is not in it.
+    if (!isBuiltInKind(kind)) continue;
+    totals[kind] += BigInt(resource.quantity);
     if (entity.objectId === resourceHolderId)
-      holder = { kind: resource.kind, quantity: String(resource.quantity) };
+      holder = { kind, quantity: String(resource.quantity) };
   }
   return {
     livingPopulation:

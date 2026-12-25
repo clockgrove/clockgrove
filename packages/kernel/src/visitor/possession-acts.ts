@@ -1,9 +1,9 @@
 import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldEntity } from "@clockgrove/domain";
-import { isBroughtArchetype } from "../brought.js";
 import {
   bodyOf,
   type CarryingRefusal,
+  capital,
   carriedLoad,
   fitDenial,
   freeHands,
@@ -12,7 +12,7 @@ import {
   VISITOR_BODY_KIND,
 } from "./loads.js";
 import {
-  archetype,
+  ceilingOf,
   containerOpen,
   type InstalledMap,
   type MobilityAction,
@@ -24,8 +24,6 @@ import {
 } from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
-
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
  * What every act that moves things in or out of a visitor's hands is refused for, whichever
@@ -40,6 +38,7 @@ function begin(
   const { state, possessions } = current;
   const { spaceId, personaId, senses } = visitor;
   const shared = visitor.shared ?? [];
+  const observer = visitor.asked?.by ?? personaId;
   if (action.kind !== "crossSpace") {
     const operands = [action.objectId];
     if ("containerId" in action) operands.push(action.containerId);
@@ -51,7 +50,7 @@ function begin(
         state,
         spaceId,
         id,
-        senses && { personaId, senses },
+        senses && { personaId: observer, senses },
       );
       if (denial) return { ...denial, versions: [], objectIds: [] } as const;
     }
@@ -76,47 +75,61 @@ function begin(
       moving.add(child);
     }
   }
-  const objects = state.entities.filter((entity) => moving.has(entity.objectId));
   const mobility = policy.mobility;
   const container = "containerId" in action ? entities.get(action.containerId) : undefined;
-  const { versions, denial } = resolve(
-    policy,
-    visitor,
-    action,
-    container ? [...objects, container] : objects,
-  );
-  const evidence = { versions, objectIds: [...moving] };
-  const refuse = <C extends string>(code: C, reason: string) =>
-    ({ ok: false, code, reason, ...evidence }) as const;
-  if (denial) return refuse("policy-denied", denial);
   const local = (entity: WorldEntity) =>
     entity.spaceId === spaceId &&
     (!entity.lifecycle || entity.lifecycle.status === "active") &&
     visitorItemById(policy, entity.objectId) !== undefined;
-  const profile = (entity: WorldEntity) =>
-    mobility?.archetypes.find(({ id }) => id === archetype(entity));
-  if (
-    cycle ||
-    objects.length !== moving.size ||
-    held.size !== possessions.length ||
-    objects.some(
-      (entity) =>
-        !local(entity) ||
-        entity.containment?.kind !== "object" ||
-        entity.needs ||
-        entity.conversationMode,
-    )
-  )
-    return refuse("unavailable", "That object is unavailable here.");
-  for (const entity of objects) {
-    const ceiling =
-      profile(entity)?.mobility ?? (isBroughtArchetype(entity.archetypeId) ? "world" : "anchored");
-    if (ceiling === "anchored") return refuse("anchored", "That object is fixed in place.");
-    if (action.kind === "crossSpace" && ceiling === "space")
-      return refuse("space-only", "That object must stay in this room.");
+  /** Everything in `ids` moving at once, against the bindings and ceilings on each of it. */
+  function examine(ids: ReadonlySet<ObjectId>) {
+    const objects = state.entities.filter((entity) => ids.has(entity.objectId));
+    const { versions, denial } = resolve(
+      policy,
+      visitor,
+      action,
+      container ? [...objects, container] : objects,
+    );
+    const evidence = { versions, objectIds: [...ids] };
+    const refuse = <C extends string>(code: C, reason: string) =>
+      ({ ok: false, code, reason, ...evidence }) as const;
+    const examined = { objects, evidence, refuse } as const;
+    const refusal = unmovable(ids, objects);
+    if (denial) return { ...examined, refusal: refuse("policy-denied", denial) };
+    return { ...examined, refusal: refusal && refuse(refusal[0], refusal[1]) };
   }
+  function unmovable(
+    ids: ReadonlySet<ObjectId>,
+    objects: readonly WorldEntity[],
+  ): readonly ["unavailable" | "anchored" | "space-only", string] | undefined {
+    if (
+      cycle ||
+      objects.length !== ids.size ||
+      held.size !== possessions.length ||
+      objects.some(
+        (entity) =>
+          !local(entity) ||
+          entity.containment?.kind !== "object" ||
+          entity.needs ||
+          entity.conversationMode,
+      )
+    )
+      return ["unavailable", "That object is unavailable here."];
+    for (const entity of objects) {
+      const ceiling = ceilingOf(policy, entity.archetypeId);
+      if (ceiling === "anchored") return ["anchored", "That object is fixed in place."];
+      if (action.kind === "crossSpace" && ceiling === "space")
+        return ["space-only", "That object must stay in this room."];
+    }
+    return undefined;
+  }
+  const { objects, evidence, refuse, refusal } = examine(moving);
+  if (refusal) return refusal;
 
-  const visitorBody = freeHands(bodyOf(policy, VISITOR_BODY_KIND), visitor.steadying);
+  const visitorBody = freeHands(
+    bodyOf(policy, visitor.asked?.body ?? VISITOR_BODY_KIND),
+    visitor.steadying,
+  );
   /** Who holds the inventory root that `id` is in, if a visitor does. */
   function carriedBy(id: ObjectId): WorldPersonaId | undefined {
     let at: WorldEntity | undefined = entities.get(id);
@@ -139,6 +152,16 @@ function begin(
       return { ...entity, containment: containerId ? { ...base, containerId } : base };
     });
   }
+  /** Whether this visitor can tell `id` from the rest, so that an answer may name it. */
+  function knows(id: ObjectId) {
+    return !visitorTargetDenial(
+      policy,
+      state,
+      spaceId,
+      id,
+      senses && { personaId: observer, senses },
+    );
+  }
   /**
    * Whether this visitor may put `objectId` down, or into `containerId`: both known to their
    * senses, and the mobility policy allowing the act on it and everything inside it.
@@ -152,10 +175,8 @@ function begin(
       ? { kind: "placeInContainer", objectId, containerId }
       : { kind: "drop", objectId };
     return (
-      [objectId, containerId].every(
-        (id) =>
-          !id || !visitorTargetDenial(policy, state, spaceId, id, senses && { personaId, senses }),
-      ) && resolve(policy, visitor, act, into ? [...things, into] : things).denial === null
+      [objectId, containerId].every((id) => !id || knows(id)) &&
+      resolve(policy, visitor, act, into ? [...things, into] : things).denial === null
     );
   }
   /** Whether a fastened tie has one end in `id` or what it holds and the other end outside. */
@@ -267,6 +288,7 @@ function begin(
     objects,
     container,
     visitorBody,
+    examine,
     refuse,
     accept,
     settled,
@@ -274,6 +296,7 @@ function begin(
     carriedBy,
     placed,
     permits,
+    knows,
     instead,
     tooMuchToLift,
   } as const;
@@ -302,6 +325,8 @@ export type PossessionAnswer =
   | Refused<"inaccessible">
   | Refused<"full">
   | Refused<"gift-refused">
+  | Refused<"will-not-climb">
+  | Refused<"policy-denied" | "unavailable" | "anchored" | "space-only">
   | Refused<"absent">;
 
 /** One rule per kind of act, given by the family the act belongs to. */

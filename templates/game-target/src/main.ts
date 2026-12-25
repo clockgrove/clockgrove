@@ -6,7 +6,11 @@ import type { Feedback } from "./target.js";
 declare const TEST_BUILD: boolean;
 const canvas = document.querySelector<HTMLCanvasElement>("canvas")!;
 const status = document.querySelector<HTMLElement>("#status")!;
-const target = new WebGraybox(canvas, document.querySelector<HTMLElement>("#captions")!);
+const target = new WebGraybox(
+  canvas,
+  document.querySelector<HTMLElement>("#captions")!,
+  document.querySelector<HTMLElement>("#notices")!,
+);
 const pack = await loadPack("./pack");
 const initialSaved = localStorage.getItem("clockgrove.local-session");
 let reset = () => clearSavedSession(localStorage, initialSaved);

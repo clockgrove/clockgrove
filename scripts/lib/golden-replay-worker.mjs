@@ -76,9 +76,10 @@ async function packChecks(unit) {
 async function longRun(unit) {
   const files = await readPackDirectory(unit.packDirectory);
   const { response } = await runInNode(
-    toWireRequest({
+    await toWireRequest({
       manifestBytes: files.manifest,
       resourceBytes: files.resources,
+      media: files.media,
       scenarioBytes: new Uint8Array(await readFile(unit.scenarioFile)),
     }),
   );

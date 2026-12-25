@@ -10,12 +10,13 @@ import {
   resolveVisitorParty,
   resolveVisitorSource,
   type VisitorPlotAction,
+  visitorGoods,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
-import { mostOf, offer, type VisitorOffer } from "../offers.js";
+import { offer, type VisitorOffer } from "../offers.js";
 import {
   decodeAction,
   fieldsOf,
@@ -171,17 +172,26 @@ export const plotsFamily: VisitorFamily<"plots"> = {
       allowed(action) ? [offer(told, says, VISITOR_COMMONS, { action })] : [];
     const quantityOf = (objectId: string | undefined) =>
       state.entities.find((entry) => entry.objectId === objectId)?.resource?.quantity ?? 0;
+    // Whoever may be asked to help: the other visitors here, and the growers this one can name.
+    const others = [
+      ...people
+        .filter(({ id }) => id !== personaId)
+        .map(({ id, name }) => ({ id, name, helperId: id })),
+      ...things
+        .filter(({ entity }) => entity.needs)
+        .map(({ id, name, objectId }) => ({ id, name, helperId: String(objectId) })),
+    ];
     return (behavior.plots?.entries ?? []).flatMap((plot) => {
       const { id: plotId, name } = plot;
       const some = (
         kind: "plot-water" | "plot-harvest",
-        available: number,
+        most: number,
         says: string,
         amount: string,
       ) => {
-        const most = mostOf(available, (quantity) => allowed({ kind, plotId, quantity }));
         const act = { kind, plotId };
-        return most === 0
+        // What there is and what there is room for bound the most; the rest is the same for one.
+        return most < 1 || !allowed({ ...act, quantity: 1 })
           ? []
           : [
               offer(
@@ -197,7 +207,20 @@ export const plotsFamily: VisitorFamily<"plots"> = {
         kind: "plot-claim" | "plot-release" | "plot-clear" | "plot-plant",
         says: string,
       ) => open({ kind, plotId }, `${says} ${name}`, { kind, plotId });
-      const helpers = state.plots?.find((entry) => entry.plotId === plotId)?.helpers ?? [];
+      const cursor = state.plots?.find((entry) => entry.plotId === plotId);
+      const helpers = [
+        ...(cursor?.helpers ?? []).map((helper) => helper.personaId),
+        ...(cursor?.grants ?? []).map((grant) => String(grant.actorId)),
+      ];
+      const seeds = cursor?.seeds ?? 0;
+      const harvest = Math.min(
+        quantityOf(plot.plantId),
+        Number.MAX_SAFE_INTEGER - quantityOf(plot.foodObjectId),
+        // Each unit's seed must fit the plot's store.
+        plot.seedsPerFood
+          ? Math.floor((Number.MAX_SAFE_INTEGER - seeds) / plot.seedsPerFood)
+          : Number.MAX_SAFE_INTEGER,
+      );
       return [
         ...simple("plot-claim", "claim"),
         ...simple("plot-release", "give up"),
@@ -207,12 +230,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
           `water ${name} from its can`,
           "how much water they pour",
         ),
-        ...some(
-          "plot-harvest",
-          quantityOf(plot.plantId),
-          `harvest ${name}`,
-          "how much they harvest",
-        ),
+        ...some("plot-harvest", harvest, `harvest ${name}`, "how much they harvest"),
         ...simple("plot-clear", "clear the spent crop from"),
         ...simple("plot-plant", "plant"),
         ...(behavior.plots?.water?.sources ?? []).flatMap((objectId) => {
@@ -225,10 +243,13 @@ export const plotsFamily: VisitorFamily<"plots"> = {
               )
             : [];
         }),
-        ...people
-          .filter(({ id }) => id !== personaId)
-          .flatMap(({ id, name: person }) => [
-            ...(allowed({ kind: "plot-allow", plotId, personaId: id, uses: PLOT_USES })
+        ...others.flatMap(({ id, name: person, helperId }) => {
+          // A grower is asked only for what it is willing to do.
+          const willing = PLOT_USES.filter((use) =>
+            allowed({ kind: "plot-allow", plotId, personaId: id, uses: [use] }),
+          );
+          return [
+            ...(willing.length > 0
               ? [
                   offer(
                     { kind: "plot-allow", plotId, personaId: id },
@@ -238,8 +259,8 @@ export const plotsFamily: VisitorFamily<"plots"> = {
                     {
                       uses: {
                         kind: "some",
-                        says: `which of ${PLOT_USES.join(", ")} they may do`,
-                        of: PLOT_USES.map((use) => ({
+                        says: `which of ${willing.join(", ")} they may do`,
+                        of: willing.map((use) => ({
                           value: use,
                           asks: `By the action, may ${person} ${use} there?`,
                         })),
@@ -248,17 +269,20 @@ export const plotsFamily: VisitorFamily<"plots"> = {
                   ),
                 ]
               : []),
-            ...(helpers.some((helper) => helper.personaId === id)
+            ...(helpers.includes(helperId)
               ? open(
                   { kind: "plot-allow", plotId, personaId: id, uses: [] },
                   `stop letting ${person} help with ${name}`,
                   { kind: "plot-allow", plotId, personaId: id, uses: "" },
                 )
               : []),
-          ]),
+          ];
+        }),
       ];
     });
   },
+  reads: ({ payload }, { behavior, world, personaId }) =>
+    visitorGoods(behavior, world, personaId, payload.action as VisitorPlotAction),
   // Plot actions need no commons policy or role: any joined visitor may farm an open plot.
   run(act, { commons }) {
     const decision = decideVisitorPlot(

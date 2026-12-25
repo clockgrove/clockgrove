@@ -1,5 +1,7 @@
 import { Socket } from "node:net";
 import pg from "pg";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { clientEnvironment, sharedServerVariable } from "../../../scripts/database/lib.mjs";
 
 /** The protocol messages `adminSql` prints from, as pg's connection emits them. */
 interface Messages {
@@ -81,4 +83,22 @@ export async function adminSql(
   } finally {
     await client.end().catch(() => undefined);
   }
+}
+
+/** `psql`-style SQL as the shared test server's admin role, which row security hides nothing from, on the world's own database. */
+export async function worldDatabase(runtime: {
+  query(text: string): Promise<{ readonly rows: readonly unknown[] }>;
+}) {
+  const shared = process.env[sharedServerVariable];
+  if (shared === undefined)
+    throw new Error("the world's database is not on the shared test server");
+  const server = JSON.parse(shared) as { host: string; port: number; password?: string };
+  const [{ name }] = (await runtime.query("SELECT current_database() AS name")).rows as [
+    { name: string },
+  ];
+  const environment = {
+    ...clientEnvironment(server.host, server.port, server.password),
+    PGDATABASE: name,
+  };
+  return (sql: string) => adminSql(environment, sql);
 }

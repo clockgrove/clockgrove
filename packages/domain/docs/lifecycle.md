@@ -52,7 +52,7 @@ Only births create it, so the scenario decoder does not accept it.
 | `lifecycle.gestation-milestone` | `{objectId, childId, milestoneIndex, milestoneName}` | advances it |
 | `lifecycle.born` | `{childId, gestatingParentId, coParentId}` | runs `moveDeadToLineage` when the record or entities hold 128 or more; adds the child entity (with the gestating parent's archetype), wellbeing entry and lifecycle entry; clears the gestation |
 | `lifecycle.stage-changed` | `{objectId, stageIndex, stageName}` | sets the stage |
-| `lifecycle.died` | `{objectId, cause, health}` | sets Lifecycle status `dead`, records the death, clears any gestation |
+| `lifecycle.died` | `{objectId, cause, health, lost?}` | empties a [group](amounts.md#acts) of the `lost` units, sets Lifecycle status `dead`, records the death, clears any gestation |
 | `lifecycle.successor-intended` | `{objectId, successorId, rule}` | nothing |
 
 [word-budget]: # (610)
