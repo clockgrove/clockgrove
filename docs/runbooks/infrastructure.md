@@ -106,6 +106,8 @@ A world may also set `"personalDetails"`: `"on"` (the default) or `"opt-out"`, p
 
 A `mediaDesk` block turns on the [media desk](../../apps/media-desk/docs/media-desk.md), which the world's deploy runs beside it ([owner's guide](media-desk-deploy.md)).
 
+An `mcpApps` list names the [MCP App packages](../protocols/mcp/apps.md) the world includes.
+
 ## Planning and cloud tests
 
 `pnpm infra:plan <environment> [--world <dir>]` reports only addresses, actions, resource count and change-set digest. This read-only plan rejects undeclared resources and deletions except of a world's old `cloudflare_ruleset` in routing.
@@ -332,4 +334,4 @@ Nonzero exit marks both a state-changing phase (`mayChangeState` in `scripts/ci/
 
 Support, backup, model, Turnstile, Access and observability secrets are declared but not yet consumed.
 
-[word-budget]: # (3868)
+[word-budget]: # (3880)

@@ -4,7 +4,7 @@
 Supply `shared_join`’s `{token}`, `start_game`’s `{token,gameId}` or bearer plus
 `{tenantId,worldId,timelineId,spaceId}`. Payloads use look ids.
 
-- `visitor.speech` — `{speakerId,kind,text}` for audible `say`, visible `emote` or recipient-only `whisper`.
+- `visitor.speech` — `{speakerId,kind,text}` for audible `say`, visible `emote` or recipient-only `whisper`, which adds [`private: true`](guest-shared-play.md#for-one-player-alone).
 - `visitor.arrived`/`visitor.left` — `{personId}` entering/leaving view.
 - `visitor.place` — `{placeId}`. Changed conditions/exits.
 - `visitor.outcome` — private `{outcome}`, `won` or `ended` ([turn](../../world-and-play.md#words-with-no-special-meaning) limit).
@@ -21,4 +21,4 @@ Signed visitors alone get `webhook` to verified HTTPS `CLIENT_ORIGINS`
 
 Fallbacks: `shared_wait`, private `act {kind:"wait"}`, `wait_for_perceptions`.
 
-[word-budget]: # (129)
+[word-budget]: # (133)
