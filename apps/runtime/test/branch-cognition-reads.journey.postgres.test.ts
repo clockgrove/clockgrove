@@ -254,6 +254,17 @@ it.skipIf(!isNativeWorldOwnerChild())(
             payloadHash:
               `sha256:${kernel.sha256Hex(kernel.canonicalBytes(originalEpisode))}` as const,
           };
+          // Live has revised the edge since the fork: the branch still reads the revision at its cut.
+          const history = await new db.PostgreSqlPerceptionStore(client).relationshipHistory(
+            writer,
+            scope,
+            {
+              actorIds: [],
+              touched: [{ actorId: KEEPER, relationshipId }],
+              from: Number(mealTime),
+            },
+          );
+          expect(history).toEqual([{ timelineId: live, payload: relationship }]);
           expect(
             await new db.PostgreSqlPerceptionStore(client).proposeEpisode(writer, scope, {
               commandId: "meal",

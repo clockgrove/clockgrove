@@ -3,6 +3,7 @@ import {
   ACTOR_RELATIONSHIP_READ_LIMIT,
   computePayloadHash,
   EpisodeRefusedError,
+  episodeIdOf,
   episodeRefusal,
   formEpisode,
   JOURNAL_EVENT_REGISTRY,
@@ -18,7 +19,7 @@ import type {
 } from "@clockgrove/contracts";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 
-import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
+import { COGNITIVE_OVERLAY_CTE, NAMED_COGNITIVE_EVENTS_CTE } from "./postgres-cognitive-overlay.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -376,9 +377,10 @@ export class PostgreSqlPerceptionStore {
    * the actors hold, read from their current-relationship rows (`clockgrove.actor_relationships`, at
    * most `ACTOR_RELATIONSHIP_READ_LIMIT` per actor, by relationship ID) and each named edge, its
    * revisions from the last one before `from` (or from revision 1), ascending. One statement, which
-   * reads those actors' revisions once (`cognitive_events_relationship_history`): under row-level
-   * security the index finds an actor's revisions but not one edge's, so a probe per edge or revision
-   * reads them all again each time.
+   * starts at the edge's current row and follows `previousRevisionId` back, each step one primary key
+   * lookup, so it reads the revisions it answers and none before them. A branch finds an edge it has
+   * not revised at the fork cut, back from the parent's current row. Each step names its row by ID
+   * alone and filters after: given the world or actor too, the planner may walk their whole stream.
    */
   async relationshipHistory(
     authorization: RuntimeAuthorizationContext,
@@ -397,45 +399,77 @@ export class PostgreSqlPerceptionStore {
     return withClientTransaction(this.client, { authorization }, async () =>
       asWorldOwner(this.client, authorization, scope, async () => {
         const result = await this.client.query(
-          `WITH ${COGNITIVE_OVERLAY_CTE}, edge AS (
-             SELECT held.actor_id, held.relationship_id
-               FROM unnest($4::text[]) AS actor (actor_id)
-               CROSS JOIN LATERAL (
-                 SELECT candidate.actor_id, candidate.relationship_id FROM (
-                 SELECT current.actor_id, current.relationship_id
-                   FROM clockgrove.actor_relationships AS current
-                  WHERE current.tenant_id = $1 AND current.timeline_id = $3
-                    AND current.actor_id = actor.actor_id
-                 UNION
-                 SELECT inherited.actor_id, inherited.payload->>'relationshipId' AS relationship_id
-                   FROM cognitive_overlay inherited
-                  WHERE inherited.timeline_id <> $3 AND inherited.actor_id = actor.actor_id
-                    AND inherited.event_type = 'RelationshipRevised' AND inherited.schema_version = 1
-                 ) AS candidate
-                  WHERE ($10::text IS NULL OR candidate.relationship_id > $10)
-                  ORDER BY relationship_id
-                  LIMIT $8
-               ) AS held
-             UNION
-             SELECT touched.actor_id, touched.relationship_id
-               FROM unnest($5::text[], $6::text[]) AS touched (actor_id, relationship_id)
+          `WITH RECURSIVE ${COGNITIVE_OVERLAY_CTE}, touched AS (
+             SELECT DISTINCT actor_id, relationship_id
+               FROM unnest($5::text[], $6::text[]) AS named (actor_id, relationship_id)
+           ), current AS (
+             SELECT edge.timeline_id, edge.actor_id, edge.relationship_id, edge.revision_event_id,
+                    edge.payload
+               FROM clockgrove.actor_relationships AS edge
+              WHERE edge.tenant_id = $1 AND edge.world_id = $2
+                AND edge.timeline_id IN ($3, (SELECT parent_timeline_id FROM cognitive_cut))
+                AND edge.actor_id = ANY ($4::text[] || $5::text[])
+                AND (edge.actor_id = ANY ($4::text[])
+                  OR (edge.actor_id, edge.relationship_id) IN (SELECT * FROM touched))
+           ), own AS (
+             SELECT * FROM current WHERE timeline_id = $3 AND NOT $9::boolean
+           ), parent_revision AS (
+             SELECT edge.actor_id, edge.relationship_id, head.actor_sequence AS cut, at.*
+               FROM current AS edge
+               JOIN cognitive_heads AS head ON head.actor_id = edge.actor_id
+              CROSS JOIN LATERAL (
+                SELECT event.timeline_id, event.actor_sequence, event.payload,
+                       event.payload->>'previousRevisionId' AS previous_id
+                  FROM clockgrove.cognitive_events AS event
+                 WHERE event.tenant_id = $1 AND event.event_id = edge.revision_event_id LIMIT 1
+              ) AS at
+              WHERE edge.timeline_id <> $3
+                AND (edge.actor_id, edge.relationship_id) NOT IN (
+                  SELECT actor_id, relationship_id FROM own)
+             UNION ALL
+             SELECT later.actor_id, later.relationship_id, later.cut, at.*
+               FROM parent_revision AS later
+              CROSS JOIN LATERAL (
+                SELECT event.timeline_id, event.actor_sequence, event.payload,
+                       event.payload->>'previousRevisionId' AS previous_id
+                  FROM clockgrove.cognitive_events AS event
+                 WHERE event.tenant_id = $1 AND event.event_id = later.previous_id LIMIT 1
+              ) AS at
+              WHERE later.actor_sequence > later.cut
+           ), known AS (
+             SELECT timeline_id, actor_id, relationship_id, payload FROM own
+             UNION ALL
+             SELECT timeline_id, actor_id, relationship_id, payload FROM parent_revision
+              WHERE actor_sequence <= cut
+           ), edge AS (
+             SELECT * FROM (
+               SELECT known.*, held.asked,
+                      row_number() OVER (PARTITION BY actor_id, held.asked ORDER BY relationship_id) AS place
+                 FROM known
+                CROSS JOIN LATERAL (
+                  SELECT actor_id = ANY ($4::text[]) AND ($10::text IS NULL OR relationship_id > $10)
+                ) AS held (asked)
+             ) AS ranked
+              WHERE (asked AND place <= $8)
+                 OR (actor_id, relationship_id) IN (SELECT * FROM touched)
+           ), revision AS (
+             SELECT relationship_id, timeline_id, payload,
+                    (payload->>'simulationTime')::bigint AS simulation_time,
+                    payload->>'previousRevisionId' AS previous_id
+               FROM edge
+             UNION ALL
+             SELECT later.relationship_id, at.*
+               FROM revision AS later
+              CROSS JOIN LATERAL (
+                SELECT event.timeline_id, event.payload, event.simulation_time,
+                       event.payload->>'previousRevisionId' AS previous_id
+                  FROM clockgrove.cognitive_events AS event
+                 WHERE event.tenant_id = $1 AND event.event_id = later.previous_id LIMIT 1
+              ) AS at
+              WHERE later.simulation_time >= $7::bigint
            )
-           SELECT revision.timeline_id, revision.payload
-             FROM (
-               SELECT event.timeline_id, event.payload, edge.relationship_id,
-                      (event.payload->>'revision')::integer AS number,
-                      max((event.payload->>'revision')::integer)
-                        FILTER (WHERE event.simulation_time < $7::bigint)
-                        OVER (PARTITION BY edge.actor_id, edge.relationship_id) AS base
-                 FROM edge
-                 JOIN cognitive_overlay AS event
-                   ON event.actor_id = edge.actor_id
-                  AND event.payload->>'relationshipId' = edge.relationship_id
-                WHERE (NOT $9::boolean OR event.timeline_id <> $3)
-                  AND event.event_type = 'RelationshipRevised' AND event.schema_version = 1
-             ) AS revision
-            WHERE revision.number >= coalesce(revision.base, 1)
-            ORDER BY revision.relationship_id, revision.number`,
+           SELECT timeline_id, payload FROM revision
+            ORDER BY relationship_id, (payload->>'revision')::integer`,
           [
             scope.tenantId,
             scope.worldId,
@@ -639,9 +673,10 @@ export class PostgreSqlPerceptionStore {
                   WHERE recorded.tenant_id = $1 AND recorded.event_id = item.event_id) IS NULL
        ), head AS MATERIALIZED (
          SELECT actor.actor_id, coalesce((
-                  SELECT max(event.actor_sequence) FROM clockgrove.cognitive_events AS event
+                  SELECT event.actor_sequence FROM clockgrove.cognitive_events AS event
                    WHERE event.tenant_id = $1 AND event.world_id = $2 AND event.timeline_id = $3
-                     AND event.actor_id = actor.actor_id), 0) AS actor_sequence
+                     AND event.actor_id = actor.actor_id
+                   ORDER BY event.actor_sequence DESC LIMIT 1), 0) AS actor_sequence
            FROM (SELECT DISTINCT actor_id FROM incoming) AS actor
        ), decision AS MATERIALIZED (
          SELECT command_id, authority_decision_id FROM clockgrove.authority_decisions
@@ -767,10 +802,9 @@ export class PostgreSqlPerceptionStore {
         ? payload.perceptionIds.filter((id): id is string => typeof id === "string")
         : [];
       const held = await this.client.query(
-        `WITH ${COGNITIVE_OVERLAY_CTE}
-         SELECT event_id, actor_id, payload FROM cognitive_overlay
-          WHERE tenant_id = $1 AND world_id = $2
-            AND event_type = 'PerceptionRecorded' AND schema_version = 2 AND event_id = ANY($4::text[])`,
+        `WITH ${NAMED_COGNITIVE_EVENTS_CTE}
+         SELECT event_id, actor_id, payload FROM named_events
+          WHERE event_type = 'PerceptionRecorded' AND schema_version = 2`,
         [scope.tenantId, scope.worldId, scope.timelineId, cited],
       );
       const perceptions = new Map<string, HeldPerception>(
@@ -782,26 +816,17 @@ export class PostgreSqlPerceptionStore {
       const refused = episodeRefusal(draft.actorId, draft.payload, perceptions);
       if (refused !== undefined) throw new EpisodeRefusedError(refused);
       const linked = await this.client.query(
-        // Two index lookups: the episode's ID (the primary key) and the actor's episode of the same
-        // source event (`cognitive_events_episode_source`, migration 0093).
-        `WITH ${COGNITIVE_OVERLAY_CTE}
-         SELECT event_id FROM (
-           SELECT event_id, read_sequence FROM cognitive_overlay
-            WHERE tenant_id = $1 AND event_id = $5 AND world_id = $2
-              AND actor_id = $4 AND event_type = 'EpisodeRecorded'
-           UNION ALL
-           SELECT event_id, read_sequence FROM cognitive_overlay
-            WHERE tenant_id = $1 AND world_id = $2 AND actor_id = $4
-              AND event_type = 'EpisodeRecorded' AND payload->>'sourceEventId' = $6
-         ) AS earlier
+        // The ID offered, and the one ID an actor's episode of the source event has (`episodeIdOf`).
+        `WITH ${NAMED_COGNITIVE_EVENTS_CTE}
+         SELECT event_id FROM named_events
+          WHERE actor_id = $5 AND event_type = 'EpisodeRecorded'
           ORDER BY read_sequence LIMIT 1`,
         [
           scope.tenantId,
           scope.worldId,
           scope.timelineId,
+          [draft.eventId, episodeIdOf(String(payload.sourceEventId), draft.actorId)],
           draft.actorId,
-          draft.eventId,
-          String(payload.sourceEventId),
         ],
       );
       const first = (linked.rows[0] as { event_id?: string } | undefined)?.event_id;
@@ -819,12 +844,13 @@ export class PostgreSqlPerceptionStore {
          tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
          schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id,
          command_id, authority_decision_id)
-       SELECT $1, $2, $3, $4, coalesce(max(actor_sequence), 0) + 1, $5, $6, $7, $8::bigint, $9,
-              $10::jsonb, $11, $12, $13,
+       VALUES ($1, $2, $3, $4, coalesce((
+                SELECT actor_sequence FROM clockgrove.cognitive_events
+                 WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+                 ORDER BY actor_sequence DESC LIMIT 1), 0) + 1,
+              $5, $6, $7, $8::bigint, $9, $10::jsonb, $11, $12, $13,
               (SELECT authority_decision_id FROM clockgrove.authority_decisions
-                WHERE tenant_id = $1 AND command_id = $13)
-         FROM clockgrove.cognitive_events
-        WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
+                WHERE tenant_id = $1 AND command_id = $13))
        ON CONFLICT (tenant_id, event_id) DO NOTHING
        RETURNING event_id`,
       [

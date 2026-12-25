@@ -128,7 +128,7 @@ The generic cognitive append (`PostgreSqlCognitiveJournal.append`) refuses a ver
 
 An episode of an experience the actor already remembers (same ID or same source event) writes
 nothing. `PostgreSqlPerceptionStore.proposeEpisode` answers status `linked` with the first episode's
-ID. The lookup uses the index `cognitive_events_episode_source`, never the actor's whole stream.
+ID. The lookup is by primary key: the offered ID and the hash above, never the actor's whole stream.
 
 ### Rebuild
 
@@ -296,7 +296,8 @@ revisions only move forward and rows are retained. Reads require `private_cognit
 [space confinement](../adr/2026-12-13-space-confinement-of-private-actor-data.md).
 
 The pass reads each actor's first 256 edges by ID plus edges touched by evidence, starting at the
-last revision before the batch. Selected edges [decay](../world-and-play.md#time) through the end of the command or recovery
+last revision before the batch: from each edge's current row back along `previousRevisionId`, one
+primary key lookup a step, so older revisions are never read. Selected edges [decay](../world-and-play.md#time) through the end of the command or recovery
 page. Untouched overflow edges keep their current revision. Redelivery records nothing.
 `PostgreSqlPerceptionStore.actorRelationships` returns the first 256 edges without folding their
 stream. Native parity compares revision values and IDs, with journal-derived evidence compared by
@@ -326,7 +327,8 @@ hash. Rows are immutable: no update, delete or truncate.
   `limit` (1 to 2,000) events after a given `actor_sequence`. A caller pages on from the last sequence read.
 - **Write.** Each row records the writing principal (the session's own), its command and its authority
   decision. The insert policy requires that decision to allow the same world and timeline under a
-  ceiling holding `private_cognition`.
+  ceiling holding `private_cognition`. It finds the decision by key and compares the rest after, as do
+  the projections' policies with the event they cite, so a write's reads do not grow with the record.
 
 ## Refusals
 
