@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 6.4
+// test-claim: A card number, IBAN, private key or API key sent through any private-game,
+//   shared-space or member door with models off is refused with its category, spends no turn and is
+//   found in no answer, log, exported trace, game file or database row, while the pack's own code
+//   passes
+
 import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";

@@ -52,7 +52,7 @@ Five rules show one trigger kind each:
 | --- | --- |
 | `fixture.storm-watch` | event `weather.transitioned` |
 | `fixture.on-choice` | event `routine.selected` |
-| `fixture.daily-offer` | daily schedule |
+| `fixture.daily-offer` | [daily schedule](../../../docs/world-and-play.md#time) |
 | `fixture.hunger-alarm` | `needs.hunger` threshold |
 | `fixture.snack-entered` | the dependent entering `snack-house` |
 

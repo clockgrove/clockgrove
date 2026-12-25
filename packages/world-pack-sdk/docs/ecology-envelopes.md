@@ -2,7 +2,7 @@
 
 An optional `clockgrove.ecology-envelope-policy` resource declares `type`,
 `schemaVersion: 1`, `windowMs` and `measures`, with optional `controls`. At most one is allowed; another is
-`DUPLICATE_POLICY`. `windowMs` is a positive safe integer of simulation milliseconds.
+`DUPLICATE_POLICY`. `windowMs` is a positive safe integer of [simulation milliseconds](../../../docs/world-and-play.md#time).
 `measures` contains exactly the eight entries below, each exactly `{ min, max }`.
 Both bounds are nonnegative safe integers, inclusive, with `min <= max`.
 The pack chooses its window and bounds; the engine supplies no default envelope.

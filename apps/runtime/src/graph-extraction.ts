@@ -87,6 +87,7 @@ import {
 } from "@clockgrove/model-gateway";
 import {
   commitGraphExtraction,
+  ensureWorldGraph,
   type PostgreSqlClient,
   PostgreSqlWorldOwnerReader,
   withClientTransaction,
@@ -322,6 +323,9 @@ async function graphContradictions(
   refused: () => Promise<void>,
 ): Promise<NonNullable<GraphExtractionRecord["contradictions"]>> {
   if (proposals.every((p) => p.content.kind !== "claim")) return [];
+  await withClientTransaction(client, { authorization: scope.authorization }, () =>
+    ensureWorldGraph(client, scope),
+  );
   const contradictions: NonNullable<GraphExtractionRecord["contradictions"]>[number][] = [];
   const seen = new Set<string>();
   let cursor = "";

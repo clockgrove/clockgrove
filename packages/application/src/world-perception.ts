@@ -5,7 +5,7 @@ import {
   decodePerceptionRecorded,
   RELATIONSHIP_TYPES,
 } from "@clockgrove/contracts";
-import { createWorldState, type WorldEvent, type WorldState } from "@clockgrove/domain";
+import type { WorldEvent, WorldState } from "@clockgrove/domain";
 import {
   type BeliefHistoryRevision,
   type BeliefPolicy,
@@ -14,11 +14,8 @@ import {
   cognitionTime,
   episodeEvidence,
   learningOn,
-  mediaModality,
   type PerceivedCognition,
   type PerceptionSourceEvent,
-  perceiveVisitorSpeech,
-  perceiveVisitorUse,
   perceiveWorldCognition,
   type RecordedPerception,
   type RelationshipHistoryRevision,
@@ -29,7 +26,6 @@ import {
   relationshipIdOf,
   reviseWorldBeliefs,
   reviseWorldRelationships,
-  type SpeechSource,
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 
@@ -39,20 +35,10 @@ import {
   observedBelief,
 } from "./belief-check-shadow.js";
 import { decodeCanonicalNode } from "./canonical-node.js";
-import {
-  VISITOR_BROUGHT,
-  VISITOR_COMMONS,
-  VISITOR_MEDIA,
-  VISITOR_MOBILITY,
-  VISITOR_REFEREE,
-  VISITOR_SPEECH,
-  VISITOR_USE,
-  VISITOR_WITHDRAWN,
-  WORLD_KERNEL_EVENT_TYPES,
-} from "./event-registry.js";
+import { WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
 import type { PhysicalPartitionReplayPorts } from "./partition-replay.js";
 import { replayToSequence } from "./partition-replay.js";
-import { PartitionStateIntegrityError, plainValue } from "./partition-state.js";
+import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import {
   placeScoredEpisodes,
@@ -61,16 +47,13 @@ import {
   salienceScoringCandidates,
 } from "./salience-scoring.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
-import { replayBrought, replayWithdrawn } from "./visitor-bring.js";
+import type { PerceiveRecorded, RecordedVisitorEvent } from "./visitor/family.js";
 import {
-  decodeVisitorMedia,
-  decodeVisitorSpeech,
-  replayCommons,
-  type VisitorMediaPayload,
-} from "./visitor-command.js";
-import { replayMobility } from "./visitor-mobility.js";
-import { replayRecordedReferee, type VisitorRefereePayload } from "./visitor-referee.js";
-import { replayRecordedUse, type VisitorUsePayload } from "./visitor-use.js";
+  changesWorld,
+  recoverVisitorEvent,
+  replayVisitorEvent,
+  VISITOR_EVENT_TYPES,
+} from "./visitor/registered.js";
 import type { WorldPartitionScope } from "./world-command.js";
 
 export {
@@ -93,6 +76,7 @@ export {
 
 /** The recovery page: one replay page of events per pass (`REPLAY_PAGE` of partition replay). */
 const RECOVERY_PAGE = 2_000n;
+const VISITOR_TYPES: ReadonlySet<string> = new Set(VISITOR_EVENT_TYPES);
 const KERNEL_EVENT_TYPES: ReadonlySet<string> = new Set(WORLD_KERNEL_EVENT_TYPES);
 /** The most relationships one read takes of an actor (decided on issue 542). */
 export const ACTOR_RELATIONSHIP_READ_LIMIT = 256;
@@ -621,54 +605,11 @@ export async function rebuildActorCognition(
 
 type PhysicalSource =
   | PerceptionSourceEvent
-  | { readonly mobility: unknown }
-  | { readonly commons: unknown }
-  | { readonly brought: unknown }
-  | { readonly withdrawn: unknown }
   | {
-      readonly referee: VisitorRefereePayload["effect"];
-      readonly eventId: string;
+      readonly visitor: RecordedVisitorEvent;
       readonly commandId: string;
-    }
-  | { readonly use: VisitorUsePayload; readonly eventId: string; readonly commandId: string }
-  | {
-      readonly media: VisitorMediaPayload;
-      readonly eventId: string;
-      readonly commandId: string;
-      /** The recorded event's time: live perception was evaluated there. */
-      readonly simulationTime: bigint;
-    }
-  | { readonly speech: SpeechSource; readonly simulationTime: bigint };
-
-/**
- * Who perceives a visitor's say, emote or whisper to a character: each recorded witness, by ear for a say
- * and by eye otherwise, and a character whisper's recipient by ear unless it is recorded unheard. A
- * whisper to a persona has none.
- */
-export function visitorSpeechSource(
-  speech: {
-    readonly kind: string;
-    readonly spaceId: string;
-    readonly witnesses: readonly string[];
-    readonly recipientActorId?: string;
-    readonly recipientUnheard?: true;
-  },
-  eventId: string,
-  commandId: string,
-): SpeechSource {
-  const modality = speech.kind === "say" ? "sound" : "sight";
-  const recipient = speech.recipientActorId;
-  // A persona whisper records no witnesses; a character whisper's witnesses are onlookers.
-  const observers: SpeechSource["observers"][number][] = speech.witnesses.map((observerId) => ({
-    observerId,
-    modality,
-    reasonCode: "space-contents",
-  }));
-  // An unheard recipient caught no words; it is among the witnesses when it saw the whisper.
-  if (recipient !== undefined && speech.recipientUnheard !== true)
-    observers.unshift({ observerId: recipient, modality: "sound", reasonCode: "direct-target" });
-  return { eventId, commandId, spaceId: speech.spaceId, observers };
-}
+      readonly perceive?: PerceiveRecorded | undefined;
+    };
 
 export function physicalSources(
   page: readonly {
@@ -683,38 +624,11 @@ export function physicalSources(
   const sources: PhysicalSource[] = [];
   for (const event of page) {
     if (event.commandId === undefined) continue;
-    if (event.type === VISITOR_MOBILITY) sources.push({ mobility: event.payload });
-    else if (event.type === VISITOR_COMMONS) sources.push({ commons: event.payload });
-    else if (event.type === VISITOR_BROUGHT) sources.push({ brought: event.payload });
-    else if (event.type === VISITOR_WITHDRAWN) sources.push({ withdrawn: event.payload });
-    else if (event.type === VISITOR_REFEREE && event.privacyClass === "public_scene")
-      sources.push({
-        referee: (event.payload as VisitorRefereePayload).effect,
-        eventId: event.eventId,
-        commandId: event.commandId,
-      });
-    else if (event.type === VISITOR_USE)
-      sources.push({
-        use: event.payload as VisitorUsePayload,
-        eventId: event.eventId,
-        commandId: event.commandId,
-      });
-    else if (event.type === VISITOR_MEDIA) {
-      if (event.simulationTime === undefined)
-        throw new PartitionStateIntegrityError("malformed-document");
-      sources.push({
-        media: decodeVisitorMedia(event),
-        eventId: event.eventId,
-        commandId: event.commandId,
-        simulationTime: BigInt(event.simulationTime),
-      });
-    } else if (VISITOR_SPEECH === event.type) {
-      if (event.simulationTime === undefined)
-        throw new PartitionStateIntegrityError("malformed-document");
-      sources.push({
-        speech: visitorSpeechSource(decodeVisitorSpeech(event), event.eventId, event.commandId),
-        simulationTime: BigInt(event.simulationTime),
-      });
+    const { commandId } = event;
+    if (VISITOR_TYPES.has(event.type)) {
+      const visitor = { ...event, commandId };
+      const perceive = recoverVisitorEvent(visitor);
+      if (perceive !== null) sources.push({ visitor, commandId, perceive });
     } else if (KERNEL_EVENT_TYPES.has(event.type))
       sources.push({
         eventId: event.eventId,
@@ -747,70 +661,15 @@ export function perceivePage(
     pending.length = 0;
   }
   for (const source of sources) {
-    if ("mobility" in source) {
+    if ("visitor" in source) {
+      const { type, payload } = source.visitor;
+      const changes = changesWorld(type);
+      if (!changes && !source.perceive) continue;
       flush();
-      state = replayMobility(state, source.mobility);
-    } else if ("commons" in source) {
-      flush();
-      state = replayCommons(state, source.commons);
-    } else if ("brought" in source) {
-      flush();
-      state = replayBrought(state, source.brought);
-    } else if ("withdrawn" in source) {
-      flush();
-      state = replayWithdrawn(state, source.withdrawn);
-    } else if ("use" in source || "referee" in source) {
-      flush();
-      state =
-        "use" in source
-          ? replayRecordedUse(state, source.use)
-          : replayRecordedReferee(state, source.referee);
-      const use = "use" in source ? source.use : source.referee.transition;
-      if (!use) continue;
-      perceptions.push(
-        ...perceiveVisitorUse(
-          state,
-          {
-            commandId: source.commandId,
-            eventId: source.eventId,
-            targetId: use.targetId,
-            spaceId: use.spaceId,
-          },
-          policy,
-          options,
-        ),
-      );
-      last = source;
-    } else if ("media" in source || "speech" in source) {
-      flush();
-      // Perceive at the recorded event's time, as live did, without advancing physical state.
-      if (source.simulationTime < state.simulationTime)
-        throw new PartitionStateIntegrityError("revision-mismatch");
-      const at = createWorldState({
-        ...state,
-        simulationTime: source.simulationTime as WorldState["simulationTime"],
-      });
-      if ("speech" in source) {
-        perceptions.push(...perceiveVisitorSpeech(at, source.speech, policy, options));
-        last = source.speech;
-        continue;
-      }
-      const { objectId, spaceId, kind } = source.media;
-      perceptions.push(
-        ...perceiveVisitorUse(
-          at,
-          {
-            commandId: source.commandId,
-            eventId: source.eventId,
-            targetId: objectId,
-            spaceId,
-            type: VISITOR_MEDIA,
-            modality: mediaModality(kind),
-          },
-          policy,
-          options,
-        ),
-      );
+      if (changes) state = replayVisitorEvent(state, type, payload);
+      const perceived = source.perceive?.(state, policy, options);
+      if (!perceived) continue;
+      perceptions.push(...perceived);
       last = source;
     } else {
       pending.push(source);

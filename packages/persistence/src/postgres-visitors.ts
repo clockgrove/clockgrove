@@ -7,8 +7,10 @@ import {
   foldVisitorTransition,
   type InstalledVisitorPolicy,
   MEDIA_ITEM_ID,
+  placeAfter,
   type RuntimeAuthorizationContext,
   replayVisitorSenses,
+  usesVisitorSenses,
   VISITOR_WITHDRAW,
   type VisitorHoldings,
   visitorCommandGrant,
@@ -29,6 +31,8 @@ interface VisitorScope extends WorldPartitionScope {
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
   readonly worldMembershipId: WorldMembershipId;
+  /** Invited only to watch (issue 2165): their reads need the right to observe, not to act. */
+  readonly watching?: boolean;
 }
 
 type Route = WorldPartitionScope & { readonly spaceId: SpaceId };
@@ -46,6 +50,10 @@ async function parentCut(client: PostgreSqlClient, scope: Route, required = true
     throw new Error("missing visitor fork cut");
   return cut;
 }
+
+/** The right a visitor's reads need: a watcher holds only the right to observe. */
+const readGrant = (scope: VisitorScope) =>
+  scope.watching ? "runtime:world-observe" : "runtime:world-command";
 
 const lineage = `FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND partition_id=$4
       AND space_id=$5 AND (timeline_id=$3 OR (timeline_id=$6 AND partition_sequence<=$7))`;
@@ -81,7 +89,7 @@ async function authorize(
   const values = visitorValues(scope);
   const result = await client.query(
     `SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9)`,
-    [...values, roles ?? null, visitorCommandGrant(type)],
+    [...values, roles ?? null, scope.watching ? readGrant(scope) : visitorCommandGrant(type)],
   );
   if (result.rows.length !== 1)
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
@@ -118,7 +126,7 @@ async function readPossessions(
     `SELECT DISTINCT ON (${heldObject}) payload,payload_hash AS "payloadHash"
  ${lineage} AND (event_type='visitor.mobility' AND payload->>'kind'<>'crossSpace'
    OR event_type='visitor.brought')
- AND ($8::bigint IS NULL OR partition_sequence<=$8)${notWithdrawn(heldObject)}
+ AND ($8::bigint IS NULL OR partition_sequence<=$8)${notWithdrawn(scope, heldObject)}
  ORDER BY ${heldObject},partition_sequence DESC`,
     [
       scope.tenantId,
@@ -146,14 +154,25 @@ const heldObject = "coalesce(events.payload#>>'{action,objectId}',events.payload
 
 /**
  * Nothing withdrawn from this timeline, or from the one it branched from, is held or shown, at any
- * moment asked for: a deleted thing is gone from its past too.
+ * moment asked for: a deleted thing is gone from its past too. An archived branch, which can record no
+ * withdrawal, shows nothing the world forgot.
  */
-const notWithdrawn = (object: string) => ` AND NOT EXISTS (
+const notWithdrawn = ({ timelineId }: Route, object: string) => ` AND NOT EXISTS (
    SELECT 1 FROM clockgrove.events AS gone WHERE gone.tenant_id=$1 AND gone.world_id=$2
       AND gone.timeline_id IN ($3,$6) AND gone.event_type='visitor.withdrawn'
-      AND gone.payload->>'objectId'=${object})`;
+      AND gone.payload->>'objectId'=${object})${
+        isBranch(timelineId)
+          ? ` AND coalesce(${object},'')<>ALL(ARRAY(SELECT clockgrove.forgotten_on_archive($1,$2,$3)))`
+          : ""
+      }`;
 
-/** The things withdrawn from this timeline, or from the one it branched from, so no past shows them. */
+/** Only a branch is ever archived, so a live timeline's reads never ask. */
+const isBranch = (timelineId: string) => timelineId.startsWith("branch:");
+
+/**
+ * The things withdrawn from this timeline, or from the one it branched from, and those an archived
+ * branch can no longer withdraw, so no past shows them.
+ */
 export async function withdrawnThings(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -164,7 +183,8 @@ export async function withdrawnThings(
       `SELECT payload->>'objectId' AS id FROM clockgrove.events
         WHERE tenant_id=$1 AND world_id=$2 AND event_type='visitor.withdrawn'
           AND (timeline_id=$3 OR timeline_id=(SELECT parent_timeline_id FROM clockgrove.timelines
-            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3))`,
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3))
+       ${isBranch(scope.timelineId) ? "UNION SELECT clockgrove.forgotten_on_archive($1,$2,$3)" : ""}`,
       [scope.tenantId, scope.worldId, scope.timelineId],
     ),
   );
@@ -188,7 +208,7 @@ async function readBrought(
     `SELECT payload->>'objectId' AS "objectId",payload->>'mediaId' AS "mediaId",
        payload->>'mediaKind' AS "mediaKind",payload->>'personaId' AS "personaId"
      ${lineage} AND event_type='visitor.brought' AND ($8::bigint IS NULL OR partition_sequence<=$8)
-       ${notWithdrawn("events.payload->>'objectId'")}
+       ${notWithdrawn(scope, "events.payload->>'objectId'")}
      ORDER BY partition_sequence`,
     [
       scope.tenantId,
@@ -489,7 +509,7 @@ async function readListeners(
        ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,$10,event_id)`,
     [...values, roles],
   );
-  return rows.map(listenerOf).sort(compareListeners);
+  return rows.map(listenerOf).filter(isPlaced).sort(compareListeners);
 }
 
 function listenerOf(row: unknown) {
@@ -498,11 +518,18 @@ function listenerOf(row: unknown) {
     principalId: decodeOpaqueId(anchor.principal_id, "PrincipalId"),
     worldMembershipId: decodeOpaqueId(anchor.membership_id, "WorldMembershipId"),
     personaId: decodeOpaqueId(anchor.persona_id, "WorldPersonaId"),
-    spaceId: decodeVisitorTransition(row).spaceId,
+    spaceId: placeAfter(decodeVisitorTransition(row)),
   };
 }
 
 type Listener = ReturnType<typeof listenerOf>;
+
+/** Whether a visitor has a place now: one who left the world has none until they join again. */
+export function isPlaced<T extends { readonly spaceId: SpaceId | null }>(
+  visitor: T,
+): visitor is T & { readonly spaceId: SpaceId } {
+  return visitor.spaceId !== null;
+}
 
 export function compareListeners(a: Listener, b: Listener): number {
   return (
@@ -512,7 +539,7 @@ export function compareListeners(a: Listener, b: Listener): number {
   );
 }
 
-/** Where a visitor of a live place last went, and whether they may still visit it. */
+/** Where a visitor of a live place last went, null once they left, and whether they may still visit it. */
 export type PlaceAnchor = Listener & {
   readonly eventId: string;
   readonly sequence: bigint;
@@ -594,7 +621,7 @@ export async function placeVisitor(
   };
   const anchor = row && {
     ...visitor,
-    spaceId: decodeVisitorTransition(row).spaceId,
+    spaceId: placeAfter(decodeVisitorTransition(row)),
     eventId: row.eventId,
     sequence: BigInt(row.sequence),
     authorized: true,
@@ -664,12 +691,17 @@ export async function lockedPhysicalSounds(
   };
 }
 
-/** Whether a visitor act under `policy` reads flames, discoveries and doors used. */
-export function readsVisitorSenses(policy: InstalledVisitorPolicy["policy"] | undefined): boolean {
+/**
+ * Whether an act under `policy` reads where every visitor is: to tell who hears it, or, for a join,
+ * whether the world has room.
+ */
+export function readsEveryone(
+  policy: InstalledVisitorPolicy["policy"] | undefined,
+  type: string,
+): boolean {
   return Boolean(
     policy?.standingSounds?.length ||
-      policy?.spaces.some((room) => room.dark) ||
-      policy?.entities.some((item) => item.light || item.discoverBy || item.group),
+      (type === "visitor.join" && policy?.maximumPlayers !== undefined),
   );
 }
 
@@ -697,7 +729,7 @@ export async function lockedVisitorAnchor(
   scope: VisitorScope,
   authorization: RuntimeAuthorizationContext,
   roles: readonly string[],
-  payload: unknown,
+  { type, payload }: { readonly type: string; readonly payload: unknown },
   policy?: InstalledVisitorPolicy["policy"],
 ) {
   const thing = namedThing(payload);
@@ -712,7 +744,7 @@ export async function lockedVisitorAnchor(
     `${history} ORDER BY partition_sequence DESC LIMIT 1`,
     values,
   );
-  const visitorAnchor = rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
+  const visitorAnchor = rows.length === 0 ? null : placeAfter(decodeVisitorTransition(rows[0]));
   const possessions = await readPossessions(client, scope, cut);
   const brought = await readBrought(client, scope, cut);
   const item = namedDeskItem(payload);
@@ -734,7 +766,7 @@ export async function lockedVisitorAnchor(
       [...values, recipient.personaId, roles],
     );
     const local = presence.rows.filter(
-      (row) => decodeVisitorTransition(row).spaceId === visitorAnchor,
+      (row) => visitorAnchor !== null && placeAfter(decodeVisitorTransition(row)) === visitorAnchor,
     );
     if (local.length === 1) {
       const row = local[0] as { principal_id: unknown; membership_id: unknown };
@@ -745,8 +777,7 @@ export async function lockedVisitorAnchor(
       };
     }
   }
-  const sounds = policy?.standingSounds?.length;
-  const needsSenses = readsVisitorSenses(policy);
+  const needsSenses = policy !== undefined && usesVisitorSenses(policy);
   return {
     visitorAnchor,
     ...(brought.length ? { brought } : {}),
@@ -755,12 +786,32 @@ export async function lockedVisitorAnchor(
     ...(needsSenses
       ? { visitorSenses: (await readSenses(client, authorization, scope, values)).senses }
       : {}),
-    ...(sounds ? { visitorListeners: await readListeners(client, values, roles) } : {}),
+    ...(readsEveryone(policy, type)
+      ? { visitorListeners: await readListeners(client, values, roles) }
+      : {}),
     holdings: {
       possessions,
       presentPersonas: presentRecipient ? [presentRecipient.recipientPersonaId] : [],
       ...(presentRecipient ? { presentRecipient } : {}),
     },
+  };
+}
+
+/**
+ * For the world's own withdrawal of a thing whose desk item is gone, under the partition's lock: what
+ * was brought here, and whether it may be taken out.
+ */
+export async function lockedGoneThing(client: PostgreSqlClient, scope: Route, payload: unknown) {
+  const { rows } = await client.query("SELECT clockgrove.desk_withdraws($1,$2,$3) AS may", [
+    scope.tenantId,
+    scope.worldId,
+    namedThing(payload),
+  ]);
+  return {
+    brought: await readBrought(client, scope, undefined),
+    ...((rows[0] as { may: boolean }).may && {
+      withdrawal: { by: "desk" as const, held: false },
+    }),
   };
 }
 
@@ -786,7 +837,8 @@ export async function currentVisitorAnchor(
   scope: VisitorScope,
   through: bigint,
 ) {
-  return (await currentVisitorTransition(client, authorization, scope, through))?.spaceId ?? null;
+  const visit = await currentVisitorTransition(client, authorization, scope, through);
+  return visit && placeAfter(visit);
 }
 
 export function currentVisitorView(
@@ -798,10 +850,13 @@ export function currentVisitorView(
   return withClientTransaction(client, { authorization }, async () => {
     const { values, cut } = await authorizeReader(client, authorization, scope);
     const visit = await latestTransition(client, values, through);
+    const anchor = visit && placeAfter(visit);
     return {
-      anchor: visit?.spaceId ?? null,
-      possessions: visit ? await readPossessions(client, scope, cut, through) : [],
-      brought: visit ? await readBrought(client, scope, cut, through) : [],
+      anchor,
+      // A watcher has no anchor, and still sees what others hold and brought.
+      possessions:
+        anchor || scope.watching ? await readPossessions(client, scope, cut, through) : [],
+      brought: anchor || scope.watching ? await readBrought(client, scope, cut, through) : [],
     };
   });
 }
@@ -830,12 +885,12 @@ export function presentVisitors(
          AND attribution->>'personaId'<>$9
          ORDER BY attribution->>'personaId', principal_id, attribution->>'worldMembershipId',
            partition_sequence DESC
-       ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,NULL,event_id)`,
-      [...values, through.toString()],
+       ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,NULL,event_id,$11)`,
+      [...values, through.toString(), readGrant(scope)],
     );
     const here = new Map<string, number>();
     for (const row of rows) {
-      if (decodeVisitorTransition(row).spaceId !== room) continue;
+      if (placeAfter(decodeVisitorTransition(row)) !== room) continue;
       const persona = String((row as { persona: unknown }).persona);
       here.set(persona, (here.get(persona) ?? 0) + 1);
     }
@@ -881,6 +936,7 @@ export function currentVisitorTransition(
     const { rows: remarks } = await client.query(
       `${speakerHistory} AND partition_sequence<=$10 AND event_type='VisitorSpeech'
         AND payload->'witnesses' ? $11 AND payload->>'kind' IN ('say','emote')
+        AND NOT payload ? 'speakerActorId'
         ORDER BY partition_sequence DESC LIMIT 1`,
       [...values, through.toString(), actorId],
     );
@@ -945,7 +1001,7 @@ function replayVisits(
         };
         if (route) {
           if (payload.kind === "moved") route.get(payload.fromSpaceId)?.add(payload.exit);
-          if (!route.has(anchor)) route.set(anchor, new Set());
+          if (anchor !== null && !route.has(anchor)) route.set(anchor, new Set());
         }
         cursor = BigInt(sequence);
       }
@@ -971,7 +1027,10 @@ export function currentVisitorInventory(
   });
 }
 
-/** An observe-only scene can follow its own public transitions without exercising a command grant. */
+/**
+ * An observe-only scene can follow its own public transitions without exercising a command grant:
+ * where its visitor is, null once they left the world and undefined when they never joined.
+ */
 export function sceneVisitorAnchor(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -984,7 +1043,7 @@ export function sceneVisitorAnchor(
       `${history} AND partition_sequence<=$10 ORDER BY partition_sequence DESC LIMIT 1`,
       [...historyValues(scope, cut), through.toString()],
     );
-    return rows.length === 0 ? null : decodeVisitorTransition(rows[0]).spaceId;
+    return rows.length === 0 ? undefined : placeAfter(decodeVisitorTransition(rows[0]));
   });
 }
 
@@ -1009,7 +1068,7 @@ export function sceneVisitorAnchors(
     return new Map(
       rows.map((row) => [
         BigInt((row as { position: string }).position),
-        decodeVisitorTransition(row).spaceId,
+        placeAfter(decodeVisitorTransition(row)),
       ]),
     );
   });

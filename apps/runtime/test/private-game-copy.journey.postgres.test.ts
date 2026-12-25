@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 5
+// test-claim: A world owner copies a recorded journal turn into an isolated guest game with
+//   player-only reads and hints.
+
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

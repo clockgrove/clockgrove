@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 24
+// test-claim: A place's owner keeps the place in memory and saves the acts that arrive during a
+//   write as one batch call, answering nobody before commit, reloading after a failed write, losing
+//   to a newer owner, leaving preconditions, retries, reused IDs and whatever stepping on memory
+//   throws to committed rows, and stepping a running clock's due work on its memory
+
 import type {
   DueWorkPorts,
   JournalExecuteResult,

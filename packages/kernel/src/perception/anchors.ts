@@ -5,8 +5,10 @@ import {
   type WorldPerceptionPolicy,
   worldPerceptionInput,
 } from "../cognition/perceptions.js";
-import { type VisitorObserver, visitorDark, visitorItem } from "../visitor-senses.js";
-import type { VisitorMap } from "../visitors.js";
+import type { VisitorObserver } from "../visitor/knowledge.js";
+import { visitorDark } from "../visitor/light.js";
+import type { VisitorMap } from "../visitor/map.js";
+import { visitorItem, visitorItemById } from "../visitor/things.js";
 import {
   type DetailLevel,
   perceptionStateAtEvent,
@@ -46,7 +48,7 @@ export function resolveAnchoredPerception(
   if (dark && sensed.modality === "sight") return;
   function publicId(id: string | null) {
     if (!visitor || !id) return id;
-    const item = visitor.policy.entities.find((e) => e.id === id);
+    const item = visitorItemById(visitor.policy, id);
     return item ? visitorItem(visitor.policy, visitor, item, !dark)?.id : id;
   }
   const actorId = publicId(event.actorId);

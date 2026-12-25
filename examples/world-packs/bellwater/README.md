@@ -42,5 +42,5 @@ nothing. Talking to him never moves a thing or earns a point.
 [Host the cave](../../../packages/simulator/docs/private-game.md#host-a-cave-session)
 with `cave.start()` per game. Serialize turns and save each accepted record before
 acknowledging it. Bellwater declares `"visitors": { "maximum": 2 }`: two visitors can
-play one game together, with the invitations of any
-[private game](../../../docs/protocols/private-games.md#play-together).
+play one game together, with the [invitations](../../../docs/world-and-play.md#invitation) of any
+[private game](../../../docs/protocols/private-games/play-together.md).

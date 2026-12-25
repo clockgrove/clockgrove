@@ -91,7 +91,7 @@ Checks on every request:
 
 | Kind | Authority and budget |
 | --- | --- |
-| Solicited reply | The explicit Talk turn. One allowance per committed reply, keyed by SHA-256 over the length-prefixed session ID and input ID; activation turns are excluded. It never enables future notifications. |
+| Solicited reply | The explicit Talk [turn](../world-and-play.md#words-with-no-special-meaning). One allowance per committed reply, keyed by SHA-256 over the length-prefixed session ID and input ID; activation turns are excluded. It never enables future notifications. |
 | Proactive | Recipient consent per actor and world timeline, off by default, plus lifetime delivery units. |
 
 A request reserves delivery units before policy runs. Units bound this surface; they are not money.

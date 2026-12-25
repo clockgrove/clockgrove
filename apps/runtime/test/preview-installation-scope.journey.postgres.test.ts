@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 4.6
+// test-claim: An authorized installation owner opens its live provider and records a fixed preview
+//   refusal before opening any provider
+
 import { createHash } from "node:crypto";
 import {
   McpCredentialError,

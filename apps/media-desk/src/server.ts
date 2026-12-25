@@ -13,6 +13,10 @@ export const PICTURE_JSON_LIMIT = 256 * 1024;
 /** Decision: a strip request holds up to seven answers (six panels and the one before). */
 export const STRIP_JSON_LIMIT = 1024 * 1024;
 const ID = /^\/appeals\/([0-9a-f-]{36})$/;
+const OWNER_ITEM = /^\/owner\/items\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+const ITEM_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+/** Decision: a world compares at most 50 items a request, each a few store reads, to end in time. */
+export const MAX_COMPARED = 50;
 const OWNER_DECIDE = /^\/owner\/appeals\/([0-9a-f-]{36})$/;
 
 function digest(value: string): Buffer {
@@ -134,7 +138,8 @@ function partOf(method: string | undefined, path: string): DeskPart | undefined 
   // A radio play speaks through paid models; a place's sound may need one made.
   if (method === "POST" && (path === "/radio" || path === "/ambience")) return "making";
   if (path === "/upload" || path.startsWith("/upload/")) return "uploads";
-  if (path === "/intake" || path === "/links" || path === "/erase") return "uploads";
+  if (["/intake", "/links", "/erase", "/items/missing"].includes(path)) return "uploads";
+  if (OWNER_ITEM.test(path)) return "uploads";
   if (path === "/appeals" || ID.test(path)) return "uploads";
   if (path === "/owner/appeals" || OWNER_DECIDE.test(path)) return "uploads";
   return undefined;
@@ -208,6 +213,13 @@ export function createDeskServer(
       return send(response, 200, desk.counts());
     if (request.method === "GET" && path === "/owner/appeals")
       return send(response, 200, { appeals: desk.listAppeals() });
+    const item = OWNER_ITEM.exec(path)?.[1];
+    if (request.method === "DELETE" && item !== undefined) {
+      const removed = await desk.removeItem(item);
+      return removed === undefined
+        ? send(response, 404, { error: "not-found" })
+        : send(response, 200, { erased: true, told: removed.told });
+    }
     const decide = OWNER_DECIDE.exec(path);
     if (request.method === "POST" && decide?.[1] !== undefined) {
       const decision = field(await readJson(request), "decision");
@@ -396,6 +408,19 @@ export function createDeskServer(
       return (await desk.erase(bearer(request)))
         ? send(response, 200, { erased: true })
         : send(response, 401, { error: "invalid-request" });
+    }
+    if (method === "POST" && path === "/items/missing") {
+      const items = (await readJson(request))?.items;
+      if (
+        !Array.isArray(items) ||
+        items.length > MAX_COMPARED ||
+        !items.every((item) => typeof item === "string" && ITEM_ID.test(item))
+      )
+        return send(response, 400, { error: "invalid-items" });
+      const missing = await desk.missing(bearer(request), items);
+      return missing === undefined
+        ? send(response, 401, { error: "invalid-request" })
+        : send(response, 200, { missing });
     }
     send(response, 404, { error: "not-found" });
   }

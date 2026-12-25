@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 453.6
+// test-claim: Every scenario of every pack run on the native owner matches its golden run over a
+//   long run
+// test-reason: A long-horizon run (30 days or more): nightly, bounded by its own budget.
+
 import { describe, expect, it } from "vitest";
 import foodPublic from "../../../scripts/ci/food-public-command-reference.json" with {
   type: "json",
@@ -57,7 +63,15 @@ const RULE_CONTROLS = new Set([
 
 // The complete reference pack took 19m36s in Qualification 47918324326 and hit its 20m
 // subprocess limit in 47927497145. Keep its parent below the 30-minute evidence deadline.
-const REFERENCE_GOLDENS_TIMEOUT_MS = 25 * 60_000;
+const LONG_GOLDENS_TIMEOUT_MS = 25 * 60_000;
+// Decision (PR 2218): Wickerfold's growers work, and all perceive it, through every day of its month
+// and of both plans of its soak, at about 24 s a day on a busy machine. Its scenarios therefore get
+// the same limit, and each plan of the soak its own process. The soak's assertion that both plans
+// end alike is conformance.long-run.test.ts's, in packages/simulator.
+const SOAK_PLANS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["wickerfold", ["main", "aggregate"]],
+]);
+const LONG_PACKS = new Set(["fixture/reference", ...SOAK_PLANS.keys()]);
 
 function nativeProcess(name: string, pack: string, testNamePattern: string, timeoutMs = 120_000) {
   it.skipIf(isNativeWorldOwnerChild())(
@@ -101,8 +115,15 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
     const referencePack = pack === "fixture/reference";
     if (packs.has(pack)) {
       const name = `runs every ${pack} scenario natively`;
-      const timeoutMs = referencePack ? REFERENCE_GOLDENS_TIMEOUT_MS : 1_200_000;
+      const timeoutMs = LONG_PACKS.has(pack) ? LONG_GOLDENS_TIMEOUT_MS : 1_200_000;
       nativeProcess(name, pack, "matches every golden run", timeoutMs);
+      for (const plan of SOAK_PLANS.get(pack) ?? [])
+        nativeProcess(
+          `runs the ${pack} soak's ${plan} plan natively`,
+          pack,
+          `matches the soak's ${plan} plan`,
+          timeoutMs,
+        );
     }
     const scenarios = RULE_SCENARIOS.get(pack);
     if (!scenarios) continue;
@@ -199,13 +220,30 @@ describe.concurrent("Wave 1 scenarios through the native owner match the pure si
             : "parity";
           mismatches.push(...reportNativeParity(runs, label));
         }
-        const soak = await nativeScenarioParity(owner, "long-run-30-days", {
-          directory: "long-runs",
-        });
-        expect([...mismatches, ...reportNativeParity(soak)]).toEqual([]);
+        if (!SOAK_PLANS.has(owner.packName))
+          mismatches.push(
+            ...reportNativeParity(
+              await nativeScenarioParity(owner, "long-run-30-days", { directory: "long-runs" }),
+            ),
+          );
+        expect(mismatches).toEqual([]);
       }),
-    REFERENCE_GOLDENS_TIMEOUT_MS,
+    LONG_GOLDENS_TIMEOUT_MS,
   );
+  for (const plan of new Set([...SOAK_PLANS.values()].flat()))
+    it.skipIf(!isNativeWorldOwnerChild())(
+      `matches the soak's ${plan} plan`,
+      () =>
+        withNativeParityOwner(async (owner) => {
+          const runs = await nativeScenarioParity(owner, "long-run-30-days", {
+            directory: "long-runs",
+            plan,
+          });
+          expect(runs.map(({ run }) => run)).toEqual([plan]);
+          expect(reportNativeParity(runs)).toEqual([]);
+        }),
+      LONG_GOLDENS_TIMEOUT_MS,
+    );
 
   for (const [policy, fixture] of [
     ["pack", "fixture/reference"],

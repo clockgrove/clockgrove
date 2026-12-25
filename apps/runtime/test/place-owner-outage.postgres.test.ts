@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 17.5
+// test-claim: With PostgreSQL away (for two rounds of refusals by default,
+//   CLOCKGROVE_PLACE_OUTAGE_SECONDS for a longer outage) a place's owner answers no act, refuses
+//   each with Retry-After and writes nothing, then commits every retried act once
+
 import {
   decodeCanonicalNode,
   encodeCanonicalNode,

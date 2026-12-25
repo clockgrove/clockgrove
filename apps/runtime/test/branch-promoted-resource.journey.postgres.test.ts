@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 6
+// test-claim: A reviewed finite donor transfer commits fresh live stock once, preserves preview
+//   state, and replays without effects.
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";

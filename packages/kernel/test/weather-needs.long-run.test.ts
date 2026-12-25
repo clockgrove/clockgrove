@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 28.6
+// test-claim: Real rain/needs/shelter capability: produces identical canonical events, decisions,
+//   queues, state and SHA-256 in actual workerd
+// test-reason: A long-horizon run (30 days or more): nightly, bounded by its own budget.
+
 import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

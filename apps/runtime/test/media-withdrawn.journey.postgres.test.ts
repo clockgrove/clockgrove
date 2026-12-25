@@ -185,6 +185,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       );
       const trial = await forkAsFixtureMember(owner, "trial");
       // Sent through the desk's own intake, which keeps the file and signs the receipt.
+      const receipts = new Map<string, string>();
       const passed = async (kind: "photo" | "sound", file: Uint8Array) => {
         const sender = "principal-runtime" as PrincipalId;
         const filters = { violence: false, hate: false, words: null };
@@ -209,6 +210,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
           new PostgreSqlMediaItems(client).keep(authorization, scope, receipt, "kept"),
         );
         expect(desk.items.has(receipt.item)).toBe(true);
+        receipts.set(receipt.item, signed);
         return receipt.item;
       };
       const [photo, sound] = [
@@ -448,12 +450,12 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(await memories(print)).toMatch(/^about [1-9]\d*, differing 0, others true$/u);
       const flashback = () => shownIn("/v1/runtime/flashback", { commandId: "drop-photo" });
       const revision = await sql("SELECT max(partition_sequence) FROM clockgrove.events");
-      const journal = async (timelineId = owner.scope.timelineId) => {
+      const journal = async (timelineId = owner.scope.timelineId, replayTo = revision) => {
         const answer = await owner.request("/v1/runtime/journal", {
           schemaVersion: 1,
           ...owner.scope,
           timelineId,
-          replayTo: revision.trim(),
+          replayTo: replayTo.trim(),
         });
         expect(answer.status, JSON.stringify(answer.body)).toBe(200);
         return (answer.body as { replay: { stateHash: string; entities: { objectId: string }[] } })
@@ -688,6 +690,15 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       });
       expect(await withdrawals()).toHaveLength(6);
 
+      // Its bringer sends its receipt again once the operator takes no more files: it goes whole.
+      const refused = await passed("photo", await smallPhoto());
+      await submit("bring-refused", "visitor.bring", { item: refused });
+      expect(
+        await post("/v1/runtime/media/receipt", { receipt: receipts.get(refused) }),
+      ).toMatchObject({ status: 403, body: { error: "media_not_allowed" } });
+      expect([await words(refused), desk.items.has(refused)]).toEqual(["erased|-", false]);
+      expect((await withdrawals())[6]).toMatchObject({ item: refused, by: "bringer" });
+
       // One brought only on a branch is deleted there; the live world never had it.
       const tried = await passed("photo", await smallPhoto());
       const onTrial = { timelineId: trial.branchTimelineId };
@@ -701,6 +712,30 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       });
       expect(await shownIn("/v1/runtime/scene", onTrial)).not.toContain(broughtObjectId(tried));
       expect(await words(tried)).toBe("erased|-");
+
+      // One brought only on a branch since archived, which can record no withdrawal: once the desk no
+      // longer keeps it, nothing is left to finish and no reading of the branch shows it.
+      const filed = await passed("photo", await smallPhoto());
+      const late = await send(
+        "bring-filed",
+        "visitor.bring",
+        { item: filed },
+        trial.branchTimelineId,
+      );
+      expect(late.status, JSON.stringify(late.body)).toBe(200);
+      await sql(
+        `UPDATE clockgrove.timelines SET state='archived' WHERE timeline_id='${trial.branchTimelineId}'`,
+      );
+      const last = `SELECT max(partition_sequence) FROM clockgrove.events WHERE timeline_id='${trial.branchTimelineId}'`;
+      const archived = async () =>
+        JSON.stringify((await journal(trial.branchTimelineId, await sql(last))).entities);
+      expect(await archived()).toContain(broughtObjectId(filed));
+      await sql(`INSERT INTO clockgrove.media_desk_gone (tenant_id,world_id,item_id,principal_id)
+        VALUES ('${tenantId}','${worldId}','${filed}','principal-runtime')`);
+      await owner.reconcileDispatches();
+      expect(await words(filed)).toBe("erased|-");
+      expect((await sql("SELECT count(*) FROM clockgrove.media_desk_gone")).trim()).toBe("0");
+      expect(await archived()).not.toContain(broughtObjectId(filed));
 
       const { notice } = (await post("/v1/runtime/media/status")).body as {
         notice: { deleting: string };
@@ -717,6 +752,8 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       mediaDesk: {
         desk: { url: `http://127.0.0.1:${port}`, publicKey: ed(config.deskKey) },
         signingKey: ed(config.worldKey),
+        // The operator's cap decides what a receipt may keep, not what was already let in.
+        cap: { level: "off" },
       },
     },
   );

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 24
+// test-claim: Every nonterminal workflow state survives lost runtime storage and native effect
+//   acknowledgements with exact fork, apply and promotion identities.
+
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import { decodeAuthoringWorkflowView, decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlAuthoringWorkflowStore } from "@clockgrove/persistence";

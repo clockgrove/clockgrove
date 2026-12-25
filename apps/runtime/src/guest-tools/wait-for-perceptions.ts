@@ -17,7 +17,7 @@ defineGuestTool({
             ...object({
               ...game,
               after: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-              // GET /perceptions in docs/protocols/private-games.md.
+              // GET /perceptions in docs/protocols/private-games/perceptions.md.
               waitMs: { type: "integer", minimum: 0, maximum: 30_000 },
             }),
             required: [...Object.keys(game), "after"],

@@ -37,6 +37,9 @@ const REQUEST_LIFETIME_S = 300;
 export const MAX_WORDS = 65_536;
 // A receipt carries the words, base64url-encoded, beside a few short claims.
 const MAX_RECEIPT_LENGTH = 4 * MAX_WORDS * 2;
+const MAX_GONE_LENGTH = 4096;
+/** The most items the desk compares in one request. */
+const COMPARED_AT_ONCE = 50;
 // The desk's item ids are crypto.randomUUID values.
 const ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 // The desk answers an erase within its own deadline; the world gives up a little after.
@@ -132,9 +135,22 @@ export interface MediaWorld {
  * digest keeps it within the desk's 256-character claim limit whatever the ids' length.
  */
 export async function worldIssuer(origin: string, world: MediaWorld): Promise<string> {
+  return `${origin}#world-${await worldDigest(world)}`;
+}
+
+/** The digest of a world's tenant and world ids that `worldIssuer` names it by. */
+export async function worldDigest(world: MediaWorld): Promise<string> {
   const bytes = new TextEncoder().encode(`${world.tenantId}\0${world.worldId}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return `${origin}#world-${[...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The desk's word that it no longer keeps an item. */
+export interface MediaGoneMessage {
+  /** The world's `worldDigest`. */
+  readonly world: string;
+  readonly sender: string;
+  readonly item: string;
 }
 
 /** Signs what the world asks of the desk and checks what the desk hands back. */
@@ -161,6 +177,10 @@ export interface MediaDeskSigner {
   budget(world: MediaWorld, sender: string): Promise<string>;
   /** Asks the desk what it answered the sender's upload through the page on ticket `ticket`. */
   answer(world: MediaWorld, sender: string, ticket: string): Promise<string>;
+  /** Asks the desk which of the world's items it no longer keeps. */
+  compare(world: MediaWorld): Promise<string>;
+  /** The desk's signed message that an item is gone; undefined for anything else. */
+  gone(token: string): Promise<MediaGoneMessage | undefined>;
   /**
    * The desk's receipt for this world and sender. `anyAge` accepts one past its `exp`, for an
    * erase only: the receipt still proves whose item it is.
@@ -218,6 +238,36 @@ export function mediaDeskSigner(
     budget: (world, sender) => sign(world, "media-budget+jwt", {}, sender, REQUEST_LIFETIME_S),
     answer: (world, sender, ticket) =>
       sign(world, "media-answer+jwt", { ticket }, sender, REQUEST_LIFETIME_S),
+    compare: (world) => sign(world, "media-compare+jwt", {}, "world", REQUEST_LIFETIME_S),
+    async gone(token) {
+      if (token.length > MAX_GONE_LENGTH) return undefined;
+      let payload: Record<string, unknown>;
+      try {
+        ({ payload } = await jwtVerify(token, await deskKey, {
+          algorithms: [ALG],
+          typ: "media-gone+jwt",
+          issuer: DESK,
+          requiredClaims: ["iat", "exp"],
+          maxTokenAge: REQUEST_LIFETIME_S,
+          currentDate: new Date(now()),
+        }));
+      } catch {
+        return undefined;
+      }
+      const { aud, sub: sender, item } = payload;
+      const names = Object.keys(payload).sort().join();
+      const named = `${origin}#world-`;
+      if (
+        names !== "aud,exp,iat,iss,item,jti,sub" ||
+        typeof aud !== "string" ||
+        !aud.startsWith(named) ||
+        typeof sender !== "string" ||
+        typeof item !== "string" ||
+        !ITEM_ID.test(item)
+      )
+        return undefined;
+      return { world: aud.slice(named.length), sender, item };
+    },
     async receipt(world, token, sender, options = {}) {
       if (token.length > MAX_RECEIPT_LENGTH) throw new MediaReceiptRefusedError("too long");
       let payload: Record<string, unknown>;
@@ -511,7 +561,10 @@ const WORDS_SERVICE = {
 };
 
 /** The notice for the kinds the world's rules let a player bring, as they stand now. */
-export async function mediaNotice(view: BringingView | undefined): Promise<MediaNotice> {
+export async function mediaNotice(
+  view: BringingView | undefined,
+  expires?: true,
+): Promise<MediaNotice> {
   const photo = bringable(view, "photo");
   const sound = bringable(view, "sound");
   const wordsOnly = photo !== "file" && sound !== "file";
@@ -524,8 +577,14 @@ export async function mediaNotice(view: BringingView | undefined): Promise<Media
       ...(sound ? SOUND_SERVICES : []),
       ...(photo || sound ? [WORDS_SERVICE] : []),
     ],
-    deleting:
+    deleting: [
+      ...(expires
+        ? [
+            "What you bring stays in this game: when the game expires, its files and words are erased.",
+          ]
+        : []),
       "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads; erase what you brought to remove that too.",
+    ].join(" "),
   };
   const bytes = new TextEncoder().encode(JSON.stringify(words));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -893,10 +952,15 @@ export const mediaDeskFetch =
   (input, init) =>
     service ? service.fetch(input, init) : fetch(input, init);
 
-/** The world's media desk: its signer, its store of items and the desk's erase route. */
-export interface MediaDeskPort {
+/** Where the desk is and how the world signs what it asks of it. */
+export interface DeskAccess {
   readonly url: string;
   readonly signer: MediaDeskSigner;
+  readonly fetch: typeof fetch;
+}
+
+/** The world's media desk: its signer, its store of items and the desk's erase route. */
+export interface MediaDeskPort extends DeskAccess {
   /** `open` when the world's space is open to strangers, else `invited`. */
   mode(scope: RuntimeScope, context: TrustedExecutionContext): Promise<WorldMode>;
   /** The pack's bringing rules as the deployment's cap lowers them; undefined, none. */
@@ -908,7 +972,8 @@ export interface MediaDeskPort {
   tickets<T>(operation: (tickets: MediaTickets) => Promise<T>): Promise<T>;
   /** What became of items brought into the world; absent, erasing one touches the item alone. */
   readonly brought?: BroughtMedia;
-  readonly fetch: typeof fetch;
+  /** True in a private game, whose items go with it when it expires: the notice says so. */
+  readonly expires?: true;
 }
 
 /** Brought photos and recordings, for whoever may delete them. */
@@ -1058,7 +1123,7 @@ export function decodeMediaRequest(route: MediaRoute, value: unknown): MediaRequ
 export interface MediaAnswer {
   readonly status: number;
   readonly body: Record<string, unknown>;
-  /** An erase's thing that still stands in this place: the caller's `visitor.withdraw` takes it out. */
+  /** An erased item's thing that still stands in this place: the caller's `visitor.withdraw` takes it out. */
   readonly withdraw?: string;
 }
 
@@ -1106,8 +1171,8 @@ async function checkedReceipt(
  * Sends the desk an erase request for the item, waiting at most 30 s; true only once the desk
  * answers `200 { erased: true }`.
  */
-async function deskErase(
-  port: MediaDeskPort,
+export async function deskErase(
+  port: DeskAccess,
   world: MediaWorld,
   sender: string,
   item: string,
@@ -1123,6 +1188,39 @@ async function deskErase(
   } catch {
     return false;
   }
+}
+
+/**
+ * Which of the world's `items` the desk no longer keeps. Undefined unless it answers for every one:
+ * a desk that can't be reached, or can't read its store, says nothing about any item.
+ */
+export async function deskMissing(
+  port: DeskAccess,
+  world: MediaWorld,
+  items: readonly string[],
+): Promise<readonly string[] | undefined> {
+  const missing: string[] = [];
+  try {
+    for (let at = 0; at < items.length; at += COMPARED_AT_ONCE) {
+      const asked = items.slice(at, at + COMPARED_AT_ONCE);
+      const answer = await port.fetch(`${port.url}/items/missing`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${await port.signer.compare(world)}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ items: asked }),
+        signal: AbortSignal.timeout(ERASE_TIMEOUT_MS),
+      });
+      const said = answer.status === 200 ? ((await answer.json()) as { missing?: unknown }) : {};
+      if (!Array.isArray(said.missing) || !said.missing.every((item) => asked.includes(item)))
+        return undefined;
+      missing.push(...(said.missing as string[]));
+    }
+  } catch {
+    return undefined;
+  }
+  return missing;
 }
 
 /**
@@ -1147,18 +1245,22 @@ export async function deskBudgetSpent(
   }
 }
 
-/** What the desk answered an upload through its page, as the desk's `/upload/answer` names it. */
-type DeskPageAnswer =
+/**
+ * What the desk answered an upload through its page, as the desk's `/upload/answer` names it, and
+ * the id of the item the ticket gives, whichever way the file was sent and however long ago.
+ */
+type DeskPageAnswer = { readonly item: string } & (
   | { readonly status: "waiting" }
   | { readonly status: "passed"; readonly receipt: string }
-  | { readonly status: "refused"; readonly category: string };
+  | { readonly status: "refused"; readonly category: string }
+);
 
 /**
  * Asks the desk, waiting at most 10 s, what it answered the sender's page upload on `ticket`;
  * undefined when it can't be reached or answers outside its contract.
  */
-async function deskPageAnswer(
-  port: MediaDeskPort,
+export async function deskPageAnswer(
+  port: DeskAccess,
   world: MediaWorld,
   sender: string,
   ticket: string,
@@ -1172,11 +1274,13 @@ async function deskPageAnswer(
     });
     if (answer.status !== 200) return;
     const body = (await answer.json()) as Record<string, unknown>;
-    if (body.status === "waiting") return { status: "waiting" };
+    const { item } = body;
+    if (typeof item !== "string" || !ITEM_ID.test(item)) return;
+    if (body.status === "waiting") return { item, status: "waiting" };
     if (body.status === "passed" && typeof body.receipt === "string")
-      return { status: "passed", receipt: body.receipt };
+      return { item, status: "passed", receipt: body.receipt };
     if (body.status === "refused" && typeof body.category === "string")
-      return { status: "refused", category: body.category };
+      return { item, status: "refused", category: body.category };
   } catch {
     // Unreachable, timed out or not JSON: no answer.
   }
@@ -1204,6 +1308,38 @@ async function collected(
   };
 }
 
+/**
+ * Erases an item whole, the one way the world ever does: whoever may delete it is recorded, the desk
+ * confirms its file and any answer kept with its words gone, and then the world forgets the words
+ * with everything that came of them. Answers with the thing it became, if it was brought, or with
+ * the refusal that left all as it was. `sender` is whom the desk knows the item by; absent, the desk
+ * has nothing left of it.
+ */
+async function eraseItem(
+  port: MediaDeskPort,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+  item: string,
+  own: MediaReceipt | undefined,
+  sender: string | undefined,
+): Promise<{ readonly refusal: MediaAnswer } | { readonly brought?: DeletableMedia }> {
+  const asked = scope as MediaDeletionScope;
+  if (port.brought !== undefined && !(await port.brought.begin(authorization, asked, item)))
+    return { refusal: refused(404, "media_item_not_found") };
+  // The world forgets the item only once the desk confirms, so it never forgets an item the desk
+  // still keeps; the marker it leaves refuses the item's receipt from then on.
+  if (sender !== undefined && !(await deskErase(port, scope, sender, item)))
+    return { refusal: refused(502, "media_desk_unreachable") };
+  if (port.brought === undefined) {
+    if (own !== undefined)
+      await port.items((store) => store.settle(authorization, scope, own, "erased"));
+    return {};
+  }
+  // Looked up again as it is forgotten: a bring may have come in while the desk was asked.
+  const brought = await port.brought.forget(authorization, asked, item, own);
+  return brought === undefined ? {} : { brought };
+}
+
 /** One media route for an authorized member; the caller has checked the scope and the persona. */
 export async function answerMedia(
   port: MediaDeskPort,
@@ -1216,7 +1352,7 @@ export async function answerMedia(
   const { scope } = input;
   if (route === "status" || route === "consent") {
     // The notice as the rules stand now; a yes to other words is no yes.
-    const notice = await mediaNotice(await port.bringing(scope, context));
+    const notice = await mediaNotice(await port.bringing(scope, context), port.expires);
     if (route === "consent") {
       if (input.agree === false)
         await port.tickets((store) => store.withdraw(authorization, scope));
@@ -1247,7 +1383,7 @@ export async function answerMedia(
     const kind = input.kind as MediaKind;
     const view = await port.bringing(scope, context);
     // No ticket before the player said yes to the notice as it stands now.
-    const notice = await mediaNotice(view);
+    const notice = await mediaNotice(view, port.expires);
     const agreed = await port.tickets((store) => store.agreed(authorization, scope));
     if (agreed !== notice.version) return noTicket("media_consent_needed");
     // Only a kind the world's bringing rules let members bring gets a ticket, and the ticket
@@ -1305,18 +1441,22 @@ export async function answerMedia(
     // the world keeps the words, with no rule for the kind nothing. The desk holds a file only for
     // a `file` receipt whose item the world hasn't reduced to its words; that file is erased, and
     // confirmed gone, before anything less than `file` is recorded, so no row the world writes here
-    // ever names a file its rules don't let it keep.
+    // ever names a file its rules don't let it keep. What the rules no longer take at all is erased
+    // whole, with the thing it became if it was brought.
     const view = await port.bringing(scope, context);
     const keeps = bringable(view, receipt.kind);
     const rule = receipt.kind === "photo" ? view?.photograph : view?.recording;
+    const dropped = async (outcome: string, answer: MediaAnswer): Promise<MediaAnswer> => {
+      const gone = await eraseItem(port, authorization, scope, receipt.item, receipt, sender);
+      if ("refusal" in gone) return gone.refusal;
+      await follow({ state: "refused", outcome });
+      return { ...answer, ...(gone.brought?.here && { withdraw: gone.brought.thing }) };
+    };
+    if (keeps === undefined || rule === undefined)
+      return dropped("not-allowed", refused(403, "media_not_allowed"));
     const fileAtDesk = receipt.keep === "file" && existing?.state !== "words";
     if (fileAtDesk && keeps !== "file" && !(await deskErase(port, scope, sender, receipt.item)))
       return refused(502, "media_desk_unreachable");
-    if (keeps === undefined || rule === undefined) {
-      await port.items((store) => store.settle(authorization, scope, receipt, "erased"));
-      await follow({ state: "refused", outcome: "not-allowed" });
-      return refused(403, "media_not_allowed");
-    }
     const wanted = fileAtDesk && keeps === "file" ? "kept" : "words";
     // A new item takes a place under the player's and the world's limits as a ticket does, counted
     // with the insert, so neither a ticket answered early nor one that ran out lets a player keep
@@ -1329,15 +1469,9 @@ export async function answerMedia(
       await store.settle(authorization, scope, receipt, "words");
       return store.keep(authorization, scope, receipt, wanted);
     });
-    if (state !== "kept" && state !== "words" && state !== "erased") {
-      // No room: the desk erases the file it holds, confirmed, first; the world keeps only the
-      // erased marker, so the receipt is spent.
-      if (wanted === "kept" && !(await deskErase(port, scope, sender, receipt.item)))
-        return refused(502, "media_desk_unreachable");
-      await port.items((store) => store.settle(authorization, scope, receipt, "erased"));
-      await follow({ state: "refused", outcome: state.replace("_", "-") });
-      return noTicket(`media_${state}`);
-    }
+    // No room: the world keeps only the erased marker, so the receipt is spent.
+    if (state !== "kept" && state !== "words" && state !== "erased")
+      return dropped(state.replace("_", "-"), noTicket(`media_${state}`));
     if (state === "erased") return refused(410, "media_item_erased");
     await follow(passed);
     return {
@@ -1356,6 +1490,7 @@ export async function answerMedia(
     const row = await find();
     // Only the caller's own ticket: another player's reads as none.
     if (row === undefined) return refused(404, "media_ticket_not_found");
+    let withdraw: string | undefined;
     // The desk is asked only while its answer can still change the ticket: one being checked, or
     // one that ran out or couldn't be checked, since a receipt still passes those.
     if (row.state === "checking" || row.state === "unchecked") {
@@ -1372,6 +1507,7 @@ export async function answerMedia(
           authorization,
         );
         if (kept.status !== 200 && kept.status !== 403) return kept;
+        withdraw = kept.withdraw;
       } else if (answer.status === "refused") {
         // As a report, but in the desk's own word; a category the world doesn't know wasn't judged.
         const known = (MEDIA_OUTCOMES as readonly string[]).includes(answer.category);
@@ -1384,7 +1520,8 @@ export async function answerMedia(
         );
       }
     }
-    return collected(port, authorization, scope, await find());
+    const answer = await collected(port, authorization, scope, await find());
+    return withdraw === undefined ? answer : { ...answer, withdraw };
   }
   if (route === "link") {
     const item = input.item as string;
@@ -1419,24 +1556,14 @@ export async function answerMedia(
     else if (brought === undefined || !(brought.held || brought.here || brought.elsewhere))
       return refused(404, "media_item_not_found");
   }
-  // The world forgets the item only once the desk confirms, so it never forgets an item the desk
-  // still keeps; the marker it leaves refuses the item's receipt from then on.
   // The desk knows the item as its sender's, whoever deletes it. One already erased, whose thing is
   // still there because its withdrawal was lost, has nothing left at the desk.
   const item = target?.item ?? brought!.item;
-  if (port.brought !== undefined && !(await port.brought.begin(authorization, asked, item)))
-    return refused(404, "media_item_not_found");
-  const kept = target !== undefined || brought!.held;
-  if (kept && !(await deskErase(port, scope, target ? sender : brought!.sender, item)))
-    return refused(502, "media_desk_unreachable");
-  const own = target;
-  // Looked up again as it is forgotten: a bring may have come in while the desk was asked.
-  if (port.brought !== undefined)
-    brought = await port.brought.forget(authorization, asked, item, own);
-  else if (own !== undefined)
-    await port.items((store) => store.settle(authorization, scope, own, "erased"));
-  if (brought === undefined) return { status: 200, body: { erased: true } };
-  const { here, elsewhere, thing } = brought;
+  const heldAs = target ? sender : brought!.held ? brought!.sender : undefined;
+  const gone = await eraseItem(port, authorization, scope, item, target, heldAs);
+  if ("refusal" in gone) return gone.refusal;
+  if (gone.brought === undefined) return { status: 200, body: { erased: true } };
+  const { here, elsewhere, thing } = gone.brought;
   return {
     status: 200,
     body: { erased: true, thing: elsewhere ? "elsewhere" : "withdrawn" },

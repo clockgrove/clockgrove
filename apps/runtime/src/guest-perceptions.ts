@@ -19,13 +19,16 @@ import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import {
   isWorldGuest,
+  isWorldWatcher,
   PostgreSqlCommandOwner,
   publicVisitor,
   worldAuthorization,
 } from "./world-commands.js";
 
 interface GuestSpeech {
-  readonly speaker: ReturnType<typeof publicVisitor>;
+  readonly speaker:
+    | ReturnType<typeof publicVisitor>
+    | { readonly id: string; readonly name: string; readonly kind: "inhabitant" };
   readonly kind: "say" | "emote" | "whisper";
   readonly text: string;
 }
@@ -79,14 +82,21 @@ export async function readGuestPerceptions(
   const stored = await reader.hydrate(authorization, scope);
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const head = stored.coveredHeadSequence;
-  const consumed = await guestScenePosition(client, authorization, place);
-  const after = eventIds ? 0n : consumed;
+  let { consumed, watchedFrom } = await guestScenePosition(client, authorization, place);
+  // A watcher never joins: they perceive from their first look on.
+  if (consumed === null && isWorldWatcher(context)) {
+    await advanceGuestScenePosition(client, authorization, place, head, true);
+    consumed = head;
+    watchedFrom = head;
+  }
+  // What a guest perceived begins at their join, or where they began to watch.
+  const after = eventIds ? (watchedFrom ?? 0n) : consumed;
   const items: (Perception & { eventIds: string[] })[] = [];
   const evidence = new Map<string, Evidence>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
   if (consumed !== null && after !== null && after < head) {
-    let admitted = !eventIds;
+    let admitted = !eventIds || watchedFrom !== null;
     const { frames } = await readScenePerceptions(
       client,
       reader,
@@ -107,19 +117,28 @@ export async function readGuestPerceptions(
           joined(sequence) {
             if (sequence <= consumed) admitted = true;
           },
-          perceived(frame, sequence, source, category, subject) {
+          perceived(frame, sequence, source, category, subject, said) {
             if (!admitted || (eventIds && sequence > consumed)) return;
             const speech = "speech" in frame ? frame.speech : undefined;
-            const item: Perception = speech
+            const item: Perception = said
               ? {
                   category,
                   speech: {
-                    speaker: publicVisitor(speech.speakerPersonaId),
-                    kind: speech.kind,
-                    text: speech.text,
+                    speaker: { id: said.id, name: said.name, kind: "inhabitant" },
+                    kind: "say",
+                    text: said.text,
                   },
                 }
-              : { category, text: frame.description, ...subject };
+              : speech
+                ? {
+                    category,
+                    speech: {
+                      speaker: publicVisitor(speech.speakerPersonaId),
+                      kind: speech.kind,
+                      text: speech.text,
+                    },
+                  }
+                : { category, text: frame.description, ...subject };
             const { eventId, causationId } = source;
             if (eventIds) {
               evidence.set(eventId, {
@@ -219,12 +238,16 @@ export async function readVisitorPage(
   };
   const request = { stored, describe: false, cues: [], ...(artifacts && { artifacts }) };
   const transitions: { scene: string; personId: string; arrived: boolean }[] = [];
+  const residents = new Map<string, { speakerId: string; text: string }>();
   const feed = await readScenePerceptions(client, reader, context, attachment, {
     ...((name === "visitor.arrived" || name === "visitor.left") && {
       onVisibleTransition(scene: string, personId: string, arrived: boolean) {
         transitions.push({ scene, personId, arrived });
       },
     }),
+    onResidentSpeech(scene, speakerId, text) {
+      residents.set(scene, { speakerId, text });
+    },
     ...request,
     ...(previous && { cursor: previous.scene }),
   });
@@ -253,13 +276,20 @@ export async function readVisitorPage(
   const truncated = feed.frames.some((frame) => frame.type === "perception_gap");
   if (name === "visitor.speech") {
     for (const frame of feed.frames) {
-      if (frame.type !== "perception" || !("speech" in frame) || !frame.speech) continue;
+      if (frame.type !== "perception") continue;
+      const resident = residents.get(frame.cursor);
+      const speech = "speech" in frame ? frame.speech : undefined;
+      if (!speech && !resident) continue;
       if (events.length === maxEvents) {
         hasMore = true;
         break;
       }
-      const { kind, text, speakerPersonaId } = frame.speech;
-      emit(frame.cursor, { kind, text, speakerId: speakerPersonaId });
+      emit(
+        frame.cursor,
+        resident
+          ? { kind: "say", ...resident }
+          : { kind: speech!.kind, text: speech!.text, speakerId: speech!.speakerPersonaId },
+      );
       position.scene = frame.cursor;
     }
     if (!hasMore) position.scene = feed.cursor;

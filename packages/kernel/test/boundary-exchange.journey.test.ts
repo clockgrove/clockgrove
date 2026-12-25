@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: Journals a finite carried boundary import/export with literal actor, source, time and
+//   replay
+
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   createWorldState,

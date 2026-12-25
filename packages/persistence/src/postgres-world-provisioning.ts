@@ -18,6 +18,7 @@ import type {
   ProvisioningRefusal,
   RecordGenesisInput,
   RuntimeAuthorizationContext,
+  SharedBirth,
   StoredBirth,
   WorldProvisioningStore,
 } from "@clockgrove/application";
@@ -25,6 +26,7 @@ import {
   BIRTH_VERSION,
   ProvisioningCaseConflictError,
   ProvisioningStageError,
+  renameBirth,
 } from "@clockgrove/application";
 
 import { executeJournalStatement, mapDatabaseError } from "./postgres-journal.js";
@@ -145,8 +147,124 @@ function elementKind(value: string): BirthElementKind {
   throw new TypeError(`unknown birth element kind ${value}`);
 }
 
+function seedResource(value: unknown): BirthSeedResource {
+  const stored = row(value);
+  return {
+    seedId: text(stored, "resource_id"),
+    seedVersion: integer(stored, "resource_version"),
+    sha256: text(stored, "sha256"),
+    path: text(stored, "path"),
+    bytes: bytes(stored, "content"),
+  };
+}
+
 function json(value: unknown): string {
   return JSON.stringify(value);
+}
+
+/**
+ * Birth-to-live handoff, in the transaction that appended WorldReady: the initial partition state
+ * covers the head that event just reached. It runs the same statements whatever the world holds, so
+ * a birth's round trips are fixed: a world with no cognition, rows or schedules writes none of them.
+ */
+export async function insertLivePartition(
+  client: PostgreSqlClient,
+  journal: JournalExecuteRequest,
+  live: LiveHandoff,
+): Promise<void> {
+  const { authorization } = journal;
+  const { tenantId, worldId, timelineId } = journal.command.target;
+  const { partitionId, spaceId } = live.partition;
+  const { state, cognition } = live;
+  const { commandId } = journal.command;
+  const handedOff = await client.query(
+    `INSERT INTO clockgrove.partition_states
+       (tenant_id, world_id, timeline_id, partition_id, space_id, revision,
+        covered_head_sequence, simulation_time, document_version, document, document_hash,
+        state_hash)
+     SELECT head.tenant_id, head.world_id, head.timeline_id, head.partition_id, head.space_id,
+            $5::bigint, head.head_sequence, $6::bigint, $7, $8::jsonb, $9, $10
+       FROM clockgrove.timeline_partitions AS head
+      WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.partition_id = $3
+        AND head.space_id = $4
+     RETURNING partition_id`,
+    [
+      tenantId,
+      worldId,
+      partitionId,
+      spaceId,
+      state.revision.toString(),
+      state.simulationTime.toString(),
+      state.documentVersion,
+      json(state.document),
+      state.documentHash,
+      state.stateHash,
+    ],
+  );
+  if (handedOff.rows.length !== 1)
+    throw new TypeError(`world ${worldId} has no partition ${partitionId}`);
+  const key = { tenantId, timelineId, partitionId };
+  await insertStateRows(client, key, state.rows);
+  // The partition's private cognition becomes its own record, written as the world owner.
+  await asWorldOwner(client, authorization, { worldId, timelineId }, () =>
+    insertPartitionCognition(
+      client,
+      key,
+      {
+        principalId: authorization.principalId,
+        commandId,
+        authorityDecisionId: journal.authorityDecision.authorityDecisionId,
+      },
+      cognition,
+    ),
+  );
+  // The birth queue becomes the partition's pending schedule rows, scheduled by WorldReady's command.
+  await insertInitialSchedules(
+    client,
+    { ...key, worldId, spaceId },
+    state.schedules.map((schedule) => ({ ...schedule, scheduledByCommandId: commandId })),
+  );
+}
+
+/** The world a ready case made. */
+export async function readProvisionedWorld(
+  client: PostgreSqlClient,
+  tenantId: string,
+  caseId: string,
+): Promise<ProvisionedWorld> {
+  const found = await client.query(
+    `SELECT provisioning_case.world_id, installation.installation_id, installation.pack_id,
+            installation.pack_version, installation.content_hash, birth.timeline_id,
+            world.lifecycle_status
+       FROM clockgrove_birth.provisioning_cases AS provisioning_case
+       JOIN clockgrove_birth.pack_installations AS installation
+         ON installation.tenant_id = provisioning_case.tenant_id
+        AND installation.case_id = provisioning_case.case_id
+       JOIN clockgrove_birth.world_birth_states AS birth
+         ON birth.tenant_id = provisioning_case.tenant_id
+        AND birth.world_id = provisioning_case.world_id
+        AND birth.birth_version = $3
+       JOIN clockgrove.worlds AS world
+         ON world.tenant_id = provisioning_case.tenant_id
+        AND world.world_id = provisioning_case.world_id
+      WHERE provisioning_case.tenant_id = $1 AND provisioning_case.case_id = $2`,
+    [tenantId, caseId, BIRTH_VERSION],
+  );
+  const stored = row(found.rows[0]);
+  if (text(stored, "lifecycle_status") !== "ready") {
+    throw new TypeError(`provisioning case ${caseId} is ready but its world is not`);
+  }
+  return {
+    tenantId,
+    caseId,
+    worldId: text(stored, "world_id"),
+    timelineId: text(stored, "timeline_id"),
+    installationId: text(stored, "installation_id"),
+    packId: text(stored, "pack_id"),
+    packVersion: text(stored, "pack_version"),
+    contentHash: text(stored, "content_hash"),
+    lifecycleStatus: "ready",
+  };
 }
 
 interface LockedCase {
@@ -204,7 +322,7 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       }
       const status = text(stored, "status");
       if (status === "ready") {
-        return { kind: "ready", world: await this.readProvisioned(tenantId, caseId) };
+        return { kind: "ready", world: await readProvisionedWorld(this.client, tenantId, caseId) };
       }
       if (status === "failed") return { kind: "failed", refusal: refusalOf(stored.failure) };
       const open = openStatus(status);
@@ -385,12 +503,15 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
     const where = `tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND birth_version = $4`;
     return this.transaction<StoredBirth>(authorization, undefined, async () => {
       const header = await this.client.query(
-        `SELECT state_schema_version, state_partition_id, scalars, clock_policy,
-                simulation_epoch::text AS simulation_epoch, seed_projection_hash
+        `SELECT state_schema_version, state_partition_id, scalars, clock_policy, pack_id,
+                pack_version, simulation_epoch::text AS simulation_epoch, seed_projection_hash,
+                -- Read by name, so a schema not yet upgraded, which has no such column, says NULL.
+                to_jsonb(world_birth_states)->>'birth_key' AS birth_key
            FROM clockgrove_birth.world_birth_states WHERE ${where}`,
         scope,
       );
       const state = row(header.rows[0]);
+      if (state.birth_key !== null) return this.readSharedBirth(authorization.tenantId, state);
       const sections = await this.client.query(
         `SELECT section, section_version, node FROM clockgrove_birth.birth_state_sections
           WHERE ${where} ORDER BY section`,
@@ -482,18 +603,45 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
           };
         }),
       };
-      const seedResources = resources.rows.map((value): BirthSeedResource => {
-        const stored = row(value);
-        return {
-          seedId: text(stored, "resource_id"),
-          seedVersion: integer(stored, "resource_version"),
-          sha256: text(stored, "sha256"),
-          path: text(stored, "path"),
-          bytes: bytes(stored, "content"),
-        };
-      });
-      return { birth, seedResources };
+      return { birth, seedResources: resources.rows.map(seedResource) };
     });
+  }
+
+  /**
+   * A kept world's birth: its pack's shared one under the world's own IDs, each list in the order
+   * `readBirth` gives it, which a replay bundle's hash covers.
+   */
+  private async readSharedBirth(tenantId: string, header: Row): Promise<StoredBirth> {
+    const pack = [tenantId, text(header, "pack_id"), text(header, "pack_version")];
+    const where = "tenant_id = $1 AND pack_id = $2 AND pack_version = $3";
+    const list = (name: keyof BirthState, order: string) =>
+      `'${name}', (SELECT coalesce(jsonb_agg(item ORDER BY ${order}), '[]')
+         FROM jsonb_array_elements(birth->'birth'->'${name}') AS item)`;
+    const found = await this.client.query(
+      `SELECT birth || jsonb_build_object('birth', birth->'birth' || jsonb_build_object(
+                ${list("sections", "item->>'section'")},
+                ${list("spaceState", "item->>'kind', (item->>'ordinal')::integer")},
+                ${list("schedules", "(item->>'ordinal')::integer")},
+                ${list("randomStreams", "item->>'name'")})) AS birth
+         FROM clockgrove_birth.pack_births WHERE ${where}`,
+      pack,
+    );
+    const shared = row(found.rows[0]).birth as SharedBirth;
+    const rename = renameBirth(shared, tenantId, text(header, "birth_key"));
+    const birth = JSON.parse(rename(json(shared.birth))) as BirthState;
+    const resources = await this.client.query(
+      `SELECT resource_id, resource_version, sha256, path, content
+         FROM clockgrove_birth.pack_artifact_resources
+         JOIN jsonb_array_elements($4::jsonb) WITH ORDINALITY AS ref(seed, ordinal)
+           ON resource_id = seed->>'seedId' AND resource_version = (seed->>'seedVersion')::integer
+          AND sha256 = seed->>'sha256'
+        WHERE ${where} AND resource_kind = 'cognitiveSeeds' ORDER BY ordinal`,
+      [...pack, json(birth.seedRefs)],
+    );
+    return {
+      birth: { ...birth, seedProjectionHash: text(header, "seed_projection_hash") },
+      seedResources: resources.rows.map(seedResource),
+    };
   }
 
   async commitProjectionVerified(
@@ -525,84 +673,11 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
     const tenantId = authorization.tenantId;
     return this.transaction<ProvisionedWorld>(authorization, "ready", async () => {
       const current = await this.expectStatus(tenantId, caseId, "commitReady", "verified");
-      if (current.status === "ready") return this.readProvisioned(tenantId, caseId);
+      if (current.status === "ready") return readProvisionedWorld(this.client, tenantId, caseId);
       if (current.worldId === undefined)
         throw new TypeError(`provisioning case ${caseId} has no world`);
       await this.journal(input.journal);
-      // Birth-to-live handoff: the initial partition state covers the head WorldReady just reached.
-      const handedOff = await this.client.query(
-        `INSERT INTO clockgrove.partition_states
-           (tenant_id, world_id, timeline_id, partition_id, space_id, revision,
-            covered_head_sequence, simulation_time, document_version, document, document_hash,
-            state_hash)
-         SELECT head.tenant_id, head.world_id, head.timeline_id, head.partition_id, head.space_id,
-                $5::bigint, head.head_sequence, $6::bigint, $7, $8::jsonb, $9, $10
-           FROM clockgrove.timeline_partitions AS head
-          WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.partition_id = $3
-            AND head.space_id = $4
-         RETURNING partition_id`,
-        [
-          tenantId,
-          current.worldId,
-          live.partition.partitionId,
-          live.partition.spaceId,
-          live.state.revision.toString(),
-          live.state.simulationTime.toString(),
-          live.state.documentVersion,
-          json(live.state.document),
-          live.state.documentHash,
-          live.state.stateHash,
-        ],
-      );
-      if (handedOff.rows.length !== 1) {
-        throw new TypeError(
-          `world ${current.worldId} has no partition ${live.partition.partitionId}`,
-        );
-      }
-      const timelineId = input.journal.command.target.timelineId;
-      await insertStateRows(
-        this.client,
-        { tenantId, timelineId, partitionId: live.partition.partitionId },
-        live.state.rows,
-      );
-      // The partition's private cognition becomes its own record, written as the world owner.
-      const cognition = live.cognition;
-      if (cognition !== undefined)
-        await asWorldOwner(
-          this.client,
-          authorization,
-          { worldId: current.worldId, timelineId: input.journal.command.target.timelineId },
-          () =>
-            insertPartitionCognition(
-              this.client,
-              {
-                tenantId,
-                timelineId: input.journal.command.target.timelineId,
-                partitionId: live.partition.partitionId,
-              },
-              {
-                principalId: authorization.principalId,
-                commandId: input.journal.command.commandId,
-                authorityDecisionId: input.journal.authorityDecision.authorityDecisionId,
-              },
-              cognition,
-            ),
-        );
-      // The birth queue becomes the partition's pending schedule rows, scheduled by WorldReady.
-      await insertInitialSchedules(
-        this.client,
-        {
-          tenantId,
-          worldId: current.worldId,
-          timelineId: input.journal.command.target.timelineId,
-          partitionId: live.partition.partitionId,
-          spaceId: live.partition.spaceId,
-        },
-        live.state.schedules.map((schedule) => ({
-          ...schedule,
-          scheduledByCommandId: input.journal.command.commandId,
-        })),
-      );
+      await insertLivePartition(this.client, input.journal, live);
       await this.client.query(
         `UPDATE clockgrove.worlds SET lifecycle_status = 'ready'
           WHERE tenant_id = $1 AND world_id = $2`,
@@ -614,7 +689,7 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
           WHERE tenant_id = $1 AND case_id = $2`,
         [tenantId, caseId],
       );
-      return this.readProvisioned(tenantId, caseId);
+      return readProvisionedWorld(this.client, tenantId, caseId);
     });
   }
 
@@ -696,42 +771,6 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       status,
       seededCommands: integer(stored, "seeded_commands"),
       worldId: typeof worldId === "string" ? worldId : undefined,
-    };
-  }
-
-  private async readProvisioned(tenantId: string, caseId: string): Promise<ProvisionedWorld> {
-    const found = await this.client.query(
-      `SELECT provisioning_case.world_id, installation.installation_id, installation.pack_id,
-              installation.pack_version, installation.content_hash, birth.timeline_id,
-              world.lifecycle_status
-         FROM clockgrove_birth.provisioning_cases AS provisioning_case
-         JOIN clockgrove_birth.pack_installations AS installation
-           ON installation.tenant_id = provisioning_case.tenant_id
-          AND installation.case_id = provisioning_case.case_id
-         JOIN clockgrove_birth.world_birth_states AS birth
-           ON birth.tenant_id = provisioning_case.tenant_id
-          AND birth.world_id = provisioning_case.world_id
-          AND birth.birth_version = $3
-         JOIN clockgrove.worlds AS world
-           ON world.tenant_id = provisioning_case.tenant_id
-          AND world.world_id = provisioning_case.world_id
-        WHERE provisioning_case.tenant_id = $1 AND provisioning_case.case_id = $2`,
-      [tenantId, caseId, BIRTH_VERSION],
-    );
-    const stored = row(found.rows[0]);
-    if (text(stored, "lifecycle_status") !== "ready") {
-      throw new TypeError(`provisioning case ${caseId} is ready but its world is not`);
-    }
-    return {
-      tenantId,
-      caseId,
-      worldId: text(stored, "world_id"),
-      timelineId: text(stored, "timeline_id"),
-      installationId: text(stored, "installation_id"),
-      packId: text(stored, "pack_id"),
-      packVersion: text(stored, "pack_version"),
-      contentHash: text(stored, "content_hash"),
-      lifecycleStatus: "ready",
     };
   }
 

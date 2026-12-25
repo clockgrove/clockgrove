@@ -22,7 +22,7 @@ conversation fixture answers and no model key is needed.
   rock's own properties;
 - `playground.puddle`, a water holder the cube drinks from;
 - a scripted memory of the puddle for the cube (`cognition/memory.json`);
-- rule `playground.drizzle` (schedule trigger), emitting a weather command intent;
+- rule `playground.drizzle` ([schedule](../../docs/world-and-play.md#time) trigger), emitting a weather command intent;
 - clock and behaviour policies, and a `weather` random stream.
 
 The manifest lists no assets; a client that draws this world brings its own.

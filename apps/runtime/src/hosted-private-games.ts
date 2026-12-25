@@ -8,6 +8,13 @@ import { fromPlatform, now, toPlatform } from "./clock.js";
 import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
+import {
+  type ForgetGone,
+  type MediaDeskSettings,
+  type PrivateGameDesk,
+  privateGameDesk,
+  sweepMediaDesk,
+} from "./private-game-media.js";
 import { durableObjectGameSql, type GameStore, openGameStore } from "./private-game-store.js";
 import { openPrivateGames, type RefereePort, type TalkPort } from "./private-games.js";
 import {
@@ -33,7 +40,10 @@ export interface PrivateGameBucket {
 /** The Durable Object that plays one published definition's games, by its digest. */
 export type PrivateGameStub = (digest: string) => { fetch(request: Request): Promise<Response> };
 
-export interface PrivateGameEnvironment extends EngineEnvironment, RequestAdmissionEnvironment {
+export interface PrivateGameEnvironment
+  extends EngineEnvironment,
+    RequestAdmissionEnvironment,
+    MediaDeskSettings {
   readonly RUNTIME_ORIGIN?: string;
   readonly ASSETS_BUCKET?: PrivateGameBucket;
   /** The digest of the definition this Worker version serves; unset, it serves none. */
@@ -88,6 +98,7 @@ type Served = {
   readonly digest: string;
   readonly fetch: (request: Request) => Promise<Response>;
   readonly verify: CallerVerifier;
+  readonly forgetGone: ForgetGone;
 };
 
 /**
@@ -98,6 +109,7 @@ type Served = {
 export class PrivateGameHost {
   private served: Promise<Served | Response> | undefined;
   private opened: GameStore | undefined;
+  private readonly desk: PrivateGameDesk | undefined;
 
   constructor(
     private readonly state: {
@@ -124,7 +136,9 @@ export class PrivateGameHost {
      * undefined with models off, referee actions are refused `referee-off`.
      */
     private readonly referee?: (definition: PrivateGameDefinition) => RefereePort | undefined,
-  ) {}
+  ) {
+    this.desk = privateGameDesk(environment);
+  }
 
   private get store() {
     this.opened ??= openGameStore(durableObjectGameSql(this.state.storage), now);
@@ -132,21 +146,44 @@ export class PrivateGameHost {
   }
 
   /**
-   * Keeps an alarm at the next game's expiry, so expired games are retired on time even when no
-   * request reaches this definition's object again. A game's expiry only moves later, so an alarm
-   * already set no later than the next expiry stands; one that fires early sets the next.
+   * When the store next has work without a request: a game to retire, or something to erase or look
+   * up at the media desk. With no desk set up its work waits, so it wakes nothing.
+   */
+  private due(): number | undefined {
+    const expiry = this.store.expiry();
+    const desk = this.desk && this.store.media.next();
+    return expiry === undefined || desk === undefined ? (expiry ?? desk) : Math.min(expiry, desk);
+  }
+
+  /**
+   * Keeps an alarm at the next work due, so expired games are retired, and their files erased, on
+   * time even when no request reaches this definition's object again. An alarm already set no later
+   * than that stands; one that fires early sets the next.
    */
   private async schedule() {
-    const next = this.store.expiry();
+    const next = this.due();
     if (next === undefined) return;
     const alarm = await this.state.storage.getAlarm();
     if (alarm === null || fromPlatform(alarm) > next)
       await this.state.storage.setAlarm(toPlatform(next));
   }
 
-  /** The object's alarm: retire what expired and wait for the next expiry. */
+  /**
+   * The object's alarm: retire what expired, do the desk work that is due, and wait for the next. It
+   * needs only the settings and the store, so a superseded definition's object still erases; taking a
+   * thing out of a saved game needs the definition too, which waits if it can't be read.
+   */
   async alarm(): Promise<void> {
-    const next = this.store.expiry();
+    this.store.expiry();
+    if (this.desk) {
+      const digest = this.store.media.served();
+      if (digest !== undefined) this.served ??= this.open(digest);
+      const served = await this.served?.catch(() => undefined);
+      if (served === undefined || served instanceof Response) this.served = undefined;
+      const forget = served instanceof Response ? undefined : served?.forgetGone;
+      await sweepMediaDesk(this.store, this.desk, forget);
+    }
+    const next = this.due();
     if (next !== undefined) await this.state.storage.setAlarm(toPlatform(next));
   }
 
@@ -178,6 +215,7 @@ export class PrivateGameHost {
         ? (JSON.parse(env.TRUSTED_ISSUER_KEYS) as Record<string, string>)
         : {},
       environment: env.PROVIDER_ENVIRONMENT ?? "",
+      mediaDesk: this.desk,
       ...(this.personalDetails ? { personalDetails: this.personalDetails(definition) } : {}),
     });
     // No identity links, owner inspection, live cave choices or hint judge are hosted: owner-only
@@ -190,7 +228,8 @@ export class PrivateGameHost {
       undefined,
       this.talk?.(definition),
     );
-    return { digest, fetch, verify: verifyToken };
+    this.store.media.served(digest);
+    return { digest, fetch, verify: verifyToken, forgetGone: games.forgetGone };
   }
 
   async fetch(request: Request): Promise<Response> {

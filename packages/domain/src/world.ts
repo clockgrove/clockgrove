@@ -187,6 +187,7 @@ import {
   type WellbeingPolicy,
   type WellbeingState,
 } from "./wellbeing/wellbeing.js";
+import { isWorkAction, validateWorkPolicy, type WorkActionKind } from "./work.js";
 import {
   type ProcessCommandEventData,
   validateWorldProcesses,
@@ -258,7 +259,8 @@ export interface RoutineAction {
     | "play"
     | "investigate"
     | "leave-den"
-    | "return-den";
+    | "return-den"
+    | WorkActionKind;
   readonly targetObjectId?: ObjectId;
 }
 
@@ -699,6 +701,8 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
         "decision interval plus timing jitter exceeds simulation-time range",
       );
   }
+  if (policy.utility !== undefined && Object.hasOwn(policy.utility, "work"))
+    validateWorkPolicy(policy.utility.work, policy);
   if (Object.hasOwn(policy, "lifecycle"))
     validateLifecyclePolicy(policy.lifecycle, policy.wellbeing);
   const familySafety = policy.utility?.familySafety;
@@ -768,6 +772,13 @@ function validateOwnedPart<T>(value: T, validate: (value: T) => unknown): void {
   }
 }
 
+/** A pending promise was made by `time` and is not past its deadline. */
+function validatePromisesAt(promises: readonly WorldPromise[], time: SimTimeMs): void {
+  for (const [index, promise] of promises.entries())
+    if (promise.createdAt > time || promise.deadline < time)
+      throw new DomainValidationError(`state.promises[${index}].deadline`, "invalid promise");
+}
+
 export function validateWorldState(state: WorldState): void {
   if (validatedOwnedStates.has(state)) return;
   requireVersion(state.schemaVersion, "state.schemaVersion");
@@ -787,12 +798,11 @@ export function validateWorldState(state: WorldState): void {
         validateWorldPromise(promise, index);
         if (ownedFrozenValues.has(promise)) validatedPromises.add(promise);
       }
-      if (promise.createdAt > state.simulationTime || promise.deadline < state.simulationTime)
-        throw new DomainValidationError(`state.promises[${index}].deadline`, "invalid promise");
       if (ids.has(promise.promiseId))
         throw new DomainValidationError(`state.promises[${index}].promiseId`, "invalid promise");
       ids.add(promise.promiseId);
     }
+    validatePromisesAt(state.promises!, state.simulationTime);
   }
   if (Object.hasOwn(state, "confrontations")) validateConfrontationState(state.confrontations);
   if (Object.hasOwn(state, "confrontationMemories"))
@@ -1094,8 +1104,14 @@ function ownedSortedEntities(entities: WorldState["entities"]): WorldState["enti
   return entities;
 }
 
-export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldState {
-  validateWorldState(state);
+/** The state's revision and time after `event`, whose own fields are checked against the state's. */
+function advancedBy(
+  state: Pick<
+    WorldState,
+    "tenantId" | "worldId" | "timelineId" | "partitionId" | "revision" | "simulationTime"
+  >,
+  event: WorldEvent,
+): Pick<WorldState, "revision" | "simulationTime"> {
   if (event.schemaVersion !== worldEventVersion(event.type))
     throw new DomainValidationError("event.schemaVersion", "unsupported schema version");
   for (const key of ["tenantId", "worldId", "timelineId", "partitionId"] as const) {
@@ -1112,11 +1128,40 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     requireName(name, "event.policyVersions.key");
     requireName(version, `event.policyVersions.${name}`);
   }
-  const advanced = {
-    ...state,
-    revision: state.revision + 1n,
-    simulationTime: event.simulationTime,
-  };
+  return { revision: state.revision + 1n, simulationTime: event.simulationTime };
+}
+
+function requireNoPayload(event: WorldEvent): void {
+  if (Object.keys(event.payload).length !== 0)
+    throw new DomainValidationError("event.payload", "time advance has no payload fields");
+}
+
+/**
+ * What `time.advanced` changes of a state, from the state's own fields alone: time moving on changes
+ * no thing or record, and only an open promise is bounded by it. `reduceWorldEvent` gives the same.
+ */
+export function advanceWorldClock(
+  state: Pick<
+    WorldState,
+    | "tenantId"
+    | "worldId"
+    | "timelineId"
+    | "partitionId"
+    | "revision"
+    | "simulationTime"
+    | "promises"
+  >,
+  event: Extract<WorldEvent, { type: "time.advanced" }>,
+): Pick<WorldState, "revision" | "simulationTime"> {
+  const advanced = advancedBy(state, event);
+  requireNoPayload(event);
+  validatePromisesAt(state.promises ?? [], advanced.simulationTime);
+  return advanced;
+}
+
+export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldState {
+  validateWorldState(state);
+  const advanced = { ...state, ...advancedBy(state, event) };
   switch (event.type) {
     case "confrontation.started":
     case "confrontation.opened":
@@ -1346,11 +1391,11 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     case "trade.offered": {
       const payload = event.payload;
       requireEntity(state, payload.actorId as ObjectId);
-      requireEntity(state, payload.toActorId as ObjectId);
+      if ("toActorId" in payload) requireEntity(state, payload.toActorId as ObjectId);
       if (
         state.trades === undefined ||
         state.trades.some((entry) => entry.tradeId === payload.tradeId) ||
-        payload.actorId === payload.toActorId ||
+        ("toActorId" in payload && payload.actorId === payload.toActorId) ||
         event.attribution.effectiveActorId !== payload.actorId
       )
         throw new DomainValidationError("event.tradeId", "invalid trade offer");
@@ -1359,10 +1404,11 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       return createWorldState({ ...advanced, trades });
     }
     case "trade.settled":
+    case "trade.declined":
     case "trade.withdrawn": {
       const payload = event.payload;
       const open = state.trades?.find((entry) => entry.tradeId === payload.tradeId);
-      const settled = event.type === "trade.settled" ? event.payload : undefined;
+      const settled = event.type === "trade.withdrawn" ? undefined : event.payload;
       const party =
         settled === undefined
           ? open !== undefined && "actorId" in open && open.actorId === payload.actorId
@@ -1659,8 +1705,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       });
     }
     case "time.advanced":
-      if (Object.keys(event.payload).length !== 0)
-        throw new DomainValidationError("event.payload", "time advance has no payload fields");
+      requireNoPayload(event);
       return createWorldState(advanced);
     case "object.created":
       if (
@@ -2536,7 +2581,19 @@ export function replayWorldEvents(state: WorldState, events: readonly WorldEvent
 }
 
 function requireEntity(state: WorldState, objectId: ObjectId): WorldEntity {
-  const entity = state.entities.find((candidate) => candidate.objectId === objectId);
+  // A canonical state lists its entities by id, so look there first.
+  let low = 0;
+  let high = state.entities.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (state.entities[middle]!.objectId < objectId) low = middle + 1;
+    else high = middle;
+  }
+  const at = state.entities[low];
+  const entity =
+    at?.objectId === objectId
+      ? at
+      : state.entities.find((candidate) => candidate.objectId === objectId);
   if (entity === undefined)
     throw new DomainValidationError("objectId", "does not reference a declared entity");
   return entity;
@@ -2637,7 +2694,21 @@ function validateAction(state: WorldState, entity: WorldEntity, action: RoutineA
         "action.targetObjectId",
         "routine destination must be a non-actor object in the same frame",
       );
-  } else if (["stay", "rest", "groom", "play"].includes(action.kind)) {
+  } else if (isWorkAction(action.kind) && action.kind !== "trade") {
+    if (action.targetObjectId === undefined)
+      throw new DomainValidationError("action.targetObjectId", "work names what it is done to");
+    const target = requireEntity(state, action.targetObjectId);
+    const kind = action.kind === "draw-water" ? "water" : "food";
+    if (
+      target.needs !== undefined ||
+      target.spaceId !== entity.spaceId ||
+      target.resource?.kind !== kind
+    )
+      throw new DomainValidationError(
+        "action.targetObjectId",
+        `${action.kind} must reference a ${kind} holder in the same space`,
+      );
+  } else if (["stay", "rest", "groom", "play", "trade"].includes(action.kind)) {
     if (action.targetObjectId !== undefined)
       throw new DomainValidationError(
         "action.targetObjectId",

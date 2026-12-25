@@ -1,10 +1,11 @@
-import { mkdtemp } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openBlobStore } from "@clockgrove/grovestore";
 import { decodeJwt } from "jose";
 import { type DefaultTreeAdapterTypes, parse } from "parse5";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { grovePageAnswers } from "../src/keep.js";
 import { REFUSAL_REASONS } from "../src/refusals.js";
 import { answerState, describe as describePage, readTicket, say } from "../src/upload/say.js";
@@ -144,22 +145,22 @@ describe("the upload page works once for one player, says what happens and holds
     };
     const ticket = await desk.worldTicket({ kind: "sound", mode: "invited" });
     const jti = decodeJwt(ticket).jti as string;
-    expect(await answer(await desk.answerRequest(jti))).toEqual({
-      status: 200,
-      body: { status: "waiting" },
-    });
+    const before = await answer(await desk.answerRequest(jti));
+    const { item } = before.body as { item: string };
+    expect(before).toEqual({ status: 200, body: { status: "waiting", item } });
 
     const passed = await upload(ticket, sound);
     expect(passed.status).toBe(200);
-    const { receipt } = (await passed.json()) as { receipt: string };
+    const { receipt, ...sent } = (await passed.json()) as { receipt: string; item: string };
+    // The world knew the item's id from the ticket alone, before anything was sent.
+    expect(sent.item).toBe(item);
     expect(await answer(await desk.answerRequest(jti))).toEqual({
       status: 200,
-      body: { status: "passed", receipt },
+      body: { status: "passed", item, receipt },
     });
     // Another player of the world learns nothing of it; a request the world didn't sign is refused.
-    expect((await answer(await desk.answerRequest(jti, "player-8"))).body).toEqual({
-      status: "waiting",
-    });
+    const { body: another } = await answer(await desk.answerRequest(jti, "player-8"));
+    expect(another).toEqual({ status: "waiting", item: expect.not.stringMatching(item) });
     expect(await answer(await desk.answerRequest(jti, undefined, true))).toEqual({
       status: 401,
       body: { error: "invalid-request" },
@@ -168,12 +169,39 @@ describe("the upload page works once for one player, says what happens and holds
     expect((await upload(ticket, sound)).status).toBe(401);
     expect((await answer(await desk.answerRequest(jti))).body).toEqual({
       status: "passed",
+      item,
       receipt,
     });
+
+    // Erasing the item erases its kept answer too, whose receipt holds the words.
+    const erase = async (id: string) =>
+      (
+        await fetch(`${desk.url}/erase`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${await desk.worldRequest("erase", id)}` },
+        })
+      ).json();
+    expect(await erase(item)).toEqual({ erased: true });
+    expect((await answer(await desk.answerRequest(jti))).body).toEqual({ status: "waiting", item });
+
+    // A file sent straight to the desk has no answer kept, but its ticket still names its item.
+    const straight = await desk.worldTicket({ kind: "sound", mode: "invited" });
+    const direct = await fetch(`${desk.url}/intake`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${straight}` },
+      body: sound.slice(),
+    });
+    const { item: lost } = (await direct.json()) as { item: string };
+    const named = await answer(await desk.answerRequest(decodeJwt(straight).jti as string));
+    expect(named.body).toEqual({ status: "waiting", item: lost });
+    expect(desk.items.has(lost)).toBe(true);
+    await erase(lost);
+    expect(desk.items.size).toBe(0);
 
     const other = await desk.worldTicket({ kind: "sound", mode: "invited" });
     expect((await upload(other, new Uint8Array(64))).status).toBe(415);
     expect((await answer(await desk.answerRequest(decodeJwt(other).jti as string))).body).toEqual({
+      item: expect.any(String),
       status: "refused",
       category: "unsupported-type",
       reason: REFUSAL_REASONS["unsupported-type"],
@@ -207,6 +235,7 @@ describe("the upload page works once for one player, says what happens and holds
       },
     });
     expect(await read.json()).toEqual({
+      item: expect.any(String),
       status: "refused",
       category: "bad-language",
       reason: REFUSAL_REASONS["bad-language"],
@@ -222,7 +251,8 @@ describe("the upload page works once for one player, says what happens and holds
           if (answer.status === "passed") throw new Error("the store is out");
           await kept.record(answer, untilMs);
         },
-        read: (ticket, atMs) => kept.read(ticket, atMs),
+        read: (item, atMs) => kept.read(item, atMs),
+        erase: (item) => kept.erase(item),
       },
     });
     const ticket = await desk.worldTicket({ kind: "sound", mode: "invited" });
@@ -232,7 +262,8 @@ describe("the upload page works once for one player, says what happens and holds
       body: sound.slice(),
     });
     expect(response.status).toBe(503);
-    expect(await kept.read(decodeJwt(ticket).jti as string, Date.now())).toMatchObject({
+    const request = await desk.answerRequest(decodeJwt(ticket).jti as string);
+    expect(await desk.desk.pageAnswer(request)).toMatchObject({
       status: "refused",
       category: "check-failed",
     });
@@ -240,19 +271,32 @@ describe("the upload page works once for one player, says what happens and holds
     await desk.close();
   });
 
-  it("keeps answers in the owner's store across restarts until they expire", async () => {
-    const store = await openBlobStore(`file://${await mkdtemp(join(tmpdir(), "answers-"))}`);
-    const answer = {
-      ticket: "ticket-1",
-      world: "wickerfold",
-      sender: "player-7",
-      status: "passed",
-      receipt: "receipt",
-    } as const;
+  it("keeps answers in the owner's store across restarts until they expire or are erased", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "answers-"));
+    const store = await openBlobStore(`file://${folder}`);
+    const item = randomUUID();
+    const answer = { item, status: "passed", receipt: "PLANTED-RECEIPT" } as const;
     const until = Date.now() + 60_000;
     await grovePageAnswers(store).record(answer, until);
-    expect(await grovePageAnswers(store).read("ticket-1", Date.now())).toEqual(answer);
-    expect(await grovePageAnswers(store).read("ticket-2", Date.now())).toBeUndefined();
-    expect(await grovePageAnswers(store).read("ticket-1", until)).toBeUndefined();
+    expect(await grovePageAnswers(store).read(item, Date.now())).toEqual(answer);
+    expect(await grovePageAnswers(store).read(randomUUID(), Date.now())).toBeUndefined();
+    expect(await grovePageAnswers(store).read(item, until)).toBeUndefined();
+
+    const holding = async () => {
+      const files = await readdir(folder, { recursive: true, withFileTypes: true });
+      const bytes = await Promise.all(
+        files
+          .filter((file) => file.isFile())
+          .map((file) => readFile(join(file.parentPath, file.name))),
+      );
+      return bytes.filter((found) => found.includes("PLANTED-RECEIPT")).length;
+    };
+    expect(await holding()).toBe(1);
+    // An erase that failed once its bytes were gone is done again, and one of nothing is no failure.
+    vi.spyOn(store, "has").mockRejectedValueOnce(new Error("the store is out"));
+    await expect(grovePageAnswers(store).erase(item)).rejects.toThrow("the store is out");
+    for (const _ of [1, 2]) await grovePageAnswers(store).erase(item);
+    expect(await holding()).toBe(0);
+    expect(await grovePageAnswers(store).read(item, Date.now())).toBeUndefined();
   });
 });

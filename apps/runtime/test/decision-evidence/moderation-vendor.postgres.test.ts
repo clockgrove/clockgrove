@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 5.5
+// test-claim: Vendors receive only a stable per-principal safety identifier; a provider block is
+//   never routed around and opens a provider_block case
+
 import { createHmac } from "node:crypto";
 import { decodeConversationSession, decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlModerationCases } from "@clockgrove/persistence";

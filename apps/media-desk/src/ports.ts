@@ -223,6 +223,11 @@ export interface KeptItem {
   readonly kind: MediaKind;
   readonly contentType: "image/jpeg" | "audio/mp4";
 }
+/** Whose a kept item is: the world whose ticket it came with (its `iss`), and the ticket's sender. */
+export interface ItemOrigin {
+  readonly world: string;
+  readonly sender: string;
+}
 /** An unfinished item in the store's holding place, with when the store wrote it (ms epoch). */
 export interface HeldItem {
   readonly id: string;
@@ -235,9 +240,9 @@ export interface HeldItem {
 export interface Keeper {
   /**
    * Writes under `id` into the holding place. `id` is a random id the desk chose before the write,
-   * so whatever happens to the answer the desk can always erase by it.
+   * so whatever happens to the answer the desk can always erase by it. `origin` is kept with it.
    */
-  keep(id: string, kind: MediaKind, bytes: Uint8Array): Promise<KeptItem>;
+  keep(id: string, kind: MediaKind, bytes: Uint8Array, origin?: ItemOrigin): Promise<KeptItem>;
   /**
    * Makes a held item a kept item; the desk calls it after the receipt is signed and saved. It is
    * a conditional commit: it makes a kept item only if the held item is still there at the moment
@@ -262,6 +267,13 @@ export interface Keeper {
    * once the store confirms nothing is held under `id`.
    */
   eraseHeld(id: string): Promise<void>;
+  /** Whose the finished item is: `unknown` for one kept without it; undefined when there is none. */
+  origin(id: string): Promise<ItemOrigin | "unknown" | undefined>;
+  /**
+   * Whether the store still keeps a finished item under `id`, its file included. It answers false
+   * only on the store's own word: a store that can't answer rejects.
+   */
+  has(id: string): Promise<boolean>;
   /** A short-lived link to a finished item; undefined for an unfinished or missing id. */
   link(id: string): Promise<{ readonly url: string; readonly expiresInS: number } | undefined>;
   /**

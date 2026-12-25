@@ -1,3 +1,5 @@
+import { WORK_ACTION_KINDS } from "@clockgrove/domain";
+
 /** Versioned candidate kinds and scorer of the RW-0108b utility registry. */
 export const UTILITY_SCORER = "clockgrove.routine-utility";
 export const UTILITY_SCORER_VERSION = 1;
@@ -12,6 +14,7 @@ export const UTILITY_CANDIDATE_KINDS = Object.freeze([
   "investigate",
   "leave-den",
   "return-den",
+  ...WORK_ACTION_KINDS,
 ] as const);
 export const UTILITY_CANDIDATE_VERSION = 1;
 

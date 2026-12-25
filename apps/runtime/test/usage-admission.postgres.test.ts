@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 3
+// test-claim: Asks before a tool call once per call and records a refused one's cause on its step
+//   and event
+
 import type { ConversationParticipant, TurnFiber } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, type UsageBudget } from "@clockgrove/contracts";
 import {

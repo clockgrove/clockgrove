@@ -22,13 +22,6 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
 } from "./canonical-node.js";
-import {
-  VISITOR_HEARING,
-  VISITOR_MEDIA,
-  VISITOR_REFEREE,
-  VISITOR_SPEECH,
-  VISITOR_USE,
-} from "./event-registry.js";
 import type { JournalRangeReader, StoredEvent } from "./journal-reader.js";
 import { type PartitionReplayPorts, replayReached, replayToSequence } from "./partition-replay.js";
 import type {
@@ -38,7 +31,9 @@ import type {
   RuntimeAuthorizationContext,
 } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
-import { mediaReceipt, speechReceipt } from "./visitor-command.js";
+import { VISITOR_HEARING } from "./visitor/events.js";
+import { VISITOR_REFEREE, VISITOR_USE } from "./visitor/families.js";
+import { visitorReceipt } from "./visitor/registered.js";
 import type { WorldPartitionScope } from "./world-command.js";
 
 /** The receipt without its event IDs; `result` only when the ceiling admits `public_scene`. */
@@ -374,21 +369,14 @@ export async function inspectCommand(
   const { committedEventIds: _eventIds, result, ...identity } = receipt;
   // The stored result embeds a second copy of every committed event. Speech and found media reach
   // others only through the perception feed's room, darkness and modality checks.
-  const speech = events.some(
-    (event) => event.type === VISITOR_SPEECH || event.type === VISITOR_MEDIA,
-  );
+  const shown = events.map(visitorReceipt);
+  const speech = shown.some((event, index) => event !== events[index]);
   return {
     evidence: COMMAND_VIEW_EVIDENCE,
     receipt:
       scene && !partial && !speech && result !== undefined ? { ...identity, result } : identity,
     ...(decision === undefined ? {} : { decision }),
-    events: events.map((event) =>
-      event.type === VISITOR_SPEECH
-        ? speechReceipt(event)
-        : event.type === VISITOR_MEDIA
-          ? mediaReceipt(event)
-          : event,
-    ),
+    events: shown,
     ...(scene ? { decisionTraces: retainedTraces(commandId, receipt.result) } : {}),
     schedules,
     dispatches: links.dispatches,

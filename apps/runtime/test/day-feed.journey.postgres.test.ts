@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: A past in-world day's ranked public PostgreSQL HTTP feed cites that day's events,
+//   stays stable and refuses unreached days and dayless worlds.
+
 import { executeWorldCommand, type PartitionScope } from "@clockgrove/application";
 import { decodeWorldDayFeed } from "@clockgrove/contracts";
 import { WORLD_FEED_EVENT_TYPES } from "@clockgrove/domain";

@@ -40,7 +40,7 @@ opt-out and whether the sender has confirmed.
 - A `password` or `government_id` hit is refused, in every space, with or without opt-out.
 - With no confirmable hit, or when the world opted out, the message is allowed.
 - In a space open to strangers, a confirmable hit is refused.
-- Among invited players, a confirmable hit asks the sender to confirm once. The confirmed resend
+- Among [invited](../world-and-play.md#invitation) players, a confirmable hit asks the sender to confirm once. The confirmed resend
   is allowed.
 
 ## The example set
@@ -77,7 +77,7 @@ not in the generated form still wait: the command ID names what others are deliv
 
 ### Private games
 
-`POST /v1/private-games/{gameId}/act` ([private games](private-games.md#play)) uses the same
+`POST /v1/private-games/{gameId}/act` ([private games](private-games/actions.md)) uses the same
 door: the same verdict, deadline, usage admission, opt-out, answers, tickets and correction. After
 the sensitive-text screen and the body's validation, and before any referee call, store write or
 call record, it holds `say` and `whisper` text and a `talk` topic in a game with more than one
@@ -139,7 +139,7 @@ ignored and the text is judged as usual.
 
 The ticket travels with the clients' calls: `personalDetailsTicket` in the TypeScript client's
 `say`, `talk`, `sayVisitor`, `emoteVisitor` and `whisperVisitor` options, whose refusal carries
-`personalDetails`; `ticket` on the guest tools `shared_say`, `shared_emote`, `shared_whisper` and
+`personalDetails`; `ticket` on the guest tools `shared_say`, `shared_emote`, `shared_whisper`, `shared_talk` and
 `shared_commons`; `ticket` on the guest MCP's private-game `act`; and `personalDetailsTicket` beside the command
 in the world MCP's `command_submit`. The guest and MCP tools answer the hit's fields with
 `code: "personal-details"`. A keyed guest action keeps its command's strings (text, an exit, an id

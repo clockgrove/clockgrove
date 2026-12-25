@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 11.4
+// test-claim: A funded pond uses installed assets and preserves physical stock accounting when
+//   holders change type or retire
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import type { WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { applyBranchChangeset } from "../src/branch-changesets.js";

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1.1
+// test-claim: A talk turn's scene.reference picks are stored with its fiber, so an owner rebuilt
+//   between the tool call and the next model step reuses them: one decision per turn.
+
 import type { ConversationParticipant, TurnFiber } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { ScriptedDecider } from "@clockgrove/model-gateway";

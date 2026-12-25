@@ -1,3 +1,11 @@
+// test-tier: 2
+// test-seconds: 367.1
+// test-claim: Hot-space, busy-place, inline catch-up and catch-up-storm load curves stay measurable
+//   through the native owner
+// test-reason: The Wave 3 load curves: nightly. pnpm run qualify:wave3:load-curves with the busy
+//   place took 311.7 and 367.0 s on a shared host, the slower rounded up; the independently
+//   calibrated 600-second base deadline in scripts/ci/qualify-wave3-load-curves.mjs is unchanged.
+
 import { setTimeout as delay } from "node:timers/promises";
 import {
   DUE_WORK_ADVANCE_BUDGET,

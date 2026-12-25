@@ -42,12 +42,14 @@ export * from "./postgres-ingestion.js";
 export * from "./postgres-inspector-audit.js";
 export * from "./postgres-journal.js";
 export * from "./postgres-journal-range.js";
+export * from "./postgres-kept-worlds.js";
 export * from "./postgres-lifecycle-workflows.js";
 export * from "./postgres-mcp-bindings.js";
 export * from "./postgres-mcp-installations.js";
 export * from "./postgres-mcp-read-admission.js";
 export * from "./postgres-mcp-secrets.js";
 export * from "./postgres-mcp-write-admission.js";
+export * from "./postgres-media-gone.js";
 export * from "./postgres-moderation-cases.js";
 export * from "./postgres-moderation-retention.js";
 export * from "./postgres-moderation-review.js";
@@ -57,6 +59,11 @@ export * from "./postgres-object-history.js";
 export * from "./postgres-partition-cognition.js";
 export * from "./postgres-perceptions.js";
 export * from "./postgres-pilot-budget.js";
+export {
+  type GlancedPlace,
+  LookedPlace,
+  type PlaceGlance,
+} from "./postgres-place-glance.js";
 export * from "./postgres-place-journal.js";
 export * from "./postgres-policy-bindings.js";
 export * from "./postgres-policy-retirements.js";
@@ -109,7 +116,12 @@ export * from "./postgres-world-graph.js";
 export * from "./postgres-world-mcp-admission.js";
 export * from "./postgres-world-modes.js";
 export * from "./postgres-world-owner.js";
-export * from "./postgres-world-provisioning.js";
+export {
+  PostgreSqlWorldProvisioningStore,
+  type PostgreSqlWorldProvisioningTestHooks,
+  ProvisioningFaultInjectedError,
+  type ProvisioningFaultPoint,
+} from "./postgres-world-provisioning.js";
 export * from "./r2-bucket.js";
 export * as postgresSchema from "./schema.js";
 export * from "./trace-context.js";

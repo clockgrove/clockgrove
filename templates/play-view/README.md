@@ -3,7 +3,7 @@
 From the repository root with workspace dependencies installed, run
 `node templates/play-view/build.mjs dist/play`. Serve the generated directory at
 `/play/` on the same origin as the world's guest `/mcp` endpoint. Open `/play/`
-to start a guest game. Each reload starts a new game.
+to start a [guest](../../docs/world-and-play.md#player) game. Each reload starts a new game.
 
 [The page](index.html) loads [the entry point](main.ts), which uses the MCP client
 SDK to show the opening and suggestions. Tap a suggestion to send its typed action.

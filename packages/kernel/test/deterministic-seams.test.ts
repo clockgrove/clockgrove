@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Simulation time accepts only the 63-bit non-negative range and rejects non-bigint
+//   values without coercion
+
 import { describe, expect, it } from "vitest";
 import { injectSimulationTime, simulationTimeMs } from "../src/index.js";
 

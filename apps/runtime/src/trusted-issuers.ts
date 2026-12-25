@@ -543,6 +543,12 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
       : token;
   }
 
+  /** What the world reads of a token's mapped claims, its role say; no identity link required. */
+  async facts(credential: string): Promise<EngineFacts> {
+    const { issuer, token } = await this.verified(credential);
+    return issuer.callerKind === "service" ? {} : engineFacts(token.claims, issuer.claims);
+  }
+
   private async verified(credential: string) {
     const issuer = this.byIssuer.get(claimedIssuer(credential));
     if (issuer === undefined) throw new TokenRefusedError("unknown-issuer");

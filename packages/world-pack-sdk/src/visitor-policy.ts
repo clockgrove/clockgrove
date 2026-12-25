@@ -9,13 +9,10 @@ import {
 import { parseBringing } from "./bringing-policy.js";
 import { type CommonsPolicy, parseCommonsPolicy } from "./commons-policy.js";
 import { fail } from "./errors.js";
-import {
-  characterEntityMovable,
-  movableCharacterMessage,
-  type PrivateGameRules,
-  parseGame,
-  uses,
-} from "./game.js";
+import { uses } from "./game/acts.js";
+import type { PrivateGameRules } from "./game/subject.js";
+import { characterEntityMovable, movableCharacterMessage } from "./game/subjects/characters.js";
+import { parseGame } from "./game.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
 import { validatePhrase } from "./perception-description.js";
 import { deepFreeze } from "./validation/collections.js";
@@ -54,6 +51,8 @@ interface VisitorEntity extends Description {
   readonly irreversible?: boolean;
   readonly irreversibleUses?: readonly ObjectUse[];
   readonly media?: FoundMedia;
+  /** A resident's plain answer to a guest who talks to it when it has no other. */
+  readonly unavailable?: string;
 }
 
 interface FoundMedia {
@@ -172,6 +171,8 @@ export interface VisitorPolicy {
   readonly opening?: string;
   /** Lets guests with no account join the shared space through the world's own `/mcp`. */
   readonly sharedGuests?: boolean;
+  /** How many visitors may have a place in the world at once; absent, any number. */
+  readonly maximumPlayers?: number;
   /** What a body carries depends on its hands, its strength and the thing; absent leaves it out. */
   readonly carrying?: true;
   readonly spaces: readonly (Description & {
@@ -274,10 +275,26 @@ function description(record: Rec, path: string, ids: Set<string>): Description {
   };
 }
 
+// Said aloud as one line of visitor speech, which the runtime takes up to 512 characters of.
+const SPOKEN_LINE_LIMIT = 500;
+
+function spokenLine(value: unknown, path: string): string {
+  const line = text(value, path, "INVALID_POLICY");
+  if (line.trim() === "" || line.length > SPOKEN_LINE_LIMIT || line.includes("\u0000"))
+    fail("INVALID_POLICY", path, `expected 1 to ${SPOKEN_LINE_LIMIT} characters`);
+  return line;
+}
+
 function carrying(value: unknown, path: string): true {
   if (value !== true)
     fail("INVALID_POLICY", `${path}.carrying`, "expected true; omit carrying otherwise");
   return true;
+}
+
+function maximumPlayers(value: unknown, path: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 1024)
+    return fail("INVALID_POLICY", path, "expected an integer from 1 to 1024");
+  return value;
 }
 
 function flag(value: unknown, path: string) {
@@ -470,6 +487,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     [
       "opening",
       "sharedGuests",
+      "maximumPlayers",
       "carrying",
       "mobility",
       "commons",
@@ -576,6 +594,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         "proper",
         "article",
         "media",
+        "unavailable",
       ],
       at,
       "INVALID_POLICY",
@@ -612,6 +631,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         ? { visitorUses: actionList(entity.visitorUses, `${at}.visitorUses`, targetUses ?? []) }
         : {}),
       ...(Object.hasOwn(entity, "media") ? { media: foundMedia(entity.media, `${at}.media`) } : {}),
+      ...(Object.hasOwn(entity, "unavailable")
+        ? { unavailable: spokenLine(entity.unavailable, `${at}.unavailable`) }
+        : {}),
     };
   });
   entities.forEach((entity, i) => {
@@ -648,6 +670,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     entrySpaceId,
     ...(opening !== undefined && { opening }),
     ...(sharedGuests !== undefined && { sharedGuests }),
+    ...(Object.hasOwn(policy, "maximumPlayers") && {
+      maximumPlayers: maximumPlayers(policy.maximumPlayers, `${path}.maximumPlayers`),
+    }),
     ...(Object.hasOwn(policy, "carrying") && { carrying: carrying(policy.carrying, path) }),
     spaces,
     entities,

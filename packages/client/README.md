@@ -153,7 +153,7 @@ world.kill("SIGTERM"); // wait for its exit (code 0) before starting the next wo
 
 - **Owner controls.** With `owner.credential`, an owner tool manages MCP servers (`POST {origin}/v1/runtime/mcp/<action>`) and effect approvals (`POST {origin}/v1/runtime/effects/<action>`). Their request and answer shapes and decoders are exported (`McpBindRequest`, `decodeMcpInstallationsAnswer`, `EffectDecisionRequest`, `decodeEffectApprovalsAnswer`, etc., from `packages/contracts/src/owner-controls.ts`). The world reaches only its own deterministic MCP server, so tests need no network.
 - **Scenarios.** `--scenario <name>` starts the world in a state the pack names (`runs`, `grants`, `conversations`, `approvals`, `research` in the fixture world). See [local world scenarios](../../docs/runbooks/runtime.md#local-world-scenarios).
-- **Clock.** The world starts paused. The owner advances one space at a time with `POST {origin}/v1/runtime/clock/advance` and `{ ...scope, spanMs }`, or the repeat-safe `{ ...scope, throughMs }`; the watching `SceneProjectionClient` receives patches. See [local world clock](../../docs/runbooks/runtime.md#local-world-clock).
+- **[Clock](../../docs/world-and-play.md#time).** The world starts paused. The owner advances one space at a time with `POST {origin}/v1/runtime/clock/advance` and `{ ...scope, spanMs }`, or the repeat-safe `{ ...scope, throughMs }`; the watching `SceneProjectionClient` receives patches. See [local world clock](../../docs/runbooks/runtime.md#local-world-clock).
 
 ## Play a private game
 
@@ -167,15 +167,15 @@ const next = await games.act(answer.gameId, token, { kind: "move", exit: "north"
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
 
-A program that plays for guests starts and resumes games over [`/mcp`](../../docs/protocols/private-games.md#programs-that-play-for-guests), not through this client.
+A program that plays for guests starts and resumes games over [`/mcp`](../../docs/protocols/private-games/programs.md), not through this client.
 
-Trusted visitors: `start(token)`. Leaders `invite`/`withdrawInvitation`/`remove`; anyone `leave`s; `join(invitation, {name})` mirrors `start`. [Another app](../../docs/protocols/private-games.md#carry-on-in-another-app): `pass(gameId, token)`, `carryOn(pass)`.
+Trusted visitors: `start(token)`. Leaders `invite`/`withdrawInvitation`/`remove`; anyone `leave`s; `join(invitation, {name})` mirrors `start`. [Another app](../../docs/protocols/private-games/carry-on.md): `pass(gameId, token)`, `carryOn(pass)`.
 
-[Players see only their perceptions](../../docs/protocols/private-games.md). `whyEvent`/`whyRefusal` take one-based positions. Newer codes set `unknownCode: true`; HTTP errors throw `ApiRefusal`.
+[Players see only their perceptions](../../docs/protocols/private-games/perceptions.md). `whyEvent`/`whyRefusal` take one-based positions. Newer codes set `unknownCode: true`; HTTP errors throw `ApiRefusal`.
 
 Answers add `people`, `speech`, `explanations` (`whyDecisions`), AI-disclosed `ruling` (`decodeRefereeRuling`). Actions: `talk`, `say`, `give`, `wait`, `deposit`, `referee`; `visitorRequest` builds `use`/`referee`. `perceptions` long-polls; a game someone joined: `recall`.
 
-[Client calls](../../docs/protocols/private-games.md#client-calls) cover `recordCall`, `completeCall`, owner-only `calls`. Responses expose `callSequence`.
+[Client calls](../../docs/protocols/private-games/client-calls.md) cover `recordCall`, `completeCall`, owner-only `calls`. Responses expose `callSequence`.
 
 ## Re-run a recorded model call
 

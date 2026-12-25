@@ -102,7 +102,7 @@ evidence's sources, `acquisition` `direct-perception`, `epistemic` `direct` and 
 
 ## Decay
 
-`decayRelationship(history, until, policy, scope)` uses simulation time only. From the latest
+`decayRelationship(history, until, policy, scope)` uses [simulation time](../../../docs/world-and-play.md#time) only. From the latest
 revision `L`, while `L`'s magnitude is above 0 and `L.simulationTime + decayIntervalMs <= until`,
 it makes a `decay` revision at that time:
 

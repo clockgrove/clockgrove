@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 19.2
+// test-claim: An actor governs its own subscriptions, intentions, perception, self-inspection and
+//   documents through its model
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { createHash } from "node:crypto";
 import {
   type ActivationAddress,

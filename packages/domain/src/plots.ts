@@ -176,6 +176,14 @@ type VisitorPlotAct =
       uses: readonly PlotUse[];
     }>
   | Readonly<{
+      action: "plot-allow";
+      personaId: string;
+      plotId: string;
+      /** The grower asked to help, whose grant this sets; empty `uses` ends it. */
+      helperActorId: string;
+      uses: readonly PlotUse[];
+    }>
+  | Readonly<{
       action: "plot-water";
       personaId: string;
       plotId: string;
@@ -376,9 +384,10 @@ export function plotDisagreement(
     const open = plot.ownerActorId === undefined;
     if (open ? cursor.vacated !== undefined : cursor.holderActorId && !cursor.vacated)
       return `state.plots[${index}].vacated`;
+    // Grants are the growers its holder, a grower or on an open plot a visitor, has asked to help.
     const holder = holderOf(plot, cursor);
     const holding = holder !== undefined && "actorId" in holder ? holder.actorId : undefined;
-    if (cursor.grants.some((value) => holding === undefined || value.actorId === holding))
+    if (cursor.grants.some((value) => holder === undefined || value.actorId === holding))
       return `state.plots[${index}].grants`;
     if (!open && cursor.holderPersonaId !== undefined)
       return `state.plots[${index}].holderPersonaId`;
@@ -533,7 +542,10 @@ export function endPlotClaim(
   };
 }
 
-/** Whether `actorId` may `use` the plot: its holder always may, anyone else only by grant. */
+/**
+ * Whether `actorId` may `use` the plot: the actor holding it always may, anyone else only by a grant
+ * of its holder, a grower or, on an open plot, a visitor.
+ */
 export function plotAllows(
   policy: WorldBehaviorPolicy,
   state: WorldState,
@@ -580,7 +592,11 @@ export function describePlotRefusal(
       ? `Plot ${plot.name} has no holder; you must be where it grows to claim it.`
       : `Plot ${plot.name} has no holder; claim it first.`;
   if (!("actorId" in holder))
-    return `Plot ${plot.name} is held by a visitor; growers cannot tend it.`;
+    return refusal.check === "plot.holder@1"
+      ? `Plot ${plot.name} is held by a visitor; a grower who helps uses its own can and basket.`
+      : refusal.check === "plot.permission@1"
+        ? `Plot ${plot.name} is held by a visitor, who has not asked you to ${refusal.path.split(".").at(-1)} it.`
+        : `Plot ${plot.name} is held by a visitor; you cannot do that to it now.`;
   const owned = `Plot ${plot.name} belongs to ${holder.actorId}`;
   switch (refusal.check) {
     case "plot.permission@1":

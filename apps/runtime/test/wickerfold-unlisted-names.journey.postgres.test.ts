@@ -1,13 +1,20 @@
+// test-tier: 0
+// test-seconds: 20
+// test-claim: Wickerfold guests who claim, trade with each other and with a grower, and read their
+//   plot, read no name or report line holding an id when the visitor policy leaves the plot's
+//   things, their own holder and the grower unlisted.
+
 import { createHash } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { writeQuietWickerfold } from "../../../packages/simulator/test/fixtures/quiet-wickerfold.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
-import { HAWTHORN, HOUR, STILE, serving, wickerfold } from "./wickerfold-world.js";
+import { HAWTHORN, HOUR, STILE, serving } from "./wickerfold-world.js";
 
 // Wickerfold with the Stile and Hawthorn beds' crop, can and basket, and Bettany, left out of the
 // visitor policy's entities: visitors are shown none of them, so nothing they read may name one. The
@@ -25,7 +32,7 @@ const UNLISTED = [
 /** Copies Wickerfold into `directory`, its visitor policy without the `UNLISTED` entities. */
 async function unlistedPack(directory: string) {
   const pack = path.join(directory, "pack");
-  await cp(wickerfold, pack, { recursive: true });
+  await writeQuietWickerfold(pack);
   const policyPath = "policies/visitors.json";
   const file = path.join(pack, "resources", policyPath);
   const policy = JSON.parse(await readFile(file, "utf8"));

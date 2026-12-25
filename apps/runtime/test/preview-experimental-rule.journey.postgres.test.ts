@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 18
+// test-claim: An original rule and its signed newer version produce separate recorded runs and
+//   effects from the same verified base.
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { canonicalBytes, decodeCanonicalNode, type ForkResult } from "@clockgrove/application";
 import { decodeOpaqueId, type PreviewPairHandles } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";

@@ -60,7 +60,7 @@ assert.ok(!values.only || values.out, "Incremental collection requires --out");
 const out = path.resolve(values.out ?? path.join(root, ".qualification", `wave6-${Date.now()}`));
 mkdirSync(out, { recursive: true, mode: 0o700 });
 const tracked = new Set(git("ls-files").split("\n"));
-// apps/runtime's tier entries: its test-tiers.json and each test file's own header.
+// apps/runtime's tier entries: each test file's own header.
 const registry = readTierList(path.join(root, "apps/runtime"));
 function validateExtraFiles(files) {
   assert.ok(Array.isArray(files));

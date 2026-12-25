@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: A world round-trips through rows, and an act on the live world writes only the rows
+//   it changed, reports its access and is undone when refused
+
 import type { SimTimeMs } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
@@ -57,10 +62,9 @@ it("keeps a world in rows: the same state back, only changed rows written, a ref
       ["thing", objectId],
       ["world", "header"],
     ]);
-    expect(kept.result.access?.reads).toEqual([
-      ["thing", objectId],
-      ["world", "header"],
-    ]);
+    // Making a thing runs on the whole state, so it read every row, and looked for the new one.
+    const every = [...live.rows()].map(([table, key]) => [table, key]);
+    expect(kept.result.access?.reads).toEqual(every);
     expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(live.state)));
     world = {
       ...world,
@@ -102,12 +106,10 @@ it("keeps a world in rows: the same state back, only changed rows written, a ref
   const steps = live.steps();
   const refused = kernel.execute(nudge(live.state, true), { mode: "test", live });
   expect(refused).toMatchObject({ ok: false, error: { code: "invariant-violated" } });
-  // The refusal reports the rows the act read and wrote before they were put back.
+  // The refusal reports the rows the act read, all of them for an act on the whole state, and those
+  // it wrote before they were put back.
   expect(refused.ok ? undefined : refused.access).toEqual({
-    reads: [
-      ["thing", "bowl"],
-      ["world", "header"],
-    ],
+    reads: [...live.rows()].map(([table, key]) => [table, key]),
     writes: [
       ["thing", "bowl"],
       ["world", "header"],

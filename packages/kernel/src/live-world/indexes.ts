@@ -17,11 +17,48 @@ const PLACE_INDEXES = Object.freeze({
    * on depends on every portal in the partition, so each place holds them.
    */
   portal: { table: "thing", field: (item) => (item.portal === undefined ? undefined : "portal") },
+  /** Shelters that declare a cover, by the space they stand in: a walk there passes under them. */
+  cover: {
+    table: "thing",
+    field: (item) => (record(item.shelter)?.coverRadius === undefined ? undefined : item.spaceId),
+  },
+  /**
+   * The things time alone changes, each kind under the one value `"timed"`: plants grow, food spoils
+   * and water gathers and dries. A look for due work reads these.
+   */
+  plant: { table: "plant", field: () => "timed" },
+  perishable: { table: "perishable", field: () => "timed" },
+  water: { table: "water", field: () => "timed" },
+  /**
+   * The dead moved out of the world's things, under the one value `"dead"`: no thing leads to them,
+   * and the living name them as parents, so each place holds them. Their number has a cap of its own.
+   */
+  dead: { table: "lineage", field: () => "dead" },
   /** Asset bindings by the thing they bind. */
   subject: { table: "asset-binding", field: (item) => item.subjectId },
   /** Carried surface records by the thing carrying them. */
   holder: { table: "surface-carried", field: (item) => item.objectId },
+  /**
+   * Carried surface records whose row key may sort apart from the record, under the one value
+   * `"unsorted"`: while one is held, a new record may need the whole collection ranked.
+   */
+  unsorted: {
+    table: "surface-carried",
+    field: (item) => (sortsAsItsKey(item) ? undefined : "unsorted"),
+  },
 } satisfies Record<string, PlaceIndex>);
+
+/**
+ * Records are kept in order of holder, then channel, and rows in order of their JSON key. The two
+ * agree for names whose characters all sort after the closing quote and are written as they are.
+ */
+const plainInJson = (name: unknown): boolean =>
+  typeof name === "string" && JSON.stringify(name) === `"${name}"` && !/[ !]/u.test(name);
+
+/** Whether a carried record's row key sorts among other such keys as the record does. */
+export function sortsAsItsKey(item: Readonly<Record<string, unknown>>): boolean {
+  return plainInJson(item.objectId) && plainInJson(item.channel);
+}
 
 export type PlaceIndexName = keyof typeof PLACE_INDEXES;
 
@@ -84,6 +121,12 @@ export class PlaceIndexes {
   keys(name: PlaceIndexName, value: string): readonly string[] {
     this.#lookups += 1;
     return [...(this.#entries.get(name)!.get(value) ?? [])];
+  }
+
+  /** Whether any row's indexed field is `value`. */
+  has(name: PlaceIndexName, value: string): boolean {
+    this.#lookups += 1;
+    return this.#entries.get(name)!.has(value);
   }
 
   steps(): IndexSteps {

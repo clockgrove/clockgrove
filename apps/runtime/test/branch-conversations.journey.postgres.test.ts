@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 24
+// test-claim: An active fork opens and resumes an isolated private conversation with a branch actor
+//   through HTTP
+// test-reason: Exercises the real fork, authorized session routes, PostgreSQL and local actor owner
+//   together.
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   decodeConversationList,

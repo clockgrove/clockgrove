@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 36.7
+// test-claim: World facts project into an attributed, bounded graph
+// test-reason: Nightly: a stack claim over tier 1 room; tier 1 (10 min serial) cannot hold it
+//   beside the real-stack journeys.
+
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {

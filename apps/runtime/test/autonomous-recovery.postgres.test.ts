@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 7.8
+// test-claim: A committed alarm advances the world after Resume without a client credential or
+//   further requests
+// test-reason: Measured 9.7 s locally, over or within reach of tier 0's 15 s on CI's slower
+//   runners, so it runs after each merge to main.
+
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";

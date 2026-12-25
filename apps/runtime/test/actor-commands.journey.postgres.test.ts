@@ -1,3 +1,9 @@
+// test-tier: 1
+// test-seconds: 21
+// test-claim: An actor can propose only the commands its world declares
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

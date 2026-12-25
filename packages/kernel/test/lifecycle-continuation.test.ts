@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.5
+// test-claim: A bounded lifecycle continuation refuses a re-rolled stream and chains to the
+//   unbounded result
+
 import { createWorldState, fixedPoint, ROUTINE_REPERTOIRE_KINDS } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { canonicalSerialize } from "../src/canonical.js";

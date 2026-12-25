@@ -1153,7 +1153,8 @@ CREATE FUNCTION clockgrove.guard_command_receipt() RETURNS trigger
     AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN
-    IF clockgrove.retiring_physical_branch(OLD.tenant_id, OLD.target_address->>'timelineId') THEN RETURN OLD; END IF;
+    IF clockgrove.expiring_worlds(OLD.tenant_id)
+      OR clockgrove.retiring_physical_branch(OLD.tenant_id, OLD.target_address->>'timelineId') THEN RETURN OLD; END IF;
     RAISE EXCEPTION 'command receipts are immutable' USING ERRCODE = 'CG006';
   END IF;
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
@@ -1344,6 +1345,7 @@ CREATE FUNCTION clockgrove.reject_journal_mutation() RETURNS trigger
     AS $$
 BEGIN
   IF TG_OP='DELETE' THEN
+    IF clockgrove.expiring_worlds(to_jsonb(OLD)->>'tenant_id') THEN RETURN OLD; END IF;
     IF TG_TABLE_NAME='fork_manifests' THEN
       IF clockgrove.retiring_physical_branch(OLD.tenant_id, OLD.branch_timeline_id) THEN RETURN OLD; END IF;
     ELSIF TG_TABLE_NAME IN ('authority_decisions','rule_firings','rule_pass_cursors','clock_admissions','world_modes',
@@ -2380,6 +2382,7 @@ BEGIN
         'surface.interacted',
         'surface.repaired',
         'time.advanced',
+        'trade.declined',
         'trade.offered',
         'trade.settled',
         'trade.withdrawn',

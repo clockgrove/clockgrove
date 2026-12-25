@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 542.2
+// test-claim: Every chosen scenario and variant gives identical results in native, pure and replay
+//   modes over a long run
+// test-reason: A long-horizon run (30 days or more): nightly, bounded by its own budget.
+
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
@@ -44,6 +50,13 @@ const LEFT_OUT: ReadonlySet<string> = new Set([
   "fixture/reference/porch-testimony",
   "fixture/reference/elder-teaches-young",
 ]);
+// Decision (PR 2218, the same rule): every grower of Wickerfold works all day, about 115 deadlines a
+// day, each its own commit, at 0.36 s a commit on a busy machine: over two hours for the month in
+// seven modes. So its month stops here after two days, and its day runs whole.
+// native-parity.long-run.test.ts takes all thirty days, and what the growers perceive in them.
+const THROUGH_STEP: ReadonlyMap<string, string> = new Map([
+  ["wickerfold/wickerfold-month", "first-two-days"],
+]);
 const PARITY_SCENARIOS = SCENARIOS.filter(
   ([pack, scenario]) => !LEFT_OUT.has(`${pack}/${scenario}`),
 );
@@ -76,7 +89,10 @@ describe.concurrent("autonomous native complete scenario parity", () => {
       ]);
       await withNativeWorldOwner(async (owner) => {
         for (const [, scenario] of PARITY_SCENARIOS.filter(([pack]) => pack === owner.packName)) {
-          const runs = await autonomousScenarioParity(owner, scenario);
+          const throughStep = THROUGH_STEP.get(`${owner.packName}/${scenario}`);
+          const runs = await autonomousScenarioParity(owner, scenario, undefined, {
+            ...(throughStep === undefined ? {} : { throughStep }),
+          });
           expect(reportAutonomousParity(runs)).toEqual([]);
           const { runs: variants } = await scenarioDocument(
             join(REPO_ROOT, "worlds", owner.packName, "scenarios", `${scenario}.json`),

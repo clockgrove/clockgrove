@@ -67,7 +67,10 @@ BEGIN
     RAISE EXCEPTION 'invalid visitor moderation terms' USING ERRCODE='22023';
   END IF;
   INSERT INTO clockgrove.visitor_moderation_settings(tenant_id, world_id, terms)
-    VALUES(t,w,terms) ON CONFLICT (tenant_id,world_id) DO UPDATE SET terms=excluded.terms;
+    -- The town's terms hold in the private worlds started from it.
+    SELECT t,w,terms UNION ALL
+    SELECT t,k.world_id,terms FROM clockgrove_birth.kept_worlds k WHERE k.tenant_id=t AND k.town_world_id=w
+    ON CONFLICT (tenant_id,world_id) DO UPDATE SET terms=excluded.terms;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.configure_visitor_moderation(text,text,text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.configure_visitor_moderation(text,text,text[]) TO clockgrove_runtime;
@@ -113,7 +116,7 @@ BEGIN
       CROSS JOIN LATERAL (SELECT f.physical_members->NEW.space_id->m.principal_id AS facts,
         clockgrove.branch_membership_revoked(NEW.tenant_id,NEW.world_id,NEW.timeline_id,
           NEW.space_id,m.principal_id) AS revoked) pinned
-      WHERE l.payload->>'spaceId'=NEW.payload->>'spaceId'
+      WHERE l.payload->>'spaceId'=NEW.payload->>'spaceId' AND l.payload->>'kind'<>'left'
         AND m.tenant_id=NEW.tenant_id AND m.world_id=NEW.world_id AND m.space_id=NEW.space_id
         AND m.timeline_id=coalesce(cut.parent_timeline_id,NEW.timeline_id)
         AND clockgrove.membership_in_force(m) AND m.principal_id NOT LIKE 'system:%'
@@ -158,7 +161,8 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.review_visitor_speech() FROM PUBLIC;
 CREATE TRIGGER visitor_speech_review AFTER INSERT ON clockgrove.events FOR EACH ROW
-  WHEN (NEW.event_type='VisitorSpeech') EXECUTE FUNCTION clockgrove.review_visitor_speech();
+  -- A resident's answer is no guest's words to hold or review (issue 2192).
+  WHEN (NEW.event_type='VisitorSpeech' AND NOT NEW.payload ? 'speakerActorId') EXECUTE FUNCTION clockgrove.review_visitor_speech();
 
 CREATE FUNCTION clockgrove.visitor_moderation_queue(t text,w text,after_id bigint)
 RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$

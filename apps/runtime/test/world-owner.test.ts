@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.3
+// test-claim: Accepts the canonical envelope and makes all epoch, scope and authenticated identity
+//   bytes significant
+
 import { readFileSync } from "node:fs";
 import {
   CanonicalNodeError,
@@ -62,6 +67,16 @@ it("accepts the canonical envelope and makes all epoch, scope and authenticated 
     expect(() =>
       decodeWorldCommandInput({ ...envelope, command: encodeCanonicalNode({ ...command, type }) }),
     ).toThrow(new ContractDecodeError("command", "reserved for actor capability proposals"));
+  // Nor can a member make a grower offer its goods to a visitor, on any terms.
+  const offer = (to: object) => () =>
+    decodeWorldCommandInput({
+      ...envelope,
+      command: encodeCanonicalNode({ ...command, type: "trade.offer", payload: to }),
+    });
+  expect(offer({ schemaVersion: 1, toPersonaId: "persona.a" })).toThrow(
+    new ContractDecodeError("command", "reserved for actor capability proposals"),
+  );
+  expect(offer({ schemaVersion: 1, toActorId: "wick.corwin" })).not.toThrow();
   const decoded = decodeWorldCommandInput(envelope);
   expect(decoded).toEqual({ scope, command, epochs: { routingEpoch: 7n, authorityEpoch: 8n } });
   expect(decoded.command.payload).toEqual({

@@ -1,5 +1,8 @@
 # Rounds: secret orders settled together
 
+Rounds belong to the private-game engine, which is being retired. How players wait for each other in
+any world is in [several players](../../../docs/world-and-play.md#several-players).
+
 An ordinary [private game](private-game.md) whose pack declares `game.rounds`
 ([declaration](../../world-pack-sdk/docs/visitors.md#rounds)) can be played in rounds. In each
 round every orderer gives orders in secret. When the round closes, all the orders settle

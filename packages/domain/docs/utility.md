@@ -14,6 +14,7 @@
 | `ambiguity` (optional) | [Ambiguity declaration](#ambiguity-declaration) |
 | `repertoire`, `familySafety` (optional) | [Routine repertoire](#routine-repertoire) |
 | `decisionPoints` (optional) | [Decision points](#decision-points) |
+| `work` (optional) | [Work](work.md) |
 
 ## Scripted cognition
 
@@ -32,13 +33,13 @@ effectiveAt}`, with optional `attributedTo`.
 `validateScriptedCognition` refuses it at `state.scriptedCognition.entries[i].attributedTo` when it
 is not an object id, equals the entry's `actorId`, or sits on a `memory` entry.
 `scriptedCognitionDisagreement` names it when that actor is unknown or has no needs. Attributed
-entries count only when `effectiveAt <= decisionTime` and `effectiveAt <= death.diedAt`
+entries [count](../../../docs/world-and-play.md#time) only when `effectiveAt <= decisionTime` and `effectiveAt <= death.diedAt`
 for a dead attributing actor. Without lifecycle nobody dies.
 
 ## Actions and events
 
 `RoutineAction.kind` is `stay`, `seek-food` (optional target), `seek-shelter` or `seek-water`
-(target required). `reduceWorldEvent` applies two version-1 events, which the kernel emits:
+(target required), a declared routine or [work](work.md). `reduceWorldEvent` applies two version-1 events, which the kernel emits:
 
 - `location.changed` `{objectId, locationId | null, planId}` sets any object's location.
 - `needs.relieved` `{objectId, need, sourceObjectId, quantity, value, planId}` sets the named need.
@@ -121,4 +122,4 @@ maxParentDistance, refugeObjectId, rainIntensityAtLeast}`. Stages are nonempty, 
 lifecycle stage names. Distance is a nonnegative fixed-point bigint; refuge an ObjectId;
 rain threshold integer basis points 1..10000. The decoder reads distance as a decimal string.
 
-[word-budget]: # (990)
+[word-budget]: # (1001)

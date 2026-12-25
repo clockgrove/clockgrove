@@ -8,7 +8,7 @@ a partition migration or a change to the kernel revision.
 
 After receipt lookup the journal checks the live membership and persona under lock, then reads
 the most recent `VisitorTransition` for that principal, membership and persona in the partition.
-An open continuation blocks visitor actions, including on a paused clock. On a running clock
+An open continuation blocks visitor actions, including on a paused [clock](../world-and-play.md#time). On a running clock
 the client command probes for pending boundaries before stamping the transition and receipt
 at earned time. This control event leaves the physical state and its replay hash unchanged.
 The journal finalizes the authority decision after evaluating entry under the anchor lock.
@@ -19,6 +19,30 @@ and authority decision. Resuming commits an eventless receipt. An unknown exit o
 denial records a rejected receipt with a reason and leaves the anchor untouched.
 `replayVisitorAnchor` folds that same scoped history through an inclusive partition sequence.
 It checks payload hashes and continuity without consulting today's exit map.
+
+## Leaving
+
+A joined visitor sends `visitor.leave` with `{schemaVersion: 1}` to leave the world from any place.
+Without a place it is refused as `not-joined`. Nothing the visitor holds can make it refused, and it
+needs no `expected.partitionRevision`.
+
+Everything the visitor holds is first put down where they stand, whatever the pack's mobility
+bindings say about dropping: one ordinary `drop` in a `visitor.mobility` event for each thing held,
+with no policy versions. What a thing contains stays in it. Then one `VisitorTransition` records
+`{kind: "left", spaceId, arrivals: [], departures}`, where `spaceId` is the place they left. The
+receipt has no `visitorSpaceId`.
+
+After it the visitor is nowhere: no look, roster, whisper or hearing reaches them, and a shared
+guest perceives nothing. Those in the place perceive the leaving as they do a move away. A later
+`visitor.join` starts at the entry again. What the visitor discovered and which doors they used stay
+known to them.
+
+## A full world
+
+When the visitor policy sets [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), a
+`visitor.join` that would place one more visitor is refused with code `world-full` while that many
+other personas have a place. The decision records `policy-denied`. The count is taken under the
+partition lock, of visitors who may still visit. Resuming is never refused for it.
 
 ## Room speech
 
@@ -336,7 +360,7 @@ effect and IDs against the original menu and current world before applying it.
 The selected canonical pair stays in private evidence. Irreversible effects
 still require confirmation of the same action and hints.
 
-For local [private games](private-games.md), `world dev --referee-script <file>`
+For local [private games](private-games/referee.md), `world dev --referee-script <file>`
 or `runLocalWorld({ refereeScript })` can supply a JSON object keyed by the exact
 action text. A recorded mark includes `kind`, `grade` and, for an unfixed pair,
 the selected public `toolId` and `targetId`. Missing entries refuse with

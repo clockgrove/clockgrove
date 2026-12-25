@@ -45,7 +45,7 @@ Other terminal states propagate to open steps. Finished rows are immutable (`CG0
 
 | Disposition | When | `outcomeCode` |
 | --- | --- | --- |
-| `completed` | Its turn committed | none |
+| `completed` | Its [turn](../world-and-play.md#words-with-no-special-meaning) committed | none |
 | `failed` | Post-opening refusal (e.g. session closed before commit) | the refusal code |
 | `abandoned` | An unexpected error; the turn stays open for the next claim | `attempt_failed` |
 | `abandoned` | Reclaimed after owner eviction or crash | `owner_lost` |
@@ -73,7 +73,7 @@ run limit is refused before its prompt is stored.
 
 ## Inspector API
 
-[Private calls](private-games.md#opening-a-model-request) use `runId` and `private_game_call` activation.
+[Private calls](private-games/model-requests.md) use `runId` and `private_game_call` activation.
 
 POST v1 with tenant, world, timeline, space and a bearer header. Requires `runtime:world-inspect` and
 `operator_evidence` (`403 authorization_refused`). All reads share the inspector limit

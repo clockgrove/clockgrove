@@ -76,6 +76,7 @@ const WORLD_EVENT_VOCABULARY: Readonly<
   /** Nobody acts in a lapse; a commons space's lapse names the space and no object. */
   "claim.lapsed": declare(1, null, ["payload", "objectId"], null),
   "resource.boundary-paid": declare(1, ["payload", "actorId"], ["payload", "objectId"], null),
+  "trade.declined": declare(1, ["payload", "actorId"], ["payload", "offererActorId"], null),
   "trade.offered": declare(1, ["payload", "actorId"], ["payload", "toActorId"], null),
   "trade.settled": declare(1, ["payload", "actorId"], ["payload", "offererActorId"], null),
   "trade.withdrawn": declare(1, ["payload", "actorId"], null, null),
@@ -203,6 +204,7 @@ const WORLD_EVENT_FEED: Readonly<Record<WorldEvent["type"], WorldFeedCategory | 
   "claim.tended": null,
   "claim.lapsed": null,
   "resource.boundary-paid": "resource",
+  "trade.declined": null,
   "trade.offered": null,
   "trade.settled": null,
   "trade.withdrawn": null,

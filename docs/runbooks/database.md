@@ -228,7 +228,7 @@ The adapter is `PostgreSqlArtifactStore` (port `ArtifactStore`). It reauthorizes
 - **Reads:** another tenant, a ceiling without the class, an altered scope and a missing ID all give `ArtifactNotFoundError`. Bytes return only after length and SHA-256 match.
 - **Inline:** public JSON and `text/*` up to 128 KiB.
 - **Sealed:** private classes use their (tenant, world, class) data key, created on first use and wrapped by the `keyring` option (`WebCryptoKeyring.fromJson(ARTIFACT_KEYRING)`). No keyring or an unknown KEK fails with `ArtifactKeyUnavailableError`; a failed unwrap or tag is `ArtifactIntegrityError('decrypt')`.
-- **Spill:** larger or binary artifacts go to the `bucket` option (`R2BucketLike`), written before any SQL. A get takes the key from the authorized row. A missing, truncated or altered object is `ArtifactIntegrityError` (`missing`, `size`, `hash`); no bucket gives `ArtifactBlobStorageUnavailableError`. `MemoryR2Bucket` is the local fake.
+- **Spill:** larger or binary artifacts go to the `bucket` option (`R2BucketLike`), written before any SQL, public ones [checked after](../protocols/kept-worlds.md#expiry). A get uses the row's key. A missing, truncated or altered object is `ArtifactIntegrityError` (`missing`, `size`, `hash`); no bucket gives `ArtifactBlobStorageUnavailableError`. `MemoryR2Bucket` is the local fake.
 - **Tombstones:** `clockgrove.artifact_tombstones` holds one immutable row per ended ingestion source, written through `tombstone_ingestion_artifact`. A read or put at a tombstoned ID is `ArtifactTombstonedError`. Only the ingestion store (`ingestionArtifactStore`) gets an `eraser` (`R2ObjectEraser`), which deletes only tombstoned objects ([context ingestion](../protocols/context-ingestion.md#ends)).
 
 The runtime's `composeArtifactStore` (`apps/runtime/src/cloudflare-entry.ts`) uses the `ARTIFACTS_BUCKET` binding through `workersR2Bucket` and no keyring, so it stores `public_scene` only. Private conversations and ingestion use their own `ARTIFACT_KEYRING` stores. Every Wrangler file binds `ARTIFACTS_BUCKET` to that environment's `resources.buckets.artifacts`; `pnpm check` (`infra/check-configuration.mjs`) refuses another bucket.
@@ -258,7 +258,7 @@ All tables force RLS. See `db/retention.json` for bounds and linked protocols fo
 | `moderation_cases`, `moderation_case_grants`, `moderation_case_widenings`, `moderation_case_audit`, `moderation_eval_label_settings`, `moderation_eval_labels`, `principal_sanctions`, `principal_sanction_journal`, `principal_sanction_statements`, `moderation_case_keys`, `moderation_case_evidence`, `moderation_legal_holds` (`10_conversations.sql`) | Readers: `runtime_moderation_case_reader`, `runtime_moderation_reviewer`, `runtime_moderation_operator`; only `open_moderation_case`, review (`CG062`), sanction (`CG063`) and retention (`CG064`) functions write. Cases record `closed_at`, `closed_reason` (`dismissed`, `expired`), `evidence_shredded_at`; evidence is sealed under a per-case key and shredded by `retire_moderation_records`. One open case per world/principal/kind; audits refuse UPDATE/DELETE. | [cases](../protocols/decision-shadow.md#cases), [review](../protocols/decision-shadow.md#review), [retention](../protocols/decision-shadow.md#retention) |
 | `fork_manifests` (`03_journal.sql`), branch rows in `timelines` | A branch needs a parent, a `runtime:world-author` decision and a manifest in the same transaction. A ninth non-archived branch is refused (`CG026`). | [timelines](../protocols/timelines.md) |
 | `graph_nodes`, `graph_edges`, `graph_evidence` (`09_graph.sql`) | Written only by the world's system principal. `traverse_world_graph` is `SECURITY INVOKER` and refuses over its node cap (`CG028`) or bounds (`CG029`). | [world graph](../protocols/world-graph.md) |
-| `effect_intents`, `effect_attempts` (`11_effects.sql`); `mcp_read_turn_budgets`, `mcp_read_admissions`, `mcp_read_switches`, `mcp_read_retry_refusals` (`12_mcp.sql`) | No ordinary runtime access. Kept for the world's lifetime. Arguments and results are encrypted artifact references; never store credentials or remote error bodies. Unknown cost is NULL. | [MCP effect ledger](../protocols/mcp.md#effect-ledger) |
+| `effect_intents`, `effect_attempts` (`11_effects.sql`); `mcp_read_turn_budgets`, `mcp_read_admissions`, `mcp_read_switches`, `mcp_read_retry_refusals` (`12_mcp.sql`) | No ordinary runtime access. Kept for the world's lifetime. Arguments and results are encrypted artifact references; never store credentials or remote error bodies. Unknown cost is NULL. | [MCP effect ledger](../protocols/mcp/effect-ledger.md) |
 
 ## Actor activation event cursors
 
@@ -298,7 +298,7 @@ Trigger `event_dispatches_preview_effect_policy` (BEFORE INSERT on `clockgrove.e
 
 Schema `clockgrove_birth` (`db/schema/05_birth.sql`) holds world birth; the runtime has `USAGE`. Every table carries `tenant_id` with forced RLS policy `tenant_isolation`, and composite foreign keys keep references inside one scope.
 
-`provisioning_cases` is the only birth table the runtime may update. The other nine (packs, installations, birth state, schedules, random streams, cognitive seed refs) reject UPDATE, DELETE and TRUNCATE for every role (`reject_mutation`, `CG006`).
+`provisioning_cases` is the only birth table the runtime may update. The others reject UPDATE, DELETE and TRUNCATE for every role (`reject_mutation`, `CG006`), except [kept worlds](../protocols/kept-worlds.md), whose expiry deletes a world's rows.
 
 Case transitions (`guard_case_transition`, `CG006`): `requested -> seeding | failed`, `seeding -> verified | failed`, `verified -> ready | failed`. A case becomes `ready` only when its world is. Reusing a case identity with a different request raises `ProvisioningCaseConflictError`. A new case for an installed `packId`/`version` with another `contentHash` raises `PackVersionConflictError`.
 
@@ -308,7 +308,7 @@ The `scoped_authority_read` policy on `world_memberships` applies `clockgrove.me
 
 ## Committed timeline clock policy
 
-`partition_states.clock_policy` is a nullable canonical node. When missing, the latest `ClockPolicyChanged` event rebuilds it, else paused genesis defaults. Every command reads that event under the partition lock through the partial index `events_clock_policy_idx`, which grows with clock changes only.
+`partition_states.clock_policy` is a nullable canonical node. When missing, the latest `ClockPolicyChanged` event rebuilds it, else paused genesis defaults. Every command reads that event under the partition lock through the partial index `events_clock_policy_idx`, which grows with [clock](../world-and-play.md#time) changes only.
 
 Every world has one `tenant_principals` row `system:world:<world_id>` with `system_world_id` set, inserted by a definer trigger with the world. Member and Management principal IDs cannot start with `system:`. The system principal has no identity link or membership. The runtime-only `resolve_ready_clock_principal` resolves it for a ready world and active scope and creates nothing. Payload bounds are in the [command protocol](../protocols/runtime-world-commands.md#timeline-clock-controls).
 

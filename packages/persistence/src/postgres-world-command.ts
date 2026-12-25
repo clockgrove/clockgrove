@@ -44,6 +44,7 @@ import {
   JournalTimeoutError,
   LEARNED_READ_LIMIT,
   LivePartition,
+  MEDIA_WITHDRAWAL,
   NO_METRICS,
   PartitionStateIntegrityError,
   RefereePrepared,
@@ -79,6 +80,7 @@ import {
   withClientTransaction,
 } from "./postgres-transaction.js";
 import {
+  lockedGoneThing,
   lockedPhysicalSounds,
   lockedVisitorAnchor,
   possessionsAt,
@@ -512,10 +514,18 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             },
             request.authorization,
             request.authorityDecision.inputs.roles,
-            request.command.payload,
+            request.command,
             visitorPolicy,
           );
         }
+        const gone =
+          request.command.type === MEDIA_WITHDRAWAL
+            ? await lockedGoneThing(
+                this.client,
+                { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId },
+                request.command.payload,
+              )
+            : undefined;
         const physicalSounds =
           !visitor && visitorPolicy?.standingSounds?.length
             ? await lockedPhysicalSounds(
@@ -717,6 +727,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ? { live: new LivePartition(locked.document) }
                 : {}),
               ...visitor,
+              ...gone,
               ...physicalSounds,
               ...(physicalBranch ? { physicalBranch: true } : {}),
               ...(changesetId !== undefined

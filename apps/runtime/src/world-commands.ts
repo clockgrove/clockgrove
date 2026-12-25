@@ -11,6 +11,7 @@ import {
   type CatchUpWorkflowEnvelope,
   type CatchUpWorkflowOperation,
   type ClockCommand,
+  callerDecisionInputs,
   canonicalBytes,
   catchUpWorkflowReference,
   clockEarnedSimulationTime,
@@ -21,8 +22,10 @@ import {
   denyDecision,
   encodeCanonicalNode,
   executeEcologyControl,
+  executeMediaWithdrawal,
   executeRuleCommand,
   executeWorldCommand,
+  type InstalledVisitorPolicy,
   installedWorldBehaviorPack,
   isClockCommand,
   isRuleControlCommand,
@@ -52,6 +55,7 @@ import {
   relationshipPolicyOf,
   restoreWorldCommandValue,
   runtimeLogRecord,
+  VISITOR_ANSWER,
   visitorCommandGrant,
   type WorldBehaviorPack,
   type WorldCommandResult,
@@ -97,14 +101,18 @@ import {
   executeWorldKernel,
   type HeardSound,
   heardStandingSounds,
+  indexVisitorMap,
   lookAsVisitor,
   sha256Hex,
   standingSoundHeard,
+  usesVisitorSenses,
+  type VisitorMap,
   visitorDark,
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
   type ClockOwnerState,
+  currentVisitorAnchor,
   currentVisitorSenses,
   currentVisitorView,
   databaseFailureClass,
@@ -113,6 +121,7 @@ import {
   type PlaceActOptions,
   PlaceBatchStaleError,
   type PlaceClockFacts,
+  type PlaceGlance,
   PlaceTimeStaleError,
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
@@ -121,6 +130,7 @@ import {
   PostgreSqlClockAdmissionReader,
   PostgreSqlDueWorkReader,
   PostgreSqlJournal,
+  PostgreSqlKeptWorldStore,
   type PostgreSqlPlaceJournal,
   PostgreSqlRuleFiringStore,
   PostgreSqlWorldCommandJournal,
@@ -137,6 +147,7 @@ import { now } from "./clock.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
+import type { KeptLooks } from "./kept-looks.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { StoredRejectionError } from "./owners.js";
 import type { PersonalDetailsSpace } from "./personal-details.js";
@@ -158,15 +169,9 @@ import {
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
 import { readVisitorPlot, type VisitorPlotQuery } from "./visitor-plot.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
-import {
-  installedVisitors,
-  usesVisitorSenses,
-  VISITOR_DENIED,
-  visitorPlaces,
-  visitorPolicyOf,
-} from "./visitors.js";
+import { installedVisitors, VISITOR_DENIED, visitorPlaces, visitorPolicyOf } from "./visitors.js";
 
-type VisitorLook = ReturnType<typeof lookAsVisitor> & {
+export type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   readonly inventory?: readonly string[];
   readonly sounds?: readonly string[];
   /** Each of `sounds` by its description, never its id, with the exit a distant one comes through. */
@@ -177,8 +182,12 @@ type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   >["soundChanges"][number] & { readonly sound?: string; readonly exit?: string })[];
   /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
   readonly people?: readonly ReturnType<typeof publicVisitor>[];
+  /** For a guest looker who can see: the characters here it can talk with (`GUEST_TALK_ROUTE`). */
+  readonly residents?: readonly { readonly id: string; readonly name: string }[];
   /** For a guest looker: the exits a move through would be accepted now, in exit order. */
   readonly enterable?: readonly string[];
+  /** The looker was invited only to watch: no act is open to them. */
+  readonly watching?: true;
   /** In a world with commons: the objects visitors made in this space, by id. */
   readonly made?: readonly { id: string; name: string; description: string }[];
   /** In a world with commons: the open proposals, town-wide, with the ids a vote names. */
@@ -279,6 +288,8 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     throw new ContractDecodeError("command.type", "reserved for the local confrontation host");
   if (command.type === "object.give")
     throw new ContractDecodeError("command.type", "reserved for gifts");
+  if (command.type === VISITOR_ANSWER)
+    throw new ContractDecodeError("command.type", "reserved for a resident's own answer");
   if (isAuthoringCommandType(command.type))
     throw new ContractDecodeError("command.type", "reserved for branch changeset applications");
   if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);
@@ -298,7 +309,13 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     command.type === "actor.policy-propose" ||
     // A grower answers an offer and withdraws its own only through its own proposal.
     command.type === "trade.accept" ||
-    command.type === "trade.withdraw"
+    command.type === "trade.decline" ||
+    command.type === "trade.withdraw" ||
+    // Nor does a member make a grower offer its goods to a visitor: that is the grower's own work.
+    (command.type === "trade.offer" &&
+      typeof command.payload === "object" &&
+      command.payload !== null &&
+      "toPersonaId" in command.payload)
   )
     throw new ContractDecodeError("command", "reserved for actor capability proposals");
   return {
@@ -491,6 +508,30 @@ export function isWorldGuest(context: Pick<TrustedExecutionContext, "roles">) {
   return context.roles.map(String).includes("world-guest");
 }
 
+/** A caller invited only to watch a private world: they see it from where visitors enter, and act nowhere. */
+export function isWorldWatcher(context: Pick<TrustedExecutionContext, "roles">) {
+  return context.roles.map(String).includes("world-watcher");
+}
+
+/** A caller who only looks on: a watcher, or an owner of the town who oversees a private world uninvited. */
+export function isWorldOnlooker(context: Pick<TrustedExecutionContext, "roles">) {
+  return isWorldWatcher(context) || context.roles.map(String).includes("world-overseer");
+}
+
+/** Where a watcher stands: the place the pack lets visitors in by. */
+export const watcherPlace = (policy: Pick<VisitorMap, "entrySpaceId">) =>
+  decodeOpaqueId(policy.entrySpaceId, "SpaceId");
+
+/** Refuses a watcher an act that a member's right to observe otherwise admits. */
+export function refuseWatcher(context: Pick<TrustedExecutionContext, "roles">): void {
+  if (isWorldWatcher(context)) throw new AuthorizationRefusedError("a watcher takes no part");
+}
+
+/** Refuses an onlooker talk with those in the world, which the right to observe otherwise admits. */
+export function refuseOnlooker(context: Pick<TrustedExecutionContext, "roles">): void {
+  if (isWorldOnlooker(context)) throw new AuthorizationRefusedError("an onlooker takes no part");
+}
+
 /** A visitor as others see them: no account name, only the persona's public id. */
 /**
  * A place's owner (issue 1968): the journal that keeps its partition in memory and writes its acts in
@@ -612,6 +653,35 @@ function heardIn(
   };
 }
 
+/** The pack's map as this persona sees it, with what they know. */
+function sightOf(
+  installed: InstalledVisitorPolicy["policy"],
+  { commons, simulationTime }: WorldState,
+  {
+    anchor,
+    history,
+    changed,
+  }: {
+    readonly anchor: SpaceId | null;
+    readonly history: Awaited<ReturnType<typeof currentVisitorSenses>> | undefined;
+    readonly changed: ReadonlyMap<string, HeardChange>;
+  },
+  personaId: WorldPersonaId,
+  brought: Parameters<typeof withBrought>[1],
+) {
+  // Built rooms, their exits and closures, as this persona's moves read them.
+  // Brought things are seen like any other thing in the room or the visitor's hands.
+  const policy = commonsVisitorMap(
+    withBrought(installed, brought),
+    commons,
+    personaId,
+    simulationTime,
+    anchor ?? undefined,
+  );
+  const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };
+  return { policy, anchor, observer, history, changed };
+}
+
 export class PostgreSqlCommandOwner {
   constructor(
     private readonly client: PostgreSqlClient,
@@ -630,10 +700,13 @@ export class PostgreSqlCommandOwner {
     const installed = installedVisitors(resources);
     if (!installed.policy.carrying) return installed;
     const facts = await this.reader.installedFacts(authorization, scope, resources);
-    return facts.length ? { ...installed, facts } : installed;
+    if (!facts.length) return installed;
+    indexVisitorMap({ ...installed.policy, facts });
+    return { ...installed, facts };
   }
   private async visitorRead(scope: RuntimeScope, context: TrustedExecutionContext) {
-    assertWorldCommandContext(context, scope);
+    const watching = isWorldWatcher(context);
+    assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
@@ -647,7 +720,8 @@ export class PostgreSqlCommandOwner {
       state,
       installed,
       resources,
-      visitor: { ...scope, partitionId: state.partitionId, worldMembershipId, personaId },
+      visitor: { ...scope, partitionId: state.partitionId, worldMembershipId, personaId, watching },
+      watching,
     };
   }
 
@@ -735,8 +809,118 @@ export class PostgreSqlCommandOwner {
     );
   }
 
-  async look(scope: RuntimeScope, context: TrustedExecutionContext): Promise<VisitorLook> {
-    return (await this.lookWithState(scope, context)).look;
+  /** With `kept`, the space owner's memory, a look reads the things in view rather than every row. */
+  async look(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    kept?: KeptLooks,
+  ): Promise<VisitorLook> {
+    const glanced = kept && (await this.glancedLook(scope, context, kept));
+    if (glanced) return this.projectLook(glanced.read, context, glanced.sight);
+    const read = await this.visitorRead(scope, context);
+    const sight = await this.visitorSight(read);
+    // A visitor who has not joined read no possessions, so theirs is no place to keep.
+    if (sight.anchor !== null) kept?.looked(scope, read.state, sight);
+    return this.projectLook(read, context, sight);
+  }
+
+  /**
+   * What a look reads, from the place its owner keeps: who may look, where they are and what they
+   * know come from PostgreSQL, through the head the place stands at. Acts the place shows but has not
+   * written are waited for, so nobody is shown what could still fail. `undefined` when the memory does
+   * not hold the committed place: the look then reads it whole.
+   */
+  private async glancedLook(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    kept: KeptLooks,
+  ) {
+    const watching = isWorldWatcher(context);
+    assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
+    const { worldMembershipId, personaId } = context;
+    if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
+    const authorization = worldAuthorization(context);
+    const head = await this.reader.head(authorization, scope);
+    if (head === undefined) return undefined;
+    const { installed, resources, named } = await kept.pack(head.packContentHash, () =>
+      this.reader.installedResources(authorization, scope, "policies"),
+    );
+    const { partitionId } = head;
+    const visitor = { ...scope, partitionId, worldMembershipId, personaId, watching };
+    const at = (through: bigint) =>
+      this.visitorStanding(authorization, visitor, installed.policy, through);
+    let through = head.headSequence;
+    let standing = await at(through);
+    // Again only when the visitor moved, or a flame changed, while the look was being read.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const { anchor, burning } = standing;
+      const glance = kept.glance(scope, personaId, {
+        spaces: anchor === null ? [] : [anchor],
+        referenced: [...named, ...burning],
+      });
+      if (
+        glance === undefined ||
+        glance.packContentHash !== installed.contentHash ||
+        glance.headSequence < through ||
+        (glance.headSequence === head.headSequence && glance.revision !== head.revision)
+      )
+        return undefined;
+      // Asked even of a glance at PostgreSQL's own head: another writer's act may have taken the
+      // sequence and revision an act in memory expected, whose write will then fail.
+      if (!(await kept.committed(glance))) return undefined;
+      if (glance.headSequence > through) {
+        through = glance.headSequence;
+        standing = await at(through);
+        if (standing.anchor !== anchor || standing.burning.join("\n") !== burning.join("\n"))
+          continue;
+      }
+      const { state, possessions, brought } = glance;
+      return {
+        read: {
+          authorization,
+          state: { document: { state }, coveredHeadSequence: through },
+          resources,
+          visitor,
+          watching,
+        },
+        sight: {
+          ...sightOf(installed.policy, state, standing, personaId, brought),
+          possessions,
+          brought,
+        },
+      };
+    }
+    return undefined;
+  }
+
+  /** Where the visitor is and what they have sensed, through one head. */
+  private async visitorStanding(
+    authorization: ReturnType<typeof worldAuthorization>,
+    visitor: Parameters<typeof currentVisitorAnchor>[2],
+    policy: InstalledVisitorPolicy["policy"],
+    through: bigint,
+    anchored?: SpaceId | null,
+  ) {
+    const joined =
+      anchored === undefined
+        ? await currentVisitorAnchor(this.client, authorization, visitor, through)
+        : anchored;
+    // A watcher never joins: they stand where the pack lets visitors in, in the light others make.
+    const anchor = joined ?? (visitor.watching ? watcherPlace(policy) : null);
+    const changed = new Map<string, HeardChange>();
+    const history =
+      anchor !== null && usesVisitorSenses(policy)
+        ? await currentVisitorSenses(
+            this.client,
+            authorization,
+            visitor,
+            through,
+            undefined,
+            (_sequence, _time, { eventId }, spaceId, soundId, exit) =>
+              changed.set(eventId, { soundId, spaceId, exit }),
+          )
+        : undefined;
+    return { anchor, history, changed, burning: history?.senses.burning ?? [] };
   }
 
   /** Keep the scene feed and the visitor's view on the same partition head. */
@@ -745,56 +929,51 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
   ): Promise<{ look: VisitorLook; stored: HydratedWorldOwner }> {
     const read = await this.visitorRead(scope, context);
-    return { look: await this.projectLook(read, context), stored: read.state };
+    const look = await this.projectLook(read, context, await this.visitorSight(read));
+    return { look, stored: read.state };
   }
 
   /** Where the visitor is, what they hold and what they have found, at the read's partition head. */
   private async visitorSight(read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>) {
     const { authorization, state, installed, visitor } = read;
-    const { personaId } = visitor;
     const { anchor, possessions, brought } = await currentVisitorView(
       this.client,
       authorization,
       visitor,
       state.coveredHeadSequence,
     );
-    const { commons, simulationTime } = state.document.state;
-    // Built rooms, their exits and closures, as this persona's moves read them.
-    // Brought things are seen like any other thing in the room or the visitor's hands.
-    const policy = commonsVisitorMap(
-      withBrought(installed.policy, brought),
-      commons,
-      personaId,
-      simulationTime,
-      anchor ?? undefined,
+    const standing = await this.visitorStanding(
+      authorization,
+      visitor,
+      installed.policy,
+      state.coveredHeadSequence,
+      anchor,
     );
-    const changed = new Map<string, HeardChange>();
-    const history =
-      anchor !== null && usesVisitorSenses(policy)
-        ? await currentVisitorSenses(
-            this.client,
-            authorization,
-            visitor,
-            state.coveredHeadSequence,
-            undefined,
-            (_sequence, _time, { eventId }, spaceId, soundId, exit) =>
-              changed.set(eventId, { soundId, spaceId, exit }),
-          )
-        : undefined;
-    const observer = { personaId, senses: history?.senses ?? emptyVisitorSenses };
-    return { policy, anchor, possessions, observer, history, changed };
+    return {
+      ...sightOf(installed.policy, state.document.state, standing, visitor.personaId, brought),
+      possessions,
+      brought,
+    };
   }
 
   private async projectLook(
-    read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
+    read: Pick<
+      Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
+      "authorization" | "resources" | "visitor" | "watching"
+    > & {
+      readonly state: {
+        readonly document: { readonly state: WorldState };
+        readonly coveredHeadSequence: bigint;
+      };
+    },
     context: TrustedExecutionContext,
+    sight: ReturnType<typeof sightOf> & Pick<PlaceGlance, "possessions">,
   ): Promise<VisitorLook> {
     const { authorization, state, resources, visitor } = read;
     const { personaId } = visitor;
     const guest = isWorldGuest(context);
     const { commons } = state.document.state;
-    const { policy, anchor, possessions, observer, history, changed } =
-      await this.visitorSight(read);
+    const { policy, anchor, possessions, observer, history, changed } = sight;
     const view = lookAsVisitor(policy, anchor, state.document.state, possessions, observer);
     if (!view.ok) return view;
     // Only a shared guest's look lists who is here: a signed-in visitor's look keeps its
@@ -812,11 +991,27 @@ export class PostgreSqlCommandOwner {
             state.coveredHeadSequence,
             view.spaceId,
           );
+    // The listed characters that converse in their own voice, as `addressed` admits them to a talk.
+    const residents = guest
+      ? view.entities
+          .filter(({ id }) => {
+            const actor = state.document.state.entities.find(
+              (entity) => String(entity.objectId) === id,
+            );
+            return (
+              (actor?.conversationMode === "interpreted" ||
+                actor?.conversationMode === "cognitive") &&
+              (!actor.lifecycle || actor.lifecycle.status === "active")
+            );
+          })
+          .map(({ id, name }) => ({ id, name }))
+      : [];
     // Darkness hides destinations, but a lit or remembered passage may still be usable.
     const enterable = guest
       ? (policy.spaces.find(({ id }) => id === view.spaceId)?.exits ?? [])
           .filter(
             ({ name }) =>
+              !read.watching &&
               decideVisitorAction(
                 policy,
                 view.spaceId,
@@ -860,7 +1055,9 @@ export class PostgreSqlCommandOwner {
       ...view,
       ...(claims.length > 0 && { claims }),
       ...(people.length > 0 && { people: people.map(publicVisitor) }),
+      ...(residents.length > 0 && { residents }),
       ...(enterable && { enterable }),
+      ...(read.watching && { watching: true as const }),
       ...(made.length > 0 && { made }),
       ...(proposals.length > 0 && { proposals }),
       ...(policy.mobility && {
@@ -2316,6 +2513,43 @@ export class PostgreSqlCommandOwner {
     );
   }
 
+  /**
+   * Takes a brought thing the media desk no longer keeps out of the world (issue 1930), as
+   * `submitRule` runs a firing's command: under the system principal, fenced by the generation.
+   */
+  async withdrawGoneMedia(
+    scope: RuntimeScope,
+    thing: string,
+    attempt: string,
+    ownerGeneration?: bigint,
+  ) {
+    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+    const { authorization } = owner;
+    return executeMediaWithdrawal(
+      {
+        authorization,
+        target: scope,
+        route: { partitionId: owner.partitionId, spaceId: scope.spaceId, streamId: owner.streamId },
+      },
+      decodeOpaqueId(thing, "ObjectId"),
+      attempt,
+      {
+        journal: new PostgreSqlWorldCommandJournal(
+          this.client,
+          this.notifier,
+          {},
+          undefined,
+          { routingEpoch: owner.routingEpoch, authorityEpoch: owner.routingEpoch },
+          undefined,
+          ownerGeneration,
+          this.metrics,
+        ),
+        ...this.behaviorPorts(authorization, scope),
+      },
+    );
+  }
+
   /** One command transaction run again: after a revision conflict, or after its boundary step. */
   private retried(
     scope: RuntimeScope,
@@ -2349,6 +2583,111 @@ export class PostgreSqlCommandOwner {
       scope,
       ownerId,
       observedGeneration,
+    );
+  }
+
+  /**
+   * Sets a new private world's clock to its town's speed and starts it if the town's runs, as the
+   * world's own system principal. A clock anyone has set since is left alone, so a repeated start
+   * changes nothing.
+   */
+  async followClock(scope: RuntimeScope, town: RuntimeScope): Promise<void> {
+    const theirs = await this.reader.clockOwner(town);
+    if (theirs === undefined || !theirs.policy.running) return;
+    const { simulationMillisecondsPerWallMillisecond, catchUpCapMs } = theirs.policy;
+    for (const [step, clockCommand] of (
+      [
+        {
+          type: "SetClockPolicy",
+          schemaVersion: 1,
+          simulationMillisecondsPerWallMillisecond,
+          catchUpCapMs,
+        },
+        { type: "ResumeWorld", schemaVersion: 1 },
+      ] satisfies ClockCommand[]
+    ).entries()) {
+      const own = await this.reader.clockOwner(scope);
+      if (own === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+      if (own.policy.running || own.policy.version !== BigInt(step)) continue;
+      const { authorization } = own;
+      const { principalId } = authorization;
+      const route = await this.reader.route(authorization, scope);
+      const commandId = decodeOpaqueId(
+        `world-start:${scope.worldId}:${clockCommand.type}`,
+        "CommandId",
+      );
+      const { type, ...payload } = clockCommand;
+      const { tenantId, worldId, timelineId } = scope;
+      const input: WorldCommandInput = {
+        scope,
+        epochs: { routingEpoch: route.routingEpoch, authorityEpoch: route.routingEpoch },
+        clockCommand,
+        command: {
+          schemaVersion: 1,
+          commandId,
+          type,
+          target: { version: 1, kind: "world", id: worldId, tenantId, worldId, timelineId },
+          expected: {},
+          issuedAt: new Date(Number(theirs.policy.wallAnchor)).toISOString(),
+          context: {
+            version: 1,
+            correlationId: decodeOpaqueId(commandId, "CorrelationId"),
+            requestId: commandId,
+          },
+          attribution: {
+            effectiveActorId: decodeOpaqueId(principalId, "ActorId"),
+            causalRootActionId: decodeOpaqueId(commandId, "ActionId"),
+          },
+          payload,
+        } as WorldCommandInput["command"],
+      };
+      await executeWorldCommand(
+        {
+          authorization,
+          command: input.command,
+          clockCommand,
+          trustedWallTime: () => BigInt(now()),
+          commandBytes: worldCommandBytes(input, principalId),
+          route: {
+            partitionId: route.partitionId,
+            spaceId: scope.spaceId,
+            streamId: route.streamId,
+          },
+          authorityDecision: allowDecision({
+            ...scope,
+            commandId,
+            attribution: input.command.attribution,
+            inputs: {
+              principalId,
+              roles: [],
+              grants: [decodeOpaqueId("runtime:world-clock", "GrantRef")],
+              privacyCeiling: authorization.privacyCeiling,
+              ...callerDecisionInputs(authorization),
+            },
+          }),
+        },
+        {
+          journal: new PostgreSqlWorldCommandJournal(
+            this.client,
+            this.notifier,
+            {},
+            undefined,
+            input.epochs,
+            undefined,
+            undefined,
+            this.metrics,
+          ),
+          ...this.behaviorPorts(authorization, scope),
+        },
+      );
+    }
+  }
+
+  /** Whether nobody has been in this private world lately; null for a town (`world_unattended`). */
+  async unattended(scope: RuntimeScope): Promise<boolean | null> {
+    return new PostgreSqlKeptWorldStore(this.client).unattended(
+      await this.clockAuthorization(scope),
+      scope.worldId,
     );
   }
 
@@ -3130,6 +3469,14 @@ function wallMsBehind(
   return Number(
     simulationBehind(policy, nextDueAt, wallTime) /
       BigInt(policy.simulationMillisecondsPerWallMillisecond),
+  );
+}
+
+/** Whether a world's running clock has reached work it has not done yet. */
+export function clockDue(clock: ClockOwnerState): boolean {
+  if (!clock.policy.running) return false;
+  return (
+    clock.continuation || dueBefore(clock, clockEarnedSimulationTime(clock.policy, BigInt(now())))
   );
 }
 

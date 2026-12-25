@@ -134,7 +134,10 @@ type GuestSceneScope = {
   readonly partitionId: string;
 };
 
-/** Start at the guest's own join even if its reply was lost before the first read. */
+/**
+ * Where the guest read to: from their own join, even if its reply was lost before the first read.
+ * `watchedFrom`: where they began to perceive as a watcher, who never joins; null for anyone else.
+ */
 export function guestScenePosition(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -143,10 +146,13 @@ export function guestScenePosition(
     readonly personaId: string;
     readonly worldMembershipId: string;
   },
-): Promise<bigint | null> {
+): Promise<{ readonly consumed: bigint | null; readonly watchedFrom: bigint | null }> {
   return withClientTransaction(client, { authorization }, async () => {
     const { rows } = await client.query(
-      `SELECT coalesce(
+      `SELECT (SELECT guest_watched_from::text FROM clockgrove.member_feed_cursors
+         WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
+           AND principal_id=clockgrove.runtime_principal_id() AND guest_partition_id=$3) AS watched,
+       coalesce(
         (SELECT guest_partition_sequence FROM clockgrove.member_feed_cursors
          WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
            AND principal_id=clockgrove.runtime_principal_id() AND guest_partition_id=$3),
@@ -166,31 +172,37 @@ export function guestScenePosition(
         scope.worldMembershipId,
       ],
     );
-    const row = rows[0] as { sequence: string | null };
-    return row.sequence === null ? null : BigInt(row.sequence);
+    const row = rows[0] as { sequence: string | null; watched: string | null };
+    const position = (text: string | null) => (text === null ? null : BigInt(text));
+    return { consumed: position(row.sequence), watchedFrom: position(row.watched) };
   });
 }
 
-/** A private hearing can follow the last public event. Keep its position out of the public feed. */
+/**
+ * A private hearing can follow the last public event. Keep its position out of the public feed.
+ * `watching`: the guest begins to watch here, which is kept once.
+ */
 export async function advanceGuestScenePosition(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: GuestSceneScope,
   through: bigint,
+  watching = false,
 ): Promise<void> {
   await withClientTransaction(client, { authorization }, async () => {
     await client.query(
       `INSERT INTO clockgrove.member_feed_cursors
         (tenant_id,world_id,timeline_id,principal_id,journal_position,simulation_time,
-         guest_partition_id,guest_partition_sequence)
+         guest_partition_id,guest_partition_sequence,guest_watched_from)
        VALUES (clockgrove.runtime_tenant_id(),$1,$2,clockgrove.runtime_principal_id(),0,
-         clockgrove.feed_cursor_baseline(clockgrove.runtime_tenant_id(),$1,$2),$3,$4)
+         clockgrove.feed_cursor_baseline(clockgrove.runtime_tenant_id(),$1,$2),$3,$4,CASE WHEN $5 THEN $4::bigint END)
        ON CONFLICT (tenant_id,world_id,timeline_id,principal_id) DO UPDATE
        SET guest_partition_id=excluded.guest_partition_id,
-           guest_partition_sequence=excluded.guest_partition_sequence
+           guest_partition_sequence=excluded.guest_partition_sequence,
+           guest_watched_from=coalesce(member_feed_cursors.guest_watched_from,excluded.guest_watched_from)
        WHERE member_feed_cursors.guest_partition_id IS DISTINCT FROM excluded.guest_partition_id
          OR member_feed_cursors.guest_partition_sequence < excluded.guest_partition_sequence`,
-      [scope.worldId, scope.timelineId, scope.partitionId, through.toString()],
+      [scope.worldId, scope.timelineId, scope.partitionId, through.toString(), watching],
     );
   });
 }

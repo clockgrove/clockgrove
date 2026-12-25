@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2.3
+// test-claim: The deploy provisions the fixture world and links its test owner with the owner
+//   grants and privacy ceiling once, and leaves them as they are on a redeploy
+
 // The hosted deploy (scripts/ci/deploy.mjs) provisions a world repository's world and its test
 // owner's access once, with the engine's own provisioning code, and leaves a database already
 // holding them as it is.

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 3.9
+// test-claim: Journals exact-pin scoped MCP policy and rejects self-grants, stale pins and
+//   cross-scope access
+
 import {
   type McpBinding,
   type McpDiscoverySnapshot,

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 9.6
+// test-claim: A branch creator edits only installed structural links, and an ordinary physical read
+//   requires both endpoints in its projection
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { reduceWorldEvent, type WorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";

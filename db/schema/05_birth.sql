@@ -115,6 +115,7 @@ CREATE FUNCTION clockgrove_birth.reject_mutation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
+  IF TG_OP = 'DELETE' AND clockgrove.expiring_worlds(to_jsonb(OLD)->>'tenant_id') THEN RETURN OLD; END IF;
   RAISE EXCEPTION '% rows are immutable', TG_TABLE_NAME USING ERRCODE = 'CG006';
 END;
 $$;

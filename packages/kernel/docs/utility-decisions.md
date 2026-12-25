@@ -14,6 +14,7 @@ Optional `policy.utility` requires `wellbeing` ([domain contract](../../domain/d
 | `biteQuantity` | positive safe integer |
 | `hungerReliefPerUnit`, `thirstReliefPerUnit` | 1–10000 |
 | `ambiguity` | optional; see [Planning requests](#planning-requests) |
+| `work` | optional; see [Work](#work) |
 | `decisionPoints` | optional live-selection scope and trigger ([domain contract](../../domain/docs/utility.md#decision-points)) |
 
 ## Cognition inputs
@@ -134,6 +135,23 @@ learns). `unseenFoodJudgement` admits only unperceived `seek-food` targets shari
 - `randomDraws` contains repertoire choice and timing draws or stays empty
 - `outcomeLinks` contains `plan:<objectId>@<time>` plus movement ID on start, replan or immediate completion
 
+## Work
+
+`workOptions` lists what a declared resident ([domain contract](../../domain/docs/work.md)) could do
+now, within its hours. Each is a candidate with features `taskNeed` and `travelMs`, scored
+`taskNeed*weight - travelMs*travelWeight*10000/decisionIntervalMs`. The best positive one is chosen
+when the actor is comfortable, or no seek scores above 0, and neither the shelter reflex nor family
+safety applies. A resident considers seeks only when it is uncomfortable or as wet as the reflex
+threshold, and then only targets it perceives or has evidence of.
+
+- Out of `reach`, the decision walks there and the next is due on arrival. In reach, `performWork`
+  runs the ordinary command inside the decision, under all its preconditions. The next is due after
+  `turnMs`; with nothing to do, after `restMs` or at the next working day.
+- The act's events follow its `routine.selected`. Their `effectiveActorId` is the resident and their
+  `immediateCauseId` the `world.decision` command. The trace links `work:<command type>:<command id>`.
+- `resource.event-authority` admits those events only after that selection in the same decision.
+- Work makes no planning request. A decision group may also hold up to `MAX_WORK_EVENTS`.
+
 ## Planning requests
 
 After fixed utility scoring, apply [`policy.utility.ambiguity` v2](../../domain/docs/utility.md#ambiguity-declaration)
@@ -212,7 +230,7 @@ except `revision`, incidental integrations and trace `inputRevision`.
   `selectedAction`. Replay/rules refuse or skip other versions.
 - Unchanged `world.decision` upserts its schedule without selection events. With repertoire
   and lifecycle, pending water integrations and necessary `time.advanced` commit the observed
-  horizon except during moves. Otherwise `simulationTime` holds and projections integrate
+  [horizon](../../../docs/world-and-play.md#time) except during moves. Otherwise `simulationTime` holds and projections integrate
   from `integratedAt`.
 
 ## Same-time order
@@ -312,4 +330,4 @@ Spoilage, yield and water integration precede allocation. One frozen allocation 
 planning and emission. Existing attributed `resource.consumed`/`needs.relieved` events conserve and
 replay stock; no persistent reservations or retries.
 
-[word-budget]: # (2360)
+[word-budget]: # (2539)

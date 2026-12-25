@@ -1,10 +1,15 @@
+// test-tier: 0
+// test-seconds: 0.4
+// test-claim: At the population cap the dead move to the lineage instead of the birth being refused
+
 // Population over generations (#358): the 128 bound counts what a birth cannot free, not every
 // life so far, and the dead stay explainable from the lineage. The cap is proven from a state
 // built at it (one living founder and 127 dead), not by simulating up to it.
 import { replayWorldEvents, resolveLifecycleLinks } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
-import { canonicalBytes } from "../src/index.js";
+import { canonicalBytes, LiveWorld } from "../src/index.js";
 import { executeWorldKernel } from "../src/world.js";
+import { commandInput } from "./environment.scenario.js";
 import {
   eventsOf,
   type LifeWorld,
@@ -166,4 +171,38 @@ it("retains unresolved confrontation participants through a birth at the cap and
   expect(replayWorldEvents(start.state, [...born.events, ...later.events])).toEqual(
     later.world.state,
   );
+});
+
+it("takes the same steps to pass time after a birth moved the dead out, whatever is elsewhere", async () => {
+  const { world } = lifeChain(await atCap(), "generations", 5000n);
+  const { pose } = world.state.entities[0]!;
+  const counted = [128, 1_280, 12_800].map((size) => {
+    const far = Array.from({ length: size }, (_, index) => ({
+      objectId: `z-${String(index).padStart(5, "0")}`,
+      archetypeId: "reference.shelter@1",
+      spaceId: "far",
+      pose,
+    }));
+    const live = LiveWorld.from({
+      ...world.state,
+      entities: [...world.state.entities, ...far],
+    } as unknown as LifeWorld["state"]);
+    const before = live.steps();
+    const template = { ...world.template, randomState: world.random };
+    const passing = commandInput(
+      { template, state: live.current, schedules: world.schedules },
+      "world.advance",
+      "passing",
+      { targetTime: 5001n, maxInputs: 64, maxEvents: 4_096, lazy: true },
+    );
+    const passed = executeWorldKernel(passing, { mode: "production", live });
+    if (!passed.ok) throw new Error(passed.error.path);
+    const { events, access } = passed.result;
+    expect(events.map((event) => event.type)).toEqual(["time.advanced"]);
+    expect(access!.reads.filter(([table]) => table === "lineage")).toHaveLength(DEAD.length);
+    const after = live.steps();
+    return [after.reads - before.reads, after.hashed - before.hashed, after.materialized];
+  });
+  expect(counted[0]!.slice(1)).toEqual([1, 0]);
+  expect(counted).toEqual(counted.map(() => counted[0]));
 });

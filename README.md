@@ -47,7 +47,7 @@ cg simulate verify --bundle "$STATE"
 ```
 
 - Each command prints one JSON document on stdout.
-- `--to` is an absolute simulation time in milliseconds. The fixture clock starts at `8640000000`.
+- `--to` is an absolute [simulation time](docs/world-and-play.md#time) in milliseconds. The fixture clock starts at `8640000000`.
 - `advance` returns each inhabitant's decision trace: its candidates, and why any was excluded.
 - `verify` replays the recorded steps and exits 0 with `"status":"ok"`.
 - Each command also prints a Node.js `ExperimentalWarning` about loading TypeScript on stderr. It is harmless.

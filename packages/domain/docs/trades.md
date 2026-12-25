@@ -24,16 +24,17 @@ that is not walking.
 | --- | --- | --- |
 | `trade.offer` | an offer's fields | `trade.offered@1` with the same fields; nothing moves |
 | `trade.accept` | `{tradeId, actorId, receiveObjectId}` | two `resource.transferred@1`, then `trade.settled@1` |
+| `trade.decline` | `{tradeId, actorId}` | `trade.declined@1`, `{tradeId, actorId, offererActorId}`; nothing moves |
 | `trade.withdraw` | `{tradeId, actorId}` | `trade.withdrawn@1` with the same fields |
 
 - An offer names the offerer's `give` holder and `receiveObjectId` (for the `want` goods), and the
   counterpart's `want` holder. Each holder is its actor or carried by it, of the side's kind, and
   never a plant, so trading cannot bypass a [plot](plots.md)'s harvest gate.
-- Only `toActorId` accepts, in the offerer's space. Acceptance revalidates every holder, then runs
+- Only `toActorId` accepts, in the offerer's space, or declines, from anywhere. Acceptance revalidates every holder, then runs
   `give` into the acceptor's `receiveObjectId` and `want` into the offerer's `receiveObjectId`
   under ordinary transfer rules (quantity, headroom, perishable single batch). Each side pays from
   what it held before the trade. Either both move or the command is refused.
-- `trade.settled@1` is `{tradeId, actorId, offererActorId, receiveObjectId}`; settling or
+- `trade.settled@1` is `{tradeId, actorId, offererActorId, receiveObjectId}`; settling, declining or
   withdrawing removes the offer. Only the offerer withdraws.
 
 ## Refusals
@@ -49,7 +50,7 @@ that is not walking.
 
 ## Visitor offers
 
-A visitor persona trades too, never through an actor. Its goods are the can (`water`) and basket
+A [visitor](../../../docs/world-and-play.md#player) persona trades too, never through an actor. Its goods are the can (`water`) and basket
 (`food`) of the [open plot](plots.md#open-plots-and-visitors) it holds, while they are in place
 (`visitorTradeHolder`); a visitor without a plot has none. A visitor's offer in `state.trades` has
 `personaId` instead of `actorId`, and names `toActorId` (a grower) or `toPersonaId` (another
@@ -66,15 +67,20 @@ replays a `VisitorTradeFact` without policy.
 | `{kind: "trade-decline", tradeId}` | `{action: "trade-decline", personaId, tradeId}` |
 | `{kind: "trade-withdraw", tradeId}` | `{action: "trade-withdraw", personaId, tradeId}` |
 
-- `to` is a grower's actor id or a persona id. A grower's `want` holder is the first object of that
+- `to` is a grower, by the [public handle](../../kernel/docs/visitor-senses.md) the visitor knows it by
+  (its actor id unless the pack hides or groups it), or a persona id. A grower's `want` holder is the first object of that
   kind, by id, it carries; a visitor's is its plot's. Every party's plot, or the grower, must be in
   the space where the offerer's plot grows, and the visitor stands there.
+- An actor's `trade.offer` may name `toPersonaId` instead of `toActorId`: its `want` holder is then
+  that visitor's can or basket. The visitor accepts or declines it by the facts above, while the
+  offerer still carries both its holders and is not walking.
 - Only the offerer withdraws. Only a `toPersonaId` visitor accepts or declines; acceptance checks
   both sides again (holders still the parties' and in place, quantity, headroom) and moves both,
   as two `resource.transferred` reductions, or nothing.
-- A grower answers an offer made to it only with its own `trade.accept`, proposed through its Talk:
-  the world command route refuses `trade.accept` and `trade.withdraw`. The kernel checks the
-  visitor's holders as above, and `trade.settled@1` then names `offererPersonaId` instead of
+- A grower answers an offer made to it only with its own `trade.accept` or `trade.decline`, as its
+  [work](work.md#trading) or through its Talk: the world command route refuses `trade.accept`,
+  `trade.decline`, `trade.withdraw`, and a `trade.offer` to a visitor. The kernel checks the
+  visitor's holders as above, and `trade.settled@1` or `trade.declined@1` then names `offererPersonaId` instead of
   `offererActorId`. A grower cannot withdraw a visitor's offer.
 
 | Code | Meaning |

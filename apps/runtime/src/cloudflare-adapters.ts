@@ -67,6 +67,7 @@ import {
   type StoredCommandProposal,
   type TurnCommandRecord,
   type TurnFiber,
+  VISITOR_TRANSITION,
   type WakeTriagePolicy,
   type WorldCommandResult,
   WorldGenesisDefectError,
@@ -223,12 +224,15 @@ import { storeDecisionEvidence } from "./decision-evidence.js";
 import { type DecisionRecorder, recordDecisionEvidence, utilityDriver } from "./decision-shadow.js";
 import { engineSpan } from "./engine-telemetry.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
+import { isGuestPrincipal } from "./guest-shared.js";
+import { readPlainLine } from "./guest-talk.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
   OPERATE_GRANT,
   type OwnerRuntimeState,
 } from "./inspector.js";
+import { KeptLooks } from "./kept-looks.js";
 import { LOCAL_CLOCK_GRANT } from "./local-clock.js";
 import type { RuntimeLocalStorage } from "./local-storage.js";
 import {
@@ -241,7 +245,11 @@ import {
   type OwnerMailboxState,
   SPACE_MAILBOX_BOUNDS,
 } from "./mailbox.js";
-import { readActorCommandPolicy, scopedActorCapabilities } from "./mcp-actor-capabilities.js";
+import {
+  guestActorCapabilities,
+  readActorCommandPolicy,
+  scopedActorCapabilities,
+} from "./mcp-actor-capabilities.js";
 import { shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import {
@@ -313,11 +321,13 @@ import {
   clockAdvanceComplete,
   HINT_PASS_DEADLINE_MS,
   isBranchPhysicalCommand,
+  isWorldWatcher,
   type OwnedPlace,
   ownerLogIds,
   type PostgreSqlCommandOwner,
   runtimeFailureClass,
   unwrapWorldCommandRpc,
+  type VisitorLook,
   visitorLogIds,
   WorldCatchingUpError,
   type WorldCommandInput,
@@ -327,6 +337,13 @@ import {
   worldCommandGrant,
   worldCommandRpc,
 } from "./world-commands.js";
+
+/**
+ * How often an attended private world's alarm asks again whether anyone is still there. Decision (no
+ * external source): ten minutes, a sixth of the hour after which nobody is, so a clock runs on for at
+ * most that much longer and the question costs one short read in ten minutes.
+ */
+const REST_CHECK_MS = 10 * 60_000;
 
 type AlarmPlan = Awaited<ReturnType<PostgreSqlCommandOwner["clockAlarmPlan"]>>;
 
@@ -1448,6 +1465,75 @@ export class SpaceDO extends OwnerAdapter {
       await this.reconcile(scope, generation);
     });
   }
+  private restCheckAt = 0;
+  /** Whether this private world may have rested since its time was last lived through; a town's never has. */
+  private mayHaveRested = true;
+  /**
+   * Whether this alarm may be the last until someone comes: nobody is in this private world. Its
+   * time still runs, so whoever comes finds it as if every alarm had fired. A town never rests.
+   */
+  private async rests(owner: PostgreSqlCommandOwner, scope: RuntimeScope): Promise<boolean> {
+    if (clockNow() < this.restCheckAt) return false;
+    const unattended = await owner.unattended(scope);
+    if (unattended === true) {
+      this.mayHaveRested = true;
+      return true;
+    }
+    this.restCheckAt = unattended === null ? Number.POSITIVE_INFINITY : clockNow() + REST_CHECK_MS;
+    return false;
+  }
+
+  /** Someone came to a private world: an alarm in a second starts its clock's work again. */
+  async attend(scope: RuntimeScope): Promise<void> {
+    await this.assertAlarmRoute(scope);
+    this.restCheckAt = clockNow() + REST_CHECK_MS;
+    await this.retainAlarm(scope, await this.claimAlarmGeneration(scope));
+  }
+
+  /** Whether a visitor's read must first live through the time this world rested (`liveThrough`). */
+  private async rested(owner: PostgreSqlCommandOwner, scope: RuntimeScope): Promise<boolean> {
+    if (!this.mayHaveRested) return false;
+    if ((await owner.unattended(scope)) === null) this.mayHaveRested = false;
+    return this.mayHaveRested;
+  }
+
+  /**
+   * Someone came to a private world that may have rested: its due work runs now, as before a client's
+   * act, so what they read next is what its time has made of it. With too much due for one call it
+   * answers `world_catching_up`, and the alarm and the caller's next try go on from there.
+   */
+  async liveThrough(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
+    spanId = currentTrace()?.spanId,
+  ): Promise<WorldCommandRpcReply<null>> {
+    return withTrace({ traceId, spanId }, () =>
+      worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
+        await this.assertAlarmRoute(scope);
+        await this.admit(requestEntry("resume", scope, context), scope, async () => {
+          const generation = await this.claimAlarmGeneration(scope);
+          this.restCheckAt = clockNow() + REST_CHECK_MS;
+          await this.retainAlarm(scope, generation);
+          const plan = await this.withOwner(async (owner) => {
+            await owner.catchUpToEarned(scope, this.now(), generation);
+            return owner.clockAlarmPlan(scope, this.now(), generation);
+          }, true);
+          this.mayHaveRested = false;
+          this.notifyScene();
+          await this.reconcile(scope, generation, plan);
+        });
+        return null;
+      }),
+    );
+  }
+
+  /** `rested`, for a visitor's read that PostgreSQL answers. */
+  async mayRest(scope: RuntimeScope): Promise<boolean> {
+    await this.assertAlarmRoute(scope);
+    return this.mayHaveRested && this.withOwner((owner) => this.rested(owner, scope));
+  }
+
   async alarm(): Promise<void> {
     if (this.state.id.name === LOAD_PROBE) {
       const wake = this.loadWake;
@@ -1508,9 +1594,11 @@ export class SpaceDO extends OwnerAdapter {
       measured.scope = scope;
       await this.assertAlarmRoute(scope);
       const generation = await this.claimAlarmGeneration(scope);
-      const plan = await this.withOwner((owner) =>
-        owner.clockAlarmPlan(scope, this.now(), generation, journal),
-      );
+      const plan = await this.withOwner(async (owner) => {
+        const next = await owner.clockAlarmPlan(scope, this.now(), generation, journal);
+        const due = next.nextAlarmAt === null || next.nextAlarmAt <= clockNow();
+        return due || !(await this.rests(owner, scope)) ? next : { ...next, nextAlarmAt: null };
+      });
       if (plan.nextAlarmAt !== null && plan.nextAlarmAt <= clockNow())
         await this.inFlight(() =>
           work(measured, { journal, meter: (client) => measured.counted(client), beside }),
@@ -1533,10 +1621,15 @@ export class SpaceDO extends OwnerAdapter {
       const generation = await this.claimAlarmGeneration(scope);
       await this.retainAlarm(scope, generation);
       await lateness(scope);
+      let resting: AlarmPlan | undefined;
       const [catchUp, batch] = await this.withOwner(async (owner): Promise<AlarmOutcome> => {
         const wallTime = this.now();
         let plan = await owner.clockAlarmPlan(scope, wallTime, generation, place?.journal);
         if (plan.nextAlarmAt === null || plan.previewStopped) return [undefined, undefined];
+        if (await this.rests(owner, scope)) {
+          resting = { ...plan, nextAlarmAt: null };
+          return [undefined, undefined];
+        }
         if (this.catchUpEnabled()) {
           const current = await beside(owner.currentCatchUp(scope, generation));
           if (current !== undefined) return [current, undefined];
@@ -1609,10 +1702,11 @@ export class SpaceDO extends OwnerAdapter {
       await this.reconcile(
         scope,
         generation,
-        place &&
-          (await this.withOwner((owner) =>
-            owner.clockAlarmPlan(scope, this.now(), generation, place.journal),
-          )),
+        resting ??
+          (place &&
+            (await this.withOwner((owner) =>
+              owner.clockAlarmPlan(scope, this.now(), generation, place.journal),
+            ))),
         catchUp !== undefined,
         () => this.placeActsInFlight > 1,
       );
@@ -1890,6 +1984,7 @@ export class SpaceDO extends OwnerAdapter {
       this.placeActsInFlight -= 1;
     }
   }
+  private readonly looks = new KeptLooks(() => this.place?.journal);
   private placeJournal(scope: RuntimeScope, generation: bigint): PostgreSqlPlaceJournal {
     const key = JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId]);
     const place = this.place;
@@ -1932,9 +2027,10 @@ export class SpaceDO extends OwnerAdapter {
           if (source?.attribution.personaId)
             this.sceneDelivery.presence.acted(
               source.attribution.personaId,
-              input.command.type === "visitor.move" || input.command.type === "visitor.join"
-                ? source.partitionSequence
-                : undefined,
+              result.events.find(
+                (event) =>
+                  event.commandId === input.command.commandId && event.type === VISITOR_TRANSITION,
+              )?.partitionSequence,
             );
         }
         const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
@@ -2221,6 +2317,28 @@ export class SpaceDO extends OwnerAdapter {
       },
     );
   }
+  /**
+   * Takes a brought thing the media desk no longer keeps out of this place, admitted to the owner's
+   * lane as any command is; true once it is out.
+   */
+  async withdrawGoneMedia(scope: RuntimeScope, thing: string): Promise<boolean> {
+    const attempt = crypto.randomUUID();
+    return this.admit(
+      { kind: "command", scope, commandId: `media-gone:${attempt}` },
+      scope,
+      async () => {
+        const generation = await this.claimAlarmGeneration(scope);
+        await this.retainAlarm(scope, generation);
+        const [result, plan] = await this.withOwner(async (owner) => {
+          const result = await owner.withdrawGoneMedia(scope, thing, attempt, generation);
+          return [result, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
+        }, true);
+        this.hydrated([result]);
+        await this.reconcile(scope, generation, plan);
+        return result.outcome !== "rejected";
+      },
+    );
+  }
   /** Runs before each rule pass; production has nothing to do, a test owner injects faults. */
   protected async rulePass(): Promise<void> {}
   /** Runs after a firing's command is decided, before the firing is settled; a test owner crashes here. */
@@ -2504,6 +2622,28 @@ export class SpaceDO extends OwnerAdapter {
         return result;
       });
     });
+  }
+  /**
+   * A visitor's look, answered from the place this owner keeps (issue 1964). It writes nothing and
+   * claims nothing, so it takes no turn in the mailbox. `rested`: a private world may have been at rest,
+   * so the look is asked again once its time is lived through (`liveThrough`). A town never rests.
+   */
+  async lookAround(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
+    spanId = currentTrace()?.spanId,
+  ): Promise<WorldCommandRpcReply<{ look: VisitorLook; rested: boolean }>> {
+    return withTrace({ traceId, spanId }, () =>
+      worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
+        const grant = isWorldWatcher(context) ? "runtime:world-observe" : undefined;
+        await this.assertCommandRoute("space", scope, context, grant);
+        return this.withOwner(async (owner) => {
+          const rested = await this.rested(owner, scope);
+          return { look: await owner.look(scope, context, this.looks), rested };
+        });
+      }),
+    );
   }
   async inspectWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
     await this.assertCommandRoute("space", scope, context);
@@ -4076,6 +4216,19 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     if (context === undefined) return undefined;
     // The world's own declaration of what its actors may propose (issue 359).
     const actorCommands = await this.actorCommands(context, scope);
+    if (isGuestPrincipal(context.principalId))
+      return withActorCapabilityClient(this.environment, (client) =>
+        guestActorCapabilities(
+          client,
+          {
+            scope: scope as ActivationAddress["scope"],
+            participant: { ...worldAuthorization(context), personaId: participant.personaId },
+            actorId,
+          },
+          context.grants.map(String),
+          actorCommands,
+        ),
+      );
     return withActorCapabilityClient(this.environment, (client) =>
       scopedActorCapabilities(
         client,
@@ -4541,6 +4694,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const deps = this.actorModelDeps();
     if (deps !== undefined) return actorResponder(deps);
     return async (session, caretakerMessages, input, prompt) => {
+      // The fixture's words are no resident's: a world with models off gives a guest its plain line.
+      if (session.participants.some(({ principalId }) => isGuestPrincipal(principalId)))
+        return {
+          text: "Model unavailable. I could not finish this turn.",
+          outcomeCode: "model_unavailable",
+        };
       const { stale, ...reply } = scriptedConversationReply(
         session,
         caretakerMessages,
@@ -5041,6 +5200,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         this.submitCommand(participant, fiber, proposal, call),
       executeSelf: (participant, fiber, proposal, definition, input) =>
         this.executeSelf(participant, fiber, proposal, definition, input),
+      plainLine: async (participant, fiber) =>
+        isGuestPrincipal(participant.principalId)
+          ? withActorCapabilityClient(this.environment, (client) =>
+              readPlainLine(client, participant, fiber.scope, fiber.actorId),
+            )
+          : undefined,
       capabilityRevision: () => this.recovery?.capabilityRevision ?? 0,
       admit: (participant, fiber, category, resource) =>
         this.admit(participant, fiber, category, resource),

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 11.8
+// test-claim: A bounded next-event request stops both real branches on the earliest journaled
+//   material time and reuses its physical receipts.
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { materialWorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";

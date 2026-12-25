@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 4.9
+// test-claim: Principal-wide MCP request and work budgets are reserved durably before the SDK
+//   dispatches
+
 import { WorldMcpAdmission } from "@clockgrove/application";
 import { PostgreSqlWorldMcpAdmission } from "@clockgrove/persistence";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";

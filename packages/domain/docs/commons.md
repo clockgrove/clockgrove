@@ -1,6 +1,6 @@
 # Visitor commons
 
-Visitors claim spaces, build rooms on vacant lots, make objects from finite materials and vote on
+[Visitors](../../../docs/world-and-play.md#player) claim spaces, build rooms on vacant lots, make objects from finite materials and vote on
 settings. Each change is a *fact*; `applyCommonsFact` applies one fact to `WorldState.commons`.
 The pack declares the limits as `CommonsPolicy` (the `commons` field of the visitor policy); the
 kernel decides whether a fact may happen, so applying a fact needs no policy.

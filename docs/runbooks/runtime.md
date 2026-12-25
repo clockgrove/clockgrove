@@ -411,7 +411,7 @@ Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact
 
 - **Earned time.** Ready worlds start paused, at their `GenesisClockPolicy` speed and an 86400000 ms
   activation cap. Resume anchors simulation time to server wall time; running wall time earns
-  simulation time at the committed speed. Pause keeps pending work and backlog. A speed change neither
+  [simulation time](../world-and-play.md#time) at the committed speed. Pause keeps pending work and backlog. A speed change neither
   jumps nor rewinds. The cap bounds newly admitted horizon per activation.
 - **Client commands.** On a running clock the owner first runs overdue due work, one deadline per
   transaction, then runs the command at earned time. More than 8 steps (`OVERDUE_DEADLINE_LIMIT`), or a
@@ -537,7 +537,7 @@ Every Wrangler file declares two Cron Triggers (`runtimeBindingManifest.crons`,
 
 | Cron | Runs |
 | --- | --- |
-| `*/5 * * * *` | the world-reactions sweep, the provisioning, catch-up and ingestion reconcilers, the research sweep, usage-webhook delivery, [media-deletion](../protocols/media-desk.md#deleting-it) and the moderation retention sweep, each settling independently |
+| `*/5 * * * *` | the world-reactions sweep, provisioning, catch-up and ingestion reconcilers, research sweep, usage-webhook delivery, [media-deletion](../protocols/media-desk.md#deleting-it), [kept-world expiry](../protocols/kept-worlds.md#expiry) and moderation retention sweep, each settling independently |
 | `2,7,12,17,22,27,32,37,42,47,52,57 * * * *` | `sweepPartitionSnapshots` only, so a replay cut off at the CPU limit takes no recovery with it |
 
 - **What is due.** `clockgrove.snapshot_due_partitions` lists partitions of ready worlds with no open
@@ -611,7 +611,7 @@ ranges, not bounds.
 | --- | --- | --- | --- |
 | `OWNER_ACTIVATION_BUDGET.maxCommands` (`owner-activation.ts`) | 4 | Decision, from a ~75 ms kernel call | a 4-minute sleep (5 advances); a batch of 4 took 166 to 258 ms |
 | `OWNER_ACTIVATION_BUDGET.startWithinMs` | 250 | As above | varies, since 4 commands take about the bound: 2 to 4 worlds waking together, sometimes a lone world after hours asleep |
-| `DUE_WORK_ADVANCE_BUDGET.maxEvents` (`@clockgrove/application`) | 4096 | the kernel's per-call maximum (`packages/kernel/src/world.ts`) | not reached: at most 646 events per advance |
+| `DUE_WORK_ADVANCE_BUDGET.maxEvents` (`@clockgrove/application`) | 4096 | the kernel's per-call maximum (`packages/kernel/src/world/limits.ts`) | not reached: at most 646 events per advance |
 | `DUE_WORK_ADVANCE_BUDGET.maxInputs` | 16 | Decision, from the keepers sweep | 64 keepers; 16 inputs took 350 to 363 ms, 64 held the partition lock about 2 s |
 | `CATCH_UP_BUDGET_MS` (`world-commands.ts`) | 1,000 | Decision: twice the worst inline catch-up (7 steps, 462 ms) | a scripted 600 ms step: refused after one; a step on memory counts no database wait |
 | `CATCH_UP_BEHIND_MS` (`world-commands.ts`) | 60,000 | Decision: half the shortest storm sleep | due work a minute late starts a catch-up Workflow |
@@ -1623,8 +1623,8 @@ Lowering capacity below reserved units is refused.
 ## External-effects recovery
 
 The local research composition runs a typed consumer for admitted effect intents on the
-`external-effects` Queue ([MCP execution boundary](../protocols/mcp.md#queue-execution-boundary),
-[canonical admission](../protocols/mcp.md#canonical-read-admission)). Hosted
+`external-effects` Queue ([MCP execution boundary](../protocols/mcp/effect-ledger.md#queue-execution-boundary),
+[canonical admission](../protocols/mcp/effect-ledger.md#canonical-read-admission)). Hosted
 activation stays guarded.
 
 **Kill switch.** With the privileged admission connection, call
@@ -1668,7 +1668,7 @@ above 0, at most 15 s); the 60 s window is fixed. A sealed result is reused; an 
 
 ### Recording an uncertain-write finding
 
-On fixture staging, `clockgrove_runtime` appends scoped [resolutions](../protocols/mcp.md#uncertainty-resolution)
+On fixture staging, `clockgrove_runtime` appends scoped [resolutions](../protocols/mcp/writes.md#uncertainty-resolution)
 through `/v1/runtime/effects/resolve`. The executor has no ledger access.
 
 1. Confirm the attempt is terminal `uncertain`. If its intent is unsettled, call
@@ -1727,11 +1727,12 @@ server-to-client requests.
 | `world_directory`, `world_status`, `entity_inspect`, `command_receipt`, `run_receipt`, `run_search`, `model_call_search`, `world_journal`, `event_why` | the existing read authorization of each API |
 | `runtime_state` | `runtime:world-inspect` and `operator_evidence`, with the inspector's redaction and RLS |
 | `runtime_action` | `runtime:world-operate`, with the actions API's audit and limits |
+| `world_start`, `world_enter`, `world_invite` | `runtime:world-command` ([private worlds](../protocols/private-worlds.md)) |
 | `command_submit` | the canonical command envelope ([world commands](../protocols/runtime-world-commands.md)) and its grants |
 | `changeset_prepare`, `changeset_apply` | always refused `changesets_unavailable_until_wave_7` |
 
 Why shows the MCP channel, named by the verifying issuer
-([readiness contract](../protocols/mcp.md#first-party-server-readiness)).
+([readiness contract](../protocols/mcp/world-tools.md#command-attribution-and-receipts)).
 
 ### Limits and revocation
 
@@ -1769,7 +1770,7 @@ with `runtime:world-operate`. Locally, `approvals`, `approval`, `decide`, `revok
 - `resolve` takes full scope, effect and attempt IDs, and `done` or `failed`. It never resends the
   call.
 - `retry` needs declared idempotency and a fresh exact approval under new identities
-  ([governed writes](../protocols/mcp.md#governed-writes-and-human-controls)).
+  ([governed writes](../protocols/mcp/writes.md#governed-writes-and-human-controls)).
 
 **Approver.** `WORLD_APPROVER` (the world's `runtime.json` `approver`) names who approves
 protected writes routed to an operator, such as an actor's proactive call: `{"principal":"<id>"}` or
@@ -1785,4 +1786,4 @@ protected writes routed to an operator, such as an actor's proactive call: `{"pr
 Approvals expire after 600 s by default. A pending call that loses its grant, installation, binding or
 membership is refused canonically; restore nothing to approve it.
 
-[word-budget]: # (14830)
+[word-budget]: # (14838)

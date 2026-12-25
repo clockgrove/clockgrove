@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: A belief forms from supporting evidence, ignores a repeated episode and is marked
+//   contradicted when it fails
+
 import {
   type BeliefRevisedPayload,
   decodeBeliefRevised,

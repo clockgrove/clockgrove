@@ -1,7 +1,7 @@
 # Carrying
 
 What a body can carry depends on its hands, its strength and the thing. The rule is in
-`src/carrying.ts`. A world opts in with the visitor policy's `carrying: true`
+`src/visitor/loads.ts`. A world opts in with the visitor policy's `carrying: true`
 ([visitor policy](../../world-pack-sdk/docs/visitors.md#carrying)). A world without it plays
 exactly as before.
 
@@ -83,7 +83,7 @@ In a carrying world, `decideVisitorMobility` refuses:
   own body (a visitor's, or a character's kind) could not carry it with what they hold.
 - **`does-not-fit`** for a put into a container the thing does not fit.
 - **A way refusal** for a `crossSpace` whose optional `exit` names a way the load cannot take.
-  The live world command passes the exit its move resolved, as the private game does.
+  The live world command passes the exit its move resolved, as the private [game](../../../docs/world-and-play.md#game) does.
 
 A carrying world also lets a visitor put a loose thing at hand straight into a container,
 without lifting it first.

@@ -1,0 +1,77 @@
+import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
+import type { MobilityAction } from "@clockgrove/kernel";
+import { heldBy, refused } from "../act.js";
+import { VISITOR_MOBILITY } from "../events.js";
+import type { VisitorFamily } from "../family.js";
+import { findOperands } from "../finding.js";
+import { heldByActor, moveThing, replayMobility } from "../mobility.js";
+import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
+
+type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>;
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    carrying: { readonly action: CarryingAction };
+  }
+}
+
+function decodeCarrying(value: unknown): CarryingAction {
+  if (isRecord(value) && "kind" in value && "objectId" in value) {
+    const objectId = decodeOpaqueId(value.objectId, "ObjectId");
+    const { kind, recipient: r } = value;
+    const length = Object.keys(value).length;
+    if ((kind === "pickup" || kind === "drop") && length === 2) return { kind, objectId };
+    if (kind === "give" && length === 3 && isRecord(r) && Object.keys(r).length === 2) {
+      if (r.kind === "persona" && "personaId" in r)
+        return {
+          kind,
+          objectId,
+          recipient: { kind: r.kind, personaId: decodeOpaqueId(r.personaId, "WorldPersonaId") },
+        };
+      if (r.kind === "character" && "objectId" in r)
+        return {
+          kind,
+          objectId,
+          recipient: { kind: r.kind, objectId: decodeOpaqueId(r.objectId, "ObjectId") },
+        };
+    }
+  }
+  throw new ContractDecodeError("command.payload", "expected a visitor mobility action");
+}
+
+export const carryingFamily: VisitorFamily<"carrying"> = {
+  id: "carrying",
+  // Last of the families that share its command: an action none of them knows is refused as one of its.
+  order: 1,
+  commands: [VISITOR_MOBILITY],
+  events: [VISITOR_MOBILITY],
+  decode: ({ payload, installed }) =>
+    installed.spaceDefinitions && holdsOnly(payload, "action")
+      ? joined({ action: decodeCarrying(payload.action) })
+      : undefined,
+  reads: ({ payload }) => ({ named: textsIn(payload) }),
+  run(act, { action }) {
+    const held = heldBy(act);
+    if (!held.ok) return held.refusal;
+    const character =
+      action.kind === "give" && action.recipient.kind === "character"
+        ? action.recipient.objectId
+        : undefined;
+    const found = findOperands(act, action.objectId, character);
+    if (!found.ok) return refused(found);
+    return moveThing(act, held, {
+      ...action,
+      objectId: found.first,
+      ...(found.other && { recipient: { kind: "character", objectId: found.other } }),
+    } as CarryingAction);
+  },
+  replay: { [VISITOR_MOBILITY]: replayMobility },
+  holder(payload) {
+    if (!("action" in payload) || !("personaId" in payload)) return undefined;
+    const action = decodeCarrying(payload.action);
+    if (action.kind === "drop") return null;
+    return action.kind === "give"
+      ? { objectId: action.objectId, holder: action.recipient }
+      : heldByActor(action.objectId, payload);
+  },
+};

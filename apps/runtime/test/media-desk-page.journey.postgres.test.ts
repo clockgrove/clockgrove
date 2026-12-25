@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: A guest tool gives a player a link to the media desk's one-time upload page that
+//   works once, only for them, and runs out; once the desk passes the file the player brings it
+//   into the world from their app, which can tell it is ready, and a refusal comes back with the
+//   desk's reason, while another player gets nothing.
+
 // Issue 1933: a player whose app can't send a file asks a guest tool for a link to the desk's
 // one-time upload page. The link works once, only for that player, and runs out. Once the desk
 // passes the file, the player brings it into the world from their app, which can tell it is ready;
@@ -103,7 +110,10 @@ it("gives a player a once-only page link that runs out, and lets only that playe
         const kept = answers.get(String(payload.ticket));
         const theirs =
           kept !== undefined && kept.world === payload.iss && kept.sender === payload.sub;
-        return answer(200, theirs ? kept.answer : { status: "waiting" });
+        return answer(200, {
+          item: payload.ticket,
+          ...(theirs ? kept.answer : { status: "waiting" }),
+        });
       }
       if (request.url === "/erase") {
         gone.push((await signed("media-erase+jwt")).item);
@@ -124,7 +134,7 @@ it("gives a player a once-only page link that runs out, and lets only that playe
         keep({ status: "refused", ...refusal });
         return answer(422, { error: "media-refused", ...refusal });
       }
-      const item = crypto.randomUUID();
+      const item = String(payload.jti);
       const receipt = await new SignJWT({
         item,
         kind: payload.kind,
@@ -172,8 +182,8 @@ it("gives a player a once-only page link that runs out, and lets only that playe
     });
     const live = await Promise.race([ready.promise, running]);
     if (!live) throw new Error("dev:world stopped before ready");
-    // Every desk call here comes through /mcp, where the local world signs as its own origin.
-    issuer = `${live.origin}#world-${createHash("sha256").update(`${live.scope.tenantId}\0${live.scope.worldId}`).digest("hex")}`;
+    // The local world signs under one name, over /mcp as over HTTP.
+    issuer = `clockgrove-local#world-${createHash("sha256").update(`${live.scope.tenantId}\0${live.scope.worldId}`).digest("hex")}`;
 
     // The player is in an app that speaks only /mcp; the member is someone else in the world.
     const { client } = eventClient("media-page-guest");
@@ -294,5 +304,35 @@ it("gives a player a once-only page link that runs out, and lets only that playe
       thing: "withdrawn",
     });
     expect(gone).toEqual([item]);
+
+    // Issue 1930: the same rules and desk serve the world's private games, asked as the local world
+    // whatever its port. There the world's owner deletes what a guest brought.
+    const started = (await tool("start_game", {})).value;
+    const game = { gameId: String(started.gameId), token: String(started.token) };
+    const terms = (await tool("game_media", game)).value.notice as { version: string };
+    const link = (await tool("game_media_page", { ...game, kind: "photo", agree: terms.version }))
+      .value;
+    expect(await upload(String(link.pageUrl))).toMatchObject({ status: "passed" });
+    const passed = (await tool("game_media_bring", { ...game, ticketId: link.ticketId })).value;
+    const mine = (passed.ticket as { item: string }).item;
+    const held = await tool("act", { ...game, action: { kind: "bring", item: mine } });
+    expect(held.value.inventory).toEqual([expect.objectContaining({ name: "Print" })]);
+    const erase = async (credential: string) => {
+      const response = await fetch(
+        new URL(`/v1/private-games/${game.gameId}/media/erase`, live.origin),
+        {
+          method: "POST",
+          headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+          body: JSON.stringify({ version: 1, item: mine }),
+        },
+      );
+      return { status: response.status, body: await response.json() };
+    };
+    expect((await erase(live.player.credential)).status).toBe(404);
+    expect(await erase(live.owner.credential)).toEqual({
+      status: 200,
+      body: { erased: true, thing: "withdrawn" },
+    });
+    expect(gone).toEqual([item, mine]);
   });
 });

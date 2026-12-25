@@ -143,6 +143,7 @@ After staging approval, [Qualification](../../scripts/ci/hosted-qualification.mj
 
 - `verify:docs` validates ADRs and wave plans only. Runbooks are not schema-checked.
 - `scripts/check-doc-links.mjs` (in `pnpm check`) requires every repository-relative Markdown link and `#anchor` to resolve. External links are never fetched.
+- `scripts/check-doc-terms.mjs` (in `pnpm check`) keeps [the words worlds are described in](../world-and-play.md) in one place.
 - `.env.example` (operator and tooling names) and `.dev.vars.example` (Worker secret bindings) list every secret name of the catalog `requiredSecrets`, with no values. `local` and `ci` need none. `.env`, `.dev.vars` and their variants are git-ignored. `scripts/check-env-examples.mjs` generates both from the catalog and the secret table of [infrastructure.md](infrastructure.md); `pnpm check` refuses any drift. Run `node scripts/check-env-examples.mjs --write` after a reviewed catalog change.
 - `provenance.json` lists every file or directory that is not original Clockgrove work, with source, SPDX licence expression and reason. Add an entry in the change that brings such content in. npm dependencies are not listed; the CycloneDX SBOM covers them. `pnpm check` refuses an entry whose path is missing or that lacks a source, licence or reason.
 - `REUSE.toml` gives every file its licence and copyright under [REUSE 3.3](https://reuse.software/spec-3.3/) by path glob; files carry no headers. Licence texts are in `LICENSES/`. Content with a `provenance.json` entry also gets its own `REUSE.toml` annotation, after the broader ones (the last match wins). Run `reuse lint` locally from the `reuse` Python package.
@@ -221,7 +222,7 @@ Contract drift: `node scripts/contract-drift.mjs`, part of `pnpm check`, compare
 - the production Worker in workerd (Miniflare) on `127.0.0.1:<port>`, with the pack's `runtime.json` as its model and approver bindings. The composition is `apps/runtime/local/world.ts`. Its entry, `apps/runtime/local/world-entry.ts`, adds the remote MCP installation operator, governed research over it, and the `local-external-effects` queue that runs actors' tool calls;
 - a deterministic MCP server for that operator, `apps/runtime/local/mcp-fixture.ts`.
 
-It serves the runtime's HTTP routes and the scene socket only. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
+It serves the runtime's HTTP routes and the scene socket only. Set `MEDIA_DESK` and `MEDIA_DESK_SIGNING_JWK` to use a [media desk](../protocols/media-desk.md#turning-it-on), in the shared world and in private games. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
 
 ```text
 pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
@@ -253,7 +254,7 @@ pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hour
 | `owner.credential` | `runtime:world-observe`, `-inspect`, `-command`, `-clock`, `-operate`, `-repair`, `-purchase` and `runtime:mcp-install`, with `public_scene`, `operator_evidence` and `conversation`. Not `runtime:world-author`. |
 | `player.credential` | `runtime:world-observe` and `runtime:world-command`, with `public_scene` and `conversation`. |
 | `scenario` | `--scenario` name or `null`. Readiness follows all scenario responses. |
-| `clock` | The world starts paused. `POST` `advance` with the owner credential, the `scope` and `spanMs` (or an absolute `throughMs`, safe to repeat) to move that one space forward ([local world clock](runtime.md#local-world-clock)). |
+| `clock` | The world's [time](../world-and-play.md#time) starts paused. `POST` `advance` with the owner credential, the `scope` and `spanMs` (or an absolute `throughMs`, safe to repeat) to move that one space forward ([local world clock](runtime.md#local-world-clock)). |
 | `mcp` | Fixed local MCP endpoints. |
 
 Built-in test issuer bearer tokens last `--hours`: owner/player cover every space; [showcase-only author/guide](../adr/2026-12-13-local-product-eval-identities.md) cover its first space. Keep tokens secret.
@@ -284,7 +285,7 @@ A world debugger is a client's view. The engine serves its evidence to the owner
 
 A pack's checks are `clockgrove pack build` and `pack test` ([CLI](../../packages/simulator/docs/cli.md#pack-commands)).
 
-A coding agent reads the same evidence through a deployed world's first-party MCP endpoint, `https://<your-origin>/mcp` ([world MCP](../protocols/mcp.md#first-party-server-readiness), [setup](runtime.md#first-party-world-mcp-connection)). It passes an owner token from one of the world's [trusted issuers](runtime.md#trusted-token-issuers), obtained from the game's own sign-in; the engine issues none. Each exchange reads under the owner's current grants. `pnpm dev:world` relays no MCP.
+A coding agent reads the same evidence through a deployed world's first-party MCP endpoint, `https://<your-origin>/mcp` ([world MCP](../protocols/mcp/world-tools.md), [setup](runtime.md#first-party-world-mcp-connection)). It passes an owner token from one of the world's [trusted issuers](runtime.md#trusted-token-issuers), obtained from the game's own sign-in; the engine issues none. Each exchange reads under the owner's current grants. `pnpm dev:world` relays no MCP.
 
 - **Claude Code:** `claude mcp add --transport http clockgrove https://<your-origin>/mcp --header "Authorization: Bearer <token>"`.
 - **Codex:** in `~/.codex/config.toml` add `[mcp_servers.clockgrove]` with `url = "https://<your-origin>/mcp"` and `bearer_token_env_var = "CLOCKGROVE_MCP_TOKEN"`; start Codex with that variable set.
@@ -319,4 +320,4 @@ pnpm run qualify:wave0
 - In GitHub Actions it requires every canonical receipt, the run and candidate identities and the full build inventory; both clone builds must equal the CI build.
 - Local receipts cover the local checks. See [Freezing Wave 0](wave0-evidence.md) for the staging evidence and review that settle the exit checklist.
 
-[word-budget]: # (3820)
+[word-budget]: # (3826)

@@ -12,6 +12,7 @@ import type {
   JournalPostCommitNotifier,
   LockedPartitionState,
   PendingWorldWork,
+  PlaceSeeds,
   RuntimeAuthorizationContext,
   RuntimeMetrics,
   TimelineClockPolicy,
@@ -40,6 +41,7 @@ import {
 import type { CommandId } from "@clockgrove/contracts";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
+import { type GlancedPlace, glanceAt, type PlaceGlance } from "./postgres-place-glance.js";
 import {
   type PlaceCaller,
   PlaceVisitors,
@@ -332,11 +334,13 @@ export interface PostgreSqlPlaceJournalTestHooks {
  * An act this journal does not batch yet runs alone through `PostgreSqlWorldCommandJournal` once the
  * queue is empty, and the memory is reloaded after it.
  */
-export class PostgreSqlPlaceJournal implements WorldCommandJournal {
+export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace {
   readonly #open: PlaceConnection;
   /** The one client this journal was given, if it was given one rather than a way to connect. */
   readonly #client: PostgreSqlClient | undefined;
   #memory: PlaceMemory | undefined;
+  /** The memory each glance was taken of: a write that fails throws that memory away. */
+  readonly #glanced = new WeakMap<PlaceGlance, PlaceMemory>();
   /** Reads remembered while no memory is loaded: the memory loaded next keeps them. */
   #seeds = new Map<string, Promise<unknown>>();
   #loading: Promise<PlaceMemory> | undefined;
@@ -345,6 +349,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
   /** Acts stepped and not yet answered, by command ID. */
   readonly #pending = new Map<string, PendingAct>();
   #writing: Promise<void> | undefined;
+  /** Resolves when the next batch commits or the memory is thrown away: `#writing` spans batches. */
+  #settled = Promise.withResolvers<void>();
   /**
    * The database has no `commit_place_batch` (42883): code deployed ahead of its schema upgrade
    * (docs/runbooks/database.md, "Schema upgrades"). Every act then runs alone, as before the batch.
@@ -869,9 +875,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     return this.#queue.findLastIndex((act) => !act.awaited) + 1;
   }
 
+  #settle(): void {
+    this.#settled.resolve();
+    this.#settled = Promise.withResolvers<void>();
+  }
+
   /** Drops the memory; the next act reloads it. */
   forget(): void {
     this.#memory = undefined;
+    this.#settle();
     this.#seeds = new Map();
     this.#incarnation += 1;
   }
@@ -926,6 +938,36 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
       memory,
       clockStateOf(memory.locked, memory.encodedDocument, memory.simulationTime),
     );
+  }
+
+  /**
+   * What a look reads of the place as the memory holds it, every stepped act applied; `undefined` as
+   * for `clockFacts`, or before the first act has made its world live.
+   */
+  glance(
+    scope: Readonly<{ tenantId: string; worldId: string; timelineId: string; spaceId: string }>,
+    personaId: string,
+    seeds: PlaceSeeds,
+  ): PlaceGlance | undefined {
+    const memory = this.clockFacts(scope) && this.#memory;
+    if (memory === undefined) return undefined;
+    const { live, visitors, headSequence, locked } = memory;
+    const { revision, packContentHash } = locked;
+    const at = { headSequence, revision, packContentHash };
+    const glance = glanceAt(live, visitors, at, personaId, seeds);
+    if (glance !== undefined) this.#glanced.set(glance, memory);
+    return glance;
+  }
+
+  async committed(glance: PlaceGlance): Promise<boolean> {
+    const memory = this.#glanced.get(glance);
+    while (memory !== undefined && memory === this.#memory) {
+      if (memory.written.headSequence >= glance.headSequence) return true;
+      // Due steps held for the act that found them wait too: their caller always releases them.
+      if (this.#writing === undefined && this.#queue.length === 0) return false;
+      await this.#settled.promise;
+    }
+    return false;
   }
 
   /**
@@ -1315,6 +1357,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal {
     }
     // Acts queued meanwhile stepped on top of this batch: the next write starts just after it.
     memory.written = live.at(-1)!.after;
+    this.#settle();
     memory.visitors.trim(memory.written.headSequence);
     this.batches.push(live.length);
     if (this.batches.length > BATCH_HISTORY) this.batches.shift();

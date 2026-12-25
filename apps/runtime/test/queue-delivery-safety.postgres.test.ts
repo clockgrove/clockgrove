@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 2.5
+// test-claim: One missed and one duplicate Queue delivery leave each logical effect in PostgreSQL
+//   exactly once
+// test-reason: Measured 9.4 s locally, over or within reach of tier 0's 15 s on CI's slower
+//   runners, so it runs after each merge to main.
+
 import { describe, expect, it } from "vitest";
 import { queueDeliveries, runtimeState } from "./queue-delivery.js";
 import { advanceCommand } from "./world-fixture.js";

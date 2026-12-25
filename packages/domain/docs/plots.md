@@ -1,7 +1,8 @@
 # Plots
 
 A plot is an [ecology](ecology.md) plant. An owned plot's owner, an actor, may water, harvest,
-clear and plant it and grant those uses to other actors. An open plot has no owner: visitors farm it
+clear and plant it and grant those uses to other actors. A pack may have it do so as a day of
+[work](work.md). An open plot has no owner: visitors farm it
 ([open plots and visitors](#open-plots-and-visitors)).
 
 ## Policy and state
@@ -151,11 +152,14 @@ entity holding `water` or `food`, in the plant's space, not an actor and not car
 
 An open plot's state entry may add `holderPersonaId`, the visitor persona that claimed it, and
 `helpers`: at most 64 `{personaId, uses}`, sorted by persona id, never the holder. `helpers` is
-absent when empty and needs a holder. Owned plots carry neither, and open plots carry no grants
-(`plotDisagreement`). Genesis has no holder.
+absent when empty and needs a holder. Owned plots carry neither. An open plot's `grants` are the
+growers its holder has asked to help, and also need a holder (`plotDisagreement`). Genesis has none.
 
-An actor may claim an open plot no visitor holds; until then `plot.grant` is refused `plot.owner@1`
-and the rest `plot.permission@1`. A visitor never acts through an actor and no fact names one.
+An actor may claim an open plot no visitor holds, and then holds it as it would its own; until then
+`plot.grant` is refused `plot.owner@1` and the rest `plot.permission@1`. A grower a visitor holding
+the plot has asked to help waters, harvests, clears and plants by the ordinary commands, from the
+plot's own can and into the plot's own basket (`plot.holder@1` otherwise); any other is refused
+`plot.permission@1`. A visitor never acts through an actor.
 
 ### Deciding
 
@@ -166,7 +170,7 @@ The kernel's `decideVisitorPlot(policy, state, {personaId, spaceId}, action)` re
 | --- | --- |
 | `{kind: "plot-claim", plotId}` | `{action: "plot-claim", personaId, plotId}` |
 | `{kind: "plot-release", plotId}` | `{action: "plot-release", personaId, plotId, plantId, standing, growth}` |
-| `{kind: "plot-allow", plotId, personaId, uses}` | `{action: "plot-allow", personaId, plotId, helperPersonaId, uses}` |
+| `{kind: "plot-allow", plotId, personaId, uses}` | `{action: "plot-allow", personaId, plotId, helperPersonaId, uses}`, or `helperActorId` for a grower |
 | `{kind: "plot-water", plotId, quantity}` | `{action: "plot-water", personaId, plotId, plantId, fromObjectId, quantity, wetness, growth}` |
 | `{kind: "plot-harvest", plotId, quantity}` | `{action: "plot-harvest", personaId, plotId, plantId, toObjectId, quantity, seeds?}` |
 | `{kind: "plot-clear", plotId}` | `{action: "plot-clear", personaId, plotId, plantId, growth}` |
@@ -177,7 +181,9 @@ The kernel's `decideVisitorPlot(policy, state, {personaId, spaceId}, action)` re
   not. A release ends its helpers and its holder's open trade offers, and `standing` says what
   became of the crop. A vacated owned plot is for actors to claim: it has no can or basket.
 - A fact that tends the claim also carries its `term` ([claims](claims.md)).
-- Only the holder allows. `uses` is sorted and deduplicated; empty `uses` revokes.
+- Only the holder allows. `uses` is sorted and deduplicated; empty `uses` revokes. `personaId` may be
+  the actor id of a grower in the plant's space, which agrees only to uses in its
+  [`helps`](work.md#policy).
 - The holder may water, harvest, clear and plant. A helper may do what its `uses` allow; `water`
   also allows filling the can. Both must stand in the plant's space.
 - Watering takes from the plot's can and settles as `plot.water` does. `growth` is the
@@ -187,7 +193,7 @@ The kernel's `decideVisitorPlot(policy, state, {personaId, spaceId}, action)` re
   absent when the plot yields none. A `fallow` plot has nothing to harvest.
 - Watering, harvesting and filling first check again that the can or basket is in place, as at genesis.
 - Clearing needs a spent crop and planting a `fallow` plot with seed in its store, exactly as
-  `plot.clear` and `plot.plant` do. Growth settles to `state.simulationTime` first (`growth`, as for
+  `plot.clear` and `plot.plant` do. Growth [settles](../../../docs/world-and-play.md#time) to `state.simulationTime` first (`growth`, as for
   watering).
 - Filling moves `min(source quantity, capacity − can quantity)` from a declared source to the plot's
   can, a declared vessel, as `water.draw` does. A visitor has a place but no position in it, so
@@ -212,9 +218,10 @@ Revision and simulation time are unchanged. A fact that cannot apply throws
 | `has-plot` | the visitor already holds a plot |
 | `not-here` | the visitor is not where the plant grows |
 | `not-holder` | only the holder may allow or release |
-| `invalid-helper` | the helper is the holder or not a valid persona id |
+| `invalid-helper` | the helper is the holder, not a valid persona id, or a grower who does not live there |
+| `unwilling` | the grower does not help with one of these uses |
 | `invalid-uses` | a use other than `clear`, `harvest`, `plant` or `water` |
-| `helpers-full` | the plot already has 64 helpers |
+| `helpers-full` | the plot already has 64 helpers, growers included |
 | `not-allowed` | no holder yet, or the holder has not allowed this use |
 | `invalid-quantity` | not a positive safe integer |
 | `short` | the can or the plant holds less than asked |

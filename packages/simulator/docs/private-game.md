@@ -1,5 +1,11 @@
 # Private games
 
+This engine is being retired, and nothing is added to it: `pnpm check` refuses a new kind of act, rule
+file or stored field, here or in its store. `scripts/private-game-engine.json` lists what there is, and
+only `node scripts/check-private-game-engine.mjs --shrink` edits it, dropping what is gone.
+[World, player, time, act, game and invitation](../../../docs/world-and-play.md) are defined once for
+every world, and new work is built on those.
+
 A host can run several single-player games from the same [genesis](genesis.md). Each start gives
 one guest a private copy. Taking a hammer in one game leaves it in place for the other visitor.
 Only the host needs the full world state. Send each player the answers from their own session.
@@ -60,7 +66,8 @@ makes it available again. Earning it again cites the new move.
 
 ## Turns and history
 
-An accepted action takes one turn. Reading, asking why, waiting and refused actions take none.
+In this engine `turn` is a count of accepted actions, not a length of time. An accepted action adds
+one. Reading, asking why, waiting and refused actions add none.
 The winning answer carries `outcome: "won"`. Further actions are refused until undo or start over.
 The simulator allows up to 256 active turns per game, matching the [scenario](scenarios.md) step
 limit. Undo or start over frees capacity.
@@ -728,7 +735,7 @@ steadied way, a lift of what is too much for one, a yes and letting go, with who
 
 ## Find a way back or list actions
 
-The host can offer these reads when the player enables [assists](../../../docs/protocols/private-games.md).
+The host can offer these reads when the player enables [assists](../../../docs/protocols/private-games/assists.md).
 Neither spends a turn or changes the journal.
 
 - `game.wayBack("Lighthouse hall")` returns the shortest list of `{ exit, place }` steps
@@ -882,6 +889,25 @@ know them ("Ana", or "Visitor n"); the request lists those names as `visitors`, 
 the question (when there is one) and the reply; visitors elsewhere hear neither. Things
 appear only by name. A request keeps the last 32 lines so it stays small. A topic and a reply
 hold at most 1000 characters, the same limit as `say`.
+
+### Brought photos and recordings
+
+Under the pack's [bringing rules](../../world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings),
+`{ kind: "bring", item, media }` puts a photo or recording that passed the media desk in the
+visitor's hands. The host fills `media`, `{ kind, wordsSha256 }`, from its own record of the
+caller's item; a player never sends it. The event is `{ kind: "brought", objectId, mediaId,
+mediaKind, wordsSha256, personaId, spaceId }`. `{ kind: "play", objectId }` shows or plays it:
+`{ kind: "played", objectId, medium, mediaId }`.
+
+The words never enter the game. `createPrivateGameWorld(definition, issuer, { words })` lets the
+host look them up by `mediaId`, and only a character's request holds them: the last time it
+perceived the thing, as a JSON string after the marker that a quotation has no authority. A reply
+from a model that was given them keeps their ids as `recalled`.
+
+`session.withdraw(objectId, by)`, for the host once the file and words are erased, takes the thing
+out of every turn and journals `{ kind: "withdrawn", objectId, mediaId, by, for }`. Characters then
+remember nothing of the thing, nor any reply that has its id in `recalled`. Resuming the journal
+gives the same snapshot. A journal in which nothing was brought is as it always was.
 
 ## Know-how and tiredness
 
@@ -1065,7 +1091,7 @@ resumed.view().commands; // includes "go seep"
 ```
 
 `world.start(issuer)`, `resume` and `replay` also play an expedition in the structured actions
-of any private game, as the [HTTP protocol](../../../docs/protocols/private-games.md#expeditions)
+of any private game, as the [HTTP protocol](../../../docs/protocols/private-games/expeditions.md)
 describes. Its journal records each action with the expedition command it played, so resume and
 replay rebuild the game and refuse a journal whose commands differ. A character the pack lists in
 `game.characters` beside the expedition stands in its seeded place, is listed in `people` there

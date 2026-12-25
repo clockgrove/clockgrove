@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Foundation-only encrypted storage completes OAuth through a local HTTP issuer and
+//   blocks uncertain refresh
+
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, it } from "vitest";

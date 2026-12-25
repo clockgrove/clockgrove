@@ -7,7 +7,7 @@ happened to their plot while they were away. It is pure: no clock, locale or I/O
   `simulationTime` (bigint milliseconds). A `WorldEvent` qualifies.
 - The window is half-open, `(since, until]`: an event at `since` belongs to the previous report.
 - An event is reported when it is material (`materialWorldEvent` from `@clockgrove/domain`, so
-  integration bookkeeping such as `growth.integrated` is skipped) and any string anywhere in its
+  integration bookkeeping such as `growth.integrated` is skipped, as is `routine.selected`) and any string anywhere in its
   payload equals one of `objectIds`. A `resource.weather-integrated` event is reported only when
   it collected water.
 - `names` maps ids to public names; an id without one is written as itself.
@@ -18,7 +18,7 @@ happened to their plot while they were away. It is pure: no clock, locale or I/O
   tended.` (`lapseNotice`).
 
 The result is frozen: `{ lines, eventCount }`, one line per reported event. Each line starts with
-`Day D HH:MM`, where day 1 begins at simulation time 0 and a day is 86,400,000 ms. Sentences:
+`Day D HH:MM`, where day 1 begins at [simulation time](../../../docs/world-and-play.md#time) 0 and a day is 86,400,000 ms. Sentences:
 
 | Type | Sentence |
 | --- | --- |
@@ -34,6 +34,8 @@ The result is frozen: `{ lines, eventCount }`, one line per reported event. Each
 | `plot.granted` | `A allowed B to water and harvest X.`; empty `uses`: `A revoked B's use of X.` |
 | `resource.transferred` | `N food moved from X to Y.`, prefixed by the actor when the payload names `actorId` |
 | `resource.weather-integrated` | `X collected N water from rain.` |
+| `trade.offered` | `A offered B 3 water for 1 food.` |
+| `trade.settled`, `trade.declined` | `A traded with B.`; `A declined a trade offered by B.` |
 | any other | `<type> touched X.` |
 
 A grower's plot events are journal events. A visitor's acts are not: a caller may report a visitor's

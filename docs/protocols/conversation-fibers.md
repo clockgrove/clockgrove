@@ -1,6 +1,6 @@
 # Recoverable turn fibers
 
-Each conversation message becomes a turn. A turn is a fiber run by its actor's runtime owner,
+Each conversation message becomes a [turn](../world-and-play.md#words-with-no-special-meaning). A turn is a fiber run by its actor's runtime owner,
 `ActorAgentDO`, and checkpoints every phase in PostgreSQL. It streams its reply, can be cancelled, and
 resumes or retries after the owner is evicted or crashes at any phase boundary. A duplicate wakeup
 never duplicates a message, run commit or turn. Routes are in
@@ -358,7 +358,7 @@ Research adds a bounded tool loop to the same fiber. A model proposal is checkpo
 `tool_waiting` and never streamed as an answer. Admission creates the scoped effect and outbox; the
 `external-effects` Queue consumer executes it. `tool_completed` wakes the same actor, session and
 message, reads the recorded result and resumes through `model_running`. A recorded call never invokes
-the adapter again ([MCP execution](mcp.md)).
+the adapter again ([MCP execution](mcp/effect-ledger.md#queue-execution-boundary)).
 
 | Bound (`MCP_READ_TURN_DEFAULTS`) | Default |
 | --- | --- |
@@ -417,7 +417,7 @@ durable, cancellable phase with the same call identity and encrypted proposal as
 - Proactive activations stay pending while approval or tool work waits.
 - Participants can read their session's uncertainty; resolution is operator-only.
 
-See [governed writes](mcp.md#governed-writes-and-human-controls).
+See [governed writes](mcp/writes.md#governed-writes-and-human-controls).
 
 ## Personality in Talk
 

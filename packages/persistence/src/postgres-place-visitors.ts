@@ -8,7 +8,9 @@ import type {
 } from "@clockgrove/application";
 import {
   decodeVisitorTransition,
+  placeAfter,
   replayVisitorSenses,
+  usesVisitorSenses,
   VISITOR_BROUGHT,
   VISITOR_HEARING,
   VISITOR_MOBILITY,
@@ -22,12 +24,13 @@ import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
   compareIds,
   compareListeners,
+  isPlaced,
   namedPersona,
   type PlaceAnchor,
   placeAnchors,
   placeLights,
   placeVisitor,
-  readsVisitorSenses,
+  readsEveryone,
 } from "./postgres-visitors.js";
 
 type Holdings = NonNullable<LockedPartitionState["holdings"]>;
@@ -88,6 +91,8 @@ const PERSONA_READ = "rooms";
  */
 export class PlaceVisitors {
   readonly #holders = new Map<string, Possession>();
+  /** What each persona holds, so a look at one reads no other's. */
+  readonly #hands = new Map<string, Set<string>>();
   readonly #personas = new Map<string, Persona>();
   readonly #lights = new Map<string, { readonly burning: boolean; readonly sequence: bigint }>();
   #brought: readonly Brought[];
@@ -97,7 +102,7 @@ export class PlaceVisitors {
   #reading = 0;
 
   constructor(possessions: readonly Possession[], brought: readonly Brought[]) {
-    for (const possession of possessions) this.#holders.set(possession.objectId, possession);
+    for (const possession of possessions) this.#hold(possession.objectId, possession);
     this.#brought = brought;
   }
 
@@ -107,10 +112,10 @@ export class PlaceVisitors {
     caller: PlaceCaller | undefined,
     policy: Policy | undefined,
   ): Asked {
-    const everyone = Boolean(policy?.standingSounds?.length);
+    const everyone = readsEveryone(policy, request.command.type);
     return {
       caller,
-      senses: caller === undefined ? everyone : readsVisitorSenses(policy),
+      senses: caller === undefined ? everyone : policy !== undefined && usesVisitorSenses(policy),
       everyone,
       persona: caller === undefined ? undefined : namedPersona(request.command.payload)?.personaId,
     };
@@ -183,6 +188,20 @@ export class PlaceVisitors {
     return this.#possessions;
   }
 
+  get brought(): readonly Brought[] {
+    return this.#brought;
+  }
+
+  /**
+   * Who holds the things `objectIds` name, and what `personaId` holds, in ID order: the entries of
+   * `possessions` a look reads, found by thing and by persona without walking the rest.
+   */
+  held(objectIds: readonly string[], personaId: string): readonly Possession[] {
+    return [...new Set([...objectIds, ...(this.#hands.get(personaId) ?? [])])]
+      .flatMap((objectId) => this.#holders.get(objectId) ?? [])
+      .sort((a, b) => compareIds(a.objectId, b.objectId));
+  }
+
   /** What a lone visitor act reads under its locks, and the visitors it may reach. */
   visitorFacts(asked: Asked & { readonly caller: PlaceCaller }, payload: unknown) {
     const { caller } = asked;
@@ -199,7 +218,8 @@ export class PlaceVisitors {
         .sort((a, b) => (a.sequence < b.sequence ? 1 : a.sequence > b.sequence ? -1 : 0))
         .slice(0, 1);
     const local = candidates.filter(
-      (candidate) => candidate.authorized && candidate.spaceId === visitorAnchor,
+      (candidate) =>
+        candidate.authorized && isPlaced(candidate) && candidate.spaceId === visitorAnchor,
     );
     const recipient = local.length === 1 ? local[0] : undefined;
     const presentRecipient = recipient && {
@@ -247,7 +267,7 @@ export class PlaceVisitors {
         // The batch checks this visitor's right to act before it writes the event.
         this.#place({
           ...visitor,
-          spaceId: decodeVisitorTransition(event).spaceId,
+          spaceId: placeAfter(decodeVisitorTransition(event)),
           eventId: event.eventId,
           sequence,
           authorized: true,
@@ -324,6 +344,24 @@ export class PlaceVisitors {
       this.#lights.set(objectId, { burning, sequence });
   }
 
+  #hold(objectId: string, possession: Possession | null): void {
+    const before = this.#holders.get(objectId)?.holder;
+    if (before?.kind === "persona") {
+      const hands = this.#hands.get(before.personaId);
+      hands?.delete(objectId);
+      if (hands?.size === 0) this.#hands.delete(before.personaId);
+    }
+    if (possession === null) {
+      this.#holders.delete(objectId);
+      return;
+    }
+    this.#holders.set(objectId, possession);
+    const { holder } = possession;
+    if (holder.kind !== "persona") return;
+    const hands = this.#hands.get(holder.personaId) ?? new Set();
+    this.#hands.set(holder.personaId, hands.add(objectId));
+  }
+
   #carry(event: JournalEventDraft): void {
     const payload = event.payload as {
       kind?: string;
@@ -338,8 +376,7 @@ export class PlaceVisitors {
     const objectId = payload.action?.objectId ?? payload.objectId;
     if (objectId === undefined) throw new TypeError("a carried thing has an ID");
     const possession = visitorPossession(event);
-    if (possession === null) this.#holders.delete(objectId);
-    else this.#holders.set(objectId, possession);
+    this.#hold(objectId, possession);
     this.#possessions = undefined;
     if (event.type === VISITOR_BROUGHT)
       this.#brought = [
@@ -363,8 +400,10 @@ export class PlaceVisitors {
     };
   }
 
-  #everyone(): PlaceAnchor[] {
-    return [...this.#personas.values()].flatMap(({ anchors }) => [...anchors.values()]);
+  #everyone() {
+    return [...this.#personas.values()].flatMap(({ anchors }) =>
+      [...anchors.values()].filter(isPlaced),
+    );
   }
 
   #listeners(): NonNullable<LockedPartitionState["visitorListeners"]> {

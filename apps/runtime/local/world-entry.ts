@@ -1,6 +1,6 @@
 // The Worker entry of the local world behind `pnpm dev:world` (issue 670): the production entry with
 // the remote MCP installation operator composed, as the trusted local composition of
-// docs/protocols/mcp.md describes, and governed research over it (issue 674), so an actor's turn
+// docs/protocols/mcp/installations.md describes, and governed research over it (issue 674), so an actor's turn
 // calls a bound tool through the external-effects queue and a protected write waits for approval. The operator keeps its credentials in the isolated
 // `clockgrove_mcp_secrets` connection under a per-run key and reaches only the deterministic fixture
 // server (./mcp-fixture.ts). Hosted activation stays refused: the operator composes only under
@@ -33,6 +33,7 @@ import worker, {
   IngestionWorkflow as ProductionIngestionWorkflow,
   McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
+  syncMediaDesk,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
 import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
@@ -204,7 +205,7 @@ function compose(env: LocalEnvironment): Promise<void> {
           oauthClient: mcpFixtureOAuthClient(env.RUNTIME_ORIGIN ?? LOCAL_CALLBACK_ORIGIN),
           maxInstallations: MAX_INSTALLATIONS,
         },
-        // The policy and reserves are research's own defaults (docs/protocols/mcp.md).
+        // The policy and reserves are research's own defaults (docs/protocols/mcp/effect-ledger.md).
         researchConfiguration: {
           withClient: (operation) =>
             withHyperdrivePostgreSqlClient(env.RESEARCH_DATABASE_URL, operation),
@@ -266,6 +267,8 @@ const ledgerReads = new Set([
 
 export default {
   ...worker,
+  /** Nothing fires a cron here: `world.ts` runs this to catch up with the world's media desk. */
+  scheduled: (_controller: unknown, env: LocalEnvironment) => syncMediaDesk(env),
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
     const { pathname, searchParams } = new URL(request.url);
     const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;

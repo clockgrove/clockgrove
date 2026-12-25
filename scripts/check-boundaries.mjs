@@ -16,6 +16,8 @@ import {
 import { checkBrowserTests } from "./check-browser-tests.mjs";
 import { checkDeterminism } from "./check-determinism.mjs";
 import { checkDocumentationLinks, documentationLinkProblems } from "./check-doc-links.mjs";
+import { checkDocumentationPages, documentationPageProblems } from "./check-doc-pages.mjs";
+import { checkDocumentTerms } from "./check-doc-terms.mjs";
 import {
   checkEnvironmentExamples,
   environmentExampleProblems,
@@ -23,8 +25,10 @@ import {
   runbookDescriptions,
 } from "./check-env-examples.mjs";
 import { checkFaultMatrix } from "./check-fault-matrix.mjs";
+import { checkGameSubjects } from "./check-game-subjects.mjs";
 import { checkMembershipInForce } from "./check-membership-in-force.mjs";
 import { checkModelAccounting } from "./check-model-accounting.mjs";
+import { checkPrivateGameEngine } from "./check-private-game-engine.mjs";
 import { checkRetention } from "./check-retention.mjs";
 import { checkRuntimeClock } from "./check-runtime-clock.mjs";
 import { checkRuntimeCommands } from "./check-runtime-commands.mjs";
@@ -34,7 +38,9 @@ import { checkTaskInputs } from "./check-task-inputs.mjs";
 import { checkTestBudget } from "./check-test-budget.mjs";
 import { checkTestFileLimit } from "./check-test-file-limit.mjs";
 import { checkTestTimeouts } from "./check-test-timeouts.mjs";
+import { checkVisitorFamilies } from "./check-visitor-families.mjs";
 import { checkWorldBoundaries } from "./check-world-boundaries.mjs";
+import { checkWorldKinds } from "./check-world-kinds.mjs";
 import { assertCloudflareBoundary } from "./cloudflare-boundaries.mjs";
 import { checkContractDrift } from "./contract-drift.mjs";
 import { checkContractVocabulary } from "./contract-vocabulary.mjs";
@@ -1073,6 +1079,43 @@ function assertDocumentationLinkFixturesAreRejected() {
   );
 }
 
+function assertDocumentationPageFixturesAreRejected() {
+  const opening = ["# Game", "", "See [news](game/news.md).", ""];
+  const budget = "[word-budget]: # (20)";
+  const problemsIn = (...lines) => {
+    const documents = new Map([
+      ["docs/game.md", lines.join("\n")],
+      ["docs/game/acts.md", "# Acts"],
+      ["docs/game/news.md", "# News while away"],
+      ["docs/other.md", "# Other"],
+    ]);
+    return documentationPageProblems(new Set(documents.keys()), (file) => documents.get(file));
+  };
+  const problemsWith = (...list) => problemsIn(...opening, "## Pages", "", ...list, "", budget);
+  const acts = "- [Acts](game/acts.md)";
+  const news = "- [News while away](game/news.md)";
+  assert.deepEqual(problemsWith(acts, news), [], "a complete, sorted page list must pass");
+  const refused = [`docs/game.md: its last section, ## Pages, must be exactly\n${acts}\n${news}`];
+  for (const [fault, ...list] of [
+    ["a missing page", acts],
+    ["a page that is gone", acts, "- [Gone](game/gone.md)", news],
+    ["a page listed twice", acts, acts, news],
+    ["an unsorted list", news, acts],
+    ["another title", acts, "- [News](game/news.md)"],
+    ["two pages on a line", `${acts} ${news}`],
+    ["a page listed again as ./", acts, "- [Acts](./game/acts.md)", news],
+    ["a page listed again through ..", acts, news, "- [Acts](../docs/game/acts.md)"],
+    ["a page listed again under another bullet", acts, news, "* [Acts](game/acts.md)"],
+    ["a page listed again under a later heading", acts, news, "", "## More", "", acts],
+  ])
+    assert.deepEqual(problemsWith(...list), refused, `the page list check must refuse ${fault}`);
+  assert.deepEqual(
+    problemsIn(...opening, acts, news),
+    refused,
+    "the page list check must refuse a list without its ## Pages heading",
+  );
+}
+
 function assertEnvironmentExampleFixturesAreRejected() {
   const expected = environmentExamples(
     { TOOL_ALPHA: "tools/alpha", WORKER_BRAVO: "runtime/bravo", WORKER_CHARLIE: "runtime/charlie" },
@@ -1216,9 +1259,16 @@ await checkBrowserTests(repositoryRoot);
 await checkTestTimeouts(repositoryRoot);
 await checkTestFileLimit(repositoryRoot);
 await checkWorldBoundaries(repositoryRoot);
+await checkWorldKinds(repositoryRoot);
+await checkGameSubjects(repositoryRoot);
+await checkVisitorFamilies(repositoryRoot);
+await checkPrivateGameEngine(repositoryRoot);
 await checkRepositorySecrets(repositoryRoot);
 assertDocumentationLinkFixturesAreRejected();
 checkDocumentationLinks(repositoryRoot);
+checkDocumentTerms(repositoryRoot, "docs/world-and-play.md");
+assertDocumentationPageFixturesAreRejected();
+checkDocumentationPages(repositoryRoot);
 assertEnvironmentExampleFixturesAreRejected();
 checkEnvironmentExamples(repositoryRoot);
 assertProvenanceInventoryFixturesAreRejected();

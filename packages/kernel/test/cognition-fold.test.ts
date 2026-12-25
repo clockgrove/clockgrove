@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Folding events revises the keeper's belief in the dish from its meals, once
+
 import type {
   BeliefRevisedPayload,
   EpisodeRecordedPayload,

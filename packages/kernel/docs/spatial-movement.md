@@ -190,7 +190,7 @@ these items beside one `world.decision` per living actor.
 
 ## World time a move passes
 
-A movement or portal command that moves world time runs that time as `world.advance` would, inside
+A movement or portal command that moves [world time](../../../docs/world-and-play.md#time) runs that time as `world.advance` would, inside
 its own events. Through the same systems and decision loop, each lands at its exact time, before
 the command's own events at that time: day/night phases, weather transitions (actors and plants
 integrated first), exposure, need, comfort and health crossings, spoilage, weather collection,

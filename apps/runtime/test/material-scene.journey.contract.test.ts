@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Projects the installed pack and its routes as facts
+
 import { readFileSync } from "node:fs";
 import { decodeObserverSceneMessage, decodeSceneProjection } from "@clockgrove/contracts";
 import { livingPhysics, type PhysicsState } from "@clockgrove/domain";

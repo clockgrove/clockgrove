@@ -16,8 +16,8 @@ Send a Bearer session credential and a strict JSON envelope:
 | `command` | `encodeCanonicalNode(CommandEnvelope)` |
 
 Target the outer world scope. Unknown fields and `trusted:` command IDs are refused.
-Caller attribution and context confer no authority. Only authorized proposals can speak
-as the conversation's actor via `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`. Raw envelopes are refused.
+Caller attribution and context confer no authority. Only authorized proposals speak
+as the conversation's actor: `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`. Raw envelopes and [visitor-bound trades](../../packages/domain/docs/trades.md#visitor-offers) are refused.
 [Tell command and evidence](../../packages/kernel/docs/tell.md)
 
 ## Route names and epochs
@@ -111,7 +111,7 @@ the SpaceDO alarm.
 
 ### Client commands run at earned time
 
-On a running clock, the owner first runs overdue due work (due at or before earned time), one
+On a running [clock](../world-and-play.md#time), the owner first runs overdue due work (due at or before earned time), one
 deadline per transaction, as the alarm would. The command then runs at earned time in its own
 transaction, moving time with its own events only. Needs, wellbeing and plants are stored lazily
 with an `integratedAt`, so nothing is integrated.

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 15
+// test-claim: A public pair creation uses one shared live cut and rolls back both ordinary forks,
+//   retaining retry and capacity outcomes.
+
 import type { PreviewPairHandles } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";

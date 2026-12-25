@@ -86,6 +86,10 @@ Remove the `mediaDesk` block and deploy. The deploy publishes the world without 
 
 If the desk is down, or its container fails to start, the desk Worker answers `503 media-desk-down`. The world gives no picture, sound or upload for a desk that doesn't answer, and play goes on in words.
 
+## Changing its bucket
+
+Never point a desk at an empty or different bucket while its world runs. The world asks the desk every hour which of its files are still kept, and deletes from the world, for good, what the desk no longer has ([why](../protocols/media-desk.md#when-the-desk-deletes-it)). Copy everything under the kept store to the new bucket first, or turn the desk off before the change and on again after the copy: a world with its desk off compares nothing.
+
 ## The real deploy
 
 The world's repository deploys as it always does: a workflow of its own, started by hand, calls Clockgrove's reusable deploy at the pinned commit ([infrastructure](infrastructure.md#deploying-a-world)). Its GitHub environment holds the desk's secrets beside the world's. For example, `.github/workflows/deploy.yml` in the world's repository:

@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 20
+// test-claim: A place's owner killed before its batch write, during it, or after the commit before
+//   any answer leaves loses no answered act, runs none twice, and answers each retry with the act's
+//   first answer
+
 import { decodeCanonicalNode, type WorldCommandResult } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
 import { describe, expect, it } from "vitest";

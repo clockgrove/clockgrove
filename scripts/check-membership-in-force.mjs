@@ -65,8 +65,16 @@ export const ALLOWED = new Map([
     "Guest admission (issue 1761) inserts a guest's own memberships with ON CONFLICT DO NOTHING, so a membership the guest already holds, revoked or banned included, is never re-granted. It reads no row.",
   ],
   [
+    "clockgrove.copy_town_membership(text,text,text,text):world_memberships",
+    "Entering a private world (issue 2165) inserts a person's own town memberships, themselves read through the rule, with ON CONFLICT DO NOTHING, so a membership they already hold there, revoked or banned included, is never re-granted.",
+  ],
+  [
     "clockgrove.retire_physical_branch(text,text,text):world_memberships",
     "Branch retirement deletes the retired branch's own membership rows. It admits no one: only the world's registered system principal may call it.",
+  ],
+  [
+    "clockgrove.delete_kept_worlds(text,text[]):world_memberships",
+    "Expiry (issue 2164) deletes an expired kept world's own membership rows with the world. It admits no one: only clockgrove.expire_idle_worlds calls it.",
   ],
   [
     "clockgrove.branch_membership_revoked(text,text,text,text,text):local_member",

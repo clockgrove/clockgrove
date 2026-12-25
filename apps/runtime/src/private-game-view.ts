@@ -48,6 +48,7 @@ type PlayerAnswer = {
     | "together"
     | "holding"
     | "heardSince"
+    | "media"
   >]: GameAnswer[K];
 } & {
   moves?: number;
@@ -64,6 +65,8 @@ type PlayerAnswer = {
   together?: NonNullable<GameAnswer["together"]>;
   /** The player's own pieces, and what the pack lets them tell of the others'. */
   holding?: NonNullable<GameAnswer["holding"]>;
+  /** The brought photograph or recording their act showed or played. */
+  media?: NonNullable<GameAnswer["media"]>;
   /** The sound changes they heard since their own last action, by others' doing. */
   heardSince?: NonNullable<GameAnswer["heardSince"]>;
   narrator?: Narrator;
@@ -173,6 +176,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     ...(answer.skill === undefined ? {} : { skill: answer.skill }),
     ...(answer.together === undefined ? {} : { together: answer.together }),
     ...(answer.holding === undefined ? {} : { holding: answer.holding }),
+    ...(answer.media === undefined ? {} : { media: answer.media }),
     look: look.ok
       ? {
           ok: true,
@@ -207,6 +211,11 @@ export function redactAction(action: GameAction): GameAction {
 export function redactPerception(perception: PrivateGamePerception): PrivateGamePerception;
 export function redactPerception(perception: PrivateGameFeedPerception): PrivateGameFeedPerception;
 export function redactPerception(perception: PrivateGameFeedPerception) {
+  // Without its id the host never adds a brought photo's or recording's words.
+  if (perception.kind === "media") {
+    const { mediaId: _mediaId, ...rest } = perception;
+    return rest as PrivateGameFeedPerception;
+  }
   return perception.kind === "speech" && perception.speaker.kind === "visitor"
     ? { ...perception, text: REDACTED }
     : perception;
@@ -235,6 +244,11 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
           const { by: _by, ...skill } = entry.skill;
           return { kind, action, skill, place };
         }
+        // What a reply drew on is kept for later prompts, not told: its words alone were said.
+        if (action.kind === "talk" && action.reply?.recalled) {
+          const { recalled: _recalled, ...reply } = action.reply;
+          return { kind, action: { ...action, reply }, place };
+        }
         if (action.kind !== "referee" || !entry.ruling) return { kind, action, place };
         // The journal keeps the model's proposal for replay; a reader sees only the ruling.
         const { ruling: _proposal, ...described } = action;
@@ -257,6 +271,9 @@ export function gameJournal(game: Game, owner: boolean, conversation = true) {
         return { kind, cause: entry.cause, text: entry.text };
       case "point":
         return owner ? entry : { kind, cause: entry.cause };
+      // Whose thing it was stays private, as every guest id does.
+      case "withdrawn":
+        return { kind, objectId: entry.objectId, by: entry.by, place };
       case "started":
       case "joined":
       case "undo":

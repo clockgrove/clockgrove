@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Round-trips a stored partition document and keeps the simulator's state hash
+
 import type { DecisionTrace, ScriptedCognitionState, WorldState } from "@clockgrove/domain";
 import type { ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import { expect, it } from "vitest";

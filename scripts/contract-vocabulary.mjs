@@ -389,6 +389,13 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       '"investigate"',
       '"leave-den"',
       '"return-den"',
+      '"clear-plot"',
+      '"draw-water"',
+      '"harvest-plot"',
+      '"plant-plot"',
+      '"store-food"',
+      '"trade"',
+      '"water-plot"',
     ],
     POLICY_WHY_OUTCOMES: ["...SELECTION_ACTIONS", '"abstained"', '"invalidated"'],
   };

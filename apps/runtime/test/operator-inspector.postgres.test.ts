@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 6.2
+// test-claim: The operator inspector diagnoses a failed publication or poison message, then repairs
+//   and replays it
+// test-reason: Measured 9.0 s locally, over or within reach of tier 0's 15 s on CI's slower
+//   runners, so it runs after each merge to main.
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { COGNITIVE_EVENT_TYPES } from "@clockgrove/contracts";
 import { describe, expect, it } from "vitest";

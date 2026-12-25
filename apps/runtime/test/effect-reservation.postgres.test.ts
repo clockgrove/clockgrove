@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: Atomically persists exact admitted intent/outbox pairs and refuses conflicting
+//   retries without resend
+
 import { expect, it } from "vitest";
 import {
   type EffectReservation,

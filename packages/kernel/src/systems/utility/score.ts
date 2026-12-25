@@ -21,11 +21,13 @@ import {
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
+  workResident,
 } from "@clockgrove/domain";
 import { resourceSenses } from "../../perception/resolver.js";
 import { drawNamedRandomStream } from "../../random.js";
 import { planMovement } from "../../spatial/movement.js";
 import { utilityPolicyVersion } from "./registry.js";
+import { type WorkOption, workOptions, workRest } from "./work.js";
 
 /**
  * Whether an actor at `position` has already reached a seek's target: at its coordinates, or, for
@@ -89,6 +91,13 @@ export function routineJitter(rawValue: bigint, maximum: bigint): bigint {
   return (rawValue + 2147483648n) % (maximum + 1n);
 }
 
+function sameAction(
+  left: RoutineCandidate["action"] | undefined,
+  right: RoutineCandidate["action"],
+): boolean {
+  return left?.kind === right.kind && left.targetObjectId === right.targetObjectId;
+}
+
 export function actionKey(candidate: Pick<RoutineCandidate, "action">): string {
   return `${candidate.action.kind}:${candidate.action.targetObjectId ?? ""}`;
 }
@@ -135,6 +144,8 @@ export interface UtilityScoring {
   readonly nextDecisionDelay?: bigint;
   /** The selected candidate's target entity, absent for `stay`. */
   readonly target: WorldEntity | undefined;
+  /** The selected work, when the actor's choice is work. */
+  readonly work?: WorkOption;
 }
 
 /**
@@ -471,12 +482,20 @@ export function scoreUtility(
       score: 0n,
     }),
   ];
+  const work = workResident(policy, actor.objectId) && utility.work;
+  const dry = wetness < shelterReflexThreshold(environment);
+  // A comfortable resident has no need to seek; an uncomfortable one looks only at what it knows.
+  const known = (entity: WorldEntity): boolean =>
+    work === undefined ||
+    ((comfort !== "comfortable" || !dry) &&
+      (perceivedTarget(entity) || targetEvidence(entity).length > 0));
   const targets = state.entities.filter(
     (entity) =>
       entity.objectId !== actor.objectId &&
       (isActiveFood(entity) ||
         isActiveWater(entity) ||
-        (entityIsActive(entity) && entity.shelter !== undefined)),
+        (entityIsActive(entity) && entity.shelter !== undefined)) &&
+      known(entity),
   );
   const byTarget = new Map<string, WorldEntity>();
   for (const target of targets) {
@@ -598,10 +617,9 @@ export function scoreUtility(
     );
   }
   const eligible = candidates.filter((candidate) => candidate.excludedReason === undefined);
-  const reflex =
-    wetness >= shelterReflexThreshold(environment)
-      ? eligible.filter((candidate) => candidate.action.kind === "seek-shelter")
-      : [];
+  const reflex = dry
+    ? []
+    : eligible.filter((candidate) => candidate.action.kind === "seek-shelter");
   const pool = reflex.length > 0 ? reflex : eligible;
   let selected = [...pool].sort(compareCandidates)[0];
   let nextDecisionDelay: bigint | undefined;
@@ -833,7 +851,56 @@ export function scoreUtility(
       }
     }
   }
+  let chosenWork: WorkOption | undefined;
+  if (work !== undefined && !familySafety && reflex.length === 0) {
+    const scored = (
+      comfort === "comfortable" || (selected?.score ?? 0n) <= 0n
+        ? workOptions(state, actor, position, time, policy)
+        : []
+    ).map((option) => {
+      const { action, target } = option;
+      // A walk already under way to this work goes on; it ends when it ends.
+      const walk = actor.movement?.status === "active" ? actor.movement : undefined;
+      const plan =
+        option.inPlace || target === undefined
+          ? undefined
+          : walk !== undefined && sameAction(actor.selectedAction, action)
+            ? walk
+            : movementPlan(target);
+      const travelMs = plan === undefined ? 0n : movementCompletionTime(plan.segment) - time;
+      const candidate: RoutineCandidate = Object.freeze({
+        action,
+        features: Object.freeze({ ...base, taskNeed: option.need, travelMs }),
+        score:
+          option.need * BigInt(work.weight) -
+          (travelMs * BigInt(utility.travelWeight) * 10000n) / interval,
+        ...(option.inPlace || plan !== undefined ? {} : { excludedReason: "unreachable" }),
+      });
+      if (target !== undefined) byTarget.set(`${action.kind}:${target.objectId}`, target);
+      return { option, candidate, travelMs };
+    });
+    candidates.push(...scored.map((item) => item.candidate));
+    const best = scored
+      .filter(({ candidate }) => candidate.excludedReason === undefined && candidate.score > 0n)
+      .sort((left, right) => compareCandidates(left.candidate, right.candidate))[0];
+    if (best !== undefined) {
+      selected = best.candidate;
+      chosenWork = best.option;
+      nextDecisionDelay = best.option.inPlace || best.travelMs < 1n ? work.turnMs : best.travelMs;
+    } else {
+      // Standing on a well or a crop is no reason to drink or eat from it.
+      if (selected !== undefined && selected.score <= 0n) selected = candidates[0];
+      const seeking = selected?.features.travelMs ?? 0n;
+      const rest = selected?.action.kind.startsWith("seek-")
+        ? seeking < 1n
+          ? work.turnMs
+          : seeking
+        : workRest(policy, work, time);
+      if (nextDecisionDelay === undefined || rest < nextDecisionDelay) nextDecisionDelay = rest;
+    }
+  }
   if (
+    chosenWork === undefined &&
     selected?.action.kind === "stay" &&
     comfort === "comfortable" &&
     !familySafety &&
@@ -933,6 +1000,7 @@ export function scoreUtility(
       ? {}
       : { randomState: updatedRandom }),
     ...(nextDecisionDelay === undefined ? {} : { nextDecisionDelay }),
+    ...(chosenWork === undefined ? {} : { work: chosenWork }),
     target:
       targetId === undefined ? undefined : byTarget.get(`${selected.action.kind}:${targetId}`),
   });

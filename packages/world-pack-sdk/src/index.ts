@@ -64,33 +64,36 @@ export {
   THING_STATE_FACTS,
   VISITOR_BODY,
 } from "./facts.js";
-export type { Fastening, FasteningKind, FasteningPlace } from "./fastenings.js";
-export { FASTENING_KINDS, returnExit } from "./fastenings.js";
 export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
-export type {
-  GameFact,
-  GameRain,
-  HoldingPiece,
-  KnowHowCause,
-  KnowHowRule,
-  PrivateGameCharacter,
-  PrivateGameHoldings,
-  PrivateGameRules,
-  SkillAct,
-  SkillOutcome,
-  SkillResult,
-  SkillTest,
-  TirednessRule,
-} from "./game.js";
+export type { GameFact, SkillResult } from "./game/acts.js";
+export { SKILL_RESULTS } from "./game/acts.js";
+export type { PrivateGameRules } from "./game/subject.js";
+export type { PrivateGameCharacter } from "./game/subjects/characters.js";
 export {
   characterEntityMovable,
   movableCharacterMessage,
-  PRIVATE_GAME_VISITORS_CEILING,
   playedCharacter,
   playedCharacterMessage,
-  SKILL_RESULTS,
-} from "./game.js";
+} from "./game/subjects/characters.js";
+export type { Fastening, FasteningKind, FasteningPlace } from "./game/subjects/fastenings.js";
+export { FASTENING_KINDS, returnExit } from "./game/subjects/fastenings.js";
+export type { HoldingPiece, PrivateGameHoldings } from "./game/subjects/holdings.js";
+export type { KnowHowCause, KnowHowRule } from "./game/subjects/know-how.js";
+export type { GameRain } from "./game/subjects/rain.js";
+export {
+  parseRounds,
+  ROUND_ORDER_KINDS,
+  ROUND_ORDERS_CEILING,
+  ROUND_WAIT_CEILING_MINUTES,
+  type RoundOrderKind,
+  type RoundRules,
+} from "./game/subjects/rounds.js";
+export type { SkillAct, SkillOutcome, SkillTest } from "./game/subjects/skill-tests.js";
+export type { PartKind, StructurePart } from "./game/subjects/structure.js";
+export { PART_KINDS, parseStructure, STRUCTURE_PARTS } from "./game/subjects/structure.js";
+export type { TirednessRule } from "./game/subjects/tiredness.js";
+export { PRIVATE_GAME_VISITORS_CEILING } from "./game/subjects/visitors.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";
 export { decodeResource, encodeResource } from "./manifest/encoding.js";
@@ -145,16 +148,6 @@ export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";
 export type { MobilityPolicyBinding, VisitorMobility } from "./mobility-policy.js";
 export { describePerception, type PerceptionDescriptionInput } from "./perception-description.js";
-export {
-  parseRounds,
-  ROUND_ORDER_KINDS,
-  ROUND_ORDERS_CEILING,
-  ROUND_WAIT_CEILING_MINUTES,
-  type RoundOrderKind,
-  type RoundRules,
-} from "./rounds.js";
-export type { PartKind, StructurePart } from "./structures.js";
-export { PART_KINDS, parseStructure, STRUCTURE_PARTS } from "./structures.js";
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {

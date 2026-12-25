@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 0.5
+// test-claim: The world's bringing rules decide what a member may send to the media desk and what
+//   stays: the file under full, only the words under words, and no ticket and nothing kept for a
+//   kind they don't allow
+
 // Issue 1926: the world's bringing rules, as the deployment's cap lowers them, decide what a member
 // may send to the media desk and what stays: the ticket says `file` under `full` and `words` under
 // `words`, where the desk keeps no file and the world keeps the words; rules lowered after the
@@ -193,8 +199,8 @@ it("rules removed after an item was kept as words: a resubmitted receipt forgets
     body: { error: "media_not_allowed" },
   });
   expect(rows.get(item)).toMatchObject({ state: "erased", words: "" });
-  // The desk kept no file, so it was never asked.
-  expect(state.erased).toEqual([]);
+  // The desk kept no file, but the answer it keeps to a page upload may still hold the words.
+  expect(state.erased).toEqual([item]);
 });
 
 it("keeps the file under full, and nothing once the rules no longer allow the kind", async () => {

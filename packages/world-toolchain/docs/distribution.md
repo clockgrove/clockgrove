@@ -68,7 +68,7 @@ Owners can [preview the recorded decision](../../../docs/protocols/model-costs.m
 using its call ID. Each sample costs 12 synthetic microdollars against the separate preview
 budget. The decision stays scripted even when Talk uses a gateway key.
 
-For offline private games, add `--referee-script rulings.json` to `clockgrove world dev`.
+For offline private [games](../../../docs/world-and-play.md#game), add `--referee-script rulings.json` to `clockgrove world dev`.
 The file maps exact attempt text to recorded rulings. For example, use the public IDs
 from your game for a mark chosen from the player's words alone.
 
@@ -122,16 +122,16 @@ a priced ceiling and take their unavailable paths in keyed local runs.
 ## Private games
 
 Run `clockgrove world dev --pack <directory>` with a visitor policy. Its optional
-`game` defines scoring and the win condition. Use the ready origin to [start a private game](../../../docs/protocols/private-games.md)
+`game` defines scoring and the win condition. Use the ready origin to [start a private game](../../../docs/protocols/private-games/start-and-resume.md)
 with `POST /v1/private-games`. Send the guest token as a bearer credential and post an
 action such as `{"kind":"move","exit":"north"}` to `/v1/private-games/{gameId}/act`.
 The private store survives shutdown. Reuse the same pack path, contents and seed to resume.
 
 Applications use `@clockgrove/client` to call the private-games HTTP API on the local world.
 A storyteller, the AI between a player and a world, plays over the local world's
-[guest tools](../../../docs/protocols/mcp.md#guest-play) at `/mcp`. A program that plays for guests,
+[guest tools](../../../docs/protocols/mcp/guest-play.md) at `/mcp`. A program that plays for guests,
 such as a storyteller reached by text message, can
-[resume a guest's game after a restart](../../../docs/protocols/private-games.md#programs-that-play-for-guests).
+[resume a guest's game after a restart](../../../docs/protocols/private-games/programs.md).
 The local world trusts the ready line's `owner.credential`, so send it as the `Clockgrove-Program`
 header: `start_game` starts the game and the program keeps only `gameId`. After a restart,
 `resume_game` returns the same guest with a fresh token to use in memory. No guest token is stored.
@@ -216,7 +216,7 @@ list still means no judge spend.
 
 In `costs`, `agent` uses Claude Code's result cost rounded to the nearest
 microdollar and includes cache reads and writes in input tokens. Before shutdown
-the runner reads each game's `world` from the [game cost total](../../../docs/protocols/private-games.md#model-costs)
+the runner reads each game's `world` from the [game cost total](../../../docs/protocols/private-games/model-costs.md)
 with the local owner's credential. An unavailable part is null. The
 `judges` array holds one total per judge and starts empty (no judge spend).
 Totals use `calls`, `knownCostMicrousd`, `unknownCalls`, `inputTokens` and
@@ -234,7 +234,7 @@ selects this mode and `--runs` is rejected. The goals file is a non-empty JSON a
 key, every place a space of the pack's visitor policy; player k gets goal
 (k-1) mod length. Each player is a fresh Claude Code session limited to the guest tools:
 `start_game`, `look` and `act`, each player in its own private game, or with `--shared` the
-ten `shared_*` tools of the world's [shared space](../../../docs/protocols/mcp.md#guest-shared-play)
+ten `shared_*` tools of the world's [shared space](../../../docs/protocols/mcp/guest-shared-play.md)
 (the pack must set `sharedGuests: true`; `examples/world-packs/shared-lighthouse` in this
 repository does, and the World playtest workflow's defaults play it shared, passing the key and
 its `referee-spend-cap` input). Player 1 is also

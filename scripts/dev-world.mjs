@@ -51,6 +51,9 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
               a safety rule the world enables (${SAFETY_RULE_NAMES.join(", ")}); repeat it for
               more. A request it covers is refused unless the token carries the claim it needs.
 
+With MEDIA_DESK and MEDIA_DESK_SIGNING_JWK set, as docs/protocols/media-desk.md gives them, players
+can bring photos and recordings through that media desk, into the shared world and private games.
+
 Prints one JSON line on stdout once the world accepts connections. Ctrl-C, SIGTERM or closing the
 terminal stops it and removes its database and temporary directories.
 `;
@@ -61,6 +64,7 @@ else await launch();
 async function launch() {
   let options;
   let refereeScript;
+  let mediaDesk;
   try {
     const { values } = parseArgs({
       options: {
@@ -101,6 +105,16 @@ async function launch() {
       refereeScript = z
         .record(z.string(), z.union([ruling, z.array(ruling).min(1)]))
         .parse(JSON.parse(json));
+    }
+    if (process.env.MEDIA_DESK) {
+      try {
+        mediaDesk = {
+          desk: JSON.parse(process.env.MEDIA_DESK),
+          signingKey: JSON.parse(process.env.MEDIA_DESK_SIGNING_JWK ?? ""),
+        };
+      } catch {
+        throw new Error("MEDIA_DESK needs MEDIA_DESK_SIGNING_JWK beside it, and both must be JSON");
+      }
     }
     const cap = values["spend-cap"];
     if (process.env.VERCEL_AI_GATEWAY_API_KEY?.trim() && cap === undefined)
@@ -189,7 +203,12 @@ async function launch() {
   // NODE_DEBUG=child_process prints the spawn environment. Send the key only over IPC.
   const gatewayKey = process.env.VERCEL_AI_GATEWAY_API_KEY;
   delete process.env.VERCEL_AI_GATEWAY_API_KEY;
-  const { CLOCKGROVE_TEST_DATABASE_SERVER: _testServer, ...environment } = process.env;
+  const {
+    CLOCKGROVE_TEST_DATABASE_SERVER: _testServer,
+    MEDIA_DESK: _desk,
+    MEDIA_DESK_SIGNING_JWK: _signingKey,
+    ...environment
+  } = process.env;
   const world = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
     cwd: root,
     detached: true,
@@ -198,7 +217,7 @@ async function launch() {
     // database server spawns this command: that run's server is for its own test files (issue 586).
     env: { ...environment, [CHILD]: JSON.stringify(options) },
   });
-  world.send({ gatewayKey, refereeScript });
+  world.send({ gatewayKey, refereeScript, mediaDesk });
   const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
   let stopping = false;
   world.on("message", (message) => {
@@ -243,6 +262,7 @@ async function child(options) {
       {
         ...options,
         refereeScript: startup.refereeScript,
+        ...(startup.mediaDesk && { mediaDesk: startup.mediaDesk }),
         ...(!standalone && process.env.VITEST && process.env.CLOCKGROVE_TEST_LOCAL_WORKER
           ? { workerScript: process.env.CLOCKGROVE_TEST_LOCAL_WORKER }
           : {}),

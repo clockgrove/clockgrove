@@ -15,8 +15,14 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
   before the name, such as `"a"` or `"some"` for some water. Never declare both. A name that
   declares neither carries nothing extra. Private-game answers carry the declaration next to
   the name.
+- An entity that is a character may say `unavailable`, at most 500 characters: its own words when it
+  cannot answer a [guest](../../../docs/protocols/guest-talk.md), for instance past the
+  owner's budget. Without one it says "I can't talk just now."
 - Optional `opening` is a premise of one or two sentences, at most 512 characters (the scene
   protocol's limit on spoken text). A private game's start response carries it.
+- Optional `maximumPlayers`, an integer from 1 to 1024, limits how many visitors have a place in the
+  world at once. While it is full, a new visitor's join is refused until someone
+  [leaves](../../../docs/protocols/visitor-anchors.md#leaving). Absent, any number may join.
 
 A character whose name is proper:
 
@@ -90,8 +96,8 @@ filter, a `words` or `full` level with neither kind, and a key of the other kind
 
 ## Guests in the shared space
 
-Set `sharedGuests: true` to let guests with no account join the world's shared space through its
-`/mcp` ([guest shared play](../../../docs/protocols/mcp.md#guest-shared-play)). Omitted or false,
+Set `sharedGuests: true` to let [guests](../../../docs/world-and-play.md#player) join the world's shared space through its
+`/mcp` ([guest shared play](../../../docs/protocols/mcp/guest-shared-play.md)). Omitted or false,
 guests play only private games.
 
 A guest's token grants no media. Optional `guestMedia` lists the kinds the world's owner grants every
@@ -385,7 +391,7 @@ on shared settings. Omit the record and nothing changes. Every field but `claims
 
 ## Single-player game
 
-The visitor policy can include a `game` for [private play](../../simulator/docs/private-game.md).
+The visitor policy can include a `game` ([what a game is](../../../docs/world-and-play.md#game)) for [private play](../../simulator/docs/private-game.md).
 For a retrieval game, supply `expedition` inside `game`, and optionally `characters` and `fire`. See the
 [fixture policy](../../simulator/test/fixtures/expedition/resources/policies/visitors.json).
 Name two distinct entities (`lightId`, `treasureId`) and two distinct spaces

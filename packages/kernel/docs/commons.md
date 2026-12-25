@@ -110,13 +110,13 @@ and rejects a revision gap or an earlier time.
 the visitor's anchor. The look lists the made objects in its space as
 `made: [{ id, name, description }]` and the open proposals as
 `proposals: [{ id, settingId, optionId, yes, no }]`, and the visitor's own spaces under a lapse rule
-as `claims: [{ spaceId, name, lapsesAt, notice? }]`, `notice` from the warning on. Guests use the MCP tool `shared_commons`
-([MCP](../../../docs/protocols/mcp.md)).
+as `claims: [{ spaceId, name, lapsesAt, notice? }]`, `notice` from the warning on. [Guests](../../../docs/world-and-play.md#player) use the MCP tool `shared_commons`
+([MCP](../../../docs/protocols/mcp/guest-shared-play.md)).
 
 ## Visitor plots
 
 Visitors also farm open plots: they claim one, water, harvest, clear and
-plant it again, fill its can, and let a neighbour help.
+plant it again, fill its can, and let a neighbour, visitor or willing grower, help.
 `decideVisitorPlot` decides those actions against the world state, not the commons state; see
 [open plots and visitors](../../domain/docs/plots.md#open-plots-and-visitors).
 
@@ -130,10 +130,15 @@ a commons refusal is. Success commits `{ revision, simulationTime, fact }` with 
 state rather than `applyCommonsFact`, at the event's recorded simulation time. A watering,
 clearing, planting or release fact's `growth` records `growingMs`,
 `wetnessRemainder` and `integratedAt` as decimal strings, as the journal stores no bigints;
-replay reads them back as bigints. Guests read their plot with `shared_plot {plotId?, since?}` ([MCP](../../../docs/protocols/mcp.md)),
+replay reads them back as bigints. Guests read their plot with `shared_plot {plotId?, since?}` ([MCP](../../../docs/protocols/mcp/guest-shared-play.md)),
 served by `POST /v1/runtime/visitors/plot`. Only the holder or a helper may read it; otherwise it
-answers `not-yours`. Without `plotId`, a persona holding no plot gets `{plot: null, open}`: each
-open plot as `{id, name, placeId, free}`, so a guest learns the ids to claim. It lists only a plot
+answers `not-yours`. Without `plotId`, a persona holding no plot gets `{plot: null, open, growers}`:
+each open plot as `{id, name, placeId, free}`, so a guest learns the ids to claim, and each grower's
+plot whose crop and grower the policy lists and this visitor can tell apart as
+`{id, name, placeId, growerId}`, by [public handle](visitor-senses.md). `plot-allow` and `trade-offer` take
+that handle, and refuse a grower the visitor has not found. Any visitor standing where a grower's plot
+grows reads it by its id (`not-here` elsewhere): `{plot: {id, name, grower, crop}, report}`, reported
+since the day began. It lists only a plot
 whose crop grows in a space of the installed visitor policy and whose crop, can and basket are its
 entities (`discoverableOpenPlots`). Otherwise it returns
 `{plot: {id, name, holder, helpers, crop: {id, stage, food, wetness}, water, food, seeds, fallow, claim?: {lapsesAt, tending}}, sources, report: {since, lines}}`.
@@ -149,7 +154,8 @@ food", a holder the reader traded from or into as "one of your stores", any othe
 of sight", and a party as "Someone". It reads at most 4,096 events and keeps the last 64 lines.
 The answer also carries `offers`: each open trade offer the caller made or was made,
 as `{id, from, to, give, want}`, where `from` and `to` are `{id, name}` and `give` and `want` are
-`{kind, quantity}`; an unlisted grower's name is "Someone". It names no holder.
+`{kind, quantity}`; a grower the visitor cannot tell apart is `{name: "Someone"}`, with its `id` only when the policy does
+not list it and the reader named it. It names no holder.
 
 ## Visitor trades
 

@@ -64,6 +64,38 @@ export async function writeWorldGraphInTransaction(
   return changed;
 }
 
+/** Writes the birth graph of a kept world if nobody has asked for its graph yet. */
+export async function ensureWorldGraph(
+  client: PostgreSqlClient,
+  scope: Pick<WorldGraphScope, "tenantId" | "worldId">,
+): Promise<void> {
+  await client.query("SELECT clockgrove.ensure_world_graph($1, $2)", [
+    scope.tenantId,
+    scope.worldId,
+  ]);
+}
+
+/**
+ * Runs a read of the world graph. When it finds nothing (`missing`), perhaps because nobody has asked
+ * for this world's graph yet, makes sure of the birth graph and reads once more: another reader may
+ * have written it since the first look. A read that finds its node pays nothing.
+ */
+export async function askingForGraph<T>(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<WorldGraphScope, "tenantId" | "worldId">,
+  missing: abstract new (...values: never[]) => Error,
+  read: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (!(error instanceof missing)) throw error;
+    await withClientTransaction(client, { authorization }, () => ensureWorldGraph(client, scope));
+    return read();
+  }
+}
+
 /** The rebuild's store: each batch in its own transaction, as the world's system principal. */
 export class PostgreSqlWorldGraphStore implements WorldGraphStore {
   constructor(private readonly client: PostgreSqlClient) {}
@@ -89,7 +121,18 @@ export class PostgreSqlWorldGraphStore implements WorldGraphStore {
  * statement deadline. A walk over its node cap (`CG028`), a request the SQL bound check refuses
  * (`CG029`) or a walk past the deadline (`57014`) is a typed refusal; nothing of it is returned.
  */
-export async function traverseWorldGraph(
+export function traverseWorldGraph(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldGraphScope,
+  request: WorldGraphTraversalRequest,
+): Promise<GraphTraversal> {
+  return askingForGraph(client, authorization, scope, GraphNodeNotFoundError, () =>
+    traverseOnce(client, authorization, scope, request),
+  );
+}
+
+async function traverseOnce(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: WorldGraphScope,

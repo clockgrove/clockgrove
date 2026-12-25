@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: Text ingestion journals attributed graph extraction, contradiction evidence, operator
+//   identity decisions and model-free replay.
+
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {

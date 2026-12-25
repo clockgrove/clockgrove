@@ -6,7 +6,7 @@ An original social world in the MOO genre: a lamp-lit market town whose resident
 govern together. Its places, characters and text are written for Clockgrove and taken from no
 existing game or world. Every identity uses the `tallowmere.` prefix.
 
-Guests join the shared space (`sharedGuests: true`) in the Lamplit Square. The visitor policy's
+[Guests](../../docs/world-and-play.md#player) join the shared space (`sharedGuests: true`) in the Lamplit Square. The visitor policy's
 `commons` record lets them claim plots, build rooms on vacant lots, make things from the town's
 finite stores and vote on the market's hours.
 

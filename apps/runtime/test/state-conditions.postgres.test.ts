@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: The installed pebble policy excludes daylight discovery, journals a forbidden ruling
+//   and allows touch in darkness.
+
 import {
   createModelGateway,
   InMemoryModelBudget,
