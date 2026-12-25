@@ -159,9 +159,10 @@ export function orderFacts(
     orderFacts: {
       // What several bear lies nowhere to be found, and is on the hands of each who bears it.
       carried: [...possessions, ...up].map(({ objectId }) => objectId),
+      // Whoever has agreed to a lift is waited for, though it is not yet up.
       holding: [
         ...possessions.map(({ holder }) => holder),
-        ...up.flatMap((lift) => lift.bearers),
+        ...lifts.flatMap((lift) => lift.bearers),
       ].flatMap((holder) => (holder.kind === "character" ? [holder.objectId] : [])),
       ...(policy?.tiredness && { tiredness: policy.tiredness }),
       dark,

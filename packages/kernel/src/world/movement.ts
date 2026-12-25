@@ -340,7 +340,7 @@ export function registerMovementChecks(
               released.set(id, set);
             }
           }
-          // A carrier goes with all they hold; a thing fetched is taken up, and later put down.
+          // A carrier goes with all they hold, and tires; a thing fetched is taken up, and later put down.
           if (event.type.startsWith("order.")) {
             const step = event.payload as { orderId: string; moved?: string[]; fetched?: string };
             const { orderId, moved } = step;
@@ -352,7 +352,7 @@ export function registerMovementChecks(
                 new Set([
                   ...(released.get(id) ?? []),
                   ...["spaceId", "pose", "locationId", "movement", "settledDwells"],
-                  ...["selectedAction", ...(id === fetched ? ["containment"] : [])],
+                  ...["selectedAction", "tiredUntil", ...(id === fetched ? ["containment"] : [])],
                 ]),
               );
           }

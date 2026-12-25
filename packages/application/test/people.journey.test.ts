@@ -565,4 +565,28 @@ it("lets a character lift with a visitor, lead the way and let go by its own rul
     "lift.answered",
     "lift.raised",
   ]);
+
+  // Sent on an errand, it asks nobody to lift: it would walk away from the thing.
+  const sent = await living((policy) => {
+    const rules = lifting(policy);
+    const entities = rules.entities.map((entity) =>
+      entity.id === "beacon.pilot" ? { ...entity, manner: { heeds: ["lift", "go"] } } : entity,
+    );
+    return { ...rules, entities };
+  }, CARRIED);
+  await sent.join("ada");
+  await sent.join("bo");
+  for (const input of [LIFT_PLAYTEST.ask, LIFT_PLAYTEST.accept, LIFT_PLAYTEST.north])
+    await sent.play(input);
+  await sent.play(LIFT_PLAYTEST.letGo);
+  const order = {
+    characterId: "beacon.pilot",
+    place: "beacon.hall",
+    task: { kind: "find", objectId: "beacon.hammer" },
+    word: "return",
+  };
+  expect((await sent.act("ada", "visitor.order", order)).code).toBeUndefined();
+  expect((await sent.act("beacon.pilot", "character.lift", chest)).code).toBe(
+    "precondition-failed",
+  );
 });

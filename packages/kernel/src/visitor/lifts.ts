@@ -127,6 +127,10 @@ function unable(policy: InstalledMap, current: MobilityState, lifter: Lifter, ob
       "already-lifting",
       `You are lifting ${thingName(policy, other.objectId)} with others. Let go of that first.`,
     );
+  // Sent or promised elsewhere, a character would walk away from it.
+  const promised =
+    lifter.person.kind === "character" && promisedDenial(policy, state, lifter.person.objectId);
+  if (promised) return refuse("declined", promised);
   const share = judge(policy, current, lifter, objectId, { kind: "pickup", objectId });
   if (!share.ok) return refuse(share.code, share.reason);
   return tiredDenial(policy, state, lifter.person);

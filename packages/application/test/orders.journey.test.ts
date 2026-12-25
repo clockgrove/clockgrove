@@ -465,6 +465,23 @@ it("counts fetching as the work it is, and sends nobody who is lifting something
   await tired.until(130);
   expect(tired.words()).toEqual(["The keeper says: the axe could not be brought from the mill."]);
 
+  // It tires them all the same when it falls due while someone else walks.
+  const { mobility } = policy;
+  const archetypes = [...mobility.archetypes, { id: "boy-kind", mobility: "world" }];
+  const walking = Object.assign(new Play(), {
+    pack: { ...pack, mobility: { ...mobility, archetypes } },
+  });
+  await fetch(walking);
+  const targetTime = 65n * MINUTE - 500n;
+  await walking.command("world.advance", { targetTime, maxInputs: 64, maxEvents: 1024 });
+  const pose = { frameId: "mill-floor", frameVersion: 1, coordinates: [900n, 0n] };
+  const [refused] = await walking.command("movement.start", {
+    objectId: "boy",
+    destination: { kind: "pose", pose },
+    unitsPerSecond: 1000n,
+  });
+  expect([refused, keeper(walking).tiredUntil]).toEqual([undefined, 185n * MINUTE]);
+
   const lifting = new Play();
   const bearers = ["cook", "keeper"].map((objectId) => ({ kind: "character", objectId }));
   const lift = { objectId: "lamp", people: 2, bearers, asked: [], up: true };
@@ -473,6 +490,18 @@ it("counts fetching as the work it is, and sends nobody who is lifting something
     "declined",
     "The keeper is lifting something with others.",
   ]);
+
+  // Nor does anyone run with word who has agreed to a lift that still waits for another.
+  const runner = async (more: object) => {
+    const sent = new Play();
+    sent.state = createWorldState({ ...world, ...more } as never);
+    await sent.send("keeper", "mill", { kind: "find", objectId: "axe" }, "runner");
+    await sent.until(130);
+    return sent.where("boy");
+  };
+  const agreed = ["boy", "miller"].map((objectId) => ({ kind: "character", objectId }));
+  const waiting = { objectId: "anvil", people: 3, bearers: agreed, asked: [], up: false };
+  expect([await runner({}), await runner({ lifts: [waiting] })]).toEqual(["hall", "mill"]);
 });
 
 it("sends no runner through an exit their body cannot take", async () => {
