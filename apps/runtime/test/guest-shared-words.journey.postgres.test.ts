@@ -132,6 +132,14 @@ const lighthouse = {
     ],
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
+/** Once the keeper has been sent on an errand. */
+const errand = {
+  ordering: {
+    words: "Keeper, where are you off to?",
+    picks: act("question", { characterId: "beacon.master" }),
+    records: [{ type: "order.held", payload: {} }],
+  },
+} satisfies Partial<Record<VisitorFamilyId, Case>>;
 const town = {
   commons: {
     words: "I could knock up a lamp from that clay.",
@@ -321,9 +329,15 @@ const OVER = "Bettany, two hundred and three of my water for four of your cress?
 const UNSAID = "I build a room here.";
 const UNSAID_BLANKS = ["a0_last", ...[1, 2, 3].flatMap((at) => [`a${at}_first`, `a${at}_last`])];
 const script = Object.fromEntries(
-  Object.values({ ...lighthouse, ...town, ...farm, ...building, ...inviting(""), ...help }).map(
-    ({ words, picks }) => [words, picks],
-  ),
+  Object.values({
+    ...lighthouse,
+    ...errand,
+    ...town,
+    ...farm,
+    ...building,
+    ...inviting(""),
+    ...help,
+  }).map(({ words, picks }) => [words, picks]),
 );
 const refereeScript: RefereeScript = {
   ...script,
@@ -409,7 +423,7 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
 it("turns a guest's own words into one act of every family, or none", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
-  expect(Object.keys({ ...lighthouse, ...town, ...farm }).sort()).toEqual(
+  expect(Object.keys({ ...lighthouse, ...errand, ...town, ...farm }).sort()).toEqual(
     visitorFamilies.map(({ id }) => id).sort(),
   );
   const start = await guestWorlds(onTestFinished);
@@ -428,7 +442,7 @@ it("turns a guest's own words into one act of every family, or none", {
           : item.id === "beacon.glass"
             ? { ...item, light: true }
             : item.id === "beacon.master"
-              ? { ...item, manner: { heeds: ["take"] } }
+              ? { ...item, manner: { heeds: ["go", "take", "drop"] } }
               : item,
       ),
     }),
@@ -469,7 +483,21 @@ it("turns a guest's own words into one act of every family, or none", {
   });
   expect(await head()).toEqual(still);
 
-  await sayEach(world, token, lighthouse);
+  const { moving, ...here } = lighthouse;
+  await sayEach(world, token, here);
+  // The keeper goes nowhere with the chair in their arms.
+  const keeper = { token, characterId: "beacon.master" };
+  await call("shared_ask", { ...keeper, act: "drop", thingId: "beacon.chair" });
+  const sent = await call("shared_order", {
+    ...keeper,
+    act: "send",
+    place: "beacon.gallery",
+    task: "find",
+    thing: "beacon.chair",
+  });
+  expect(sent.value.outcome).toMatchObject({ status: "committed" });
+  await sayEach(world, token, errand);
+  await sayEach(world, token, { moving });
 
   // The same attempt sent again answers from its receipts: the model is not asked a second time.
   const scope = await guestScope(world.world.origin, token);

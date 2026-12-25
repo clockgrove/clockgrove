@@ -115,6 +115,13 @@ event needs.threshold-crossed 1
 event object.created 1
 event object.retired 1
 event object.settled 1
+event order.arrived 1
+event order.given 1
+event order.held 1
+event order.moved 1
+event order.reported 1
+event order.stopped 1
+event order.tried 1
 event plot.cleared 1
 event plot.granted 1
 event plot.planted 1
@@ -204,6 +211,13 @@ reducer needs.threshold-crossed 1
 reducer object.created 1
 reducer object.retired 1
 reducer object.settled 1
+reducer order.arrived 1
+reducer order.given 1
+reducer order.held 1
+reducer order.moved 1
+reducer order.reported 1
+reducer order.stopped 1
+reducer order.tried 1
 reducer plot.cleared 1
 reducer plot.granted 1
 reducer plot.planted 1
