@@ -291,17 +291,17 @@ function verifyReply({ current, visitor }: Context, prepared: Prepared, { record
     throw new TypeError("Visitor referee settlement context does not match the prepared request.");
 }
 
-/** An act the player's words fit, though they leave out something it takes. */
-interface Unsaid {
+/** An act the player's words fit, though they leave out something it takes, or ask too much. */
+interface Unfit {
   readonly offer: VisitorOffer;
-  readonly missing: readonly string[];
+  readonly operands: Exclude<VisitorOperands, { given: unknown }>;
 }
 
 /** What the model chose of a words menu: an act of the list, or none. A strike or find is neither. */
 function chosenOf(
   { request: { menu } }: Prepared,
   reply: Reply,
-): VisitorOffer | Unsaid | "none" | undefined {
+): VisitorOffer | Unfit | "none" | undefined {
   if (!menu || reply.status !== "completed") return undefined;
   const { proposal } = reply.value;
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
@@ -311,19 +311,21 @@ function chosenOf(
   if (!offer?.asks) return offer;
   const operands = "operands" in proposal ? (proposal.operands as VisitorOperands) : undefined;
   if (!operands) return undefined;
-  return "missing" in operands
-    ? { offer, missing: operands.missing }
-    : withOperands(offer, operands.given);
+  return "given" in operands ? withOperands(offer, operands.given) : { offer, operands };
 }
 
 const inWords = (parts: readonly string[], joint: string) =>
   parts.length > 1 ? `${parts.slice(0, -1).join("; ")}; ${joint} ${parts.at(-1)}` : parts[0];
 
-/** The refusal of words that fit an act but leave out what it takes. */
-const leavesUnsaid = ({ offer, missing }: Unsaid) =>
+/** The refusal of words that fit an act but leave out what it takes, or ask more than it could. */
+const unfit = ({ offer, operands }: Unfit) =>
   refused({
     code: "no-effect",
-    reason: `You could ${offer.says}, but your words leave something out. Say it again with ${inWords(missing, "and")}.`,
+    reason: `You could ${offer.says}, but your words ${
+      "over" in operands
+        ? `ask for too much. Say it again with ${inWords(operands.over, "and")}`
+        : `leave something out. Say it again with ${inWords(operands.missing, "and")}`
+    }.`,
   });
 
 /** How many open acts a refusal names: enough to show the sort of thing, few enough to read. */
@@ -688,9 +690,9 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       const evidence: RefereeEvidence = { action, ...receiptsOf(reply) };
       if (chosen === "none")
         return { ...fitsNone(menu!), visitorDenial: "policy-denied", referee: evidence };
-      if ("missing" in chosen)
+      if ("operands" in chosen)
         return {
-          ...leavesUnsaid(chosen),
+          ...unfit(chosen),
           visitorDenial: "policy-denied",
           referee: { ...evidence, chosen: chosen.offer.act },
         };

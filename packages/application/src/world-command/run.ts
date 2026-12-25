@@ -200,6 +200,7 @@ export async function runWorldCommand(
                   : ports.visitors,
                 referee: ports.referee,
                 ...(request.visitorSpaceId && { from: request.visitorSpaceId }),
+                ...(request.visitorInvited && { invited: request.visitorInvited }),
               }
             : undefined,
           placementPolicy,

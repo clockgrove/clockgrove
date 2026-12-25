@@ -3,7 +3,8 @@
 // test-claim: A guest's talk speaks for no resident moderation silenced and conveys a warning; words a
 //  spent budget left unjudged get the author's line and are kept nowhere; a caller's own correlation
 //  ID reaches no log or command; a talk that was answered is answered the same once its resident is
-//  dead; an act chosen from a guest's words is bound to the room they were said in.
+//  dead; an act chosen from a guest's words is bound to the room they were said in, and to the
+//  invitations it rewrites.
 
 import type { ConversationRefusalCode } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -29,6 +30,7 @@ const WORDS = "Good evening, Keeper.";
 
 interface Submitted {
   readonly visitorSpaceId?: string;
+  readonly visitorInvited?: object;
   readonly command: { commandId: string; type: string; payload: Record<string, unknown> };
 }
 
@@ -265,11 +267,17 @@ it("answers a finished talk again after its resident dies, and starts no other",
   expect(submitted).toHaveLength(2);
 });
 
-it("binds an act chosen from a guest's words to the room they were said in", async () => {
+it("binds an act chosen from a guest's words to the room they were said in and the invitations it rewrites", async () => {
   const text = { schemaVersion: 1, text: WORDS };
+  const invited = { spaceId: "room-built", personaIds: ["persona-two"] };
+  const access = { kind: "access", spaceId: "room-built", entry: "invited", admit: [] };
   for (const [offer, type] of [
     [{ type: "visitor.move", payload: { schemaVersion: 1, exit: "north" } }, "visitor.move"],
     [{ type: "visitor.say", payload: text }, "visitor.say"],
+    [
+      { type: "visitor.commons", payload: { schemaVersion: 1, action: access }, invited },
+      "visitor.commons",
+    ],
     [
       { type: "visitor.say", payload: text, resident: { id: KEEPER, name: "Keeper" } },
       "visitor.say",
@@ -296,5 +304,6 @@ it("binds an act chosen from a guest's words to the room they were said in", asy
       { command: { type: "visitor.referee" } },
       { command: { type }, visitorSpaceId: "room-said-in" },
     ]);
+    expect(submitted[1]!.visitorInvited).toEqual("invited" in offer ? offer.invited : undefined);
   }
 });

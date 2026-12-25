@@ -139,6 +139,13 @@ export const commonsFamily: VisitorFamily<"commons"> = {
             ),
           ]
         : [];
+    // A way in that no exit here is called, so only the player's own name for it can be taken.
+    const ways = new Set(
+      policy.spaces.find(({ id }) => id === spaceId)?.exits.map((exit) => exit.name),
+    );
+    const wayIn = Array.from({ length: ways.size + 1 }, (_, at) => `way in ${at}`).find(
+      (name) => !ways.has(name),
+    )!;
     const admitted = (id: string) =>
       state.commons?.rooms.find((room) => room.spaceId === id)?.admitted ?? [];
     const others = people.filter(({ id }) => id !== personaId);
@@ -150,7 +157,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     return [
       ...open({ kind: "claim" }, "claim this place as your own"),
       ...composed(
-        { kind: "build", exit: "a way in", returnExit: "a way back", ...NAME },
+        { kind: "build", exit: wayIn, returnExit: "a way back", ...NAME },
         { kind: "build" },
         "build a new room that opens off this place",
         "the new room",
@@ -167,33 +174,56 @@ export const commonsFamily: VisitorFamily<"commons"> = {
           ),
         ),
         ...open({ kind: "access", spaceId: id, entry: "open" }, `open ${name} to everyone`),
+        // Those already invited may be nowhere this look names, so ending them all names nobody.
+        ...(admitted(id).length &&
+        decideCommons(
+          policy,
+          state.commons,
+          { personaId, roles, spaceId },
+          { kind: "access", spaceId: id, entry: "invited", admit: [] },
+        ).ok
+          ? [
+              offer(
+                { kind: "access", spaceId: id, entry: "invited", admit: "" },
+                `take back every invitation into ${name}, and let only its owners in`,
+                VISITOR_COMMONS,
+                { action: { kind: "access", spaceId: id, entry: "invited", admit: [] } },
+              ),
+            ]
+          : []),
+        ...(others.length && open({ kind: "access", spaceId: id, entry: "invited" }, "").length
+          ? [
+              {
+                ...offer(
+                  { kind: "access", spaceId: id, entry: "invited" },
+                  `change which people are invited into ${name}, and let only them in`,
+                  VISITOR_COMMONS,
+                  { action: { kind: "access", spaceId: id, entry: "invited" } },
+                  {
+                    admit: {
+                      kind: "some",
+                      says: "who is invited",
+                      of: others.map((person) => ({
+                        value: person.id,
+                        asks: `After the action, is ${person.name} invited? They are ${admitted(id).includes(person.id) ? "" : "not "}invited now, which stands unless the action changes it.`,
+                      })),
+                      // Those this look does not name stay as they are.
+                      keep: admitted(id).filter(
+                        (one) => !others.some((person) => person.id === one),
+                      ),
+                      orNone: true,
+                    },
+                  },
+                ),
+                // The whole list is written again, so it must still be the one they were asked about.
+                invited: { spaceId: id, personaIds: admitted(id) },
+              },
+            ]
+          : []),
         ...open(
           { kind: "access", spaceId: id, entry: "invited" },
           `let only those already invited into ${name}`,
         ),
-        ...(others.length && open({ kind: "access", spaceId: id, entry: "invited" }, "").length
-          ? [
-              offer(
-                { kind: "access", spaceId: id, entry: "invited" },
-                `change which people are invited into ${name}, and let only them in`,
-                VISITOR_COMMONS,
-                { action: { kind: "access", spaceId: id, entry: "invited" } },
-                {
-                  admit: {
-                    kind: "some",
-                    says: "who is invited",
-                    of: others.map((person) => ({
-                      value: person.id,
-                      asks: `After the action, is ${person.name} invited? They are ${admitted(id).includes(person.id) ? "" : "not "}invited now, which stands unless the action changes it.`,
-                    })),
-                    // Those this look does not name stay as they are.
-                    keep: admitted(id).filter((one) => !others.some((person) => person.id === one)),
-                    orNone: true,
-                  },
-                },
-              ),
-            ]
-          : []),
         ...composed(
           { kind: "describe", spaceId: id, ...NAME },
           { kind: "describe", spaceId: id },

@@ -1920,7 +1920,7 @@ export class RuntimeWorker {
     scope: RuntimeScope,
     { attemptId, offer, spaceId, context, mcpClientId }: ChosenAct,
   ): Promise<Response> {
-    const { act, says, type, payload, resident, heard: composed } = offer;
+    const { act, says, type, payload, resident, heard: composed, invited } = offer;
     const { personaId, worldMembershipId } = context;
     if (personaId === undefined || worldMembershipId === undefined)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
@@ -1963,7 +1963,7 @@ export class RuntimeWorker {
     const id = `${attemptId}:act`;
     const { correlationId } = context;
     const who = { ...context, personaId, worldMembershipId };
-    const command = { scope, who, correlationId, id, type, payload, mcpClientId, spaceId };
+    const command = { scope, who, correlationId, id, type, payload, mcpClientId, spaceId, invited };
     for (let attempt = 1; ; attempt++) {
       let result: WorldCommandResult | undefined;
       const response = await this.visitorCommand(
@@ -3425,6 +3425,7 @@ export class RuntimeWorker {
       revision,
       mcpClientId,
       spaceId,
+      invited,
     }: BuiltVisitorCommand,
     principalId: PrincipalId,
     externalIdentityId?: string,
@@ -3446,6 +3447,7 @@ export class RuntimeWorker {
         requireVisitorIdentity: true,
         ...(mcpClientId !== undefined && { mcpClientId }),
         ...(spaceId !== undefined && { visitorSpaceId: spaceId }),
+        ...(invited !== undefined && { visitorInvited: invited }),
         command: {
           schemaVersion: 1,
           commandId,
@@ -4776,6 +4778,8 @@ interface BuiltVisitorCommand {
   readonly mcpClientId?: string | undefined;
   /** The room the act belongs to, checked by its owner under the lock. */
   readonly spaceId?: SpaceId | undefined;
+  /** The invitations the act rewrites, checked with it. */
+  readonly invited?: VisitorOffer["invited"];
 }
 
 /** A world command's committed or rejected receipt, new or (`replayed`) stored. */

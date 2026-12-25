@@ -164,7 +164,7 @@ const farm = {
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
 
 /** Acts that take words of the player's own, on a plot of Tallowmere's that they own. */
-const LOT = "tallowmere.lot-1";
+const LOT = "tallowmere.lot-2";
 const BUILD = "I build the Snug, a warm nook, by the low door and back by the green door.";
 const building = {
   claim: {
@@ -248,6 +248,32 @@ const building = {
   },
 } satisfies Readonly<Record<string, Case>>;
 
+/** Who may come into the room they built: a friend beside them, then nobody. */
+const inviting = (friend: unknown) =>
+  ({
+    invite: {
+      words: "My friend may come into the Den.",
+      picks: act("access", { spaceId: LOT, entry: "invited" }, blanks({ a0_0: "yes" })),
+      became: { kind: "access", spaceId: LOT, entry: "invited", admit: friend },
+      records: [
+        {
+          type: "visitor.commons",
+          payload: { fact: { action: "access", spaceId: LOT, admitted: [friend] } },
+        },
+      ],
+    },
+    revoke: {
+      words: "Nobody is invited into the Den any more.",
+      picks: act("access", { spaceId: LOT, entry: "invited", admit: "" }),
+      records: [
+        {
+          type: "visitor.commons",
+          payload: { fact: { action: "access", spaceId: LOT, entry: "invited", admitted: [] } },
+        },
+      ],
+    },
+  }) satisfies Readonly<Record<string, Case>>;
+
 /** Two of the four things a helper may be let do, and no more. */
 const help = {
   allow: {
@@ -276,10 +302,11 @@ const NONE = "I turn the lighthouse into a swan.";
 const STORE = "Let me into the oil store.";
 const ONCE = "Hello again!";
 const TALK = "Bettany, how is your bed doing?";
+const OVER = "Bettany, two hundred and three of my water for four of your cress?";
 const UNSAID = "I build a room here.";
 const UNSAID_BLANKS = ["a0_last", ...[1, 2, 3].flatMap((at) => [`a${at}_first`, `a${at}_last`])];
 const script = Object.fromEntries(
-  Object.values({ ...lighthouse, ...town, ...farm, ...building, ...help }).map(
+  Object.values({ ...lighthouse, ...town, ...farm, ...building, ...inviting(""), ...help }).map(
     ({ words, picks }) => [words, picks],
   ),
 );
@@ -290,6 +317,12 @@ const refereeScript: RefereeScript = {
   // A second consultation would be refused.
   [ONCE]: [act("say"), { refused: "referee-budget" }],
   [TALK]: act("talk", { to: "wick.bettany" }),
+  // The amount has more digits than any they could give: its last alone would be a smaller trade.
+  [OVER]: act(
+    "trade-offer",
+    { to: "wick.bettany", give: "water", want: "food" },
+    blanks({ ...digits(0, 3, WATER_PLACES), a0_1: "longer", ...digits(1, 4, ANY) }),
+  ),
   [UNSAID]: act(
     "build",
     {},
@@ -453,7 +486,7 @@ it("turns a guest's own words into one act of every family, or none", {
   const maker = (await guild.call("shared_join")).value.token;
   await sayEach(guild, maker, town);
   for (const exit of ["yard", "east plot"]) await guild.call("shared_go", { token: maker, exit });
-  const { claim, ...composed } = building;
+  const { claim, leave, ...composed } = building;
   await sayEach(guild, maker, { claim });
   // Words that fit an act but leave out what it takes do nothing, and the answer says what to add.
   const before = await journalOf(guild).head();
@@ -464,12 +497,38 @@ it("turns a guest's own words into one act of every family, or none", {
     reason: expect.stringMatching(/leave something out\. .*the name of the new room; and what/u),
   });
   expect(await journalOf(guild).head()).toEqual(before);
+  // A way already called what a stand-in might be leaves building open.
+  const named = await guild.call("shared_commons", {
+    token: maker,
+    kind: "build",
+    exit: "a way in",
+    returnExit: "out",
+    name: "Shed",
+    description: "A bare shed.",
+  });
+  expect(named.value.outcome).toMatchObject({ status: "committed" });
   await sayEach(guild, maker, composed);
+  // An invitation is given to someone here, and taken back once they have gone.
+  const friend = (await guild.call("shared_join")).value;
+  const { invite, revoke } = inviting(friend.personaId);
+  for (const exit of ["yard", "east plot"])
+    await guild.call("shared_go", { token: friend.token, exit });
+  await sayEach(guild, maker, { invite });
+  await guild.call("shared_leave", { token: friend.token });
+  await sayEach(guild, maker, { revoke, leave });
   await journalOf(guild).replays();
 
   const lane = await green;
   const farmer = (await lane.call("shared_join")).value;
   await sayEach(lane, farmer.token, farm);
+  const kept = await journalOf(lane).head();
+  const over = (await lane.call("shared_attempt", { token: farmer.token, text: OVER })).value;
+  expect(over.outcome).toEqual({
+    status: "refused",
+    code: "no-effect",
+    reason: expect.stringMatching(/ask for too much\. .*how much water they offer.*, 10 at most/u),
+  });
+  expect(await journalOf(lane).head()).toEqual(kept);
   await lane.call("shared_join");
   await sayEach(lane, farmer.token, help);
   const talked = (await lane.call("shared_attempt", { token: farmer.token, text: TALK })).value;

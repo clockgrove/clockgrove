@@ -367,12 +367,13 @@ An act that needs a name, a description, an amount or a set, such as building or
 second closed question about the same words. A text is a run of the player's own words, picked by
 its first and last word. An amount is picked digit by digit, and each member of a set by yes or
 no. The act's ordinary rules then judge the result. Words that leave a part out are refused with
-`no-effect` and a reason asking for it.
+`no-effect` and a reason asking for it, as is an amount with more digits than the act could take.
 
 Words that fit nothing are refused with `no-effect` and up to four acts open now.
 Joining and withdrawing media are not on the list; [leaving](#leaving) is. A list too long for
 one question refuses as unavailable. An act picked in one room is refused with `scene-changed`
-if the player has moved to another before it runs.
+if the player has moved to another before it runs, as is a new invitation list once the room's
+invitations have changed.
 
 Vercel AI Gateway answers these questions as decisions. A direct Anthropic key or OpenRouter
 answers them on the referee's own route. Each call first reserves the most it can cost, from an

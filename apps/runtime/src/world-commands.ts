@@ -35,6 +35,7 @@ import {
   JournalRevisionConflictError,
   type JournalRevisionConflictKind,
   JournalRouteNotFoundError,
+  type ListedInvitations,
   NO_METRICS,
   NO_PRIVACY_CEILING,
   PartitionStateIntegrityError,
@@ -215,6 +216,8 @@ export interface WorldCommandInput {
    * it: the owner refuses the act, under its lock, once they stand in another.
    */
   readonly visitorSpaceId?: SpaceId;
+  /** The invitations such an act rewrites, refused in the same way once they have changed. */
+  readonly visitorInvited?: ListedInvitations;
   readonly clockCommand?: ClockCommand;
   readonly scope: RuntimeScope;
   readonly epochs: RuntimeEpochs;
@@ -1975,6 +1978,7 @@ export class PostgreSqlCommandOwner {
         ...(run?.earned === undefined ? {} : { runAt: run.earned }),
         commandBytes: worldCommandBytes(input, context.principalId),
         ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
+        ...(input.visitorInvited && { visitorInvited: input.visitorInvited }),
         route: {
           partitionId: canonical.partitionId,
           spaceId: input.scope.spaceId,

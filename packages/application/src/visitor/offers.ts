@@ -38,6 +38,14 @@ export interface VisitorOffer {
   readonly asks?: Readonly<Record<string, VisitorAsk>>;
   /** The player's words this act shows others, beside a line of speech. */
   readonly heard?: readonly string[];
+  /** The invitations the act rewrites, as it was listed: it is refused once they have changed. */
+  readonly invited?: ListedInvitations;
+}
+
+/** Who was invited into a room when an act was listed. */
+export interface ListedInvitations {
+  readonly spaceId: string;
+  readonly personaIds: readonly string[];
 }
 
 /** What a visitor's look names beyond the locked state: read before the lock, so only named. */

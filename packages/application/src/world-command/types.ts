@@ -55,7 +55,7 @@ import type {
 } from "../visitor/families.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
-import type { VisitorOffer, VisitorSurroundings } from "../visitor/offers.js";
+import type { ListedInvitations, VisitorOffer, VisitorSurroundings } from "../visitor/offers.js";
 import type { settleVisitorSenses } from "../visitor/senses.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "../world-continuation.js";
 import type { WorldGraphBatch } from "../world-graph.js";
@@ -349,6 +349,8 @@ export interface WorldCommandRequest {
   readonly authorityDecision: JournalAuthorityDecision;
   /** The room a visitor's act belongs to: refused under the lock when they stand in another. */
   readonly visitorSpaceId?: SpaceId;
+  /** The invitations a visitor's act rewrites: refused under the lock when they have changed. */
+  readonly visitorInvited?: ListedInvitations;
   /**
    * The time a client command runs at (earned time), when ahead of the stored state. Canonical time
    * moves there with the command's own events; no integration of actors or plants is written.
