@@ -170,8 +170,10 @@ it("tells the one registered storyteller once, in its player's morning", async (
   await say(ada.token, "I will rest.");
   await say(bo.token, "Sleep well.");
   expect(await sweep(6 * HOUR)).toEqual([]);
-  // She allows more. What waits for her morning until it is a day old is dropped.
+  // She allows more, and is told of what comes from then on. What waits for her morning until it is a day old is dropped.
   await call("news", { token: ada.token, limit: 5 });
+  expect(await sweep(6 * HOUR)).toEqual([]);
+  await say(bo.token, "The lamp is lit.");
   expect(await sweep(30 * MINUTE)).toEqual([]);
   expect(await decided()).toContain("delayed:quiet_hours");
   expect(await sweep(26 * HOUR)).toEqual([]);

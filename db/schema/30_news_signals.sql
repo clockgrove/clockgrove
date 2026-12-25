@@ -4,25 +4,6 @@
 -- here; each function acts only for the member whose transaction it is, but for the two the cron and the
 -- world's own clock ask, which name members and tell nothing else.
 
--- Set while an address is registered. `space_id`: where the member plays; `looked_through`: the place's
--- last event looked at for news; `acted_at`: their last act known; `leased_until`: a sweep has them.
-ALTER TABLE clockgrove.member_news ADD COLUMN space_id text;
-ALTER TABLE clockgrove.member_news ADD COLUMN looked_through bigint;
-ALTER TABLE clockgrove.member_news ADD COLUMN looked_at timestamptz;
-ALTER TABLE clockgrove.member_news ADD COLUMN acted_at timestamptz;
-ALTER TABLE clockgrove.member_news ADD COLUMN leased_until timestamptz;
-ALTER TABLE clockgrove.member_news ADD CONSTRAINT member_news_looked_check
-  CHECK (num_nulls(space_id, looked_through, looked_at, acted_at) IN (0, 4));
-CREATE INDEX member_news_looked_idx ON clockgrove.member_news (looked_at) WHERE space_id IS NOT NULL;
-
--- What the news was, when it happened and when this was decided, so a signal can go stale.
-ALTER TABLE clockgrove.member_news_signals ADD COLUMN kind text NOT NULL DEFAULT 'friend';
-ALTER TABLE clockgrove.member_news_signals ALTER COLUMN kind DROP DEFAULT;
-ALTER TABLE clockgrove.member_news_signals ADD COLUMN happened_at timestamptz NOT NULL DEFAULT '-infinity';
-ALTER TABLE clockgrove.member_news_signals ALTER COLUMN happened_at DROP DEFAULT;
-ALTER TABLE clockgrove.member_news_signals ADD COLUMN decided_at timestamptz NOT NULL DEFAULT '-infinity';
-ALTER TABLE clockgrove.member_news_signals ALTER COLUMN decided_at SET DEFAULT statement_timestamp();
-
 -- One row for each address a storyteller registered for the member. `address` is the digest of its URL;
 -- the URL and signing secret are in `sealed`, which only the runtime's own secret opens. `signal_id`: the
 -- signal it is still to be sent, tried `attempts` times and next at `attempt_at`.
@@ -76,7 +57,7 @@ REVOKE ALL ON FUNCTION clockgrove.keep_member_news_signal(text,text,text,text,in
 GRANT EXECUTE ON FUNCTION clockgrove.keep_member_news_signal(text,text,text,text,integer,jsonb,text,timestamptz,timestamptz) TO clockgrove_runtime;
 
 -- Registers an address for the caller, or replaces what was registered there. News starts at the place's
--- present: what happened before is no news. 'full': they have as many addresses as anyone may. 'refused':
+-- present when the first is: what happened before is no news, and what waits by a later one still does. 'full': they have as many addresses as anyone may. 'refused':
 -- they hold no membership there, or it is a branch, which nothing leaves.
 CREATE FUNCTION clockgrove.register_member_news_address(t text, w text, tl text, s text, place text, handle text, kept text)
 RETURNS text
@@ -98,11 +79,12 @@ BEGIN
   IF NOT FOUND THEN RETURN 'refused'; END IF;
   INSERT INTO clockgrove.member_news (tenant_id, world_id, timeline_id, principal_id)
     VALUES (t, w, tl, person) ON CONFLICT ON CONSTRAINT member_news_pkey DO NOTHING;
-  -- The row's lock makes one member's registrations take turns.
+  PERFORM 1 FROM clockgrove.member_news n
+   WHERE n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl AND n.principal_id = person FOR UPDATE;
   UPDATE clockgrove.member_news n
-     SET looked_through = CASE WHEN n.space_id = s THEN n.looked_through ELSE head END,
-         space_id = s, looked_at = statement_timestamp(), acted_at = statement_timestamp()
-   WHERE n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl AND n.principal_id = person;
+     SET space_id = s, looked_through = head, looked_at = statement_timestamp(), acted_at = statement_timestamp()
+   WHERE n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl AND n.principal_id = person
+     AND n.space_id IS DISTINCT FROM s;
   -- Decision: 8, more apps than one person plays a world from.
   IF (SELECT count(*) FROM clockgrove.member_news_addresses a WHERE a.tenant_id = t AND a.world_id = w
         AND a.timeline_id = tl AND a.principal_id = person AND a.address <> place) >= 8 THEN

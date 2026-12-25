@@ -11,8 +11,8 @@ ALTER TABLE clockgrove.member_news ADD COLUMN looked_through bigint;
 ALTER TABLE clockgrove.member_news ADD COLUMN looked_at timestamptz;
 ALTER TABLE clockgrove.member_news ADD COLUMN acted_at timestamptz;
 ALTER TABLE clockgrove.member_news ADD COLUMN leased_until timestamptz;
-ALTER TABLE clockgrove.member_news ADD CONSTRAINT member_news_looked_check
-  CHECK (num_nulls(space_id, looked_through, looked_at, acted_at) IN (0, 4));
+ALTER TABLE clockgrove.member_news ADD CONSTRAINT member_news_looked_check CHECK ((space_id IS NULL) = (looked_through IS NULL)
+    AND (space_id IS NULL) = (looked_at IS NULL) AND (space_id IS NULL) = (acted_at IS NULL));
 CREATE INDEX member_news_looked_idx ON clockgrove.member_news (looked_at) WHERE space_id IS NOT NULL;
 
 -- What the news was, when it happened and when this was decided, so a signal can go stale.
@@ -43,6 +43,21 @@ CREATE TABLE clockgrove.member_news_addresses (
 );
 ALTER TABLE clockgrove.member_news_addresses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.member_news_addresses FORCE ROW LEVEL SECURITY;
+
+-- Replaces the caller's held agreement; the same choices again are no change. While it was off, or its
+-- signals used up, nothing was looked at: news starts again at the place's present, not where that began.
+CREATE OR REPLACE FUNCTION clockgrove.keep_member_news(t text, w text, tl text, changed jsonb) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  UPDATE clockgrove.member_news n SET version = n.version + 1, agreement = changed,
+         looked_through = CASE WHEN n.agreement ->> 'on' = 'true' AND (n.agreement ->> 'limit')::integer >
+             (SELECT count(*) FROM clockgrove.member_news_signals s WHERE s.tenant_id = t AND s.world_id = w
+                AND s.timeline_id = tl AND s.principal_id = n.principal_id AND s.decision ->> 'status' <> 'rejected')
+           THEN n.looked_through
+           ELSE (SELECT p.covered_head_sequence FROM clockgrove.partition_states p WHERE p.tenant_id = t
+             AND p.world_id = w AND p.timeline_id = tl AND p.space_id = n.space_id) END
+   WHERE clockgrove.has_runtime_context(t) AND n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl
+     AND n.principal_id = clockgrove.runtime_principal_id() AND n.agreement IS DISTINCT FROM changed
+$$;
 
 DROP FUNCTION clockgrove.member_news_signal(text,text,text,text);
 DROP FUNCTION clockgrove.keep_member_news_signal(text,text,text,text,integer,jsonb);
@@ -79,7 +94,7 @@ REVOKE ALL ON FUNCTION clockgrove.keep_member_news_signal(text,text,text,text,in
 GRANT EXECUTE ON FUNCTION clockgrove.keep_member_news_signal(text,text,text,text,integer,jsonb,text,timestamptz,timestamptz) TO clockgrove_runtime;
 
 -- Registers an address for the caller, or replaces what was registered there. News starts at the place's
--- present: what happened before is no news. 'full': they have as many addresses as anyone may. 'refused':
+-- present when the first is: what happened before is no news, and what waits by a later one still does. 'full': they have as many addresses as anyone may. 'refused':
 -- they hold no membership there, or it is a branch, which nothing leaves.
 CREATE FUNCTION clockgrove.register_member_news_address(t text, w text, tl text, s text, place text, handle text, kept text)
 RETURNS text
@@ -101,11 +116,12 @@ BEGIN
   IF NOT FOUND THEN RETURN 'refused'; END IF;
   INSERT INTO clockgrove.member_news (tenant_id, world_id, timeline_id, principal_id)
     VALUES (t, w, tl, person) ON CONFLICT ON CONSTRAINT member_news_pkey DO NOTHING;
-  -- The row's lock makes one member's registrations take turns.
+  PERFORM 1 FROM clockgrove.member_news n
+   WHERE n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl AND n.principal_id = person FOR UPDATE;
   UPDATE clockgrove.member_news n
-     SET looked_through = CASE WHEN n.space_id = s THEN n.looked_through ELSE head END,
-         space_id = s, looked_at = statement_timestamp(), acted_at = statement_timestamp()
-   WHERE n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl AND n.principal_id = person;
+     SET space_id = s, looked_through = head, looked_at = statement_timestamp(), acted_at = statement_timestamp()
+   WHERE n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl AND n.principal_id = person
+     AND n.space_id IS DISTINCT FROM s;
   -- Decision: 8, more apps than one person plays a world from.
   IF (SELECT count(*) FROM clockgrove.member_news_addresses a WHERE a.tenant_id = t AND a.world_id = w
         AND a.timeline_id = tl AND a.principal_id = person AND a.address <> place) >= 8 THEN

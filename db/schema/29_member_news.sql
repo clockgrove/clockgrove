@@ -4,7 +4,9 @@
 -- is, so neither another member nor the world owner can read it.
 
 -- `version` counts the changes to `agreement`, their time zone, quiet hours and handle included; 0, with
--- no agreement, is a member who never made one.
+-- no agreement, is a member who never made one. The rest is set while an address is registered for them
+-- (30_news_signals.sql): `space_id`, where they play; `looked_through`, that place's last event looked at
+-- for news; `acted_at`, their last act known; `leased_until`, a sweep has them.
 CREATE TABLE clockgrove.member_news (
   tenant_id text NOT NULL,
   world_id text NOT NULL,
@@ -12,14 +14,23 @@ CREATE TABLE clockgrove.member_news (
   principal_id text NOT NULL,
   version integer NOT NULL DEFAULT 0,
   agreement jsonb,
+  space_id text,
+  looked_through bigint,
+  looked_at timestamptz,
+  acted_at timestamptz,
+  leased_until timestamptz,
   PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id),
   FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id),
-  CONSTRAINT member_news_agreed_check CHECK ((version = 0) = (agreement IS NULL))
+  CONSTRAINT member_news_agreed_check CHECK ((version = 0) = (agreement IS NULL)),
+  CONSTRAINT member_news_looked_check CHECK ((space_id IS NULL) = (looked_through IS NULL)
+    AND (space_id IS NULL) = (looked_at IS NULL) AND (space_id IS NULL) = (acted_at IS NULL))
 );
+CREATE INDEX member_news_looked_idx ON clockgrove.member_news (looked_at) WHERE space_id IS NOT NULL;
 ALTER TABLE clockgrove.member_news ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.member_news FORCE ROW LEVEL SECURITY;
 
--- One signal each: `version` is the agreement's when it was first asked about.
+-- One signal each: `version` is the agreement's when it was first asked about, `kind` and `happened_at`
+-- what it tells of, so it can go stale.
 CREATE TABLE clockgrove.member_news_signals (
   tenant_id text NOT NULL,
   world_id text NOT NULL,
@@ -28,6 +39,9 @@ CREATE TABLE clockgrove.member_news_signals (
   event_id text NOT NULL,
   version integer NOT NULL,
   decision jsonb NOT NULL,
+  kind text NOT NULL,
+  happened_at timestamptz NOT NULL,
+  decided_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id, event_id),
   FOREIGN KEY (tenant_id, world_id, timeline_id, principal_id) REFERENCES clockgrove.member_news ON DELETE CASCADE
 );
@@ -66,10 +80,17 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.hold_member_news(text,text,text,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.hold_member_news(text,text,text,boolean) TO clockgrove_runtime;
 
--- Replaces the caller's held agreement; the same choices again are no change.
+-- Replaces the caller's held agreement; the same choices again are no change. While it was off, or its
+-- signals used up, nothing was looked at: news starts again at the place's present, not where that began.
 CREATE FUNCTION clockgrove.keep_member_news(t text, w text, tl text, changed jsonb) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  UPDATE clockgrove.member_news n SET version = n.version + 1, agreement = changed
+  UPDATE clockgrove.member_news n SET version = n.version + 1, agreement = changed,
+         looked_through = CASE WHEN n.agreement ->> 'on' = 'true' AND (n.agreement ->> 'limit')::integer >
+             (SELECT count(*) FROM clockgrove.member_news_signals s WHERE s.tenant_id = t AND s.world_id = w
+                AND s.timeline_id = tl AND s.principal_id = n.principal_id AND s.decision ->> 'status' <> 'rejected')
+           THEN n.looked_through
+           ELSE (SELECT p.covered_head_sequence FROM clockgrove.partition_states p WHERE p.tenant_id = t
+             AND p.world_id = w AND p.timeline_id = tl AND p.space_id = n.space_id) END
    WHERE clockgrove.has_runtime_context(t) AND n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl
      AND n.principal_id = clockgrove.runtime_principal_id() AND n.agreement IS DISTINCT FROM changed
 $$;

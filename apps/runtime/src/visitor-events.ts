@@ -104,7 +104,6 @@ export function guestEvents(
       })),
   });
   registerGuestMcpEvents(extension, game, read);
-  if (news && runtime) registerNewsEvent(extension, fields<unknown>(["token"]));
   registerVisitorEvents(
     extension,
     async (name, { token, gameId }, cursor, max) => {
@@ -120,6 +119,7 @@ export function guestEvents(
     },
     true,
   );
+  if (news && runtime) registerNewsEvent(extension, fields<unknown>(["token"]));
   return extension;
 }
 

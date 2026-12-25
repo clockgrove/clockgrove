@@ -135,7 +135,7 @@ async function tellMember(
   let through: bigint | null = null;
   let found: News[] = [];
   if (news.agreement.on && (waiting || news.used < news.agreement.limit))
-    ({ through, found } = await newsSince(client, sweep, scope, context, lookedThrough));
+    ({ through, found } = await newsSince(client, sweep, scope, context, lookedThrough, actedAt));
   const present = now();
   const fresh = found.filter(
     ({ kind, happenedAt }) =>
@@ -283,6 +283,7 @@ async function newsSince(
   scope: RuntimeScope,
   context: TrustedExecutionContext,
   lookedThrough: bigint,
+  actedAt: Date,
 ): Promise<{ through: bigint; found: News[] }> {
   const authorization = worldAuthorization(context);
   const { principalId, personaId, worldMembershipId } = context;
@@ -294,6 +295,7 @@ async function newsSince(
   const { consumed } = await guestScenePosition(client, authorization, place);
   const after = consumed !== null && consumed > lookedThrough ? consumed : lookedThrough;
   if (after >= through) return { through, found };
+  const residents = new Set<string>(stored.document.state.entities.map(({ objectId }) => objectId));
   await readScenePerceptions(
     client,
     reader,
@@ -314,15 +316,24 @@ async function newsSince(
         joined() {},
         perceived(frame, _sequence, source, _category, _subject, said) {
           const { eventId, recordedAt, attribution } = source;
-          // Their own acts, a resident's answers to them, and what they alone hear of either are no news.
-          if (recordedAt === undefined || source.principalId === principalId) return;
-          const person = said === undefined && attribution?.personaId !== undefined;
+          if (recordedAt === undefined || attribution === undefined) return;
+          const happenedAt = new Date(recordedAt);
+          const resident =
+            said !== undefined ||
+            residents.has(attribution.effectiveActorId) ||
+            (attribution.personaId === undefined && "actorId" in frame && frame.actorId);
           // Weather and the like is nobody's doing.
-          if (!person && !said && !("actorId" in frame && frame.actorId)) return;
+          if (!resident && attribution.personaId === undefined) return;
+          // Their own acts are no news, nor is a resident's answer to them while they were still there.
+          if (
+            source.principalId === principalId &&
+            (!resident || happenedAt.getTime() <= actedAt.getTime() + AWAY_MS)
+          )
+            return;
           found.push({
             eventId,
-            kind: person ? "friend" : "resident",
-            happenedAt: new Date(recordedAt),
+            kind: resident ? "resident" : "friend",
+            happenedAt,
           });
         },
       },
