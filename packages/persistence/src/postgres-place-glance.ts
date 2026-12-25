@@ -4,11 +4,13 @@ import {
   type LockedPartitionState,
   type PlaceSeeds,
   type RuntimeAuthorizationScope,
+  type VisitorLooker,
+  type VisitorView,
+  visitorView,
+  type WorldVisitors,
 } from "@clockgrove/application";
-import { PlaceVisitors } from "./postgres-place-visitors.js";
 import type { HydratedWorldOwner } from "./postgres-world-owner.js";
 
-type Holdings = NonNullable<LockedPartitionState["holdings"]>;
 type Brought = NonNullable<LockedPartitionState["brought"]>;
 
 /** What a visitor's look reads of a place its owner keeps in memory, at one partition head. */
@@ -18,18 +20,21 @@ export interface PlaceGlance {
   readonly packContentHash: string | undefined;
   /** The things the look's seeds reach, as a state of their own. */
   readonly state: LockedPartitionState["document"]["state"];
-  /** Who holds those things, and what the visitor holds. */
-  readonly possessions: Holdings["possessions"];
+  /** The visitor who looks, at that head. */
+  readonly view: VisitorView;
   readonly brought: Brought;
 }
+
+/** The things a look reads, by where its visitor is and what burns when it is taken. */
+export type LookSeeds = (visitors: WorldVisitors) => PlaceSeeds;
 
 /** A place an owner keeps in memory, for the looks between its acts (issue 1964). */
 export interface GlancedPlace {
   /** `undefined` when the memory does not hold the place now. Reads no row of PostgreSQL. */
   glance(
     scope: RuntimeAuthorizationScope,
-    personaId: string,
-    seeds: PlaceSeeds,
+    visitor: VisitorLooker,
+    seeds: LookSeeds,
   ): PlaceGlance | undefined;
   /**
    * Waits until every act the glance shows is committed: only then may anyone be shown it. `false`
@@ -39,24 +44,18 @@ export interface GlancedPlace {
 }
 
 export function glanceAt(
-  live: Pick<LivePartition, "glance">,
-  visitors: PlaceVisitors,
-  at: Pick<PlaceGlance, "headSequence" | "revision" | "packContentHash">,
-  personaId: string,
-  seeds: PlaceSeeds,
+  live: Pick<LivePartition, "glance" | "visitors">,
+  at: Pick<PlaceGlance, "headSequence" | "revision" | "packContentHash" | "brought">,
+  visitor: VisitorLooker,
+  seeds: LookSeeds,
 ): PlaceGlance | undefined {
-  const state = live.glance(seeds);
+  const { visitors } = live;
+  const state = live.glance(seeds(visitors));
   return (
     state && {
-      headSequence: at.headSequence,
-      revision: at.revision,
-      packContentHash: at.packContentHash,
+      ...at,
       state,
-      possessions: visitors.held(
-        state.entities.map(({ objectId }) => objectId),
-        personaId,
-      ),
-      brought: visitors.brought,
+      view: visitorView(state, visitor, at.brought, visitors),
     }
   );
 }
@@ -68,7 +67,6 @@ export function glanceAt(
  */
 export class LookedPlace implements GlancedPlace {
   readonly #key: string;
-  readonly #visitors: PlaceVisitors;
   readonly #state: KeptState;
 
   constructor(
@@ -77,23 +75,22 @@ export class LookedPlace implements GlancedPlace {
       HydratedWorldOwner,
       "coveredHeadSequence" | "revision" | "packContentHash" | "document"
     >,
-    possessions: Holdings["possessions"],
-    brought: Brought,
+    private readonly brought: Brought,
   ) {
     this.#key = keyOf(scope);
     this.#state = new KeptState(read.document.state);
-    this.#visitors = new PlaceVisitors(possessions, brought);
   }
 
   glance(
     scope: RuntimeAuthorizationScope,
-    personaId: string,
-    seeds: PlaceSeeds,
+    visitor: VisitorLooker,
+    seeds: LookSeeds,
   ): PlaceGlance | undefined {
     if (keyOf(scope) !== this.#key) return undefined;
     const { coveredHeadSequence, revision, packContentHash } = this.read;
-    const at = { headSequence: coveredHeadSequence, revision, packContentHash };
-    return glanceAt(this.#state, this.#visitors, at, personaId, seeds);
+    const { brought } = this;
+    const at = { headSequence: coveredHeadSequence, revision, packContentHash, brought };
+    return glanceAt(this.#state, at, visitor, seeds);
   }
 
   committed(): Promise<boolean> {

@@ -19,23 +19,21 @@ import {
   initializeNamedRandomStreams,
   lookAsVisitor,
   makeableFrom,
-  type Possession,
   serializeNamedRandomState,
   type VisitorMap,
+  visitorsOf,
   withAmounts,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
+  decodeStoredPartitionDocument,
   executeWorldCommand,
   LivePartition,
   prepareVisitorReferee,
   publicVisitorRefereePayload,
-  replayCommons,
-  replayMobility,
   replayRecordedReferee,
-  replayRecordedUse,
+  replayVisitorEvent,
   settleVisitorReferee,
-  visitorPossession,
   type WorldCommandAppend,
 } from "../src/index.js";
 import type { VisitorOffer } from "../src/visitor/offers.js";
@@ -195,20 +193,16 @@ interface Yard {
 
 /** A yard with Ada and Bob in it, whose acts are journaled, and replayed as they are. */
 function theYard({ more = [], held: besides = {}, map = policy, facts = [] }: Yard = {}) {
-  let state: WorldState = more.length
-    ? createWorldState({ ...start, entities: [...start.entities, ...more] } as never)
-    : start;
-  const holders = new Map<string, Possession["holder"]>([
-    ["logs", { kind: "persona", personaId: "ada" as WorldPersonaId }],
-    ["stick", { kind: "persona", personaId: "ada" as WorldPersonaId }],
-    ["purse", { kind: "persona", personaId: "bob" as WorldPersonaId }],
-    ...Object.entries(besides).map(
-      ([id, by]) => [id, { kind: "persona", personaId: by as WorldPersonaId }] as const,
-    ),
-  ]);
+  const holders: Yard["held"] = { logs: "ada", stick: "ada", purse: "bob", ...besides };
+  let state: WorldState = createWorldState({
+    ...start,
+    entities: [...start.entities, ...more].map((entity) => {
+      const personaId = holders[entity.objectId];
+      return personaId ? { ...entity, heldBy: { kind: "persona", personaId } } : entity;
+    }),
+  } as never);
   let acts = 0;
-  const possessions = () =>
-    [...holders].map(([objectId, holder]) => ({ objectId, holder })) as Possession[];
+  const possessions = () => visitorsOf(state).held();
   const act = async (personaId: "ada" | "bob", type: string, payload: object) => {
     const who = { personaId, principalId: `${personaId}-player` as PrincipalId };
     const request = fixtureRequest(
@@ -287,18 +281,8 @@ function theYard({ more = [], held: besides = {}, map = policy, facts = [] }: Ya
     if (append.outcome === "rejected")
       return (append.stableResult as { refusal: { code: string } }).refusal.code;
     // The journaled events alone leave the world and the hands the act did.
-    for (const event of append.events) {
-      const replay = { "visitor.commons": replayCommons, "visitor.mobility": replayMobility };
-      state = (replay[event.type as keyof typeof replay] ?? replayRecordedUse)(
-        state,
-        event.payload,
-      );
-      if (event.type !== "visitor.mobility") continue;
-      const { action } = event.payload as { action: { objectId: string } };
-      const held = visitorPossession(event);
-      if (held) holders.set(held.objectId, held.holder);
-      else holders.delete(action.objectId);
-    }
+    state = append.events.reduce(replayVisitorEvent, state);
+    expect(state).toEqual(decodeStoredPartitionDocument(append.state!).state);
     expect(state.revision.toString()).toBe((append.stableResult as { revision: string }).revision);
     return append.stableResult as { made: string; lost: object };
   };

@@ -13,7 +13,7 @@ import { deedsOfAmounts, deedsOfMove, recoverDeeds } from "../deeds.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordAmounts, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
-import { handsMap, heldByActor, movePossessions, moveThing, refusedMovement } from "../mobility.js";
+import { handsMap, movePossessions, moveThing, refusedMovement } from "../mobility.js";
 import { giftTakers, offer, type SceneThing } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 
@@ -199,7 +199,8 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     // All of a thing is given as any other thing is.
     if (decision.fact.changes.length === 0) return moveThing(act, held, given);
     return recordAmounts(act, decision, record, (state) => {
-      const own = heldByActor(given.objectId, { personaId });
+      const holder = { kind: "persona", personaId } as const;
+      const own = { objectId: given.objectId, holder };
       const possessions = [...holdings.possessions, own];
       const giver = { ...held, holdings: { ...holdings, possessions } };
       // The part given is a thing of its own only now, so it is named now.

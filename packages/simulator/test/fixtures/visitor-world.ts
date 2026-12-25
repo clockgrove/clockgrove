@@ -260,6 +260,7 @@ export const answer = (characterId: string, sense: string, eventType: string, ab
 /**
  * The perception variant with a bell in the tower, one room up from the pilot and two from the
  * keeper. Both go to it when they hear it; the keeper also turns at a voice and calls out at breaking glass, which the pilot answers.
+ * The hammer can be lit, which brings rain; the chair is found only by touch.
  */
 export async function buildBellWorldSource(): Promise<FixtureSource> {
   const source = await buildVisitorWorldSource(true);
@@ -272,6 +273,8 @@ export async function buildBellWorldSource(): Promise<FixtureSource> {
   const visitors = read("policies/visitors.json");
   visitors.entities.push({ id: "beacon.bell", name: "Bell", description: "A bronze bell on an iron bracket.", targetUses: ["strike"], visitorUses: ["strike"] });
   visitors.mobility.archetypes.push({ id: "beacon.bell-kind", mobility: "anchored" });
+  visitors.entities.find((item: Json) => item.id === "beacon.hammer").light = true;
+  visitors.entities.find((item: Json) => item.id === "beacon.chair").discoverBy = "touch";
   // As long as a phrase may be, so the words called must take their room from it.
   visitors.eventPhrasing = [...(visitors.eventPhrasing ?? []), { type: "character.called", text: "Someone calls. ".repeat(300).slice(0, 4096).trim() }];
   manifest.policies.find((item: Json) => item.path === "policies/visitors.json").sha256 = (
@@ -310,8 +313,38 @@ export async function buildBellWorldSource(): Promise<FixtureSource> {
     answer("beacon.master", "sight", "visitor.mobility", "beacon.axe-01", "character.turn", { towardId: "beacon.axe-01" }),
     answer("beacon.pilot", "sight", "visitor.mobility", null, "character.call", { text: "What have you there?" }),
     answer("beacon.pilot", "sound", "character.called", "beacon.master", "character.call", { text: "What broke?" }),
+    {
+      ...answer("beacon.master", "sight", "visitor.use", null, "", {}),
+      id: "beacon.flame-rain",
+      trigger: { kind: "threshold", objectId: "beacon.hammer", quantity: "thing.burning", direction: "rising", value: 1n },
+      intents: [{ commandType: "world.weather.set", commandVersion: 2, payload: { rainIntensity: { op: "literal", type: "integer", value: 7500n } } }],
+    },
   ])
     manifest.rules.push({ id: rule.id, ...(await write(`rules/${rule.id}.json`, rule)) });
   manifest.expectedSeedProjectionHash = "bc7d798fcac4bb8aab6471afe6351fca9c914c5543102ce77d7a2795d26ec755";
+  return source;
+}
+
+/** The visitor world whose only rules watch who holds the hammer: rain when it is taken up, less when it is put down. */
+export async function buildHeldWorldSource(): Promise<FixtureSource> {
+  const source = await buildVisitorWorldSource();
+  for (const { path } of source.manifest.rules) delete source.resources[path];
+  source.manifest.rules = [];
+  for (const [direction, value, rain] of [["rising", 1n, 2000n], ["falling", 0n, 1000n]] as const) {
+    const id = `beacon.held-${direction}`;
+    const bytes = encodeResource({
+      schemaVersion: 1,
+      id,
+      version: 1,
+      trigger: { kind: "threshold", objectId: "beacon.hammer", quantity: "thing.held", direction, value },
+      bindings: [],
+      condition: null,
+      intents: [{ commandType: "world.weather.set", commandVersion: 2, payload: { rainIntensity: { op: "literal", type: "integer", value: rain } } }],
+      budget: { maxDepth: 4, maxFanout: 1, cooldownMs: 0n },
+    });
+    const path = `rules/${id}.json`;
+    source.resources[path] = bytes;
+    source.manifest.rules.push({ id, version: 1, path, sha256: await sha256Hex(bytes) });
+  }
   return source;
 }

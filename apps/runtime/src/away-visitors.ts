@@ -15,12 +15,8 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { perceptionPolicyOf, placeAfter, placeBefore } from "@clockgrove/kernel";
-import {
-  type InstalledWorldResources,
-  type PostgreSqlClient,
-  sceneVisitorAnchors,
-} from "@clockgrove/persistence";
+import { perceptionPolicyOf, placeAfter, placeBefore, visitorsOf } from "@clockgrove/kernel";
+import type { InstalledWorldResources, PostgreSqlClient } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { sceneHistory } from "./scene-perception-history.js";
 import { hearsResident, perceivesVisitor, visitorSpeechAt } from "./scene-perceptions.js";
@@ -78,72 +74,10 @@ export async function awayVisitors(
       personaId: member.personaId,
       worldMembershipId: member.membershipId,
     };
-    const rooms = await sceneVisitorAnchors(
-      client,
-      authorization,
-      { ...route, ...listener },
-      group.map(({ event }) => event.partitionSequence),
-    );
-    const pending = new Map<
-      EventId,
-      {
-        line: VisitorLine;
-        spaceId: SpaceId;
-        modality: "sight" | "sound";
-        speaker?: string | undefined;
-      }
-    >();
-    for (const { event } of group) {
-      const persona = event.attribution.personaId!;
-      const spaceId = rooms.get(event.partitionSequence) ?? route.spaceId;
-      let line: VisitorLine;
-      let modality: "sight" | "sound" = "sight";
-      let speaker: string | undefined;
-      if (event.type === VISITOR_SPEECH) {
-        const speech = decodeVisitorSpeech(event);
-        if (!visitorSpeechAt(speech, spaceId, listener)) continue;
-        speaker = speech.speakerActorId;
-        line = {
-          category: "routine",
-          text: `${speaker ?? persona} ${verbs[speech.kind]}: ${speech.text}`,
-        };
-        if (speech.kind === "whisper") {
-          lines.set(event.eventId, line);
-          continue;
-        }
-        if (speech.kind === "say") modality = "sound";
-      } else {
-        const visit = decodeVisitorTransition(event);
-        const action =
-          placeAfter(visit) === spaceId
-            ? visit.kind === "joined"
-              ? "joined"
-              : "moved into"
-            : placeBefore(visit) === spaceId
-              ? "left"
-              : undefined;
-        if (!action) continue;
-        line = {
-          category: "movement",
-          text: `${persona} ${action} ${spaceId}.`,
-          visitorMovement: JSON.stringify([
-            event.partitionId,
-            event.principalId,
-            event.attribution.worldMembershipId,
-            persona,
-            action,
-            spaceId,
-          ]),
-        };
-      }
-      if (!policy) lines.set(event.eventId, line);
-      else pending.set(event.eventId, { line, spaceId, modality, speaker });
-    }
-
-    // Replay only the page's sensory candidates. A history gap cannot establish full detail.
-    if (!policy || !pending.size) continue;
+    // Where the listener stood, and what of the act reached them, is in the state each act left. A
+    // history gap cannot establish either.
+    const visited = new Map(group.map(({ event }) => [event.eventId, event]));
     const positions = group
-      .filter(({ event }) => pending.has(event.eventId))
       .map(({ event }) => event.partitionSequence)
       .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     for (let start = 0; start < positions.length; ) {
@@ -174,22 +108,82 @@ export async function awayVisitors(
           start = nextCandidate;
           break;
         }
-        const { event, state } = entry;
-        const match = pending.get(event.eventId);
-        if (!match) continue;
+        const event = visited.get(entry.event.eventId);
+        if (!event) continue;
+        const { state } = entry;
+        const spaceId = visitorsOf(state).body(listener)?.spaceId ?? route.spaceId;
+        const told = lineOf(event, spaceId, listener);
+        if (!told) continue;
+        const { line, modality, speaker } = told;
         const anchor = {
           observerId: `scene:${listener.personaId}`,
-          spaceId: match.spaceId,
+          spaceId,
           ceiling: "full",
         } as const;
         if (
-          match.speaker === undefined
-            ? perceivesVisitor(state, policy, anchor, event.eventId, match.modality)
-            : hearsResident(state, policy, anchor, match.speaker, event.eventId)
+          !policy ||
+          modality === undefined ||
+          (speaker === undefined
+            ? perceivesVisitor(state, policy, anchor, event.eventId, modality)
+            : hearsResident(state, policy, anchor, speaker, event.eventId))
         )
-          lines.set(event.eventId, match.line);
+          lines.set(event.eventId, line);
       }
     }
   }
   return lines;
+}
+
+interface ToldLine {
+  readonly line: VisitorLine;
+  /** The sense it takes; none for words whispered to the listener. */
+  readonly modality?: "sight" | "sound";
+  readonly speaker?: string | undefined;
+}
+
+/** What a listener in `spaceId` is told of an act of someone else's, if it is any of theirs. */
+function lineOf(
+  event: StoredEvent,
+  spaceId: SpaceId,
+  listener: Parameters<typeof visitorSpeechAt>[2],
+): ToldLine | undefined {
+  const persona = event.attribution.personaId!;
+  if (event.type === VISITOR_SPEECH) {
+    const speech = decodeVisitorSpeech(event);
+    if (!visitorSpeechAt(speech, spaceId, listener)) return undefined;
+    const { kind, text, speakerActorId: speaker } = speech;
+    const line = {
+      category: "routine",
+      text: `${speaker ?? persona} ${verbs[kind]}: ${text}`,
+    } as const;
+    return kind === "whisper"
+      ? { line }
+      : { line, speaker, modality: kind === "say" ? "sound" : "sight" };
+  }
+  const visit = decodeVisitorTransition(event);
+  const action =
+    placeAfter(visit) === spaceId
+      ? visit.kind === "joined"
+        ? "joined"
+        : "moved into"
+      : placeBefore(visit) === spaceId
+        ? "left"
+        : undefined;
+  return (
+    action && {
+      modality: "sight",
+      line: {
+        category: "movement",
+        text: `${persona} ${action} ${spaceId}.`,
+        visitorMovement: JSON.stringify([
+          event.partitionId,
+          event.principalId,
+          event.attribution.worldMembershipId,
+          persona,
+          action,
+          spaceId,
+        ]),
+      },
+    }
+  );
 }

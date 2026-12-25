@@ -7,8 +7,8 @@ import {
 } from "@clockgrove/application";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { physicalWorldState } from "@clockgrove/domain";
+import { standingIn, visitorsOf } from "@clockgrove/kernel";
 import {
-  currentVisitorInventory,
   PostgreSqlArtifactStore,
   PostgreSqlJournalRangeSource,
   PostgreSqlSnapshotStore,
@@ -25,6 +25,9 @@ import { type DatabaseFixture, withClient } from "../test/world-fixture.js";
 type World = Awaited<ReturnType<typeof visitorFixture>>;
 type Actor = World["identity"];
 type Answer = Awaited<ReturnType<World["submit"]>>;
+
+const roomOf = ({ state }: SceneFeedStart, personaId: string) =>
+  standingIn(visitorsOf(state).using(personaId)[0]);
 
 interface Fact {
   sequence: number;
@@ -151,11 +154,11 @@ export async function createCrowdAudit(
         start = feed.start;
         if (!facts.length) {
           assert.equal(Number(start.cursor.split(".")[0]), throughBirth + actors.length);
-          assert.equal(start.spaceId, "beacon.hall", personaId);
+          assert.equal(roomOf(start, personaId), "beacon.hall", personaId);
           return;
         }
         assert.equal(Number(start.cursor.split(".")[0]), through);
-        assert.equal(start.spaceId, room, personaId);
+        assert.equal(roomOf(start, personaId), room, personaId);
         assert(room);
         rooms.set(personaId, room);
       });
@@ -224,18 +227,6 @@ export async function createCrowdAudit(
       String(through),
     );
     await withClient(fixture.environment, async (client) => {
-      for (const actor of actors) {
-        assert.deepEqual(
-          await currentVisitorInventory(
-            client,
-            { ...authorization, principalId: actor.principalId },
-            { ...scope, ...actor },
-            BigInt(through),
-          ),
-          inventory(actor.personaId),
-          actor.personaId,
-        );
-      }
       const replay = await verifyPartitionReplay(authorization, scope, "exact", {
         snapshots: new PostgreSqlSnapshotStore(client),
         artifacts: new PostgreSqlArtifactStore(client),
@@ -249,6 +240,13 @@ export async function createCrowdAudit(
       assert.equal(replay.coveredPartitionSequence, BigInt(through));
       assert.deepEqual(replay.mismatches, []);
       const live = await new PostgreSqlWorldOwnerReader(client).hydrate(authorization, scope);
+      const visitors = visitorsOf(live.document.state);
+      for (const { personaId } of actors)
+        assert.deepEqual(
+          visitors.heldBy([personaId]).map(({ objectId }) => objectId),
+          inventory(personaId),
+          personaId,
+        );
       assert.deepEqual(
         physicalWorldState(replay.full.state),
         physicalWorldState(live.document.state),

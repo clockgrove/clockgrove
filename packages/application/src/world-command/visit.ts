@@ -75,6 +75,7 @@ export function visitorPlace(
     things: reads.things ?? [],
     named: [...named],
     referenced: [...referenced],
+    personas: [personaId],
   };
 }
 

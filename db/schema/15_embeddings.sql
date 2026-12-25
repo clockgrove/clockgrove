@@ -322,25 +322,14 @@ CREATE FUNCTION clockgrove.turn_exact_candidates(t text,sid text,tokens text[],r
      SELECT 1 FROM session s
      JOIN clockgrove.conversation_participants p ON p.tenant_id=t AND p.session_id=sid
       AND p.principal_id=clockgrove.runtime_principal_id()
-     LEFT JOIN LATERAL clockgrove.public_graph_fork_cut(t,s.world_id,s.timeline_id) cut
-      ON cut.partition_id=s.partition_id
-     JOIN clockgrove.events e ON e.tenant_id=t AND e.world_id=s.world_id
-      AND e.partition_id=s.partition_id AND e.space_id=s.space_id
-      AND (e.timeline_id=s.timeline_id OR
-           (e.timeline_id=cut.parent_timeline_id AND e.partition_sequence<=cut.head_sequence))
-     WHERE e.event_type='visitor.sense' AND e.schema_version=2 AND e.privacy_class='operator_evidence'
-      AND e.principal_id=p.principal_id
-      AND e.attribution->'principalId'=to_jsonb(p.principal_id)
-      AND e.attribution->'personaId'=to_jsonb(p.persona_id)
-      AND jsonb_typeof(e.attribution->'worldMembershipId')='string'
-      -- computePayloadHash over the exact three-field discovery record in canonical key order.
-      AND e.payload_hash='sha256:'||encode(sha256(convert_to(
-        '["clockgrove-canonical-v1",["record",[["kind",["string","discovered"]],["objectId",["string",'
-        ||to_jsonb(entity->>'id')::text||']],["personaId",["string",'||to_jsonb(p.persona_id)::text||']]]]]',
-        'UTF8')),'hex')
-      AND e.payload=jsonb_build_object('kind','discovered','personaId',p.persona_id,'objectId',entity->>'id')
+     JOIN clockgrove.partition_state_rows body ON body.tenant_id=t AND body.timeline_id=s.timeline_id
+      AND body.partition_id=s.partition_id AND body.collection='visitor'
+      AND body.row_key::jsonb->>0=p.principal_id AND body.row_key::jsonb->>2=p.persona_id
+     -- By equality: containment would find the id 'string' in every canonical string.
+     WHERE jsonb_build_array('string',entity->>'id') IN (SELECT jsonb_array_elements(member #> '{1,1}')
+        FROM jsonb_array_elements(body.value->1) AS member WHERE member->>0='discoveries')
       AND clockgrove.visitor_authorized(t,s.world_id,s.timeline_id,s.partition_id,s.space_id,
-        e.attribution->>'worldMembershipId',p.persona_id)
+        body.row_key::jsonb->>1,p.persona_id)
     )))
   ) AS ids
  ), hits AS (

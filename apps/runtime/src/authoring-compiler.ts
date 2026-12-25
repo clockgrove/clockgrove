@@ -7,7 +7,7 @@ import {
   type RuntimeAuthorizationScope,
 } from "@clockgrove/application";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { compileWorldChangeset, physicalWorldState } from "@clockgrove/domain";
+import { compileWorldChangeset, physicalWorldState, type WorldState } from "@clockgrove/domain";
 import { sha256Hex } from "@clockgrove/kernel";
 import { type ModelCallRecord, type ModelGateway, z } from "@clockgrove/model-gateway";
 import { type PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
@@ -22,6 +22,30 @@ export const AUTHORING_COMPILER_VERSION = "world-changeset@1";
 // The canonical-node transport preserves bigint revisions and quantities. The node is JSON text:
 // it nests to any depth, and a structured-output schema can be neither recursive nor untyped.
 export const AUTHORING_COMPILER_OUTPUT = z.strictObject({ changeset: z.string() });
+
+/**
+ * The world as an author may show it to a model: not who visits it, what each of them found, what is
+ * in whose hands, who plays or talks with whom, or who a plot, room or promise names. A proposal is
+ * still validated against the world whole.
+ */
+export function authoringView({
+  visitors = [],
+  games: _games,
+  exchanges: _exchanges,
+  ...world
+}: WorldState): WorldState {
+  const people = new Set<unknown>(
+    visitors.flatMap((one) => [one.principalId, one.worldMembershipId, one.personaId]),
+  );
+  const unnamed = (value: unknown): unknown => {
+    if (people.has(value)) return "a visitor";
+    if (Array.isArray(value)) return value.map(unnamed);
+    if (value === null || typeof value !== "object") return value;
+    return Object.fromEntries(Object.entries(value).map(([key, part]) => [key, unnamed(part)]));
+  };
+  const entities = world.entities.map(({ heldBy: _held, ...thing }) => thing);
+  return unnamed({ ...world, entities }) as WorldState;
+}
 
 /** Retrieve only authorized physical and installed authoring context, propose, then validate.
  * The caller owns durable evidence and changeset storage; this service performs no writes. */
@@ -62,7 +86,7 @@ export async function compileAuthoringRequest(options: {
   const world = physicalWorldState(owner.document.state);
   const catalog = installedChangesetCatalog(installed, options.commandCatalog);
   const context = {
-    world,
+    world: authoringView(world),
     pack: catalog.pack,
     commands: catalog.commands,
     commandEffects: catalog.commandEffects,
@@ -80,7 +104,7 @@ export async function compileAuthoringRequest(options: {
     },
   };
   const citations = [
-    { kind: "physical-world", hash: sha256Hex(canonicalBytes(world)) },
+    { kind: "physical-world", hash: sha256Hex(canonicalBytes(context.world)) },
     { kind: "installed-authoring", hash: sha256Hex(canonicalBytes(context)) },
   ];
   const system = [

@@ -7,6 +7,7 @@ import {
   visitorInventory,
 } from "@clockgrove/kernel";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
+import { transitionFacts } from "../bodies.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { InstalledVisitorPolicy, VisitorFamily } from "../family.js";
@@ -18,7 +19,7 @@ import {
   settlingWhoLeft,
 } from "../mobility.js";
 import { offer } from "../offers.js";
-import { holdsOnly } from "../reading.js";
+import { actionOf, holdsOnly } from "../reading.js";
 import { witnessedVisit } from "../transitions.js";
 
 export const VISITOR_JOIN = "visitor.join";
@@ -181,4 +182,10 @@ export const movingFamily: VisitorFamily<"moving"> = {
     );
   },
   replay: { [VISITOR_MOBILITY]: replayMobility },
+  facts: {
+    [VISITOR_TRANSITION]: transitionFacts,
+    // Whoever crosses still holds what they carry.
+    [VISITOR_MOBILITY]: (state, { payload }) =>
+      actionOf(payload)?.kind === "crossSpace" ? state : undefined,
+  },
 };

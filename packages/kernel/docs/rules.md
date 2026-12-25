@@ -93,7 +93,7 @@ A frozen `heldGroup` is present exactly when `holdEnd` is `true` and `complete` 
   fires.
 
 **Integers.** Rule integers are bigints. An `integer` `field` node and the threshold quantities
-(`needs.hunger`, `needs.wetness`, `resource.quantity`) read a bigint as is and a safe-integer number
+(`needs.hunger`, `needs.wetness`, `resource.quantity`, `thing.burning`, `thing.held`) read a bigint as is and a safe-integer number
 as the equal bigint (`3` is `3n`). Any other number gives `binding-failed` for a field and is
 skipped for a threshold.
 
