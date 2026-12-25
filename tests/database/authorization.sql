@@ -115,6 +115,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'authority_decisions', 'journal_append'),
   ('clockgrove', 'events', 'journal_append'),
   ('clockgrove', 'cognitive_events', 'journal_append'),
+  ('clockgrove', 'cognitive_event_types', 'none'),
+  ('clockgrove', 'event_type_uses', 'none'),
   ('clockgrove', 'field_guide_operations', 'none'),
   ('clockgrove', 'perception_cursors', 'insert_update'),
   ('clockgrove', 'actor_beliefs', 'insert_update'),

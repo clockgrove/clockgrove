@@ -3,7 +3,7 @@ import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import { type PlaceSeeds, type VisitorSenses, visitorStops, withAmounts } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
-import { withdrawal } from "../visitor/families.js";
+import { withdrawal } from "../visitor/families.list.js";
 import type { InstalledVisitorPolicy, VisitorPayload } from "../visitor/family.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { textsIn } from "../visitor/reading.js";

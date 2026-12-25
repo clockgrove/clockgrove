@@ -169,6 +169,7 @@ export const speechFamily: VisitorFamily<"speech"> = {
   id: "speech",
   commands: Object.keys(KINDS),
   events: [VISITOR_SPEECH],
+  perceivedEvents: [VISITOR_SPEECH],
   perceived: true,
   recordedDenials: [],
   decode({ type, payload }) {
