@@ -580,7 +580,9 @@ type AlarmFacts = Pick<
   "policy" | "horizon" | "nextDueAt" | "continuation" | "simulationTime" | "previewStopped"
 >;
 
-/** An alarm's next time. `paced`: the place's time isn't the world's, so its owner keeps looking. */
+/**
+ * An alarm's next time. `paced`: the place's time isn't the world's, so its owner keeps looking.
+ */
 export interface ClockAlarmPlan {
   readonly policyVersion: bigint;
   readonly nextAlarmAt: number | null;
@@ -2782,6 +2784,8 @@ export class PostgreSqlCommandOwner {
     wallTime = BigInt(now()),
     ownerGeneration?: bigint,
     place?: PostgreSqlPlaceJournal,
+    /** Given the clock the plan was made from, when that was read from PostgreSQL. */
+    read?: (clock: ClockOwnerState) => void,
   ): Promise<ClockAlarmPlan> {
     // A place's memory holds what the clock row would say once written, and the earliest deadline
     // of the acts still waiting for their write: the alarm covers the place whether or not they commit.
@@ -2799,6 +2803,7 @@ export class PostgreSqlCommandOwner {
         );
     const owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+    read?.(owner);
     return alarmPlanOf(owner, wallTime);
   }
 

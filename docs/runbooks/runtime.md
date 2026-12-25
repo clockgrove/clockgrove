@@ -215,7 +215,8 @@ unauthenticated callers and outsiders learn nothing about readiness.
 
 ### Physical owner mailbox
 
-SpaceDO admits all partition work through one FIFO mailbox (`apps/runtime/src/mailbox.ts`). Route and
+SpaceDO admits all partition work through one mailbox (`apps/runtime/src/mailbox.ts`), client entries
+first, in the order they came, then clock work. Route and
 authorization checks run before enqueue, so a refused request never occupies it. Each entry carries
 its kind, enqueue order and time, deadline and start time, plus:
 
@@ -404,7 +405,7 @@ Submit through `POST /v1/runtime/commands`:
 | Command | Payload |
 | --- | --- |
 | `PauseWorld`, `ResumeWorld` | `{ schemaVersion: 1 }` |
-| `SetClockPolicy` | `{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs }`, optional `forkPauseBoundMs` (1 to 2000) |
+| `SetClockPolicy` | `{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs }`, optional `forkPauseBoundMs` (1 to 2000), `slowestSpeedPercent` (1 to 100) |
 
 Speed is an integer from 1 to 1000000; the cap is a positive signed-64-bit bigint of simulation ms.
 Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact accepted bytes
@@ -419,6 +420,10 @@ Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact
   step that would pass `CATCH_UP_BUDGET_MS` (time spent plus the slowest step; the first always runs),
   refuses with retryable 503 `world_catching_up` (`Retry-After: 1`). Inspection adds a non-canonical
   `earned` view.
+- **Slowed places.** A place that can't keep up
+  [slows its time](../protocols/runtime-world-commands.md#a-place-that-cant-keep-up). The runtime-state
+  view's `clock` gives owners `placeSpeedPercent`, `slowestSpeedPercent` and `slowed` (`times`, `wallMs`
+  in all, `since` or null); `place_speed` counts changes.
 - **Commit.** Policy, version, receipt, authority decision and `ClockPolicyChanged` commit together.
   Autonomous commits check the policy version. Trusted work runs as `system:world:<worldId>`
   (`db/schema/01_tenancy.sql`).
@@ -615,7 +620,9 @@ ranges, not bounds.
 | `DUE_WORK_ADVANCE_BUDGET.maxEvents` (`@clockgrove/application`) | 4096 | the kernel's per-call maximum (`packages/kernel/src/world/limits.ts`) | not reached: at most 646 events per advance |
 | `DUE_WORK_ADVANCE_BUDGET.maxInputs` | 16 | Decision, from the keepers sweep | 64 keepers; 16 inputs took 350 to 363 ms, 64 held the partition lock about 2 s |
 | `CATCH_UP_BUDGET_MS` (`world-commands.ts`) | 1,000 | Decision: twice the worst inline catch-up (7 steps, 462 ms) | a scripted 600 ms step: refused after one; a step on memory counts no database wait |
-| `CATCH_UP_BEHIND_MS` (`world-commands.ts`) | 60,000 | Decision: half the shortest storm sleep | due work a minute late starts a catch-up Workflow |
+| `CATCH_UP_BEHIND_MS` (`place-pace.ts`) | 60,000 | Decision: half the shortest storm sleep | due work a minute late starts a catch-up Workflow |
+| `PLACE_BEHIND_MS`, `STILL_BEHIND_MS` (`place-pace.ts`) | 2,000 | Decision: twice the 1 s recovery alarm; an alarm that came late slows nobody | 1,000 due steps a second |
+| `PACE_LOOK_MS` (`place-pace.ts`) | 5,000 | Decision: longer than slowing takes, so a place settles | a slowed place that keeps up again |
 | `OVERDUE_DEADLINE_LIMIT` (`world-commands.ts`) | 8 | Decision: keeps added latency to a few hundred ms | an 8-minute sleep (280 to 419 ms); a slower host can hit `CATCH_UP_BUDGET_MS` first |
 | `SPACE_MAILBOX_BOUNDS.maxDepth` (`mailbox.ts`) | 32 | [Physical owner mailbox](#physical-owner-mailbox) | 48 clients |
 | `SPACE_MAILBOX_BOUNDS.requestDeadlineMs` | 30000 | As above | not reached (1.4 to 1.7 s oldest wait) |
@@ -731,6 +738,7 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | `rls_denials` | an artifact put refused with SQLSTATE 42501, or a get of another tenant's locator | `artifact_write`, `artifact_read` | 1 / 0 |
 | `projection_lag_ms` | each clock advance (`world-commands.ts`) | `partition-state` | wall ms behind earned work / simulated ms |
 | `alarm_lateness_ms` | each `SpaceDO` alarm delivery with a stored scope | `planned`, `recovery` | ms late / 0 |
+| `place_speed` | each change of a place's own speed (`cloudflare-adapters.ts`) | `slowed`, `raised` | new speed, percent / ms behind |
 | `alarm_batch_ms` | each alarm activation that ran due work | `drained`, `refused`, `continued`, `catch-up` | batch ms / commands |
 | `catch_up_starts` | Workflow start | `workflow` | 1 / 0 |
 | `catch_up_step_ms` | each catch-up step (`SpaceDO.catchUp`) | `continue`, `complete`, `superseded`, `failed` | enqueue-to-settle ms / commands |
@@ -1787,4 +1795,4 @@ protected writes routed to an operator, such as an actor's proactive call: `{"pr
 Approvals expire after 600 s by default. A pending call that loses its grant, installation, binding or
 membership is refused canonically; restore nothing to approve it.
 
-[word-budget]: # (14850)
+[word-budget]: # (14980)

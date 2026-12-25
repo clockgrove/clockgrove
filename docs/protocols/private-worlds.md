@@ -59,7 +59,7 @@ Each member may ask for [news](world-news.md) of the world while they are away.
 
 ## Its clock
 
-A new world takes the town's clock speed, and runs if the town's does. When nobody has entered or
+A new world takes the town's clock speed and slowest speed, and runs if the town's does. When nobody has entered or
 acted for an hour its alarm rests. Entering, reading it as a visitor, connecting to the scene or acting
 wakes it, and it catches up as any world does after a gap: with the events and state it would have had
 if someone had been there. A visitor's act or read is answered only after that; with too much due for

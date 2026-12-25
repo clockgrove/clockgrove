@@ -45,6 +45,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       simulationTime: "string",
       runState: '"running" | "paused"',
       speed: "number",
+      "placeSpeedPercent?": "number",
       dayLengthMs: "string | null",
       day: "string | null",
       timeOfDayMs: "string | null",

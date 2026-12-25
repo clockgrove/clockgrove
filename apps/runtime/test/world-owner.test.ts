@@ -23,6 +23,7 @@ import {
   perceptionPolicyOf,
 } from "@clockgrove/kernel";
 import { expect, it, vi } from "vitest";
+import { OwnerMailbox, SPACE_MAILBOX_BOUNDS } from "../src/mailbox.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
 import {
   decodeWorldCommandInput,
@@ -842,4 +843,38 @@ it("asks the journal for the learned read of a perception-only world's learners"
   expect(both.reads).toEqual([{ actorIds: both.actors }]);
   const off = await asked([perception, optedOut]);
   expect(off.reads).toEqual([undefined]);
+});
+
+it("starts waiting acts before the clock's waiting work, in the order they came, and drops neither", async () => {
+  const mailbox = new OwnerMailbox({
+    bounds: () => SPACE_MAILBOX_BOUNDS,
+    failed: () => undefined,
+    retain: () => undefined,
+  });
+  const started: string[] = [];
+  const running = Promise.withResolvers<void>();
+  const entry = (name: string, kind: "alarm" | "command", clockKey?: string) =>
+    mailbox.admit({ kind, ...(clockKey && { clockKey }) }, async () => {
+      started.push(name);
+      if (name === "running") await running.promise;
+      return name;
+    });
+  const answers = [
+    entry("running", "command"),
+    entry("clock 1", "alarm", "one"),
+    entry("act 1", "command"),
+    entry("clock 2", "alarm", "two"),
+    entry("act 2", "command"),
+    entry("act 3", "command"),
+  ];
+  running.resolve();
+  expect(await Promise.all(answers)).toEqual([
+    "running",
+    "clock 1",
+    "act 1",
+    "clock 2",
+    "act 2",
+    "act 3",
+  ]);
+  expect(started).toEqual(["running", "act 1", "act 2", "act 3", "clock 1", "clock 2"]);
 });

@@ -78,7 +78,8 @@ directory plus 403 `authorization_refused` and 409 `world_not_ready`.
 unknown or missing fields. `encodeWorldStatus` writes it.
 
 PostgreSQL supplies [the clock](../world-and-play.md#time) as `WorldClock`: partition `simulationTime` (decimal ms), timeline `runState`
-(`running` or `paused`), and `speed` (simulation ms per wall ms). With the pack's `dayLengthMs`,
+(`running` or `paused`), `speed` (simulation ms per wall ms) and, while a
+[slowed place](runtime-world-commands.md#a-place-that-cant-keep-up)'s own speed isn't 100% of that, `placeSpeedPercent`. With the pack's `dayLengthMs`,
 `day` is floor(simulationTime / dayLengthMs) + 1 and `timeOfDayMs` is the remainder. The decoder
 enforces those formulas. All three day fields are null without a pack day length.
 
@@ -349,4 +350,4 @@ Only `markSummaryRead` advances member/world/timeline cursors. POST any authoriz
 
 [Ecology observation](ecology-observation.md) reads public weather, resources, vegetation and envelope status.
 
-[word-budget]: # (2860)
+[word-budget]: # (2870)

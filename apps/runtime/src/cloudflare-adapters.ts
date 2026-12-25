@@ -109,6 +109,7 @@ import {
 } from "@clockgrove/contracts/trusted";
 import type { DecisionAdapter, ModelGateway } from "@clockgrove/model-gateway";
 import {
+  type ClockOwnerState,
   currentTrace,
   freshTraceId,
   PostgreSqlActorDocuments,
@@ -1480,17 +1481,18 @@ export class SpaceDO extends OwnerAdapter {
   private pacing: Promise<boolean> | undefined;
   /**
    * Slows the place's time, or speeds it up, when how far behind it is calls for that, and tells
-   * whether it changed. With `must`, an act met more overdue work than it may run.
+   * whether it changed. With `must`, an act met more overdue work than it may run. `read` is the
+   * clock as PostgreSQL has it, for a place not held in memory.
    */
   private async keepPace(
     owner: PostgreSqlCommandOwner,
     scope: RuntimeScope,
     generation: bigint,
     place?: OwnedPlace,
-    must = false,
+    why: { readonly must?: true; readonly read?: ClockOwnerState | undefined } = {},
   ): Promise<boolean> {
-    if (this.pacing !== undefined) return must && this.pacing;
-    this.pacing = this.changePace(owner, scope, generation, place, must).finally(() => {
+    if (this.pacing !== undefined) return why.must === true && this.pacing;
+    this.pacing = this.changePace(owner, scope, generation, place, why).finally(() => {
       this.pacing = undefined;
     });
     return this.pacing;
@@ -1500,15 +1502,13 @@ export class SpaceDO extends OwnerAdapter {
     scope: RuntimeScope,
     generation: bigint,
     place: OwnedPlace | undefined,
-    must: boolean,
+    { must, read }: { readonly must?: true; readonly read?: ClockOwnerState | undefined },
   ): Promise<boolean> {
     try {
-      const held = place?.journal.clockFacts(scope);
       const facts =
-        held ??
-        (place === undefined || must
-          ? await owner.reader.clockOwner(scope, generation)
-          : undefined);
+        place?.journal.clockFacts(scope) ??
+        read ??
+        (must ? await owner.reader.clockOwner(scope, generation) : undefined);
       if (facts === undefined || ("previewStopped" in facts && facts.previewStopped)) return false;
       const change = this.pacer.look(facts, this.mailbox.waitingMs, this.now(), must);
       if (change === undefined) return false;
@@ -1704,7 +1704,22 @@ export class SpaceDO extends OwnerAdapter {
       let resting: AlarmPlan | undefined;
       const [catchUp, batch] = await this.withOwner(async (owner): Promise<AlarmOutcome> => {
         const wallTime = this.now();
-        let plan = await owner.clockAlarmPlan(scope, wallTime, generation, place?.journal);
+        let read: ClockOwnerState | undefined;
+        let plan = await owner.clockAlarmPlan(
+          scope,
+          wallTime,
+          generation,
+          place?.journal,
+          (clock) => {
+            read = clock;
+          },
+        );
+        // With the place in memory, the quiet part above has looked at its pace already.
+        if (
+          place === undefined &&
+          (await this.keepPace(owner, scope, generation, undefined, { read }))
+        )
+          plan = await owner.clockAlarmPlan(scope, wallTime, generation);
         if (plan.nextAlarmAt === null || plan.previewStopped) return [undefined, undefined];
         if (!plan.paced && (await this.rests(owner, scope))) {
           resting = { ...plan, nextAlarmAt: null };
@@ -1746,7 +1761,6 @@ export class SpaceDO extends OwnerAdapter {
           place,
         );
         const ms = clockNow() - batchStarted;
-        await this.keepPace(owner, scope, generation, place);
         // Only a place really behind starts a catch-up Workflow; one that has only just fallen due
         // is carried on by the next alarm, planned below, or act, on its memory where it has one
         // (issue 1968, decision of 2026-12-23 21:00).
@@ -2549,7 +2563,9 @@ export class SpaceDO extends OwnerAdapter {
                       // work has reached, and the act is done there; only at the slowest speed, or
                       // after a gap, is it refused.
                       if (!(error instanceof WorldCatchingUpError)) throw error;
-                      if (await this.keepPace(owner, input.scope, generation, place, true))
+                      if (
+                        await this.keepPace(owner, input.scope, generation, place, { must: true })
+                      )
                         continue;
                       this.assertTakesActs(input);
                       throw error;

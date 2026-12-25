@@ -645,7 +645,8 @@ describe("authenticated native physical owner", () => {
           pureStep(world, model, next);
         }
         // Clock work never takes a client slot (issue 1247): behind a held command and a waiting
-        // alarm, a client command is admitted and expires. Clock work joins its waiting duplicate.
+        // alarm, a client command is admitted. It starts before the clock's waiting work (issue 1971),
+        // so it waits only for the held write. Clock work joins its waiting duplicate.
         // The alarm waits unstarted until the held act's write settles, as it would behind it in the lane.
         release = await hold();
         const clockHeld = advance("native-clock-held", 780_000n);
@@ -667,7 +668,7 @@ describe("authenticated native physical owner", () => {
         const clockClient = advance("native-clock-client", 840_000n);
         expect(await owner.submit(clockClient)).toEqual({
           status: 503,
-          body: { error: "owner_mailbox_expired", ...retryLater },
+          body: { error: "owner_mailbox_timeout", ...retryLater },
         });
         await release();
         const superseded = { disposition: "superseded" };
@@ -689,10 +690,10 @@ describe("authenticated native physical owner", () => {
           body: { error: "owner_mailbox_timeout", ...retryLater },
         });
         expect((await alarm).status).toBe(200);
-        expect(await commandCounts(sql, clockClient.commandId)).toBe("0|0|0");
         for (const next of [clockHeld, clockClient]) {
           expect((await owner.submit(next)).status).toBe(200);
-          pureStep(world, model, next);
+          const { events } = pureStep(world, model, next);
+          expect(await commandCounts(sql, next.commandId)).toBe(`1|1|${events.length}`);
         }
         // With clock work active, maxDepth client entries are admitted and the next is refused.
         await mailbox({ maxDepth: 2, requestDeadlineMs: 30_000, retryAfterSeconds: 1 });
