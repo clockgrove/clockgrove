@@ -2,6 +2,7 @@ import {
   type BeliefRevisedPayload,
   type BelievedDeed,
   type BelievedDoer,
+  type BelievedPart,
   type ClaimedDoer,
   type CognitiveEventDraft,
   DEED_POLICY_TYPE,
@@ -87,9 +88,31 @@ export function ownerOfThing(
 }
 
 /**
+ * The IDs of the transfers among `events` that settled a trade, which both sides agreed to: the two
+ * its `trade.settled` follows in the same command (`packages/domain/src/trades.ts`).
+ */
+export function agreedTransfers(
+  events: readonly {
+    readonly eventId: string;
+    readonly commandId: string;
+    readonly kernelEvent: WorldEvent;
+  }[],
+): ReadonlySet<string> {
+  const agreed = new Set<string>();
+  for (const [index, settled] of events.entries()) {
+    if (settled.kernelEvent.type !== "trade.settled") continue;
+    for (const { eventId, commandId, kernelEvent } of events.slice(Math.max(0, index - 2), index))
+      if (commandId === settled.commandId && kernelEvent.type === "resource.transferred")
+        agreed.add(eventId);
+  }
+  return agreed;
+}
+
+/**
  * The deed a committed event did, or undefined: a character ate of, took from, took away or did
  * away with what is another's, gave another something, or put another's thing back where that
- * other keeps things. `before` is the state the event met.
+ * other keeps things. `before` is the state the event met. The caller passes over a trade's
+ * transfers (`agreedTransfers`).
  */
 export function deedOfEvent(
   before: WorldState,
@@ -108,7 +131,6 @@ export function deedOfEvent(
       part = leavesSome(before, thingId, event.payload.quantity);
       break;
     case "resource.transferred":
-      if (settlesTrade(before, doerId, event.payload)) return undefined;
       thingId = event.payload.fromObjectId;
       into = event.payload.toObjectId;
       part = leavesSome(before, thingId, event.payload.quantity);
@@ -134,7 +156,9 @@ export function deedOfEvent(
   if (doerId === undefined || !isCharacter(entityOf(before, doerId))) return undefined;
   if (thingId === doerId) return undefined;
   const ownerId = ownerOfThing(before, policy, thingId);
-  const taker = into === undefined ? undefined : ownerOfThing(before, policy, into);
+  // What goes into anything the doer carries is with the doer, whosever the bag is.
+  const kept = into !== undefined && keeperOf(before, into) === doerId;
+  const taker = into === undefined ? undefined : kept ? doerId : ownerOfThing(before, policy, into);
   const share = part ? { part: true as const } : {};
   if (taker !== undefined && taker !== doerId) {
     if (taker === keeperOf(before, thingId)) return undefined;
@@ -148,29 +172,20 @@ export function deedOfEvent(
         ...share,
       };
   }
-  // Putting another's thing down somewhere is neither a taking nor a kindness.
-  if (event.type === "containment.put" || ownerId === undefined || ownerId === doerId)
-    return undefined;
+  if (ownerId === undefined || ownerId === doerId) return undefined;
+  // Setting another's thing down somewhere is neither a taking nor a kindness.
+  if (event.type === "containment.put" && taker !== doerId) return undefined;
+  // Nor is moving or setting down what the doer already has on it: it took that before.
+  if (MOVES.has(event.type) && keeperOf(before, thingId) === doerId) return undefined;
   return { kind, doerId, ownerId, thingId, ...share };
 }
 
-/** Whether a transfer is one half of an offer `actorId` is accepting: agreed, so no deed. */
-function settlesTrade(
-  before: WorldState,
-  actorId: string | undefined,
-  { fromObjectId, quantity }: { readonly fromObjectId: string; readonly quantity: number },
-): boolean {
-  return (
-    before.trades?.some(
-      (offer) =>
-        "toActorId" in offer &&
-        offer.toActorId === actorId &&
-        [offer.give, offer.want].some(
-          (goods) => goods.objectId === fromObjectId && goods.quantity === quantity,
-        ),
-    ) === true
-  );
-}
+const MOVES: ReadonlySet<string> = new Set([
+  "containment.put",
+  "containment.removed",
+  "containment.transferred",
+  "resource.transferred",
+]);
 
 function leavesSome(before: WorldState, thingId: string, quantity: number): boolean {
   return (entityOf(before, thingId)?.resource?.quantity ?? 0) > quantity;
@@ -189,12 +204,31 @@ export interface ObservedDeed {
 const HEARD_FAR: ReadonlySet<DeedKind> = new Set(["forced", "broke"]);
 const HEARD_NEAR: ReadonlySet<DeedKind> = new Set(["forced", "broke", "shoved"]);
 
+/** The senses that tell a deed was done, or that something was, but never who or what. */
+const BLIND: ReadonlySet<string> = new Set(["sound", "smell", "touch"]);
+
+/**
+ * What an observer perceives of an event that did a deed: `perceived` less whoever and whatever its
+ * sense cannot name. It still knows itself, and the doer knows its own deed.
+ */
+export function perceivedOfDeed<T>(
+  perceived: T & { readonly actorId: string | null; readonly targetId: string | null },
+  { doerId }: DoneDeed,
+  modality: string,
+  observerId: string,
+) {
+  if (!BLIND.has(modality) || observerId === doerId) return perceived;
+  const own = (id: string | null) => (id === observerId ? id : null);
+  return { ...perceived, actorId: own(perceived.actorId), targetId: own(perceived.targetId) };
+}
+
 /**
  * What `perception` of a deed done in `placeId` lets its owner believe, or undefined when its
  * senses cannot tell that a deed was done. In full sight it knows what was done, to what, whose it
  * was and who did it; in poor sight, only that it was done there. A sound tells the kind of a noisy
  * deed and, in the same room, the place; from another room, only where the hearer stood and which
- * way it came from. It never tells who. One who is shoved knows it was itself.
+ * way it came from. It never tells who. One who is shoved knows it was itself. No other sense tells
+ * a deed from an act on one's own things.
  */
 export function observeDeed(
   done: DoneDeed,
@@ -212,9 +246,9 @@ export function observeDeed(
     deedId: deedIdOf(worldId, perception.sourceEventId),
     kind,
     confidence,
-    deed: { at, ...rest, source, since: at },
+    deed: { at, atRevision: perception.sourceRevision, ...rest, source, since: at },
   });
-  if (modality !== "sound") {
+  if (modality === "sight") {
     if (detailLevel === "reduced") return known("seen", sure.seen, { placeId });
     return known("seen", sure.seen, {
       placeId,
@@ -224,6 +258,7 @@ export function observeDeed(
       doer: { personId: doerId, confidence: sure.seen, source: "seen", since: at },
     });
   }
+  if (modality !== "sound") return undefined;
   if (perceived.spaceId !== placeId)
     return HEARD_FAR.has(kind)
       ? known("heard", sure.heard, {
@@ -243,7 +278,14 @@ export function observeDeed(
 export function tellOfDeed(belief: BeliefRevisedPayload, recipientId: string): TellPayload {
   const { proposition, deed } = belief;
   if (deed === undefined) throw new RangeError("only a belief about a deed tells of one");
-  const { doer, source: _source, tellerId: _teller, since: _since, ...what } = deed;
+  const {
+    doer,
+    details: _details,
+    source: _source,
+    tellerId: _teller,
+    since: _since,
+    ...what
+  } = deed;
   return {
     schemaVersion: 1,
     recipientId,
@@ -283,16 +325,30 @@ export function hearDeed(
   const worth = (own: number | undefined): number =>
     Math.floor((Math.min(testimonyConfidence, own ?? testimonyConfidence) * trust) / 10000);
   const { doer, ...what } = claim;
-  const own = speakerBelief?.deed?.doer;
+  const believed = speakerBelief?.deed;
+  const own = believed?.doer;
   const same = doer !== undefined && own?.personId === doer.personId && own?.height === doer.height;
   const doerConfidence = worth(same ? own?.confidence : undefined);
   const told = { source: "told", tellerId: speakerId, since: at } as const;
+  const confidence = worth(speakerBelief?.confidence);
+  // What it repeats of the thing as it holds it is worth no more than how it came to know that.
+  const stated = [
+    [what.placeId, believed?.placeId],
+    [what.thingId, believed?.thingId],
+    [what.ownerId, believed?.ownerId],
+  ].filter(([said]) => said !== undefined);
+  const repeats = stated.length > 0 && stated.every(([said, held]) => said === held);
+  const detailed = repeats ? worth(believed?.details?.confidence) : confidence;
+  const { placeId: _place, thingId: _thing, part: _part, ownerId: _owner, ...bare } = what;
   return {
     deedId,
     kind,
-    confidence: worth(speakerBelief?.confidence),
+    confidence,
     deed: {
-      ...what,
+      ...(detailed === 0 ? bare : what),
+      ...(detailed === 0 || detailed >= confidence
+        ? {}
+        : { details: { confidence: detailed, ...told } }),
       ...(doer === undefined || doerConfidence === 0
         ? {}
         : { doer: { ...claimed(doer), confidence: doerConfidence, ...told } }),
@@ -310,45 +366,81 @@ function better(held: BelievedDoer | undefined, next: BelievedDoer | undefined):
   return held.personId === undefined && next.confidence > held.confidence;
 }
 
+interface HeldDeed {
+  readonly confidence: number;
+  readonly deed: BelievedDeed;
+}
+
+/** How its holder knows the deed itself. */
+const partOf = ({ confidence, deed: { source, tellerId, since } }: HeldDeed): BelievedPart => ({
+  confidence,
+  source,
+  ...(tellerId === undefined ? {} : { tellerId }),
+  since,
+});
+
+/** How its holder knows the place, thing and owner, or undefined when it knows none of them. */
+const detailsOf = (held: HeldDeed): BelievedPart | undefined =>
+  held.deed.placeId === undefined &&
+  held.deed.thingId === undefined &&
+  held.deed.ownerId === undefined
+    ? undefined
+    : (held.deed.details ?? partOf(held));
+
+/** Whether a holder of both means the same person by them, or knows only the same height. */
+const sameDoer = (held: BelievedDoer, next: BelievedDoer): boolean =>
+  held.personId === next.personId && (held.personId !== undefined || held.height === next.height);
+
 /** What the holder believes once `next` joins what it held, or undefined when it learns nothing. */
-function mergeDeeds(
-  held: { readonly confidence: number; readonly deed: BelievedDeed },
-  next: ObservedDeed,
-): { readonly confidence: number; readonly deed: BelievedDeed } | undefined {
+function mergeDeeds(held: HeldDeed, next: ObservedDeed): HeldDeed | undefined {
   const before = held.deed;
   const after = next.deed;
-  const surer = next.confidence > held.confidence;
-  const learned =
-    (before.thingId === undefined && after.thingId !== undefined) ||
-    (before.ownerId === undefined && after.ownerId !== undefined);
-  const placed = before.placeId === undefined && after.placeId !== undefined;
+  const certain = next.confidence > held.confidence ? next : held;
   const known = better(before.doer, after.doer);
-  if (!surer && !learned && !placed && !known) return undefined;
-  const placeId = before.placeId ?? after.placeId;
+  // The surer account of the place, thing and owner stands; the other fills in what it leaves out.
+  const fresher = (detailsOf(next)?.confidence ?? -1) > (detailsOf(held)?.confidence ?? -1);
+  const [first, second] = fresher ? [next, held] : [held, next];
+  const thing = first.deed.thingId === undefined ? second.deed : first.deed;
+  const placeId = first.deed.placeId ?? second.deed.placeId;
+  const ownerId = first.deed.ownerId ?? second.deed.ownerId;
+  const filled =
+    placeId !== first.deed.placeId ||
+    thing.thingId !== first.deed.thingId ||
+    ownerId !== first.deed.ownerId;
+  if (certain === held && !known && !fresher && !filled) return undefined;
+  const details = detailsOf(filled ? second : first);
+  const whole = partOf(certain);
+  const apart =
+    details !== undefined &&
+    (details.source !== whole.source ||
+      details.tellerId !== whole.tellerId ||
+      details.confidence < whole.confidence);
+  const atRevision = before.atRevision ?? after.atRevision;
   const heard = before.heard ?? (before.placeId === undefined ? after.heard : undefined);
-  const thing = before.thingId === undefined ? after : before;
-  const ownerId = before.ownerId ?? after.ownerId;
   const doer =
     known && after.doer !== undefined
       ? {
           ...after.doer,
           since:
-            before.doer?.personId === after.doer.personId ? before.doer!.since : after.doer.since,
+            before.doer !== undefined && sameDoer(before.doer, after.doer)
+              ? before.doer.since
+              : after.doer.since,
         }
       : before.doer;
-  const certain = surer ? after : before;
   return {
-    confidence: Math.max(held.confidence, next.confidence),
+    confidence: whole.confidence,
     deed: {
       at: before.at,
+      ...(atRevision === undefined ? {} : { atRevision }),
       ...(placeId === undefined ? {} : { placeId }),
       ...(heard === undefined ? {} : { heard }),
       ...(thing.thingId === undefined ? {} : { thingId: thing.thingId }),
       ...(thing.part === undefined ? {} : { part: thing.part }),
       ...(ownerId === undefined ? {} : { ownerId }),
       ...(doer === undefined ? {} : { doer }),
-      source: certain.source,
-      ...(certain.tellerId === undefined ? {} : { tellerId: certain.tellerId }),
+      ...(apart ? { details } : {}),
+      source: whole.source,
+      ...(whole.tellerId === undefined ? {} : { tellerId: whole.tellerId }),
       since: before.since,
     },
   };
@@ -373,7 +465,8 @@ export function reviseDeedBelief(
   checkBeliefHistory(history, beliefIdOf(scope.worldId, ownerActorId, proposition));
   if (history.some(({ payload }) => payload.episodeId === episode.episodeId)) return undefined;
   const last = history.at(-1);
-  if (last === undefined && observed.confidence === 0) return undefined;
+  // Word from someone it does not trust at all tells it nothing, whatever it holds already.
+  if (observed.confidence === 0) return undefined;
   const held =
     last === undefined
       ? observed

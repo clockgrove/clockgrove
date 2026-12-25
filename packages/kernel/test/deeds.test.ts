@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 0.1
 // test-claim: A belief about a deed holds only what sense or testimony gave, keeps its teller from
-//   mouth to mouth, and moves regard by the pack's rules and the world's clock
+//   mouth to mouth, and moves regard by the pack's rules and the world's clock; what a doubtful
+//   teller added, or a sense could not tell, is never held or said as surely known
 
 import {
   type BeliefRevisedPayload,
@@ -9,7 +10,9 @@ import {
   type DeedPolicy,
   decodeBeliefRevised,
   decodeDeedPolicy,
+  memorySearchText,
 } from "@clockgrove/contracts";
+import { createWorldState } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {
   type BeliefHistoryRevision,
@@ -18,13 +21,19 @@ import {
   type DoneDeed,
   deedIdOf,
   hearDeed,
+  learnedCognition,
   type ObservedDeed,
   observeDeed,
+  type PerceptionSourceEvent,
+  perceiveWorldCognition,
   regardFor,
+  reviseBelief,
   reviseDeedBelief,
+  reviseWorldBeliefs,
   tellOfDeed,
 } from "../src/index.js";
 import { validateTeachPayload, validateTellPayload } from "../src/world/telling.js";
+import { mover, spatialFixture } from "./spatial.scenario.js";
 
 const WEEK = 604_800_000;
 const scope = { worldId: "world", timelineId: "live" };
@@ -49,6 +58,7 @@ const sensed = (
     {
       provenance: { ownerActorId },
       sourceEventId: "event-1",
+      sourceRevision: 7,
       detailLevel,
       modality,
       perceived: { simulationTime: 100, spaceId },
@@ -102,7 +112,7 @@ describe("perceiving", () => {
   it("believes only what the sense could tell", () => {
     const broke: DoneDeed = { ...theft, kind: "broke" };
     const shoved: DoneDeed = { kind: "shoved", doerId: "ada", ownerId: "smith" };
-    const base = { at: 100, since: 100 };
+    const base = { at: 100, atRevision: 7, since: 100 };
     const heard = { ...base, source: "heard" };
     const seen = { ...base, source: "seen" };
     const doer = { personId: "ada", confidence: 9000, source: "seen", since: 100 };
@@ -118,6 +128,8 @@ describe("perceiving", () => {
       sensed(shoved, "sound")?.deed,
       sensed(shoved, "sound", "full", "hall", "keeper")?.deed,
       sensed(shoved, "sound", "full", "yard"),
+      sensed(theft, "smell"),
+      sensed(broke, "touch"),
     ]).toEqual([
       { ...seen, placeId: "hall", thingId: "jar", ownerId: "keeper", doer },
       { ...seen, placeId: "hall" },
@@ -129,7 +141,128 @@ describe("perceiving", () => {
       { ...heard, placeId: "hall", ownerId: "smith" },
       { ...heard, placeId: "hall" },
       undefined,
+      undefined,
+      undefined,
     ]);
+  });
+
+  const goods = (quantity: number) => ({ resource: { kind: "food", quantity } }) as never;
+  const inside = (containerId?: string) =>
+    ({
+      containment: { kind: "object", capacity: 9, ...(containerId && { containerId }) },
+    }) as object;
+  const crate = { objectId: "crate", kind: "food", quantity: 2 };
+  const purse = { objectId: "purse", kind: "food", quantity: 1 };
+  const offer = {
+    ...{ tradeId: "offer", actorId: "keeper", receiveObjectId: "crate", toActorId: "ada" },
+    ...{ give: crate, want: purse },
+  };
+  /** What the smith perceives and believes of Ada's `acts` among the keeper's things. */
+  async function watching(
+    acts: [type: string, payload: object][],
+    { modality = "sight", access = [] as object[], following = 0 } = {},
+  ) {
+    const { partition, attribution: by } = await spatialFixture([
+      mover("ada", [0n, 0n], { conversationMode: "cognitive", ...inside() } as never),
+      mover("bag", [0n, 0n], inside("ada")),
+      mover("crate", [0n, 0n], goods(5)),
+      mover("jar", [0n, 0n], inside()),
+      mover("keeper", [0n, 0n], { conversationMode: "cognitive" } as never),
+      mover("purse", [0n, 0n], goods(5)),
+      mover("shelf", [0n, 0n], inside()),
+      mover("smith", [0n, 0n]),
+    ]);
+    const state = createWorldState({ ...partition.state, trades: [offer] } as never);
+    const attribution = { ...by, effectiveActorId: "ada" };
+    const events = acts.map(([type, payload], index) => ({
+      eventId: `event-${index}`,
+      commandId: "command",
+      kernelEvent: {
+        ...{ tenantId: state.tenantId, worldId: state.worldId, timelineId: state.timelineId },
+        ...{ partitionId: state.partitionId, simulationTime: state.simulationTime },
+        ...{ attribution, policyVersions: {}, schemaVersion: 1 },
+        ...{ type, payload },
+      },
+    })) as unknown as PerceptionSourceEvent[];
+    const { perceptions } = perceiveWorldCognition(
+      state,
+      events.slice(0, events.length - following),
+      {
+        ...{ policyVersion: "eyes@1", actors: ["smith"], modality, modalities: {} },
+        policy: {
+          ...{ version: 3, modalities: [{ modality, range: 1000 }], access, attention: [] },
+          ...{ occlusions: [], subscribers: [], viewers: [] },
+        },
+        deeds: policyOf({
+          belongings: ["crate", "jar"].map((objectId) => ({ objectId, ownerId: "keeper" })),
+        }),
+      },
+      { following: events.slice(events.length - following) },
+    );
+    const { revisions } = reviseWorldBeliefs(perceptions, {
+      ...{ policy: DEFAULT_BELIEF_POLICY, scope, history: [] },
+    });
+    return {
+      named:
+        JSON.stringify(perceptions.map(({ draft }) => draft.payload)).match(
+          /"(ada|jar|crate|keeper)"/gu,
+        ) ?? [],
+      believed: revisions.map(({ payload: { proposition, deed } }) =>
+        [proposition.relation, deed?.thingId].join(" "),
+      ),
+    };
+  }
+
+  it("names nobody and nothing a sound or a smell cannot tell, in what it remembers too", async () => {
+    const breaking = {
+      ...{ objectId: "jar", disposition: "discard", kind: null, quantityRemoved: 0 },
+    };
+    const eating = { objectId: "crate", kind: "food", quantity: 1, consumerId: "ada" };
+    expect([
+      await watching([["object.retired", breaking]], { modality: "sound" }),
+      await watching([["resource.consumed", eating]], { modality: "smell" }),
+    ]).toEqual([
+      { named: [], believed: ["broke "] },
+      { named: [], believed: [] },
+    ]);
+  });
+
+  it("tells a taking from setting down, and a trade from helping oneself to what was offered", async () => {
+    const put = (containerId: string) => ["containment.put", { objectId: "jar", containerId }];
+    const settled = { tradeId: "offer", actorId: "ada", offererActorId: "keeper" };
+    const food = { kind: "food", quantity: 2 };
+    const trade = [
+      ["resource.transferred", { ...food, fromObjectId: "crate", toObjectId: "purse" }],
+      [
+        "resource.transferred",
+        { ...food, quantity: 1, fromObjectId: "purse", toObjectId: "crate" },
+      ],
+      ["trade.settled", { ...settled, receiveObjectId: "purse" }],
+    ];
+    const believed = async (acts: unknown[], options = {}) =>
+      (await watching(acts as never, options)).believed;
+    expect([
+      await believed([put("bag")]),
+      await believed([put("shelf")]),
+      await believed([
+        put("bag"),
+        ["containment.removed", { objectId: "jar", containerId: "bag" }],
+      ]),
+      await believed([trade[0]]),
+      await believed(trade),
+      await believed(trade, { following: 1 }),
+    ]).toEqual([["took jar"], [], ["took jar"], ["took crate"], [], []]);
+  });
+
+  it("learns of a deed told only from the whole of what was said", async () => {
+    const deed = { at: 0, thingId: "jar", doer: { personId: "ada" } };
+    const told = { recipientId: "smith", subjectId: deedId, relation: "took", deed };
+    const access = [{ observerId: "smith", effect: "reduce" }];
+    expect((await watching([["social.told", told]])).believed).toEqual(["took jar"]);
+    expect(await watching([["social.told", told]], { access })).toEqual({
+      named: [],
+      believed: [],
+    });
   });
 });
 
@@ -202,6 +335,37 @@ describe("telling", () => {
     });
   });
 
+  it("holds and says what a doubtful teller adds apart from what it heard itself", () => {
+    const crash = sensed({ ...theft, kind: "broke" }, "sound")!;
+    const word = (claim: object, trust: number, at = 200) =>
+      hearDeed(
+        { speakerId: "smith", deedId, kind: "broke", claim: { at: 100, ...claim } },
+        ...([at, trust, 7500, undefined] as const),
+      );
+    const porter = mind("porter");
+    porter.learn(crash);
+    expect(porter.learn(word({ thingId: "jar" }, 0))).toBe(false);
+    // Only a height is told, of a deed whose doer was not known at all; then the person.
+    expect(porter.learn(word({ doer: { height: "tall" } }, 2000))).toBe(true);
+    expect(porter.belief.deed?.doer).toMatchObject({ height: "tall", since: 200 });
+    porter.learn(word({ thingId: "jar", doer: { personId: "ada" } }, 5000, 300));
+    const said = "told by smith, confidence 3750";
+    expect(porter.belief.deed).toMatchObject({ source: "heard", doer: { since: 300 } });
+    expect(memorySearchText("belief", porter.belief)).toBe(
+      `belief ada broke jar in hall heard; who: ${said}; what: ${said} (active, confidence 9000)`,
+    );
+    // Repeating it is worth no more than how the porter knows it; a surer word then stands.
+    const cook = mind("cook");
+    cook.learn(hears("porter", "cook", porter.belief, 400));
+    expect(cook.belief).toMatchObject({
+      confidence: 3750,
+      deed: { details: { confidence: 1875 } },
+    });
+    cook.learn(word({ placeId: "hall", thingId: "vase" }, 10000, 500));
+    expect(cook.belief).toMatchObject({ confidence: 7500, deed: { thingId: "vase" } });
+    expect(cook.belief.deed).not.toHaveProperty("details");
+  });
+
   it("refuses a telling that is no deed, and a lesson about one", () => {
     const tell = {
       schemaVersion: 1,
@@ -228,6 +392,50 @@ describe("telling", () => {
         refusal: expect.objectContaining({ path: "payload.relation" }),
       }),
     );
+  });
+});
+
+describe("things believed gone", () => {
+  const gone = (...beliefs: BeliefRevisedPayload[]) =>
+    learnedCognition(beliefs[0]!.provenance.ownerActorId, beliefs, [], DEFAULT_BELIEF_POLICY)
+      .contradicted?.length;
+
+  it("follows the order deeds were done in one moment, whoever saw them", () => {
+    const outcomes = ["smith", "porter", "cook", "baker", "miller", "piper"].map((owner) =>
+      (["took", "returned"] as const).map((last) => {
+        const beliefs = (["took", "returned"] as const).map((kind) => {
+          const seen = sensed({ ...theft, kind }, "sight", "full", "hall", owner)!;
+          const holder = mind(owner);
+          const atRevision = kind === last ? 8 : 7;
+          holder.learn({
+            ...seen,
+            deedId: deedIdOf(kind, last),
+            deed: { ...seen.deed, atRevision },
+          });
+          return holder.belief;
+        });
+        return gone(...beliefs);
+      }),
+    );
+    expect(outcomes).toEqual(outcomes.map(() => [1, 0]));
+  });
+
+  it("is undone by meeting the thing again, not by word of what it is good for", () => {
+    const smith = mind("smith");
+    smith.learn(sensed(theft, "sight")!);
+    const later = (testimonyConfidence?: number) =>
+      reviseBelief(
+        [],
+        { episodeId: "episode:later", simulationTime: 200, provenance: { sources: [] } },
+        "smith",
+        {
+          ...{ relation: "relieves-hunger", subject: "jar", evidence: "supports" },
+          ...(testimonyConfidence && { testimonyConfidence }),
+        },
+        DEFAULT_BELIEF_POLICY,
+        scope,
+      )!.payload as unknown as BeliefRevisedPayload;
+    expect([gone(smith.belief, later(3750)), gone(smith.belief, later())]).toEqual([1, 0]);
   });
 });
 

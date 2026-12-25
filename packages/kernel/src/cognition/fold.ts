@@ -31,6 +31,7 @@ import {
   reviseBelief,
 } from "./beliefs.js";
 import {
+  agreedTransfers,
   type DoneDeed,
   deedOfEvent,
   hearDeed,
@@ -110,6 +111,8 @@ export interface PerceivedCognition extends RecordedPerception {
 /** How `perceiveWorldCognition` perceives: `seekingFood` attaches what relationships need. */
 export interface PerceiveOptions {
   readonly seekingFood?: boolean;
+  /** The events just past `events`, when they may end inside a trade: its settlement says it was one. */
+  readonly following?: readonly PerceptionSourceEvent[];
 }
 
 /**
@@ -178,7 +181,7 @@ export function perceiveWorldCognition(
   readonly state: WorldState;
   readonly ownerDeaths: ReadonlyMap<string, RelationshipOwnerDeath>;
 } {
-  return perceive(stateBefore, events, perception, options.seekingFood === true);
+  return perceive(stateBefore, events, perception, options.seekingFood === true, options.following);
 }
 
 function perceive(
@@ -186,6 +189,7 @@ function perceive(
   events: readonly PerceptionSourceEvent[],
   perception: WorldPerceptionPolicy,
   seeking: boolean,
+  following: readonly PerceptionSourceEvent[] = [],
 ): {
   readonly perceptions: PerceivedCognition[];
   readonly state: WorldState;
@@ -195,8 +199,11 @@ function perceive(
   const perceptions: PerceivedCognition[] = [];
   let state = stateBefore;
   const ownerDeaths = new Map<string, RelationshipOwnerDeath>();
+  const agreed = agreedTransfers([...events, ...following]);
   for (const source of events) {
-    const done = deedOfEvent(state, source.kernelEvent, perception.deeds ?? DEFAULT_DEED_POLICY);
+    const done = agreed.has(source.eventId)
+      ? undefined
+      : deedOfEvent(state, source.kernelEvent, perception.deeds ?? DEFAULT_DEED_POLICY);
     state = replayWorldEvents(state, [source.kernelEvent]);
     if (source.kernelEvent.type === "lifecycle.died")
       ownerDeaths.set(source.kernelEvent.payload.objectId, {
@@ -217,6 +224,15 @@ function perceive(
         speakerId !== undefined
       ) {
         const { subjectId, relation } = event.payload;
+        // One who caught only that something was said learns nothing of the deed it told.
+        const whole = perceived.perceptions.some(
+          ({ draft }) =>
+            draft.actorId === entry.draft.actorId && draft.payload.detailLevel === "full",
+        );
+        if (isDeedKind(relation) && !whole) {
+          perceptions.push(entry);
+          continue;
+        }
         const deed = event.type === "social.told" ? event.payload.deed : undefined;
         perceptions.push({
           ...entry,

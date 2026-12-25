@@ -526,7 +526,7 @@ export function learnedCognition(
           "belief",
           actorId,
           thingId,
-          belief.confidence,
+          sureOfThing(belief),
           belief.simulationTime,
         ),
       );
@@ -581,6 +581,19 @@ export function learnedCognition(
   return cognition;
 }
 
+/** How sure a deed's holder is that it was done to that thing. */
+const sureOfThing = ({ confidence, deed }: BeliefRevisedPayload): number =>
+  Math.min(confidence, deed?.details?.confidence ?? confidence);
+
+/** Whether `next` was done after `other`: by the clock, then by the order the world did them in. */
+function doneAfter(next: BeliefRevisedPayload, other: BeliefRevisedPayload): boolean {
+  const order = ({ deed, proposition }: BeliefRevisedPayload) =>
+    [deed!.at, deed!.atRevision ?? -1, deed!.since, proposition.subject] as const;
+  const [left, right] = [order(next), order(other)];
+  const at = left.findIndex((value, index) => value !== right[index]);
+  return at >= 0 && left[at]! > right[at]!;
+}
+
 /**
  * The things the holder believes someone took whole or broke, and did not bring back since, each
  * with the belief that says so: what it once knew of the thing no longer holds.
@@ -592,21 +605,17 @@ function goneThings(
   const latest = new Map<string, BeliefRevisedPayload>();
   for (const belief of held) {
     const { deed, proposition } = belief;
-    if (deed?.thingId === undefined || deed.part || belief.confidence < floor) continue;
+    if (deed?.thingId === undefined || deed.part || sureOfThing(belief) < floor) continue;
     if (belief.status === "contradicted" || belief.evidenceStatus === "contradicted") continue;
     if (!["took", "broke", "returned"].includes(proposition.relation)) continue;
     const other = latest.get(deed.thingId);
-    if (
-      other === undefined ||
-      other.deed!.at < deed.at ||
-      (other.deed!.at === deed.at && other.beliefId < belief.beliefId)
-    )
-      latest.set(deed.thingId, belief);
+    if (other === undefined || doneAfter(belief, other)) latest.set(deed.thingId, belief);
   }
   for (const [thingId, { proposition }] of latest)
     if (proposition.relation === "returned") latest.delete(thingId);
-  // Meeting the thing after the deed says more than the deed does.
-  for (const { deed, proposition, simulationTime, consolidationId } of held) {
+  // Meeting the thing after the deed says more than the deed does; being told of it does not.
+  for (const { deed, proposition, simulationTime, consolidationId, provenance } of held) {
+    if (provenance.epistemic === "hearsay") continue;
     const gone = deed === undefined ? latest.get(proposition.subject) : undefined;
     if (gone !== undefined && consolidationId === undefined && simulationTime > gone.deed!.at)
       latest.delete(proposition.subject);

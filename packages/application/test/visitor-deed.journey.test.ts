@@ -305,7 +305,7 @@ const strike: Act = [
 ];
 const jar = { objectId: "jar" };
 const doer = { personId: "ada", confidence: 9000, source: "seen", since: 100 };
-const seen = { at: 100, placeId: hall, source: "seen", since: 100 };
+const seen = { at: 100, atRevision: 8, placeId: hall, source: "seen", since: 100 };
 const what = { ...seen, thingId: "jar", ownerId: "keeper", doer };
 
 it("knows a visitor by its deeds in the light, and by their noise in the dark, live and on replay", async () => {
@@ -318,15 +318,15 @@ it("knows a visitor by its deeds in the light, and by their noise in the dark, l
   ).toEqual({
     keeper: [
       ["took", what],
-      ["returned", what],
+      ["returned", { ...what, atRevision: 9 }],
     ],
     porter: [],
     smith: [
       ["took", what],
-      ["returned", what],
+      ["returned", { ...what, atRevision: 9 }],
     ],
   });
-  const heard = { at: 100, source: "heard", since: 100 };
+  const heard = { at: 100, atRevision: 8, source: "heard", since: 100 };
   const next = [["broke", { ...heard, heard: { at: "yard", distance: 1, way: hall } }]];
   expect(await acts(false, [strike])).toEqual({
     keeper: [["broke", what]],

@@ -19,23 +19,27 @@ characters: they have needs or a conversation mode. A visitor is a person too, n
 | `returned` | put another's thing back with that other |
 
 A thing is whose the pack says, else the character's that has it on it. A loose thing nobody owns
-makes no deed, nor does an act on one's own thing or either half of an accepted trade. `part` marks
-some of a thing, with the rest still there. The doer forms no belief about its own deed.
+makes no deed, nor does an act on one's own thing, either transfer of a settled trade, or moving or
+setting down what the doer already had on it. Putting a thing in what the doer carries is taking it.
+`part` marks some of a thing, with the rest still there. The doer forms no belief about its own
+deed.
 
 ## The belief
 
-The proposition is `{subject: deed ID, relation: kind, object: holder}`. The ID, `deed:` and a hash of
-the world and the event that did it (`deedIdOf`), lets everyone mean the same deed. The `deed`
+The proposition is `{subject: deed ID, relation: kind, object: holder}`. The ID, `deed:` and a hash
+of the world and the event that did it (`deedIdOf`), lets everyone mean the same deed. The `deed`
 member holds what the holder knows, and leaves out what it does not:
 
-- `at`, `placeId`, `thingId`, `part`, `ownerId`;
+- `at`, `placeId`, `thingId`, `part`, `ownerId`, and `atRevision`, which orders deeds of one time;
 - `heard`: where the hearer stood, how many exits off it was, and which way it came from;
 - `source` (`seen`, `heard`, `told`, `trace`), `tellerId` exactly when told, and `since`;
-- `doer`: a `personId`, a `height` or both, with a confidence, source, teller and time of its own.
+- `doer`: a `personId`, a `height` or both, with a confidence, source, teller and time of its own;
+- `details`: the same four for the place, thing and owner, by the least sure of them, when they are
+  known otherwise than the deed is.
 
-The belief's own `confidence` is how sure the holder is that it happened. So a crash surely heard and a
-name doubtfully told stay apart. Nothing yet makes a `trace` or a `height`: they are held for marks
-left on things.
+The belief's own `confidence` is how sure the holder is that it happened. So a crash surely heard
+and a name doubtfully told stay apart, and are said apart (`deedWords`). Nothing yet makes a `trace`
+or a `height`: they are held for marks left on things.
 
 | Perceived | Believed |
 | --- | --- |
@@ -44,25 +48,29 @@ left on things.
 | heard in the same room | the kind and place of a `forced`, `broke` or `shoved`; one shoved knows it was itself |
 | heard from the next room | that something was forced or broken, and which way |
 
-A sound never tells who. In an unlit room a visitor's act is only heard.
+A sound never tells who, and neither the perception nor the episode of a deed sensed by sound, smell
+or touch names anyone but the observer. No sense but sight and hearing gives a belief. In an unlit
+room a visitor's act is only heard.
 
-What is learned later joins what is held. Surer evidence replaces the confidence and source; an unknown
-place, thing or owner is filled in; a person replaces a height, and a height nobody. Of two people,
-the surer wins. A deed believed is never undone by a doubt. What repairs it is another deed.
+What is learned later joins what is held. Surer evidence replaces the confidence and source. The
+surer account of place, thing and owner stands, and the other fills its gaps; a person replaces a
+height, and a height nobody. Of two people, the surer wins. A deed believed is never undone by a
+doubt. What repairs it is another deed.
 
 ## Telling
 
-[`social.tell`](tell.md) carries a deed: `subjectId` is its ID, `relation` its kind, and `deed` what is
-said of it. `tellOfDeed` builds that from a belief. It may be false. The listener holds both the
-deed and its doer no surer than `floor(min(testimonyConfidence, the teller's own confidence) × trust /
-10000)`, under the teller's name. A teller that holds no such belief is as convincing as an honest one:
-the listener cannot tell.
+[`social.tell`](tell.md) carries a deed: `subjectId` is its ID, `relation` its kind, and `deed` what
+is said of it. `tellOfDeed` builds that from a belief. It may be false. The listener holds both the
+deed and its doer no surer than `floor(min(testimonyConfidence, the teller's own confidence) × trust
+/ 10000)`, under the teller's name, and what the teller knew less surely no surer than that. Word
+worth 0, or not perceived in full, changes nothing. A teller that holds no such belief is as
+convincing as an honest one: the listener cannot tell.
 
 ## Regard
 
 `regardFor` works out trust, affection, familiarity and fear toward a person at a moment: the stored
-[relationships](relationships.md), decayed to then, moved by each deed the holder believes that person
-did. Nothing is stored, so a corrected belief corrects the regard.
+[relationships](relationships.md), decayed to then, moved by each deed the holder believes that
+person did. Nothing is stored, so a corrected belief corrects the regard.
 
 A deed moves regard by `weight × min(confidence, doer confidence) / 10000`, and that fades evenly to
 nothing over `fadesOverMs` of world time since the holder came to believe it of them. `null` holds
@@ -85,7 +93,8 @@ An actor that keeps no relationships welcomes everyone.
   says what it believes they did, less what its disclosure policy withholds.
 - Hosted talk gives the model the recalled beliefs, and says who is speaking when one is about them.
 - `learnedCognition` treats a thing its actor believes taken or broken whole as `contradicted`, so a
-  hungry character looks elsewhere, until it learns better.
+  hungry character looks elsewhere, until it sees the thing brought back or meets it again. Being told
+  what the thing is good for does not undo it.
 
 ## The policy resource
 
@@ -115,4 +124,4 @@ The defaults are the private game's rules for word of deeds (`packages/simulator
 - A week, 604800000 ms: that game eased 100 a turn, and a world has no turns. The default
   relationship policy also decays by the week.
 
-[word-budget]: # (1050)
+[word-budget]: # (1250)

@@ -219,19 +219,24 @@ export function memorySearchText(
   return `belief ${beliefWords(payload)} (${payload.status}, confidence ${payload.confidence})`;
 }
 
-/** What a belief says, without how sure its holder is: for a deed, who did what, and who told it. */
+/**
+ * What a belief says, without how sure its holder is of the whole: for a deed, who did what, who
+ * told it, and how sure it is of any part it knows less well.
+ */
 export function beliefWords(
   {
     proposition,
     deed,
+    confidence,
   }: {
     readonly proposition: Readonly<Record<"subject" | "relation" | "object", string>>;
     readonly deed?: BelievedDeed;
+    readonly confidence: number;
   },
   nameOf: (id: string) => string = (id) => id,
 ): string {
   const { subject, relation, object } = proposition;
   return deed !== undefined && isDeedKind(relation)
-    ? deedWords(relation, deed, nameOf)
+    ? deedWords(relation, deed, confidence, nameOf)
     : `${nameOf(subject)} ${relation} ${nameOf(object)}`;
 }

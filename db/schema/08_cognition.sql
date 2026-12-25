@@ -541,7 +541,7 @@ CREATE FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_
   END
 $_$;
 
-CREATE FUNCTION clockgrove.deed_words(kind text, deed jsonb) RETURNS text
+CREATE FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     SET search_path TO 'pg_catalog'
     AS $$
@@ -557,6 +557,15 @@ CREATE FUNCTION clockgrove.deed_words(kind text, deed jsonb) RETURNS text
     || coalesce(' in ' || (deed ->> 'placeId'), '')
     || coalesce(' toward ' || (deed #>> '{heard,way}'), '')
     || ' ' || coalesce('told by ' || (deed ->> 'tellerId'), deed ->> 'source')
+    || coalesce((
+      SELECT string_agg(
+        '; ' || part.label || ': ' || coalesce('told by ' || (part.known ->> 'tellerId'), part.known ->> 'source')
+          || ', confidence ' || (part.known ->> 'confidence'), '' ORDER BY part.place)
+        FROM (VALUES (1, 'who', deed -> 'doer'), (2, 'what', deed -> 'details')) AS part (place, label, known)
+       WHERE part.known IS NOT NULL
+         AND (part.known ->> 'source' IS DISTINCT FROM deed ->> 'source'
+           OR part.known ->> 'tellerId' IS DISTINCT FROM deed ->> 'tellerId'
+           OR (part.known ->> 'confidence')::integer < confidence)), '')
 $$;
 
 CREATE FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) RETURNS text
@@ -567,7 +576,8 @@ CREATE FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payloa
     WHEN 'BeliefRevised' THEN format(
       'belief %s (%s, confidence %s)',
       CASE WHEN row_payload ? 'deed' THEN clockgrove.deed_words(
-        row_payload -> 'proposition' ->> 'relation', row_payload -> 'deed')
+        row_payload -> 'proposition' ->> 'relation', row_payload -> 'deed',
+        (row_payload ->> 'confidence')::integer)
       ELSE format('%s %s %s',
         row_payload -> 'proposition' ->> 'subject',
         row_payload -> 'proposition' ->> 'relation',
@@ -2051,8 +2061,8 @@ GRANT ALL ON FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_sess
 REVOKE ALL ON FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) TO clockgrove_runtime;
 
-REVOKE ALL ON FUNCTION clockgrove.deed_words(kind text, deed jsonb) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.deed_words(kind text, deed jsonb) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer) TO clockgrove_runtime;
 REVOKE ALL ON FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) TO clockgrove_runtime;
 

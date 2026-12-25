@@ -1,5 +1,5 @@
 -- A belief about a deed is found and recalled by who did what, whose it was and who told it (issue 2175).
-CREATE FUNCTION clockgrove.deed_words(kind text, deed jsonb) RETURNS text
+CREATE FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     SET search_path TO 'pg_catalog'
     AS $$
@@ -15,10 +15,19 @@ CREATE FUNCTION clockgrove.deed_words(kind text, deed jsonb) RETURNS text
     || coalesce(' in ' || (deed ->> 'placeId'), '')
     || coalesce(' toward ' || (deed #>> '{heard,way}'), '')
     || ' ' || coalesce('told by ' || (deed ->> 'tellerId'), deed ->> 'source')
+    || coalesce((
+      SELECT string_agg(
+        '; ' || part.label || ': ' || coalesce('told by ' || (part.known ->> 'tellerId'), part.known ->> 'source')
+          || ', confidence ' || (part.known ->> 'confidence'), '' ORDER BY part.place)
+        FROM (VALUES (1, 'who', deed -> 'doer'), (2, 'what', deed -> 'details')) AS part (place, label, known)
+       WHERE part.known IS NOT NULL
+         AND (part.known ->> 'source' IS DISTINCT FROM deed ->> 'source'
+           OR part.known ->> 'tellerId' IS DISTINCT FROM deed ->> 'tellerId'
+           OR (part.known ->> 'confidence')::integer < confidence)), '')
 $$;
 
-REVOKE ALL ON FUNCTION clockgrove.deed_words(kind text, deed jsonb) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.deed_words(kind text, deed jsonb) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer) TO clockgrove_runtime;
 
 CREATE OR REPLACE FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
@@ -28,7 +37,8 @@ CREATE OR REPLACE FUNCTION clockgrove.cognitive_search_text(row_event_type text,
     WHEN 'BeliefRevised' THEN format(
       'belief %s (%s, confidence %s)',
       CASE WHEN row_payload ? 'deed' THEN clockgrove.deed_words(
-        row_payload -> 'proposition' ->> 'relation', row_payload -> 'deed')
+        row_payload -> 'proposition' ->> 'relation', row_payload -> 'deed',
+        (row_payload ->> 'confidence')::integer)
       ELSE format('%s %s %s',
         row_payload -> 'proposition' ->> 'subject',
         row_payload -> 'proposition' ->> 'relation',

@@ -29,11 +29,13 @@ import {
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
 import {
+  agreedTransfers,
   type DoneDeed,
   deedOfEvent,
   installedDeedPolicy,
   type ObservedDeed,
   observeDeed,
+  perceivedOfDeed,
 } from "./deeds.js";
 import { formDeedEpisode, formEpisode } from "./episodes.js";
 
@@ -177,9 +179,12 @@ export function foldWorldPerceptions(
 ): { readonly perceptions: RecordedPerception[]; readonly state: WorldState } {
   const declared = new Set(policy.actors);
   const perceptions: RecordedPerception[] = [];
+  const agreed = agreedTransfers(events);
   let state = stateBefore;
   for (const source of events) {
-    const done = deedOfEvent(state, source.kernelEvent, policy.deeds ?? DEFAULT_DEED_POLICY);
+    const done = agreed.has(source.eventId)
+      ? undefined
+      : deedOfEvent(state, source.kernelEvent, policy.deeds ?? DEFAULT_DEED_POLICY);
     state = replayWorldEvents(state, [source.kernelEvent]);
     const perceived = perceiveWorldEvent(state, source, policy, declared, done);
     perceptions.push(
@@ -335,6 +340,8 @@ export function perceiveWorldEvent(
     )
     .sort((left, right) => compareText(left.observerId, right.observerId));
   for (const reason of reasons) {
+    const sense = reason.heardIn === undefined ? modality : "sound";
+    const whole = { spaceId, regionIds, actorId, targetId };
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
@@ -343,14 +350,16 @@ export function perceiveWorldEvent(
           "kernelEvent" in source ? source.kernelEvent.simulationTime : state.simulationTime,
       },
       reason,
-      modality: reason.heardIn === undefined ? modality : "sound",
+      modality: sense,
       resolverVersion,
       revision: state.revision,
       policyVersion: policy.policyVersion,
       perceived:
         reason.heardIn !== undefined
           ? { spaceId: reason.heardIn, regionIds: [], actorId: null, targetId: null }
-          : { spaceId, regionIds, actorId, targetId },
+          : done === undefined
+            ? whole
+            : perceivedOfDeed(whole, done, sense, reason.observerId),
     });
     perceptions.push({ commandId: source.commandId, draft });
     const deed =
