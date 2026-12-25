@@ -372,6 +372,9 @@ it("lists for a player's words what a character may be asked or tended with, not
     "ask keeper to take stone",
     "ask keeper to give lamp to you",
   ]);
+  // A look does not show what the keeper holds, so no refusal may suggest it.
+  const unseen = askingFamily.offers(scene).filter((offered) => offered.unseen);
+  expect(unseen.map((offered) => offered.says)).toEqual(["ask keeper to give lamp to you"]);
   expect(says(tendingFamily).filter((said) => /dog/u.test(said) && !/^show/u.test(said))).toEqual([
     "feed bread to dog",
     "feed ham to dog",

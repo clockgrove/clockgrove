@@ -40,6 +40,8 @@ export interface VisitorOffer {
   readonly heard?: readonly string[];
   /** The invitations the act rewrites, as it was listed: it is refused once they have changed. */
   readonly invited?: ListedInvitations;
+  /** It names something a look does not show, so nothing suggests it: only their own words can. */
+  readonly unseen?: true;
 }
 
 /** Who was invited into a room when an act was listed. */

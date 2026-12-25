@@ -202,6 +202,9 @@ export const askingFamily: VisitorFamily<"asking"> = {
         const view = namedApart(policy, act, objectId, lit);
         return view ? [{ ...view, objectId }] : [];
       });
+      // A look does not show what a character holds.
+      const unseen = (offers: VisitorOffer[]) =>
+        offers.map((one) => ({ ...one, unseen: true }) as const);
       const receivers = [
         ...[{ id: personaId, name: "you" }, ...people.filter(({ id }) => id !== personaId)].map(
           ({ id, name }) => {
@@ -224,33 +227,41 @@ export const askingFamily: VisitorFamily<"asking"> = {
         ...lying.flatMap(({ id, name, objectId }) =>
           ask({ kind: "take", objectId }, { thingId: id }, { objectId: id }, `take ${name}`),
         ),
-        ...[...hands, ...loose].flatMap((tool) =>
+        ...[...hands, ...loose].flatMap((tool, at) =>
           (tool.item.toolUses ?? []).flatMap((use) =>
             loose.flatMap((target) => {
               const { targetUses, visitorUses } = target.item;
               if (target.objectId === tool.objectId) return [];
               if (!targetUses?.includes(use) || !visitorUses?.includes(use)) return [];
               const operands = { toolId: tool.id, targetId: target.id, use };
-              return ask(
+              const uses = ask(
                 { kind: "use", toolId: tool.objectId, targetId: target.objectId, use },
                 { thingId: tool.id, targetId: target.id, use },
                 operands,
                 `${use} ${target.name} with ${tool.name}`,
               );
+              return at < hands.length ? unseen(uses) : uses;
             }),
           ),
         ),
-        ...hands.flatMap(({ id, name, objectId }) => [
-          ...ask({ kind: "drop", objectId }, { thingId: id }, { objectId: id }, `put down ${name}`),
-          ...receivers.flatMap((to) =>
-            ask(
-              { kind: "give", objectId, recipient: to.recipient },
-              { thingId: id, toId: to.id },
-              { objectId: id, recipient: to.named },
-              `give ${name} to ${to.name}`,
+        ...hands.flatMap(({ id, name, objectId }) =>
+          unseen([
+            ...ask(
+              { kind: "drop", objectId },
+              { thingId: id },
+              { objectId: id },
+              `put down ${name}`,
             ),
-          ),
-        ]),
+            ...receivers.flatMap((to) =>
+              ask(
+                { kind: "give", objectId, recipient: to.recipient },
+                { thingId: id, toId: to.id },
+                { objectId: id, recipient: to.named },
+                `give ${name} to ${to.name}`,
+              ),
+            ),
+          ]),
+        ),
       ];
     });
   },
