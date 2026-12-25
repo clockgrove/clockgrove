@@ -69,6 +69,8 @@ export function visitorPlace(
   // Whoever lifts with others bears a share of it beside what they hold.
   const lifting = liftingPersonas(world);
   for (const persona of lifting) receivers.add(persona);
+  // Where each thing being lifted is says whether who goes away lets go of it.
+  for (const { objectId } of world.lifts ?? []) referenced.add(objectId);
   for (const { objectId, holder } of locked.holdings?.possessions ?? [])
     if (receivers.has(holder.kind === "persona" ? holder.personaId : holder.objectId))
       named.add(objectId);

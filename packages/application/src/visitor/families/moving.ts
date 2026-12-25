@@ -146,7 +146,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
       });
     }
     const moved = transition?.kind === "moved" ? transition : undefined;
-    if (moved && borneBy(state, personaHolder(personaId))) return carryTogether(act, moved);
+    if (moved && borneBy(state, personaHolder(personaId), moved.fromSpaceId))
+      return carryTogether(act, moved);
     let settled: ReturnType<typeof settlingWhoLeft> | undefined;
     if (moved && visitorInventory(locked.holdings?.possessions ?? [], personaId).length > 0) {
       const held = heldBy(act);

@@ -354,6 +354,7 @@ export function runKernel(
       ...withAmounts(map, behavior.policy.amounts, readPlace({ things: [actor], personas })),
     },
     possessions,
+    ...(locked.visitorRoles && { roles: locked.visitorRoles }),
   };
   // What bears a thing with others takes only that and its own along, which the kernel works out.
   const bears =

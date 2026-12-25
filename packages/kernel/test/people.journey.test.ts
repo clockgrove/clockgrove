@@ -19,13 +19,19 @@ import { expect, it } from "vitest";
 import {
   decideLiftAccept,
   decideLiftAsk,
+  decideLiftCarried,
   decideTeaching,
+  decideVisitorMobility,
   executeWorldKernel,
   knowHowDenial,
+  placeBody,
+  recordDiscovery,
+  sensesOf,
   tiredDenial,
+  visitorsOf,
   workDone,
 } from "../src/index.js";
-import { movementInput, mover, spatialFixture } from "./spatial.scenario.js";
+import { GROUND, movementInput, mover, spatialFixture } from "./spatial.scenario.js";
 
 const HOUR = 3_600_000;
 const zone = "zone" as SpaceId;
@@ -35,7 +41,7 @@ const [ada, bo] = [persona("ada"), persona("bo")];
 const [jo, mae] = ["jo", "mae"].map((id) => characterHolder(id as ObjectId)) as [Holder, Holder];
 
 const thing = (id: string) => ({ id, name: id, description: id });
-const policy = {
+const RULES = {
   carrying: true,
   spaces: [{ ...thing("zone"), exits: [] }],
   spaceDefinitions: [{ id: "zone", version: 1, parent: null }],
@@ -72,10 +78,11 @@ const policy = {
     },
   ],
   tiredness: { limit: 2, restMs: HOUR },
-} as never;
+};
 
 /** Four people, a loom and a beam in one room; Jo alone knows the ferry knot. */
-async function workshop() {
+async function workshop(more: object = {}) {
+  const policy = { ...RULES, ...more } as never;
   const movable = { containment: { kind: "object", capacity: 1 } } as object;
   const talker = { conversationMode: "cognitive" } as object;
   const base = await spatialFixture([
@@ -119,10 +126,54 @@ async function workshop() {
     state = replayWorldEvents(state, events as never);
     return events.map(({ type }) => type);
   };
-  const at = (person: Holder) => ({ person, spaceId: zone, roles: [] });
+  /** Whoever acts, knowing what they found and no more. */
+  const at = (person: Holder, spaceId = zone) => ({
+    ...{ person, spaceId, roles: [] },
+    ...(person.kind === "persona" && {
+      senses: sensesOf(
+        visitorsOf(state),
+        state.visitors!.find(({ personaId }) => personaId === person.personaId),
+      ),
+    }),
+  });
   return {
     ties: (who: Holder) => knowHowDenial(policy, state, who, "tie", "ferry")?.code,
-    teach: (by: Holder, to: Holder) => commit(decideTeaching(policy, state, by, "ferry-knot", to)),
+    teach: (by: Holder, to: Holder, spaceId = zone) =>
+      commit(decideTeaching(policy, state, at(by, spaceId), "ferry-knot", to)),
+    /** Someone new comes to the entry, or whoever is there goes through a way, or finds a thing. */
+    visits(id: string, personaId: string, transition: object) {
+      const who = { principalId: id, worldMembershipId: id, personaId } as never;
+      state = placeBody(state, who, transition as never, `${id}-${++acts}` as never);
+    },
+    finds(id: string, what: ObjectId) {
+      const who = { principalId: id, worldMembershipId: id, personaId: id } as never;
+      state = recordDiscovery(state, who, what);
+    },
+    picksUp: (id: string, objectId: ObjectId) => {
+      const visitor = { personaId: id, spaceId: zone, roles: [], presentPersonas: [] } as never;
+      const taken = decideVisitorMobility(policy, { state, possessions: [] }, visitor, {
+        kind: "pickup",
+        objectId,
+      });
+      return taken.ok || taken.code;
+    },
+    /** Takes what `by` bears through a way, where the commons stands as `commons` says. */
+    carries(
+      by: Holder,
+      spaceId: string,
+      exit: string,
+      commons?: object,
+      roles?: Record<string, string[]>,
+    ) {
+      const current = {
+        state: { ...state, ...(commons && { commons }) } as never,
+        possessions: [],
+      };
+      const crossing = { spaceId, frameId: GROUND, exit } as never;
+      const members = { '["ada","ada","ada"]': [], '["bo","bo","bo"]': [] };
+      const gone = decideLiftCarried(policy, current, at(by), crossing, roles ?? members);
+      return gone.ok || gone.code;
+    },
     works: (who: Holder) => {
       const tired = tiredDenial(policy, state, who);
       return commit(tired ?? { ok: true, events: workDone(policy, state, who) });
@@ -227,4 +278,105 @@ it("lifts a loom with two and a ridge beam with four, whoever asks", async () =>
   expect(four.lift()).toMatchObject({ bearers: [jo, mae, ada, bo], up: true });
   expect(four.character("mae", "character.let-go")).toEqual(["lift.set-down"]);
   expect(four.lift()).toBeUndefined();
+});
+
+const annex = "annex" as SpaceId;
+const north = { kind: "moved", fromSpaceId: zone, exit: "north", spaceId: annex };
+
+it("judges a visitor who shares a persona by the room they act in, and by what the persona knows", async () => {
+  const { visits, teach, works, ties, ask, accept, lift } = await workshop();
+  expect([teach(jo, ada), works(ada), works(ada)]).toHaveLength(3);
+  // Someone new in Ada's persona goes to the annex last: they know and are as tired as she is.
+  visits("twin", "ada", { kind: "joined", spaceId: zone });
+  expect([ties(ada), works(ada)]).toEqual([undefined, "tired"]);
+  visits("twin", "ada", north);
+  expect(teach(ada, bo, annex)).toBe("not-present");
+  expect(teach(ada, bo)).toEqual(["person.learned"]);
+  // What Bo lifts is his while his own twin comes and goes elsewhere.
+  visits("bo-twin", "bo", { kind: "joined", spaceId: zone });
+  visits("bo-twin", "bo", north);
+  expect([ask(bo, loom, jo), accept(bo, loom, jo)]).toEqual([
+    ["lift.asked", "lift.answered", "lift.raised", "person.worked", "person.worked"],
+    "not-asked",
+  ]);
+  visits("bo-twin", "bo", { kind: "left", spaceId: annex });
+  expect(lift()).toMatchObject({ up: true });
+});
+
+it("asks as many as the thing says in a world that weighs nothing", async () => {
+  const { picksUp } = await workshop({ carrying: undefined });
+  expect([picksUp("ada", beam), picksUp("ada", loom)]).toEqual(["too-much", "too-much"]);
+});
+
+it("lifts a hidden thing with whoever found it, and with a character they show it to", async () => {
+  const entities = RULES.entities.map((one) =>
+    one.id === "loom" ? { ...one, discoverBy: "touch" } : one,
+  );
+  const { ask, accept, finds, lift } = await workshop({ entities });
+  expect(ask(ada, loom, bo)).toBe("unknown-target");
+  finds("ada", loom);
+  expect(ask(ada, loom, bo)).toEqual(["lift.asked"]);
+  expect(accept(bo, loom, ada)).toBe("unknown-target");
+  finds("bo", loom);
+  expect(accept(bo, loom, ada)).toContain("lift.raised");
+  expect(lift()).toMatchObject({ up: true });
+  const shown = await workshop({ entities });
+  shown.finds("ada", loom);
+  expect(shown.ask(ada, loom, jo)).toContain("lift.raised");
+});
+
+it("takes nobody through a way that leads them elsewhere, is shut to them, or that nobody vouches for", async () => {
+  const [court, kiln, cellar] = ["annex", "kiln", "zone"];
+  const day = { dayLengthMs: 10, closedReason: "Shut.", initial: "never" };
+  const never = { id: "never", label: "never", opensAtMs: 0, closesAtMs: 0 };
+  const more = {
+    entrySpaceId: court,
+    spaces: [
+      { ...thing(court), exits: [] },
+      { ...thing(kiln), exits: [] },
+      { ...thing(cellar), exits: [{ name: "market", to: "market" }] },
+      { ...thing("market"), exits: [] },
+    ],
+    spaceDefinitions: [court, kiln, cellar, "market"].map((id) => ({
+      id,
+      version: 1,
+      parent: null,
+    })),
+    mobility: {
+      ...RULES.mobility,
+      bindings: RULES.mobility.bindings.map((one) => ({
+        ...one,
+        rules: { ...one.rules, crossSpace: "allow" },
+      })),
+    },
+    commons: {
+      lots: [cellar, kiln],
+      settings: [{ id: "hours", spaceId: "market", options: [never], ...day }],
+    },
+  };
+  const { ask, accept, carries } = await workshop(more);
+  expect([ask(ada, loom, bo), accept(bo, loom, ada)]).toHaveLength(2);
+  const room = (spaceId: string, fromSpaceId: string, admitted: string[]) => ({
+    ...{ spaceId, fromSpaceId, admitted, entry: "invited", exit: "in", returnExit: "back" },
+    ...{ name: spaceId, description: spaceId },
+  });
+  /** The cellar was rebuilt around them, off a kiln that admits only these. */
+  const commons = (...admitted: string[]) => ({
+    ...{ owners: [], consumed: [], objects: [], settings: [], proposals: [], made: 0, proposed: 0 },
+    ...{ cleared: [cellar], rooms: [room(kiln, court, admitted), room(cellar, kiln, [])] },
+  });
+  expect(carries(ada, kiln, "back", commons("ada", "bo"))).toBe(true);
+  expect(carries(ada, kiln, "back", commons("ada"))).toBe("entry-denied");
+  expect(carries(bo, court, "back", commons("ada"))).toBe("entry-denied");
+  expect(carries(ada, court, "back", commons())).toBe(true);
+  expect(carries(ada, court, "back", commons(), {})).toBe("entry-denied");
+
+  // A character leads by its own rule, and the visitor with it is kept out of the closed market.
+  const led = await workshop(more);
+  expect(led.ask(ada, loom, jo)).toContain("lift.raised");
+  expect(led.carries(jo, "market", "market")).toBe("entry-denied");
+  const open = { ...more, commons: undefined };
+  const free = await workshop(open);
+  expect(free.ask(ada, loom, jo)).toContain("lift.raised");
+  expect(free.carries(jo, "market", "market")).toBe(true);
 });

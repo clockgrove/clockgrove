@@ -42,7 +42,8 @@ type VisitorVariant =
   | "bringing"
   | "planted"
   | "two-players"
-  | "amounts";
+  | "amounts"
+  | "bearing";
 
 /** The dark variant's carrying world: a hammer too heavy to lift, an axe too big for the chest and the way north. */
 const CARRYING_FACTS = [
@@ -50,6 +51,9 @@ const CARRYING_FACTS = [
   { subject: "beacon.axe-01", fact: "size", value: "armful" },
   { subject: "beacon.chest", fact: "size", value: "hand" },
 ];
+
+/** What the `bearing` world says of its chest, which may leave its room but not with the `indoors` role. */
+const BEARING_FACTS = [{ subject: "beacon.chest", fact: "people", value: 2 }];
 
 /** What the `planted` world calls its hammer, and its desk, which only touch finds. */
 export const PLANTED = { held: "Relic 4f2a", found: "Niche 9c1d" };
@@ -143,6 +147,33 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const bytes = encodeResource({ ...visitors, maximumPlayers: 2 });
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  } else if (variant === "bearing") {
+    const path = "policies/visitors.json";
+    const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+    const mobility = visitors.mobility!;
+    const bytes = encodeResource({
+      ...visitors,
+      bringing: {
+        level: "words",
+        photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 9 },
+      },
+      mobility: {
+        ...mobility,
+        archetypes: mobility.archetypes.map((kind) =>
+          kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind,
+        ),
+        bindings: [
+          ...mobility.bindings,
+          {
+            ...{ policyId: "indoors", policyVersion: "1", scopeType: "role", scopeId: "indoors" },
+            rules: { crossSpace: "deny" },
+          },
+        ],
+      },
+    });
     source.resources[path] = bytes;
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
       await sha256Hex(bytes);
@@ -343,6 +374,7 @@ export async function visitorFixture(
     spaceDefinitions: validated.value.spaces,
     contentHash: world.behavior.contentHash,
     ...(variant === "dark-carrying" && { facts: CARRYING_FACTS }),
+    ...(variant === "bearing" && { facts: BEARING_FACTS }),
   };
   const submit = (
     key: string,

@@ -137,14 +137,14 @@ function runTogether(
   const payload = context.payload as Record<string, string>;
   const { type } = context.command as { readonly type: string };
   let decided: { readonly ok: true; readonly events: readonly PersonEventData[] } | { ok: false };
-  if (type === "character.let-go") decided = decideLetGo(state, person);
+  if (type === "character.let-go") decided = decideLetGo(state, { person, spaceId });
   else {
     const path = type === "character.teach" ? "toId" : "personId";
     const other = personNamed(state, payload[path]!);
     if (other === undefined) return refuse(`payload.${path}`);
     decided =
       type === "character.teach"
-        ? decideTeaching(policy, state, person, payload.knowHow!, other)
+        ? decideTeaching(policy, state, { person, spaceId }, payload.knowHow!, other)
         : decideLiftAsk(
             policy,
             { state, possessions },
@@ -175,6 +175,7 @@ function carryingTo(
       { state, possessions },
       { person: characterHolder(objectId), spaceId, roles: [] },
       { spaceId: decodeOpaqueId(toSpaceId, "SpaceId"), frameId, exit: name },
+      input.people.roles ?? {},
     );
     if (decided.ok) return decided.events[0];
   }

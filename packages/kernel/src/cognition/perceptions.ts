@@ -415,15 +415,32 @@ export function perceiveWorldEvent(
   const formed: PerceivedEpisode[] = [];
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
   if (lapsed?.type === "lift.carried" && before !== undefined) {
-    // What several carry out is seen from the room it leaves too, as the same act.
-    const [came, left] = [state, before].map((at) =>
+    // What several carry out is seen from the room it leaves too, as the same act: where all stood
+    // before it, at the revision it produced.
+    const sides = [state, { ...before, revision: state.revision }].map((at) =>
       perceiveWorldEvent(at, source, policy, declared),
-    ) as [ReturnType<typeof perceiveWorldEvent>, ReturnType<typeof perceiveWorldEvent>];
-    const known = new Set(came.perceptions.map(({ draft }) => draft.actorId));
-    const stayed = ({ draft }: RecordedPerception) => !known.has(draft.actorId);
+    );
+    // Whoever could tell it from both rooms knows it as the one they told it better from.
+    const fuller = new Map<string, (typeof sides)[number]>();
+    const clarity = (side: (typeof sides)[number] | undefined, observerId: string) =>
+      ["none", "reduced", "full"].indexOf(
+        side?.perceptions
+          .filter(({ draft }) => draft.actorId === observerId)
+          .map(({ draft }) => decodePerceptionRecorded(draft.payload).detailLevel)[0] ?? "",
+      );
+    for (const side of sides)
+      for (const { draft } of side.perceptions)
+        if (clarity(side, draft.actorId) > clarity(fuller.get(draft.actorId), draft.actorId))
+          fuller.set(draft.actorId, side);
+    const kept = <Record extends RecordedPerception>(
+      of: (side: (typeof sides)[number]) => readonly Record[],
+    ) =>
+      sides
+        .flatMap((side) => of(side).filter(({ draft }) => fuller.get(draft.actorId) === side))
+        .sort((a, b) => compareText(a.draft.actorId, b.draft.actorId));
     return {
-      perceptions: [...came.perceptions, ...left.perceptions.filter(stayed)],
-      episodes: [...came.episodes, ...left.episodes.filter(stayed)],
+      perceptions: kept(({ perceptions }) => perceptions),
+      episodes: kept(({ episodes }) => episodes),
     };
   }
   if (lapsed?.type === "claim.lapsed" && lapsed.payload.place === "space") {

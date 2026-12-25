@@ -304,21 +304,21 @@ function begin(
       next,
     );
   }
-  /** A carrying world's refusal of lifting `id` beside what the visitor carries already. */
+  /** The refusal of lifting `id` beside what the visitor carries already. */
   function tooMuchToLift(id: ObjectId) {
+    const what = capital(thingName(policy, id));
+    // One that says how many it takes is lifted by no fewer, however strong they are, and whether or
+    // not this world weighs what is carried.
+    if (!shared.includes(id) && (visitorFact(policy, id, "people") ?? 1) !== 1)
+      return refuse(
+        "too-much",
+        `${what} is too much for you to carry: it takes ${peopleToLift(policy, id)} to lift. You could ask someone here to lift it with you.`,
+      );
     if (!policy.carrying) return undefined;
     const after = { ...state, entities: placed(undefined) };
     const load = carriedLoad(policy, after, visitorBody, [...inventory, id], shared);
-    // One that says how many it takes is lifted by no fewer, however strong they are.
-    const several = !shared.includes(id) && (visitorFact(policy, id, "people") ?? 1) !== 1;
-    if (load.band === "too-much" || several) {
+    if (load.band === "too-much") {
       const alone = carriedLoad(policy, after, visitorBody, [id], shared);
-      const what = capital(thingName(policy, id));
-      if (several)
-        return refuse(
-          "too-much",
-          `${what} is too much for you to carry: it takes ${peopleToLift(policy, id)} to lift. You could ask someone here to lift it with you.`,
-        );
       return refuse(
         "too-much",
         `${what} is too much for you to carry: ${tooMuchWhy(load, alone)}. ${instead(id, alone.band !== "too-much")}`,

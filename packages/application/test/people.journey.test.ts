@@ -9,6 +9,7 @@ import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
 import {
   createWorldState,
   reduceWorldEvent,
+  visitorKey,
   type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
@@ -18,6 +19,7 @@ import {
   emptyVisitorSenses,
   initializeNamedRandomStreams,
   serializeNamedRandomState,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
@@ -44,6 +46,7 @@ import {
   executeWorldCommand,
   LivePartition,
   replayVisitorEvent,
+  visitorsLed,
   type WorldCommandAppend,
 } from "../src/index.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
@@ -97,7 +100,13 @@ const PERCEPTION = {
 };
 
 /** The lighthouse as a living world, which `edit` changes; a player joins with their first act. */
-async function living(edit: (policy: Policy) => object, facts: object[] = []) {
+async function living(
+  edit: (policy: Policy) => object,
+  facts: object[] = [],
+  /** The roles of memberships that have any, by persona. */
+  roles: Readonly<Record<string, readonly string[]>> = {},
+  perception: object = PERCEPTION,
+) {
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const source = await lighthouseSource(edit);
@@ -189,7 +198,7 @@ async function living(edit: (policy: Policy) => object, facts: object[] = []) {
           spaceDefinitions: spaces,
           facts,
         },
-        perception: { policyFor: async () => PERCEPTION },
+        perception: { policyFor: async () => perception },
         behavior: {
           behaviorFor: async () => pack,
           spacesFor: async () => spaces,
@@ -200,6 +209,11 @@ async function living(edit: (policy: Policy) => object, facts: object[] = []) {
           async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
             const bodies = (state.visitors ?? []).filter(({ spaceId }) => spaceId !== null);
             const live = new LivePartition(document as never);
+            const command = {
+              type,
+              attribution: byCharacter ? { effectiveActorId: who } : identity,
+            } as never;
+            const led = visitorsLed(command, state.lifts, visitorsOf(state));
             append = step({
               document,
               live,
@@ -210,6 +224,9 @@ async function living(edit: (policy: Policy) => object, facts: object[] = []) {
               visitorAnchor: bodies.find(({ personaId }) => personaId === persona)?.spaceId ?? null,
               visitorSenses: emptyVisitorSenses,
               visitorListeners: bodies,
+              visitorRoles: Object.fromEntries(
+                led.map((body) => [visitorKey(body), roles[body.personaId] ?? []]),
+              ),
               holdings: {
                 possessions: state.entities.flatMap(({ objectId, heldBy }) =>
                   heldBy ? [{ objectId, holder: heldBy }] : [],
@@ -242,6 +259,11 @@ async function living(edit: (policy: Policy) => object, facts: object[] = []) {
       code: result.refusal?.code,
       told,
       types: append.events.map((event) => event.type),
+      /** The world's revision each of them says the act it is about left. */
+      atRevisions: (append.perceptions?.perceptions ?? []).map(
+        ({ draft }) => (draft.payload as { sourceRevision: number }).sourceRevision,
+      ),
+      revision: Number(state.revision),
       /** What residents perceived of it: who, which event, and who they saw do it. */
       perceived: (append.perceptions?.perceptions ?? []).flatMap(({ draft }) => {
         const { sourceEventType, perceived } = draft.payload as {
@@ -324,9 +346,11 @@ it("plays the recorded lift on the living path: two carry a chest as one until e
   );
   // It is seen from the room they left and from the one they came to, once by each who is there.
   expect(north.perceived).toEqual([
-    ["beacon.pilot", "lift.carried", both],
     ["beacon.master", "lift.carried", both],
+    ["beacon.pilot", "lift.carried", both],
   ]);
+  // Both know it as the act that left the world as it is, wherever they saw it from.
+  expect(north.atRevisions).toEqual([north.revision, north.revision]);
   expect((await world.play(play.up)).refusal).toBeUndefined();
   expect(world.body("ada")).toMatchObject({ spaceId: "beacon.tower" });
 
@@ -339,6 +363,41 @@ it("plays the recorded lift on the living path: two carry a chest as one until e
     { spaceId: "beacon.tower" },
   ]);
   expect((await world.play(play.letGoAgain)).code).toBe("not-together");
+});
+
+it("leads nobody where a role of theirs keeps what they bear from going", async () => {
+  const kept = (policy: Policy) => {
+    const { mobility, ...rest } = lifting(policy);
+    const binding = { policyId: "no-carrying-out", policyVersion: "1", scopeType: "role" };
+    const denies = { ...binding, scopeId: "indoors", rules: { crossSpace: "deny" } };
+    return { ...rest, mobility: { ...mobility, bindings: [...mobility.bindings, denies] } };
+  };
+  const { ask, accept, north } = LIFT_PLAYTEST;
+  const world = await living(kept, CARRIED, { [PLAYERS.bo]: ["indoors"] });
+  await world.join("ada");
+  await world.join("bo");
+  for (const input of [ask, accept]) await world.play(input);
+  expect((await world.play(north)).code).toBe("policy-denied");
+  expect(world.body("ada")).toMatchObject({ spaceId: "beacon.hall" });
+});
+
+it("lets whoever could hear a lift from both rooms know all of it that either told them", async () => {
+  const { ask, accept, north } = LIFT_PLAYTEST;
+  const heard = {
+    ...PERCEPTION,
+    modalities: { "lift.carried": "sound" },
+    soundExits: { "beacon.hall": ["beacon.gallery"], "beacon.gallery": ["beacon.hall"] },
+  };
+  const world = await living(lifting, CARRIED, {}, heard);
+  await world.join("ada");
+  await world.join("bo");
+  for (const input of [ask, accept]) await world.play(input);
+  // One is in the room they left, the other in the one they came to; each hears the other faintly.
+  const both = [PLAYERS.ada, PLAYERS.bo];
+  expect((await world.play(north)).perceived).toEqual([
+    ["beacon.master", "lift.carried", both],
+    ["beacon.pilot", "lift.carried", both],
+  ]);
 });
 
 const LOCKS = {

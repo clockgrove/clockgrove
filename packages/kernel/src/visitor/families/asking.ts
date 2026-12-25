@@ -127,7 +127,13 @@ export function decideAskedAct(
   if (busy && kind !== "go") return declined(`${who} is ${busy}, and will not do that now.`);
   const person = characterHolder(characterId);
   if (asked.kind === "teach") {
-    const taught = decideTeaching(policy, state, person, asked.knowHow, personaHolder(personaId));
+    const taught = decideTeaching(
+      policy,
+      state,
+      { person, spaceId },
+      asked.knowHow,
+      personaHolder(personaId),
+    );
     if (taught.ok) return { ok: true, outcome: "taught", events: taught.events } as const;
     return refuse(
       taught.code,

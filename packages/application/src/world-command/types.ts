@@ -26,6 +26,7 @@ import type {
   BeliefPolicy,
   RelationshipPolicy,
   UtilityDecisionResolution,
+  VisitorRoles,
   WorldKernelInput,
   WorldKernelOutcome,
 } from "@clockgrove/kernel";
@@ -110,6 +111,8 @@ export interface LockedPartitionState {
    */
   readonly gameTables?: ReadonlyMap<string, GameTable | null>;
   readonly visitorAnchor?: SpaceId | null;
+  /** The membership roles of the visitors the act takes along with what they bear (`visitorsLed`). */
+  readonly visitorRoles?: VisitorRoles;
   /** The things brought into this partition, which a visitor sees and carries like any other. */
   readonly brought?: readonly BroughtThing[];
   /** A bring's desk item, when the caller holds it: its kind and words' fingerprint only. */

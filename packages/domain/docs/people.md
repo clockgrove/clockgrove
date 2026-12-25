@@ -6,7 +6,7 @@ world. They follow one set of rules in a town and in a private world, for visito
 
 ## State
 
-A person is a visitor's persona or a living character (`Holder`). `personIn(state, person)` finds
+A person is a visitor's persona, whoever plays it, or a living character (`Holder`). `personIn(state, person)` finds
 their facts:
 
 | Field | Holds |
@@ -39,8 +39,7 @@ pack names, or doing the use that works it out, teaches too.
 
 Under the pack's [`tiredness`](../../world-pack-sdk/docs/visitors.md#tiredness), each act of work
 moves `tiredUntil` on by `restMs`. `tirednessOf` counts the acts not yet rested from. At the `limit`
-the next is refused `tired`, until enough world time has passed. Nothing else rests anyone, and no
-number of acts does.
+the next is refused `tired`, until enough world time has passed. Nothing else rests anyone.
 
 Work is picking up, putting in, taking out, lifting, and any use but eating or drinking. Walking,
 talking, putting down and giving are not work.
@@ -54,7 +53,8 @@ and four for a ridge beam. Without the fact, it is two.
 2. Each agrees or not: a character at once, by its `heeds` and its body, and a player when they will.
 3. The last to agree raises it. Each bears an equal share, by their own
    [body](../../kernel/docs/carrying.md#bodies), and each has done one act of work.
-4. Any bearer may take it through a way, and all go, or nobody does.
+4. Any bearer may take it through a way, and all go, or nobody does: each by their own
+   [commons](commons.md) and roles.
 5. When any of them lets go, leaves or dies, it is set down for all.
 
 A character's rules ask by `character.lift`, `character.let-go` and `character.teach`. Whoever could

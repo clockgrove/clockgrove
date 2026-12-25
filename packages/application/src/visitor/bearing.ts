@@ -6,9 +6,7 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import {
-  commonsVisitorMap,
   decideLiftCarried,
-  decideVisitorAction,
   exchangesLeft,
   neededUntilNow,
   type VisitorTransition,
@@ -51,32 +49,21 @@ export function carryTogether(
 ): WorldCommandAppend {
   const held = heldBy(act);
   if (!held.ok) return held.refusal;
-  const { installed, policy, state, current, senses, personaId, spaceId: to } = act;
+  const { installed, state, current, senses, personaId, spaceId: to } = act;
   const { anchor: from } = held;
   const { roles } = act.request.authorityDecision.inputs;
-  const mapFor = (persona: string) =>
-    commonsVisitorMap(policy, state.commons, persona, state.simulationTime, from);
   const carried = decideLiftCarried(
-    { ...installedMap(installed), spaces: mapFor(personaId).spaces },
+    installedMap(installed),
     current,
     { person: personaHolder(personaId), spaceId: from, roles, senses },
     { spaceId: to, frameId: frameOf(installed, to), exit: moved.exit },
+    act.locked.visitorRoles ?? {},
   );
   if (!carried.ok) return refused(carried);
   const [{ payload }] = carried.events;
   const personas = new Set(
     payload.bearers.flatMap((one) => (one.kind === "persona" ? [one.personaId] : [])),
   );
-  // Nobody is taken where they could not go themselves.
-  for (const persona of personas) {
-    if (persona === personaId) continue;
-    const way = { kind: "move", exit: moved.exit } as const;
-    if (!decideVisitorAction(mapFor(persona), from, way).ok)
-      return refused({
-        code: "entry-denied",
-        reason: "Whoever lifts with you may not go that way.",
-      });
-  }
   const moving = withContents(state.entities, carriedAlong(payload));
   const events = [
     // What the old room did to them is settled before they leave it.

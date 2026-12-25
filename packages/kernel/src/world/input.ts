@@ -48,6 +48,7 @@ import type {
   ScheduleMutation,
   SemanticEventDraft,
 } from "../transition.js";
+import type { VisitorRoles } from "../visitor/lifts.js";
 import type { InstalledMap, MobilityState } from "../visitor/possessions.js";
 import type { CharacterRoom } from "./character.js";
 
@@ -130,6 +131,8 @@ export interface WorldKernelInput
   readonly people?: {
     readonly policy: InstalledMap;
     readonly possessions: MobilityState["possessions"];
+    /** The roles of the visitors a character takes along with what they bear together. */
+    readonly roles?: VisitorRoles;
   };
   /** What the kernel's containment does not say about things; absent means nothing to say. */
   readonly outOfReach?: OutOfReach;

@@ -175,50 +175,81 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
      AND clockgrove.runtime_can_access(t, 'public_scene')
      AND clockgrove.runtime_space_caller(t, w, tl, played.space_id)
      AND played.payload ->> 'spaceId' = coalesce((
-       SELECT stood.room FROM (
-         (SELECT visit.partition_sequence,
-                 CASE WHEN visit.payload ->> 'kind' = 'left' THEN NULL ELSE visit.payload ->> 'spaceId' END AS room
-            FROM clockgrove.events AS visit
-            JOIN clockgrove.world_memberships AS m
-              ON (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id, m.membership_id, m.persona_id)
-               = (t, w, coalesce(cut.parent_timeline_id, tl), played.space_id, visit.principal_id,
-                  visit.attribution ->> 'worldMembershipId', visit.attribution ->> 'personaId')
-             AND clockgrove.membership_in_force(m)
-           WHERE (visit.tenant_id, visit.world_id, visit.partition_id, visit.space_id, visit.principal_id)
-               = (t, w, played.partition_id, played.space_id, clockgrove.runtime_principal_id())
-             AND visit.event_type = 'VisitorTransition' AND visit.privacy_class = 'public_scene'
-             AND visit.partition_sequence < played.partition_sequence
-             AND (visit.timeline_id = tl
-               OR (visit.timeline_id = cut.parent_timeline_id AND visit.partition_sequence <= cut.head_sequence))
-           ORDER BY visit.partition_sequence DESC LIMIT 1)
+       WITH RECURSIVE stood(persona_id, sequence, room) AS (
+         SELECT m.persona_id, placed.partition_sequence, placed.room
+           FROM clockgrove.world_memberships AS m
+          CROSS JOIN LATERAL (
+            SELECT visit.partition_sequence,
+                   CASE WHEN visit.payload ->> 'kind' = 'left' THEN NULL ELSE visit.payload ->> 'spaceId' END AS room
+              FROM clockgrove.events AS visit
+             WHERE (visit.tenant_id, visit.world_id, visit.partition_id, visit.space_id, visit.principal_id)
+                 = (t, w, played.partition_id, played.space_id, m.principal_id)
+               AND visit.attribution ->> 'worldMembershipId' = m.membership_id
+               AND visit.attribution ->> 'personaId' = m.persona_id
+               AND visit.event_type = 'VisitorTransition' AND visit.privacy_class = 'public_scene'
+               AND visit.partition_sequence < played.partition_sequence
+               AND (visit.timeline_id = tl
+                 OR (visit.timeline_id = cut.parent_timeline_id AND visit.partition_sequence <= cut.head_sequence))
+             ORDER BY visit.partition_sequence DESC LIMIT 1) AS placed
+          WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id)
+              = (t, w, coalesce(cut.parent_timeline_id, tl), played.space_id, clockgrove.runtime_principal_id())
+            AND clockgrove.membership_in_force(m)
          UNION ALL
-         -- Whoever bears a thing with others goes with it, though another of them led the way.
-         (SELECT borne.partition_sequence,
-                 (SELECT field #>> '{1,1}'
-                    FROM jsonb_array_elements(borne.members) AS member
-                    CROSS JOIN LATERAL jsonb_array_elements(
-                      CASE WHEN member ->> 0 = 'payload' THEN member #> '{1,1}' END) AS field
-                   WHERE field ->> 0 = 'spaceId')
-            FROM (SELECT visit.partition_sequence, m.persona_id, visit.payload #> '{kernelEvent,1}' AS members
-            FROM clockgrove.events AS visit
-            JOIN clockgrove.world_memberships AS m
-              ON (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id)
-               = (t, w, coalesce(cut.parent_timeline_id, tl), played.space_id, clockgrove.runtime_principal_id())
-             AND clockgrove.membership_in_force(m)
-           WHERE (visit.tenant_id, visit.world_id, visit.partition_id, visit.space_id)
-               = (t, w, played.partition_id, played.space_id)
-             AND visit.event_type = 'lift.carried' AND visit.privacy_class = 'public_scene'
-             AND visit.partition_sequence < played.partition_sequence
-             AND (visit.timeline_id = tl
-               OR (visit.timeline_id = cut.parent_timeline_id AND visit.partition_sequence <= cut.head_sequence))
-             ) AS borne
-           WHERE EXISTS (SELECT FROM jsonb_array_elements(borne.members) AS member
-                    CROSS JOIN LATERAL jsonb_array_elements(
-                      CASE WHEN member ->> 0 = 'payload' THEN member #> '{1,1}' END) AS field
-                    CROSS JOIN LATERAL jsonb_array_elements(
-                      CASE WHEN field ->> 0 = 'bearers' THEN field #> '{1,1}' END) AS bearer
-                    CROSS JOIN LATERAL jsonb_array_elements(bearer -> 1) AS named
-                   WHERE named ->> 0 = 'personaId' AND named #>> '{1,1}' = borne.persona_id)
-           ORDER BY borne.partition_sequence DESC LIMIT 1)) AS stood
-        ORDER BY stood.partition_sequence DESC LIMIT 1), played.space_id)
+         -- Whoever bears a thing with others goes with it, though another of them led the way: but only
+         -- from the room it left, since someone else may use their persona there.
+         SELECT stood.persona_id, borne.partition_sequence, borne.room
+           FROM stood
+          CROSS JOIN LATERAL (
+            SELECT lift.partition_sequence, carried.room
+              FROM clockgrove.events AS lift
+             CROSS JOIN LATERAL (
+               SELECT max(field #>> '{1,1}') FILTER (WHERE field ->> 0 = 'fromSpaceId') AS origin,
+                      max(field #>> '{1,1}') FILTER (WHERE field ->> 0 = 'spaceId') AS room
+                 FROM jsonb_array_elements(lift.payload #> '{kernelEvent,1}') AS member
+                CROSS JOIN LATERAL jsonb_array_elements(
+                  CASE WHEN member ->> 0 = 'payload' THEN member #> '{1,1}' END) AS field) AS carried
+             WHERE (lift.tenant_id, lift.world_id, lift.partition_id, lift.space_id)
+                 = (t, w, played.partition_id, played.space_id)
+               AND lift.event_type = 'lift.carried' AND lift.privacy_class = 'public_scene'
+               AND lift.partition_sequence > stood.sequence
+               AND lift.partition_sequence < played.partition_sequence
+               AND (lift.timeline_id = tl
+                 OR (lift.timeline_id = cut.parent_timeline_id AND lift.partition_sequence <= cut.head_sequence))
+               AND carried.origin = stood.room
+               AND EXISTS (SELECT FROM jsonb_array_elements(lift.payload #> '{kernelEvent,1}') AS member
+                 CROSS JOIN LATERAL jsonb_array_elements(
+                   CASE WHEN member ->> 0 = 'payload' THEN member #> '{1,1}' END) AS field
+                 CROSS JOIN LATERAL jsonb_array_elements(
+                   CASE WHEN field ->> 0 = 'bearers' THEN field #> '{1,1}' END) AS bearer
+                 CROSS JOIN LATERAL jsonb_array_elements(bearer -> 1) AS named
+                 WHERE named ->> 0 = 'personaId' AND named #>> '{1,1}' = stood.persona_id)
+             ORDER BY lift.partition_sequence LIMIT 1) AS borne)
+       SELECT stood.room FROM stood ORDER BY stood.sequence DESC LIMIT 1), played.space_id)
 $$;
+
+-- The membership roles of the visitor whom `placed` last placed, while they may still visit: a thing may
+-- be kept from a role, and whoever bears it with others is judged by their own (issue 2183). On a branch
+-- they are those its cut captured. Answers only a world's step or a command's own check, and locks the
+-- membership, as `visitor_authorized` does.
+CREATE OR REPLACE FUNCTION clockgrove.placed_visitor_roles(t text, w text, tl text, p text, s text, placed text) RETURNS text[]
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH visit AS MATERIALIZED (
+    SELECT e.principal_id, e.attribution ->> 'worldMembershipId' AS membership_id, e.attribution ->> 'personaId' AS persona_id,
+           coalesce(l.parent_timeline_id, tl) AS live_id, l.kind, f.physical_members #> ARRAY[s, e.principal_id, 'roles'] AS captured
+      FROM clockgrove.timelines AS l
+      JOIN clockgrove.events AS e ON e.tenant_id = t AND e.world_id = w AND e.partition_id = p AND e.space_id = s
+       AND e.event_id = placed AND e.event_type = 'VisitorTransition'
+       AND e.timeline_id IN (tl, l.parent_timeline_id)
+      LEFT JOIN clockgrove.fork_manifests AS f ON f.tenant_id = t AND f.world_id = w
+       AND f.branch_timeline_id = tl AND f.parent_timeline_id = l.parent_timeline_id
+     WHERE t = clockgrove.runtime_tenant_id() AND (l.tenant_id, l.world_id, l.timeline_id) = (t, w, tl)
+       AND clockgrove.visitor_authorized(t, w, tl, p, s, NULL, NULL, NULL, placed))
+  SELECT CASE WHEN visit.kind = 'branch' THEN ARRAY(SELECT jsonb_array_elements_text(visit.captured)) ELSE m.roles END
+    FROM visit
+    JOIN clockgrove.world_memberships AS m
+      ON (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id, m.membership_id, m.persona_id)
+       = (t, w, visit.live_id, s, visit.principal_id, visit.membership_id, visit.persona_id)
+   WHERE clockgrove.membership_in_force(m)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.placed_visitor_roles(text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.placed_visitor_roles(text,text,text,text,text,text) TO clockgrove_runtime;

@@ -1,9 +1,15 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   carriedAlong,
+  characterHolder,
   isBuiltInKind,
   isCharacter,
+  type Lift,
+  personaHolder,
+  sameHolder,
   type ThingWant,
   taskBodies,
+  type VisitorBody,
   type WorldEntity,
   type WorldState,
   withContents,
@@ -14,6 +20,7 @@ import {
   type ThingLookup,
   visitorItemById,
   type WorldSemanticEvent,
+  type WorldVisitors,
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import type { LivePartition } from "../live-partition.js";
@@ -153,6 +160,30 @@ function exceedsCeiling(
 /** Whether a character's act reads the bodies, hands and rooms of people, as a visitor's does. */
 export const actsAmongPeople = (type: string) =>
   ["character.go", "character.teach", "character.lift", "character.let-go"].includes(type);
+
+/**
+ * The visitors who may go along when `command` takes what several bear through a way, whoever of them
+ * leads: every body of each persona in the leader's lift. Whether they may go reads their roles.
+ */
+export function visitorsLed(
+  { type, attribution }: JournalExecuteRequest["command"],
+  lifts: readonly Lift[] = [],
+  { using }: Pick<WorldVisitors, "using">,
+): readonly VisitorBody[] {
+  const { personaId, effectiveActorId } = attribution;
+  const leader =
+    type === "visitor.move" && personaId
+      ? personaHolder(personaId)
+      : type === "character.go" && effectiveActorId
+        ? characterHolder(decodeOpaqueId(effectiveActorId, "ObjectId"))
+        : undefined;
+  if (leader === undefined) return [];
+  return lifts
+    .filter(({ up, bearers }) => up && bearers.some((one) => sameHolder(one, leader)))
+    .flatMap(({ bearers }) => bearers)
+    .flatMap((one) => (one.kind === "persona" ? using(one.personaId) : []))
+    .filter(({ spaceId }) => spaceId !== null);
+}
 
 /**
  * Whether an act that is no visitor's own reads who holds what: it could change what is in a visitor's

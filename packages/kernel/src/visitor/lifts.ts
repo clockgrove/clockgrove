@@ -1,4 +1,4 @@
-import type { ObjectId, SpaceId, SpatialFrameId } from "@clockgrove/contracts";
+import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   borneBy,
   type CharacterEventData,
@@ -12,6 +12,8 @@ import {
   personIn,
   sameHolder,
   standsIn,
+  type VisitorBody,
+  visitorKey,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -25,6 +27,7 @@ import {
   promisedDenial,
   staysInRoom,
 } from "./characters.js";
+import { commonsVisitorMap } from "./commons-map.js";
 import { tiredDenial, workDone } from "./know-how.js";
 import { bodyKind, peopleToLift, thingName, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
@@ -41,6 +44,9 @@ export type Lifter = Pick<Visitor, "roles" | "senses"> & {
   readonly person: Holder;
   readonly spaceId: SpaceId;
 };
+
+/** The roles of each visitor's membership, by `visitorKey`: a thing may be kept from a role. */
+export type VisitorRoles = Readonly<Record<string, readonly string[]>>;
 
 const refuse = <Code extends string>(code: Code, reason: string) =>
   ({ ok: false, code, reason }) as const;
@@ -69,12 +75,15 @@ function judge(
   action: MobilityAction,
   alongside: readonly ObjectId[] = [],
 ) {
-  const visitor = { spaceId, roles, presentPersonas: [], shared: [objectId], alongside };
+  const visitor = {
+    ...{ spaceId, roles, presentPersonas: [], shared: [objectId], alongside },
+    ...(senses && { senses }),
+  };
   if (person.kind === "persona")
     return decideVisitorMobility(
       policy,
       current,
-      { ...visitor, personaId: person.personaId, ...(senses && { senses }) },
+      { ...visitor, personaId: person.personaId },
       action,
     );
   const character = thingIn(current.state, person.objectId)!;
@@ -107,6 +116,32 @@ function unable(policy: InstalledMap, current: MobilityState, lifter: Lifter, ob
 
 const lifterOf = (person: Holder, spaceId: SpaceId): Lifter => ({ person, spaceId, roles: [] });
 
+/**
+ * Someone who has agreed to lift a thing `beside` another, or a character that one asks: they know of
+ * it though it was hidden, since nobody agrees to lift what they have not found or been shown.
+ */
+const knowing = (
+  person: Holder,
+  { spaceId, senses }: Lifter,
+  objectId: ObjectId,
+): Lifter & Required<Pick<Lifter, "senses">> => ({
+  ...lifterOf(person, spaceId),
+  senses: {
+    burning: senses?.burning ?? [],
+    crossings: [],
+    discoveries: [
+      {
+        kind: "discovered",
+        personaId:
+          person.kind === "persona"
+            ? person.personaId
+            : (person.objectId as string as WorldPersonaId),
+        objectId,
+      },
+    ],
+  },
+});
+
 /** The answer of the last who agrees: with them there are as many as it takes, and up it goes. */
 function agreeing(
   policy: InstalledMap,
@@ -115,7 +150,7 @@ function agreeing(
   lifter: Lifter,
 ) {
   const { objectId, people } = lift;
-  const { person, spaceId } = lifter;
+  const { person } = lifter;
   const answered: PersonEventData = {
     type: "lift.answered",
     payload: { objectId, person, agreed: true, others: lift.bearers },
@@ -124,7 +159,7 @@ function agreeing(
   if (bearers.length < people) return accepted([answered]);
   // Those who agreed before may have filled their hands, or worn themselves out, since.
   for (const other of lift.bearers)
-    if (unable(policy, current, lifterOf(other, spaceId), objectId))
+    if (unable(policy, current, knowing(other, lifter, objectId), objectId))
       return refuse(
         "not-ready",
         `${called(policy, other)} cannot lift ${thingName(policy, objectId)} as they are now.`,
@@ -141,9 +176,11 @@ function characterDeclines(
   policy: InstalledMap,
   current: MobilityState,
   character: WorldEntity,
+  /** The character, as it knows the thing it is asked to lift. */
+  lifter: Lifter,
   objectId: ObjectId,
 ) {
-  const { objectId: id, spaceId } = character;
+  const { objectId: id } = character;
   const who = personName(policy, id);
   const declined = (reason: string) => refuse("declined", reason);
   if (!mannerOf(policy, id)?.heeds?.includes("lift"))
@@ -154,7 +191,7 @@ function characterDeclines(
   if (busy) return declined(`${who} is ${busy}, and will not do that now.`);
   if (character.useCondition?.lead || character.containment?.containerId)
     return declined(`${who} is not free to.`);
-  const denied = unable(policy, current, lifterOf(characterHolder(id), spaceId), objectId);
+  const denied = unable(policy, current, lifter, objectId);
   if (denied === undefined) return undefined;
   return declined(
     denied.code === "tired"
@@ -177,7 +214,7 @@ export function decideLiftAsk(
   person: Holder,
 ) {
   const { state } = current;
-  const { person: by, spaceId } = lifter;
+  const { person: by, spaceId, roles } = lifter;
   if (sameHolder(by, person)) return refuse("same-person", "Choose someone else to lift with.");
   const open = openLifts(state).find((lift) => lift.objectId === objectId);
   const theirs = open?.bearers.some((one) => sameHolder(one, by));
@@ -190,7 +227,8 @@ export function decideLiftAsk(
       "already-asked",
       "Others are about to lift that. If they asked you, you could agree.",
     );
-  const denied = unable(policy, current, lifter, objectId);
+  const asker = theirs ? { ...lifter, ...knowing(by, lifter, objectId), roles } : lifter;
+  const denied = unable(policy, current, asker, objectId);
   if (denied) return denied;
   const people = peopleToLift(policy, objectId);
   const size = visitorFact(policy, objectId, "size");
@@ -198,7 +236,7 @@ export function decideLiftAsk(
     people < 2 ||
     (visitorFact(policy, objectId, "people") === undefined &&
       size !== "two-person" &&
-      aloneLifts(policy, current, lifter, objectId))
+      aloneLifts(policy, current, asker, objectId))
   )
     return refuse("one-is-enough", "You could lift that alone.");
   if (!standsIn(state, person, spaceId))
@@ -218,14 +256,10 @@ export function decideLiftAsk(
   };
   if (person.kind === "persona") return accepted([asked]);
   const character = thingIn(state, person.objectId)!;
-  const declined = characterDeclines(policy, current, character, objectId);
+  const shown = knowing(person, lifter, objectId);
+  const declined = characterDeclines(policy, current, character, shown, objectId);
   if (declined) return declined;
-  const agreed = agreeing(
-    policy,
-    current,
-    { objectId, people, bearers },
-    lifterOf(person, spaceId),
-  );
+  const agreed = agreeing(policy, current, { objectId, people, bearers }, shown);
   return agreed.ok ? accepted([asked, ...agreed.events]) : agreed;
 }
 
@@ -299,9 +333,13 @@ export function decideLiftDecline(
 }
 
 /** Letting go: what is borne is set down for all of them, and what was only agreed to is off for one. */
-export function decideLetGo(state: WorldState, person: Holder) {
+export function decideLetGo(
+  state: WorldState,
+  { person, spaceId }: Pick<Lifter, "person" | "spaceId">,
+) {
   const lift = liftOf(state, person);
-  if (lift === undefined)
+  // Another visitor with their persona may be lifting something elsewhere.
+  if (lift === undefined || thingIn(state, lift.objectId)?.spaceId !== spaceId)
     return refuse("not-together", "You are not lifting anything with anyone.");
   const { objectId, bearers, up } = lift;
   return accepted([
@@ -319,9 +357,18 @@ export function decideLetGo(state: WorldState, person: Holder) {
   ]);
 }
 
+/** The visitors with `person`'s persona in a room: all of them go with what the persona bears. */
+const bodiesIn = ({ visitors = [] }: WorldState, person: Holder, spaceId: SpaceId) =>
+  visitors.filter(
+    (body): body is VisitorBody =>
+      person.kind === "persona" && body.personaId === person.personaId && body.spaceId === spaceId,
+  );
+
 /**
  * Taking what several bear through a way: any of them may lead, and all go with it or nobody does.
- * Each is judged by their own body, with their share of it and what they hold besides.
+ * Each is judged by their own body, with their share of it and what they hold besides, and each
+ * visitor by their own ways and roles: nobody is taken where they could not go themselves. `policy` is
+ * the installed map, on which each visitor's own ways are laid here.
  */
 export function decideLiftCarried(
   policy: InstalledMap,
@@ -332,17 +379,24 @@ export function decideLiftCarried(
     readonly frameId: SpatialFrameId;
     readonly exit: string;
   },
+  /** Of every visitor who goes; one not among them may not go. */
+  rolesOf: VisitorRoles,
 ) {
   const { state, possessions } = current;
   const { person: by, spaceId: from } = lifter;
-  const lift = borneBy(state, by);
+  const lift = borneBy(state, by, from);
   if (lift === undefined)
     return refuse("not-together", "You are not lifting anything with anyone.");
   const { objectId, bearers } = lift;
   const frame = state.spatialFrames.find(({ frameId }) => frameId === crossing.frameId);
-  const exit = policy.spaces
-    .find(({ id }) => id === from)
-    ?.exits.find(({ name }) => name === crossing.exit);
+  const mapOf = (person: Holder) =>
+    person.kind === "persona"
+      ? commonsVisitorMap(policy, state.commons, person.personaId, state.simulationTime, from)
+      : policy;
+  const wayOn = (map: InstalledMap) =>
+    map.spaces.find(({ id }) => id === from)?.exits.find(({ name }) => name === crossing.exit);
+  const led = mapOf(by);
+  const exit = wayOn(led);
   if (frame === undefined || exit === undefined)
     return refuse("no-exit", "There is no such exit here.");
   const along = new Set<ObjectId>();
@@ -357,13 +411,28 @@ export function decideLiftCarried(
           : climbDenial(policy, character, exit);
       if (stays) return refuse("will-not-climb", stays);
     }
+    const map = person.kind === "persona" ? mapOf(person) : led;
+    const roles = [...(own ? lifter.roles : [])];
+    if (person.kind === "persona") {
+      const known = bodiesIn(state, person, from).map((body) => rolesOf[visitorKey(body)]);
+      // The same way may lead one of them elsewhere, or be shut to them.
+      const open = map.spaces.find(({ id }) => id === crossing.spaceId);
+      if (
+        wayOn(map)?.to !== crossing.spaceId ||
+        open === undefined ||
+        open.denyEntry !== undefined ||
+        known.some((each) => each === undefined)
+      )
+        return refuse("entry-denied", `${own ? "You" : who} may not go that way.`);
+      roles.push(...known.flatMap((each) => each ?? []));
+    }
     // What is borne counts as in the leader's hands, so what holds it here is asked once.
     const holding = own ? [...possessions, { objectId, holder: by }] : possessions;
     const others = bearers.filter((one) => one !== person).flatMap((one) => heldIn(current, one));
     const judged = judge(
-      policy,
+      map,
       { state, possessions: holding },
-      own ? lifter : lifterOf(person, from),
+      { ...(own ? lifter : lifterOf(person, from)), roles },
       objectId,
       { kind: "crossSpace", ...crossing },
       others,

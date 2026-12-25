@@ -53,11 +53,12 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
     const { act, policy, state, things } = scene;
     if (!policy.knowHow) return [];
     const self = personaHolder(act.personaId);
+    const teacher = { person: self, spaceId: act.spaceId };
     const lit = !visitorDark(policy, act.spaceId, state, act.senses);
     return [
       ...knownTo(policy, state, self).flatMap(({ id: knowHow, name }) =>
         othersIn(scene).flatMap((other) =>
-          decideTeaching(policy, state, self, knowHow, other.person).ok
+          decideTeaching(policy, state, teacher, knowHow, other.person).ok
             ? [
                 offer(
                   { kind: "teach", knowHow, to: other.id },
@@ -101,7 +102,14 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
     const learner = findPerson(act, knowing.to);
     if (!learner) return refused({ code: "not-present", reason: "That person is not here." });
     const who = learner.kind === "character" ? personName(policy, learner.objectId) : undefined;
-    const taught = decideTeaching(policy, state, self, knowing.knowHow, learner, who);
+    const taught = decideTeaching(
+      policy,
+      state,
+      { person: self, spaceId },
+      knowing.knowHow,
+      learner,
+      who,
+    );
     return taught.ok ? recordTold(act, taught.events) : refused(taught);
   },
 };

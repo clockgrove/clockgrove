@@ -4,6 +4,7 @@ import {
   type PersonEventData,
   personIn,
   sameHolder,
+  standsIn,
   type WorldState,
 } from "@clockgrove/domain";
 import type { VisitorMap } from "./map.js";
@@ -73,7 +74,8 @@ export function workedOut(
 export function decideTeaching(
   policy: PeopleMap,
   state: People,
-  teacher: Holder,
+  /** Who teaches, and the room they do it in: of two visitors with one persona, the one who acts. */
+  { person: teacher, spaceId }: { readonly person: Holder; readonly spaceId: string },
   knowHow: string,
   learner: Holder,
   /** What the teacher calls the learner, as a sentence begins with it. */
@@ -81,7 +83,7 @@ export function decideTeaching(
 ) {
   const from = personIn(state, teacher);
   const to = personIn(state, learner);
-  if (from === undefined || to === undefined || to.spaceId !== from.spaceId)
+  if (from === undefined || to === undefined || !standsIn(state, learner, spaceId))
     return refuse("not-present", `${who} is not here.`);
   if (sameHolder(teacher, learner)) return refuse("same-person", "Choose someone else to teach.");
   if (!policy.knowHow?.some(({ id }) => id === knowHow) || !from.knowHow?.includes(knowHow))

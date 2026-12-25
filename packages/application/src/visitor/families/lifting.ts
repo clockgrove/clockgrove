@@ -135,7 +135,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const { state, current } = act;
     const lifter = lifterOf(act);
     if (lifting.kind === "let-go") {
-      const free = decideLetGo(state, lifter.person);
+      const free = decideLetGo(state, lifter);
       return free.ok ? recordTold(act, free.events) : refused(free);
     }
     const found = findOperands(act, lifting.objectId);

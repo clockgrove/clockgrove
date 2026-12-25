@@ -100,23 +100,21 @@ export const characterHolder = (objectId: ObjectId): Holder => ({ kind: "charact
 const includes = (people: readonly Holder[], person: Holder) =>
   people.some((one) => sameHolder(one, person));
 
-/** Someone's own facts and where they stand; undefined for one who is dead or not in the world. */
+/**
+ * Someone's own facts; undefined for one who is dead or not in the world. Where a visitor stands is
+ * no part of them: two visitors with one persona may stand in two rooms (`standsIn`).
+ */
 export function personIn(
   { entities, visitors }: Pick<WorldState, "entities" | "visitors">,
   person: Holder,
-): (PersonFacts & { readonly spaceId: SpaceId }) | undefined {
+): PersonFacts | undefined {
   if (person.kind === "character") {
     const entity = findEntity(entities, person.objectId);
     return isCharacter(entity) ? entity : undefined;
   }
-  const bodies = (visitors ?? []).filter(
-    (body): body is VisitorBody & { readonly spaceId: SpaceId } =>
-      body.personaId === person.personaId && body.spaceId !== null,
-  );
-  // Of two visitors with one persona, the one who moved last says where the persona is.
-  return bodies.reduce<(typeof bodies)[number] | undefined>(
-    (last, body) => (last === undefined || body.turn > last.turn ? body : last),
-    undefined,
+  // Every body of a persona has the same facts.
+  return visitors?.find(
+    ({ personaId, spaceId }) => personaId === person.personaId && spaceId !== null,
   );
 }
 
@@ -126,11 +124,12 @@ export function standsIn(
   person: Holder,
   spaceId: string,
 ): boolean {
-  return person.kind === "character"
-    ? personIn(state, person)?.spaceId === spaceId
-    : (state.visitors ?? []).some(
-        (body) => body.personaId === person.personaId && body.spaceId === spaceId,
-      );
+  if (person.kind === "persona")
+    return (state.visitors ?? []).some(
+      (body) => body.personaId === person.personaId && body.spaceId === spaceId,
+    );
+  const entity = findEntity(state.entities, person.objectId);
+  return isCharacter(entity) && entity.spaceId === spaceId;
 }
 
 /**
@@ -151,13 +150,22 @@ export function openLifts(
   });
 }
 
-/** What someone bears with others now, if they do. */
+/**
+ * What someone bears with others now, if they do. `spaceId` is where a visitor stands: another with
+ * their persona may bear something elsewhere, which is not theirs to take along or let go of.
+ */
 export function borneBy(
   state: Pick<WorldState, "entities" | "visitors" | "lifts">,
   person: Holder,
+  spaceId?: string,
 ): Lift | undefined {
   if (state.lifts === undefined) return undefined;
-  return openLifts(state).find(({ up, bearers }) => up && includes(bearers, person));
+  return openLifts(state).find(
+    ({ objectId, up, bearers }) =>
+      up &&
+      includes(bearers, person) &&
+      (spaceId === undefined || findEntity(state.entities, objectId)?.spaceId === spaceId),
+  );
 }
 
 /** Whether `objectId` is in the hands of several people now. */
@@ -203,10 +211,18 @@ function withLifts(state: WorldState, lifts: readonly Lift[]): WorldState {
   return { ...rest, lifts: [...lifts].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)) };
 }
 
-/** The state once someone went away or a thing is gone: whatever they were lifting lies where it is. */
+/**
+ * The state once someone went away or a thing is gone: whatever they were lifting lies where it is.
+ * What a persona lifts where `others`, visitors who have it too, still stand is lifted on.
+ */
 export function withoutLiftsOf(
   state: WorldState,
-  gone: { readonly person: Holder } | { readonly objectId: string },
+  gone:
+    | {
+        readonly person: Holder;
+        readonly others?: readonly { readonly spaceId: SpaceId | null }[];
+      }
+    | { readonly objectId: string },
 ): WorldState {
   if (state.lifts === undefined) return state;
   if ("objectId" in gone)
@@ -215,6 +231,8 @@ export function withoutLiftsOf(
       state.lifts.filter(({ objectId }) => objectId !== gone.objectId),
     );
   const left = state.lifts.flatMap((lift): Lift[] => {
+    const room = gone.others?.length && findEntity(state.entities, lift.objectId)?.spaceId;
+    if (room && gone.others?.some(({ spaceId }) => spaceId === room)) return [lift];
     if (includes(lift.bearers, gone.person)) return [];
     return [{ ...lift, asked: lift.asked.filter((one) => !sameHolder(one, gone.person)) }];
   });
