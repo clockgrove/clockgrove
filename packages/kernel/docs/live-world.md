@@ -88,6 +88,7 @@ restarts only. PostgreSQL stores these rows, with the header in the partition's 
   | `lineage` | `lifecycle.lineage` | `objectId` |
   | `asset-binding` | `assetBindings` | `bindingId` |
   | `surface-carried` | `surfaces.carried` | `JSON.stringify([objectId, channel])` |
+  | `visitor` | `visitors` | `JSON.stringify([principalId, worldMembershipId, personaId])` |
 
 - One header row, `world`/`header`, holds the rest of the state, the tables its collections went
   to (`rowed`), and which of them a policy orders (`ordered`): those whose items are not in

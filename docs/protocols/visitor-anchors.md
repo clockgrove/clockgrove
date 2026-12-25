@@ -6,19 +6,25 @@ Trusted composition supplies the installed visitor policy and its pack content h
 The world's live partition remains the journal route, independent of the visitor entry space. The anchor can change without a physical avatar,
 a partition migration or a change to the kernel revision.
 
-After receipt lookup the journal checks the live membership and persona under lock, then reads
-the most recent `VisitorTransition` for that principal, membership and persona in the partition.
+Where a visitor stands, what they found and the ways they went are their own row of the world's
+state (`WorldState.visitors`), keyed by principal, membership and persona. Who holds a thing
+(`heldBy`) and whether it burns (`burning`) are facts of the thing. `recordVisitorFacts` writes them
+from the act's own events, live and in every replay, so one fingerprint covers them; the revision
+counts only physical changes. Every reader takes a visitor from that state.
+
+After receipt lookup the journal checks the live membership and persona under lock, then takes
+the visitor's row from the locked state.
 An open continuation blocks visitor actions, including on a paused [clock](../world-and-play.md#time). On a running clock
 the client command probes for pending boundaries before stamping the transition and receipt
-at earned time. This control event leaves the physical state and its replay hash unchanged.
+at earned time. This control event changes the visitor's row alone, not the revision.
 The journal finalizes the authority decision after evaluating entry under the anchor lock.
 A policy refusal records a denial with reason code `entry-denied` and retains the authored
 explanation on the receipt. A missing exit is an action error under an allow decision.
 Each accepted change records the kernel's join or move fact with the command's attribution
 and authority decision. Resuming commits an eventless receipt. An unknown exit or a policy
 denial records a rejected receipt with a reason and leaves the anchor untouched.
-`replayVisitorAnchor` folds that same scoped history through an inclusive partition sequence.
-It checks payload hashes and continuity without consulting today's exit map.
+Replay to an earlier sequence gives the visitors of that moment. It checks payload hashes and
+continuity without consulting today's exit map.
 
 ## Room speech
 
@@ -26,8 +32,7 @@ After joining, send `visitor.say` or `visitor.emote` with `{schemaVersion: 1, te
 For `visitor.whisper`, add `recipient: {kind: "persona", personaId: string}` or
 `recipient: {kind: "character", characterId: string}`.
 Text must be well-formed Unicode, nonblank, free of NUL and at most 512 UTF-16 code units.
-Under the gift lock, the journal checks the latest transition per principal and
-membership for the recipient persona. Exactly one authorized match must be in the
+Under the gift lock, the journal checks each visitor row of the recipient persona. Exactly one authorized match must be in the
 speaker's room. A character recipient must be an active conversation character in the
 speaker's room. Missing, ambiguous or self-addressed targets return `absent` without an event.
 
@@ -221,9 +226,8 @@ The journal checks membership roles under lock. A mobility decision records
 the affected objects, action and ordered policy bindings in its inputs, including
 policy refusals. A committed `visitor.mobility` event advances the physical
 revision once. Replay applies the recorded parent change or destination frame
-without consulting new policy. The latest non-crossing event for an object at a
-partition sequence determines its inventory holder. `currentVisitorInventory`
-lists only the authorized persona's directly held objects at that cut.
+without consulting new policy. The same event says who holds the
+object from then on, which the object's own row keeps.
 
 ## Visitor inventory
 
@@ -396,11 +400,10 @@ while envelope attribution stays with the actor. The hearing's
 event ID can be cited by later rules.
 
 Both private types are `operator_evidence` and unavailable to actor subscriptions.
-The trusted reader supplies the three event types in partition order through the
-authorized timeline cut to `replayVisitorSenses` with the authenticated identity.
-Replay checks private payload hashes and folds crossings and discoveries only for
-that principal, membership and persona. Burning lights are shared. The trusted
-reader retains all hearings for citation without rerunning decisions or delivery.
+The world's state holds what each says was found, lit or put out, and `sensesOf` gives
+one visitor their own crossings and discoveries with the flames everyone shares. A server
+that folds a public record reads the finds beside it and never sends them on. Hearings
+stay journal evidence, which `decodeVisitorHearing` checks by its payload hash.
 Use `visitorSoundChanges` for the authorized visitor’s feed and Why. It returns
 the recorded text, kind, event ID, causing command ID and act, omitting the
 sound's internal ID, room and identities. The application journey in
@@ -430,12 +433,11 @@ hearing. Reading the list leaves it intact. This grants no inspector access.
 In darkness look returns `Darkness`, `It is too dark to see.` and empty exits
 and entities. Inventory uses the same public handles and lit groups as movement.
 
-Under the command lock, the visitor adapter selects the last transition per
-principal, membership and persona and checks each listener with `visitor_authorized`.
+Under the command lock, the visitor adapter takes every visitor from the locked state
+and checks each listener with `visitor_authorized`.
 The application adjusts the moving listener’s room before settling the act.
 The historical reader checks the requesting visitor under their own ceiling.
-The locked step replays personal transitions, discoveries and shared flames.
-The historical reader also verifies and projects `visitor.hearing` records in
+The historical reader verifies and projects `visitor.hearing` records in
 partition order, limiting parent history to the fork cut and historical reads to
 the requested sequence. Flames are shared. Discoveries, crossings and projected
 sound changes belong to the authenticated identity.
