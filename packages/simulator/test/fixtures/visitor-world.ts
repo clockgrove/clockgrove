@@ -348,3 +348,37 @@ export async function buildHeldWorldSource(): Promise<FixtureSource> {
   }
   return source;
 }
+
+/**
+ * The perception variant whose glass is the keeper's and can be carried. The keeper calls out the name of
+ * each act its rule about it matches, and the pilot, next door, would say so of anything picked up.
+ */
+export async function buildActsWorldSource(): Promise<FixtureSource> {
+  const source = await buildVisitorWorldSource(true);
+  const { manifest, resources } = source;
+  const write = async (path: string, value: unknown) => {
+    resources[path] = encodeResource(value);
+    return { path, version: 1, sha256: await sha256Hex(resources[path]) };
+  };
+  const visitors = decodeResource(resources["policies/visitors.json"]!, "policies/visitors.json") as Json;
+  visitors.mobility.archetypes.push({ id: "beacon.glass-kind", mobility: "world" });
+  Object.assign(manifest.policies.find((item: Json) => item.path === "policies/visitors.json"), await write("policies/visitors.json", visitors));
+  const belongings = [{ objectId: "beacon.glass", ownerId: "beacon.master" }];
+  manifest.policies.push({ id: "beacon.deeds", ...(await write("policies/deeds.json", { type: "clockgrove.deed-policy", schemaVersion: 1, belongings })) });
+  for (const { path } of manifest.rules) delete resources[path];
+  manifest.rules = [];
+  for (const [characterId, act, aboutId] of [
+    ["beacon.master", "gave", "beacon.master"],
+    ["beacon.master", "took", "beacon.master"],
+    ["beacon.master", "returned", "beacon.master"],
+    ["beacon.master", "picked-up", null],
+    ["beacon.master", "put-down", null],
+    ["beacon.master", "put-away", "beacon.chest"],
+    ["beacon.pilot", "picked-up", null],
+  ] as const) {
+    const rule = answer(characterId, "sight", "visitor.mobility", aboutId, "character.call", { text: act });
+    const id = `${characterId}-${act}`;
+    manifest.rules.push({ id, ...(await write(`rules/${id}.json`, { ...rule, id, trigger: { ...rule.trigger, act } })) });
+  }
+  return source;
+}

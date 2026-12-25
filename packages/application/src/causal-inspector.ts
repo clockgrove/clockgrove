@@ -22,7 +22,6 @@ import {
   decodeCanonicalNode,
   encodeCanonicalNode,
 } from "./canonical-node.js";
-import { tellsHoldings } from "./holdings-read.js";
 import type { JournalRangeReader, StoredEvent } from "./journal-reader.js";
 import { type PartitionReplayPorts, replayReached, replayToSequence } from "./partition-replay.js";
 import type {
@@ -374,11 +373,7 @@ export async function inspectCommand(
   // others only through the perception feed's room, darkness and modality checks, and the belief
   // behind an act only through its actor's private cognition.
   const shown = events.map((event) => withoutActBelief(visitorReceipt(event)));
-  // What an owner's own read of the hands told them is read again only by another, recorded read.
-  const withheld =
-    shown.some((event, index) => event !== events[index]) ||
-    namesActBelief(result) ||
-    tellsHoldings(result);
+  const withheld = shown.some((event, index) => event !== events[index]) || namesActBelief(result);
   const traces = scene ? retainedTraces(commandId, receipt.result) : undefined;
   return {
     evidence: COMMAND_VIEW_EVIDENCE,

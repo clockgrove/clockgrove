@@ -900,6 +900,7 @@ export function packDirectory(name: string): string {
     name === "fixture+recordings" ||
     name === "fixture+bell" ||
     name === "fixture+held" ||
+    name === "fixture+acts" ||
     name === "fixture+irreversible"
     ? "fixture"
     : (PACK_VARIANTS[name]?.base ?? name);
@@ -1051,11 +1052,15 @@ export async function testWorld(name = "fixture") {
               ? await (
                   await import("../../../packages/simulator/test/fixtures/visitor-world.js")
                 ).buildHeldWorldSource()
-              : variant !== undefined
-                ? await variantSource(variant)
-                : (sdkSource(
-                    await readPackDirectory(resolve(REPO_ROOT, "worlds", name)),
-                  ) as PackSource),
+              : name === "fixture+acts"
+                ? await (
+                    await import("../../../packages/simulator/test/fixtures/visitor-world.js")
+                  ).buildActsWorldSource()
+                : variant !== undefined
+                  ? await variantSource(variant)
+                  : (sdkSource(
+                      await readPackDirectory(resolve(REPO_ROOT, "worlds", name)),
+                    ) as PackSource),
   );
   if (world.behavior === null) throw new Error(`worlds/${name} has no behavior policy`);
   return { ...world, behavior: world.behavior };

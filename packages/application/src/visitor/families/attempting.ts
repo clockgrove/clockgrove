@@ -756,7 +756,8 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       });
       if (warned) return { ...warned, referee: settled.evidence };
     }
-    const deed = transition && deedOfUse(act, { ...transition, use: "strike" });
+    const deed =
+      transition && deedOfUse({ ...act, after: settled.state }, { ...transition, use: "strike" });
     const payload = { ...publicVisitorRefereePayload(settled), ...(deed && { deed }) };
     const lifecycle = transition?.killed
       ? refereeDeathEvents(act, context.current.state, settled.state, transition.targetId)

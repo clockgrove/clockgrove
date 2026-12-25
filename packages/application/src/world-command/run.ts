@@ -4,6 +4,7 @@ import {
   type BeliefPolicy,
   executeWorldKernel,
   gamesMayStop,
+  type HoldingsRead,
   holdingsRead,
   learningOn,
   perceptionIdOf,
@@ -64,6 +65,9 @@ export async function runWorldCommand(
     authorityDecision.outcome === "allow" && isVisitorCommand(command.type)
       ? admitVisitorAct(request, ports.visitors)
       : undefined;
+  const { perceived: perceivable } = visit?.family ?? {};
+  // Whether residents perceive what the visitor does by this command.
+  const seen = perceivable === true || perceivable?.includes(command.type) === true;
   const kernel = ports.kernel ?? executeWorldKernel;
   const readsHoldings = command.type === READ_HOLDINGS;
   const behavior =
@@ -104,9 +108,7 @@ export async function runWorldCommand(
       ? ports.behavior.visitorPolicyFor
       : undefined;
   const perceives =
-    behavior === undefined
-      ? games
-      : visit === undefined || visit.family.perceived || games?.games?.length;
+    behavior === undefined ? games : visit === undefined || seen || games?.games?.length;
   const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
   const mayStop = gamesMayStop(games?.games) && (await ports.mayStop?.()) === true;
   const beliefs =
@@ -126,7 +128,7 @@ export async function runWorldCommand(
   // A decision reads its actor's learned cognition only in a world whose declared actors learn: one
   // that declares perception and does not opt out of learning. The playground declares no perception.
   const learners =
-    behavior === undefined || beliefs === undefined || (visit && !visit.family.perceived)
+    behavior === undefined || beliefs === undefined || (visit && !seen)
       ? []
       : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
   const journalRequest: JournalExecuteRequest = {
@@ -142,6 +144,7 @@ export async function runWorldCommand(
         ? null
         : { status: "denied", reasonCode: authorityDecision.reasonCode },
     projectionDelta: null,
+    ...(request.writing && { writing: request.writing }),
   };
   const fields = command.payload;
   const recipientId = command.attribution.effectiveActorId;
@@ -177,6 +180,7 @@ export async function runWorldCommand(
     ports.utilityRun && ports.journal.recordUtilityAnswer && behavior?.policy.utility
       ? ports.utilityRun(behavior.policy.utility)
       : undefined;
+  let told: HoldingsRead | undefined;
   const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
@@ -222,17 +226,14 @@ export async function runWorldCommand(
           return settled(appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl));
         }
         if (readsHoldings) {
-          // A read is on record and moves nothing: no game or hand is settled by it.
+          // A read is on record and moves nothing: no game or hand is settled by it. What it tells
+          // is for this answer alone, and is never stored.
+          told = holdingsRead(games?.holdings, headOf(locked).privateHoldings);
           const { after: _after, ...read } = appendControl(
             journalRequest,
             locked,
             HOLDINGS_READ,
             {},
-            {
-              receipt: {
-                holdings: holdingsRead(games?.holdings, headOf(locked).privateHoldings),
-              },
-            },
           );
           return read;
         }
@@ -251,7 +252,7 @@ export async function runWorldCommand(
           kernel,
           locked,
           request.runAt,
-          visit === undefined || visit.family.perceived ? perceived : undefined,
+          visit === undefined || seen ? perceived : undefined,
           folded.cognition,
           request.ruleFiringId && {
             id: request.ruleFiringId,
@@ -327,10 +328,11 @@ export async function runWorldCommand(
     return runWorldCommand(request, ports, ruleControl, changesetId, goneThing, {
       policy: await ports.behavior.visitorPolicyFor?.(),
     });
+  const value = restoreWorldCommandValue(result.value);
   return {
     commandId: command.commandId,
     outcome: result.outcome === "rejected" ? "rejected" : "committed",
-    value: restoreWorldCommandValue(result.value),
+    value: told && value.status === "committed" ? { ...value, holdings: told } : value,
     events: result.events,
   };
 }

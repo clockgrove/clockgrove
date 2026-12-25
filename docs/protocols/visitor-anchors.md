@@ -34,7 +34,8 @@ needs no `expected.partitionRevision`.
 
 Everything the visitor holds is first put down where they stand, whatever the pack's mobility
 bindings say about dropping: one ordinary `drop` in a `visitor.mobility` event for each thing held,
-with no policy versions. What a thing contains stays in it. Then one `VisitorTransition` records
+with no policy versions. Those near [see each](../../packages/kernel/docs/visitor-acts.md). What a
+thing contains stays in it. Then one `VisitorTransition` records
 `{kind: "left", spaceId, arrivals: [], departures}`, where `spaceId` is the place they left. The
 receipt has no `visitorSpaceId`.
 
@@ -421,8 +422,8 @@ no, and one thing out of several, such as what a sound is aimed at, by its place
 none. The act's ordinary rules then judge the result. Words that leave a part out are refused with
 `no-effect` and a reason asking for it, as is an amount with more digits than the act could take.
 
-An attempt in words alone is kept as an id: its sentence waits in `media_writings` until it is
-settled, and the authority decision then records it. A sentence that becomes
+An attempt in words alone is kept as an id: its sentence goes to the place's owner beside the
+command, and the authority decision then records it. A sentence that becomes
 [writing on a brought thing](media-desk.md#writing-on-it-tearing-it-up-and-answering-it) is never
 recorded: the choice says only where in it the writing stands, and `<attempt>:act` is a
 `visitor.write` whose words are screened, kept and erased as a named one's. The id is made

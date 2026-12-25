@@ -2,7 +2,8 @@
 // test-seconds: 40
 // test-claim: In a town, a recorded holdings playtest passes with its own inputs; a hand and a role are
 //  dealt to their holder alone, marked private in their answers and found in no other guest's, no
-//  model prompt, no gazette and no public row; and the owner reads every hand on record.
+//  model prompt, no gazette and no public row; and the owner reads every hand on record, afresh each
+//  time, and nothing once they may not.
 // test-reason: Only the served world shows every place a hidden piece could leak to.
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -286,8 +287,12 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       expect(found(prompts)).toEqual([]);
 
       // The owner's own command reads every hand and pile, and the journal says that they did.
-      const command = async (credential: string, type: string) => {
-        const commandId = crypto.randomUUID();
+      const issuedAt = new Date().toISOString();
+      const command = async (
+        credential: string,
+        type: string,
+        commandId: string = crypto.randomUUID(),
+      ) => {
         const { spaceId: _space, ...target } = scope as typeof world.scope;
         const body = {
           schemaVersion: 1,
@@ -295,7 +300,7 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
           type,
           target: { version: 1, ...target, kind: "world", id: target.worldId },
           expected: {},
-          issuedAt: new Date().toISOString(),
+          issuedAt,
           context: { version: 1, correlationId: commandId, requestId: commandId },
           attribution: { effectiveActorId: world.owner.principalId, causalRootActionId: commandId },
           payload: { schemaVersion: 1 },
@@ -336,7 +341,50 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
         await sql(`SELECT string_agg(principal_id || payload::text, ',') FROM clockgrove.events
           WHERE event_type='HoldingsRead'`),
       ).toBe(`${world.owner.principalId}{}`);
-      // An inspector is shown that it was read, never again what it said.
+      // The same bytes again are read afresh: a card passed since is in its new hand.
+      const [given] = (await holding(bo)).pieces.filter(({ id }) => !id.startsWith("secret-"));
+      const gift = { kind: "pass", pieceId: given!.id, personId: cal.personaId };
+      expect(await act(bo, gift)).toMatchObject(done);
+      const again = () => command(world.owner.credential, "ReadHoldings", read.commandId);
+      const calHolds = async () => {
+        const { status, text } = await again();
+        expect(status).toBe(200);
+        const { value } = decodeCanonicalNode(JSON.parse(text)) as any;
+        const { hands } = value.holdings.find((deck: any) => deck.holding === "hand");
+        return hands
+          .find((hand: any) => hand.personaId === cal.personaId)
+          .pieces.map(({ id }: Piece) => id);
+      };
+      expect(await calHolds()).toContain(given!.id);
+      // Whoever has lost the grant, the ceiling or the ownership since is refused, and told no more
+      // than one who never read.
+      const member = `principal_id='${world.owner.principalId}'`;
+      await sql(`CREATE TABLE public.kept_member AS
+        SELECT * FROM clockgrove.world_memberships WHERE ${member}`);
+      const lost = [
+        "grants=array_remove(grants,'runtime:world-inspect')",
+        `privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}'`,
+        "roles=array_replace(roles,'owner','member')",
+      ];
+      for (const loss of lost) {
+        await sql(`UPDATE clockgrove.world_memberships SET ${loss} WHERE ${member}`);
+        const [repeated, fresh] = [
+          await again(),
+          await command(world.owner.credential, "ReadHoldings"),
+        ];
+        expect([loss, repeated.status, found(repeated.text)]).toEqual([loss, 403, []]);
+        expect(repeated.text).toBe(fresh.text);
+        await sql(`UPDATE clockgrove.world_memberships AS member
+          SET grants=kept.grants, privacy_ceiling=kept.privacy_ceiling, roles=kept.roles
+          FROM public.kept_member AS kept
+          WHERE (member.tenant_id,member.world_id,member.timeline_id,member.space_id,member.principal_id)
+            =(kept.tenant_id,kept.world_id,kept.timeline_id,kept.space_id,kept.principal_id)`);
+      }
+      expect(await calHolds()).toContain(given!.id);
+      expect(
+        await sql("SELECT count(*) FROM clockgrove.events WHERE event_type='HoldingsRead'"),
+      ).toBe("1");
+      // An inspector is shown that it was read, never what it said.
       const chain = await post(
         "/v1/runtime/causal-chain",
         { schemaVersion: 1, ...scope, commandId: read.commandId },
@@ -361,8 +409,8 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       expect(replayed.replay).toMatchObject({ status: "replayed", matchesLive: true });
       expect(found(replayed)).toEqual([]);
 
-      // Nor is it anywhere in the database, graph and memories included, beyond the private events, the
-      // state itself and the receipt of the owner's read.
+      // Nor is it anywhere in the database, graph and memories included, beyond the private events and
+      // the state itself.
       const tables = JSON.parse(
         await sql(`SELECT json_agg(DISTINCT format('%I.%I', table_schema, table_name))
           FROM information_schema.tables
@@ -370,7 +418,6 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       ) as string[];
       const known: Record<string, string> = {
         "clockgrove.events": "event_type<>'visitor.holding'",
-        "clockgrove.command_receipts": `command_id<>'${read.commandId}'`,
       };
       const holds = await sql(
         tables

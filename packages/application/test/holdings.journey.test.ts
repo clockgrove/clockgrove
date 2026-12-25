@@ -3,7 +3,7 @@
 // test-claim: A world deals a hand from its named random stream to whoever is in it and to a game's
 //  players, takes a leaver's back under the pile and puts an ended game's away, live or decoded; a
 //  game may score or end on a piece in the act that deals it; each move is one private event a replay
-//  folds to the same state; and an owner's read says every hand, is recorded without one and settles
+//  folds to the same state; and an owner's read says every hand, is stored without one and settles
 //  nothing.
 import { createWorldState, type HoldingFact, type WorldState } from "@clockgrove/domain";
 import {
@@ -126,6 +126,7 @@ function world(isLive: boolean) {
     0n,
   );
   let append!: WorldCommandAppend;
+  let answer!: Awaited<ReturnType<typeof executeWorldCommand>>;
   const policy = { spaces: [{ id: spaceId, exits: [] }], entities: [], games, holdings };
   const ports = {
     behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => policy },
@@ -160,7 +161,7 @@ function world(isLive: boolean) {
   const act = async (who: Person, type: string, payload: object = {}) => {
     const visits = type.startsWith("visitor.");
     const person = { callerKind: "person", authentication: { method: "issuer-token" } };
-    await executeWorldCommand(
+    answer = await executeWorldCommand(
       {
         ...request,
         trustedWallTime: () => 0n,
@@ -196,6 +197,7 @@ function world(isLive: boolean) {
   };
   return {
     act,
+    answered: () => answer.value,
     commons: async (who: Person, action: object) => {
       const { stableResult, events } = await act(who, "visitor.commons", { action });
       const { status, refusal } = stableResult as { status: string; refusal?: { code: string } };
@@ -219,13 +221,13 @@ const moved = (events: WorldCommandAppend["events"]) =>
   });
 
 it.each([true, false])("deals, returns and puts away what is held unseen (live %s)", async (on) => {
-  const { act, commons, head, of, drawn } = world(on);
+  const { act, answered, commons, head, of, drawn } = world(on);
   // The shuffle is the named stream's own next draws, and leaves the stream where it stopped.
   const ids = hand.pieces.map(({ id }) => id);
   // A read before anything is dealt deals nothing.
   const early = await act(ada, "ReadHoldings");
   expect(early.events.map(({ type }) => type)).toEqual(["HoldingsRead"]);
-  expect(early.stableResult).toMatchObject({ holdings: [] });
+  expect(answered()).toMatchObject({ holdings: [] });
   expect(early).not.toHaveProperty("after");
   expect(head()).not.toHaveProperty("privateHoldings");
   const { order, randomState } = shuffleNamedRandomStream(random, stream, ids);
@@ -287,7 +289,8 @@ it.each([true, false])("deals, returns and puts away what is held unseen (live %
   const read = await act(ada, "ReadHoldings");
   expect(read.events.map(({ type, payload }) => [type, payload])).toEqual([["HoldingsRead", {}]]);
   const named = (all: readonly string[]) => all.map((id) => ({ id, name: id.toUpperCase() }));
-  expect(read.stableResult).toMatchObject({
+  expect(read.stableResult).not.toHaveProperty("holdings");
+  expect(answered()).toMatchObject({
     holdings: [
       {
         holding: "hand",

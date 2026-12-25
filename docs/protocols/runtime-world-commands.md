@@ -64,7 +64,9 @@ the world's owner (role `owner`, never an actor or system identity) with `runtim
 `operator_evidence` ceiling. Its result's `value.holdings` lists every deck of
 [private holdings](../../packages/domain/docs/private-holdings.md) with its hands and pile, by piece
 `id` and `name`. It changes nothing in the world, settles no game or hand, commits one `HoldingsRead` event naming who read
-them, and works while the world is paused. The causal inspector shows that event but withholds the result.
+them, and works while the world is paused. The receipt keeps the revision read, never the holdings. Every
+request is authorized first, a repeated one too: a refusal is not stored and does not tell of an earlier
+read, and an owner who repeats one is told the holdings as they are then, with no second event.
 
 ## Timeline clock controls
 
@@ -178,12 +180,23 @@ databases, issuer settings and keys, and token. An entry lives until the earlier
 expiry and 30 seconds; an isolate keeps at most 1,000. A provider refusing every token remembers
 nothing.
 
-Each act's `prepare` reads the caller's `clockgrove.caller_membership_stamp`: the scope's
+Each act reads the caller's `clockgrove.caller_membership_stamp`: the scope's
 membership (on a branch, the live one its fork inherits), timeline, readiness, identity link,
 principal and workspace membership, each row with its `xmin`, so a stamp never comes back. Facts
 serve only the same stamp; otherwise the act resolves afresh and maps a remembered identity again,
 so a ban, revocation or changed right refuses the next act. Every grant, ban and scope check still
 runs. Refusals are never remembered; a check that cannot be made refuses, as before.
+
+### What an act asks first
+
+Before its place, an act asks PostgreSQL once (`clockgrove.prepare_world_act`), then is settled in
+order: non-member, stored answer, not ready, authorization, mode. A stored answer is read without the
+questions after it. A refund's call also reads its grant's receipt. A visitor's text adds what its
+screening needs, used only once the caller is authorized: the pack's own values for a sensitive-looking
+detail, and the [judge's](personal-details.md) world and admission, released if the act is refused first.
+What the judge records waits until the act is answered. Only a place not found, or a branch's before its
+first write, is looked up again. A call that fails refuses the act; only a database not yet upgraded to
+have the function is asked question by question.
 
 ## Result and retry identity
 
@@ -292,4 +305,4 @@ Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
 [Promises](../../packages/kernel/docs/tell.md#deadline-promises).
 
-[word-budget]: # (2460)
+[word-budget]: # (2640)
