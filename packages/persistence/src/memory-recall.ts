@@ -70,6 +70,11 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
  */
 export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
+  if (type === "visitor.commons") {
+    // The ending of a game is told in its pack's words; a change of amounts has none.
+    const told = text(object(recall.source)?.text);
+    return told === undefined ? indexed : `${indexed}. A game here ended: ${told}`;
+  }
   if (
     type !== "visitor.media" &&
     type !== "visitor.use" &&

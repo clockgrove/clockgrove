@@ -1122,6 +1122,14 @@ export class LiveWorld implements LiveRows<WorldState> {
     });
   }
 
+  /**
+   * Changes fields of the state that belong to no thing, which their owner has validated, after an act
+   * and beside it. Writes the header row alone.
+   */
+  amend(fields: Pick<WorldState, "games" | "revision" | "simulationTime">): void {
+    this.#onHeader(() => fields);
+  }
+
   /** Changes the header row's own fields, reading and writing that row alone. */
   #onHeader(change: (state: WorldState) => Partial<WorldState>): RowAccessReport {
     const transaction = this.#rows.begin();

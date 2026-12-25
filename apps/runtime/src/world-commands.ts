@@ -2974,6 +2974,12 @@ export class PostgreSqlCommandOwner {
         beliefPolicyFor: async () => (await read()).beliefs,
         relationshipPolicyFor: async () => (await read()).relationships,
       },
+      // A game's ending may stop a private world, never a town.
+      mayStop: async () => {
+        const kept = () =>
+          new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId);
+        return (await (place?.remember(`kept:${scope.worldId}`, kept) ?? kept())) !== null;
+      },
     };
   }
   async behavior(

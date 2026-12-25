@@ -5,6 +5,7 @@ export * from "./groups/cognition.js";
 export * from "./groups/commands.js";
 export * from "./groups/conversations.js";
 export * from "./groups/deliveries.js";
+export * from "./groups/games.js";
 export * from "./groups/gifts.js";
 export * from "./groups/graph.js";
 export * from "./groups/identity.js";

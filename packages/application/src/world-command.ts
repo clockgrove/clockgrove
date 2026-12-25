@@ -43,12 +43,15 @@ import { continuationCommandId, type WorldContinuationRecord } from "./world-con
 export { installedWorldBehaviorPack } from "./world-command/behavior.js";
 export { readsPossessions } from "./world-command/changes.js";
 export {
+  GamesUnreadError,
+  GameTableForgottenError,
   TrustedCommandIdRefusedError,
   UtilityPrepared,
   WorldBehaviorMismatchError,
   WorldContinuationPendingError,
   WorldTimeWorkPendingError,
 } from "./world-command/errors.js";
+export { withoutGames } from "./world-command/games.js";
 export { eventSubject } from "./world-command/record.js";
 export { restoreWorldCommandValue } from "./world-command/run.js";
 export {

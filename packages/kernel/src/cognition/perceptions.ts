@@ -526,7 +526,7 @@ export interface SpeechObserver {
 }
 
 export interface SpeechSource {
-  /** Defaults to the visitor's speech event. */
+  /** Defaults to the visitor's speech event; a sound and a game's ending have their own. */
   readonly type?: string;
   readonly eventId: string;
   readonly commandId: string;

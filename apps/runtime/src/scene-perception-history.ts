@@ -3,6 +3,7 @@ import {
   actorDecodeOptions,
   computePayloadHash,
   decodeCanonicalNode,
+  gameEndingOf,
   isSnapshotCompatible,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
@@ -200,6 +201,8 @@ export async function* sceneHistory(
       state = replayMobility(state, event.payload);
     } else if (event.type === VISITOR_COMMONS) {
       state = replayCommons(state, event.payload);
+      if (through > after && gameEndingOf(event.payload))
+        yield { state, event, kernelEvent: undefined };
     } else if (event.type === VISITOR_BROUGHT) {
       state = replayBrought(state, event.payload);
     } else if (event.type === VISITOR_WITHDRAWN) {

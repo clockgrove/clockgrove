@@ -1,0 +1,532 @@
+import {
+  ABANDONED,
+  AGREED,
+  applyGameFact,
+  entityIsActive,
+  GAVE_UP,
+  type GameCondition,
+  type GameDeclaration,
+  type GameFact,
+  type GameOutcome,
+  type GamePerson,
+  type GamePlayer,
+  type GamesState,
+  type GameTable,
+  gameTableKey,
+  MAX_GAME_INVITED,
+  type OpenGame,
+  personOf,
+  samePerson,
+  type WorldEntity,
+} from "@clockgrove/domain";
+import type { VisitorFamily } from "../family.js";
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    games: true;
+  }
+}
+
+/** What a player does about a game, beside playing it. */
+export type GameAction =
+  | { readonly kind: "game-start"; readonly game: string }
+  | { readonly kind: "game-invite"; readonly gameId: string; readonly personaId: string }
+  | { readonly kind: "game-join" | "game-give-up" | "game-agree"; readonly gameId: string };
+
+/** The world as a game's conditions read it. */
+export interface GameWorld {
+  readonly time: bigint;
+  readonly thing: (id: string) => WorldEntity | undefined;
+  /** The visitors in the world, each where they stand. */
+  readonly visitors: readonly (GamePerson & { readonly spaceId: string })[];
+  /** Hands are a persona's, whoever uses it. */
+  readonly holds: (personaId: string, thing: string) => boolean;
+}
+
+/** What just happened, as the declared starts read it. */
+export interface GameHappenings {
+  /** The world time the act began at: that of the world's birth, for its first. */
+  readonly from: bigint;
+  /** Whoever came into the world with the act. */
+  readonly arrived?: { readonly person: GamePerson; readonly roles: readonly string[] };
+  /**
+   * Whoever did what starts a game that starts on an event, `null` for the world itself, or
+   * `undefined` when it did not happen.
+   */
+  readonly happened: (game: string) => GamePerson | null | undefined;
+  /** Whether an ending may stop this world. */
+  readonly mayStop: boolean;
+}
+
+type Playing = { readonly game: OpenGame; readonly player: GamePlayer };
+
+/** How deep a thing may lie in others and still count as inside; a decision of issue 2173. */
+const MAX_NESTING = 16;
+
+function inside(world: GameWorld, thing: string, container: string): boolean {
+  let at = world.thing(thing)?.containment?.containerId;
+  for (let depth = 0; at !== undefined && depth < MAX_NESTING; depth += 1) {
+    if (at === container) return true;
+    at = world.thing(at)?.containment?.containerId;
+  }
+  return false;
+}
+
+function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing): boolean {
+  const { player, game } = playing;
+  const present = (id: string) => {
+    const thing = world.thing(id);
+    return thing !== undefined && entityIsActive(thing) ? thing : undefined;
+  };
+  switch (condition.is) {
+    case "thing-in":
+      return present(condition.thing)?.spaceId === condition.space;
+    case "thing-inside":
+      return (
+        present(condition.thing) !== undefined &&
+        inside(world, condition.thing, condition.container)
+      );
+    case "thing-state":
+      return condition.state === "gone"
+        ? present(condition.thing) === undefined
+        : world.thing(condition.thing)?.useCondition?.[condition.state] === true;
+    case "amount": {
+      const held = present(condition.thing)?.resource?.quantity ?? 0;
+      return held >= (condition.atLeast ?? 0) && held <= (condition.atMost ?? held);
+    }
+    case "player-in":
+      return world.visitors.some(
+        (visitor) => samePerson(visitor, player) && visitor.spaceId === condition.space,
+      );
+    case "player-holds":
+      return (
+        present(condition.thing) !== undefined && world.holds(player.personaId, condition.thing)
+      );
+    case "score":
+      return player.score >= condition.atLeast;
+    case "elapsed": {
+      const from = game.from ?? game.since;
+      return from !== undefined && world.time - from >= BigInt(condition.ms);
+    }
+    case "all":
+      return condition.of.every((one) => holdsFor(one, world, playing));
+    case "any":
+      return condition.of.some((one) => holdsFor(one, world, playing));
+    case "not":
+      return !holdsFor(condition.of, world, playing);
+  }
+}
+
+const stillPlaying = (game: OpenGame) => game.players.filter(({ status }) => status === "playing");
+const plays = (game: OpenGame, person: GamePerson) =>
+  game.players.some((player) => samePerson(player, person));
+const deserted = (game: OpenGame, visitors: GameWorld["visitors"]) =>
+  !stillPlaying(game).some((player) => visitors.some((visitor) => samePerson(visitor, player)));
+/** Whether one more player is enough of them for play to begin. */
+const beginsWithOneMore = (game: GameDeclaration, open: OpenGame) =>
+  open.since === undefined && stillPlaying(open).length + 1 >= game.players.min;
+const mayPlay = ({ players }: GameDeclaration, roles: readonly string[]) =>
+  players.roles === undefined || players.roles.some((role) => roles.includes(role));
+const runningOf = (games: GamesState | undefined, id: string) =>
+  games?.open.filter(({ game }) => game === id) ?? [];
+const nextGameId = (games: GamesState | undefined) =>
+  `game-${(games?.started ?? []).reduce((sum, { count }) => sum + count, 1)}`;
+
+type Refusal = { readonly ok: false; readonly code: string; readonly reason: string };
+const no = (code: string, reason: string): Refusal => ({ ok: false, code, reason });
+
+/** Whether a visitor may do `action`, and what is recorded of it. */
+export function decideGame(
+  declared: readonly GameDeclaration[] | undefined,
+  games: GamesState | undefined,
+  who: GamePerson & {
+    readonly roles: readonly string[];
+    readonly visitors: GameWorld["visitors"];
+  },
+  action: GameAction,
+): Refusal | { readonly ok: true; readonly fact: GameFact } {
+  const { roles, visitors } = who;
+  const person = personOf(who);
+  const alreadyPlays = (id: string) =>
+    runningOf(games, id).some((game) =>
+      stillPlaying(game).some((player) => samePerson(player, person)),
+    );
+  if (action.kind === "game-start") {
+    const game = declared?.find(({ id }) => id === action.game);
+    if (game?.start.on !== "players") return no("unknown-game", "There is no such game to start.");
+    if (!mayPlay(game, roles)) return no("not-allowed", "You may not play this game.");
+    if (alreadyPlays(game.id)) return no("already-playing", "You are already playing this game.");
+    const running = runningOf(games, game.id);
+    if (running.length >= game.atOnce && !running.some((one) => deserted(one, visitors)))
+      return no("game-running", "This game is already being played.");
+    return {
+      ok: true,
+      fact: {
+        action: "game-start",
+        gameId: nextGameId(games),
+        game: game.id,
+        players: [person],
+        begins: game.players.min <= 1,
+      },
+    };
+  }
+  const { gameId } = action;
+  const open = games?.open.find((game) => game.gameId === gameId);
+  const game = declared?.find(({ id }) => id === open?.game);
+  if (!open || !game) return no("unknown-game", "There is no such game being played.");
+  const full = open.players.length >= game.players.max;
+  if (action.kind === "game-join") {
+    if (!open.invited.some((one) => samePerson(one, person)))
+      return no("not-invited", "Only someone its players invited can join this game.");
+    if (!mayPlay(game, roles)) return no("not-allowed", "You may not play this game.");
+    if (alreadyPlays(game.id)) return no("already-playing", "You are already playing this game.");
+    if (full) return no("game-full", "This game has no room for another player.");
+    return {
+      ok: true,
+      fact: { action: "game-join", ...person, gameId, begins: beginsWithOneMore(game, open) },
+    };
+  }
+  if (!stillPlaying(open).some((player) => samePerson(player, person)))
+    return no("not-playing", "You are not playing this game.");
+  if (action.kind !== "game-invite")
+    return { ok: true, fact: { action: action.kind, ...person, gameId } };
+  const named = visitors.filter(({ personaId }) => personaId === action.personaId);
+  const invited = named.filter((visitor) => !plays(open, visitor)).map(personOf);
+  if (!invited.length)
+    return named.length || open.players.some(({ personaId }) => personaId === action.personaId)
+      ? no("already-playing", "They are already in this game.")
+      : no("absent", "They are not in this world.");
+  const waiting = open.invited.filter((one) => !invited.some((also) => samePerson(one, also)));
+  if (full || waiting.length + invited.length > MAX_GAME_INVITED)
+    return no("game-full", "This game has no room for another player.");
+  return { ok: true, fact: { action: "game-invite", ...person, gameId, invited } };
+}
+
+const unfinished = (game: GameDeclaration): GameOutcome => ({
+  name: "Abandoned",
+  says: `${game.name} was left unfinished.`,
+  result: "neither",
+  others: "neither",
+});
+
+/** The table with this key, wherever it is kept; `undefined` when nobody has added to one. */
+export type FindTable = (key: string) => GameTable | undefined;
+
+/** The running table a game between exactly these players adds to, if they have one. */
+function runningTable(
+  games: GamesState | undefined,
+  key: string,
+  recall: FindTable,
+): GameTable | undefined {
+  const table =
+    games?.tables.find((one) => one.key === key) ?? (games?.forgotten ? recall(key) : undefined);
+  return table?.complete ? undefined : table;
+}
+
+/**
+ * What follows in the world's games from an act that left the world as `world` shows it: the games
+ * that start with it, the points it earned, and the endings it brought. Each fact applies to the
+ * games the ones before it left. Endings are asked in the pack's order, and the first that holds ends
+ * the game. `tableOf` finds a carried table the state no longer keeps.
+ */
+export function settleGames(
+  declared: readonly GameDeclaration[],
+  before: GamesState | undefined,
+  world: GameWorld,
+  { from, arrived, happened, mayStop }: GameHappenings,
+  tableOf: FindTable,
+): { readonly games: GamesState | undefined; readonly facts: readonly GameFact[] } {
+  const facts: GameFact[] = [];
+  let games = before;
+  const record = (fact: GameFact) => {
+    games = applyGameFact(games, fact, world.time);
+    facts.push(fact);
+  };
+  if (games?.over !== undefined) return { games, facts };
+  const end = (
+    game: GameDeclaration,
+    open: OpenGame,
+    ending: string,
+    { name, says, result, others, world: goesOn }: GameOutcome,
+    named: (player: GamePlayer) => boolean,
+    points = 0,
+  ) => {
+    const players = open.players.map((player) => ({
+      ...personOf(player),
+      score: player.score + (named(player) ? points : 0),
+      result: player.status === "gave-up" ? game.givingUp.result : named(player) ? result : others,
+    }));
+    const table =
+      ending === ABANDONED ? undefined : tableAfter(game, games, open, players, tableOf);
+    const spaces = world.visitors.flatMap((visitor) =>
+      plays(open, visitor) ? [visitor.spaceId] : [],
+    );
+    record({
+      action: "game-ended",
+      gameId: open.gameId,
+      game: game.id,
+      ending,
+      name,
+      says,
+      players,
+      ...(table && { table }),
+      spaces: game.space === undefined ? [...new Set(spaces)] : [game.space],
+      ...(goesOn === "stops" && mayStop && { stops: true as const }),
+    });
+  };
+
+  for (const game of declared) {
+    const { start, players, space, atOnce } = game;
+    const running = runningOf(games, game.id);
+    if (start.on === "world") {
+      if (!games?.started.some((one) => one.game === game.id))
+        record({
+          action: "game-start",
+          gameId: nextGameId(games),
+          game: game.id,
+          players: [],
+          begins: false,
+          from: from.toString(),
+        });
+      const [open] = runningOf(games, game.id);
+      if (
+        open &&
+        arrived &&
+        mayPlay(game, arrived.roles) &&
+        open.players.length < players.max &&
+        !plays(open, arrived.person)
+      )
+        record({
+          action: "game-join",
+          ...arrived.person,
+          gameId: open.gameId,
+          begins: beginsWithOneMore(game, open),
+        });
+    }
+    const by = start.on === "event" ? happened(game.id) : undefined;
+    if (
+      by !== undefined &&
+      (running.length < atOnce || running.some((open) => deserted(open, world.visitors)))
+    ) {
+      const first = (one: GamePerson) => by !== null && samePerson(one, by);
+      const order = ({ personaId, worldMembershipId }: GamePerson) =>
+        `${personaId} ${worldMembershipId}`;
+      // Where there is no room for everyone there, whoever did it plays first.
+      const taken = world.visitors
+        .filter(({ spaceId }) => space === undefined || spaceId === space)
+        .map(personOf)
+        .filter((one) => !running.some((open) => plays(open, one)))
+        .sort(
+          (one, two) =>
+            Number(first(two)) - Number(first(one)) || (order(one) < order(two) ? -1 : 1),
+        )
+        .slice(0, players.max);
+      if (taken.length >= players.min)
+        record({
+          action: "game-start",
+          gameId: nextGameId(games),
+          game: game.id,
+          players: taken,
+          begins: true,
+        });
+    }
+    const now = runningOf(games, game.id);
+    if (now.length > atOnce) {
+      const left = now.find((open) => deserted(open, world.visitors));
+      if (left) end(game, left, ABANDONED, unfinished(game), () => false);
+    }
+  }
+
+  for (const { gameId } of games?.open ?? []) {
+    const current = () => games!.open.find((open) => open.gameId === gameId)!;
+    const game = declared.find(({ id }) => id === current().game);
+    // Its declaration is gone from the pack: nothing can judge it.
+    if (!game) continue;
+    const { since, players } = current();
+    // One that started with the world waits for whoever comes.
+    if (!players.length) continue;
+    const playing = stillPlaying(current());
+    if (playing.length < (since === undefined ? 1 : game.players.min)) {
+      end(game, current(), GAVE_UP, game.givingUp, ({ status }) => status === "gave-up");
+      continue;
+    }
+    if (playing.every(({ agrees }) => agrees)) {
+      end(game, current(), AGREED, game.agreeing, () => true);
+      continue;
+    }
+    if (since === undefined) continue;
+    const holding = (condition: GameCondition) => {
+      const open = current();
+      return stillPlaying(open).filter((player) =>
+        holdsFor(condition, world, { game: open, player }),
+      );
+    };
+    for (const { id, worth, when } of game.score?.points ?? [])
+      for (const player of holding(when))
+        if (!player.awarded.includes(id))
+          record({ action: "game-points", ...personOf(player), gameId, points: id, worth });
+    for (const ending of game.endings) {
+      const named = holding(ending.when);
+      if (named.length < (ending.who === "all" ? playing.length : 1)) continue;
+      end(
+        game,
+        current(),
+        ending.id,
+        ending,
+        (player) => named.some((one) => samePerson(one, player)),
+        ending.points,
+      );
+      break;
+    }
+    if (games?.over !== undefined) break;
+  }
+  return { games, facts };
+}
+
+/** What an ended game makes of the score its players carry, when the pack carries one. */
+function tableAfter(
+  game: GameDeclaration,
+  games: GamesState | undefined,
+  open: OpenGame,
+  players: readonly (GamePerson & { readonly score: number })[],
+  tableOf: FindTable,
+): GameTable | undefined {
+  const carry = game.score?.carry;
+  if (!carry || open.since === undefined) return undefined;
+  const key = gameTableKey(game.id, players);
+  const before = runningTable(games, key, tableOf);
+  const scores = players.map((player) => ({
+    ...personOf(player),
+    score: player.score + (before?.scores.find((one) => samePerson(one, player))?.score ?? 0),
+  }));
+  const count = (before?.games ?? 0) + 1;
+  return {
+    key,
+    games: count,
+    scores,
+    complete:
+      "games" in carry ? count >= carry.games : scores.some(({ score }) => score >= carry.points),
+  };
+}
+
+/** Whether the pack lets some ending stop the world. */
+export const gamesMayStop = (declared: readonly GameDeclaration[] | undefined): boolean =>
+  declared?.some(({ endings, givingUp, agreeing }) =>
+    [...endings, givingUp, agreeing].some(({ world }) => world === "stops"),
+  ) ?? false;
+
+/** The carried tables `person`'s games are at that the state no longer keeps, by key. */
+export const forgottenTables = (
+  declared: readonly GameDeclaration[] = [],
+  games: GamesState | undefined,
+  person: GamePerson,
+): readonly string[] =>
+  (games?.forgotten ? games.open : []).flatMap((open) => {
+    const carried = declared.find(({ id }) => id === open.game)?.score?.carry;
+    const key = carried && plays(open, person) && gameTableKey(open.game, open.players);
+    return key && !games?.tables.some((table) => table.key === key) ? [key] : [];
+  });
+
+const about = ({ id, name, about }: GameDeclaration) => ({ id, name, about });
+
+/**
+ * The games of a world as one visitor may read them: those they are in, whole; those they were in, as
+ * they ended; the ones they are invited to; and the ones a player may start. `tableOf` finds what
+ * `forgottenTables` names.
+ */
+export function gamesView(
+  declared: readonly GameDeclaration[] = [],
+  games: GamesState | undefined,
+  person: GamePerson,
+  nameOf: (personaId: string) => string,
+  tableOf: FindTable = () => undefined,
+) {
+  const is = (one: GamePerson) => samePerson(one, person);
+  // Two people may use one persona: `you` says which of them is asking, and no other id is shown.
+  const named = <T extends GamePerson>(one: T) => {
+    const { personaId: id, principalId: _principal, worldMembershipId: _member, ...rest } = one;
+    return { id, name: nameOf(id), you: is(one), ...rest };
+  };
+  const tabled = ({ games: played, scores, complete }: GameTable) => ({
+    games: played,
+    scores: scores.map(named),
+    complete,
+  });
+  const known = (id: string) => declared.find((game) => game.id === id);
+  const opened = (games?.open ?? []).flatMap((open) => {
+    const game = known(open.game);
+    return game ? [{ open, game }] : [];
+  });
+  const stop = <By extends object>({ name, result, others }: GameOutcome, how: string, by: By) => ({
+    ...by,
+    name,
+    how,
+    result,
+    others,
+  });
+  return {
+    playing: opened
+      .filter(({ open }) => plays(open, person))
+      .map(({ open, game }) => {
+        const table = runningTable(games, gameTableKey(game.id, open.players), tableOf);
+        return {
+          id: open.gameId,
+          game: about(game),
+          status: open.since === undefined ? "gathering" : "playing",
+          players: open.players.map(({ awarded: _awarded, ...player }) => named(player)),
+          invited: open.invited.map(named),
+          // No game has turns yet (issue 1990 and its sides): nobody's is it.
+          turn: null,
+          ...(game.score && {
+            score: {
+              name: game.score.name,
+              ...(game.score.carry && { until: game.score.carry }),
+              ...(table && { table: tabled(table) }),
+            },
+          }),
+          endsWhen: [
+            ...game.endings.map((ending) =>
+              stop(ending, ending.how, { by: "goal", when: ending.when, who: ending.who }),
+            ),
+            stop(
+              game.givingUp,
+              `Fewer than ${game.players.min} of its players are left, the others having given up.`,
+              { by: "giving-up", fewerThan: game.players.min },
+            ),
+            stop(game.agreeing, "Everyone still playing agrees to stop.", {
+              by: "agreeing",
+              who: "all",
+            }),
+          ],
+        };
+      }),
+    ended: (games?.ended ?? [])
+      .filter(({ players }) => players.some(is))
+      .map(({ gameId, game, ending, name, says, players, table, at }) => ({
+        id: gameId,
+        game: { id: game, name: known(game)?.name ?? game },
+        ending,
+        name,
+        says,
+        at: at.toString(),
+        players: players.map(named),
+        ...(table && { table: tabled(table) }),
+      })),
+    invitations: opened
+      .filter(({ open }) => open.invited.some(is))
+      .map(({ open, game }) => ({
+        id: open.gameId,
+        game: about(game),
+        players: open.players.map(({ personaId: id }) => ({ id, name: nameOf(id) })),
+      })),
+    mayStart: declared
+      .filter(({ start }) => start.on === "players")
+      .map((game) => ({
+        ...about(game),
+        players: { min: game.players.min, max: game.players.max },
+      })),
+    over: games?.over ?? null,
+  };
+}
+
+export const gamesFamily: VisitorFamily<"games"> = { id: "games" };

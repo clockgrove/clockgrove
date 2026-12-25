@@ -42,6 +42,8 @@ export class LivePartition {
   /** The world as the open act found it. */
   #found: WorldVersion | undefined;
   #next: Beside | undefined;
+  /** The document an act left of a world that is not live. */
+  #amended: PartitionStateDocument | undefined;
   /** The place the open act was given, until its rows are written or put back. */
   #place: LivePlace<WorldState> | undefined;
 
@@ -171,6 +173,37 @@ export class LivePartition {
     return this.encode({ schedules, randomState: this.#document.randomState });
   }
 
+  /** The thing with this id as the world stands, read alone where the world is live. */
+  thing(objectId: string): WorldState["entities"][number] | undefined {
+    return this.#world === undefined
+      ? this.#document.state.entities.find((entity) => entity.objectId === objectId)
+      : this.#world.thing(objectId);
+  }
+
+  /**
+   * The partition as stored after `encode` or `unchanged`, with what the act did to the world's own
+   * `fields`. A world that is not live stays so.
+   */
+  amend(fields: Parameters<LiveWorld["amend"]>[0]): LivePartitionCommit {
+    const world = this.#world;
+    if (world === undefined) {
+      const { state, schedules, randomState } = this.#document;
+      this.#amended = { state: { ...state, ...fields }, schedules, randomState };
+      return {
+        state: encodePartitionState(this.#amended),
+        rowChanges: { put: [], removed: [] },
+      };
+    }
+    if (this.#next === undefined) throw new TypeError("no act on a live world to amend");
+    // A control changes nothing of its own, so nothing holds the world yet.
+    if (this.#hold === undefined) {
+      this.#found = world.version();
+      this.#hold = world.hold();
+    }
+    world.amend(fields);
+    return this.encode(this.#next);
+  }
+
   /**
    * The partition as stored after an act that changes none of it: a clock the act only passed is put
    * back. Its world need not be live, so a control of the clock or the rules leaves that, and the
@@ -189,12 +222,15 @@ export class LivePartition {
     const hold = this.#hold;
     const next = this.#next;
     const found = this.#found;
+    const amended = this.#amended;
+    this.#amended = undefined;
     this.#hold = undefined;
     this.#found = undefined;
     this.#next = undefined;
     if (kept) {
       hold?.keep();
       if (next !== undefined) this.#document = this.#beside(next);
+      if (amended !== undefined) this.#document = amended;
       return;
     }
     try {

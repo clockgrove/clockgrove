@@ -1867,6 +1867,10 @@ CREATE INDEX events_mobility_idx ON clockgrove.events (tenant_id,timeline_id,par
 -- Each visitor command reads the partition's brought things (issue 1930).
 CREATE INDEX events_brought_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,partition_sequence) WHERE event_type='visitor.brought';
 
+-- The score several games between the same players carry, by its key, once the state no longer keeps it.
+CREATE INDEX events_game_table_idx ON clockgrove.events (tenant_id, timeline_id, partition_id, (payload #>> '{fact,table,key}'), partition_sequence DESC)
+  WHERE event_type = 'visitor.commons' AND payload #>> '{fact,table,key}' IS NOT NULL;
+
 CREATE INDEX events_visitor_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE (event_type = 'VisitorTransition'::text);
 
 CREATE INDEX events_clock_policy_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, partition_sequence) WHERE (event_type = 'ClockPolicyChanged'::text);
