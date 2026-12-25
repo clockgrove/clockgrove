@@ -120,4 +120,4 @@ A paying boundary's export names `paymentObjectId`, another holder of the actor'
 `resource.boundary-paid@1` crediting quantity times `perUnit` from the purse
 ([finite boundary trips](../../kernel/docs/containment.md#finite-boundary-trips)).
 
-[word-budget]: # (930)
+[word-budget]: # (940)

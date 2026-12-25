@@ -12,7 +12,7 @@ Otherwise `guests-not-shared`.
 - `shared_whisper {personId,text,key?}` (confirms listener name).
 - [`shared_talk {personId,text,talkId?}`](../guest-talk.md).
 - `shared_wait {placeId?}`.
-- `shared_commons {kind,...}` [builds/makes/votes/farms/trades](../../../packages/kernel/docs/commons.md#on-a-live-world), [amounts](../../../packages/domain/docs/amounts.md#visitors).
+- `shared_commons {kind,...}` [builds/makes/votes/farms/trades](../../../packages/kernel/docs/commons.md#on-a-live-world)/[amounts](../../../packages/domain/docs/amounts.md#visitors).
 - `shared_bring {item,key?}`/`shared_play {target,key?}` [bring/play media](../media-desk.md#bringing-it-into-the-world).
 - `shared_media`/`shared_media_page`/`shared_media_bring`: [desk](../media-desk.md#the-upload-page) notice, tickets, link, file. [`shared_media_delete {thingId?,item?}`](../media-desk.md#deleting-it).
 - `shared_plot {plotId?,since?}` reads [your plot](../../../packages/kernel/docs/commons.md#visitor-plots) or open plots.

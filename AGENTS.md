@@ -69,7 +69,7 @@ Start from the Documentation map and read only the contract for the package or s
 - **Clockgrove is a library, not an app.** It proves itself through its contracts, its SDK, the plain-text client (`pnpm text-client`) and the protocol conformance suite (`packages/client/conformance`). Clients with a user interface live downstream; nothing here depends on, names or links to them.
 - **Every operation needs a reason to exist now.** A slow test, check or job must protect a current claim; see "A slow test must earn its time" in the testing runbook. Delete one-time work (a spike, a comparison) in the pull request that records its result.
 - A new test declares its tier, seconds and claim in `// test-` header lines (testing runbook). Before pushing, run only the tests and package checks your change touches, not `pnpm check`, `verify:docs` or `test:runtime`: Pendulum and CI run those. Tier 1 runs after merges, tier 2 nightly. A red tier 1 or tier 2 run is fixed as its own P0 issue.
-- Run `pnpm format` before finishing. It applies Biome's formatting and safe fixes; `pnpm check` only verifies.
+- Run `pnpm format` before finishing. It applies Biome's formatting and safe fixes; `pnpm check` verifies.
 - Build only the current wave's scope. Never implement later-wave behavior to make earlier waves look complete.
 - Waves, checkpoints and qualification follow the [incremental-delivery ADR](docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md). Closed child issues are not Objective evidence: verify the capability against the wave contracts.
 - Compare immutable artifacts, deterministic replay and literal citations exactly. Compare other outcomes through declared semantic invariants; timestamps and host paths are not correctness requirements.

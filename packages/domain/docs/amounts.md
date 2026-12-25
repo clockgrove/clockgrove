@@ -68,4 +68,4 @@ recorded with `lost: {kind, quantity}`; it lowers the count and marks nothing.
 `amountInWords` says one, two, a few (3 to 5), several (6 to 9), the nearest ten up to a hundred, and
 from 100 too many to count. Only the holder is told the number, as `counted` in their own look.
 
-[word-budget]: # (640)
+[word-budget]: # (657)

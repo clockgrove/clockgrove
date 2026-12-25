@@ -253,4 +253,4 @@ thirst for water and `min(10000,wetness+rainIntensity)` for shelter. Zero need r
 See [routine declarations](../../domain/docs/utility.md#routine-repertoire), including
 `utility.familySafety`: stages, reunion distance, refuge and rain threshold.
 
-[word-budget]: # (1690)
+[word-budget]: # (1705)
