@@ -366,7 +366,13 @@ function placed(
     archetypeId,
     name,
     physics,
-  }: { readonly archetypeId: string; readonly name?: string; readonly physics?: PhysicsState },
+    partOf,
+  }: {
+    readonly archetypeId: string;
+    readonly name?: string;
+    readonly physics?: PhysicsState;
+    readonly partOf?: ObjectId;
+  },
 ): readonly WorldEntity[] {
   if (findEntity(entities, objectId) !== undefined) bad("objectId", "not a new amount");
   const containerId = beside.containment?.containerId;
@@ -378,6 +384,7 @@ function placed(
     containment: { kind: "object", capacity: 1, ...(containerId !== undefined && { containerId }) },
     resource: { kind, quantity },
     made: true,
+    ...(partOf !== undefined && { partOf }),
     ...(name !== undefined && { individual: { name } }),
     ...(physics !== undefined && { physics }),
   };
@@ -423,8 +430,10 @@ function changedThings(
         bad("quantity", "expected whole units, one for an individual");
       const from = thing(fromObjectId);
       const left = changed(entities, { objectId: fromObjectId, kind }, -quantity);
-      // A part keeps the substance of the whole.
-      const part = from.physics ? { ...payload, physics: from.physics } : payload;
+      // A part keeps the substance of the whole, and whose it is.
+      const physics = from.physics ?? payload.physics;
+      const partOf = from.partOf ?? from.objectId;
+      const part = { ...payload, partOf, ...(physics && { physics }) };
       return { entities: placed(left, from, payload, part), spent: [fromObjectId] };
     }
     case "resource.transferred":

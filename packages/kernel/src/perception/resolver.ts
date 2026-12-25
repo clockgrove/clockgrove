@@ -40,6 +40,8 @@ export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
 /** Semantic event types (version 1) the resolver knows how to place in space. */
 export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
+  "amount.joined",
+  "amount.made",
   "belief.acted",
   "containment.put",
   "containment.removed",
@@ -64,6 +66,8 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "social.lead-offered",
   "visitor.use",
   "visitor.media",
+  "visitor.mobility",
+  "visitor.commons",
 ] as const);
 export const PERCEPTION_EVENT_VERSION = 1;
 
@@ -72,6 +76,8 @@ export function perceptionStateAtEvent(state: WorldState, type: string): unknown
   if (
     type !== "visitor.use" &&
     type !== "visitor.media" &&
+    type !== "visitor.mobility" &&
+    type !== "visitor.commons" &&
     type !== "lifecycle.died" &&
     type !== "belief.acted" &&
     type !== "social.told" &&
