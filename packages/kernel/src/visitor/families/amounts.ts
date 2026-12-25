@@ -1,10 +1,16 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { isBuiltInKind, type WorldBehaviorPolicy, type WorldEntity } from "@clockgrove/domain";
+import {
+  type AmountRecipe,
+  isBuiltInKind,
+  type WorldBehaviorPolicy,
+  type WorldEntity,
+} from "@clockgrove/domain";
 import {
   type AmountRefusal,
   divideAmount,
   joinAmounts,
   makeAmount,
+  mostTimes,
   singleOut,
 } from "../../world/amount-rules.js";
 import { amountActs } from "../../world/amounts.js";
@@ -13,6 +19,7 @@ import {
   canCarry,
   heldAmounts,
   loosens,
+  mostApart,
   partFor,
   type VisitorAmountDecision,
 } from "../amounts.js";
@@ -53,6 +60,25 @@ interface Asker {
 const refuse = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
 const ruled = ({ reason }: AmountRefusal) => refuse("not-possible", reason);
 
+const leads = (entity: WorldEntity) =>
+  entity.needs !== undefined || entity.conversationMode !== undefined;
+
+/** What a visitor makes a recipe from, and what they hold that takes what is made. */
+function makings(
+  current: MobilityState,
+  { personaId, spaceId }: Asker,
+  recipe: AmountRecipe | undefined,
+) {
+  const held = heldAmounts(current, personaId).filter(
+    (entity) => !leads(entity) && entity.spaceId === spaceId,
+  );
+  // Food and water are made into something held that holds them; the rest is a new thing here.
+  const into = isBuiltInKind(recipe?.makes.kind ?? "")
+    ? held.find(({ resource }) => resource?.kind === recipe?.makes.kind)
+    : undefined;
+  return { sources: held.filter((entity) => entity !== into), into };
+}
+
 /** Decides one act of a visitor on amounts. It reads no clock and no random stream. */
 export function decideVisitorAmount(
   world: WorldBehaviorPolicy,
@@ -88,8 +114,6 @@ export function decideVisitorAmount(
     const denied = resolve(policy, visitor, act, [entity]).denial;
     return denied === null ? { ok: true as const, entity } : refuse("policy-denied", denied);
   };
-  const leads = (entity: WorldEntity) =>
-    entity.needs !== undefined || entity.conversationMode !== undefined;
   const pickup = (objectId: ObjectId) => ({ kind: "pickup", objectId }) as const;
   const fixed = refuse("anchored", "Those must stay where they are.");
   /**
@@ -158,24 +182,47 @@ export function decideVisitorAmount(
     }
     case "amount-make": {
       const recipe = world.amounts.recipes?.find(({ id }) => id === action.recipeId);
-      const held = heldAmounts(current, personaId).filter(
-        (entity) => !leads(entity) && entity.spaceId === spaceId,
-      );
-      // Food and water are made into something held that holds them; the rest is a new thing here.
-      const into = isBuiltInKind(recipe?.makes.kind ?? "")
-        ? held.find(({ resource }) => resource?.kind === recipe?.makes.kind)
-        : undefined;
       const made = makeAmount(world, state, {
         actorId: personaId,
         recipeId: action.recipeId,
         times: action.times,
-        sources: held.filter((entity) => entity !== into),
-        into,
+        ...makings(current, visitor, recipe),
       });
       if (!made.ok) return ruled(made);
       return amountDecision(current, { personaId, changes: [made.change] });
     }
   }
+}
+
+/** An act on an amount before the visitor has said how much. */
+export type VisitorAmountAsk =
+  | { readonly kind: "amount-divide"; readonly objectId: string }
+  | { readonly kind: "amount-give"; readonly objectId: string; readonly to: string }
+  | { readonly kind: "amount-make"; readonly recipeId: string };
+
+/**
+ * The most a visitor may ask for in one act, 0 when not even one. One decision says whether the act is
+ * open and the rest is arithmetic, so it costs the same whatever the count.
+ */
+export function mostVisitorAmount(
+  world: WorldBehaviorPolicy,
+  policy: InstalledMap,
+  current: MobilityState,
+  visitor: Asker,
+  ask: VisitorAmountAsk,
+): number {
+  const one = ask.kind === "amount-make" ? { ...ask, times: 1 } : { ...ask, quantity: 1 };
+  if (!decideVisitorAmount(world, policy, current, visitor, one).ok) return 0;
+  if (ask.kind === "amount-make") {
+    const recipe = world.amounts!.recipes!.find(({ id }) => id === ask.recipeId)!;
+    const { sources, into } = makings(current, visitor, recipe);
+    return mostTimes(recipe, sources, into);
+  }
+  const entity = current.state.entities.find(({ objectId }) => objectId === ask.objectId)!;
+  if (ask.kind === "amount-give") return entity.resource!.quantity;
+  return visitorInventory(current.possessions, visitor.personaId).includes(entity.objectId)
+    ? mostApart(policy, current, visitor.personaId, entity)
+    : entity.resource!.quantity - 1;
 }
 
 declare module "../family.js" {

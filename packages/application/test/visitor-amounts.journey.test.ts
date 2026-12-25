@@ -418,7 +418,7 @@ const offer = {
   want: "coin",
   wantQuantity: 1,
 };
-const keeping = (who: "ada" | "bob") =>
+const keeping = (scopeId: string, scopeType = "persona") =>
   ({
     ...policy,
     mobility: {
@@ -428,8 +428,8 @@ const keeping = (who: "ada" | "bob") =>
         {
           policyId: "keeps",
           policyVersion: "1",
-          scopeType: "persona",
-          scopeId: who,
+          scopeType,
+          scopeId,
           rules: { give: "deny" },
         },
       ],
@@ -461,6 +461,10 @@ it("trades only the goods an offer names", async () => {
 it("lets nobody trade away what they may not give, on either side", async () => {
   expect(await settle({ map: keeping("ada") })).toBe("policy-denied");
   expect(await settle({ map: keeping("bob") })).toBe("policy-denied");
+  // Nor a part of a heap that may not be given: one coin of Bob's twelve, six of Ada's twenty logs.
+  expect(await settle({ map: keeping("purse", "object") })).toBe("policy-denied");
+  const { change } = theYard({ map: keeping("logs", "object") });
+  expect(await change("ada", { ...offer, giveQuantity: 6 })).toBe("policy-denied");
 });
 
 it("weighs what a trade brings by the strength the pack's facts declare", async () => {
@@ -587,4 +591,51 @@ it("lists for a player's own words only what the engine would allow, and counts 
     ["accept the offer of 6 logs for 1 coin from ada"],
     ["decline the offer of 6 logs for 1 coin from ada"],
   ]);
+});
+
+it("finds the most of an amount with the same work whatever the count, and it is the most", async () => {
+  const menu = async (count: number, map: VisitorMap = policy) => {
+    let read = 0;
+    const mobility = {
+      ...map.mobility!,
+      get archetypes() {
+        read += 1;
+        return policy.mobility!.archetypes;
+      },
+    };
+    const facts = [
+      { subject: "hoard", fact: "moves", value: "rolled" },
+      { subject: "visitor", fact: "hands", value: 4 },
+    ];
+    const entities = [...map.entities, thing("hoard")];
+    const more = [heap("hoard", "log", count)];
+    const yard = {
+      more,
+      held: { hoard: "ada" },
+      facts,
+      map: { ...map, entities, mobility },
+    } as const;
+    const offers = await theYard(yard).offers("ada");
+    const most = Object.fromEntries(
+      offers.flatMap(([says, asked]) =>
+        /^(divide|give) .*hoard|^make/u.test(String(says))
+          ? [[String(says).split(" ")[0], asked]]
+          : [],
+      ),
+    );
+    return { read, most, yard };
+  };
+  const { carrying: _none, ...freely } = policy;
+  const [few, many] = [await menu(60, freely), await menu(20_000_000, freely)];
+  expect(few.most).toEqual({ divide: 59, give: 60, make: 26 });
+  expect(many.most).toEqual({ divide: 19_999_999, give: 20_000_000, make: 6_666_673 });
+  expect(few.read).toBeGreaterThan(0);
+  expect(many.read).toBe(few.read);
+
+  // Logs that roll are felt at a quarter and those divided off whole: ten kilos and five, beside ten.
+  const { most, yard } = await menu(60);
+  expect(most).toEqual({ divide: 20, give: 60, make: 26 });
+  const divide = { kind: "amount-divide", objectId: "hoard", quantity: 21 };
+  expect(await theYard(yard).change("ada", divide)).toBe("too-much");
+  expect(await theYard(yard).change("ada", { ...divide, quantity: 20 })).toHaveProperty("made");
 });

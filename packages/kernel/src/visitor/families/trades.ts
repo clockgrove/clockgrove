@@ -580,6 +580,18 @@ function acceptFromHands(
   const hands: HandMove[] = [];
   const givers: { readonly objectId: ObjectId; readonly from: string; readonly to: string }[] = [];
   const moved = refuse("short", "The goods this offer names are no longer where they were.");
+  // Each gives what they hold as in any gift; of the offerer, who is not acting, no role is known.
+  const denial = (at: WorldState, objectId: ObjectId, from: string, to: string) => {
+    if (map === undefined) return undefined;
+    const giver = {
+      personaId: from as WorldPersonaId,
+      spaceId: spaceId as SpaceId,
+      roles: from === personaId ? roles : [],
+      presentPersonas: [],
+    };
+    const denied = givingDenial(map, at, giver, objectId, to as WorldPersonaId);
+    return denied && refuse("policy-denied", denied);
+  };
   for (const [side, from, to] of [
     [open.give, open.personaId, personaId],
     [open.want, personaId, open.personaId],
@@ -616,6 +628,9 @@ function acceptFromHands(
       continue;
     }
     const held = entityOf(state, source.objectId)!;
+    // What may not be given is not divided either, or a part of it would get around the rule.
+    const kept = denial(state, held.objectId, from, to);
+    if (kept) return kept;
     // Each side's part is made from the state both agreed on, so it needs an id and room of its own.
     const parts = changes.filter(({ type }) => type === "amount.divided").length;
     const part = partFor(policy, state, held, quantity, parts);
@@ -636,16 +651,10 @@ function acceptFromHands(
   if (map !== undefined) {
     if (loosens(map, state, changes))
       return refuse("policy-denied", "Those must stay where they are.");
-    // Each gives what they hold as in any gift; of the offerer, who is not acting, no role is known.
+    // A part has the archetype its kind declares, which may have a rule of its own.
     for (const { objectId, from, to } of givers) {
-      const giver = {
-        personaId: from as WorldPersonaId,
-        spaceId: spaceId as SpaceId,
-        roles: from === personaId ? roles : [],
-        presentPersonas: [],
-      };
-      const denied = givingDenial(map, decision.state, giver, objectId, to as WorldPersonaId);
-      if (denied) return refuse("policy-denied", denied);
+      const denied = denial(decision.state, objectId, from, to);
+      if (denied) return denied;
     }
   }
   const given = new Set(hands.map(({ objectId }) => objectId));

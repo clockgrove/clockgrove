@@ -169,16 +169,3 @@ export function giftTakers({
       .map(({ id, name }) => ({ id, name, recipient: { kind: "character", objectId: id } })),
   ];
 }
-
-/** The most of `available` that `allowed` takes, 0 for none. */
-export function mostOf(available: number, allowed: (quantity: number) => boolean): number {
-  if (available < 1 || !allowed(1)) return 0;
-  // What a vessel or a soil still takes is one bound, so the most is found by halving.
-  let [most, over] = [1, available + 1];
-  while (over - most > 1) {
-    const middle = Math.floor((most + over) / 2);
-    if (allowed(middle)) most = middle;
-    else over = middle;
-  }
-  return most;
-}

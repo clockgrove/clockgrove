@@ -2,6 +2,7 @@ import type { ObjectId } from "@clockgrove/contracts";
 import {
   type AmountEventData,
   type AmountKind,
+  type AmountRecipe,
   amountKind,
   type ContainmentPayload,
   isBuiltInKind,
@@ -233,6 +234,25 @@ export function makeAmount(
     ok: true,
     change: { type: "amount.made", payload: { actorId, recipeId, times, used, made } },
   };
+}
+
+/** The most times `sources` have enough for `recipe` and `into`, if anything, has room for it. */
+export function mostTimes(
+  { uses, makes }: AmountRecipe,
+  sources: readonly WorldEntity[],
+  into?: WorldEntity,
+): number {
+  const room = Number.MAX_SAFE_INTEGER - (into?.resource?.quantity ?? 0);
+  return Math.min(
+    Math.floor(room / makes.quantity),
+    ...uses.map(({ kind, quantity }) => {
+      const held = sources.reduce(
+        (sum, source) => (source.resource?.kind === kind ? sum + spare(source) : sum),
+        0,
+      );
+      return Math.floor(Math.min(held, Number.MAX_SAFE_INTEGER) / quantity);
+    }),
+  );
 }
 
 /** Whether `holder` can take the units: food kept to spoil takes one batch at a time. */

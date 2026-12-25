@@ -3,8 +3,9 @@ import {
   applyVisitorAmountFact,
   countedAmounts,
   decideVisitorAmount,
-  heldAmounts,
+  mostVisitorAmount,
   type VisitorAmountAction,
+  type VisitorAmountAsk,
   withAmounts,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
@@ -12,7 +13,7 @@ import { VISITOR_COMMONS } from "../events.js";
 import { recordAmounts, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { handsMap, heldByActor, movePossessions, moveThing, refusedMovement } from "../mobility.js";
-import { giftTakers, mostOf, offer, type SceneThing } from "../offers.js";
+import { giftTakers, offer, type SceneThing } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -29,8 +30,8 @@ const AMOUNT_ACTION_FIELDS: Readonly<Record<VisitorAmountAction["kind"], readonl
   "amount-make": ["recipeId", "times"],
 };
 
-/** Judges an act on amounts by the hands, roles and company of the visitor whose act it is. */
-function decideAmount(act: VisitorAct, amount: VisitorAmountAction) {
+/** What an act on amounts is judged by: the hands, roles and company of the visitor whose act it is. */
+function judging(act: VisitorAct) {
   const { holdings } = act.locked;
   if (!holdings) throw new TypeError("visitor inventory unavailable");
   const visitor = {
@@ -39,7 +40,7 @@ function decideAmount(act: VisitorAct, amount: VisitorAmountAction) {
     presentPersonas: holdings.presentPersonas,
   };
   const map = handsMap(act.installed, act.policy);
-  return decideVisitorAmount(act.behavior.policy, map, act.current, visitor, amount);
+  return [act.behavior.policy, map, act.current, visitor] as const;
 }
 
 export const amountsFamily: VisitorFamily<"amounts"> = {
@@ -61,11 +62,15 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
   offers(scene) {
     const { act, behavior, things, personaId } = scene;
     if (!behavior.amounts) return [];
-    const allowed = (action: VisitorAmountAction) => decideAmount(act, action).ok;
+    const judged = judging(act);
+    const mostOf = (ask: VisitorAmountAsk) => mostVisitorAmount(...judged, ask);
     const open = (
       action: Extract<VisitorAmountAction, { kind: "amount-join" | "amount-single" }>,
       says: string,
-    ) => (allowed(action) ? [offer(action, says, VISITOR_COMMONS, { action })] : []);
+    ) =>
+      decideVisitorAmount(...judged, action).ok
+        ? [offer(action, says, VISITOR_COMMONS, { action })]
+        : [];
     // As in a look, only what is in the visitor's own hands is told by number.
     const counted = new Map(
       countedAmounts(behavior, act.current, personaId as VisitorAct["personaId"]).map(
@@ -92,13 +97,11 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
         const { id, held, entity } = thing;
         const { kind, quantity: count } = entity.resource!;
         const some = (
-          action:
-            | { readonly kind: "amount-divide"; readonly objectId: string }
-            | { readonly kind: "amount-give"; readonly objectId: string; readonly to: string },
+          action: Exclude<VisitorAmountAsk, { kind: "amount-make" }>,
           says: string,
           amount: string,
         ) => {
-          const most = mostOf(held ? count : 1, (quantity) => allowed({ ...action, quantity }));
+          const most = mostOf(action);
           if (most === 0) return [];
           return [
             offer(
@@ -147,14 +150,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       }),
       ...(behavior.amounts.recipes ?? []).flatMap(({ id: recipeId, name, makes }) => {
         const action = { kind: "amount-make", recipeId } as const;
-        // Each time uses up one unit at least, so nothing is made more times than units are held.
-        const units = heldAmounts(act.current, personaId).reduce(
-          (sum, { resource }) => sum + resource!.quantity,
-          0,
-        );
-        const most = mostOf(Math.min(units, Number.MAX_SAFE_INTEGER), (times) =>
-          allowed({ ...action, times }),
-        );
+        const most = mostOf(action);
         if (most === 0) return [];
         const unit = amountKind(behavior, makes.kind);
         const made = unit ? (makes.quantity === 1 ? unit.one : unit.many) : makes.kind;
@@ -181,7 +177,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     if (!holdings || !anchor) throw new TypeError("visitor inventory unavailable");
     const held = { ok: true, holdings, anchor } as const;
     const { behavior, policy, installed, personaId } = act;
-    const decision = decideAmount(act, amount);
+    const decision = decideVisitorAmount(...judging(act), amount);
     const made = decision.ok
       ? decision.fact.changes.flatMap(({ type, payload }) =>
           type === "amount.divided"

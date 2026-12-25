@@ -572,9 +572,13 @@ export class RefereePrepared extends Error {
   }
 }
 
-/** The kernel's own events of a death the referee settled, and of the successor it names. */
+/**
+ * The kernel's own events of a death the referee settled, and of the successor it names: `before`
+ * the death there is still what is lost in it, and `state` is after it.
+ */
 function refereeDeathEvents(
   { commandId, attribution, behavior }: VisitorAct,
+  before: WorldState,
   state: WorldState,
   objectId: ObjectId,
 ): WorldSemanticEvent[] {
@@ -604,7 +608,7 @@ function refereeDeathEvents(
     {
       ...scope(0),
       type: "lifecycle.died",
-      payload: refereeDeath(state, objectId),
+      payload: refereeDeath(before, objectId),
     },
   ];
   const intent = requestSuccessorIntent(state, behavior.policy, objectId);
@@ -737,7 +741,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     }
     const payload = publicVisitorRefereePayload(settled);
     const lifecycle = transition?.killed
-      ? refereeDeathEvents(act, settled.state, transition.targetId)
+      ? refereeDeathEvents(act, context.current.state, settled.state, transition.targetId)
       : [];
     const next = lifecycle.length
       ? createWorldState({
