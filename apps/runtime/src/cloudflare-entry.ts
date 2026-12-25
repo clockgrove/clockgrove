@@ -350,6 +350,7 @@ import {
   callWorldOwner,
   clockDue,
   HINT_PASS_DEADLINE_MS,
+  isWorldOnlooker,
   PostgreSqlCommandOwner,
   unwrapWorldCommandRpc,
   WorldCatchingUpError,
@@ -3706,7 +3707,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           callerKind: context.callerKind,
           authentication: context.authentication,
           // The card's Talk reports what Talk will answer; the facts themselves stay at the edge.
-          ...(freeTextRefusal(context, rules) === undefined ? {} : { talkRefused: true }),
+          ...(isWorldOnlooker(context) || freeTextRefusal(context, rules) !== undefined
+            ? { talkRefused: true }
+            : {}),
         });
         const route = await runtimeRouteName("space", scope);
         const stub = durableObject(env, env.SPACE_DO, route);

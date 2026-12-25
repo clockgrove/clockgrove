@@ -22,7 +22,7 @@ export async function startPrivateWorld(town: NativeWorldOwner, invited = false)
         '{runtime:world-observe,runtime:world-command}','{"version":1,"allowedCategories":["public_scene","conversation"]}',now()
       FROM clockgrove.world_memberships WHERE principal_id='principal-runtime';
     UPDATE clockgrove.world_memberships SET roles=array_append(roles,'owner'), privacy_ceiling=${OWNER_CEILING},
-      grants=ARRAY(SELECT DISTINCT unnest(grants||'{runtime:world-observe,runtime:world-command,runtime:world-inspect}'))
+      grants=ARRAY(SELECT DISTINCT unnest(grants||'{runtime:world-observe,runtime:world-command,runtime:world-inspect,runtime:world-move-object}'))
       WHERE principal_id='principal-runtime'`);
   const started = await town.request(
     "/v1/runtime/private-worlds/start",

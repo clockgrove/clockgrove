@@ -16,7 +16,7 @@ const SOURCE = /^(?:apps|packages)\/(?!simulator\/)[^/]+\/src\/.+\.ts$/u;
 /** Where an act is decided: the same rules for every world, so no test of its kind. */
 const DECIDES = /^packages\/(?:contracts|domain|kernel|world-pack-sdk)\//u;
 const PRIVATE =
-  /\b(?:kept_worlds|world_invitations|world_unattended|governing_scope|governing_world|town_world_id|townWorldId|world-watcher|isWorldWatcher|refuseWatcher|watchedFrom|guest_watched_from|oversee|unattended|mayRest|mayHaveRested|liveThrough|privateWorlds|guestWorld|tokenScope|townGuest)\b|\.watching\b|\bidentity\.town\b/u;
+  /\b(?:kept_worlds|world_invitations|world_unattended|governing_scope|governing_world|town_world_id|townWorldId|world-watcher|isWorldWatcher|refuseWatcher|world-overseer|isWorldOnlooker|refuseOnlooker|watchedFrom|guest_watched_from|oversee|unattended|mayRest|mayHaveRested|liveThrough|privateWorlds|guestWorld|tokenScope|townGuest)\b|\.watching\b|\bidentity\.town\b/u;
 const BRANCH_SQL = /'(?:live|branch)'/u;
 const BRANCH_TS =
   /\bkind\s*(?:=|<>|IS (?:NOT )?DISTINCT FROM)\s*'(?:live|branch)'|["'`]branch:|\b(?:kind|timelineKind)\)? [!=]== "(?:live|branch)"|\?\.kind [!=]== "(?:live|branch)"|"live" \| "branch"/u;
@@ -165,8 +165,9 @@ export const WORLD_KINDS = [
     ["apps/runtime/src/guest-tools/private-world.ts", "apps/runtime/src/private-games.ts"],
   ],
   [
-    "A watcher was let in to perceive, not to act: they stand at the pack's entry place and hold no right to command.",
+    "A watcher was let in to perceive, not to act: they stand at the pack's entry place and hold no right to command. Nor does an owner of the town who oversees a private world uninvited, and neither may talk there.",
     [
+      "apps/runtime/src/cloudflare-entry.ts",
       "apps/runtime/src/guest-perceptions.ts",
       "apps/runtime/src/guest-tools/shared-play.ts",
       "apps/runtime/src/scene-perceptions.ts",

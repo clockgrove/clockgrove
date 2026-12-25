@@ -48,8 +48,9 @@ REVOKE ALL ON FUNCTION clockgrove.governing_world(text,text) FROM PUBLIC;
 
 -- Copies a person's memberships of the town to every space of the private world, to `play`, to `watch`
 -- or to `oversee`. A watcher keeps only the right to observe what is public. An overseer, an owner of the
--- town whom nobody invited, keeps an owner's views and controls and no right to act as a player. A
--- membership they already have there, a ban included, stays.
+-- town whom nobody invited, keeps an owner's views and controls and no right to act as a player, and is
+-- marked `world-overseer`, as talking needs only the right to observe. A membership they already have
+-- there, a ban included, stays.
 CREATE FUNCTION clockgrove.copy_town_membership(t text, w text, person text, hold text) RETURNS void
 LANGUAGE sql SET search_path TO pg_catalog AS $$
   INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id,
@@ -58,11 +59,12 @@ LANGUAGE sql SET search_path TO pg_catalog AS $$
         'membership-' || left(encode(sha256(convert_to(k.world_id || E'\n' || m.principal_id, 'UTF8')), 'hex'), 16)
           || '-' || left(encode(sha256(convert_to(p.space_id, 'UTF8')), 'hex'), 8),
         m.persona_id,
-        CASE WHEN hold <> 'watch' THEN m.roles WHEN 'world-guest' = ANY (m.roles)
+        CASE WHEN hold = 'play' THEN m.roles WHEN hold = 'oversee' THEN array_append(m.roles, 'world-overseer')
+          WHEN 'world-guest' = ANY (m.roles)
           THEN ARRAY['world-guest', 'world-watcher'] ELSE ARRAY['world-watcher'] END,
         CASE hold WHEN 'watch' THEN ARRAY['runtime:world-observe'] WHEN 'oversee' THEN ARRAY(
             SELECT held FROM unnest(m.grants) AS held
-             WHERE held <> ALL ('{runtime:world-command,runtime:world-repair,runtime:world-purchase}'))
+             WHERE held <> ALL ('{runtime:world-command,runtime:world-move-object,runtime:world-repair,runtime:world-purchase}'))
           ELSE m.grants END,
         CASE hold WHEN 'watch' THEN '{"version":1,"allowedCategories":["public_scene"]}'::jsonb ELSE m.privacy_ceiling END,
         now()

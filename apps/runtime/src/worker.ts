@@ -247,6 +247,7 @@ import {
   conversationCall,
   FREE_TEXT_CONVERSATION_ROUTES,
   lastTalkFrame,
+  READ_CONVERSATION_ROUTES,
   type TurnOwners,
 } from "./conversations.js";
 import type { CostTotals } from "./cost-totals.js";
@@ -406,6 +407,7 @@ import {
   type PreparedBuiltCommand,
   type PreparedCommandFields,
   privateVisitorReceipt,
+  refuseOnlooker,
   refuseWatcher,
   runtimeFailureClass,
   runtimeFailureDetail,
@@ -2710,6 +2712,7 @@ export class RuntimeWorker {
       )
         throw new AuthorizationRefusedError("delivery access refused");
       assertContextScope(context, call.target.scope);
+      if (!inbox) refuseOnlooker(context);
       note.authorization = "authorized";
       const stores = this.bindings.deliveries;
       if (stores === undefined) {
@@ -2840,6 +2843,7 @@ export class RuntimeWorker {
         personaId === undefined
       )
         throw new AuthorizationRefusedError("conversation refused");
+      if (!READ_CONVERSATION_ROUTES.has(route)) refuseOnlooker(context);
       note.authorization = "authorized";
       // Only the routes that send or open free text; a player's own reads, cancel and delete stay.
       if (FREE_TEXT_CONVERSATION_ROUTES.has(route)) {
@@ -3117,6 +3121,7 @@ export class RuntimeWorker {
       );
       note.ids = { ...scope, ...metadata };
       const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      refuseOnlooker(context);
       const { personaId, worldMembershipId } = context;
       if (
         !isGuestPrincipal(context.principalId) ||
@@ -3334,7 +3339,7 @@ export class RuntimeWorker {
       const metadata = readMetadata(identified.correlationHeader);
       note.ids = { ...say.scope, ...metadata };
       const context = await this.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
-      refuseWatcher(context);
+      refuseOnlooker(context);
       const personaId = context.personaId;
       if (personaId === undefined) throw new AuthorizationRefusedError("say refused");
       note.authorization = "authorized";

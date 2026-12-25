@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 15
-// test-claim: In a private world a person plays a recording to a character and asks about it, and the model answers from what it heard; why, status and history answer there, and the town's owner reads its journal, runtime state and the answer's context, which the person may not.
+// test-claim: In a private world a person plays a recording to a character and asks about it, and the model answers from what it heard; why, status and history answer there, and the town's owner reads its journal, runtime state and the answer's context, which the person may not. Uninvited, or asked only to watch, that owner moves nothing and talks to nobody.
 // test-reason: Talk, media, why and the owner's views cross the HTTP routes, grants copied at entry, the place's owner and perception passes.
 import type { ContextInspection } from "@clockgrove/contracts";
 import { decodeRecordedWhy } from "@clockgrove/contracts";
@@ -35,6 +35,23 @@ it("answers, explains and shows a private world by the town's own routes", async
       await act("visitor.join", {}, undefined, 403);
       expect((await post("visitors/look")).status).toBe(403);
       const { sessionId } = heard.session;
+      const settled = { frameId: "beacon.gallery", frameVersion: 1, coordinates: ["100", "100"] };
+      const move = { objectId: "beacon.hammer", pose: settled };
+      await act("object.move_within_space", move, undefined, 403);
+      const refused = { status: 403, body: { error: "authorization_refused" } };
+      /** Whoever only looks on opens no conversation, sends no Talk and has nobody speak; they may read. */
+      const talksToNobody = async () => {
+        const actorId = "beacon.master";
+        const said = { messageId: "onlooker-1", text: "Good evening." };
+        expect(await post("conversations/create", { actorId })).toEqual(refused);
+        expect(await post("talk", { sessionId, ...said })).toEqual(refused);
+        expect(await post("say", { actorId, ...said })).toEqual(refused);
+        expect(await post("conversations/list", { actorId })).toMatchObject({
+          status: 200,
+          body: { sessions: [] },
+        });
+      };
+      await talksToNobody();
       expect(await post("world-status")).toMatchObject({
         status: 200,
         body: { ...scope, clock: { simulationTime: "100000" } },
@@ -52,7 +69,6 @@ it("answers, explains and shows a private world by the town's own routes", async
       );
 
       // The person who started it gained no owner's right there.
-      const refused = { status: 403, body: { error: "authorization_refused" } };
       for (const view of ["journal", "runtime-state"])
         expect(await inspect(view, PERSON), view).toEqual(refused);
       expect(await post("context/inspect", { sessionId, turn: 1 }, PERSON)).toEqual(refused);
@@ -72,6 +88,8 @@ it("answers, explains and shows a private world by the town's own routes", async
       await act("visitor.mobility", { action: hammer }, PERSON);
       expect(await lying()).not.toContain("beacon.hammer");
       await act("visitor.join", {}, undefined, 403);
+      await act("object.move_within_space", move, undefined, 403);
+      await talksToNobody();
     },
     { referenceModel: true },
   );

@@ -505,6 +505,11 @@ export function isWorldWatcher(context: Pick<TrustedExecutionContext, "roles">) 
   return context.roles.map(String).includes("world-watcher");
 }
 
+/** A caller who only looks on: a watcher, or an owner of the town who oversees a private world uninvited. */
+export function isWorldOnlooker(context: Pick<TrustedExecutionContext, "roles">) {
+  return isWorldWatcher(context) || context.roles.map(String).includes("world-overseer");
+}
+
 /** Where a watcher stands: the place the pack lets visitors in by. */
 export const watcherPlace = (policy: Pick<VisitorMap, "entrySpaceId">) =>
   decodeOpaqueId(policy.entrySpaceId, "SpaceId");
@@ -512,6 +517,11 @@ export const watcherPlace = (policy: Pick<VisitorMap, "entrySpaceId">) =>
 /** Refuses a watcher an act that a member's right to observe otherwise admits. */
 export function refuseWatcher(context: Pick<TrustedExecutionContext, "roles">): void {
   if (isWorldWatcher(context)) throw new AuthorizationRefusedError("a watcher takes no part");
+}
+
+/** Refuses an onlooker talk with those in the world, which the right to observe otherwise admits. */
+export function refuseOnlooker(context: Pick<TrustedExecutionContext, "roles">): void {
+  if (isWorldOnlooker(context)) throw new AuthorizationRefusedError("an onlooker takes no part");
 }
 
 /** A visitor as others see them: no account name, only the persona's public id. */

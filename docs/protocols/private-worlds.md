@@ -46,10 +46,11 @@ Entering copies the person's own memberships of the town, so nobody gains a righ
 enter at any time, and [leave](visitor-anchors.md#leaving) at any time.
 
 The town's owners oversee it from the start: they have their views of the town there, but are not in
-it, and act there only once invited or if `anyone` may enter.
+it, and act or talk there only once invited or if `anyone` may enter.
 
 A watcher stands at the pack's entry place and perceives what anyone standing there would. They can
-do no act, are not seen, and take no player's place. An invitation to play makes them a player.
+do no act and talk to nobody, are not seen, and take no player's place. An owner who watches keeps
+their views. An invitation to play makes either a player.
 
 How many may play is the pack's [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), the
 same in any of its worlds.
