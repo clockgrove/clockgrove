@@ -23,11 +23,13 @@ import type { CommandEnvelope } from "@clockgrove/contracts";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { executeWorldKernel } from "@clockgrove/kernel";
 import {
+  currentTrace,
   type PostgreSqlClient,
   PostgreSqlDueWorkReader,
   PostgreSqlPlaceJournal,
   type PostgreSqlPlaceJournalTestHooks,
   PostgreSqlWorldCommandJournal,
+  withTrace,
 } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
 import {
@@ -38,6 +40,7 @@ import {
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import {
   advanceCommand,
+  byKey,
   commandCounts,
   commandRequest,
   type DatabaseFixture,
@@ -204,7 +207,7 @@ function untimed(value: unknown): string {
       ? undefined
       : typeof item === "bigint"
         ? `${item}n`
-        : item,
+        : byKey(item),
   );
 }
 
@@ -221,7 +224,7 @@ function canonicalRows(truth: (sql: string) => Promise<string>) {
        'decisions', ${rows("authority_decisions", "t.command_id")},
        'events', ${rows("events", "t.partition_sequence, t.event_id")},
        'dispatches', ${rows("event_dispatches", "t.event_id")},
-       'schedules', ${rows("partition_schedules", "t.schedule_id")},
+       'schedules', ${rows("partition_schedules", "t.schedule_id, t.idempotency_key")},
        'state', ${rows("partition_states", "t.partition_id")})::text`,
   );
 }
@@ -413,10 +416,10 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
       const generation = await claim(fixture, provisioned, "owner-a");
       const truth = truthOf(fixture);
       const born = BigInt(await truth("SELECT revision FROM clockgrove.partition_states"));
-      const notified: string[] = [];
+      const notified: (string | undefined)[] = [];
       const notifier: JournalPostCommitNotifier = {
-        notify: async (result) => {
-          notified.push(String((result.value as { commandId?: string }).commandId ?? "act"));
+        notify: async () => {
+          notified.push(currentTrace()?.traceId);
         },
       };
       let release = () => {};
@@ -444,8 +447,12 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
           release = resolve;
         });
         const answered: string[] = [];
+        const traceOf = (command: Act) =>
+          String([first, second, third].indexOf(command) + 1).repeat(32);
         const pending = [first!, second!, third!].map((command) =>
-          submit(provisioned, journal, command).then((answer) => {
+          withTrace({ traceId: traceOf(command) }, () =>
+            submit(provisioned, journal, command),
+          ).then((answer) => {
             answered.push(command.commandId);
             return answer;
           }),
@@ -460,6 +467,8 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         release();
         await Promise.all(pending);
         expect(answered).toEqual([first!.commandId, second!.commandId, third!.commandId]);
+        // Each in its own act's trace, though one write answers them all.
+        expect(notified).toEqual([first!, second!, third!].map(traceOf));
         expect(notified).toHaveLength(3);
         expect(await Promise.all(readers)).toEqual([1, 3]);
         const before = await canonicalRows(truth);
@@ -529,6 +538,101 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         expect(lone).toBeInstanceOf(JournalRevisionConflictError);
         expect(lone).toMatchObject({ kind: "clock-policy" });
         expect(await commandCounts(truth, after!.commandId)).toBe("0|0|0");
+      });
+    });
+  });
+
+  it("holds a read back for the notifiers of every batch it saw, and for no batch still being written", async () => {
+    const world = await testWorld();
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+      const generation = await claim(fixture, provisioned, "owner-a");
+      const truth = truthOf(fixture);
+      const head = async () =>
+        BigInt(await truth("SELECT max(head_sequence) FROM clockgrove.timeline_partitions"));
+      const [writing, notify, write] = Array.from({ length: 3 }, () =>
+        Promise.withResolvers<void>(),
+      );
+      const heads: bigint[] = [];
+      const notified: string[] = [];
+      const notifier: JournalPostCommitNotifier = {
+        notify: async ({ events }) => {
+          await notify!.promise;
+          notified.push(events[0]!.commandId);
+        },
+      };
+      let lose = false;
+      await withClient(fixture.environment, async (client) => {
+        // The connection an owner gives: the next batch is written while the last one's acts are answered.
+        const journal: PostgreSqlPlaceJournal = new PostgreSqlPlaceJournal(
+          (work) =>
+            work({
+              query: async (text, values) => {
+                const answer = await client.query(text, values);
+                if (lose && text.includes(BATCH)) throw new Error("the reply was lost");
+                return answer;
+              },
+            }),
+          {
+            ownerGeneration: generation,
+            notifier,
+            testHooks: {
+              // Each act arrives while the one before it is being written, so it is the next batch.
+              beforeWrite: async () => {
+                heads.push(await head());
+                const next = acts.shift();
+                if (next) await arrive(next);
+                else if (!lose) {
+                  writing!.resolve();
+                  await write!.promise;
+                }
+              },
+            },
+          },
+        );
+        const [first, second, third, last] = weather(world, "overlapping", 4);
+        const acts = [second!, third!];
+        const answers: Promise<unknown>[] = [];
+        const arrive = async (command: Act) => {
+          const stepped = Promise.withResolvers<void>();
+          answers.push(
+            submit(
+              provisioned,
+              journal.forAct({ notifier, stepped: () => stepped.resolve() }),
+              command,
+            ),
+          );
+          await stepped.promise;
+        };
+        await arrive(first!);
+        await writing!.promise;
+        // Two batches are committed and unnotified, and a third is on its way to PostgreSQL.
+        const [born, one, two] = heads;
+        expect(born! < one! && one! < two!).toBe(true);
+        await journal.notified(born!);
+        const readers = [one!, two!].map((saw) => journal.notified(saw).then(() => [...notified]));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(notified).toEqual([]);
+        notify!.resolve();
+        expect(await Promise.all(readers)).toEqual([
+          [first!.commandId],
+          [first!.commandId, second!.commandId],
+        ]);
+        write!.resolve();
+        await Promise.all(answers);
+        // A batch committed and its reply lost, as when its owner ends there, notifies nobody and holds
+        // nobody back, and its act's retry finds the first answer.
+        lose = true;
+        await expect(submit(provisioned, journal, last!)).rejects.toThrow();
+        lose = false;
+        await journal.notified(await head());
+        expect(notified).toHaveLength(3);
+        expect(await commandCounts(truth, last!.commandId)).toBe("1|1|1");
+        expect((await submit(provisioned, journal, last!)).value).toMatchObject({
+          status: "committed",
+        });
+        expect(await commandCounts(truth, last!.commandId)).toBe("1|1|1");
       });
     });
   });
@@ -694,15 +798,17 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
       const call = (override: string, acts: string) =>
         truth(`SELECT clockgrove.commit_place_batch(jsonb_build_object(
             'tenantId', s.tenant_id, 'worldId', s.world_id, 'timelineId', s.timeline_id,
-            'partitionId', s.partition_id, 'generation', s.clock_owner_generation::text,
+            'partitionId', s.partition_id, 'spaceId', s.space_id,
+            'streamId', t.stream_id, 'generation', s.clock_owner_generation::text,
             'revision', s.revision::text, 'headSequence', h.head_sequence::text,
             'packContentHash', i.content_hash, 'continuationHash', s.continuation_hash,
             'continuationCommandId', s.continuation_command_id, 'clockPolicy', s.clock_policy::text
-          ) || '${override}'::jsonb, '${acts}'::jsonb)
+          ) || '${override}'::jsonb, '${acts}'::jsonb, '{"callers":[{}],"dispatches":[],"records":[]}'::jsonb, '[]'::json)
           FROM clockgrove.partition_states AS s
           JOIN clockgrove.timeline_partitions AS h USING (tenant_id, world_id, timeline_id, partition_id)
-          LEFT JOIN clockgrove_birth.pack_installations AS i USING (tenant_id, world_id)`);
-      const elsewhere = `[{"authority":{},"begin":{"target":{},"route":{"partitionId":"elsewhere"}}}]`;
+          JOIN clockgrove.streams AS t ON t.tenant_id = s.tenant_id AND t.partition_id = s.partition_id
+          LEFT JOIN clockgrove_birth.pack_installations AS i ON i.tenant_id = s.tenant_id AND i.world_id = s.world_id`);
+      const elsewhere = `[{"by":0,"target":{},"route":{"partitionId":"elsewhere"},"events":[],"stableResult":null,"projectionDelta":null}]`;
       await expect(call(`{"continuationHash":"${"0".repeat(64)}"}`, elsewhere)).rejects.toThrow(
         "place_stale",
       );
@@ -882,6 +988,7 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
     const world = await testWorld();
     const WALL = 1_700_000_000_000n;
     const clientActs = weather(world, "running", 10);
+    const AGED = 6000;
     /** The same acts and alarms through the place's memory, or through today's path. */
     const run = (fixture: DatabaseFixture, inPlace: boolean) =>
       withClient(fixture.environment, async (ownerClient) => {
@@ -889,6 +996,17 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         const generation = await claim(fixture, provisioned, "owner-a");
         const { target, route } = provisioned.partition;
         const scope = { ...target, spaceId: route.spaceId };
+        // Long-done occurrences: each command that completes one retires up to 100 of them, so more
+        // are kept here than all the commands can retire.
+        await truthOf(fixture)(
+          `INSERT INTO clockgrove.partition_schedules
+           SELECT (jsonb_populate_record(r, jsonb_build_object('status', 'done',
+                    'schedule_id', 'aged-' || lpad(n::text, 5, '0'), 'completed_by_command_id', 'aged',
+                    'updated_at', now() - interval '91 days' - n * interval '1 second'))).*
+             FROM (SELECT s AS r FROM clockgrove.partition_schedules s
+                    ORDER BY s.schedule_id LIMIT 1) AS one, generate_series(1, ${AGED}) AS n;
+           SELECT 'aged'`,
+        );
         const lone = new PostgreSqlWorldCommandJournal(ownerClient);
         await submit(provisioned, lone, {
           ...act(world, "running-policy", "SetClockPolicy", {
@@ -967,6 +1085,7 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
             lone: statements.filter((text) => text.includes("begin_command")).length,
             rollbacks: statements.filter((text) => /^\s*ROLLBACK/iu.test(text)).length,
             acts: journal.actsWritten,
+            batches: journal.batchesWritten,
           };
         });
       });
@@ -987,6 +1106,14 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         const rows = JSON.parse(await canonicalRows(truthOf(fixture)));
         const expected = JSON.parse(await canonicalRows(truthOf(expectedFixture)));
         expect(untimed(rows)).toBe(untimed(expected));
+        // Of the long-done occurrences some are left, and some batch retired for more than one act.
+        const aged = Number(
+          await truthOf(fixture)(
+            "SELECT count(*) FROM clockgrove.partition_schedules WHERE completed_by_command_id = 'aged'",
+          ),
+        );
+        expect(aged).toBeGreaterThan(0);
+        expect(AGED - aged).toBeGreaterThan(got.batches * 100);
       });
     });
   });

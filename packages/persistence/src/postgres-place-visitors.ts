@@ -192,7 +192,7 @@ export class PlaceVisitors {
     };
   }
 
-  /** What a physical act among standing sounds reads: the flames and who may hear. */
+  /** What a physical act among standing sounds or games reads: the flames and who is where. */
   physicalFacts() {
     const { visitors } = this.world;
     return {
@@ -237,7 +237,11 @@ export class PlaceVisitors {
 
 /** Whether an act appends what a visitor sensed or heard, which is private evidence. */
 export function writesVisitorEvidence(events: readonly JournalEventDraft[]): boolean {
-  return events.some(({ type }) => type === VISITOR_SENSE || type === VISITOR_HEARING);
+  return events.some(isVisitorEvidence);
+}
+
+export function isVisitorEvidence({ type }: Pick<JournalEventDraft, "type">): boolean {
+  return type === VISITOR_SENSE || type === VISITOR_HEARING;
 }
 
 /** Where the events of `append` end in its partition, when the command's result does not show it. */

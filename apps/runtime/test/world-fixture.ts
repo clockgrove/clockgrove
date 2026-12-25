@@ -1255,3 +1255,10 @@ export function countingKernel(): { kernel: WorldKernel; calls: () => number } {
     calls: () => calls,
   };
 }
+
+/** A record with its keys in one order: the order a stored answer's keys come back in says nothing. */
+export function byKey(value: unknown): unknown {
+  return typeof value !== "object" || value === null || Array.isArray(value)
+    ? value
+    : Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
+}

@@ -1,14 +1,15 @@
 // test-tier: 0
 // test-seconds: 0.1
 // test-claim: Replays exact captured utility scoring before one need replacement and refuses
-//   mismatches without effects
+//   mismatches without effects; documents share the encoded nodes of what they have in common
 
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type SharedCanonicalNodes } from "@clockgrove/contracts";
 import type { DecisionTrace } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
   type CapturedUtilityDecision,
   canonicalDocument,
+  canonicalNode,
   canonicalSerialize,
   replayUtilityCounterfactual,
   scoreUtility,
@@ -261,4 +262,22 @@ it("replays an unchanged scheduled decision from its integrated scoring boundary
   expect(result.selection).toBe("unchanged");
   expect(result.hypothetical.trace.candidates[0]!.features.hunger).toBe(3500n);
   expect(canonicalSerialize(capture)).toBe(before);
+});
+
+it("shares the node of a frozen record within a document, and across documents given one map", () => {
+  const record = Object.freeze({ id: "crust", tags: Object.freeze(["bread"]) });
+  const fieldsOf = (node: readonly unknown[]) =>
+    (node[1] as [string, unknown][]).map(([, field]) => field);
+  const shared: SharedCanonicalNodes = new WeakMap();
+  const first = canonicalDocument({ here: record, there: record }, shared);
+  const [here, there] = fieldsOf(first.node);
+  expect(there).toBe(here);
+  expect(fieldsOf(canonicalDocument({ again: record }, shared).node)[0]).toBe(here);
+  const [mine, yours] = fieldsOf(canonicalDocument({ here: record, there: record }).node);
+  expect(yours).toBe(mine);
+  // What can still change is encoded each time.
+  const open = { id: "crust" };
+  const [before, after] = fieldsOf(canonicalDocument({ here: open, there: open }, shared).node);
+  expect(after).not.toBe(before);
+  expect(first.node).toEqual(canonicalNode({ here: record, there: record }));
 });

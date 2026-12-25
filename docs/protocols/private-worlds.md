@@ -3,7 +3,7 @@
 A person starts a [world](../world-and-play.md#world) of their own from a town's pack, alone or with
 friends they invite. It is an ordinary world. Its acts, storage, rules, characters, Talk, media,
 `why` and owner's views are the town's code and routes, used with the private world's scope. Only two
-things differ: who may enter, and that its clock may rest. `scripts/check-world-kinds.mjs` lists every
+things differ: who may enter, and that its clock may rest or stop. `scripts/check-world-kinds.mjs` lists every
 place that tells one kind of world from another, with the reason, and fails on one it does not know.
 
 Code: `apps/runtime/src/private-worlds.ts`, `db/schema/28_world_entry.sql`. Birth, how many worlds a
@@ -64,6 +64,9 @@ acted for an hour its alarm rests. Entering, reading it as a visitor, connecting
 wakes it, and it catches up as any world does after a gap: with the events and state it would have had
 if someone had been there. A visitor's act or read is answered only after that; with too much due for
 one call, the answer is 503 `world_catching_up`, and asking again goes on. A town never rests.
+
+The pack may say that a [game's ending](../../packages/domain/docs/games.md#an-ending-in-the-world)
+stops the world. Then a private world's clock pauses and its acts are refused. A town goes on.
 
 ## The operator's limits
 

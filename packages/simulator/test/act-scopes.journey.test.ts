@@ -156,6 +156,7 @@ function run(
   version: number,
   payload: object,
   test = false,
+  trial = false,
 ) {
   if (base.input.kind !== "command") throw new Error("command required");
   const state = world.live.current;
@@ -223,11 +224,15 @@ function run(
       randomStream: "routine",
     }),
   };
+  // Rows are hashed when the fingerprint is read: these are the rows the act left to hash.
+  void world.live.fingerprint;
   const before = world.live.steps();
   const outcome = executeWorldKernel({ ...input, ...dispatched } as WorldKernelInput, {
     mode: test ? "test" : "production",
     live: world.live,
+    ...(trial ? { trial } : {}),
   });
+  void world.live.fingerprint;
   const steps = Object.entries(world.live.steps()).map(
     ([key, count]) => [key, count - before[key as keyof typeof before]] as const,
   );
@@ -670,6 +675,28 @@ it("reads the room of no one a step stops before", () => {
   );
   expect(given!.access!.reads).not.toContainEqual(["thing", "zz-00000"]);
   expect(reversed).toEqual(given);
+});
+
+it("asks what a step stopped part-way would do, whole, and leaves the world as it was", () => {
+  const step = { targetTime: born.simulationTime + 1n, maxInputs: 1, maxEvents: 4_096 };
+  const world = opened(SIZES[0], { things: zebAway });
+  const { stateHash } = world.live;
+  const [asked, checked] = [false, true].map((test) => {
+    const { outcome } = run(world, "one", "world.advance", 1, step, test, true);
+    if (!outcome.ok) throw new Error(outcome.error.path);
+    return outcome.result;
+  });
+  expect(world.live.stateHash).toBe(stateHash);
+
+  const { outcome } = run(world, "one", "world.advance", 1, step);
+  if (!outcome.ok) throw new Error(outcome.error.path);
+  const { access: _access, ...done } = outcome.result;
+  expect(done.complete).toBe(false);
+  expect(done.events.length).toBeGreaterThan(0);
+  expect(world.live.stateHash).not.toBe(stateHash);
+  // Read only now: a trial's state is still what it asked about once the world has moved on.
+  expect(asked!.state.entities).toHaveLength(SIZES[0]);
+  for (const trial of [asked!, checked!]) expect({ ...trial }).toEqual(done);
 });
 
 /** Corwin's word to go to the lane `after` so long, with the purse. */

@@ -56,8 +56,8 @@ row store, `RowStore` in `src/live-world/rows.ts`, and for the world's rows, `Li
   characters. The sum ignores order, so stores with the same rows have the same fingerprint, however
   they were reached. A changed value changes its row's digest, and so the sum, unless SHA-256
   collides.
-- The store keeps the sum as it runs. A write hashes only the new value and subtracts the old
-  row's cached digest, so the rest of the store is never read or hashed again.
+- The store keeps the sum as it runs. Reading it hashes only the rows written since it was last
+  read, so a row undone or written again before then is not hashed, nor is the rest of the store.
 - `fingerprintOfRows(rows)` computes the fingerprint from scratch. A full check compares it with the
   running one.
 

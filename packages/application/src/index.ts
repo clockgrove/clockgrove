@@ -1,4 +1,6 @@
 export {
+  decodeGameTable,
+  type GameTable,
   type VisitorBody,
   type VisitorIdentity,
   validateWorldBehaviorPack,

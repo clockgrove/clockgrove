@@ -38,6 +38,10 @@ import {
   decodeWorldContinuation,
   encodeCanonicalNode,
   encodePartitionCognition,
+  type GameTable,
+  GameTableForgottenError,
+  isClockCommand,
+  isRuleControlCommand,
   isVisitorCommand,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
@@ -54,7 +58,6 @@ import {
   UtilityPrepared,
   visitorsOf,
 } from "@clockgrove/application";
-
 import {
   ContractDecodeError,
   decodeBeliefRevised,
@@ -89,6 +92,7 @@ import {
   admitVisitor,
   lockedGoneThing,
   placeBrought,
+  readGameTable,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
@@ -163,6 +167,14 @@ export function text(source: Row, key: string): string {
   return value;
 }
 
+/** Whether the pack installed in world `$2` of tenant `$1` declares games (`declaresGames`). */
+export const DECLARES_GAMES_SQL = `EXISTS (
+  SELECT FROM clockgrove_birth.pack_installations AS installed
+    JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
+   WHERE installed.tenant_id = $1 AND installed.world_id = $2 AND resource.resource_kind = 'policies'
+     AND convert_from(resource.content, 'UTF8')::jsonb->>'type' = 'clockgrove.visitor-policy'
+     AND convert_from(resource.content, 'UTF8')::jsonb->'games' IS NOT NULL)`;
+
 /**
  * Decodes the locked aggregate `begin_command` returned, with its schedule rows and continuation, and
  * verifies them.
@@ -210,7 +222,7 @@ function decodeStoredPartitionState(
     rows: decodeStateRows(aggregate.rows),
     schedules,
   };
-  const { packContentHash, packId, packVersion } = aggregate;
+  const { packContentHash, packId, packVersion, declaresGames } = aggregate;
   return {
     revision: stored.revision,
     coveredHeadSequence: BigInt(text(aggregate, "coveredHeadSequence")),
@@ -218,6 +230,7 @@ function decodeStoredPartitionState(
     ...(typeof packId === "string" && typeof packVersion === "string"
       ? { packId, packVersion }
       : {}),
+    ...(typeof declaresGames === "boolean" ? { declaresGames } : {}),
     document: decodePartitionState(stored, cognition),
     schedules,
     ...(continuation === undefined
@@ -235,7 +248,7 @@ function decodeStoredPartitionState(
  * Encodes `append` for `append_command`; `held` gives the world's rows as stored before the act, read
  * only when the act does not name the rows it changed.
  */
-export function encodeAppend(
+function encodeAppend(
   request: JournalExecuteRequest,
   append: WorldCommandAppend,
   held: () => readonly EncodedStateRow[],
@@ -461,8 +474,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           }
         }
         // Rule controls order their event with physical commands in every world partition.
+        // A control reads no pack, so this says whether its step needs the pack's games.
+        const { type } = request.command;
+        const control =
+          isClockCommand(type) || isRuleControlCommand(type) || type === MEDIA_WITHDRAWAL;
         const ready = await this.client.query(
-          `SELECT timeline.kind FROM clockgrove.worlds AS world
+          `SELECT timeline.kind${control ? `, ${DECLARES_GAMES_SQL} AS declares_games` : ""} FROM clockgrove.worlds AS world
             JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
             WHERE world.tenant_id = $1 AND world.world_id = $2 AND timeline.timeline_id = $3
               AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
@@ -474,7 +491,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           ],
         );
         if (ready.rows.length !== 1) throw new JournalRouteNotFoundError(route.partitionId);
-        physicalBranch = record(ready.rows[0], "ready timeline").kind === "branch";
+        const { kind, declares_games: declaresGames } = record(ready.rows[0], "ready timeline");
+        physicalBranch = kind === "branch";
         if (physicalBranch && request.command.type === "world.advance") {
           const { rows } = await this.client.query(
             "SELECT clockgrove.branch_changeset_readiness($1,$2,$3,$4,$5) AS status",
@@ -561,7 +579,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         const append = await asWorldOwner(this.client, request.authorization, owner, async () => {
           const cognition = await readPartitionCognition(this.client, key, physicalBranch);
           const locked = decodeLockedPartitionState(
-            opened.aggregate,
+            control
+              ? { ...record(opened.aggregate, "partition state"), declaresGames }
+              : opened.aggregate,
             schedules,
             continuation,
             cognition,
@@ -689,42 +709,55 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             }
           }
           let stepped: WorldCommandAppend;
+          const gameTables = new Map<string, GameTable | null>();
           try {
-            stepped = step({
-              ...(opened.utilityAnswer != null ? { utilityAnswer: opened.utilityAnswer } : {}),
-              ...(warningActHash ? { warningActHash } : {}),
-              ...(saved
-                ? {
-                    refereeDecision: {
-                      prepared: decodeCanonicalNode(saved.prepared),
-                      answer: saved.answer,
-                    } as NonNullable<LockedPartitionState["refereeDecision"]>,
-                  }
-                : {}),
-              ...locked,
-              // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
-              // beside the kernel, so its world opens here, which checks the same.
-              ...(isVisitorCommand(request.command.type)
-                ? { live: new LivePartition(locked.document) }
-                : {}),
-              ...visiting,
-              ...admitted,
-              ...(physicalBranch ? { physicalBranch: true } : {}),
-              ...(changesetId !== undefined
-                ? { branchAuthoringAuthorized: true, branchPriorRule }
-                : {}),
-              ...(!physicalBranch &&
-              request.authorityDecision.inputs.promotion &&
-              /^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space|schedule|policy-reference|asset-binding)\.(?:create|update|remove)$|^world\.rule\.(?:put|remove)$|^world\.space\.move$/u.test(
-                request.command.type,
-              )
-                ? { livePromotionAuthorized: true as const, branchPriorRule }
-                : {}),
-              policyProposalAuthorized,
-              clockPolicy,
-              ...(witnessedLead ? { witnessedLead } : {}),
-              ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
-            });
+            const stepOnce = () =>
+              step({
+                ...(opened.utilityAnswer != null ? { utilityAnswer: opened.utilityAnswer } : {}),
+                ...(warningActHash ? { warningActHash } : {}),
+                ...(saved
+                  ? {
+                      refereeDecision: {
+                        prepared: decodeCanonicalNode(saved.prepared),
+                        answer: saved.answer,
+                      } as NonNullable<LockedPartitionState["refereeDecision"]>,
+                    }
+                  : {}),
+                ...locked,
+                // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
+                // beside the kernel, so its world opens here, which checks the same.
+                ...(isVisitorCommand(request.command.type)
+                  ? { live: new LivePartition(locked.document) }
+                  : {}),
+                ...visiting,
+                ...admitted,
+                ...(physicalBranch ? { physicalBranch: true } : {}),
+                ...(changesetId !== undefined
+                  ? { branchAuthoringAuthorized: true, branchPriorRule }
+                  : {}),
+                ...(!physicalBranch &&
+                request.authorityDecision.inputs.promotion &&
+                /^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space|schedule|policy-reference|asset-binding)\.(?:create|update|remove)$|^world\.rule\.(?:put|remove)$|^world\.space\.move$/u.test(
+                  request.command.type,
+                )
+                  ? { livePromotionAuthorized: true as const, branchPriorRule }
+                  : {}),
+                policyProposalAuthorized,
+                clockPolicy,
+                ...(witnessedLead ? { witnessedLead } : {}),
+                ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
+                ...(gameTables.size ? { gameTables } : {}),
+              });
+            for (;;) {
+              try {
+                stepped = stepOnce();
+                break;
+              } catch (error) {
+                if (!(error instanceof GameTableForgottenError) || gameTables.has(error.key))
+                  throw error;
+                gameTables.set(error.key, await readGameTable(this.client, key, error.key));
+              }
+            }
           } catch (error) {
             if (!(error instanceof RefereePrepared || error instanceof UtilityPrepared))
               throw error;

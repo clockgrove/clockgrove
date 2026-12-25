@@ -3,6 +3,7 @@ import {
   changesWorld,
   computePayloadHash,
   decodeCanonicalNode,
+  gameEndingOf,
   isSnapshotCompatible,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
@@ -14,6 +15,7 @@ import {
   replayVisitorEvent,
   type StoredEvent,
   snapshotCompatibility,
+  VISITOR_COMMONS,
   VISITOR_MEDIA,
   VISITOR_REFEREE,
   VISITOR_SENSE,
@@ -179,4 +181,5 @@ const isShown = ({ type, payload }: StoredEvent) =>
   type === VISITOR_SOUND ||
   type === VISITOR_MEDIA ||
   type === VISITOR_USE ||
+  (type === VISITOR_COMMONS && gameEndingOf(payload) !== undefined) ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

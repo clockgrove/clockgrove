@@ -17,7 +17,7 @@ import {
 } from "@clockgrove/domain";
 import {
   type BeliefPolicy,
-  canonicalBytes,
+  canonicalDocument,
   characterRooms,
   createDeterministicIdSource,
   emptyVisitorSenses,
@@ -39,7 +39,7 @@ import {
   withAmounts,
 } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "../authority-decision.js";
-import { decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
+import { decodeCanonicalNode } from "../canonical-node.js";
 import { encodeUtilityInputs, routineCognitionReads } from "../decision-cognition-reads.js";
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalDispatchIntent, JournalExecuteRequest } from "../journal.js";
@@ -200,11 +200,16 @@ export function runKernel(
       },
     };
   }
-  const run: WorldKernel =
+  /** `trial`: only asks a live world, writing nothing to it. */
+  const run: (...args: [...Parameters<WorldKernel>, trial?: true]) => ReturnType<WorldKernel> =
     world === undefined
-      ? kernel
-      : (input) => {
-          const outcome = executeWorldKernel(input, { mode: "production", live: world });
+      ? (input) => kernel(input)
+      : (input, trial) => {
+          const outcome = executeWorldKernel(input, {
+            mode: "production",
+            live: world,
+            ...(trial ? { trial } : {}),
+          });
           // Only a live world that does not hold its own state is refused there: a defect of the
           // owner's memory, never the command's answer.
           if (!outcome.ok && outcome.error.path.startsWith("options.live"))
@@ -291,29 +296,24 @@ export function runKernel(
   if (open === undefined && runAt !== undefined && runAt > state.simulationTime) {
     // A pure lazy advance probes the span: with only `time.advanced` in it, no boundary lies there
     // and the command's own events carry canonical time to `runAt`.
-    const trial = world?.hold();
-    let probe: ReturnType<WorldKernel>;
-    try {
-      probe = run(
-        inputOf(
-          {
-            ...command,
-            commandId: decodeOpaqueId(`${command.commandId}:time`, "CommandId"),
-            type: "world.advance",
-            expected: { partitionRevision: state.revision },
-            payload: {
-              schemaVersion: 1,
-              targetTime: runAt,
-              ...DUE_WORK_ADVANCE_BUDGET,
-              lazy: true,
-            },
-          } as CommandEnvelope<string, unknown>,
-          state,
-        ),
-      );
-    } finally {
-      trial?.undo();
-    }
+    const probe = run(
+      inputOf(
+        {
+          ...command,
+          commandId: decodeOpaqueId(`${command.commandId}:time`, "CommandId"),
+          type: "world.advance",
+          expected: { partitionRevision: state.revision },
+          payload: {
+            schemaVersion: 1,
+            targetTime: runAt,
+            ...DUE_WORK_ADVANCE_BUDGET,
+            lazy: true,
+          },
+        } as CommandEnvelope<string, unknown>,
+        state,
+      ),
+      true,
+    );
     // Work due by then is pending too, though a lazy advance passes over it: another writer may
     // have left some since `runAt` was decided.
     if (
@@ -493,6 +493,7 @@ export function runKernel(
     ),
     ...drafts,
   ];
+  const traces = canonicalDocument(retainedDrafts);
   const dispatchCounts = countDispatchIntents(dispatches);
   for (const prefix of prefixes)
     for (const channel of Object.keys(dispatchCounts) as (keyof typeof dispatchCounts)[])
@@ -547,12 +548,10 @@ export function runKernel(
     randomState: serializeNamedRandomState(result.updatedRandomState),
   };
   const commit = live?.encode(beside, unmoved);
-  const next =
-    commit?.state ??
-    encodePartitionState({
-      ...beside,
-      state: unmoved ? locked.document.state : result.state,
-    });
+  const stepped = commit
+    ? undefined
+    : { ...beside, state: unmoved ? locked.document.state : result.state };
+  const next = commit?.state ?? encodePartitionState(stepped!);
   if (!result.complete && result.continuation === undefined) {
     throw new TypeError("an incomplete kernel result omitted its continuation");
   }
@@ -600,11 +599,12 @@ export function runKernel(
         ? { utilityDecisions: encodeUtilityDecisions(result.utilityDecisions) }
         : {}),
       decisionTraces: {
-        drafts: encodeCanonicalNode(retainedDrafts),
-        hash: sha256Hex(canonicalBytes(retainedDrafts)),
+        drafts: traces.node,
+        hash: sha256Hex(traces.bytes),
       },
     },
     state: next,
+    ...(stepped && { after: stepped }),
     ...(commit === undefined ? {} : { rowChanges: commit.rowChanges }),
     schedules: scheduleChanges(locked.schedules, next.schedules),
     continuation,

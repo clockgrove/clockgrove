@@ -231,7 +231,8 @@ Mailbox order is admission order only; PostgreSQL assigns canonical order at com
 - **Place batches.** A live place's client act, once stepped into its
   [live world](../../packages/kernel/docs/live-world.md#a-live-world) (`PostgreSqlPlaceJournal`),
   frees the lane, keeping its slot and deadline until its batch commits. All but
-  referee acts and confirmations batch. Clock steps free it during writes.
+  referee acts and confirmations batch. Clock steps free it during writes. The write connection
+  closes 1 s after its last batch.
 
 - **Depth.** A client request beyond `maxDepth` client entries (active included) is refused 503
   `owner_mailbox_full`, as `admission` shows; `depth` counts all.
@@ -620,10 +621,9 @@ ranges, not bounds.
 | `SPACE_MAILBOX_BOUNDS.requestDeadlineMs` | 30000 | As above | not reached (1.4 to 1.7 s oldest wait) |
 | `SPACE_MAILBOX_BOUNDS.retryAfterSeconds` | 1 | As above | a hint: about 24 entries freed a second |
 
-**Busy place.** Acts a second at 1, 8 and 32 clients (four runs, no catch-ups):
-over HTTP 8–10, 28–30, 37–44, and with the database 33 ms away 0.3–0.5, 2–4, 5–11; at the owner 11–15,
-55–74, 41–60, and 33 ms away 2–3, 5–23, 10–40. The target, 400, is not reached: an act is two journal acts, each about
-4 ms of the owner's thread and of PostgreSQL.
+**Busy place.** Acts a second at 1, 8 and 32 clients. At the owner on a quiet host (adc808c5, twelve
+4 s windows): 284–318 at 8, 379–453 at 32, eleven over the 400 target. Five runs on a busy host:
+11–29, 88–231, 144–257, and 33 ms away 4–9, 25–37, 60–100; over HTTP 4–8, 18–39, 24–48.
 
 **Seams.** A space needing more needs its lane split. In those runs one world drained 14 to 18
 advances a second, and 8 waking together caught up in 29 to 40 s. A clock earning work faster needs

@@ -396,7 +396,7 @@ export async function recordCommittedRuleFirings(
       ) as WorldEvent & { readonly eventId: string },
     }));
   // What a visitor's act changed, in order. The world events it caused, such as a death or an exchange,
-  // follow in the same command.
+  // follow in the same command, and what the act did to the world's games follows them all.
   const visitorChanges = command.filter(
     (event) => event.payload !== undefined && changesWorld(event.type),
   );
@@ -405,10 +405,19 @@ export async function recordCommittedRuleFirings(
   const handled = visitorChanges.some(
     ({ type }) => type === VISITOR_MOBILITY || type === VISITOR_SENSE,
   );
-  const visiting = !command.some((event) => KERNEL_EVENT_TYPES.has(event.type));
-  const afterVisitor = (state: WorldState) => visitorChanges.reduce(replayVisitorEvent, state);
+  const physical = command.findIndex(({ type }) => KERNEL_EVENT_TYPES.has(type));
+  const replayVisitors = (state: WorldState, events: readonly PhysicalReplayEvent[]) =>
+    events
+      .filter((event) => event.payload !== undefined && changesWorld(event.type))
+      .reduce(replayVisitorEvent, state);
+  const visiting = physical < 0;
+  const afterVisitor = (state: WorldState) =>
+    replayVisitors(state, visiting ? command : command.slice(0, physical));
   const afterCommand = (state: WorldState): WorldState =>
-    replayWorldEvents(afterVisitor(state), kernelEvents.map(({ event }) => event) as never);
+    replayVisitors(
+      replayWorldEvents(afterVisitor(state), kernelEvents.map(({ event }) => event) as never),
+      visiting ? [] : command.slice(physical),
+    );
   // Rules read the acts of visitors only as what a character perceived of them, or by what became of a thing.
   const passOver = async (
     kept: Pick<RulePassState, "packHash" | "state" | "perception"> | undefined = reached(
