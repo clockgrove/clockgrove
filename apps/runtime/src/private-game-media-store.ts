@@ -273,6 +273,21 @@ export function openGameMediaStore(
             entry.event.mediaId,
           );
     },
+    /**
+     * Whether `viewer` may open an item's file: their own, or one whose bringer's yes is to `notice`,
+     * the one that says finders can open it.
+     */
+    opens(id: string, viewer: string, item: string, notice: string | undefined): boolean {
+      const found = row(id, item);
+      if (found?.state !== "kept") return false;
+      if (found.viewer === viewer) return true;
+      const yes = first(
+        "SELECT notice FROM game_media_consents WHERE game_id = ? AND viewer = ?",
+        id,
+        found.viewer!,
+      );
+      return notice !== undefined && yes?.notice === notice;
+    },
     /** An item's words while they are kept, whoever brought it; read in the caller's transaction. */
     words(id: string, item: string): string | undefined {
       const words = row(id, item)?.words;

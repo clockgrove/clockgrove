@@ -1,19 +1,23 @@
 // The world's side of the optional media desk (issue 1926; docs/protocols/media-desk.md). The world
-// signs upload tickets, link requests and erase requests with its Ed25519 key, accepts only a
+// signs upload tickets, file requests and erase requests with its Ed25519 key, accepts only a
 // receipt the desk signed for this world and this sender, and keeps the item's id, kind and words.
-// It never holds, fetches or serves the file itself. Before a player's first ticket it shows them
+// It passes a file through to a player who may open it and never keeps one. Before a player's first ticket it shows them
 // what happens to the file and takes their yes, and it records each ticket so the player alone can
 // follow it (issue 1929).
 
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type BringingView,
+  CLIENT_PRESENTS,
+  type ClientPresents,
   ContractDecodeError,
   decodeBrowserScope,
   decodeOpaqueId,
   exactKeys,
   literal,
   literalVersion,
+  MEDIA_REFUSAL_SENTENCES,
+  type MediaEntitlements,
   record,
   string,
 } from "@clockgrove/contracts";
@@ -167,7 +171,7 @@ export interface MediaDeskSigner {
   ): Promise<string>;
   request(
     world: MediaWorld,
-    purpose: "link" | "erase",
+    purpose: "file" | "erase",
     sender: string,
     item: string,
   ): Promise<string>;
@@ -546,6 +550,10 @@ export interface MediaNotice {
   readonly deleting: string;
 }
 
+/** Whether what the rules let a player bring keeps its file, so that the notice says finders open it. */
+const keepsFiles = (view: BringingView | undefined) =>
+  bringable(view, "photo") === "file" || bringable(view, "sound") === "file";
+
 // The services the desk's composition (apps/media-desk/src/main.ts) sends a file or its words to.
 const PHOTO_SERVICES = [
   {
@@ -567,11 +575,11 @@ export async function mediaNotice(
 ): Promise<MediaNotice> {
   const photo = bringable(view, "photo");
   const sound = bringable(view, "sound");
-  const wordsOnly = photo !== "file" && sound !== "file";
+  const files = keepsFiles(view);
   const words = {
-    seenBy: wordsOnly
+    seenBy: !files
       ? "The media desk deletes your file once it is checked, and only its description stays. You can read it, and so can the world's owner, who runs the desk. Nobody else in this world can, unless you bring it into the world: then those in the room when it is shown or played, characters too, learn its words."
-      : "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else in this world can open it. If you bring it into the world, those in the room when it is shown or played, characters too, learn its words.",
+      : "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else can open it unless you bring it into the world: then whoever finds it can show or play it, and open the file while signed in to the world. Those in the room, characters too, learn its words.",
     checkedBy: [
       ...(photo ? PHOTO_SERVICES : []),
       ...(sound ? SOUND_SERVICES : []),
@@ -583,13 +591,18 @@ export async function mediaNotice(
             "What you bring stays in this game: when the game expires, its files and words are erased.",
           ]
         : []),
-      "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads; erase what you brought to remove that too.",
+      "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads, and others opening your files from then on; erase what you brought to remove that too.",
     ].join(" "),
   };
   const bytes = new TextEncoder().encode(JSON.stringify(words));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const version = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   return { version, ...words };
+}
+
+/** The version of the notice a player says yes to now, if it says finders can open their files. */
+export async function findersNotice(view: BringingView | undefined, expires?: true) {
+  return keepsFiles(view) ? (await mediaNotice(view, expires)).version : undefined;
 }
 
 /** What the desk answered a player's upload: one of its refusal categories. */
@@ -722,10 +735,12 @@ export interface MediaTickets {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
   ): Promise<string | undefined>;
+  /** `findersOpen`: the notice says whoever finds what they bring can open its file. */
   agree(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     notice: string,
+    findersOpen: boolean,
   ): Promise<void>;
   withdraw(authorization: RuntimeAuthorizationContext, scope: RuntimeScope): Promise<void>;
   /**
@@ -802,6 +817,7 @@ export class PostgreSqlMediaTickets implements MediaTickets {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     notice: string,
+    findersOpen: boolean,
   ): Promise<void> {
     await withClientTransaction(this.client, { authorization }, async () => {
       await this.client.query(
@@ -809,9 +825,9 @@ export class PostgreSqlMediaTickets implements MediaTickets {
         [scope.tenantId, scope.worldId],
       );
       await this.client.query(
-        `INSERT INTO clockgrove.media_desk_consents (tenant_id,world_id,principal_id,notice)
-         VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
-        [scope.tenantId, scope.worldId, authorization.principalId, notice],
+        `INSERT INTO clockgrove.media_desk_consents (tenant_id,world_id,principal_id,notice,finders_open)
+         VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+        [scope.tenantId, scope.worldId, authorization.principalId, notice, findersOpen],
       );
     });
   }
@@ -1012,16 +1028,21 @@ export type MediaRoute =
   | "report"
   | "receipt"
   | "collect"
-  | "link"
   | "erase";
-export const MEDIA_ROUTES: Readonly<Record<string, MediaRoute>> = {
+/**
+ * `open` and `file` are the opening of what was played or brought; `open` also answers in a world
+ * without a desk, for what its pack's author put there.
+ */
+export type MediaPath = MediaRoute | "open" | "file";
+export const MEDIA_ROUTES: Readonly<Record<string, MediaPath>> = {
   "/v1/runtime/media/status": "status",
   "/v1/runtime/media/consent": "consent",
   "/v1/runtime/media/report": "report",
   "/v1/runtime/media/ticket": "ticket",
   "/v1/runtime/media/receipt": "receipt",
   "/v1/runtime/media/collect": "collect",
-  "/v1/runtime/media/link": "link",
+  "/v1/runtime/media/open": "open",
+  "/v1/runtime/media/file": "file",
   "/v1/runtime/media/erase": "erase",
 };
 
@@ -1036,6 +1057,9 @@ export interface MediaRequest {
   readonly ticketId?: string;
   /** Consent: the version of the notice the player says yes to, or false to take the yes back. */
   readonly agree?: string | false;
+  /** Open and file: the caller's own play, and what their app can present (`text` when it doesn't say). */
+  readonly event?: string;
+  readonly presents?: ClientPresents;
   /** Report: what the desk answered, or `unreachable`. */
   readonly outcome?: MediaOutcome;
 }
@@ -1060,14 +1084,15 @@ export function mediaFilters(view: BringingView): MediaFilters {
 }
 
 const scopeKeys = ["version", "tenantId", "worldId", "timelineId", "spaceId"];
-const routeKeys: Record<MediaRoute, readonly string[]> = {
+const routeKeys: Record<MediaPath, readonly string[]> = {
   status: [],
   consent: ["agree"],
   ticket: ["kind"],
   report: ["ticketId", "outcome"],
   receipt: ["receipt"],
   collect: ["ticketId"],
-  link: ["item"],
+  open: ["event"],
+  file: ["event"],
   erase: ["item"],
 };
 
@@ -1077,13 +1102,16 @@ const uuid = (value: unknown, path: string, what: string): string => {
   return text;
 };
 
-export function decodeMediaRequest(route: MediaRoute, value: unknown): MediaRequest {
+export function decodeMediaRequest(route: MediaPath, value: unknown): MediaRequest {
   const v = record(value, "media");
   // An erase names its item, or the receipt that proves the item the sender's, for one the
   // world never kept, or the thing it became.
   const other = route === "erase" && ["receipt", "thing"].find((field) => field in v);
-  const fields = other ? [other] : routeKeys[route];
-  exactKeys(v, [...scopeKeys, ...fields], route === "receipt" ? ["ticketId"] : [], "media");
+  // A file is asked for by the caller's play, or by the item they brought.
+  const fields = other ? [other] : route === "file" && "item" in v ? ["item"] : routeKeys[route];
+  const opens = route === "open" || route === "file";
+  const optional = route === "receipt" ? ["ticketId"] : opens ? ["presents"] : [];
+  exactKeys(v, [...scopeKeys, ...fields], optional, "media");
   literalVersion(v.version, 1, "media.version");
   const scope = decodeBrowserScope({
     tenantId: v.tenantId,
@@ -1100,6 +1128,16 @@ export function decodeMediaRequest(route: MediaRoute, value: unknown): MediaRequ
       throw new ContractDecodeError("media.agree", "expected a notice version or false");
     return { scope, agree: notice };
   }
+  if (opens)
+    return {
+      scope,
+      ...(fields[0] === "item"
+        ? { item: uuid(v.item, "media.item", "desk item id") }
+        : { event: decodeOpaqueId(v.event, "EventId", "media.event") }),
+      ...(v.presents !== undefined && {
+        presents: literal(v.presents, CLIENT_PRESENTS, "media.presents"),
+      }),
+    };
   if (route === "report")
     return {
       scope,
@@ -1352,13 +1390,19 @@ export async function answerMedia(
   const { scope } = input;
   if (route === "status" || route === "consent") {
     // The notice as the rules stand now; a yes to other words is no yes.
-    const notice = await mediaNotice(await port.bringing(scope, context), port.expires);
+    const bringing = await port.bringing(scope, context);
+    const notice = await mediaNotice(bringing, port.expires);
     if (route === "consent") {
       if (input.agree === false)
         await port.tickets((store) => store.withdraw(authorization, scope));
       else if (input.agree !== notice.version)
         return { status: 409, body: { error: "media_notice_changed", notice } };
-      else await port.tickets((store) => store.agree(authorization, scope, notice.version));
+      else {
+        const findersOpen = keepsFiles(bringing);
+        await port.tickets((store) =>
+          store.agree(authorization, scope, notice.version, findersOpen),
+        );
+      }
       return { status: 200, body: { agreed: input.agree !== false } };
     }
     const [agreed, tickets] = await port.tickets(
@@ -1523,19 +1567,6 @@ export async function answerMedia(
     const answer = await collected(port, authorization, scope, await find());
     return withdraw === undefined ? answer : { ...answer, withdraw };
   }
-  if (route === "link") {
-    const item = input.item as string;
-    const kept = await port.items((store) => store.find(authorization, scope, item));
-    if (kept?.state !== "kept") return refused(404, "media_item_not_found");
-    return {
-      status: 200,
-      body: {
-        request: await port.signer.request(scope, "link", sender, item),
-        deskUrl: `${port.url}/links`,
-        expiresInS: REQUEST_LIFETIME_S,
-      },
-    };
-  }
   const asked = scope as MediaDeletionScope;
   // An erase names a kept item, or brings the desk's receipt, of any age, for one the world never
   // kept: a sender who lost the race to register it can still have it erased.
@@ -1569,4 +1600,128 @@ export async function answerMedia(
     body: { erased: true, thing: elsewhere ? "elsewhere" : "withdrawn" },
     ...(here && { withdraw: thing }),
   };
+}
+
+// What a player who just viewed or played a photo or recording may open of it (issue 1931): the
+// file the media desk keeps, for one that was brought, or the asset the pack's author put there.
+// All its words come with the answer, read from the play itself, so whenever the file can't be
+// shown, it says why in plain words and nothing is lost. The file itself is only ever the answer to
+// a request with the player's own credential, checked again each time: no address opens it.
+
+/** How long after a play its player may open the file. Decision: long enough to look, and look again. */
+export const OPEN_WITHIN_S = 300;
+// Decision: the player waits at most 10 s for the desk to begin the file, then has the words alone.
+const FILE_TIMEOUT_MS = 10_000;
+
+/** The media kind each medium is, as the world allows and grants them. */
+export const MEDIUM_KINDS = { photograph: "picture", recording: "voice", film: "video" } as const;
+
+/**
+ * What was played: its words, and a brought item at the desk that the player may open, the pack's
+ * own asset, or neither. `late`: too long ago to open any file of it now.
+ */
+export interface Openable {
+  readonly kind: keyof typeof MEDIUM_KINDS;
+  readonly words: string;
+  readonly late: boolean;
+  readonly mediaId?: string | undefined;
+  readonly assetId?: string | undefined;
+}
+
+export type MediaOpening = {
+  readonly kind: (typeof MEDIUM_KINDS)[keyof typeof MEDIUM_KINDS];
+  readonly words: string;
+} & (
+  | { /** `media/file` gives the file to the same request. */ readonly file: true }
+  | { readonly assetId: string }
+  | { readonly reason: string }
+);
+
+/** The play was not the player's, or its item was deleted since. */
+export const NOT_OPENED = {
+  error: "media_not_opened",
+  reason: "There is nothing to open here now. View or play it again, if it is still there.",
+} as const;
+
+const WORDS_ONLY = "There is no file for you to open here: what it holds comes to you in words.";
+const TOO_LATE =
+  "You viewed or played it too long ago to open its file now. View or play it again, if it is still there.";
+/** The desk or the world gave no file this time. */
+export const NO_FILE = "The file can't be opened just now, so it comes to you in words.";
+
+/** What the player may open of `media` under `entitlements`, or why they have only its words. */
+export function mediaOpening(
+  media: Openable,
+  entitlements: MediaEntitlements,
+  desk: DeskAccess | undefined,
+): MediaOpening {
+  const { mediaId, assetId, words, late } = media;
+  const kind = MEDIUM_KINDS[media.kind];
+  const allowed = entitlements[kind];
+  const only = (reason: string) => ({ kind, words, reason });
+  if (!allowed.allowed) return only(MEDIA_REFUSAL_SENTENCES[allowed.reason]);
+  if (mediaId === undefined && assetId === undefined) return only(WORDS_ONLY);
+  if (late) return only(TOO_LATE);
+  if (mediaId === undefined) return { kind, words, assetId: assetId! };
+  return desk ? { kind, words, file: true } : only(NO_FILE);
+}
+
+/** The caller's own kept item, to open as what they brought; undefined for any other. */
+export async function ownMedia(
+  port: Pick<MediaDeskPort, "items">,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+  item: string,
+): Promise<Openable | undefined> {
+  const own = await port.items((store) => store.find(authorization, scope, item));
+  if (own?.state !== "kept") return undefined;
+  const kind = own.kind === "photo" ? "photograph" : "recording";
+  return { kind, words: own.words, late: false, mediaId: item };
+}
+
+/**
+ * The file of what `media` lets `sender` open, straight from the desk: asked for that one item and
+ * player, passed through as it arrives and neither kept nor logged here. The desk's address never
+ * leaves the world. Anything else is a refusal in words.
+ */
+export async function mediaFile(
+  media: Openable,
+  entitlements: MediaEntitlements,
+  desk: DeskAccess,
+  world: MediaWorld,
+  sender: string,
+): Promise<Response> {
+  const refuse = (status: number, error: string, reason: string) =>
+    Response.json({ error, reason }, { status, headers: { "cache-control": "no-store" } });
+  const opening = mediaOpening(media, entitlements, desk);
+  if (!("file" in opening))
+    return refuse(403, "media_file_refused", "reason" in opening ? opening.reason : WORDS_ONLY);
+  const request = await desk.signer.request(world, "file", sender, media.mediaId!);
+  // Only the wait for the desk to begin is limited here: the rest goes as fast as the player reads.
+  const waiting = new AbortController();
+  const timer = setTimeout(() => waiting.abort(), FILE_TIMEOUT_MS);
+  const answer = await desk
+    .fetch(`${desk.url}/file`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${request}` },
+      signal: waiting.signal,
+    })
+    .catch(() => undefined)
+    .finally(() => clearTimeout(timer));
+  if (answer?.status === 200 && answer.body) {
+    const length = answer.headers.get("content-length");
+    return new Response(answer.body, {
+      headers: {
+        "content-type": media.kind === "photograph" ? "image/jpeg" : "audio/mp4",
+        ...(length !== null && { "content-length": length }),
+        "cache-control": "private, no-store",
+        "content-disposition": "attachment",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
+  await answer?.body?.cancel().catch(() => undefined);
+  // The desk no longer has it: deleted there, whether or not the world has heard.
+  if (answer?.status === 404) return refuse(404, NOT_OPENED.error, NOT_OPENED.reason);
+  return refuse(502, "media_desk_unreachable", NO_FILE);
 }

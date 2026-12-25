@@ -38,7 +38,7 @@ interface VisitorScope extends WorldPartitionScope {
 type Route = WorldPartitionScope & { readonly spaceId: SpaceId };
 type Cut = { parent: string; sequence: string };
 
-async function parentCut(client: PostgreSqlClient, scope: Route, required = true) {
+export async function parentCut(client: PostgreSqlClient, scope: Route, required = true) {
   const { rows } = await client.query(
     `SELECT parent_timeline_id AS parent, head_sequence::text AS sequence
        FROM clockgrove.public_graph_fork_cut($1,$2,$3) WHERE partition_id=$4`,
@@ -55,7 +55,7 @@ async function parentCut(client: PostgreSqlClient, scope: Route, required = true
 const readGrant = (scope: VisitorScope) =>
   scope.watching ? "runtime:world-observe" : "runtime:world-command";
 
-const lineage = `FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND partition_id=$4
+export const lineage = `FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND partition_id=$4
       AND space_id=$5 AND (timeline_id=$3 OR (timeline_id=$6 AND partition_sequence<=$7))`;
 
 const speakerHistory = `SELECT partition_sequence::text AS sequence, payload, payload_hash AS "payloadHash" ${lineage}
@@ -150,7 +150,8 @@ export function compareIds(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-const heldObject = "coalesce(events.payload#>>'{action,objectId}',events.payload->>'objectId')";
+export const heldObject =
+  "coalesce(events.payload#>>'{action,objectId}',events.payload->>'objectId')";
 
 /**
  * Nothing withdrawn from this timeline, or from the one it branched from, is held or shown, at any
@@ -815,7 +816,7 @@ export async function lockedGoneThing(client: PostgreSqlClient, scope: Route, pa
   };
 }
 
-function authorizeReader(
+export function authorizeReader(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,

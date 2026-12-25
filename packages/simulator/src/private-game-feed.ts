@@ -28,6 +28,8 @@ export interface FeedObserver {
  * they know it, or "something".
  */
 export const THING_MARK = "\uE000";
+/** What one is told when another lets go of what they held for them, and it is in their hands again. */
+export const GAVE_BACK = `gave ${THING_MARK} back to you`;
 
 /** Another who went along with the act: a lift's partner, or a visitor given a leg up. */
 export interface Alongside {
@@ -95,7 +97,7 @@ export type WitnessedDeed =
       readonly recipient: PrivateGamePerson;
     }
   | { readonly kind: "brought"; readonly objectId: string }
-  /** A brought photograph shown, or recording played, for everyone at the place. */
+  /** A photograph or film shown, or a recording played, for everyone at the place. */
   | ({ readonly kind: "media"; readonly objectId: string } & PrivateGameMedia)
   /** A held piece played for everyone at the place. */
   | { readonly kind: "play"; readonly piece: string };
@@ -265,16 +267,15 @@ export function witnessNamed(
     } else if (deed.kind === "play")
       seen.push({ perception: { kind: "act", person, text: `${who} played ${deed.piece}.` } });
     else if (deed.kind === "media") {
-      const { medium, mediaId } = deed;
-      const verb = medium === "recording" ? "played" : "showed";
+      const { kind: _kind, objectId, ...media } = deed;
+      const verb = media.medium === "recording" ? "played" : "showed";
       // A recording is heard in the dark; a photograph shows there only by a rule that says so.
       seen.push({
         perception: {
           kind: "media",
           person,
-          medium,
-          mediaId,
-          text: `${who} ${verb} ${thing(deed.objectId)}.`,
+          ...media,
+          text: `${who} ${verb} ${thing(objectId)}.`,
         },
       });
     } else if (lit) {

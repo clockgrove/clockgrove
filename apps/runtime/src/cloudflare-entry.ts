@@ -90,6 +90,7 @@ import {
   forgetGoneMedia,
   freshTraceId,
   ingestionArtifactStore,
+  openedMedia,
   PostgreSqlActivations,
   PostgreSqlActorMutes,
   PostgreSqlActorProcesses,
@@ -218,6 +219,7 @@ import {
   mediaDeskConfig,
   mediaDeskFetch,
   mediaDeskSigner,
+  OPEN_WITHIN_S,
   PostgreSqlMediaItems,
   PostgreSqlMediaTickets,
 } from "./media-desk.js";
@@ -3687,6 +3689,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       guestMedia: async (scope, context) => guestMediaOf(await installedPolicies(scope, context)),
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
+      openedMedia: (scope, context, event) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          openedMedia(client, worldAuthorization(context), scope, event, OPEN_WITHIN_S),
+        ),
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
         // An unreadable cap lowers the level to off, as the Settings read reports it.
@@ -4144,6 +4150,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.visitorPlot(scope, context, query),
+          );
+        },
+        visitorLeft: async (scope, context, target) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorLeft(scope, context, target),
           );
         },
         // A shared guest plays only the live timeline it was admitted to.
