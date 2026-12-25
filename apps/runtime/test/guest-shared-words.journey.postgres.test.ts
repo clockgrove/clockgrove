@@ -56,6 +56,8 @@ interface Case {
   readonly became?: object;
   /** Every event the act records, and what of each payload tells it from another act's. */
   readonly records: readonly { readonly type: string; readonly payload: object }[];
+  /** The act passes time, so the world's own events stand among what the act records. */
+  readonly passesTime?: true;
 }
 
 /** One act of every family; those of the lighthouse come in the order one guest can do them. */
@@ -131,6 +133,7 @@ const paced = {
     picks: act("wait", {}, blanks(digits(0, 20, 4))),
     became: { kind: "wait", minutes: 20 },
     records: [{ type: "ClockPolicyChanged", payload: {} }],
+    passesTime: true,
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
 /** A claimed bed's can holds ten. */
@@ -385,13 +388,16 @@ function journalOf({ world, fixture }: World) {
 /** Says each case's words in turn: each becomes its own family's one act, and nothing else. */
 async function sayEach(world: World, token: string, cases: Readonly<Record<string, Case>>) {
   const { events, read } = journalOf(world);
-  for (const [family, { words, picks, became, records }] of Object.entries(cases)) {
+  for (const [family, { words, picks, became, records, passesTime }] of Object.entries(cases)) {
     const before = (await events()).length;
     const { structured } = await world.call("shared_attempt", { token, text: words });
     expect(structured, `${family}: ${JSON.stringify(structured)}`).toMatchObject({
       outcome: { status: "committed", ruling: { changed: true, disclosure } },
     });
-    const recorded = (await events()).slice(before);
+    const since = (await events()).slice(before);
+    const recorded = passesTime
+      ? since.filter(({ command }) => String(command).endsWith(":act"))
+      : since;
     expect(recorded, family).toMatchObject(records);
     if (picks.kind !== "act") continue;
     expect(structured).toMatchObject({ outcome: { ruling: { act: became ?? picks.act } } });

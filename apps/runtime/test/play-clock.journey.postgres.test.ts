@@ -82,8 +82,8 @@ it("moves time by each act's length and by nothing else", {
   await takes(MINUTE, "shared_attempt", { text: scratch }, { ...done, ruling: { changed: true } });
   await takes(2 * MINUTE, "shared_go", { exit: "north" }, done);
   await takes(2 * MINUTE, "shared_go", { exit: "south" }, done);
-  // A try that changes nothing was still tried. What can't be done, or wasn't understood, was not.
-  await takes(MINUTE, "shared_attempt", { text: gold }, { ...done, ruling: { changed: false } });
+  // What can't be done, fits no act here or wasn't understood takes no time.
+  await takes(0, "shared_attempt", { text: gold }, refused);
   await takes(0, "shared_go", { exit: "nowhere" }, refused);
   await takes(0, "shared_attempt", { text: "Make it disappear." }, refused);
   await takes(0, "shared_attempt", { text: "Mark the moon." }, refused);
