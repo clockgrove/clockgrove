@@ -1,5 +1,6 @@
 import {
   type AttributionEnvelope,
+  asksHowKnown,
   type BeliefRevisedPayload,
   type ConsolidationPolicy,
   DEFAULT_DEED_POLICY,
@@ -13,6 +14,7 @@ import {
   decodeRuleFiringId,
   type EpisodeRecordedPayload,
   isAuthoringCommandType,
+  type ReplySource,
 } from "@clockgrove/contracts";
 import {
   type AuthoringDefinitions,
@@ -78,10 +80,10 @@ import { decodeCanonicalBytes } from "../canonical-decode.js";
 import { type GenesisBundle, pinnedArchetypes } from "../genesis.js";
 import type { RandomStreamRecord, RecordList, ScenarioAnswer, ScenarioRun } from "./bundle.js";
 import { eventMatches, firingView, materialEvent } from "./compare.js";
-import type { CapabilityVia, ScenarioDocument, ScenarioStep } from "./document.js";
+import type { AskStep, CapabilityVia, ScenarioDocument, ScenarioStep } from "./document.js";
 import { SCENARIO_LIMITS } from "./document.js";
 import { ScenarioMaintenance } from "./maintenance.js";
-import { MemoryQuestion } from "./memory-answers.js";
+import { howKnownScenarioAnswer, MemoryQuestion, RecordedSources } from "./memory-answers.js";
 import { RoutineDiversity } from "./routine-diversity.js";
 import { DigestStream, EventBlockTree, ResourceLedger, SubjectTable } from "./summary.js";
 import {
@@ -360,7 +362,11 @@ export interface PlanSnapshot {
 /** A single-writer execution session; supplied steps have already been decoded. */
 export interface PlanExecution {
   /** Answer from the retained actor-relative cognition without adding a scenario step. */
-  scriptedQuestion(actor: string, text: string, from?: string): Promise<string>;
+  scriptedQuestion(
+    actor: string,
+    text: string,
+    from?: string,
+  ): Promise<{ readonly text: string; readonly sources?: readonly ReplySource[] }>;
   snapshot(): Promise<PlanSnapshot>;
   step(step: ScenarioStep): Promise<void>;
   finish(): Promise<ScenarioRun>;
@@ -584,6 +590,20 @@ export function createPlanExecution(
           .map(({ actorId }) => actorId)
       : [],
   );
+  const recorded = new RecordedSources(new Set([...questions.keys(), ...disclosureActors]));
+  // What each actor last said about the world to each person who asked, with its sources.
+  const lastSaid = new Map<string, readonly ReplySource[]>();
+  const saidKey = (actor: string, from?: string) => JSON.stringify([actor, from ?? null]);
+  function answered(question: AskStep, answer: () => ScenarioAnswer): ScenarioAnswer {
+    const key = saidKey(question.actor, question.from);
+    const said = lastSaid.get(key);
+    const given =
+      said !== undefined && asksHowKnown(question.question)
+        ? howKnownScenarioAnswer(question, said)
+        : answer();
+    if (given.sources !== undefined) lastSaid.set(key, given.sources);
+    return given;
+  }
   const beliefHistory: BeliefHistoryRevision[] = [];
   const latestBeliefs = new Map<string, BeliefRevisedPayload>();
   let learned =
@@ -1126,6 +1146,8 @@ export function createPlanExecution(
     let changed = false;
     for (const { draft } of folded.perceptions) {
       maintenance?.observe(draft);
+      if (draft.type === "PerceptionRecorded" && recorded.actors.size > 0)
+        recorded.perceived(decodePerceptionRecorded(draft.payload));
       if (
         draft.type === "PerceptionRecorded" &&
         draft.payload.sourceEventType === "social.lead-offered"
@@ -1152,6 +1174,7 @@ export function createPlanExecution(
       }
       if (draft.type === "EpisodeRecorded") {
         const episode = decodeEpisodeRecorded(draft.payload);
+        recorded.remembered(episode);
         if (episode.provenance.epistemic === "direct") {
           if (disclosureActors.has(episode.provenance.ownerActorId))
             disclosureEpisodes.set(episode.episodeId, episode);
@@ -1179,7 +1202,9 @@ export function createPlanExecution(
     for (const revision of folded.revisions) {
       beliefHistory.push(revision);
       latestBeliefs.set(revision.payload.beliefId, revision.payload);
+      recorded.believed(revision.payload);
     }
+    recorded.settled();
     const jobs =
       complete && maintenance
         ? maintenance.settle(
@@ -1793,11 +1818,14 @@ export function createPlanExecution(
       if (question === undefined) throw new TypeError("the scenario question was not prepared");
       const disclosure = ctx.disclosure?.actors.find(({ actorId }) => actorId === step.actor);
       answers.push(
-        question.answer(
-          latestBeliefs.values(),
-          disclosure,
-          undefined,
-          regardOf(step.actor, step.from),
+        answered(step, () =>
+          question.answer(
+            latestBeliefs.values(),
+            recorded,
+            disclosure,
+            undefined,
+            regardOf(step.actor, step.from),
+          ),
         ),
       );
       pending?.delete(step.key);
@@ -2210,15 +2238,16 @@ export function createPlanExecution(
           disclosure?.retrievalScopes !== undefined &&
           !disclosure.retrievalScopes.includes("actor")
         )
-          return "I don't know.";
+          return { text: "I don't know." };
+        const asked: AskStep = {
+          kind: "ask",
+          key: "talk",
+          actor,
+          question: text,
+          ...(from === undefined ? {} : { from }),
+        };
         const question = new MemoryQuestion(
-          {
-            kind: "ask",
-            key: "talk",
-            actor,
-            question: text,
-            ...(from === undefined ? {} : { from }),
-          },
+          asked,
           "runtime",
           [...relationshipHistory.values()].flatMap((history) => {
             const latest = history.at(-1);
@@ -2230,15 +2259,19 @@ export function createPlanExecution(
             (episode) => episode.provenance.ownerActorId === actor,
           ),
         );
-        return question.answer(
-          latestBeliefs.values(),
-          disclosure,
-          {
-            communicationStyle: state.entities.find((entity) => entity.objectId === actor)
-              ?.personality?.communicationStyle,
-          },
-          regardOf(actor, from),
-        ).answer;
+        const { answer, sources } = answered(asked, () =>
+          question.answer(
+            latestBeliefs.values(),
+            recorded,
+            disclosure,
+            {
+              communicationStyle: state.entities.find((entity) => entity.objectId === actor)
+                ?.personality?.communicationStyle,
+            },
+            regardOf(actor, from),
+          ),
+        );
+        return { text: answer, ...(sources && { sources }) };
       } finally {
         busy = false;
       }

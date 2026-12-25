@@ -488,11 +488,11 @@ it("answers scripted disclosure questions from the addressed actor's admitted me
   for (const step of document.steps.slice(0, 2)) await host.step(step);
   const before = await host.snapshot();
   expect(await host.talk(question)).toEqual({ text: "I don't know." });
-  expect(await host.talk({ ...question, actorId: "fixture.keeper" })).toEqual({
-    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.",
+  expect(await host.talk({ ...question, actorId: "fixture.keeper" })).toMatchObject({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood (I saw it). I am withholding something I remember.",
   });
-  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
-    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.",
+  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toMatchObject({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood (I saw it). I am withholding something I remember.",
   });
   expect(await host.talk({ actorId: "fixture.keeper", text: "fixture:snack?" })).toEqual({
     text: "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
@@ -520,8 +520,8 @@ it("answers scripted Talk from direct memories when Personality actor learning i
   for (const step of document.steps.slice(0, 2)) await host.step(step);
   await host.step({ kind: "restart", key: "disclosure-restart" });
   const before = await host.snapshot();
-  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
-    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood.",
+  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toMatchObject({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood (I saw it).",
   });
   expect(await host.snapshot()).toEqual(before);
 });
@@ -559,7 +559,7 @@ it("excludes episodes and beliefs from Talk when actor retrieval is disabled", a
       ports,
     );
     for (const step of document.steps.slice(0, 2)) await host.step(step);
-    expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
+    expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toMatchObject({
       text: "I don't know.",
     });
   }
