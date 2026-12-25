@@ -15,6 +15,15 @@ import { decodeAttributionEnvelope, PERCEPTION_MODALITIES } from "@clockgrove/co
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import {
+  type AmountEventData,
+  type AmountsPolicy,
+  changeAmounts,
+  type IndividualState,
+  individualSchema,
+  validateAmounts,
+  withoutSpent,
+} from "./amounts.js";
+import {
   type BoundaryExchange,
   type BoundaryExchangeEventData,
   type BoundaryExchangeState,
@@ -210,6 +219,8 @@ export interface WorldBehaviorPolicy {
   readonly plots?: PlotsPolicy;
   /** Optional actor-to-actor trades ([trades](../docs/trades.md)). */
   readonly trading?: TradingPolicy;
+  /** Optional kinds of stuff and creature that come in amounts ([amounts](../docs/amounts.md)). */
+  readonly amounts?: AmountsPolicy;
   readonly previewSeedStock?: PreviewSeedStock;
   readonly schemaVersion: 1;
   readonly version: string;
@@ -276,6 +287,8 @@ export interface WorldEntity {
   readonly blockingRadius?: FixedPoint;
   readonly containment?: ContainmentState;
   readonly resource?: ResourceState;
+  /** One who left its group: an amount of one, with a name. */
+  readonly individual?: IndividualState;
   readonly lifecycle?: LifecycleComponentState;
   readonly needs?: WorldNeeds;
   readonly personality?: PersonalityState;
@@ -456,7 +469,7 @@ export type WorldEvent = WorldEventScope &
               payload: Readonly<{
                 recipientId: string;
                 objectId: string;
-                kind: "food" | "water";
+                kind: string;
                 consumptionKernelEventId: string;
               }>;
             }>
@@ -488,6 +501,7 @@ export type WorldEvent = WorldEventScope &
           | SettlementEventData
           | SurfaceEventData
           | ContainmentEventData
+          | AmountEventData
           | MovementEventData
           | PortalEventData
           | EnvironmentEventData
@@ -521,6 +535,7 @@ const POLICY_SECTIONS: readonly string[] = [
   "boundaryExchanges",
   "plots",
   "trading",
+  "amounts",
   "previewSeedStock",
   "confrontations",
   "resourceAccess",
@@ -667,6 +682,7 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
   if (Object.hasOwn(policy, "ecology")) validateEcologyPolicy(policy.ecology, policy.environment);
   if (Object.hasOwn(policy, "plots")) validatePlots(policy.plots, policy.ecology);
   if (Object.hasOwn(policy, "trading")) validateTradingPolicy(policy.trading);
+  validateAmounts(policy, pack.archetypes);
   if (Object.hasOwn(policy, "wellbeing"))
     validateWellbeingPolicy(policy.wellbeing, policy.environment);
   if (Object.hasOwn(policy, "utility")) {
@@ -940,6 +956,11 @@ function validateEntityShape(state: WorldState, entity: WorldEntity): SpatialFra
   if (entity.containment !== undefined)
     validateOwnedPart(entity.containment, containmentSchema.parse);
   if (entity.resource !== undefined) validateOwnedPart(entity.resource, resourceSchema.parse);
+  if (entity.individual !== undefined) {
+    validateOwnedPart(entity.individual, individualSchema.parse);
+    if ((entity.resource?.quantity ?? 2) > 1)
+      throw new DomainValidationError("entity.individual", "an individual is an amount of one");
+  }
   if (entity.lifecycle !== undefined) validateOwnedPart(entity.lifecycle, lifecycleSchema.parse);
   requireName(entity.spaceId, "entity.spaceId");
   requireName(entity.archetypeId, "entity.archetypeId");
@@ -1313,7 +1334,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
             }
           : entity,
       );
-      return createWorldState({
+      const next = {
         ...advanced,
         boundaryExchanges: state.boundaryExchanges!.map((value) =>
           value === entry ? { ...value, [key]: value[key] - payload.quantity } : value,
@@ -1322,7 +1343,8 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         ...withEcology(
           settleArrivals(state.ecology, state.entities, entities, event.simulationTime),
         ),
-      });
+      };
+      return createWorldState(withoutSpent(next, [payload.objectId]));
     }
     case "resource.boundary-paid": {
       const payload = event.payload;
@@ -1773,7 +1795,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         fromId === undefined
           ? undefined
           : state.ecology?.perishables.find((entry) => entry.objectId === fromId)?.arrivedAt;
-      return createWorldState({
+      const next = {
         ...advanced,
         entities,
         ...withEcology(
@@ -1787,8 +1809,19 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
               : { objectId: toId, arrivedAt: inherited },
           ),
         ),
-      });
+      };
+      return createWorldState(
+        withoutSpent(
+          next,
+          changes.map(([id]) => id),
+        ),
+      );
     }
+    case "amount.divided":
+    case "amount.joined":
+    case "amount.made":
+    case "amount.settled":
+      return createWorldState(changeAmounts(advanced, event));
     case "resource.weather-integrated": {
       const entity = requireEntity(state, event.payload.objectId);
       const ecology = requireEcology(state);

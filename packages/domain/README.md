@@ -8,6 +8,7 @@ search, persistence, rendering or process execution.
 - [Spatial](docs/spatial.md): frames, regions, anchors and movement records.
 - [Environment](docs/environment.md): policy and state.
 - [Ecology](docs/ecology.md): policy and state.
+- [Amounts](docs/amounts.md): things with a count, and rules that change it.
 - [Plots](docs/plots.md): owned plots and grants.
 - [Trades](docs/trades.md): actors trading goods.
 - [Wellbeing](docs/wellbeing.md): policy and state.

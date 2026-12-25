@@ -8,7 +8,7 @@ transfers, so it creates and removes nothing.
 Optional `WorldBehaviorPolicy.trading` is `{schemaVersion: 1}`. `WorldState.trades` is present
 exactly when the policy has trading: the open offers in `tradeId` order, at most 64 (genesis has
 none). Each offer is `{tradeId, actorId, give, receiveObjectId, toActorId, want}`, where `give` and
-`want` are `{objectId, kind, quantity}` with a `food` or `water` kind and a positive quantity.
+`want` are `{objectId, kind, quantity}` with a `food`, `water` or [declared](amounts.md) kind and a positive quantity.
 
 - `validateTradingPolicy` and `validateTradeState` throw at `policy.trading...` or `state.trades...`.
 - `tradeDisagreement(policy, state)` names the first differing path; the kernel checks it before
@@ -53,7 +53,8 @@ A [visitor](../../../docs/world-and-play.md#player) persona trades too, never th
 (`food`) of the [open plot](plots.md#open-plots-and-visitors) it holds, while they are in place
 (`visitorTradeHolder`); a visitor without a plot has none. A visitor's offer in `state.trades` has
 `personaId` instead of `actorId`, and names `toActorId` (a grower) or `toPersonaId` (another
-visitor). Its id is `visitor-offer-<revision>`. `isVisitorTradeOffer` tells the two apart.
+visitor). Between two visitors, either side may instead be a [declared kind](amounts.md) in their
+hands; `receiveObjectId` is then `hands`, and acceptance records an `amounts` fact. Its id is `visitor-offer-<revision>`. `isVisitorTradeOffer` tells the two apart.
 
 The kernel's `decideVisitorTrade(policy, state, {personaId, spaceId}, action)` returns
 `{ok: true, fact, state}` or `{ok: false, code, reason}`, and `applyVisitorTradeFact(state, fact)`
@@ -88,5 +89,7 @@ replays a `VisitorTradeFact` without policy.
 | `unknown-offer` | no open visitor offer has that id |
 | `not-yours` | the visitor may not withdraw or answer that offer |
 | `out-of-reach` | the two plots are in different places |
+| `unknown-kind` | the world has no such kind |
+| `too-much` | someone could not carry what they would receive |
 | `short` | a side lacks the quantity, or its goods moved |
 | `full` | a receiving holder cannot take the goods |

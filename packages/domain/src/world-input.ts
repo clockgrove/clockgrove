@@ -1,7 +1,7 @@
 import { ContractDecodeError, decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
+import { type AmountsPolicy, individualSchema } from "./amounts.js";
 import { validateBoundaryExchangeState, validateBoundaryExchanges } from "./boundary-exchange.js";
 import { decodePreviewSeedStock } from "./changesets/physical.js";
-import { CONTAINMENT_PAYLOAD_SCHEMAS } from "./commands/containment-commands.js";
 import {
   containmentSchema,
   conversationModeSchema,
@@ -65,7 +65,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "./world.js";
-import type { WorldProcess, WorldProcessState } from "./world-process.js";
+import { parseProcessCommand, type WorldProcess, type WorldProcessState } from "./world-process.js";
 
 /** First-slice input, not the complete WorldPackManifest or an installation/genesis receipt. */
 export interface WorldScenario {
@@ -106,6 +106,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "boundaryExchanges",
       "plots",
       "trading",
+      "amounts",
       "confrontations",
       "resourceAccess",
       "previewSeedStock",
@@ -136,6 +137,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       : { boundaryExchanges: rawPolicy.boundaryExchanges }),
     ...(rawPolicy.plots === undefined ? {} : { plots: rawPolicy.plots as PlotsPolicy }),
     ...(rawPolicy.trading === undefined ? {} : { trading: rawPolicy.trading as TradingPolicy }),
+    ...(rawPolicy.amounts === undefined ? {} : { amounts: rawPolicy.amounts as AmountsPolicy }),
     schemaVersion: 1,
     version: text(rawPolicy.version, "policy.version"),
     ...(rawPolicy.processes === undefined
@@ -148,22 +150,15 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
               at,
             );
             const command = object(raw.command, ["type", "payload"], `${at}.command`);
-            if (command.type !== "resource.transfer")
-              throw new ContractDecodeError(`${at}.command.type`, "expected resource.transfer");
-            const parsed = CONTAINMENT_PAYLOAD_SCHEMAS["resource.transfer"].safeParse(
-              command.payload,
-            );
-            if (!parsed.success)
-              throw new ContractDecodeError(
-                `${at}.command.payload`,
-                "invalid resource transfer payload",
-              );
+            const parsed = parseProcessCommand(command, (part) => {
+              throw new ContractDecodeError(`${at}.command.${part}`, "invalid process command");
+            });
             return {
               id: text(raw.id, `${at}.id`),
               principalId: decodeOpaqueId(raw.principalId, "PrincipalId", `${at}.principalId`),
               firstAtMs: decimal(raw.firstAtMs, `${at}.firstAtMs`),
               periodMs: decimal(raw.periodMs, `${at}.periodMs`),
-              command: { type: "resource.transfer", payload: parsed.data },
+              command: parsed,
             };
           }),
         }),
@@ -1188,6 +1183,7 @@ function entity(input: unknown, path: string): WorldEntity {
     "locationId",
     "containment",
     "resource",
+    "individual",
     "lifecycle",
   ]);
   const conversation =
@@ -1227,6 +1223,7 @@ function entity(input: unknown, path: string): WorldEntity {
       ? {}
       : { containment: containmentSchema.parse(raw.containment) }),
     ...(raw.resource === undefined ? {} : { resource: resourceSchema.parse(raw.resource) }),
+    ...(raw.individual === undefined ? {} : { individual: individualSchema.parse(raw.individual) }),
     ...(raw.personality === undefined
       ? {}
       : { personality: personalitySchema.parse(raw.personality) }),

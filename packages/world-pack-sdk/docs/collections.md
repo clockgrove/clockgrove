@@ -161,9 +161,10 @@ Genesis requires food holders for yielding plants.
 ### Declared world processes
 
 `processes` lists up to 64 ordered off-screen processes: `{id, principalId, firstAtMs,
-periodMs, command: {type: "resource.transfer", payload}}`.
+periodMs, command: {type: "resource.transfer" | "amount.settle", payload}}`.
 
 - Standard `resource.transfer` payloads (`schemaVersion: 1`) debit existing holders, never creating inventory.
+- [`amount.settle`](../../domain/docs/amounts.md#rules-over-world-time) makes or uses up an amount by a rule; `policy.amounts` declares [kinds and recipes](../../domain/docs/amounts.md#declaring-kinds).
 - `firstAtMs` and `periodMs` are positive bigint milliseconds, at most 2^53.
 - Ids are unique, 1–512 characters without outer whitespace. `principalId` is a validated principal.
 - Unknown fields, unsupported commands and malformed payloads are `INVALID_POLICY` at their path.
