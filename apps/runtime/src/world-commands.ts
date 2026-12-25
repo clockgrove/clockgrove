@@ -147,6 +147,7 @@ import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
 import type { KeptLooks } from "./kept-looks.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
+import { OwnerMovedError } from "./owner-object.js";
 import { StoredRejectionError } from "./owners.js";
 import type { PersonalDetailsSpace } from "./personal-details.js";
 import {
@@ -2451,12 +2452,15 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     ownerId: string,
     observedGeneration: bigint,
+    /** The claiming object's route and seat; an object that was replaced is refused. */
+    held?: Readonly<{ route: string; seat: string | null }>,
   ): Promise<bigint> {
     return new PostgreSqlClockAdmissionReader(this.client).claimOwner(
       await this.clockAuthorization(scope),
       scope,
       ownerId,
       observedGeneration,
+      held,
     );
   }
 
@@ -3565,6 +3569,8 @@ export async function worldCommandRpc<T>(
       }),
     };
   } catch (error) {
+    // Not an answer: whoever called is told where the route's owner is now, and asks there.
+    if (error instanceof OwnerMovedError) throw error;
     if (error instanceof JournalRevisionConflictError)
       return {
         ok: false,
