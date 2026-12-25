@@ -141,7 +141,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { UseCondition, WorldState } from "@clockgrove/domain";
-import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
+import { ALOUD_LINE, currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import type { ActivationOwners } from "./activation-routes.js";
 import type { CanonicalRuntimeStateSource } from "./canonical-state.js";
 import { nowDate } from "./clock.js";
@@ -1509,7 +1509,7 @@ export class RuntimeWorker {
       }));
       for (const [index, text] of lines.entries()) {
         // A retry whose words are heard later answers them under its own command.
-        const suffix = said === undefined ? "plain" : `answer-${index}`;
+        const suffix = said === undefined ? "plain" : `${ALOUD_LINE}${index}`;
         const spoken = await line(suffix, VISITOR_ANSWER, { actorId, text });
         if (!(spoken instanceof Response)) continue;
         // With no line of the guest's own, this is the first word of a guest the world refuses.

@@ -116,8 +116,31 @@ function linesOf(text: string): { readonly lines: string[]; readonly rest: strin
   return { lines: lines.filter(validSpeechText), rest };
 }
 
+type Cut = NonNullable<ConversationResponse["cut"]>;
+
 /** `text` as the lines a resident says aloud: whole words where they fit, none when it holds none. */
 export const spokenLines = (text: string): string[] => linesOf(text).lines;
+
+/** How much of `text` there is without its spaces, which lines may lose. */
+const solid = (text: string) => text.replace(/[\s\0]+/gu, "").length;
+
+/**
+ * For each line `text` is said in, how many claims were said in full by its end, by place: a cut
+ * after a sentence begins as the whole does, at least up to that sentence's end.
+ */
+function claimsByLine(text: string, sentences: number, first: Cut["first"]): number[] {
+  const said = Array.from({ length: sentences }, (_, index) => {
+    const part = first(index + 1);
+    let end = 0;
+    while (end < part.text.length && part.text[end] === text[end]) end += 1;
+    return { end: solid(text.slice(0, end)), claims: part.sources?.length ?? 0 };
+  });
+  let heard = 0;
+  return spokenLines(text).map((line) => {
+    heard += solid(line);
+    return Math.max(0, ...said.map(({ end, claims }) => (end <= heard ? claims : 0)));
+  });
+}
 
 /**
  * A reply as it is said aloud: its first sentences that fit whole, with the sources of those alone.
@@ -127,18 +150,25 @@ export function aloud({ cut, ...reply }: ConversationResponse): ConversationResp
   if (cut === undefined) {
     // One line, as its author wrote it: past the limit it stops at a word, and claims no more.
     const { lines, rest } = linesOf(reply.text);
-    if (rest === "") return { ...reply, spoken: 1 };
+    // Its claims are the whole line's, heard once all of it is.
+    const claims = lines.map((_, at) => (at + 1 < lines.length ? 0 : (reply.sources?.length ?? 0)));
+    const spoken = { sentences: 1, claims };
+    if (rest === "") return { ...reply, spoken };
     const text = lines.join(" ");
     const sources = reply.sources?.map((source) =>
       source.record.kind === "script" ? { ...source, claim: text } : source,
     );
-    return { ...reply, text, ...(sources && { sources }), spoken: 1 };
+    return { ...reply, text, ...(sources && { sources }), spoken };
   }
-  if (linesOf(reply.text).rest === "") return { ...reply, spoken: cut.sentences };
-  let spoken = cut.sentences - 1;
-  while (spoken > 0 && linesOf(cut.first(spoken).text).rest !== "") spoken -= 1;
+  const said = (sentences: number, text: string) => ({
+    spoken: { sentences, claims: claimsByLine(text, sentences, cut.first) },
+  });
+  if (linesOf(reply.text).rest === "") return { ...reply, ...said(cut.sentences, reply.text) };
+  let sentences = Math.max(cut.sentences - 1, 0);
+  while (sentences > 0 && linesOf(cut.first(sentences).text).rest !== "") sentences -= 1;
   const { sources: _, ...whole } = reply;
-  return { ...whole, ...cut.first(Math.max(spoken, 0)), spoken: Math.max(spoken, 0) };
+  const kept = cut.first(sentences);
+  return { ...whole, ...kept, ...said(sentences, kept.text) };
 }
 
 /**

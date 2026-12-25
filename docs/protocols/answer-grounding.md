@@ -113,8 +113,10 @@ explains, so asking again explains them again.
 
 A guest's talk is aloud, and only so much of a reply is said. The reply is cut after the last sentence that
 fits whole, never by looking for words, and only the sentences said are kept, with their sources. The turn
-keeps their number, `spoken_sentences`: 0 when its command was refused, as nothing of it was then heard. An ordinary question gives the model
-those sources too, unless the speaker's `retrievalScopes` leave out `session`.
+keeps their number, `spoken_sentences`: 0 when its command was refused, as nothing of it was then heard. It
+also keeps, for each line, how many claims are said in full by its end (`spoken_claims`). A claim was heard
+once the lines journaled so far reach its end, so one whose line an interruption left unsaid isn't explained.
+An ordinary question gives the model those sources too, unless the speaker's `retrievalScopes` leave out `session`.
 
 `sources` quotes the reply, so it is a `conversation` artifact beside the reply's own and is never in a
 row. It is erased with the run's other artifacts, the verdicts among them, when a memory the reply used, or one

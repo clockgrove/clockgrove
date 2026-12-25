@@ -60,8 +60,9 @@ GRANT EXECUTE ON FUNCTION clockgrove.actor_memory_grounds(row_tenant_id text, ro
 -- was said from takes the turn back too.
 ALTER TABLE clockgrove.conversation_turn_fibers ADD COLUMN said_message_id text,
   ADD COLUMN spoken_sentences integer,
+  ADD COLUMN spoken_claims integer[],
   ADD CONSTRAINT conversation_turn_fibers_spoken_sentences_check CHECK (spoken_sentences >= 0);
-GRANT UPDATE(said_message_id, spoken_sentences) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+GRANT UPDATE(said_message_id, spoken_sentences, spoken_claims) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
 
 CREATE OR REPLACE FUNCTION clockgrove.runs_recalling(t text, w text, recalled text[]) RETURNS text[]
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -149,9 +150,10 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
      AND NOT EXISTS (SELECT 1 FROM needed WHERE needed.artifact_id = erased.artifact_id)
 $$;
 
--- The judge of a reply is admitted beside the step whose usage counts it, under its own reservation.
+-- A step's fallback route and the judge of its reply are admitted beside the step whose usage counts
+-- them, each under its own reservation.
 ALTER TABLE clockgrove.usage_reservations DROP CONSTRAINT usage_reservations_source_check,
-  ADD CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'scene_reference'::text, 'reply_judge'::text, 'personal_details'::text, 'private_character'::text, 'private_referee'::text])));
+  ADD CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'run_fallback'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'scene_reference'::text, 'reply_judge'::text, 'personal_details'::text, 'private_character'::text, 'private_referee'::text])));
 
 CREATE OR REPLACE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean DEFAULT false, audit_paired_provider boolean DEFAULT false) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text, preview_model boolean, budget_snapshots jsonb)
     LANGUAGE plpgsql SECURITY DEFINER
@@ -168,7 +170,7 @@ DECLARE
   reservation bigint;
 BEGIN
   IF cat NOT IN ('model_call', 'tool_call')
-     OR src NOT IN ('run_step', 'wake_triage', 'moderation_shadow', 'actor_reply_shadow',
+     OR src NOT IN ('run_step', 'run_fallback', 'wake_triage', 'moderation_shadow', 'actor_reply_shadow',
        'scene_reference', 'reply_judge')
      OR (src <> 'run_step' AND cat <> 'model_call')
      OR NOT clockgrove.runtime_can_access(t, 'conversation')
@@ -191,7 +193,7 @@ BEGIN
       RAISE EXCEPTION 'memory selection reservation required' USING ERRCODE='42501';
     END IF;
   END IF;
-  IF res IS NULL AND cat = 'model_call' AND src = 'run_step' THEN
+  IF res IS NULL AND cat = 'model_call' AND src IN ('run_step', 'run_fallback') THEN
     SELECT r.model INTO res FROM clockgrove.agent_runs r
      WHERE r.tenant_id = t AND r.run_id = f.run_id;
   END IF;
@@ -330,8 +332,8 @@ BEGIN
   DELETE FROM clockgrove.usage_reservations r
    WHERE r.tenant_id = NEW.tenant_id AND r.session_id = NEW.session_id
      AND r.category = NEW.category AND (r.source = NEW.source
-       -- A step's usage counts its reply's judge too.
-       OR (r.source = 'reply_judge' AND NEW.source = 'run_step'));
+       -- A step's usage counts its fallback route and its reply's judge too.
+       OR (r.source IN ('run_fallback', 'reply_judge') AND NEW.source = 'run_step'));
   -- Preview attempts were charged at admission. Their recorded usage belongs to that branch.
   IF NEW.category = 'model_call' AND NOT EXISTS (
     SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id = NEW.tenant_id

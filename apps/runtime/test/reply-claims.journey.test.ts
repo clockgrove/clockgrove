@@ -160,14 +160,14 @@ it("says aloud only the sentences that fit whole, with their sources by place", 
   );
   const said = aloud(reply);
   expect(said).toMatchObject({
-    spoken: 5,
+    spoken: { sentences: 5 },
     sources: [{ claim: "Nobody believes Wren took the bell.", ...TOLD }],
   });
   expect(said.sources).toHaveLength(1);
   expect(said.text.endsWith(`${padding}.`)).toBe(true);
   expect(aloud(await say([{ text: "Good day." }], scriptedJudge()))).toMatchObject({
     text: "Good day.",
-    spoken: 1,
+    spoken: { sentences: 1 },
   });
   // A line its author wrote longer than that is one line, and claims no more than is said of it.
   const line = "The bridge is shut. ".repeat(200).trim();
@@ -192,7 +192,8 @@ it("says a long scene's own lines aloud with how it knows them, when there is no
   const context = { input: "What is here?", records: scene, things, actorId: "a", personaId: "b" };
   const reply = await sourcedReply([{ text: "Much.", source: "scene" }], context, undefined);
   expect(reply.text.length).toBeGreaterThan(2_048);
-  const { text, sources, spoken } = aloud(reply);
+  const { text, sources, spoken: said } = aloud(reply);
+  const spoken = said!.sentences;
   expect(spoken).toBeGreaterThan(0);
   expect(spoken).toBeLessThan(24);
   expect(text).toBe(`I remember: ${lines.slice(0, spoken).join("\n")} (I can see it now).`);

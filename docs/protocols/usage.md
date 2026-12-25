@@ -139,7 +139,7 @@ identical body and `webhook-id`. Delivery is at least once and in order; dedupe 
 
 ## Admission before spend
 
-The engine asks before every model call and tool execution of a turn, and before each shadow's and
+The engine asks before a turn's every model call, fallback and tool execution, and before each shadow's and
 the [personal-details](personal-details.md#the-doors) judge's model call. Order: the space's
 [world mode](#world-modes), budgets, then hook. A tool call is asked once, before its effect intent.
 
@@ -211,7 +211,7 @@ Each live admission the budgets pass is posted, signed per Standard Webhooks:
                  "sessionId": "…", "runId": "…" } }
 ```
 
-`source` is `run_step`, `wake_triage`, `moderation_shadow`, `actor_reply_shadow`,
+`source` is `run_step`, `run_fallback`, `wake_triage`, `moderation_shadow`, `actor_reply_shadow`,
 `scene_reference` (a crowded turn's reference decision, reserved apart; unreserved
 usage refused), `reply_judge` (a reply's judge, settled with its step) or `personal_details`/`private_character`/`private_referee` (`actorId`, `sessionId`, `runId` `null`). The hook answers
 2xx `{ "admit": true }` or `{ "admit": false, "reason": "subscription_lapsed" }` (1 to 64 of

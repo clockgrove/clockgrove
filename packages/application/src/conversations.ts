@@ -59,6 +59,8 @@ export type ConversationResponder = (
     readonly runId: string;
     /** Judges what a model phrased before it is sent; without one, nothing it phrased is. */
     readonly judge?: ShadowDecider;
+    /** Asked before each fallback route of the model step is tried; false ends the step there. */
+    readonly reserveFallback?: (microusd: number) => Promise<boolean>;
   },
   /** The world's crisis-referral steering for this turn's reply (issue 268). */
   steering?: string,
@@ -95,8 +97,11 @@ export interface ConversationResponse {
     readonly sentences: number;
     first(count: number): Pick<ConversationResponse, "text" | "sources">;
   };
-  /** In a talk aloud, how many of its sentences `text` says, from the first; it says no others. */
-  readonly spoken?: number;
+  /**
+   * In a talk aloud, how many of its sentences `text` says, from the first, and for each line it is
+   * said in, how many of `sources` have their claim said in full by that line's end.
+   */
+  readonly spoken?: { readonly sentences: number; readonly claims: readonly number[] };
   /** System failure/bound marker; never derived from model or tool text. */
   readonly outcomeCode?: string;
   readonly proposal?: DocumentProposal;

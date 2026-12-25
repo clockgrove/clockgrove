@@ -839,7 +839,7 @@ export type PreparedResponder = (
 /** One bounded model step; the durable turn fiber owns research continuation and accounting. */
 export function actorResponder(deps: ActorModelDeps): ConversationResponder {
   const prepare = actorPreparedResponder(deps);
-  return async (...args) => (await prepare(...args)).send();
+  return async (...args) => (await prepare(...args)).send(args[4]?.reserveFallback);
 }
 
 /** The actor's model step, built and measured by the gateway's measure before it is sent. */

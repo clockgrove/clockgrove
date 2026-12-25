@@ -182,7 +182,7 @@ export interface TurnFiberHost {
     category: "model_call" | "tool_call",
     resource?: string,
     /** What asks; the turn's own step when absent. Each source holds a reservation of its own. */
-    source?: "reply_judge",
+    source?: "run_fallback" | "reply_judge",
   ): Promise<AdmissionAnswer>;
   authoredResponse?(
     participant: ConversationParticipant,
@@ -756,10 +756,30 @@ export class TurnFibers {
                 return { admitted: true };
               },
             );
+            let fallbackRefusal: string | undefined;
+            // A fallback route reserves its own worst case before it is tried (issue 349), and is one
+            // more call to the space, held beside the step's own until the step's usage.
+            const reserveFallback = async (reserveMicrousd: number): Promise<boolean> => {
+              const funded = await reserveCost(reserveMicrousd);
+              const route = funded.admitted
+                ? await (reservePreviewRoute?.() ??
+                    this.host.admit?.(
+                      participant,
+                      current,
+                      "model_call",
+                      undefined,
+                      "run_fallback",
+                    ))
+                : undefined;
+              const admission = route ?? funded;
+              if (!admission.admitted && admission.cause !== "cost_budget_exhausted")
+                fallbackRefusal = admission.cause;
+              return admission.admitted;
+            };
             const turn =
               current.runId === null
                 ? undefined
-                : { runId: current.runId, ...(judge && { judge }) };
+                : { runId: current.runId, reserveFallback, ...(judge && { judge }) };
             // A provider refused this step before (issue 270) and marked the turn with its case: it
             // is answered without another model call, also after an owner was lost in between.
             if (current.outcomeCode === "provider_blocked")
@@ -831,7 +851,6 @@ export class TurnFibers {
                     said,
                   );
                 }
-                let previewRefusal: string | undefined;
                 if (
                   this.host.reservePilotCall &&
                   (prepared === undefined ||
@@ -857,28 +876,19 @@ export class TurnFibers {
                           steering,
                           said,
                         )
-                      : await prepared.send(async (reserveMicrousd) => {
-                          // A fallback route reserves its own before it is tried (issue 349).
-                          const funded = await reserveCost(reserveMicrousd);
-                          const admission = funded.admitted
-                            ? ((await reservePreviewRoute?.()) ?? funded)
-                            : funded;
-                          if (!admission.admitted && admission.cause !== "cost_budget_exhausted")
-                            previewRefusal = admission.cause;
-                          return admission.admitted;
-                        });
-                if (previewRefusal !== undefined) {
+                      : await prepared.send(reserveFallback);
+                if (fallbackRefusal !== undefined) {
                   response = {
                     ...response,
                     text:
-                      previewRefusal === "preview_model_budget_exhausted"
+                      fallbackRefusal === "preview_model_budget_exhausted"
                         ? "Model unavailable. I could not finish this turn."
-                        : `Usage refused: ${previewRefusal}. No fallback model was called.`,
+                        : `Usage refused: ${fallbackRefusal}. No fallback model was called.`,
                     outcomeCode:
-                      previewRefusal === "preview_model_budget_exhausted"
+                      fallbackRefusal === "preview_model_budget_exhausted"
                         ? "model_unavailable"
                         : "usage_refused",
-                    refusalCause: previewRefusal,
+                    refusalCause: fallbackRefusal,
                   };
                 }
               } catch (error) {
@@ -918,10 +928,15 @@ export class TurnFibers {
               reply.outcomeCode === undefined
                 ? undefined
                 : await this.host.plainLine?.(participant, current);
+            const { cut: _, ...unsaid } = reply;
             const answer =
               plain === undefined
                 ? reply
-                : { ...reply, text: plain, sources: authoredSources(plain, current.actorId) };
+                : sayable({
+                    ...unsaid,
+                    text: plain,
+                    sources: authoredSources(plain, current.actorId),
+                  });
             next = await this.store((store) => store.answerTurn(participant, current, answer));
             break;
           }

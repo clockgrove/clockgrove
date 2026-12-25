@@ -147,7 +147,7 @@ DECLARE
   reservation bigint;
 BEGIN
   IF cat NOT IN ('model_call', 'tool_call')
-     OR src NOT IN ('run_step', 'wake_triage', 'moderation_shadow', 'actor_reply_shadow',
+     OR src NOT IN ('run_step', 'run_fallback', 'wake_triage', 'moderation_shadow', 'actor_reply_shadow',
        'scene_reference', 'reply_judge')
      OR (src <> 'run_step' AND cat <> 'model_call')
      OR NOT clockgrove.runtime_can_access(t, 'conversation')
@@ -170,7 +170,7 @@ BEGIN
       RAISE EXCEPTION 'memory selection reservation required' USING ERRCODE='42501';
     END IF;
   END IF;
-  IF res IS NULL AND cat = 'model_call' AND src = 'run_step' THEN
+  IF res IS NULL AND cat = 'model_call' AND src IN ('run_step', 'run_fallback') THEN
     SELECT r.model INTO res FROM clockgrove.agent_runs r
      WHERE r.tenant_id = t AND r.run_id = f.run_id;
   END IF;
@@ -429,8 +429,8 @@ BEGIN
   DELETE FROM clockgrove.usage_reservations r
    WHERE r.tenant_id = NEW.tenant_id AND r.session_id = NEW.session_id
      AND r.category = NEW.category AND (r.source = NEW.source
-       -- A step's usage counts its reply's judge too.
-       OR (r.source = 'reply_judge' AND NEW.source = 'run_step'));
+       -- A step's usage counts its fallback route and its reply's judge too.
+       OR (r.source IN ('run_fallback', 'reply_judge') AND NEW.source = 'run_step'));
   -- Preview attempts were charged at admission. Their recorded usage belongs to that branch.
   IF NEW.category = 'model_call' AND NOT EXISTS (
     SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id = NEW.tenant_id
@@ -912,7 +912,7 @@ CREATE TABLE clockgrove.usage_reservations (
     principal_id text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT usage_reservations_category_check CHECK ((category = ANY (ARRAY['model_call'::text, 'tool_call'::text]))),
-    CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'scene_reference'::text, 'reply_judge'::text, 'personal_details'::text, 'private_character'::text, 'private_referee'::text])))
+    CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'run_fallback'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'scene_reference'::text, 'reply_judge'::text, 'personal_details'::text, 'private_character'::text, 'private_referee'::text])))
 );
 
 ALTER TABLE ONLY clockgrove.usage_reservations FORCE ROW LEVEL SECURITY;

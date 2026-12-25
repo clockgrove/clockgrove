@@ -138,6 +138,8 @@ const turnArtifactId = (fiber: TurnFiber, role: string, id: string) =>
   [fiber.sessionId, role, ...(fiber.runId === null ? [] : [fiber.runId]), id].join(":");
 /** The thread of a talk that a visitor and an actor hold aloud. */
 export const ALOUD_THREAD = "aloud:";
+/** What names, after the turn's message and a colon, the command of each line said for the actor. */
+export const ALOUD_LINE = "answer-";
 /** A reply's sources quote it, so they are kept and erased as its text is, beside it. */
 const SOURCES_SUFFIX = ":sources";
 const isCommandArtifact = (artifactId: string) => artifactId.includes(`:${COMMAND_ARTIFACT_ROLE}:`);
@@ -1019,6 +1021,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
               current.replyArtifactId,
               NO_CALL_USAGE,
             );
+          // Nor is a command decided again: this attempt tells what became of it.
+          if (current.phase === "committing" && current.runId !== null)
+            await this.runs.commandCarried(fiber.scope.tenantId, current.runId, start.run.runId);
         }
         const claimed = await this.client.query(
           `UPDATE clockgrove.conversation_turn_fibers
@@ -1082,15 +1087,22 @@ export class PostgreSqlConversationStore implements ConversationStore {
         [fiber.scope.tenantId, fiber.scope.worldId],
       );
       await this.requireTurnSession(fiber.scope, fiber.sessionId);
-      // Nothing said from a memory since forgotten is said again, as no prompt quotes it. Nor is a
-      // reply aloud of which nothing was heard (`docs/protocols/guest-talk.md`).
+      // Nothing said from a memory since forgotten is said again, as no prompt quotes it. Of a reply
+      // aloud, only the claims in the lines journaled so far were heard (`docs/protocols/guest-talk.md`).
       const last = await this.client.query(
-        `SELECT content_artifact_id, message_id FROM clockgrove.conversation_messages
+        `SELECT content_artifact_id, message_id, aloud.heard FROM clockgrove.conversation_messages
+          LEFT JOIN LATERAL (
+            SELECT CASE WHEN turn.spoken_sentences = 0 THEN 0 ELSE coalesce(turn.spoken_claims[(
+                SELECT count(*) FROM clockgrove.command_receipts AS line
+                 WHERE line.tenant_id = $1 AND line.status = 'committed' AND line.command_id = ANY (ARRAY(
+                   SELECT turn.message_id || ':${ALOUD_LINE}' || at - 1
+                     FROM generate_series(1, cardinality(turn.spoken_claims)) AS at)))], 0) END AS heard
+              FROM clockgrove.conversation_turn_fibers AS turn
+             WHERE turn.tenant_id = $1 AND turn.session_id = $2 AND turn.spoken_sentences IS NOT NULL
+               AND turn.message_id = left(conversation_messages.message_id, -6)) AS aloud ON true
           WHERE tenant_id = $1 AND session_id = $2 AND role = 'actor' AND ${HAS_SOURCES}
             AND message_id NOT IN (SELECT clockgrove.media_forgotten_replies($1, $2))
-            AND NOT EXISTS (SELECT 1 FROM clockgrove.conversation_turn_fibers AS turn
-              WHERE turn.tenant_id = $1 AND turn.session_id = $2 AND turn.spoken_sentences = 0
-                AND turn.message_id = left(conversation_messages.message_id, -6))
+            AND aloud.heard IS DISTINCT FROM 0
           ORDER BY sequence DESC LIMIT 1`,
         [fiber.scope.tenantId, fiber.sessionId],
       );
@@ -1143,7 +1155,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
       said:
         spoken === undefined
           ? []
-          : await this.sources(participant, stored, String(spoken.content_artifact_id)),
+          : (await this.sources(participant, stored, String(spoken.content_artifact_id))).slice(
+              0,
+              spoken.heard === null ? undefined : Number(spoken.heard),
+            ),
     };
   }
 
@@ -1367,7 +1382,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           fiber.leaseEpoch,
           response.usage?.costMicrousd ?? null,
         ]);
-        await this.spokenSentences(fiber, response.spoken ?? null);
+        await this.keepSpoken(fiber, response.spoken);
         const moved = await this.moveTurnHere(fiber, "proposal_validating", {
           replyArtifactId: replyArtifact,
           ...(response.outcomeCode === undefined ? {} : { outcomeCode: response.outcomeCode }),
@@ -1454,7 +1469,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           record.status !== "committed" &&
           String(stored.row.thread_id ?? "").startsWith(ALOUD_THREAD)
         )
-          await this.spokenSentences(fiber, 0);
+          await this.keepSpoken(fiber, { sentences: 0, claims: [] });
         return this.moveTurnHere(fiber, "committing");
       }),
     );
@@ -2258,13 +2273,22 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
   }
 
-  /** Keeps how many sentences of its reply a turn aloud said, from the first. */
-  private async spokenSentences(fiber: TurnFiber, count: number | null): Promise<void> {
+  /** Keeps how many sentences of its reply a turn aloud says, and the claims each line completes. */
+  private async keepSpoken(
+    fiber: TurnFiber,
+    spoken: ConversationResponse["spoken"],
+  ): Promise<void> {
     await this.client.query(
-      `UPDATE clockgrove.conversation_turn_fibers SET spoken_sentences = $6
+      `UPDATE clockgrove.conversation_turn_fibers SET spoken_sentences = $6, spoken_claims = $7::integer[]
         WHERE ${FIBER_KEY} AND lease_epoch = $4 AND phase = $5
-          AND spoken_sentences IS DISTINCT FROM $6`,
-      [...fiberKey(fiber), fiber.leaseEpoch, fiber.phase, count],
+          AND (spoken_sentences, spoken_claims) IS DISTINCT FROM ($6::integer, $7::integer[])`,
+      [
+        ...fiberKey(fiber),
+        fiber.leaseEpoch,
+        fiber.phase,
+        spoken?.sentences ?? null,
+        spoken === undefined ? null : [...spoken.claims],
+      ],
     );
   }
 
