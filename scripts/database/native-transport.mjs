@@ -239,21 +239,35 @@ export async function withOwnedPostgresWireBridge(
 /**
  * Splits one direction of a protocol 3 connection after its startup packet into whole messages:
  * a type byte, then a length that counts itself. Each call returns the bytes of the messages the
- * chunk completes and each message's type and bounds within them.
+ * chunk completes and each message's type and bounds within them. An unfinished message's chunks
+ * are joined only once it is whole: PostgreSQL's `statement_timeout` already runs while a large
+ * Bind arrives, so its bytes may not be copied again for every chunk.
  */
 function messageReader() {
-  let pending = Buffer.alloc(0);
+  let pending = [];
+  let held = 0;
+  /** The bytes the next message needs, as far as its header says: five for the header itself. */
+  let needed = 5;
   return (chunk) => {
-    const bytes = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+    pending.push(chunk);
+    held += chunk.length;
     const found = [];
+    if (held < needed) return { bytes: Buffer.alloc(0), found };
+    const bytes = pending.length === 1 ? chunk : Buffer.concat(pending, held);
     let offset = 0;
+    needed = 5;
     while (bytes.length - offset >= 5) {
-      const end = offset + 1 + bytes.readUInt32BE(offset + 1);
-      if (bytes.length < end) break;
-      found.push({ type: String.fromCharCode(bytes[offset]), start: offset, end });
-      offset = end;
+      const length = 1 + bytes.readUInt32BE(offset + 1);
+      if (bytes.length - offset < length) {
+        needed = length;
+        break;
+      }
+      found.push({ type: String.fromCharCode(bytes[offset]), start: offset, end: offset + length });
+      offset += length;
     }
-    pending = bytes.subarray(offset);
+    const rest = bytes.subarray(offset);
+    pending = rest.length === 0 ? [] : [rest];
+    held = rest.length;
     return { bytes: bytes.subarray(0, offset), found };
   };
 }

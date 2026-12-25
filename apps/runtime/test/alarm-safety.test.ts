@@ -13,7 +13,7 @@ import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted"
 import { afterEach, expect, it, vi } from "vitest";
 import { type DurableObjectState, SpaceDO } from "../src/cloudflare-adapters.js";
 import type { RuntimeEnvironment } from "../src/cloudflare-entry.js";
-import { stableRuntimeRouteName } from "../src/routing.js";
+import { runtimeRouteName, stableRuntimeRouteName } from "../src/routing.js";
 import {
   type PostgreSqlCommandOwner,
   WorldCatchingUpError,
@@ -118,6 +118,7 @@ async function alarmFixture(
   const stateStorage: DurableObjectState["storage"] = {
     get: async <T>(_key: string): Promise<T | undefined> => undefined,
     put: async <T>(_key: string, _value: T): Promise<void> => undefined,
+    delete: async () => false,
     getAlarm: async () => null,
     setAlarm: async () => undefined,
     deleteAlarm: async () => undefined,
@@ -660,9 +661,11 @@ it.each(["activation", "cleanup"] as const)(
       new JournalRevisionConflictError("owner-generation", 1n, 2n),
     );
     expect(currentGeneration).toBe(2n);
+    // Each claims with the seat it holds: the first, which no replacement has given away.
+    const held = { route: await runtimeRouteName("space", scope), seat: null };
     expect(clock.claim.mock.calls).toEqual([
-      [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n],
-      [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174001", 1n],
+      [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n, held],
+      [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174001", 1n, held],
     ]);
     expect(clock.plan.mock.calls.map((call) => call[2])).toEqual(
       phase === "activation" ? [1n, 2n] : [1n, 1n, 2n],
@@ -704,8 +707,9 @@ it("fences the native trusted continuation RPC with the cached owner generation"
   clock.resume.mockResolvedValueOnce(undefined);
   await owner.resumeWorldCommand(scope, context);
   await owner.resumeWorldCommand(scope, context);
+  const held = { route: await runtimeRouteName("space", scope), seat: null };
   expect(clock.claim.mock.calls).toEqual([
-    [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n],
+    [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n, held],
   ]);
   expect(clock.resume.mock.calls).toEqual([
     [scope, context, 1n],

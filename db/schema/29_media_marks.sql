@@ -11,7 +11,7 @@ CREATE TABLE clockgrove.media_writings (
   words text NOT NULL,
   object_id text,
   recorded_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-  -- An attempt in a player's own words holds its whole sentence here while it is decided.
+  -- Until issue 2051 an attempt in a player's own words held its whole sentence here while it was decided.
   CHECK (char_length(words) BETWEEN 1 AND CASE WHEN object_id IS NULL THEN 512 ELSE 280 END),
   PRIMARY KEY (tenant_id, world_id, writing_id),
   FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds(tenant_id, world_id) ON DELETE CASCADE
@@ -47,7 +47,8 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.hold_media_writing(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.hold_media_writing(text,text,text,text) TO clockgrove_runtime;
 
--- The caller's own words, held for a command and on nothing yet.
+-- The caller's own words, held for a command and on nothing yet. This and the next are called only by
+-- the Worker before issue 2051, which still serves while a deploy upgrades the database.
 CREATE FUNCTION clockgrove.held_media_writing(t text, w text, id text) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT held.words FROM clockgrove.media_writings AS held

@@ -18,9 +18,9 @@
 - three SQLite Durable Objects and nine Workflows;
 - three queue consumers (`max_retries: 30`, `max_batch_timeout: 0`) and three dead-letter producers, which take a refused message at once;
 - the `ARTIFACTS_BUCKET` and `ASSETS_BUCKET` R2 bindings and the `METRICS` Analytics Engine dataset (created on first write);
-- crons, Worker observability and placement beside the database: `placement.region`, and `DURABLE_OBJECT_LOCATION_HINT` where new Durable Objects are created.
+- crons, Worker observability and placement beside the database: `placement.region`, and `DURABLE_OBJECT_LOCATION_HINT` and `OWNER_CREATION` for [new Durable Objects](runtime.md#where-owners-run).
 
-OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, R2 buckets (artifacts, assets, backups, an optional media desk's, placed beside the database; expiry under `ephemeral/`, the desk's `hold/` after a day), the media desk's key seeds and route, Hyperdrive, AI Gateway, Turnstile, an Access service token, the runtime hostname's DNS record and Worker route (no zone setting or ruleset), the Neon project, branch, database and migration role, and other roles' generated passwords.
+OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, R2 buckets (artifacts, assets, backups, an optional media desk's; new ones made beside the database, existing ones never moved; expiry under `ephemeral/`, the desk's `hold/` after a day), the media desk's key seeds and route, Hyperdrive, AI Gateway, Turnstile, an Access service token, the runtime hostname's DNS record and Worker route (no zone setting or ruleset), the Neon project, branch, database and migration role, and other roles' generated passwords.
 
 A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per verified token subject, else client IP, per Cloudflare location.
 
@@ -146,7 +146,7 @@ Follow these steps in order.
 
    Wave 3 staging measurements additionally require [Account Analytics Read](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/).
 
-5. **OpenTofu state bucket.** Create an R2 bucket in the same account and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
+5. **OpenTofu state bucket.** Create an R2 bucket in the same account, with the location hint nearest the database (`wnam`), and an R2 API token with Object Read & Write on that bucket only. Its key ID and secret become `INFRA_STATE_ACCESS_KEY_ID` and `INFRA_STATE_SECRET_ACCESS_KEY`.
 6. **Neon.** Create an organization API key (`NEON_API_KEY`). On Neon Free, keep retention at the Free maximum and compute within 2 CU. The config sets no suspend timeout; Free refuses one.
 7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `ARTIFACT_KEYRING`, for staging `TRUSTED_ISSUER_KEYS`, and [telemetry](runtime.md#moderation-telemetry)'s `TELEMETRY_OTLP_ENDPOINT`, `TELEMETRY_OTLP_HEADERS`. Org `AI_GATEWAY_API_KEY` feeds staging's demo. Add the variable `INFRA_STATE_BUCKET`. The variables `REPOSITORY_DEPLOYMENT_ENABLED`, `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY` are no longer read; delete them if set.
 8. **First deploy.** [Cut a release candidate](release.md#release-candidates), [dispatch the deploy](#deploying-a-world) and approve it. Deployment finishes with `pnpm infra:plan` and `pnpm test:cloud` against the published world.
@@ -334,4 +334,4 @@ Nonzero exit marks both a state-changing phase (`mayChangeState` in `scripts/ci/
 
 Support, backup, model, Turnstile, Access and observability secrets are declared but not yet consumed.
 
-[word-budget]: # (3880)
+[word-budget]: # (3889)

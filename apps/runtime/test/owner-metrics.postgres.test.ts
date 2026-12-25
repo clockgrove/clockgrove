@@ -109,7 +109,8 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         )
           .split(",")
           .map(Number);
-        // Transactions and statements are literal: the claim adds 4 and 19 to the first entry. The
+        // Transactions and statements are literal: the claim adds 4 and 20 to the first entry, one of them its
+        // seat (issue 2072). The
         // clock commands go into the place's batches (issue 1968). Each act's entry counts the
         // place's load it starts (1 and 11) and the batch call it leads (1 and 1). Each
         // kernel transaction reads the partition's private cognition record as the world owner: one
@@ -124,7 +125,7 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         expect(points).toEqual([
           ["owner_initializations", "rehydrated", 1],
           ...batched("clock", policy!, 0, 0),
-          ...settled("command", 0, 0, 0, [7, 31]),
+          ...settled("command", 0, 0, 0, [7, 32]),
           ...batched("clock", resume!, 0, 0),
           ...settled("command", 0, 0, 0, [1, 1]),
           ...settled("reconcile-alarm", 0, 0, 0, [1, 5]),
@@ -175,7 +176,7 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         expect(await drain()).toEqual([
           ["owner_initializations", "rehydrated", 1],
           ...batched("clock", 1, 0, 0),
-          ...settled("command", 0, 0, 0, [7, 31]),
+          ...settled("command", 0, 0, 0, [7, 32]),
         ]);
       });
     },

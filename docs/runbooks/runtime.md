@@ -354,6 +354,7 @@ Every value carries an evidence class (`INSPECTOR_EVIDENCE_CLASSES`,
 | `worldReactions` | canonical | unconsumed `world-reactions` messages: counts by status and the oldest 20 (`UNCONSUMED_PAGE`), each with ID, status, attempts, `last_error_class`, times and `deadLetter` (class and time) |
 | `runtime` | operational | `codeVersion`, `localSchemaVersion`, `ROUTE_VERSION`, route-name prefix |
 | `owner` | operational | instance ID and start; how it found local storage (`rehydrated`, `reconciled`, `unchanged`); `hydration` (revision and time of its last commit; null before one); claimed alarm generation; native alarm time with its mapped wall time and reason (`planned`, `recovery`); mailbox state |
+| `owners` | operational | where the timeline's owners run, farthest first (50): route, kind, subject, data center, round trip, `near` or `far`, when measured and replaced ([where owners run](#where-owners-run)) |
 | `catchUpWorkflow` | operational | the open operation's native instance and provider status, or `unavailable`; null when none |
 
 - **Scene connections.** `connections` lists `principalId`, `acknowledgedRevision` and
@@ -370,7 +371,7 @@ Every value carries an evidence class (`INSPECTOR_EVIDENCE_CLASSES`,
 ### Runtime operator actions
 
 `POST /v1/runtime/actions` takes `{ schemaVersion: 1, tenantId, worldId, timelineId, spaceId, action,
-messageId }`, `messageId` being the dispatch ID (`<commandId>:dispatch:world-reactions`). Each
+messageId }`, `messageId` being the dispatch ID (`<commandId>:dispatch:world-reactions`), or an owner's route. Each
 action needs `runtime:world-operate` (`OPERATE_GRANT`); inspect or observe alone is refused 403.
 
 - **`repair-publication`** returns a `failed` publication to `pending`, due now, under the same
@@ -382,13 +383,16 @@ action needs `runtime:world-operate` (`OPERATE_GRANT`); inspect or observe alone
   changes no row; a duplicate leaves the consumed disposition unchanged. An unpublished message
   answers 409 `message_not_published`.
 - **`reconcile-publication`** runs the cron's world-reactions sweep now, for that world only.
-- **Codes.** 200 `{ action, messageId, outcome }` (`repaired`, `replayed`, `reconciled`); 400
-  `invalid_runtime_action`; 401; 403 `authorization_refused`; 404 `message_not_found`; 409 as above;
+- **`replace-owner`** gives a far owner's route to a nearer owner ([where owners run](#where-owners-run)).
+- **Codes.** 200 `{ action, messageId, outcome }` (`repaired`, `replayed`, `reconciled`, `replaced`); 400
+  `invalid_runtime_action`; 401; 403 `authorization_refused`; 404 `message_not_found`, `owner_not_found`; 409 as above
+  or `owner_already_near`, `owner_none_nearer`, `owner_busy`;
   429 `runtime_action_rate_limited`; 500 `runtime_action_failed`; 503 `runtime_action_unavailable`.
 - **Audit.** Each authenticated, decodable action writes one immutable
   `clockgrove.runtime_operator_actions` row: scope, principal, action, message ID, time, and `allow`
   with its outcome or `deny` with reason. It commits with the repair, and before the replay's send
-  or the sweep (a failure rolls back and records `failed`). The runtime role writes only through
+  or the sweep (a failure rolls back and records `failed`); a replaced owner commits it with its
+  move. The runtime role writes only through
   `record_runtime_operator_action`.
   The audit is outside the journal: no event, receipt or authority decision.
 - **Limits.** 300 actions per principal per tenant per trailing hour. Rows kept 90 days; each action
@@ -396,6 +400,38 @@ action needs `runtime:world-operate` (`OPERATE_GRANT`); inspect or observe alone
 
 `apps/runtime/test/operator-inspector.postgres.test.ts` proves them: a payload over the
 Queue's 128 KB limit fails publication, and a poison message dead-letters after its 31st attempt.
+
+### Where owners run
+
+An act is many statements in turn, so an owner far from PostgreSQL is slow at everything.
+Cloudflare places an owner once, when it is first asked for, and never moves it.
+
+- **New owners.** `OWNER_CREATION`, an optional variable in the Wrangler file, picks how each Durable
+  Object is created. `worker`, the default: without a hint, from the Worker beside the database.
+  `hint`: with `DURABLE_OBJECT_LOCATION_HINT`. A caller elsewhere (cron, Queue, Workflow, far owner)
+  always sends the hint, so the Worker creates a world's and a place's owner itself before a command
+  or a talk reaches them through another owner.
+- **Which is nearer.** Dispatch Qualification with `hosted: qualify:owner-placement:staging`. It
+  creates eight owners each way and prints each one's data center and median round trip, then the
+  better setting (`owner-placement.json`). The Worker's own round trip, printed first, is
+  Hyperdrive's part. If it says `hint`, set that in staging's Wrangler file and deploy.
+- **Far owners.** Each world, space, actor and private-game owner measures itself once a day: the
+  median of seven `SELECT 1`, `near` under `NEAR_DATABASE_MS` (10 ms). A far one logs
+  `owner_far_from_database`. One whose data center can't be read logs `owner_measurement_failed` and
+  measures again within the hour. All
+  are in `clockgrove.owner_placements`, `runtime-state`'s `owners` and `owner_db_round_trip_ms`.
+- **Replacing one.** Send `replace-owner` with its `route` from `owners`; for a space, in that
+  space's scope. It tries four new objects and moves to the nearest, if nearer. The old owner
+  finishes what it is deciding and gives the seat up in one transaction that also ends its clock
+  generation, so only one owner can ever write. Calls that wait go on to the new owner; scene
+  sockets reconnect. An actor in the middle of a turn answers `owner_busy`, and so does an owner
+  that another request replaced meanwhile: send it again later. The move's audit row commits with it.
+- **Private games.** A game owner's SQLite storage is its games' only record, so it is copied to the
+  new object before the seat is given, and dropped after. Requests wait meanwhile. Games that take
+  over ten seconds to finish a request or to copy stay, and answer `owner_busy`.
+
+`apps/runtime/test/owner-replacement.postgres.test.ts` proves the move, a crash in the middle of it
+included, and `private-game-move.journey.postgres.test.ts` a private game's.
 
 ### Timeline clock operation
 
@@ -655,9 +691,8 @@ turn. `scripts/ci/busy-place.mjs` measures:
 
 **Placement.** The record holds the colo the owner observes itself in (its SpaceDO answers
 `/v1/runtime/qualification/busy-place/placement`, a staging-only route for the test owner), the
-location hint requested, the database's region from config and Neon, and the owner's median
-`lock_wait_ms` (one `begin_command` round trip) at one client: under `NEAR_DATABASE_MS` (10 ms)
-`near`, above it `far`, which is badly placed.
+location hint requested, the database's region from config and Neon, and the round trip the owner
+measures itself ([where owners run](#where-owners-run)). If it is `far`, replace it.
 
 **Provider meters.** Each comes through a small adapter in `scripts/ci/busy-place-meters.mjs`.
 A figure a provider refuses or omits is left out with the reason and permission it needs, never
@@ -666,7 +701,7 @@ estimated; a reported zero is kept.
 | Adapter | Figures | Needs |
 | --- | --- | --- |
 | `cloudflareAnalytics` (GraphQL) | Worker and Durable Object requests, Durable Object awake time (`activeTime`), SQLite rows written | Account Analytics: Read and Workers Scripts: Read on `CLOUDFLARE_API_TOKEN` |
-| `runtimePoints` (Analytics Engine SQL) | time in the lane, database round trips, the owner's database round trip, catch-ups, weighted by `_sample_interval` | Account Analytics: Read |
+| `runtimePoints` (Analytics Engine SQL) | time in the lane, database round trips, catch-ups, weighted by `_sample_interval` | Account Analytics: Read |
 | `neonConsumption` | the project's region, active time, compute (database) time, data written, in hourly buckets | Neon's consumption API on `NEON_API_KEY`: an organization key on a plan that offers it (Scale or above) |
 | `postgresStatistics` | transactions, rows written, statement time (`pg_stat_database.active_time`), from readings as each window opens and closes | the migration role |
 
@@ -685,7 +720,7 @@ only when the run passed, cleaned up and committed acts at one client.
 `tests/ci/busy-place.test.mjs` proves the curve, the records, the limits, the clean-up and the
 refusal offline, with an in-memory world and recorded provider answers.
 
-**Results.** Fill one row per run from its `busy-place.json`; `hosted-evidence.json` names the
+**Results.** Whoever dispatched the run adds its row, from its `busy-place.json`; `hosted-evidence.json` names the
 commit staging ran. The sizes are the staging environment's `budgets.databaseMinCu` and
 `databaseMaxCu`, and the pack. Take `curve[]` at 1, 16 and 96 clients, or the last point. Write
 "left out", with the permission, for each figure in `leftOut`.
@@ -735,6 +770,7 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | `catch_up_starts` | Workflow start | `workflow` | 1 / 0 |
 | `catch_up_step_ms` | each catch-up step (`SpaceDO.catchUp`) | `continue`, `complete`, `superseded`, `failed` | enqueue-to-settle ms / commands |
 | `owner_initializations` | once per owner incarnation | `rehydrated`, `reconciled`, `unchanged` | 1 / 0 |
+| `owner_db_round_trip_ms` | each owner, once a day | `world`, `space`, `actor-agent`, `private-game` | median ms / 0 |
 | `mailbox_wait_ms` | each settled mailbox entry (`owner-activation.ts`) | `command`, `resume`, `inspect`, `alarm`, `reconcile-alarm`, `catch-up` | enqueue-to-start ms / 0 |
 | `mailbox_service_ms` | as above | entry kind | start-to-settle ms / 0 |
 | `activation_commands` | as above | entry kind | transactions run / autonomous ones |
@@ -786,6 +822,7 @@ Allowed fields besides `schemaVersion`, `level`, `event`, `timestamp`, `codeVers
   throwing `WorldDO` step.
 - **Envelope:** `channel`, `attempt`, `trigger` (`hint` or `cron`), `disposition`.
 - **Verification:** `integrityCheck`.
+- **Owner:** `ownerKind`, `ownerRoute`, `colo`, `roundTripMs`.
 - **Adapter call:** `port` (`model`, `tool`, `mcp`), `step`, `runId`, `outcome`.
 - **`error`:** class name, message, stack (redacted, capped), PostgreSQL `sqlState`.
 
@@ -794,7 +831,7 @@ Absent/invalid headers and scheduled work start fresh traces. Every `tracerespon
 returns the trace ID and a fresh span ID. Owner RPC and post-commit work retain the trace
 independently of correlation, authority, retry identity and scene headers.
 
-The closed schema (`RUNTIME_LOG_SCHEMA_VERSION`, 10) increments for any event/field change.
+The closed schema (`RUNTIME_LOG_SCHEMA_VERSION`, 11) increments for any event/field change.
 Request logs include `traceId`. Filter by it, `correlationId` or `commandId`.
 Below, **response** means authorization, outcome, code, status and failure class.
 
@@ -821,6 +858,8 @@ Below, **response** means authorization, outcome, code, status and failure class
 | `ingestion_reconcile_failed` | cron ingestion sweep, per Workflow start failure | scope, failure class, `disposition: retried-by-cron` |
 | `partition_replay_verification_failed` | snapshot sweep, per mismatch or integrity error | scope, `partitionId`, `failureClass: integrity`, `integrityCheck`, `disposition: reported-not-repaired`, error |
 | `partition_snapshot_failed` | snapshot sweep, per other partition failure | scope, `partitionId`, failure class, `disposition: retried-by-cron` |
+| `owner_far_from_database` | a far owner, once a day | `tenantId`, `worldId`, `timelineId`, `ownerKind`, `ownerRoute`, `colo`, `roundTripMs` |
+| `owner_measurement_failed`, `owner_hand_over_failed` | an owner; each is tried again | as above, without distance; failure class, error |
 | `capability_adapter_called` | testkit's `runBoundedCapabilityFixture` and `ScriptedMcpTransport`, when given a logger | `runId`, `port`, `step`, `outcome` |
 
 - Six runtime routes log once per answer. Each failure logs once where caught.
@@ -1787,4 +1826,4 @@ protected writes routed to an operator, such as an actor's proactive call: `{"pr
 Approvals expire after 600 s by default. A pending call that loses its grant, installation, binding or
 membership is refused canonically; restore nothing to approve it.
 
-[word-budget]: # (14850)
+[word-budget]: # (15340)

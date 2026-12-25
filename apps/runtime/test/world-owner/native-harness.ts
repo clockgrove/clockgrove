@@ -818,7 +818,7 @@ export async function withNativeWorldOwner(
      * `delayMs` each way (`distantDatabase`), which the test may change as it runs; none connects
      * directly.
      */
-    databaseDelay = undefined as { delayMs: number } | undefined,
+    databaseDelay = undefined as Parameters<typeof distantDatabase>[1] | undefined,
   } = {},
 ): Promise<void> {
   if (!modelRoutes && scriptedBreaker)
@@ -1089,6 +1089,9 @@ export async function withNativeWorldOwner(
           : {}),
         ...(process.env.NATIVE_USAGE_ADMISSION_ORIGIN
           ? { NATIVE_USAGE_ADMISSION_ORIGIN: process.env.NATIVE_USAGE_ADMISSION_ORIGIN }
+          : {}),
+        ...(process.env.NATIVE_OWNER_DISTANCES
+          ? { NATIVE_OWNER_DISTANCES: process.env.NATIVE_OWNER_DISTANCES }
           : {}),
         RULE_EXECUTION: ruleExecution === "skip" ? "on" : ruleExecution,
         NATIVE_SKIP_RULE_PASS: ruleExecution === "skip",

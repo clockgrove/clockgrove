@@ -2942,9 +2942,13 @@ export function openPrivateGames(options: {
     issuers,
     keys,
     forgetGone,
+    /** Answers every request that waits for news as if its time were up, until `on` is false. */
+    pause(on: boolean) {
+      closing = on;
+      if (on) for (const gameId of [...waiters.keys()]) notify(gameId);
+    },
     async close() {
-      closing = true;
-      for (const gameId of [...waiters.keys()]) notify(gameId);
+      this.pause(true);
       await Promise.allSettled(pending);
     },
     /**
