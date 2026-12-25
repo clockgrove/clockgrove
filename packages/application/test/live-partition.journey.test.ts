@@ -5,6 +5,7 @@ import { createWorldState, parseSpatialRegion } from "@clockgrove/domain";
 import {
   observeWholeWorldChecks,
   serializeNamedRandomState,
+  visitorsOf,
   worldStateChecks,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -500,10 +501,10 @@ it("steps a visitor's hands, and what may not be taken from them, by the things 
       if (before) steps.push([after.reads - before.reads, after.hashed - before.hashed]);
       if (decoded === undefined) continue;
       expect(state!.stateHash).toBe(decoded.stateHash);
-      // Who holds a thing is the possessions' to say; where it stands is its own row's.
-      const moved = act === put || act === unpacked;
-      expect(rowChanges!.put.map(({ key }) => key)).toEqual(moved ? ["stone"] : []);
+      // Who holds a thing, and where it stands, are its own row's to say.
+      expect(rowChanges!.put.map(({ key }) => key)).toEqual(["stone"]);
       document = decodePartitionState(decoded);
+      expect(live.visitors.held()).toEqual(visitorsOf(document.state).held());
     }
     counted.push(steps);
   }

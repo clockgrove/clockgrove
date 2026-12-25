@@ -62,6 +62,7 @@ export * from "./postgres-pilot-budget.js";
 export {
   type GlancedPlace,
   LookedPlace,
+  type LookSeeds,
   type PlaceGlance,
 } from "./postgres-place-glance.js";
 export * from "./postgres-place-journal.js";
@@ -91,31 +92,32 @@ export {
   openedMedia,
   type ThingLeaving,
   thingLeavings,
+  tornThings,
 } from "./postgres-visitor-media.js";
 export * from "./postgres-visitor-moderation.js";
 export {
   absentVisitorSenses,
   beginMediaDeletion,
   broughtMediaWords,
-  currentVisitorAnchor,
-  currentVisitorInventory,
-  currentVisitorSenses,
-  currentVisitorTransition,
-  currentVisitorView,
   type DeletableMedia,
   deletableMedia,
+  dropMediaWriting,
   erasedObjectsDeleted,
   forgetBroughtMedia,
+  heldWords,
+  holdMediaWriting,
   MEDIA_ITEM_LOCK,
   type MediaDeletionScope,
   passedAtDesk,
   presentVisitors,
-  replayVisitorAnchor,
-  replayVisitorRoute,
-  scenePossessions,
-  sceneVisitorAnchor,
-  sceneVisitorAnchors,
+  readGameTable,
+  requireVisitor,
   sweepForgottenMedia,
+  type VisitorHeard,
+  visitorBrought,
+  visitorHeard,
+  visitorSenseEvents,
+  visitorWitnessed,
   withdrawnThings,
 } from "./postgres-visitors.js";
 export * from "./postgres-wake-triage.js";

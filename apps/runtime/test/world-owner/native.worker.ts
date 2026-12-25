@@ -3,11 +3,11 @@ import type {
   ConversationParticipant,
   ConversationResponder,
   CrisisReferralPolicy,
-  EventlessContinuationCommit,
   IngestionPorts,
   JournalExecuteResult,
   ModerationShadowPolicy,
   ShadowDecider,
+  UnshownCommit,
   WakeTriagePolicy,
 } from "@clockgrove/application";
 import {
@@ -1366,7 +1366,29 @@ export class SpaceDO extends ProductionSpaceDO {
   /** Whether the hold keeps a batch open now, and whether an entry has the lane meanwhile. */
   async placeHeldTest() {
     const { active, depth } = this.mailboxState();
-    return { held: this.placeHold?.held ?? false, active: active?.kind ?? null, depth };
+    return {
+      held: this.placeHold?.held ?? false,
+      active: active?.kind ?? null,
+      depth,
+      arriving: this.placeArrivals?.waiting ?? 0,
+    };
+  }
+  /** Client acts kept from the mailbox: `count` of them wait until a place batch begins its write. */
+  private placeArrivals:
+    | { readonly count: number; waiting: number; readonly gate: PromiseWithResolvers<void> }
+    | undefined;
+  async placeArrivalsTest(count: number) {
+    this.placeArrivals = { count, waiting: 0, gate: Promise.withResolvers<void>() };
+    return { count };
+  }
+  protected override async assertCommandRoute(
+    ...route: Parameters<ProductionSpaceDO["assertCommandRoute"]>
+  ) {
+    await super.assertCommandRoute(...route);
+    const arrivals = this.placeArrivals;
+    if (arrivals === undefined || arrivals.waiting === arrivals.count) return;
+    arrivals.waiting += 1;
+    await arrivals.gate.promise;
   }
   /** The command IDs of each place batch written since the last read of them. */
   private placeBatches: string[][] = [];
@@ -1380,6 +1402,8 @@ export class SpaceDO extends ProductionSpaceDO {
     return {
       beforeWrite: async (ids: readonly string[]) => {
         this.placeBatches.push([...ids]);
+        this.placeArrivals?.gate.resolve();
+        this.placeArrivals = undefined;
         await kill("before-write")();
         const hold = this.placeHold;
         if (hold !== undefined && hold.skip-- === 0) {
@@ -1436,14 +1460,11 @@ export class SpaceDO extends ProductionSpaceDO {
     await this.settledRules();
     return { settled: true };
   }
-  protected override async scheduleRulePass(
-    result: JournalExecuteResult,
-    eventlessContinuation?: EventlessContinuationCommit,
-  ) {
+  protected override async scheduleRulePass(result: JournalExecuteResult, unshown?: UnshownCommit) {
     if ((this.environment as NativeEnvironment).NATIVE_SKIP_RULE_PASS) return;
     const commandId = result.events[0]?.commandId;
     if (commandId !== undefined) this.ruleResults.set(commandId, result);
-    await super.scheduleRulePass(result, eventlessContinuation);
+    await super.scheduleRulePass(result, unshown);
   }
   protected override async rulePass() {
     if (this.rulePassGate) {
@@ -2125,6 +2146,7 @@ export default {
       pathname === "/scene/busy-place" ||
       pathname === "/scene/place-hold" ||
       pathname === "/scene/place-held" ||
+      pathname === "/scene/place-arrivals" ||
       pathname === "/scene/rule-passes" ||
       pathname === "/scene/storage" ||
       pathname === "/scene/restore"
@@ -2192,6 +2214,8 @@ export default {
         return Response.json(await space.placeHoldTest(skip === null ? null : Number(skip)));
       }
       if (pathname === "/scene/place-held") return Response.json(await space.placeHeldTest());
+      if (pathname === "/scene/place-arrivals")
+        return Response.json(await space.placeArrivalsTest(Number(url.searchParams.get("count"))));
       if (pathname === "/scene/place-kill")
         return Response.json(await space.placeKillTest(url.searchParams.get("stage")));
       if (pathname === "/scene/rule-fault")

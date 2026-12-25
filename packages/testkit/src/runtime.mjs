@@ -300,6 +300,8 @@ export async function bundleWorker({
       main,
       compatibility_date: compatibilityDate,
       compatibility_flags: compatibilityFlags,
+      // As the deployed Workers: naming every function as it is made costs a busy owner CPU.
+      keep_names: false,
     }),
   );
   const bundled = await run(

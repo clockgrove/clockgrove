@@ -6,19 +6,25 @@ Trusted composition supplies the installed visitor policy and its pack content h
 The world's live partition remains the journal route, independent of the visitor entry space. The anchor can change without a physical avatar,
 a partition migration or a change to the kernel revision.
 
-After receipt lookup the journal checks the live membership and persona under lock, then reads
-the most recent `VisitorTransition` for that principal, membership and persona in the partition.
+Where a visitor stands, what they found and the ways they went are their own row of the world's
+state (`WorldState.visitors`), keyed by principal, membership and persona. Who holds a thing
+(`heldBy`) and whether it burns (`burning`) are facts of the thing. `recordVisitorFacts` writes them
+from the act's own events, live and in every replay, so one fingerprint covers them; the revision
+counts only physical changes. Every reader takes a visitor from that state.
+
+After receipt lookup the journal checks the live membership and persona under lock, then takes
+the visitor's row from the locked state.
 An open continuation blocks visitor actions, including on a paused [clock](../world-and-play.md#time). On a running clock
 the client command probes for pending boundaries before stamping the transition and receipt
-at earned time. This control event leaves the physical state and its replay hash unchanged.
+at earned time. This control event changes the visitor's row alone, not the revision.
 The journal finalizes the authority decision after evaluating entry under the anchor lock.
 A policy refusal records a denial with reason code `entry-denied` and retains the authored
 explanation on the receipt. A missing exit is an action error under an allow decision.
 Each accepted change records the kernel's join or move fact with the command's attribution
 and authority decision. Resuming commits an eventless receipt. An unknown exit or a policy
 denial records a rejected receipt with a reason and leaves the anchor untouched.
-`replayVisitorAnchor` folds that same scoped history through an inclusive partition sequence.
-It checks payload hashes and continuity without consulting today's exit map.
+Replay to an earlier sequence gives the visitors of that moment. It checks payload hashes and
+continuity without consulting today's exit map.
 
 ## Leaving
 
@@ -34,8 +40,8 @@ receipt has no `visitorSpaceId`.
 
 After it the visitor is nowhere: no look, roster, whisper or hearing reaches them, and a shared
 guest perceives nothing. Those in the place perceive the leaving as they do a move away. A later
-`visitor.join` starts at the entry again. What the visitor discovered and which doors they used stay
-known to them.
+`visitor.join` starts at the entry again. Their row stays in the world's state
+with a null `spaceId`, so what they discovered and which doors they used stay known to them.
 
 ## A full world
 
@@ -47,11 +53,12 @@ partition lock, of visitors who may still visit. Resuming is never refused for i
 ## Room speech
 
 After joining, send `visitor.say` or `visitor.emote` with `{schemaVersion: 1, text: string}`.
+`visitor.say` may add `actorId`, the character it is said to; if that character hears it, it
+[stays to talk](../../packages/kernel/docs/characters.md#exchanges).
 For `visitor.whisper`, add `recipient: {kind: "persona", personaId: string}` or
 `recipient: {kind: "character", characterId: string}`.
 Text must be well-formed Unicode, nonblank, free of NUL and at most 512 UTF-16 code units.
-Under the gift lock, the journal checks the latest transition per principal and
-membership for the recipient persona. Exactly one authorized match must be in the
+Under the gift lock, the journal checks each visitor row of the recipient persona. Exactly one authorized match must be in the
 speaker's room. A character recipient must be an active conversation character in the
 speaker's room. Missing, ambiguous or self-addressed targets return `absent` without an event.
 
@@ -82,6 +89,44 @@ can see the whisper, so live and on replay it only sees it, as an onlooker would
 nothing. The feed delivers it to no visitor.
 The command response and causal inspector expose only `kind` in the event payload. Public replay bundle v1 requires
 contiguous history, so export refuses any range containing a whisper.
+
+## Sounds
+
+After joining, send `visitor.sound` with `{schemaVersion: 1, action: {kind, at?}}` to make a sound
+that is not words. The optional `at` is where it is meant: `{kind: "persona", personaId}`,
+`{kind: "character", characterId}`, `{kind: "thing", objectId}` or `{kind: "exit", exit}`. It must be
+in the room, or the act is refused as `absent`. A sound changes nothing it is aimed at, but a
+character who hears one made at it [stays to talk](../../packages/kernel/docs/characters.md#exchanges).
+
+| `kind` | Carries | Length |
+| --- | --- | --- |
+| `hum` | the room | 20 s |
+| `sing` | one way out | 30 s |
+| `clap` | one way out | 5 s |
+| `noise` | one way out | 3 s |
+| `knock` | one way out | 2 s |
+| `whistle` | two ways out | 3 s |
+| `call` | two ways out | 2 s |
+
+Each accepted command records one public `visitor.sound` at the locked anchor without changing the
+physical revision, unless a character it is made at stays to talk. It holds the kind, the aim, `spaceId`, `carries`, `lengthMs` in world time and who
+heard: `witnesses` in full in the room, `saw`, those of them who also saw who made it, and `faint`,
+each `{actorId, spaceId}` who heard it less clearly. The length is declared: no clock waits for it.
+The receipt and causal inspection expose only `kind` and `lengthMs`.
+
+The [audience resolver](../../packages/kernel/docs/perception.md#anchored-observers-and-sound-through-exits)
+decides who hears. In the room the world's hearing range decides, and rain shortens it. Beyond the
+room each way out costs one unit of that range. A place whose pack entry is closed stops the sound. A
+room visitors built does not, whoever it admits. In the dark nobody sees who made it.
+
+Declared characters who hear it get a `PerceptionRecorded` by sound and an `EpisodeRecorded` under
+`clockgrove-visitor-sound-salience@1`, live and on recovery alike. Their memory names the maker only
+when they saw them. A guest in the room reads who made it and at what, or only the sound when they
+cannot see. A guest beyond reads the sound and the way it came by.
+
+When a player's [own words](#referee-settlement) become a sound aimed at a resident who can talk, the
+resident answers as in [guest talk](guest-talk.md), told the kind of sound and never the player's
+words. When the resident cannot take a turn, the sound is still made.
 
 ## Found media
 
@@ -246,9 +291,8 @@ The journal checks membership roles under lock. A mobility decision records
 the affected objects, action and ordered policy bindings in its inputs, including
 policy refusals. A committed `visitor.mobility` event advances the physical
 revision once. Replay applies the recorded parent change or destination frame
-without consulting new policy. The latest non-crossing event for an object at a
-partition sequence determines its inventory holder. `currentVisitorInventory`
-lists only the authorized persona's directly held objects at that cut.
+without consulting new policy. The same event says who holds the
+object from then on, which the object's own row keeps.
 
 ## Visitor inventory
 
@@ -303,7 +347,7 @@ under `clockgrove-visitor-use-salience@1`.
 `visitor.use` also shows, feeds, leads and binds a character, and `visitor.ask` asks one to act
 ([characters](../../packages/kernel/docs/characters.md)). `visitor.ask` needs
 `expected.partitionRevision` too. What the character does is recorded as the act itself, with
-`asked` naming it; public responses omit `asked`.
+`asked` naming it; public responses omit `asked` and `deed`.
 
 An entity's optional `useCondition` records its strongest mark (1 light, 2 moderate,
 3 deep) and any `opened`, `broken` or `consumed` flags set to true. It survives
@@ -311,7 +355,7 @@ retyping independently of authored physics. Opening and consuming record outcome
 without granting mobility rights. Broken or consumed objects cannot participate
 in further uses.
 
-When a use leaves a new or stronger mark or breaks the object, the condition
+When a use, a tear included, leaves a new or stronger mark or breaks the object, the condition
 records the public journal event as `damageEventId`. A weaker or equal mark,
 opening or consuming keeps the existing cause. Visitor look returns this ID
 beside the visible target's description. Pass it as `eventId` to
@@ -372,9 +416,18 @@ with its warning, to be confirmed by naming it.
 
 An act that needs a name, a description, an amount or a set, such as building or a trade, asks a
 second closed question about the same words. A text is a run of the player's own words, picked by
-its first and last word. An amount is picked digit by digit, and each member of a set by yes or
-no. The act's ordinary rules then judge the result. Words that leave a part out are refused with
+its first and last word. An amount is picked digit by digit, each member of a set by yes or
+no, and one thing out of several, such as what a sound is aimed at, by its place in a list that ends in
+none. The act's ordinary rules then judge the result. Words that leave a part out are refused with
 `no-effect` and a reason asking for it, as is an amount with more digits than the act could take.
+
+An attempt in words alone is kept as an id: its sentence waits in `media_writings` until it is
+settled, and the authority decision then records it. A sentence that becomes
+[writing on a brought thing](media-desk.md#writing-on-it-tearing-it-up-and-answering-it) is never
+recorded: the choice says only where in it the writing stands, and `<attempt>:act` is a
+`visitor.write` whose words are screened, kept and erased as a named one's. The id is made
+from the command ID and the words, so the same ID with other words is `command_id_reused`. The words'
+answers are recorded as word numbers alone.
 
 Words that fit nothing are refused with `no-effect` and up to four acts open now.
 Joining and withdrawing media are not on the list; [leaving](#leaving) is. A list too long for
@@ -456,11 +509,10 @@ while envelope attribution stays with the actor. The hearing's
 event ID can be cited by later rules.
 
 Both private types are `operator_evidence` and unavailable to actor subscriptions.
-The trusted reader supplies the three event types in partition order through the
-authorized timeline cut to `replayVisitorSenses` with the authenticated identity.
-Replay checks private payload hashes and folds crossings and discoveries only for
-that principal, membership and persona. Burning lights are shared. The trusted
-reader retains all hearings for citation without rerunning decisions or delivery.
+The world's state holds what each says was found, lit or put out, and `sensesOf` gives
+one visitor their own crossings and discoveries with the flames everyone shares. A server
+that folds a public record reads the finds beside it and never sends them on. Hearings
+stay journal evidence, which `decodeVisitorHearing` checks by its payload hash.
 Use `visitorSoundChanges` for the authorized visitor’s feed and Why. It returns
 the recorded text, kind, event ID, causing command ID and act, omitting the
 sound's internal ID, room and identities. The application journey in
@@ -490,12 +542,11 @@ hearing. Reading the list leaves it intact. This grants no inspector access.
 In darkness look returns `Darkness`, `It is too dark to see.` and empty exits
 and entities. Inventory uses the same public handles and lit groups as movement.
 
-Under the command lock, the visitor adapter selects the last transition per
-principal, membership and persona and checks each listener with `visitor_authorized`.
+Under the command lock, the visitor adapter takes every visitor from the locked state
+and checks each listener with `visitor_authorized`.
 The application adjusts the moving listener’s room before settling the act.
 The historical reader checks the requesting visitor under their own ceiling.
-The locked step replays personal transitions, discoveries and shared flames.
-The historical reader also verifies and projects `visitor.hearing` records in
+The historical reader verifies and projects `visitor.hearing` records in
 partition order, limiting parent history to the fork cut and historical reads to
 the requested sequence. Flames are shared. Discoveries, crossings and projected
 sound changes belong to the authenticated identity.

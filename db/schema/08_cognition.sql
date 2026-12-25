@@ -243,6 +243,7 @@ $$;
 -- Recalled episodes' owner, source type, own perception, public visitor.media fields and visitor policy (#1894).
 -- VisitorSpeech gives its kind and speaker persona, with the words only for a say or emote the actor witnessed
 -- or a whisper the actor itself heard: a recipient that could not hear it is recorded recipientUnheard.
+-- A visitor's sound gives its kind, with who made it and at what only to an actor who saw them (#2058).
 -- Gated by actor_memory_scope like the other memory reads; a live recall also drops an episode made inaccessible,
 -- as actor_memory_accessible_episodes does, even when a caller names it directly.
 -- A historical evidence reader of a dead actor without private_cognition gets only episodes cited as included
@@ -273,11 +274,14 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
                           OR (e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = c.actor_id
                               AND NOT e.payload ? 'recipientUnheard')
                         THEN e.payload -> 'text' END)
+              WHEN e.event_type = 'visitor.commons' THEN jsonb_build_object('text', e.payload #> '{fact,says}')
+              WHEN e.event_type = 'visitor.sound' THEN jsonb_build_object('kind', e.payload -> 'kind')
+                || CASE WHEN e.payload -> 'saw' ? c.actor_id THEN jsonb_strip_nulls(jsonb_build_object(
+                  'speakerPersonaId', e.attribution ->> 'personaId', 'at', e.payload -> 'at')) ELSE '{}'::jsonb END
               WHEN e.event_id IS NOT NULL THEN jsonb_build_object(
            'kind', e.payload -> 'kind', 'objectId', e.payload -> 'objectId', 'mediaId', e.payload -> 'mediaId',
            -- A brought thing's words are in no event: its own row holds them until they are erased (#1930).
-           'text', CASE WHEN e.payload ? 'mediaId' THEN (SELECT to_jsonb(kept.words) FROM clockgrove.media_desk_items AS kept
-                      WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (e.tenant_id, e.world_id, e.payload ->> 'mediaId'))
+           'text', CASE WHEN e.payload ? 'mediaId' THEN to_jsonb(clockgrove.played_media_words(e.tenant_id, e.world_id, e.event_id))
                    ELSE e.payload -> 'text' END) END,
          world_policy.policy
     FROM scope
@@ -298,7 +302,7 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
     LEFT JOIN clockgrove.events AS e
       ON e.tenant_id = c.tenant_id AND e.world_id = c.world_id AND e.timeline_id = c.timeline_id
      AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type = c.payload ->> 'sourceEventType'
-     AND e.privacy_class = 'public_scene' AND e.event_type IN ('visitor.media', 'VisitorSpeech')
+     AND e.privacy_class = 'public_scene' AND e.event_type IN ('visitor.commons', 'visitor.media', 'visitor.sound', 'VisitorSpeech')
    WHERE item.source_kind = 'episode' AND item.source_id = ANY(requested_episode_ids)
      AND (historical OR NOT EXISTS (
        SELECT 1 FROM clockgrove.cognitive_events AS accessibility
@@ -371,7 +375,8 @@ CREATE FUNCTION clockgrove.actor_memory_matches_private(row_tenant_id text, row_
 $$;
 REVOKE ALL ON FUNCTION clockgrove.actor_memory_matches_private(text,text,text) FROM PUBLIC;
 
--- The actor's own memories of words it heard in full that match the query, best first by rank. Its search
+-- The actor's own memories of words it heard in full, a game's ending as its pack tells it among them,
+-- that match the query, best first by rank. Its search
 -- index holds an episode's type and place only: the words stay in their journaled event, so they are
 -- matched there (issue 2192). Gated by actor_memory_scope and accessibility as actor_memory_matches is.
 -- Bounded to the actor's newest 512 heard lines (0.25 MiB of text at 512 characters), so a long life
@@ -390,19 +395,28 @@ CREATE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_session_id 
        AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
        AND item.actor_sequence <= scope.through_sequence
      WHERE item.source_kind = 'episode' AND item.epistemic = 'direct'
-       AND item.search_vector @@ 'visitorspeech'::tsquery
+       AND item.search_vector @@ 'visitorspeech | visitor & common'::tsquery
+       -- Of the commons' events only an ending has words: a change of amounts is no heard line.
+       AND (item.search_vector @@ 'visitorspeech'::tsquery OR (
+         SELECT ending.payload #>> '{fact,says}'
+           FROM clockgrove.cognitive_events AS c
+           JOIN clockgrove.events AS ending
+             ON ending.tenant_id = c.tenant_id AND ending.event_id = c.payload ->> 'sourceEventId'
+            AND ending.event_type = 'visitor.commons'
+          WHERE c.tenant_id = row_tenant_id AND c.event_id = item.event_id) IS NOT NULL)
      ORDER BY item.actor_sequence DESC LIMIT 512
   )
-  SELECT heard.event_id, round(ts_rank(to_tsvector('pg_catalog.english'::regconfig, e.payload ->> 'text'),
+  SELECT heard.event_id, round(ts_rank(to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}')),
            clockgrove.actor_memory_query(row_query)) * 1000000)::integer
     FROM heard
     JOIN clockgrove.cognitive_events AS c ON c.tenant_id = row_tenant_id AND c.event_id = heard.event_id
     JOIN clockgrove.events AS e
       ON e.tenant_id = row_tenant_id AND e.world_id = heard.world_id AND e.timeline_id = heard.timeline_id
-     AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type = 'VisitorSpeech'
+     AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type IN ('visitor.commons', 'VisitorSpeech')
      AND e.privacy_class = 'public_scene'
-   WHERE to_tsvector('pg_catalog.english'::regconfig, e.payload ->> 'text') @@ clockgrove.actor_memory_query(row_query)
-     AND (e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? heard.actor_id
+   WHERE to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}')) @@ clockgrove.actor_memory_query(row_query)
+     AND (e.event_type = 'visitor.commons'
+       OR e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? heard.actor_id
        OR e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = heard.actor_id
           AND NOT e.payload ? 'recipientUnheard')
      AND NOT EXISTS (
@@ -541,16 +555,52 @@ CREATE FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_
   END
 $_$;
 
+CREATE FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    SET search_path TO 'pg_catalog'
+    AS $$
+  -- The words of deedWords in packages/contracts/src/deeds.ts, each absent part left out.
+  SELECT coalesce(deed #>> '{doer,personId}', 'someone ' || (deed #>> '{doer,height}'), 'someone')
+    || ' ' || kind
+    || CASE WHEN deed ? 'part' THEN ' some of' ELSE '' END
+    || CASE WHEN kind = 'shoved' THEN '' ELSE ' ' || coalesce(deed ->> 'thingId', 'something') END
+    || CASE WHEN deed ? 'ownerId' THEN
+         CASE WHEN kind = 'shoved' THEN ' ' WHEN kind IN ('gave', 'returned') THEN ' to ' ELSE ' of ' END
+           || (deed ->> 'ownerId')
+         WHEN kind = 'shoved' THEN ' someone' ELSE '' END
+    || coalesce(' in ' || (deed ->> 'placeId'), '')
+    || coalesce(' toward ' || (deed #>> '{heard,way}'), '')
+    || ' ' || coalesce('told by ' || (deed ->> 'tellerId'), deed ->> 'source')
+    || coalesce((
+      SELECT string_agg(
+        '; ' || part.label || ': ' || coalesce('told by ' || (part.known ->> 'tellerId'), part.known ->> 'source')
+          || ', confidence ' || (part.known ->> 'confidence'), '' ORDER BY part.place)
+        FROM (VALUES (1, 'who', deed -> 'doer'),
+          (2, 'what', deed #> '{details,thingId}'),
+          (3, 'whose', deed #> '{details,ownerId}'),
+          (4, 'where', deed #> '{details,placeId}'),
+          (5, 'sound', deed #> '{details,heard}')) AS part (place, label, known)
+       WHERE part.known IS NOT NULL
+         AND (part.known ->> 'source' IS DISTINCT FROM deed ->> 'source'
+           OR part.known ->> 'tellerId' IS DISTINCT FROM deed ->> 'tellerId'
+           OR (part.known ->> 'confidence')::integer <> confidence)), '')
+$$;
+
 CREATE FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     SET search_path TO 'pg_catalog'
     AS $$
   SELECT CASE row_event_type
     WHEN 'BeliefRevised' THEN format(
-      'belief %s %s %s (%s, confidence %s)',
-      row_payload -> 'proposition' ->> 'subject',
-      row_payload -> 'proposition' ->> 'relation',
-      row_payload -> 'proposition' ->> 'object',
+      'belief %s (%s, confidence %s)',
+      CASE WHEN row_payload ? 'deed' THEN clockgrove.deed_words(
+        row_payload -> 'proposition' ->> 'relation', row_payload -> 'deed',
+        (row_payload ->> 'confidence')::integer)
+      ELSE format('%s %s %s',
+        row_payload -> 'proposition' ->> 'subject',
+        row_payload -> 'proposition' ->> 'relation',
+        row_payload -> 'proposition' ->> 'object')
+      END,
       row_payload ->> 'status',
       row_payload ->> 'confidence')
     WHEN 'EpisodeRecorded' THEN format(
@@ -1958,7 +2008,7 @@ ALTER TABLE clockgrove.decision_cognition_reads ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY decision_cognition_reads_reader ON clockgrove.decision_cognition_reads FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (timeline_id, partition_id) IN (SELECT r.timeline_id, r.partition_id FROM clockgrove.runtime_private_partitions() r)));
 
-CREATE POLICY decision_cognition_reads_writer ON clockgrove.decision_cognition_reads FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (EXISTS ( SELECT 1
+CREATE POLICY decision_cognition_reads_writer ON clockgrove.decision_cognition_reads FOR INSERT WITH CHECK ((tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())) AND privacy_class = ANY ((SELECT clockgrove.runtime_privacy_classes())::text[]) AND (principal_id = clockgrove.runtime_principal_id()) AND (EXISTS ( SELECT 1
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = decision_cognition_reads.tenant_id) AND (decision.authority_decision_id = decision_cognition_reads.authority_decision_id) AND (decision.command_id = decision_cognition_reads.command_id) AND (decision.outcome = 'allow'::text) AND (decision.timeline_id = decision_cognition_reads.timeline_id) AND (((decision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
 
@@ -2029,6 +2079,8 @@ GRANT ALL ON FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_sess
 REVOKE ALL ON FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) TO clockgrove_runtime;
 
+REVOKE ALL ON FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer) TO clockgrove_runtime;
 REVOKE ALL ON FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) TO clockgrove_runtime;
 
@@ -2801,7 +2853,8 @@ GRANT SELECT,INSERT ON clockgrove.decision_utility_inputs TO clockgrove_runtime;
 CREATE POLICY decision_utility_inputs_reader ON clockgrove.decision_utility_inputs FOR SELECT USING
  (clockgrove.runtime_can_access(tenant_id,'private_cognition') AND (timeline_id, partition_id) IN (SELECT r.timeline_id, r.partition_id FROM clockgrove.runtime_private_partitions() r));
 CREATE POLICY decision_utility_inputs_writer ON clockgrove.decision_utility_inputs FOR INSERT WITH CHECK
- (clockgrove.runtime_can_access(tenant_id,'private_cognition') AND principal_id=clockgrove.runtime_principal_id()
+ (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.runtime_can_access(clockgrove.runtime_tenant_id(),'private_cognition'))
+  AND principal_id=clockgrove.runtime_principal_id()
   AND EXISTS (SELECT 1 FROM clockgrove.authority_decisions a
     WHERE (a.tenant_id,a.command_id,a.authority_decision_id,a.timeline_id) =
       (decision_utility_inputs.tenant_id,decision_utility_inputs.command_id,decision_utility_inputs.authority_decision_id,decision_utility_inputs.timeline_id)

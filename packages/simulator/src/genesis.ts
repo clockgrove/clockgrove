@@ -20,6 +20,7 @@ import {
   ecologyDisagreement,
   environmentDisagreement,
   initialBoundaryExchanges,
+  initialPlotClaims,
   initialPlots,
   initialSurfaceState,
   initialTrades,
@@ -43,6 +44,7 @@ import {
   type WorldBehaviorPack,
   type WorldState,
   wellbeingDisagreement,
+  workDisagreement,
   worldProcessDisagreement,
 } from "@clockgrove/domain";
 import {
@@ -420,7 +422,11 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
   }
   if (policy.boundaryExchanges !== undefined)
     extras.boundaryExchanges = initialBoundaryExchanges(policy.boundaryExchanges);
-  if (policy.plots !== undefined) extras.plots = initialPlots(policy.plots);
+  if (policy.plots !== undefined) {
+    extras.plots = initialPlots(policy.plots);
+    const claims = initialPlotClaims(policy.plots, epoch);
+    if (claims.length > 0) extras.claims = claims;
+  }
   if (policy.trading !== undefined) extras.trades = initialTrades();
   if (policy.surfaces !== undefined) extras.surfaces = initialSurfaceState(policy.surfaces, epoch);
   if (policy.processes !== undefined)
@@ -545,6 +551,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
     plotDisagreement(policy, next) ??
     plotOwnerDisagreement(policy, next) ??
     tradeDisagreement(policy, next) ??
+    workDisagreement(policy, next) ??
     amountsDisagreement(policy, next) ??
     wellbeingDisagreement(policy, next) ??
     lifecycleDisagreement(policy, next) ??

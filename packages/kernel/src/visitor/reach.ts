@@ -20,6 +20,7 @@ import {
   type Condition,
   foundCondition,
   groupDenial,
+  HANDLE,
   type Item,
   indexedItems,
   visitorHandle,
@@ -312,13 +313,33 @@ export function resolveVisitorSource(
   return visitorItemsOf(policy, [operand]).find((item) => !item.discoverBy && !item.group)?.id;
 }
 
+/**
+ * Whom a visitor names to trade with or to ask for help: the canonical id of a grower they can tell
+ * apart, by its public handle, or the operand itself when the pack's policy lists nothing by it (another
+ * visitor, or a grower left out of the policy). Undefined for a grower they have not found or know only as one of a group.
+ */
+export function resolveVisitorParty(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  operand: string,
+): string | undefined {
+  const known = resolveVisitorSource(policy, current, visitor, operand);
+  if (known !== undefined) return known;
+  if (operand.startsWith(HANDLE) || visitorItemsOf(policy, [operand]).length > 0) return undefined;
+  return operand;
+}
+
+/** An act a condition is asked about; `tear` is one no pack can list among a rule's `actions`. */
+type ConditionedAct = NonNullable<Condition["actions"]>[number] | "tear";
+
 export function visitorConditionDenial(
   policy: VisitorMap,
   state: WorldState,
   spaceId: SpaceId,
   senses: VisitorSenses = emptyVisitorSenses,
   rule: Condition,
-  action: NonNullable<Condition["actions"]>[number],
+  action: ConditionedAct,
 ) {
   return conditionDenial(policy, state, spaceId, lighting(policy, state, senses), rule, action);
 }
@@ -329,10 +350,10 @@ export function conditionDenial(
   spaceId: SpaceId,
   light: ReturnType<typeof lighting>,
   rule: Condition,
-  action: NonNullable<Condition["actions"]>[number],
+  action: ConditionedAct,
 ) {
   if (
-    (rule.actions && !rule.actions.includes(action)) ||
+    (rule.actions && !rule.actions.some((allowed) => allowed === action)) ||
     (rule.state === "found" &&
       !rule.actions &&
       visitorItemById(policy, rule.entityId)?.discoverBy !== action) ||

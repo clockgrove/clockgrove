@@ -67,11 +67,14 @@ export function decodeGuestTalkRequest(value: unknown): GuestTalkRequest {
 }
 
 /** Names both lines of one talk: a retry of the same message builds the same commands. */
-export function guestTalkId(principalId: string, talk: GuestTalkRequest) {
+export function guestTalkId(principalId: string, talk: Omit<GuestTalkRequest, "text">) {
   const { tenantId, worldId, timelineId } = talk.scope;
   const key = [tenantId, worldId, timelineId, principalId, talk.actorId, talk.messageId];
   return `guest-talk:${sha256Hex(new TextEncoder().encode(JSON.stringify(key)))}`;
 }
+
+/** The command of the guest's own first line, or sound, in a talk. */
+export const guestSaidId = (talkId: string) => `${talkId}:said`;
 
 /** The guest's one session with a resident, so the resident remembers what they said before. */
 export const guestThread = (actorId: string) => `aloud:${actorId}`;

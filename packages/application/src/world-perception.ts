@@ -13,6 +13,7 @@ import {
   cognitionHash,
   cognitionTime,
   episodeEvidence,
+  guessRulesOf,
   learningOn,
   type PerceivedCognition,
   type PerceptionSourceEvent,
@@ -122,7 +123,7 @@ export interface PerceptionReplayBaseline {
   ) => ReadonlyMap<string, RelationshipOwnerDeath>;
   /** Private fold inputs at the cut for actors involved in this replay page. Never returned as the listener's drafts. */
   historyAtCut(
-    beliefs: readonly { actorId: string; beliefId: string }[],
+    beliefs: readonly BeliefHistoryKey[],
     relationships: readonly { actorId: string; relationshipId: string }[],
     from: number,
   ): Promise<{
@@ -136,12 +137,33 @@ export interface PerceptionReplayBaseline {
 export type PerceptionReplayPorts = PhysicalPartitionReplayPorts &
   PartitionSnapshotPorts & {
     readonly guideReadings?: NonNullable<PerceptionStorePort["guideReadings"]>;
+    /**
+     * What consolidation recorded of beliefs on the scope's own timeline, in each actor's stream
+     * order; without it, a replay knows of none.
+     */
+    readonly beliefMaintenance?: (
+      authorization: RuntimeAuthorizationContext,
+      scope: WorldPartitionScope,
+    ) => Promise<readonly RecordedMaintenance[]>;
     readonly perceptionBaseline?: (
       authorization: RuntimeAuthorizationContext,
       scope: WorldPartitionScope,
       actorId?: string,
     ) => Promise<PerceptionReplayBaseline | undefined>;
   };
+
+/** A belief revision consolidation recorded, and where it stands in its actor's stream. */
+export interface RecordedMaintenance {
+  readonly draft: CognitiveEventDraft;
+  /** The event ID of the actor's last perception recorded before it on the timeline, if any. */
+  readonly after: string | null;
+}
+
+/** One belief of an actor, or, without a `beliefId`, all that the actor believes. */
+export interface BeliefHistoryKey {
+  readonly actorId: string;
+  readonly beliefId?: string;
+}
 
 /** Where recorded perceptions and the per-partition cursor are kept. */
 export interface PerceptionStorePort {
@@ -164,14 +186,14 @@ export interface PerceptionStorePort {
     perceptions: readonly RecordedPerception[],
   ): Promise<"recorded" | "moved">;
   /**
-   * The latest stored revision of each named belief on the scope's timeline. The batch's episodes are
+   * The latest stored revision of each belief asked for on the scope's timeline. The batch's episodes are
    * written in its own transaction, so no stored revision cites one: a pass that wrote one also moved
    * the cursor past the batch, whose record then answers "moved".
    */
   beliefHistory(
     authorization: RuntimeAuthorizationContext,
     scope: WorldPartitionScope,
-    beliefs: readonly { readonly actorId: string; readonly beliefId: string }[],
+    beliefs: readonly BeliefHistoryKey[],
   ): Promise<readonly BeliefHistoryRevision[]>;
   /**
    * The stored history the relationship fold needs on the scope's timeline: for each edge the actors
@@ -277,9 +299,11 @@ function beliefInputs(
   observe: boolean,
 ) {
   const touched = new Map<string, { actorId: string; beliefId: string }>();
+  // Rules read all that a character believes, once something may revise a belief of its own.
+  const guessing = new Set<string>();
   const observations: { entry: PerceivedCognition; beliefId: string; episodeId: string }[] = [];
   for (const entry of perceived) {
-    const { draft, holder, observedShelter, testimony, whereabouts } = entry;
+    const { draft, holder, observedShelter, testimony, whereabouts, deeds } = entry;
     if (draft.type !== "EpisodeRecorded") continue;
     const episode = decodeEpisodeRecorded(draft.payload);
     const touch = (actorId: string, proposition: Parameters<typeof beliefIdOf>[2]): string => {
@@ -296,6 +320,11 @@ function beliefInputs(
             relation: testimony.relation,
             ...(testimony.placeId === undefined ? {} : { placeId: testimony.placeId }),
           };
+    if (
+      (evidence !== undefined || whereabouts !== undefined || deeds !== undefined) &&
+      guessRulesOf(beliefs, draft.actorId).length > 0
+    )
+      guessing.add(draft.actorId);
     if (testimony !== undefined && evidence !== undefined)
       touch(testimony.speakerId, propositionOf(evidence, testimony.speakerId));
     const observed =
@@ -307,7 +336,9 @@ function beliefInputs(
     if (observed !== undefined)
       observations.push({ entry, beliefId, episodeId: episode.episodeId });
   }
-  return { touched: [...touched.values()], observations };
+  const named = [...touched.values()].filter(({ actorId }) => !guessing.has(actorId));
+  const whole = [...guessing].map((actorId): BeliefHistoryKey => ({ actorId }));
+  return { touched: [...named, ...whole], observations };
 }
 
 async function withBeliefRevisions(
@@ -331,7 +362,12 @@ async function withBeliefRevisions(
   );
   if (observations.length === 0) return { drafts: folded.perceptions };
   const before = new Map(history.map(({ payload }) => [payload.beliefId, payload]));
-  const after = new Map(folded.revisions.map(({ payload }) => [payload.episodeId, payload]));
+  // What the experience itself revised, not what was then guessed from it.
+  const after = new Map(
+    folded.revisions.flatMap(({ payload }) =>
+      payload.guess === undefined ? [[payload.episodeId, payload]] : [],
+    ),
+  );
   const checks: BeliefCheckSubject[] = [];
   for (const { entry, beliefId, episodeId } of observations) {
     const previous = before.get(beliefId);
@@ -444,7 +480,9 @@ async function relationshipRevisions(
  * up to the end of each page; a page's relationship revisions follow its other drafts. With
  * `recordedSalience` (`recordedSalienceScores` of the actor's stored stream), the perceptions the
  * model scored re-form their episodes from the recorded scores, with no model call, each where it
- * was stored (`placeScoredEpisodes`). Answers the actor's drafts, each once, and their
+ * was stored (`placeScoredEpisodes`). What consolidation revised (`ports.beliefMaintenance`) is taken
+ * as recorded, for every actor, once the event its actor last perceived before it is folded: later
+ * revisions build on it, and the actor's own is among its drafts. Answers the actor's drafts, each once, and their
  * `cognitionHash`.
  */
 export async function rebuildActorCognition(
@@ -505,7 +543,28 @@ export async function rebuildActorCognition(
       drafts.push(draft);
     }
   }
+  const read = async (from: bigint, to: bigint) =>
+    baseline === undefined
+      ? physicalSources(await ports.events.readPartition(partition, { from, to }))
+      : await baseline.sources(from, to);
+  const maintenance = new Map<string | null, CognitiveEventDraft[]>();
+  if (beliefs !== undefined)
+    for (const { after, draft } of (await ports.beliefMaintenance?.(authorization, scope)) ?? [])
+      maintenance.set(after, [...(maintenance.get(after) ?? []), draft]);
+  const keep = (draft: CognitiveEventDraft): void => {
+    if (draft.actorId !== actorId || seen.has(draft.eventId)) return;
+    seen.add(draft.eventId);
+    drafts.push(draft);
+  };
+  const maintain = (after: string | null): void => {
+    for (const draft of maintenance.get(after) ?? []) {
+      history.push({ timelineId: scope.timelineId, payload: decodeBeliefRevised(draft.payload) });
+      keep(draft);
+    }
+  };
+  maintain(null);
   const readBeliefs = new Set<string>();
+  const readKey = ({ actorId, beliefId }: BeliefHistoryKey) => beliefId ?? `all of ${actorId}`;
   const readRelationships = new Set<string>();
   for (
     let from = (baseline?.coveredPartitionSequence ?? 0n) + 1n;
@@ -513,13 +572,15 @@ export async function rebuildActorCognition(
     from += RECOVERY_PAGE
   ) {
     const to = from + RECOVERY_PAGE - 1n < through ? from + RECOVERY_PAGE - 1n : through;
-    const sources =
-      baseline === undefined
-        ? physicalSources(await ports.events.readPartition(partition, { from, to }))
-        : await baseline.sources(from, to);
-    const perceived = perceivePage(state, sources, policy, {
-      seekingFood: relating !== undefined,
-    });
+    const sources = await read(from, to);
+    const perceived = perceivePage(
+      state,
+      sources,
+      policy,
+      { seekingFood: relating !== undefined },
+      // As far as the journal goes: recording this page saw the settlement past its end too.
+      await eventsAfter(sources, to, committed.coveredPartitionSequence, read),
+    );
     state = perceived.state;
     const { last } = perceived;
     // Replaying an actor's hearsay can depend on another actor's hearsay or trust earlier
@@ -531,7 +592,7 @@ export async function rebuildActorCognition(
         perceived.perceptions,
         beliefs,
         false,
-      ).touched.filter((key) => key.actorId !== actorId && !readBeliefs.has(key.beliefId));
+      ).touched.filter((key) => key.actorId !== actorId && !readBeliefs.has(readKey(key)));
       const edges =
         relating === undefined
           ? { touched: [], from: cognitionTime(state.simulationTime) }
@@ -546,9 +607,11 @@ export async function rebuildActorCognition(
       );
       if (neededBeliefs.length || neededEdges.length) {
         const prior = await baseline.historyAtCut(neededBeliefs, neededEdges, edges.from);
-        history.push(...prior.beliefs);
+        // All an actor believes can take in what was read of it before, and has been revised since.
+        const known = new Set(history.map(({ payload }) => payload.beliefId));
+        history.push(...prior.beliefs.filter(({ payload }) => !known.has(payload.beliefId)));
         relationshipHistory.push(...prior.relationships);
-        for (const key of neededBeliefs) readBeliefs.add(key.beliefId);
+        for (const key of neededBeliefs) readBeliefs.add(readKey(key));
         for (const key of neededEdges) readRelationships.add(key.relationshipId);
       }
     }
@@ -574,30 +637,52 @@ export async function rebuildActorCognition(
         ({ sourceSequence }) => sourceSequence !== undefined && sourceSequence >= Number(from),
       ),
     );
-    let folded: RecordedPerception[];
-    if (beliefs === undefined)
-      folded = learned.map(({ commandId, draft }) => ({ commandId, draft }));
-    else {
+    for (const { entries, maintained } of maintainedRuns(learned, maintenance)) {
+      if (beliefs === undefined) {
+        for (const { draft } of entries) keep(draft);
+        continue;
+      }
       const revised = reviseWorldBeliefs(
-        learned,
+        entries,
         { policy: beliefs, scope: foldScope, history },
         relationships === undefined
           ? undefined
           : { policy: relationships, history: relationshipHistory },
       );
       history.push(...revised.revisions);
-      folded = revised.perceptions;
+      for (const { draft } of revised.perceptions) keep(draft);
+      for (const after of maintained) maintain(after);
     }
-    folded.push(...related);
-    for (const { draft } of folded) {
-      if (draft.actorId !== actorId || seen.has(draft.eventId)) continue;
-      seen.add(draft.eventId);
-      drafts.push(draft);
-    }
+    for (const { draft } of related) keep(draft);
   }
   const rebuilt =
     recordedSalience === undefined ? drafts : placeScoredEpisodes(drafts, recordedSalience);
   return { drafts: rebuilt, cognitionHash: cognitionHash(rebuilt) };
+}
+
+/**
+ * `perceived` cut after each event whose perceptions recorded maintenance follows, with the
+ * perceptions it follows. An event's episodes end at the next event's first perception.
+ */
+function maintainedRuns(
+  perceived: readonly PerceivedCognition[],
+  maintenance: ReadonlyMap<string | null, unknown>,
+) {
+  const runs: { entries: PerceivedCognition[]; maintained: string[] }[] = [
+    { entries: [], maintained: [] },
+  ];
+  let event: unknown;
+  for (const entry of perceived) {
+    const { type, eventId, payload } = entry.draft;
+    if (type === "PerceptionRecorded" && payload.sourceEventId !== event) {
+      event = payload.sourceEventId;
+      if (runs.at(-1)!.maintained.length > 0) runs.push({ entries: [], maintained: [] });
+    }
+    const run = runs.at(-1)!;
+    run.entries.push(entry);
+    if (maintenance.has(eventId)) run.maintained.push(eventId);
+  }
+  return runs;
 }
 
 type PhysicalSource =
@@ -616,6 +701,8 @@ export function physicalSources(
     readonly privacyClass?: string;
     readonly payload?: unknown;
     readonly simulationTime?: bigint | string;
+    readonly payloadHash?: string;
+    readonly attribution?: NonNullable<RecordedVisitorEvent["attribution"]>;
   }[],
 ): PhysicalSource[] {
   const sources: PhysicalSource[] = [];
@@ -638,20 +725,38 @@ export function physicalSources(
   return sources;
 }
 
+/**
+ * The events just past a page that ends on a transfer, up to `last`: a trade's settlement follows its
+ * two transfers, and may lie on the next page.
+ */
+async function eventsAfter(
+  page: readonly PhysicalSource[],
+  to: bigint,
+  last: bigint,
+  read: (from: bigint, to: bigint) => Promise<readonly PhysicalSource[]>,
+): Promise<readonly PerceptionSourceEvent[]> {
+  const end = page.at(-1);
+  if (to >= last || !end || !("kernelEvent" in end)) return [];
+  if (end.kernelEvent.type !== "resource.transferred") return [];
+  const next = await read(to + 1n, to + 2n < last ? to + 2n : last);
+  return next.filter((source) => "kernelEvent" in source);
+}
+
 export function perceivePage(
   initial: WorldState,
   sources: readonly PhysicalSource[],
   policy: WorldPerceptionPolicy,
   options: { seekingFood: boolean },
+  following: readonly PerceptionSourceEvent[] = [],
 ) {
   let state = initial;
   let last: { readonly commandId: string } | undefined;
   const perceptions: PerceivedCognition[] = [];
   const ownerDeaths = new Map<string, RelationshipOwnerDeath>();
   const pending: PerceptionSourceEvent[] = [];
-  function flush() {
+  function flush(following: readonly PerceptionSourceEvent[] = []) {
     if (!pending.length) return;
-    const folded = perceiveWorldCognition(state, pending, policy, options);
+    const folded = perceiveWorldCognition(state, pending, policy, { ...options, following });
     state = folded.state;
     perceptions.push(...folded.perceptions);
     for (const [id, death] of folded.ownerDeaths) ownerDeaths.set(id, death);
@@ -659,11 +764,10 @@ export function perceivePage(
   }
   for (const source of sources) {
     if ("visitor" in source) {
-      const { type, payload } = source.visitor;
-      const changes = changesWorld(type);
+      const changes = changesWorld(source.visitor.type);
       if (!changes && !source.perceive) continue;
       flush();
-      if (changes) state = replayVisitorEvent(state, type, payload);
+      if (changes) state = replayVisitorEvent(state, source.visitor);
       const perceived = source.perceive?.(state, policy, options);
       if (!perceived) continue;
       perceptions.push(...perceived);
@@ -673,7 +777,7 @@ export function perceivePage(
       last = source;
     }
   }
-  flush();
+  flush(following);
   return { state, perceptions, ownerDeaths, last };
 }
 
@@ -806,15 +910,18 @@ export async function recordWorldPerceptions(
     baseline === undefined
       ? await replayToSequence(authorization, scope, cursor, committed.packContentHash, ports)
       : await baseline.replay(cursor);
-  const sources =
+  const read = async (from: bigint, to: bigint) =>
     baseline === undefined
-      ? physicalSources(
-          await ports.events.readPartition(partition, { from: cursor + 1n, to: target }),
-        )
-      : await baseline.sources(cursor + 1n, target);
-  const perceived = perceivePage(start.state, sources, policy, {
-    seekingFood: cognition.relationships?.relationships === true,
-  });
+      ? physicalSources(await ports.events.readPartition(partition, { from, to }))
+      : await baseline.sources(from, to);
+  const sources = await read(cursor + 1n, target);
+  const perceived = perceivePage(
+    start.state,
+    sources,
+    policy,
+    { seekingFood: cognition.relationships?.relationships === true },
+    await eventsAfter(sources, target, head, read),
+  );
   const { last } = perceived;
   const ownerDeaths = new Map([
     // Inherited freezes run only on the page crossing their branch authority cutoff.

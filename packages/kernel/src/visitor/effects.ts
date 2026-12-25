@@ -33,7 +33,8 @@ export type TendingUse = (typeof TENDING_USES)[number];
 /** A recorded use's effects: on its target, and on the thing used when that was used up. */
 export interface RecordedUse {
   readonly spaceId: SpaceId;
-  readonly use?: ObjectUse | TendingUse;
+  /** `tear` is done with the visitor's own hands, so it names no `toolId`. */
+  readonly use?: ObjectUse | TendingUse | "tear";
   readonly toolId?: ObjectId;
   readonly targetId: ObjectId;
   /** The target's condition after it; absent when nothing marks it any more. */
@@ -203,7 +204,9 @@ export function visitorUseDenial(
   state: WorldState,
   senses: VisitorSenses | undefined,
   previous: UseCondition | undefined,
-  transition: Pick<VisitorUseTransition, "targetId" | "spaceId" | "use" | "condition" | "lost">,
+  transition: Pick<VisitorUseTransition, "targetId" | "spaceId" | "condition" | "lost"> & {
+    readonly use: ObjectUse | "tear";
+  },
 ) {
   const { targetId, spaceId, use, lost } = transition;
   // What is eaten of a group is consumed, under the pack's rules for it; a blow leaves no mark on it.

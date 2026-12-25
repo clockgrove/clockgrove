@@ -82,6 +82,8 @@ export interface AskStep {
   readonly key: string;
   readonly actor: string;
   readonly question: string;
+  /** Who asks, a character or a visitor's persona: its regard for them shapes the answer. */
+  readonly from?: string;
 }
 export type ScenarioStep =
   | CommandStep
@@ -427,7 +429,7 @@ function stepsOf(
         break;
       }
       case "ask": {
-        const raw = exact(item, at, ["kind", "key", "actor", "question"]);
+        const raw = exact(item, at, ["kind", "key", "actor", "question"], ["from"]);
         const question = text(raw.question, `${at}.question`, MAX_CONVERSATION_TEXT_OCTETS);
         if (new TextEncoder().encode(question).length > MAX_CONVERSATION_TEXT_OCTETS)
           refuse(
@@ -440,6 +442,7 @@ function stepsOf(
           key: key(raw.key, `${at}.key`),
           actor: text(raw.actor, `${at}.actor`, 256),
           question,
+          ...(raw.from === undefined ? {} : { from: text(raw.from, `${at}.from`, 256) }),
         };
         break;
       }

@@ -22,10 +22,15 @@ import {
   parseNewsChange,
 } from "./private-game-news.js";
 import type { RuntimeScope } from "./types.js";
+<<<<<<< 9f7ddb20b670468a12bd1ecf0edac317ffdfe198
 import { type NewsCall, openNewsAddress } from "./visitor-news.js";
 import { listed } from "./visitor-webhooks.js";
 import { visitorPolicyOf } from "./visitors.js";
 import { WorldCatchingUpError, worldAuthorization } from "./world-commands.js";
+=======
+import { behaviorPolicyOf, visitorPolicyOf } from "./visitors.js";
+import { worldAuthorization } from "./world-commands.js";
+>>>>>>> 26abc8a26cfe43d62945e4eb49eaa648171c98fe
 import {
   LONGEST_FRESH_HOURS,
   type NewsByKind,
@@ -43,13 +48,20 @@ const residents = z.object({
 
 /**
  * The rules of the world `policies` are installed in; `forOne`, it was started for its keeper alone.
- * Turns, skips and lapsing claims are not built in the living path yet, so no pack has them.
+ * Turns and skips are not built in the living path yet, so no pack has them.
  */
 export function worldNewsRules(policies: readonly unknown[], forOne: boolean): WorldNewsRules {
   const policy = visitorPolicyOf(policies);
   return {
     others: policy !== undefined && !forOne && (policy.maximumPlayers ?? Infinity) > 1,
+<<<<<<< 9f7ddb20b670468a12bd1ecf0edac317ffdfe198
     residents: policies.some((value) => residents.safeParse(value).success),
+=======
+    lapses:
+      policy !== undefined &&
+      (policy.commons?.claims?.lapse ?? behaviorPolicyOf(policies)?.plots?.claims?.lapse) !==
+        undefined,
+>>>>>>> 26abc8a26cfe43d62945e4eb49eaa648171c98fe
   };
 }
 

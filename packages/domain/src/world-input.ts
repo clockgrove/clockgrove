@@ -4,6 +4,7 @@ import { type AmountsPolicy, individualSchema } from "./amounts.js";
 import type { ThingWant } from "./belief-acts.js";
 import { validateBoundaryExchangeState, validateBoundaryExchanges } from "./boundary-exchange.js";
 import { decodePreviewSeedStock } from "./changesets/physical.js";
+import { validateWorldClaims } from "./claims.js";
 import {
   containmentSchema,
   conversationModeSchema,
@@ -58,6 +59,7 @@ import {
   type UtilityPolicy,
 } from "./utility/utility.js";
 import type { WellbeingPolicy, WellbeingState } from "./wellbeing/wellbeing.js";
+import type { WorkPolicy } from "./work.js";
 import {
   createWorldState,
   useConditionSchema,
@@ -224,6 +226,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "processes",
       "boundaryExchanges",
       "plots",
+      "claims",
       "trades",
       "surfaces",
     ],
@@ -251,7 +254,26 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
           };
         });
   if (promises !== undefined) validateWorldPromises(promises);
+  const claims =
+    raw.claims === undefined
+      ? undefined
+      : list(raw.claims, "initialState.claims", (input, at) => {
+          const entry = object(
+            input,
+            ["place", "id", "tendedAt", "tendedBy", "act", "warnAt", "deadline", "standing"],
+            at,
+          );
+          const time = (key: string) => decimal(entry[key], `${at}.${key}`);
+          return {
+            ...entry,
+            tendedAt: time("tendedAt"),
+            warnAt: time("warnAt"),
+            deadline: time("deadline"),
+          };
+        });
+  if (claims !== undefined) validateWorldClaims(claims);
   const initialState: WorldState = {
+    ...(claims === undefined ? {} : { claims }),
     ...(promises === undefined ? {} : { promises }),
     ...(raw.confrontations === undefined ? {} : { confrontations: raw.confrontations }),
     ...(raw.confrontationMemories === undefined
@@ -948,6 +970,7 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       "familySafety",
       "scaleExpectationByNeed",
       "wants",
+      "work",
     ],
   );
   version(raw, path);
@@ -974,6 +997,7 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       ? {}
       : { familySafety: familySafety(raw.familySafety, `${path}.familySafety`) }),
     ...(raw.wants === undefined ? {} : { wants: list(raw.wants, `${path}.wants`, thingWant) }),
+    ...(raw.work === undefined ? {} : { work: workPolicy(raw.work, `${path}.work`) }),
     ...(raw.repertoire === undefined
       ? {}
       : { repertoire: routineRepertoire(raw.repertoire, `${path}.repertoire`) }),
@@ -986,6 +1010,26 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
           decisionPoints: decisionPointsDeclaration(raw.decisionPoints, `${path}.decisionPoints`),
         }),
   };
+}
+
+/** Reads the durations and times of day; `validateWorkPolicy` checks everything else. */
+function workPolicy(input: unknown, path: string): WorkPolicy {
+  const raw = input as Record<string, unknown>;
+  if (raw === null || typeof raw !== "object") fail(path, "expected an object");
+  const span = (value: unknown, at: string) => {
+    const entry = object(value, ["startMs", "endMs"], at);
+    return {
+      startMs: decimal(entry.startMs, `${at}.startMs`),
+      endMs: decimal(entry.endMs, `${at}.endMs`),
+    };
+  };
+  return {
+    ...raw,
+    hours: span(raw.hours, `${path}.hours`),
+    turnMs: decimal(raw.turnMs, `${path}.turnMs`),
+    restMs: decimal(raw.restMs, `${path}.restMs`),
+    ...(raw.market === undefined ? {} : { market: span(raw.market, `${path}.market`) }),
+  } as WorkPolicy;
 }
 
 function familySafety(input: unknown, path: string): NonNullable<UtilityPolicy["familySafety"]> {
@@ -1209,6 +1253,7 @@ function entity(input: unknown, path: string): WorldEntity {
     "resource",
     "individual",
     "made",
+    "partOf",
     "lifecycle",
   ]);
   const conversation =
@@ -1250,6 +1295,9 @@ function entity(input: unknown, path: string): WorldEntity {
     ...(raw.resource === undefined ? {} : { resource: resourceSchema.parse(raw.resource) }),
     ...(raw.individual === undefined ? {} : { individual: individualSchema.parse(raw.individual) }),
     ...(raw.made === undefined ? {} : { made: z.literal(true).parse(raw.made) }),
+    ...(raw.partOf === undefined
+      ? {}
+      : { partOf: decodeOpaqueId(raw.partOf, "ObjectId", `${path}.partOf`) }),
     ...(raw.personality === undefined
       ? {}
       : { personality: personalitySchema.parse(raw.personality) }),

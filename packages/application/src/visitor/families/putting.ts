@@ -1,12 +1,13 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
+import { holderFacts } from "../bodies.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { heldByActor, moveThing, replayMobility } from "../mobility.js";
+import { actorHolding, moveThing, replayMobility } from "../mobility.js";
 import { type Named, offer } from "../offers.js";
-import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
+import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 type PuttingAction = Extract<MobilityAction, { kind: "placeInContainer" | "removeFromContainer" }>;
 
@@ -38,6 +39,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
   id: "putting",
   commands: [VISITOR_MOBILITY],
   events: [VISITOR_MOBILITY],
+  perceived: true,
   decode({ payload, installed }) {
     if (!installed.spaceDefinitions || !holdsOnly(payload, "action")) return undefined;
     const action = decodePutting(payload.action);
@@ -83,9 +85,17 @@ export const puttingFamily: VisitorFamily<"putting"> = {
     });
   },
   replay: { [VISITOR_MOBILITY]: replayMobility },
-  holder(payload) {
-    const action = decodePutting(payload.action);
-    if (!action || !("personaId" in payload)) return undefined;
-    return action.kind === "placeInContainer" ? null : heldByActor(action.objectId, payload);
+  facts: {
+    [VISITOR_MOBILITY](state, { payload }) {
+      const action = decodePutting(actionOf(payload));
+      return (
+        action &&
+        holderFacts(
+          state,
+          action.objectId,
+          action.kind === "placeInContainer" ? null : actorHolding(payload),
+        )
+      );
+    },
   },
 };

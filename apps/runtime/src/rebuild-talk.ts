@@ -29,11 +29,21 @@ export async function rebuildTalk(
   source: Extract<RerunSource, { feature: "talk" }>,
   birth: GenesisBirth,
 ): Promise<typeof source.request | null> {
-  const found = await withClientTransaction(client, { authorization }, () =>
-    new PostgreSqlContextManifests(client).find(scope, { runId: source.runId }),
-  );
-  if (!found?.participant) return null;
-  const { manifest } = found;
+  const found = await withClientTransaction(client, { authorization }, async () => {
+    const context = await new PostgreSqlContextManifests(client).find(scope, {
+      runId: source.runId,
+    });
+    if (!context?.participant) return null;
+    const { rows } = await client.query(
+      `SELECT persona_id FROM clockgrove.conversation_participants
+        WHERE tenant_id = $1 AND session_id = $2 AND principal_id = $3`,
+      [scope.tenantId, context.manifest.sessionId, authorization.principalId],
+    );
+    const persona = rows[0] as { persona_id: string } | undefined;
+    return { manifest: context.manifest, personaId: persona?.persona_id };
+  });
+  if (!found) return null;
+  const { manifest, personaId } = found;
   const actor = birth.state.entities.find((entity) => entity.objectId === manifest.actorId);
   const [message] = source.request.messages;
   if (!actor || !message || source.request.messages.length !== 1) return null;
@@ -82,13 +92,13 @@ export async function rebuildTalk(
   const referral = source.request.system.indexOf(CRISIS_STEERING_PREFIX);
   const steering = referral < 0 ? undefined : crisisReferralWorldPolicyOf(policies)?.steering;
   const system = referral < 0 ? source.request.system : source.request.system.slice(0, referral);
-  const instructions = talkPolicyInstructions(promptDisclosure(line));
+  const instructions = talkPolicyInstructions(promptDisclosure(line), undefined, personaId);
   if (!system.endsWith(instructions)) return null;
   return {
     ...source.request,
     system:
       system.slice(0, system.length - instructions.length) +
-      talkPolicyInstructions(promptDisclosure(rebuilt), steering),
+      talkPolicyInstructions(promptDisclosure(rebuilt), steering, personaId),
     messages: [{ ...message, text: rebuilt + message.text.slice(line.length) }],
   };
 }

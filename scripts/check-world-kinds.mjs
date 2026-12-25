@@ -192,7 +192,7 @@ export const WORLD_KINDS = [
     ],
   ],
   [
-    "A private world's clock rests while nobody is there, and catches up when someone comes.",
+    "A private world's clock rests while nobody is there, and catches up when someone comes; and only a private world may stop with its game.",
     [
       "apps/runtime/src/cloudflare-adapters.ts",
       "apps/runtime/src/cloudflare-entry.ts",

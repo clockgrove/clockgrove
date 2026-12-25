@@ -1,5 +1,9 @@
 import { decodeCanonicalNode, type RuntimeAuthorizationContext } from "@clockgrove/application";
-import type { PerceptionRecordedPayload } from "@clockgrove/contracts";
+import {
+  type BelievedDeed,
+  beliefWords,
+  type PerceptionRecordedPayload,
+} from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 export type CognitiveEmbeddingItem = Pick<
@@ -58,6 +62,7 @@ interface MemoryDetails {
   actor_id: string;
   payload: {
     proposition: { subject: string; relation: string; object: string };
+    deed?: BelievedDeed;
     status: string;
     confidence: number;
     participants: string[];
@@ -65,6 +70,7 @@ interface MemoryDetails {
     place: { spaceId: string };
   };
   kernel_event: unknown;
+  ending_text: string | null;
   media_text: string | null;
   brought_kind: string | null;
   perception: PerceptionRecordedPayload | null;
@@ -85,6 +91,7 @@ export class PostgreSqlCognitiveEmbeddings {
     const result = await this.client.query(
       `SELECT c.actor_id, c.payload, e.payload->'kernelEvent' AS kernel_event,
         CASE WHEN e.event_type='visitor.media' THEN e.payload->>'text' END AS media_text,
+        CASE WHEN e.event_type='visitor.commons' THEN e.payload#>>'{fact,says}' END AS ending_text,
         CASE WHEN e.event_type='visitor.media' AND e.payload ? 'mediaId' THEN e.payload->>'kind' END AS brought_kind,
         p.payload AS perception,
         (SELECT policy
@@ -122,8 +129,12 @@ export class PostgreSqlCognitiveEmbeddings {
     const nameOf = (id: string) => labels.find((item) => item.id === id)?.name ?? id;
     const words = (value: string) => value.replace(/[._-]+/g, " ");
     if (item.sourceKind === "belief") {
-      const { subject, relation, object } = payload.proposition;
-      return `belief: ${nameOf(subject)} ${words(relation)} ${nameOf(object)} (${payload.status}, confidence ${payload.confidence}).`;
+      const { proposition } = payload;
+      const said = beliefWords(
+        { ...payload, proposition: { ...proposition, relation: words(proposition.relation) } },
+        nameOf,
+      );
+      return `belief: ${said} (${payload.status}, confidence ${payload.confidence}).`;
     }
     const { sourceEventType: type, participants, place } = payload;
     const event = row.kernel_event === null ? undefined : decodeCanonicalNode(row.kernel_event);
@@ -135,7 +146,9 @@ export class PostgreSqlCognitiveEmbeddings {
     const fallback = `The event was ${words(type)}.`;
     // A reduced perception may omit the event's participants. Never restore them from the journal.
     let sentence = fallback;
-    if (type === "visitor.media" && row.media_text !== null) {
+    if (row.ending_text !== null) {
+      sentence = `${nameOf(row.actor_id)} heard how a game ended: ${row.ending_text}`;
+    } else if (type === "visitor.media" && row.media_text !== null) {
       // Found media's words are what the actor perceived, only at full detail.
       if (row.perception?.detailLevel === "full")
         sentence = `${nameOf(row.actor_id)} ${row.perception.modality === "sound" ? "heard" : "saw"}: ${row.media_text}`;

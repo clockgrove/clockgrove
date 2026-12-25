@@ -13,6 +13,7 @@ import { uses } from "./game/acts.js";
 import type { PrivateGameRules } from "./game/subject.js";
 import { characterEntityMovable, movableCharacterMessage } from "./game/subjects/characters.js";
 import { parseGame } from "./game.js";
+import { type GameDeclaration, parseGames } from "./games-policy.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
 import { validatePhrase } from "./perception-description.js";
 import { deepFreeze } from "./validation/collections.js";
@@ -242,6 +243,7 @@ export interface VisitorPolicy {
   readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
   readonly commons?: CommonsPolicy;
+  readonly games?: readonly GameDeclaration[];
   readonly entities: readonly VisitorEntity[];
   readonly eventPhrasing?: readonly { readonly type: string; readonly text: string }[];
 }
@@ -555,6 +557,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       "carrying",
       "mobility",
       "commons",
+      "games",
       "eventPhrasing",
       "standingSounds",
       "stateConditions",
@@ -801,6 +804,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       : {}),
     ...(Object.hasOwn(policy, "commons")
       ? { commons: parseCommonsPolicy(policy.commons, `${path}.commons`, spaces, entrySpaceId) }
+      : {}),
+    ...(Object.hasOwn(policy, "games")
+      ? { games: parseGames(policy.games, `${path}.games`, spaceIds, entityIds) }
       : {}),
     ...(eventPhrasing === undefined ? {} : { eventPhrasing }),
   };

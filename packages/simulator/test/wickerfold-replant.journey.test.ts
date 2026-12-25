@@ -2,7 +2,6 @@
 // test-seconds: 12
 // test-claim: Wickerfold growers clear, replant from seed their harvests yield and refill cans at
 //  the well and barrels, under the owner's grants, reported while away, and the month replays
-import { join } from "node:path";
 import {
   describePlotRefusal,
   describeWaterRefusal,
@@ -17,12 +16,13 @@ import {
   previewSeedProjection,
   runScenario,
 } from "../src/index.js";
-import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
+import { quietWickerfold } from "./fixtures/quiet-wickerfold.js";
 
+// Its growers have no working day here, so each command is the test's own.
 type Rec = Record<string, unknown>;
 type Source = typeof pack.source;
 const ports = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
-const pack = await loadPack(join(REPO_ROOT, "worlds/wickerfold"));
+const pack = await quietWickerfold();
 const POLICY = "policies/behavior.json";
 const TAMSIN = "actors/players/tamsin.json";
 const policy = (decodeResource(pack.source.resources[POLICY]!, POLICY) as { policy: Rec })
@@ -475,6 +475,6 @@ it("replays a month of replanting and refilling", async () => {
   // The run replays its own journal; the committed hash, from an earlier run, pins the state.
   expect(run.replay.matches).toBe(true);
   expect(run.finalStateHash).toBe(
-    "07124f969be26c6cf4d93ed5e5fc549c4b85c97f931d3b2d066d5f340d16f0cb",
+    "c3f6b3c4e0a3ee9b9963f02a9f511c91a1923932ed1c885ad9860ee39bbb8e2e",
   );
 });

@@ -1,4 +1,4 @@
-import type { VisitorOffer } from "./offers.js";
+import type { Named, VisitorOffer } from "./offers.js";
 
 /**
  * What an act still takes from the player's own words once it is chosen. Each is found by closed
@@ -6,8 +6,14 @@ import type { VisitorOffer } from "./offers.js";
  * or a set is what they said: the model writes nothing. The act's own rules then judge it.
  */
 export type VisitorAsk =
-  /** A run of the player's words. */
-  | { readonly kind: "words"; readonly says: string }
+  /** A run of the player's words, of at most `most` characters. */
+  | {
+      readonly kind: "words";
+      readonly says: string;
+      readonly most?: number;
+      /** The words are kept apart: no record of the choice or the act holds them. */
+      readonly apart?: true;
+    }
   /**
    * A whole number, one when they name no amount. `most` is the most the act's rules could allow,
    * or the largest safe integer where they set no bound.
@@ -21,7 +27,29 @@ export type VisitorAsk =
       readonly keep?: readonly string[];
       /** None of them is an answer too. */
       readonly orNone?: true;
+    }
+  /** At most one of these: words that name none of them leave the act without it. */
+  | {
+      readonly kind: "one";
+      readonly says: string;
+      readonly of: readonly {
+        /** As the choice is recorded and told. */
+        readonly value: string;
+        readonly says: string;
+        /** What it adds to the act's own `says`. */
+        readonly tells: string;
+        /** The fields it gives the act's own `action`. */
+        readonly gives: Readonly<Record<string, unknown>>;
+        /** The resident it is, who answers. */
+        readonly resident?: Named;
+      }[];
     };
+
+/** Where a run of words stands in what the player said. */
+export interface WordsRange {
+  readonly from: number;
+  readonly to: number;
+}
 
 /** One bounded question: a label is its whole answer. */
 export interface OperandQuestion {
@@ -30,19 +58,30 @@ export interface OperandQuestion {
   readonly instructions: string;
 }
 
+/** A run of words is given by where it stands, so an answer never repeats what the player said. */
+type Given = WordsRange | string | number | readonly string[];
+
 /** What the player's words give an act that asks for more, what they left unsaid, or what is too much. */
 export type VisitorOperands =
-  | { readonly given: Readonly<Record<string, string | number | readonly string[]>> }
+  | {
+      readonly given: Readonly<Record<string, Given>>;
+      /** Which of a `one` ask's options was chosen, by its place: two may share a `value`. */
+      readonly picked: Readonly<Record<string, number>>;
+    }
   | { readonly missing: readonly string[] }
   /** Amounts past any the act could take: never cut down to one it could. */
   | { readonly over: readonly string[] };
 
-/** The player's words in order, each with where it stands in what they said. */
+/**
+ * The player's words in order, each with where it stands in what they said. A label is only a word's
+ * place: the receipts of the call keep the labels answered, and the words may have to be erased.
+ */
 function wordsOf(said: string) {
   return [...new Intl.Segmenter("en", { granularity: "word" }).segment(said)]
     .filter(({ isWordLike }) => isWordLike)
     .map(({ segment, index }, at) => ({
-      label: `${at + 1} ${segment}`,
+      label: String(at + 1),
+      segment,
       from: index,
       to: index + segment.length,
     }));
@@ -61,7 +100,7 @@ export function operandQuestions(
 ): Readonly<Record<string, OperandQuestion>> {
   const words = Object.fromEntries([
     [NONE, "They do not say it."],
-    ...wordsOf(said).map(({ label }) => [label, null]),
+    ...wordsOf(said).map(({ label, segment }) => [label, segment]),
   ]);
   const question = (options: OperandQuestion["options"], instructions: string) =>
     ({ type: "choice", options, instructions: `${DATA} ${instructions}` }) as const;
@@ -72,7 +111,7 @@ export function operandQuestions(
           `a${index}_${end}`,
           question(
             words,
-            `Which is the ${end} word of the part of the action that gives ${ask.says}? Words are numbered in order. Leave out words that only introduce it.`,
+            `Which is the ${end} word of the part of the action that gives ${ask.says}? Each option is a word's number, in order, and the word. Leave out words that only introduce it.`,
           ),
         ]);
       if (ask.kind === "amount")
@@ -88,6 +127,19 @@ export function operandQuestions(
             ),
           ],
         );
+      if (ask.kind === "one")
+        return [
+          [
+            `a${index}_which`,
+            question(
+              Object.fromEntries([
+                [NONE, "They name none of these, or it is not clear which."],
+                ...ask.of.map(({ says }, at) => [String(at + 1), says]),
+              ]),
+              `Which of these is ${ask.says}?`,
+            ),
+          ],
+        ];
       return ask.of.map(({ asks: asked }, at) => [
         `a${index}_${at}`,
         question({ yes: null, no: null }, asked),
@@ -102,18 +154,26 @@ export function operandsOf(
   said: string,
   answers: Readonly<Record<string, string>>,
 ): VisitorOperands {
-  const given: Record<string, string | number | readonly string[]> = {};
+  const given: Record<string, Given> = {};
+  const picked: Record<string, number> = {};
   const missing: string[] = [];
   const over: string[] = [];
   const words = wordsOf(said);
   for (const [index, [field, ask]] of Object.entries(asks).entries()) {
     const answer = (part: string | number) => answers[`a${index}_${part}`];
-    let value: string | number | readonly string[] | undefined;
+    let value: Given | undefined;
     if (ask.kind === "words") {
       const [first, last] = [answer("first"), answer("last")].map((label) =>
         words.find((word) => word.label === label),
       );
-      if (first && last && first.from <= last.from) value = said.slice(first.from, last.to);
+      if (first && last && first.from <= last.from) {
+        value = { from: first.from, to: last.to };
+        // Characters as the database counts them, so an emoji is one.
+        if (ask.most !== undefined && [...said.slice(value.from, value.to)].length > ask.most) {
+          over.push(`${ask.says}, ${ask.most} characters at most`);
+          continue;
+        }
+      }
     } else if (ask.kind === "amount") {
       const digits = Array.from({ length: String(ask.most).length }, (_, place) => answer(place));
       const amount = Number(digits.reverse().join(""));
@@ -122,6 +182,12 @@ export function operandsOf(
         continue;
       }
       if (Number.isSafeInteger(amount) && amount > 0) value = amount;
+    } else if (ask.kind === "one") {
+      const which = answer("which");
+      if (which === NONE) continue;
+      const place = ask.of.findIndex((_, at) => which === String(at + 1));
+      value = ask.of[place]?.value;
+      if (value !== undefined) picked[field] = place;
     } else {
       const some = ask.of.filter((_, at) => answer(at) === "yes").map((item) => item.value);
       if (some.length || ask.orNone) value = [...(ask.keep ?? []), ...some];
@@ -130,28 +196,54 @@ export function operandsOf(
     else given[field] = value;
   }
   if (over.length) return { over };
-  return missing.length ? { missing } : { given };
+  return missing.length ? { missing } : { given, picked };
 }
+
+/** Whether the act takes words that no record may hold. */
+export const takesApart = ({ asks = {} }: Pick<VisitorOffer, "asks">) =>
+  Object.values(asks).some((ask) => ask.kind === "words" && ask.apart);
 
 /** The offer as the whole named act, with what the player's words gave it. */
 export function withOperands(
   offer: VisitorOffer,
-  given: Extract<VisitorOperands, { given: unknown }>["given"],
+  { given, picked: places }: Extract<VisitorOperands, { given: unknown }>,
+  said: string,
 ): VisitorOffer {
-  const { asks, act, payload, ...rest } = offer;
+  const { asks = {}, act, payload, ...rest } = offer;
+  const taken: Record<string, string | number | readonly string[]> = {};
+  const heard: string[] = [];
+  let writes: WordsRange | undefined;
+  for (const [field, value] of Object.entries(given)) {
+    const ask = asks[field];
+    if (typeof value !== "object" || !("from" in value)) taken[field] = value;
+    else if (ask?.kind === "words" && ask.apart) writes = value;
+    else {
+      const text = said.slice(value.from, value.to);
+      taken[field] = text;
+      heard.push(text);
+    }
+  }
   const told = Object.fromEntries(
-    Object.entries(given).map(([field, value]) => [
+    Object.entries(taken).map(([field, value]) => [
       field,
       typeof value === "object" ? value.join(",") : value,
     ]),
   );
-  const heard = Object.entries(asks ?? {}).flatMap(([field, { kind }]) =>
-    kind === "words" ? [String(given[field])] : [],
+  const picked = Object.entries(asks).flatMap(([field, ask]) =>
+    ask.kind === "one" ? ask.of.filter((_, at) => at === places[field]) : [],
+  );
+  const resident = picked.find((item) => item.resident)?.resident;
+  const action = Object.assign(
+    { ...(payload.action as object), ...taken },
+    ...picked.map(({ gives }) => gives),
   );
   return {
     ...rest,
+    says: [rest.says, ...picked.map(({ tells }) => tells)].join(" "),
     act: { ...act, ...told },
-    payload: { ...payload, action: { ...(payload.action as object), ...given } },
+    payload: { ...payload, ...(Object.keys(action).length > 0 && { action }) },
+    ...(resident && { resident }),
     ...(heard.length && { heard }),
+    ...(writes && { writes }),
   };
 }

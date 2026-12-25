@@ -27,6 +27,11 @@ A pass:
    carried and the transition's depth. A rule command runs at its firing's depth. Work an advance
    finds due at its starting time inherits that time's deepest committed firing. Later groups and
    independent commands use their own causal depth, including when a continuation advances [time](../world-and-play.md#time).
+   A perception rule reads what the pack's characters perceived of that command, a visitor's act
+   included ([characters](../../packages/kernel/docs/characters.md)). A visitor's act that moves no world
+   time evaluates only perception rules and, when it moved, lit or put out a thing, threshold rules on
+   `thing.held` and `thing.burning`. Such a firing's trigger key ends with the act's command ID, as
+   several acts can share one world time.
 4. In one transaction, records each firing and moves the cursor past the command, carrying the new
    cooldowns and any unfinished group. A pass writes only if the cursor's sequence and carry still
    match what it read.
@@ -58,7 +63,8 @@ recorded as one of two kinds:
 
 A row has the rule's ID and version, the trigger command (the committed command whose transition
 fired the rule), the firing time and depth (the transition's depth plus one), and the trigger
-(`{kind, key, firedAt}`). It also has the evidence (`{firingKey, outcome, eventIds, ordinal,
+(`{kind, key, firedAt}`; for a perception rule also `perceived: {characterId, eventId}`, `key` then
+being the perception's ID). It also has the evidence (`{firingKey, outcome, eventIds, ordinal,
 evaluation}`) and the intent (`{intentKey, commandType, commandVersion, command}`, with the command
 payload as a canonical node for an emitting firing).
 
@@ -72,6 +78,8 @@ one row per world partition. Only that principal moves it, and only forward.
 A firing's command is a trusted world command, `trusted:rule:<digest>`, where `<digest>` is the
 firing ID's SHA-256. Every byte derives from the firing:
 
+- A perception rule's command acts as its character, and its events' `causationId` is the event
+  perceived, so why follows the act back to it (`perceivedCause`).
 - The type and payload are the intent's (`ruleCommandPayload`).
 - The attribution is `clockgrove:rule`, with the trigger command as immediate cause.
 - No expected revision: it runs at the partition's state when submitted.
@@ -221,11 +229,13 @@ The rule owner uses `clockgrove.rule_replay_positions`, a database-enforced proj
 its unchanged `public_scene` ceiling. The reader requires the exact world's system principal
 and tenant, world, timeline and partition scope. Every position exposes its sequence, event ID
 and kind. Only public physical kernel kinds expose payload and command metadata used by rule
-evaluation; other positions expose no payload, author or text. Contiguity includes these
-markers; a missing position still fails closed. Perception recovery reads a separate projection,
-`clockgrove.perception_replay_positions`: the same positions, plus the payload of `public_scene`
-visitor media and room speech (say, emote, a whisper to a character) that characters perceive.
-A whisper to a persona stays a position there; rule evaluation never reads that projection.
+evaluation, and who lit or put out what (`visitor.sense`), a fact of the thing; other positions expose no payload, author or text. Contiguity includes these
+markers; a missing position still fails closed. Where a character's rule may wait on a perception,
+rule evaluation reads `clockgrove.perception_replay_positions` instead: the same positions, plus the
+payload of `public_scene` visitor media, sounds and room speech (say, emote, a whisper to a character)
+that characters perceive. A whisper to a persona stays a position there, and so does what a visitor
+found. Only recovery reads `clockgrove.recovery_replay_positions`, which adds what visitors found: the
+state it compares by hash holds it.
 
 This repairs a general engine defect: private entries formerly broke the rule owner's range
 read with `sequence-gap`, leaving rules unsettled. The public showcase authoring journey

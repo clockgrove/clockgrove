@@ -1,0 +1,41 @@
+{
+  "name": "shared_write",
+  "description": "Write on a photo or recording that a player brought and you have in your hands: whoever views or plays it later reads your words with it. `target` is its id or name from shared_look, `text` at most 280 characters, checked like anything you say here. It can't be unwritten; a thing holds five writings. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "target": {
+        "type": "string",
+        "minLength": 1
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 280
+      },
+      "ticket": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "token",
+      "target",
+      "text"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

@@ -8,6 +8,8 @@ declare module "../family.js" {
   }
 }
 
+const GONE = "What was shown or played here can't be read any more.";
+
 const open: GuestOpening["open"] = async (shared, token, eventId, presents) => {
   try {
     const scope = await shared.scopeOf(token);
@@ -32,7 +34,8 @@ const open: GuestOpening["open"] = async (shared, token, eventId, presents) => {
 
 export const bringingGuestFamily: GuestFamily<"bringing"> = {
   id: "bringing",
-  erased: { brought: "What was shown or played here can't be read any more." },
+  // A player's thing (`brought`) can be erased and the author's (`media`) torn up: neither is kept.
+  erased: { brought: GONE, media: GONE },
   opening: { open },
   answered({ value, events }) {
     const played = events.find(({ type }) => type === "visitor.media");

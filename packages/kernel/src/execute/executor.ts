@@ -82,6 +82,11 @@ export interface ExecuteOptions<TState = unknown> {
    * transaction, and moves it on only when the act is kept; a refused act puts the rows back.
    */
   readonly live?: LiveRows<TState>;
+  /**
+   * With `live`: only asks what the act would do. Its result holds the events and the whole state
+   * they make, put together when it is read; no row is written, and the checks of the state after the act are left to the act itself.
+   */
+  readonly trial?: true;
 }
 
 export interface KernelExecution<TState, TEvent extends DraftEvent, TExtra>
@@ -215,7 +220,39 @@ function deriveVersions(input: ExecutorInput, type: string, version: number): Ke
   });
 }
 
+/**
+ * Plain data copied and frozen at every depth; what is frozen whole already is shared. Anything but
+ * plain objects and arrays is left for the canonical encoding to accept or refuse.
+ */
+function frozenCopy<T>(value: T): T {
+  if (typeof value !== "object" || value === null) return value;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  const list = Array.isArray(value);
+  if (!list && prototype !== Object.prototype && prototype !== null) return value;
+  const copy = (list ? value.slice() : { ...value }) as Record<string, unknown>;
+  if (prototype === null) Object.setPrototypeOf(copy, null);
+  let shared = Object.isFrozen(value);
+  for (const key of Object.keys(copy)) {
+    const item = copy[key];
+    const kept = frozenCopy(item);
+    if (kept === item) continue;
+    copy[key] = kept;
+    shared = false;
+  }
+  return shared ? value : (Object.freeze(copy) as T);
+}
+
 function freezeRandomState(state: NamedRandomState): NamedRandomState {
+  if (
+    Object.isFrozen(state) &&
+    Object.values(state).every(
+      (stream) =>
+        Object.isFrozen(stream) &&
+        Object.isFrozen(stream.algorithm) &&
+        Object.isFrozen(stream.state),
+    )
+  )
+    return state;
   return Object.freeze(
     Object.fromEntries(
       Object.entries(state).map(([name, stream]) => [
@@ -345,7 +382,10 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
               typeof live.holds === "function" ? live.holds(candidate) : candidate === live.state,
             state: place?.state ?? live.state,
             ...(place === undefined || place.whole === true ? {} : { place }),
-            fingerprint: live.fingerprint,
+            // Read only by an act that goes on from a stopped one: it hashes every row since the last.
+            get fingerprint() {
+              return live.fingerprint;
+            },
           },
     );
     const versions = deriveVersions(input, type, version);
@@ -432,12 +472,11 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
       // partition revision before the event), through the stateless deterministic id source.
       const eventIndex = Number(revision);
       const ids = createDeterministicIdSource({ ...input.ids.seed, eventIndex });
-      const draft = Object.freeze({
+      // Copied and frozen whole before it is reduced: what the handler does to its own objects
+      // afterwards changes neither the event nor the state, so replay folds what was folded here.
+      const draft = frozenCopy({
         ...event,
-        payload: Object.freeze({ ...(event.payload as object) }),
-        ...(isRecord(fields.policyVersions)
-          ? { policyVersions: Object.freeze({ ...fields.policyVersions }) }
-          : {}),
+        payload: { ...(event.payload as object) },
         eventIndex,
         commandId: command.commandId,
         eventId: ids.next("EventId"),
@@ -471,10 +510,55 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
     if (events.length === 0 && registration.idempotentNoOp !== true)
       throw signal("empty-result", "events");
 
-    // Authoritative state: only the emitted events, each applied once, in emitted order.
-    const final = working;
+    // The emitted events applied in emitted order, as replay applies them.
+    const replay = (from: TState): TState =>
+      events.reduce((reached, event, index) => {
+        const reducer = definition.reducers.lookup(event.type, event.schemaVersion);
+        if (reducer === undefined) throw signal("unknown-event-version", `events[${index}].type`);
+        try {
+          return reducer(reached, event);
+        } catch {
+          throw signal("reducer-failed", `events[${index}]`);
+        }
+      }, from);
+    // Authoritative state: only the emitted events, which `working` is. Outside production they are
+    // applied once more, so a handler that changed `workingState()` itself is found.
+    const final = mode === "production" ? working : replay(state);
 
     if (snapshot() !== before) throw signal("mutation-detected", "input");
+
+    if (live !== undefined && options.trial === true) {
+      const derived = definition.deriveDelta(state, final);
+      const fields = {
+        events: Object.freeze(events),
+        scheduleMutations: Object.freeze([...(output.scheduleMutations ?? [])]),
+        projectionDelta: Object.freeze(derived),
+        decisionDrafts: Object.freeze([...(output.decisionDrafts ?? [])]),
+        evidenceDrafts: Object.freeze([...(output.evidenceDrafts ?? [])]),
+        updatedRandomState: freezeRandomState(output.randomState ?? input.randomState),
+        state: final,
+        extra: output.extra,
+      };
+      if (place === undefined) return Object.freeze(fields);
+      handed = true;
+      place.release();
+      if (place.whole === true) return Object.freeze(fields);
+      // The place holds only what the act read. The whole state is the events on the whole the act
+      // began from, put together only if someone reads it, even after the world has moved on.
+      const began = live.version?.();
+      const whole = began === undefined ? live.state : undefined;
+      let reached: TState | undefined;
+      const after = (): TState => {
+        reached ??= replay(began === undefined ? (whole as TState) : began.state());
+        return reached;
+      };
+      return lazily<KernelExecution<TState, TEvent, TExtra>>(fields, {
+        state: after,
+        ...(derived.delta === final
+          ? { projectionDelta: () => Object.freeze({ ...derived, delta: after() }) }
+          : {}),
+      });
+    }
 
     let staged: StagedRows | undefined;
     let whole: StagedPlace<TState>["state"] | undefined;
@@ -535,18 +619,23 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
         updatedRandomState: freezeRandomState(output.randomState ?? input.randomState),
         state: final,
         extra: output.extra,
-        ...(staged === undefined ? {} : { access: staged.report() }),
       };
       const after = whole;
-      result =
-        after === undefined
-          ? Object.freeze(fields)
-          : lazily(fields, {
-              state: after,
-              ...(derived.delta === final
-                ? { projectionDelta: () => Object.freeze({ ...derived, delta: after() }) }
-                : {}),
-            });
+      if (staged === undefined) result = Object.freeze(fields);
+      else {
+        const report = staged.report();
+        result = lazily<KernelExecution<TState, TEvent, TExtra>>(
+          { ...fields, access: report },
+          {
+            // Sorted and compared only if someone reads it.
+            access: () => Object.freeze({ reads: report.reads, writes: report.writes }),
+            ...(after === undefined ? {} : { state: after }),
+            ...(after !== undefined && derived.delta === final
+              ? { projectionDelta: () => Object.freeze({ ...derived, delta: after() }) }
+              : {}),
+          },
+        );
+      }
     } catch (error) {
       const refused = error instanceof RefusalSignal ? error : signal("invalid-input", "input");
       if (staged !== undefined) refused.access = staged.rollback();

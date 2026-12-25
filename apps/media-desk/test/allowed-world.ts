@@ -141,7 +141,7 @@ export async function visitorWorld(
     mode: unused,
     bringing: unused,
     items: unused,
-    tickets: unused,
+    uploads: unused,
     fetch: deskFetch,
   };
   let installed = await pack(ALL);

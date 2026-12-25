@@ -129,7 +129,7 @@ gh workflow run release.yml --repo clockgrove/clockgrove -f environment=staging 
   -f candidate=<qualified main commit> -f quality_run_id=<id>
 # Afterwards: the desk answers on the world's host.
 curl -s https://<runtime host>/media-desk/no-such-route              # {"error":"not-found"}
-curl -s -X POST https://<runtime host>/media-desk/upload/intake      # uploads off: {"error":"media-part-off","part":"uploads"}
+curl -s -X POST https://<runtime host>/media-desk/intake      # uploads off: {"error":"media-part-off","part":"uploads"}
 ```
 
 `pnpm world:deploy` without `--plan` is the step that workflow runs. It isn't a command to run by hand on its own: it stops without the downloaded evidence (`CI_EVIDENCE_DIR`), `QUALITY_RUN_ID` and every deploy secret, which the workflow supplies.

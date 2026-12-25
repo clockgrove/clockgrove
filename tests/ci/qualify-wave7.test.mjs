@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "vitest";
@@ -40,8 +40,16 @@ test("Wave 7 evidence requires exact passing test status, including native child
   assert.equal(caseStatus([receipt("passed"), receipt("failed")], proof).status, "failed");
 });
 
-test("Wave 7 native provenance rejects absent evidence and unpassed native identities", () => {
-  assert.equal(nativeProvenance([], []).status, "failed");
+test("Wave 7 native provenance rejects absent evidence and unpassed native identities", async () => {
+  const absent = nativeProvenance([], []);
+  assert.equal(absent.status, "failed");
+  const schema = JSON.parse(
+    await readFile(
+      new URL("../../schemas/wave7-evidence-manifest.schema.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(Object.keys(absent).sort(), schema.properties.provenance.required.toSorted());
   const report = {
     file: "native/test.ts",
     name: "native test",

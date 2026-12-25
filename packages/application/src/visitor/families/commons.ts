@@ -1,11 +1,11 @@
-import { ContractDecodeError } from "@clockgrove/contracts";
-import { applyCommonsFact, type CommonsFact } from "@clockgrove/domain";
+import { ContractDecodeError, type SpaceId } from "@clockgrove/contracts";
+import { applyWorldCommonsFact, type CommonsFact, spaceOccupied } from "@clockgrove/domain";
 import { type CommonsAction, decideCommons } from "@clockgrove/kernel";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { offer, type VisitorOffer } from "../offers.js";
-import { fieldsOf, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
+import { fieldsOf, holdsOnly, isRecord, isStringArray, joined, termed } from "../reading.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -15,6 +15,8 @@ declare module "../family.js" {
 
 const COMMONS_ACTION_FIELDS: Readonly<Record<CommonsAction["kind"], readonly string[]>> = {
   claim: [],
+  keep: [],
+  release: ["spaceId"],
   build: ["exit", "returnExit", "name", "description"],
   describe: ["spaceId", "name", "description"],
   share: ["spaceId", "personaId"],
@@ -50,6 +52,8 @@ function decodeCommons(record: unknown): CommonsAction {
 
 const COMMONS_FACT_FIELDS: Readonly<Record<CommonsFact["action"], readonly string[]>> = {
   claim: ["spaceId"],
+  keep: ["spaceId"],
+  release: ["spaceId", "standing"],
   build: ["spaceId", "fromSpaceId", "exit", "returnExit", "name", "description"],
   describe: ["spaceId", "name", "description"],
   share: ["spaceId", "sharedWith"],
@@ -62,14 +66,19 @@ const COMMONS_FACT_FIELDS: Readonly<Record<CommonsFact["action"], readonly strin
 
 const COMMONS_CHOICES: readonly unknown[] = ["yes", "no"];
 const COMMONS_OUTCOMES: readonly unknown[] = ["open", "passed", "failed"];
+const COMMONS_STANDINGS: readonly unknown[] = ["stays", "clears"];
 
 function commonsFact(record: unknown): CommonsFact | undefined {
   if (!isRecord(record)) return undefined;
   const fields = fieldsOf(COMMONS_FACT_FIELDS, record.action);
+  const tends = record.action === "build" && "tends" in record;
   if (
     fields &&
     typeof record.personaId === "string" &&
-    Object.keys(record).length === fields.length + 2 &&
+    Object.keys(record).length ===
+      fields.length + 2 + ("term" in record ? 1 : 0) + (tends ? 1 : 0) &&
+    termed(record) &&
+    (!tends || record.tends === true) &&
     fields.every((field) =>
       field === "admitted"
         ? isStringArray(record[field])
@@ -84,6 +93,7 @@ function commonsFact(record: unknown): CommonsFact | undefined {
                 Number.isSafeInteger((entry as { quantity?: unknown }).quantity),
             )
           : typeof record[field] === "string" &&
+            (field !== "standing" || COMMONS_STANDINGS.includes(record[field])) &&
             (field !== "choice" || COMMONS_CHOICES.includes(record[field])) &&
             (field !== "outcome" || COMMONS_OUTCOMES.includes(record[field])),
     )
@@ -156,6 +166,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     );
     return [
       ...open({ kind: "claim" }, "claim this place as your own"),
+      ...open({ kind: "keep" }, "tend this place, so your claim on it goes on"),
       ...composed(
         { kind: "build", exit: wayIn, returnExit: "a way back", ...NAME },
         { kind: "build" },
@@ -167,6 +178,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
         },
       ),
       ...owned.flatMap(({ id, name }) => [
+        ...open({ kind: "release", spaceId: id }, `give up ${name}, so you own it no longer`),
         ...people.flatMap((person) =>
           open(
             { kind: "share", spaceId: id, personaId: person.id },
@@ -264,23 +276,32 @@ export const commonsFamily: VisitorFamily<"commons"> = {
       ),
     ];
   },
-  reads: () => ({}),
+  // A room given up is read whole from anywhere: one something lies in does not clear.
+  reads({ payload }) {
+    const { kind, spaceId } = payload.action as Readonly<Record<string, unknown>>;
+    return kind === "release" && typeof spaceId === "string"
+      ? { spaces: [spaceId as SpaceId] }
+      : {};
+  },
   run(act, { commons }) {
     const { policy, state, personaId, spaceId } = act;
     const roles = act.request.authorityDecision.inputs.roles.map(String);
-    const decision = decideCommons(policy, state.commons, { personaId, roles, spaceId }, commons);
+    const decision = decideCommons(
+      policy,
+      state.commons,
+      { personaId, roles, spaceId },
+      commons,
+      (id) => spaceOccupied(state, id),
+    );
     return recordFact(
       act,
       decision.ok
-        ? { ok: true, state: { ...state, commons: decision.commons }, fact: decision.fact }
+        ? { ok: true, state: applyWorldCommonsFact(state, decision.fact), fact: decision.fact }
         : decision,
     );
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
-      replayFact(state, payload, commonsFact, (at, fact) => ({
-        ...at,
-        commons: applyCommonsFact(at.commons, fact),
-      })),
+      replayFact(state, payload, commonsFact, applyWorldCommonsFact),
   },
 };

@@ -1,9 +1,13 @@
+import type { ObjectId } from "@clockgrove/contracts";
 import {
   CONTAINMENT_COMMAND_TYPES,
   CONTAINMENT_PAYLOAD_SCHEMAS,
   type ContainmentCommandType,
   type ContainmentPayload,
+  claimTerm,
+  type PlotClaimPayload,
   WORLD_COMMAND_DEFINITIONS,
+  type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
@@ -16,6 +20,7 @@ import { visitorFamilies } from "../visitor/registered.js";
 import type { ActCheckRegistries, WorldAct, WorldActs } from "./acts.js";
 import { boundaryExchangeActs } from "./boundary-exchange.js";
 import type { WorldCheckRegistry, WorldInvariantSubject, WorldPrecondition } from "./checks.js";
+import { TENDING_ACTS } from "./claims.js";
 import { containerActs } from "./containers.js";
 import { worldContinuousAt } from "./continuous.js";
 import { WORLD_COMMAND_AUTHORITY_EVENTS } from "./events.js";
@@ -33,8 +38,16 @@ import { physicalEmitter } from "./results.js";
 import { decisionsOf } from "./schedules.js";
 import { emitOccupantLocation, settleOccupant, shelterOccupancyChanges } from "./shelter.js";
 import { surfaceActs } from "./surfaces.js";
+import { transferAvailablePath, transferBatchPath, transferReferencePath } from "./transfers.js";
+import { isWorkEvent } from "./work.js";
 
-let collected: { acts: ReadonlyMap<string, WorldAct>; checks: WorldActs["checks"] } | undefined;
+let collected:
+  | {
+      acts: ReadonlyMap<string, WorldAct>;
+      checks: WorldActs["checks"];
+      refuses: readonly NonNullable<WorldActs["refuses"]>[];
+    }
+  | undefined;
 
 /** Every part's commands and checks. Order is each check's own field, never a part's place here. */
 function containmentActs(): NonNullable<typeof collected> {
@@ -59,8 +72,33 @@ function containmentActs(): NonNullable<typeof collected> {
     .sort((left, right) => left.order - right.order);
   const shared = checks.find((check, index) => check.order === checks[index + 1]?.order);
   if (shared) throw new Error(`Two checks of the world's acts have the order ${shared.order}.`);
-  collected = { acts, checks };
+  const refuses = parts.flatMap((part) => part.refuses ?? []);
+  collected = { acts, checks, refuses };
   return collected;
+}
+
+/**
+ * The first plot, water, trade or transfer check an actor's own command fails. The scorer asks it
+ * of each task; the act itself passes every precondition of its command (`commandRefusal`).
+ */
+export function ordinaryRefusal(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  type: string,
+  payload: unknown,
+  actorId: string,
+): string | undefined {
+  for (const refuses of containmentActs().refuses) {
+    const path = refuses(state, policy, type, payload, actorId);
+    if (path !== undefined) return path;
+  }
+  if (type !== "resource.transfer") return undefined;
+  const transfer = payload as ContainmentPayload<"resource.transfer">;
+  return (
+    transferReferencePath(state, transfer) ??
+    transferBatchPath(state, transfer) ??
+    transferAvailablePath(state, transfer)
+  );
 }
 
 export function runContainmentCommand(
@@ -92,6 +130,17 @@ export function runContainmentCommand(
   };
   const act = containmentActs().acts.get(type)!;
   act.run({ context, state, input, type, payload, emit, find, reconcile });
+  // An act on a plot that the pack counts as tending starts its claim's clock again.
+  const tending = TENDING_ACTS[type as keyof typeof TENDING_ACTS];
+  const term =
+    tending === undefined ? undefined : claimTerm(input.pack.pack.policy.plots?.claims, tending);
+  if (tending !== undefined && term !== undefined) {
+    const { plotId, actorId } = payload as PlotClaimPayload;
+    emit({
+      type: "claim.tended",
+      payload: { plotId, actorId: actorId as ObjectId, act: tending, ...term },
+    });
+  }
   const final = context.workingState();
   let schedules = createScheduleQueue(input.schedules);
   const mutations = [
@@ -214,7 +263,7 @@ export function registerContainmentChecks(
             !(
               type !== "world.weather.set" &&
               act === undefined &&
-              isProcessCommandEvent(events, index)
+              (isProcessCommandEvent(events, index) || isWorkEvent(events, index))
             ),
         );
         return index < 0 ? undefined : `events[${index}].type`;

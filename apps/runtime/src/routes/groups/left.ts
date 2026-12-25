@@ -18,6 +18,7 @@ declare module "../visitor-read.js" {
       scope: RuntimeScope,
       context: TrustedContext,
       target: string,
+      before?: string,
     ): ReturnType<PostgreSqlCommandOwner["visitorLeft"]>;
   }
 }
@@ -31,16 +32,31 @@ export const leftRoutes: RouteGroup<"left"> = {
       logs: "scene_observation_answered",
       right: { grant: "runtime:world-command", access: "command" },
       handle: (server, request, note, right) =>
-        visitorRead<"visitorLeft", { readonly target?: unknown }>(server, request, note, right, {
-          name: "visitorLeft",
-          scopeApart: true,
-          ask: async (read, scope, context, { target }) => {
-            if (typeof target !== "string" || !target || target.length > 256)
-              throw new ContractDecodeError("target", "expected a thing's id or name");
-            const answer = await read(scope, context, target);
-            return { answer, ok: answer.ok };
+        visitorRead<"visitorLeft", { readonly target?: unknown; readonly before?: unknown }>(
+          server,
+          request,
+          note,
+          right,
+          {
+            name: "visitorLeft",
+            scopeApart: true,
+            ask: async (read, scope, context, { target, before }) => {
+              if (typeof target !== "string" || !target || target.length > 256)
+                throw new ContractDecodeError("target", "expected a thing's id or name");
+              // As the last answer's `earlier` gave it: a place in the journal, within a bigint.
+              if (
+                before !== undefined &&
+                (typeof before !== "string" || !/^\d{1,18}$/u.test(before))
+              )
+                throw new ContractDecodeError(
+                  "before",
+                  "expected the `earlier` of the last answer",
+                );
+              const answer = await read(scope, context, target, before);
+              return { answer, ok: answer.ok };
+            },
           },
-        }),
+        ),
     }),
   ],
 };

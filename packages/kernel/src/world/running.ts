@@ -5,6 +5,7 @@ import {
   type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
+  type ContainmentPayload,
   type CrossingRecord,
   classifyRainChange,
   createWorldState,
@@ -13,15 +14,18 @@ import {
   deriveComfort,
   deriveEnvironmentState,
   dueSurfaceCrossings,
+  exchangesBrokenOff,
   expectedCrossings,
   isBeliefAct,
   isRegionCrossing,
+  isWorkAction,
   lifecycleForKind,
   lostWith,
   type MovementRecord,
   movementCompletionTime,
   type NamedRandomState,
   nextProcessTime,
+  openExchanges,
   planSurfaceCrossing,
   planSurfaceNotices,
   planSurfaceRainSettlement,
@@ -44,6 +48,7 @@ import {
   type WorldNeeds,
   type WorldState,
   withContents,
+  workResident,
   worldEventVersion,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
@@ -102,10 +107,13 @@ import {
   utilityAnswerAt,
 } from "../systems/utility/live.js";
 import { isProtectiveFamilyRefuge, rainProtectionOf } from "../systems/utility/score.js";
+import type { WorkCommand } from "../systems/utility/work.js";
 import { createWellbeingSystem } from "../systems/wellbeing/index.js";
 import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
 import { beliefActAt } from "./belief-acts.js";
 import { FIRST_DUE_CHECK, PASSED_TIME_CHECK, PASSED_TIME_VERSION } from "./checks.js";
+import { claimLapse } from "./claims.js";
+import { runContainmentCommand } from "./containment.js";
 import {
   ecologyHolders,
   ecologyRunOptions,
@@ -123,18 +131,23 @@ import type {
   WorldContext,
   WorldContinuation,
   WorldHandlerExtra,
+  WorldKernelInput,
   WorldRunSpec,
   WorldScheduledPayload,
   WorldScheduleMutation,
 } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { executeWorldKernel } from "./nested.js";
-import { processCommandId, processWorldIdentity } from "./processes.js";
+import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
 import { coverChanges, leavesStart, shelterAt, startLocation, walkLocationAt } from "./shelter.js";
 import { surfaceChecked } from "./surfaces.js";
 import { active, livingActorsOf } from "./things.js";
+import { MAX_WORK_EVENTS } from "./work.js";
+
+/** What whoever talks with a character is told when it leaves to do what it promised. */
+const PROMISED_REASON = "I promised to go.";
 
 export function runWorld(
   context: WorldContext,
@@ -432,7 +445,19 @@ export function runWorld(
       const leaving = goes
         ? livingActorsOf(current()).filter(({ objectId }) => moving.has(objectId))
         : [];
-      const size = leaving.reduce((sum, actor) => sum + integrationEvents(actor, at), 1);
+      const reason = PROMISED_REASON;
+      const brokenOff = goes
+        ? exchangesBrokenOff(
+            current(),
+            moving,
+            { objectId: promise.promisorId, reason },
+            promise.deadline,
+          )
+        : [];
+      const size = leaving.reduce(
+        (sum, actor) => sum + integrationEvents(actor, at),
+        1 + brokenOff.length,
+      );
       if (context.eventCount() + size > payload.maxEvents) {
         if (context.eventCount() === 0) invalid("payload.maxEvents");
         return false;
@@ -443,8 +468,24 @@ export function runWorld(
       }
       // What the old place did to them is settled before they leave it.
       for (const actor of leaving) integrateActor(actor, at);
+      for (const { type, payload } of brokenOff) emit(event(type, promise.deadline, payload));
       emit(event("social.promise-kept", promise.deadline, promise));
       shelterChanged = true;
+    }
+    return true;
+  }
+  /** Ends the claims nobody tended in time; a crop that restarts is settled first. */
+  function fireClaims(at: SimTimeMs): boolean {
+    for (const claim of current().claims ?? []) {
+      if (claim.deadline > at) continue;
+      if (context.eventCount() + 2 > payload.maxEvents) {
+        if (context.eventCount() === 0) invalid("payload.maxEvents");
+        return false;
+      }
+      const lapsed = claimLapse(current(), policy, claim);
+      if (lapsed.place === "plot" && lapsed.standing === "restarts")
+        integratePlant(lapsed.objectId, at);
+      emit(event("claim.lapsed", at, lapsed));
     }
     return true;
   }
@@ -766,6 +807,7 @@ export function runWorld(
     const resource = target.resource;
     if (
       !ROUTINE_REPERTOIRE_KINDS.some((kind) => kind === selectedKind) &&
+      !isWorkAction(selectedKind) &&
       resource !== undefined &&
       (resource.kind === "food" || resource.kind === "water")
     ) {
@@ -891,6 +933,14 @@ export function runWorld(
       }),
     };
   }
+  /** Until when `objectId` is held at `at` by an exchange with a player; undefined when by none. */
+  function exchangeUntil(objectId: string, at: SimTimeMs): SimTimeMs | undefined {
+    let until: SimTimeMs | undefined;
+    for (const exchange of openExchanges(current(), at))
+      if (exchange.actorId === objectId && (until === undefined || exchange.until > until))
+        until = exchange.until;
+    return until;
+  }
   /** Actors that arrived in the current group and consumed nothing. */
   const unserved = new Set<string>();
   /**
@@ -914,6 +964,7 @@ export function runWorld(
       // A decision that has just been dispatched at `at` is never brought back to `at`: it decided
       // from this very state, so deciding again would only repeat it.
       if (queued === undefined || queued.dueAt <= at || justDecided.has(objectId)) continue;
+      if (exchangeUntil(objectId, at) !== undefined) continue;
       reschedule(queued, at);
       if (objectId !== mover) again = true;
     }
@@ -1172,6 +1223,34 @@ export function runWorld(
             : 1),
       0,
     );
+  /**
+   * A resident's act: the ordinary command, from the state its decision left, under every
+   * precondition a caller's command meets, caused by the decision. False when one refuses it.
+   */
+  function performWork(actorId: ObjectId, command: WorkCommand, commandId: string): boolean {
+    const state = current();
+    const caused = {
+      ...(attribution.principalId === undefined ? {} : { principalId: attribution.principalId }),
+      effectiveActorId: actorId,
+      causalRootActionId: attribution.causalRootActionId,
+      immediateCauseId: commandId,
+      authorityDecisionId: attribution.authorityDecisionId,
+    };
+    if (commandRefusal(policy, state, command.type, command.payload, caused) !== undefined)
+      return false;
+    runContainmentCommand(
+      {
+        ...context,
+        state,
+        input: { ...input, attribution: caused, schedules: [] } as unknown as WorldKernelInput,
+        workingState: current,
+        emit,
+      },
+      command.type,
+      command.payload as unknown as ContainmentPayload,
+    );
+    return true;
+  }
   function executePlan(objectId: string, plan: DecisionPlan, t: SimTimeMs): void {
     const planId = `plan:${objectId}@${t}`;
     for (const step of plan.steps) {
@@ -2023,13 +2102,11 @@ export function runWorld(
             : earliest,
         undefined,
       );
-      const promiseTime = current().promises?.reduce<SimTimeMs | undefined>(
-        (earliest, promise) =>
-          promise.deadline <= target && (earliest === undefined || promise.deadline < earliest)
-            ? promise.deadline
-            : earliest,
-        undefined,
-      );
+      // Promises expire and untended claims lapse at their own deadlines.
+      let deadlineTime: SimTimeMs | undefined;
+      for (const { deadline } of [...(current().promises ?? []), ...(current().claims ?? [])])
+        if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
+          deadlineTime = deadline;
       const surfaceDue =
         policy.surfaces === undefined || current().surfaces === undefined
           ? null
@@ -2042,9 +2119,9 @@ export function runWorld(
           ? surfaceTime
           : processTime;
       const heldTime =
-        promiseTime !== undefined &&
-        (physicalHeldTime === undefined || promiseTime < physicalHeldTime)
-          ? promiseTime
+        deadlineTime !== undefined &&
+        (physicalHeldTime === undefined || deadlineTime < physicalHeldTime)
+          ? deadlineTime
           : physicalHeldTime;
       const nextBarrier =
         heldTime !== undefined && (lifeTime === undefined || heldTime < lifeTime)
@@ -2177,13 +2254,20 @@ export function runWorld(
           ? undefined
           : schedules.find((candidate) => candidate.id === drain.dispatched?.scheduleId);
       if (item === undefined) {
-        if (promiseTime !== undefined && drain.time === promiseTime) {
-          if (!firePromises(promiseTime)) {
+        if (deadlineTime !== undefined && drain.time === deadlineTime) {
+          const held = current().claims;
+          const fired = firePromises(deadlineTime) && fireClaims(deadlineTime);
+          if (current().claims !== held) {
+            // A crop may have restarted: its growth, and what others chose of its food, changed.
+            redecideImpossible(deadlineTime);
+            engine = run = buildRun();
+          }
+          if (!fired) {
             complete = false;
             break;
           }
           if (shelterChanged) {
-            redecideImpossible(promiseTime);
+            redecideImpossible(deadlineTime);
             engine = run = buildRun();
             shelterChanged = false;
           }
@@ -2229,7 +2313,21 @@ export function runWorld(
         (entity) => entity.objectId === item.payload.objectId,
       );
       if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
-      needRoom(dueActor.spaceId, true);
+      // Whoever is talking with a player stays until that ends: the decision waits, and is looked at
+      // again when the exchange may have lapsed, or at the actor's next usual time.
+      const talkingUntil = exchangeUntil(dueActor.objectId, item.dueAt);
+      if (talkingUntil !== undefined) {
+        const usual = item.dueAt + policy.decisionIntervalMs;
+        reschedule(item, (talkingUntil < usual ? talkingUntil : usual) as SimTimeMs);
+        dispatched += 1;
+        if (spec.scheduled !== undefined) {
+          finished = true;
+          break;
+        }
+        continue;
+      }
+      const resident = workResident(policy, dueActor.objectId) !== undefined;
+      needRoom(dueActor.spaceId, !resident);
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
       let scoringState = view;
@@ -2265,12 +2363,13 @@ export function runWorld(
           view,
           viewActor,
           trial.trace.selectedAction,
-          trial.target,
+          trial.work?.inPlace ? undefined : trial.target,
           viewActor.selectedAction,
           item.dueAt,
           commandId,
         );
         if (
+          trial.work?.inPlace !== true &&
           stepEvents(trialPlan.steps) === 0 &&
           sameAction(trial.trace.selectedAction, viewActor.selectedAction)
         )
@@ -2280,9 +2379,10 @@ export function runWorld(
           });
         decisionSize =
           integrationEvents(dueActor, item.dueAt) +
-          pendingPlants(item.dueAt).length +
+          (resident ? 0 : pendingPlants(item.dueAt).length) +
           pendingWater(item.dueAt).length +
           1 +
+          (trial.work?.inPlace ? MAX_WORK_EVENTS : 0) +
           stepEvents(trialPlan.steps);
         for (const step of trialPlan.steps) {
           if (step.kind === "start" || step.kind === "replan")
@@ -2354,7 +2454,9 @@ export function runWorld(
         );
       } else {
         integrateActor(actor, item.dueAt);
-        integratePlants(item.dueAt);
+        // A resident decides many times a day, and an act of its work settles its own plant.
+        if (resident) integrateWaters(item.dueAt);
+        else integratePlants(item.dueAt);
         const currentActor = currentActorOf(actor.objectId);
         const commandId = (drain.dispatched as ScheduledKernelInput).commandId;
         scoringState = current();
@@ -2381,17 +2483,23 @@ export function runWorld(
           current(),
           currentActor,
           scoring.trace.selectedAction,
-          scoring.target,
+          scoring.work?.inPlace ? undefined : scoring.target,
           currentActor.selectedAction,
           item.dueAt,
           commandId,
         );
         executePlan(actor.objectId, plan, item.dueAt);
+        const worked =
+          scoring.work?.inPlace === true &&
+          performWork(actor.objectId, scoring.work.command, commandId);
         decision = Object.freeze({
           ...scoring.trace,
-          outcomeLinks: Object.freeze([...plan.links]),
+          outcomeLinks: Object.freeze([
+            ...plan.links,
+            ...(worked ? [`work:${scoring.work!.command.type}:${commandId}`] : []),
+          ]),
         });
-        if (shelterChanged) {
+        if (shelterChanged || worked) {
           engine = run = buildRun();
           shelterChanged = false;
         } else refreshRun(engine, [actor.objectId]);
@@ -2691,7 +2799,8 @@ export function runWorld(
   let keptRandom: NamedRandomState = input.randomState;
   for (const entry of randomLog)
     if (entry.dispatched || entry.time <= finalTime) keptRandom = entry.random;
-  const inputIdentity = spec.inputIdentity(keptRandom);
+  // Only a continuation names it, and only a stopped call has one.
+  const inputIdentity = complete ? "" : spec.inputIdentity(keptRandom);
   return Object.freeze({
     scheduleMutations: Object.freeze(scheduleMutations),
     decisionDrafts: Object.freeze(keptDrafts),

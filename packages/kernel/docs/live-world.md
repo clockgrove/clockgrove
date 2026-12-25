@@ -56,8 +56,8 @@ row store, `RowStore` in `src/live-world/rows.ts`, and for the world's rows, `Li
   characters. The sum ignores order, so stores with the same rows have the same fingerprint, however
   they were reached. A changed value changes its row's digest, and so the sum, unless SHA-256
   collides.
-- The store keeps the sum as it runs. A write hashes only the new value and subtracts the old
-  row's cached digest, so the rest of the store is never read or hashed again.
+- The store keeps the sum as it runs. Reading it hashes only the rows written since it was last
+  read, so a row undone or written again before then is not hashed, nor is the rest of the store.
 - `fingerprintOfRows(rows)` computes the fingerprint from scratch. A full check compares it with the
   running one.
 
@@ -88,6 +88,7 @@ restarts only. PostgreSQL stores these rows, with the header in the partition's 
   | `lineage` | `lifecycle.lineage` | `objectId` |
   | `asset-binding` | `assetBindings` | `bindingId` |
   | `surface-carried` | `surfaces.carried` | `JSON.stringify([objectId, channel])` |
+  | `visitor` | `visitors` | `JSON.stringify([principalId, worldMembershipId, personaId])` |
 
 - One header row, `world`/`header`, holds the rest of the state, the tables its collections went
   to (`rowed`), and which of them a policy orders (`ordered`): those whose items are not in
@@ -175,7 +176,7 @@ by space, by the shelter they stand in (`locationId`) and by the container holdi
 bindings by the thing they bind, carried surface records by the thing carrying them, shelters with a
 declared cover by their space, carried records whose key may sort apart from them, food, water and shelters (`sought`), whatever a
 region's edit is checked against, whoever has still to cross a portal by that portal, things by the component ids an author gave them, whatever names a
-thing, individuals by name, and every made amount, actor, portal, plant, perishable and water holder. The row store tells them of every row it places, by building, a write or a
+thing, individuals by name, visitors by what they name, and every made amount, actor, portal, plant, perishable and water holder. The row store tells them of every row it places, by building, a write or a
 rollback, so they always agree with the rows. A write keeps its undo entry before the row is
 placed, so a write that fails part way is still put back by a rollback. Each lookup and each entry
 moved is counted.
@@ -229,8 +230,9 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
 - A step of time (`world.advance`) runs on the place of what time alone changes (`timed` seeds): every
   actor, plant, perishable and water holder, whatever a scheduled item or a declared process names,
   the covers in a space where an actor is walking, whoever has [promised to go](characters.md#asking)
-  somewhere by then with what they carry, and the room of each actor whose decision falls due
-  on the way, in the order they are dispatched and up to as many as the step may decide, with what they could seek. A plain thing has no time of its own, so none is read. Work
+  somewhere by then with what they carry, each built room that a
+  [claim](../../domain/docs/claims.md) lapsing by then would clear, and the room of each actor whose decision falls due
+  on the way, in the order they are dispatched and up to as many as the step may decide, with what they could seek (a [resident](../../domain/docs/work.md) seeks and works only in its room). A plain thing has no time of its own, so none is read. Work
   that falls due costs by its events. The look for due work an owner makes before an act at a later
   time is the same step, `lazy`.
 - `live.replay(event)` applies one journaled event. `time.advanced` reads and writes the header alone.
@@ -273,18 +275,20 @@ about, such as who is let use a plot or is made an offer, is `referenced`, so th
 `commonSeeds` adds what every act's checks ask about: whatever the queue, a confrontation or a learned
 belief names, and while time passes each place an actor [believes a thing to be](belief-acts.md) or
 wants it put. A command of the world itself declares its scope in its `WorldAct`, a visitor's act what
-it `reads` in its [family](visitor-families.md).
+it `reads` in its [family](visitor-families.md). One that may stop a walk reads what the kernel does
+to stop it (`visitorStops`). A [character's own act](characters.md) reads the character; when it goes, its room and what
+goes along as well, and of the room it goes to only the frame.
 
 - A step of time may lead someone to a room its place does not hold. The act then stops there
   (`needRoom` in `src/world/executing.ts`), its rows are put back, and it runs again with that room and those of whoever is
-  walking, then with every actor's. The world's food, water and shelters come too only when someone decides there. After three rooms, or when the place cannot take the change, it
+  walking, then with every actor's. The world's food, water and shelters come too only when someone other than a resident decides there. After three rooms, or when the place cannot take the change, it
   runs on the whole state, with the same result. A refusal that names a thing by its position in the
   state also runs there, since only the whole state knows the position. `access` reports every try.
 - What a rule asks of the rest of the world is answered by the indexes, never by reading it:
   how many things there are, whether any has an id a birth would take or an asset bound to it, and whether anything still names one
   of the dead (`elsewhere`).
-- A decision's trace names every food, water and shelter in the world
-  ([utility](utility-decisions.md#candidates-features-and-score)), so a step with a decision due reads
+- A decision's trace, unless a resident's, names every food, water and shelter in the world
+  ([utility](utility-decisions.md#candidates-features-and-score)), so a step with such a decision due reads
   each one's row. The index keeps their ids in order as each joins or leaves, so only the place's other
   ids are sorted (`steps().sorted`) and merged into them.
 - One event is reduced once per act, on the place. The reducer then checks the records the event

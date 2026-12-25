@@ -1,3 +1,4 @@
+import type { ObjectId } from "@clockgrove/contracts";
 import {
   authoredEntity,
   authoredPortal,
@@ -189,6 +190,15 @@ export function registerWorldChecks(
         for (const [index, event] of events.entries()) {
           const before = held;
           if (held !== undefined) held = reduceOnce(held, event);
+          // A crop whose claim lapsed grows again from its first stage.
+          if (
+            event.type === "claim.lapsed" &&
+            event.payload.place === "plot" &&
+            event.payload.standing === "restarts"
+          )
+            stages.set(event.payload.objectId as ObjectId, 0);
+          // A plot planted again within the same command grows from its first stage.
+          if (event.type === "plot.planted") stages.set(event.payload.plantId, 0);
           if (event.type !== "growth.stage-changed") continue;
           const plant = executing.policy.ecology?.plants.find(
             (candidate) => candidate.objectId === event.payload.objectId,

@@ -3,147 +3,16 @@
 // test-claim: Whoever finds a photo or recording opens it over /mcp, in the shared space and a private game: its words
 //  always, its file only in the answer to their own request while it is kept, and who left it and when.
 // Issue 1931. Real dev:world: PostgreSQL, workerd, HTTP and /mcp; the desk is a loopback stand-in.
-import { createHash } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
-import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { expect, it, onTestFinished } from "vitest";
-import { visitorRequest } from "../../../packages/client/src/index.js";
-// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
-import * as database from "../../../scripts/database/lib.mjs";
-import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
-import { eventClient, poster } from "./guest-shared-world.js";
-import { standInDesk } from "./media-desk-stand-in.js";
+import { expect, it } from "vitest";
+import { type Body, lighthouseWorld, PAINTED, TAPED } from "./lighthouse-world.js";
 
-const LIGHTHOUSE = path.resolve(
-  import.meta.dirname,
-  "../../../examples/world-packs/shared-lighthouse",
-);
-const VISITORS = "policies/visitors.json";
 const DOOR = "A red door with the number nine.";
 /** Longer than one perception carries, so only the opened thing itself has the end. */
 const WORDS = `${DOOR} ${"It is red. ".repeat(400)}Correction: the number is six.`;
-const PAINTED = "A ship under two moons.";
-const TAPED = "The tide comes at seven.";
-
-/** The lighthouse with a photograph and a cassette of its author's, and a dark gallery. */
-async function lighthouse(): Promise<string> {
-  const pack = await mkdtemp(path.join(tmpdir(), "media-open-"));
-  onTestFinished(() => rm(pack, { recursive: true, force: true }));
-  await cp(LIGHTHOUSE, pack, { recursive: true });
-  const file = path.join(pack, "resources", VISITORS);
-  const policy = decodeResource(await readFile(file), VISITORS) as {
-    entities: { id: string }[];
-    spaces: { id: string }[];
-  };
-  const media: Record<string, object> = {
-    "beacon.lamp": {
-      media: { kind: "photograph", description: PAINTED, assetId: "beacon.two-moons" },
-    },
-    "beacon.larder": {
-      media: { kind: "recording", transcript: TAPED, playerId: "beacon.cistern" },
-    },
-    "beacon.cistern": { discoverBy: "touch" },
-  };
-  const bytes = encodeResource({
-    ...policy,
-    entities: policy.entities.map((item) => ({ ...item, ...media[item.id] })),
-    spaces: policy.spaces.map((space) =>
-      space.id === "beacon.upper" ? { ...space, dark: true } : space,
-    ),
-    game: { points: [], win: { kind: "moved", spaceId: "beacon.tower" }, visitors: { maximum: 2 } },
-    allowedMedia: ["picture", "voice"],
-    guestMedia: ["picture", "voice"],
-    mobility: {
-      archetypes: [],
-      acceptsGifts: [],
-      bindings: [
-        {
-          policyId: "beacon.hands",
-          policyVersion: "1",
-          scopeType: "world",
-          scopeId: "clockgrove.shared-lighthouse",
-          rules: { drop: "allow", moveWithinSpace: "allow", crossSpace: "allow" },
-        },
-      ],
-    },
-    bringing: {
-      level: "full",
-      photograph: { becomes: "a print", needsLight: true, perVisitor: 2, worldTotal: 3 },
-    },
-  });
-  await writeFile(file, bytes);
-  const manifest = JSON.parse(await readFile(path.join(pack, "manifest.json"), "utf8"));
-  manifest.policies.find((entry: { path: string }) => entry.path === VISITORS).sha256 = createHash(
-    "sha256",
-  )
-    .update(bytes)
-    .digest("hex");
-  await writeFile(path.join(pack, "manifest.json"), JSON.stringify(manifest));
-  return pack;
-}
-
-// biome-ignore lint/suspicious/noExplicitAny: answers are read by the shape each assertion expects.
-type Body = Record<string, any>;
 
 it("lets whoever finds a photo or recording open it, in words always and as the file only to their own credential", async () => {
-  const desk = await standInDesk(() => WORDS);
-  onTestFinished(desk.close);
-  const settings = JSON.parse(desk.settings.MEDIA_DESK);
-  const pack = await lighthouse();
-  const logged: string[] = [];
-  const answers: string[] = [];
-  const games = await mkdtemp(path.join(tmpdir(), "media-open-games-"));
-  onTestFinished(() => rm(games, { recursive: true, force: true }));
-  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-    const stop = Promise.withResolvers<void>();
-    const ready = Promise.withResolvers<LocalWorldReady>();
-    const running = runLocalWorld(
-      {
-        database: { fixture, mode: "provision" },
-        pack,
-        port: 0,
-        sessionMs: 5 * 60_000,
-        privateGameDirectory: games,
-        onRuntimeLog: (line) => logged.push(line),
-        mediaDesk: {
-          desk: settings,
-          signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),
-        },
-      },
-      ready.resolve,
-      stop.promise,
-    );
-    onTestFinished(async () => {
-      stop.resolve();
-      await running;
-    });
-    const live = await Promise.race([ready.promise, running]);
-    if (!live) throw new Error("dev:world stopped before ready");
-    const { client } = eventClient("media-open-guest");
-    let caching: string | null = null;
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(`${live.origin}/mcp`), {
-        fetch: async (url, init) => {
-          const response = await fetch(url, init);
-          caching = response.headers.get("cache-control");
-          return response;
-        },
-      }),
-    );
-    onTestFinished(() => client.close());
-    /** The picture or sound the last answer carried beside its text. */
-    let carried: Body | undefined;
-    const tool = async (name: string, args: Body): Promise<Body> => {
-      const result = await client.callTool({ name, arguments: args });
-      const [first, ...more] = result.content as { type: string; text: string }[];
-      carried = more.find(({ type }) => type !== "text");
-      answers.push(JSON.stringify(result));
-      return JSON.parse(first!.text);
-    };
+  await lighthouseWorld(WORDS, async ({ live, desk, sql, logged, answers, last, ...world }) => {
+    const { tool, post, move } = world;
     const PHOTO = { type: "image", mimeType: "image/jpeg", data: btoa("a photo") };
     const NOTHING = {
       error: "media_not_opened",
@@ -154,13 +23,9 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const ada = await tool("shared_join", {});
     const bo = await tool("shared_join", {});
     const { version } = (await tool("shared_media", { token: ada.token })).notice;
-    const page = await tool("shared_media_page", {
-      token: ada.token,
-      kind: "photo",
-      agree: version,
-    });
-    const item = await desk.upload(page.pageUrl, "a photo", "door.jpg");
-    await tool("shared_media_bring", { token: ada.token, ticketId: page.ticketId });
+    const photo = { kind: "photo", upload: btoa("a photo") };
+    const sent = await tool("shared_media_send", { token: ada.token, agree: version, ...photo });
+    const { item } = sent.upload;
     const { thingId } = (await tool("shared_bring", { token: ada.token, item })).outcome;
 
     // In Ada's hands it is out of Bo's reach, and the refusal gives nothing of it away.
@@ -172,26 +37,16 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     });
     expect(held).not.toHaveProperty("media");
 
-    const post = poster(live.origin);
     const scope = live.scope;
-    const known = (await (
-      await post("/v1/runtime/visitors/context", { version: 1, ...scope }, ada.token)
-    ).json()) as Body;
-    const drop = { kind: "mobility", action: { kind: "drop", objectId: thingId } };
-    const { body } = visitorRequest(scope as never, known as never, drop as never);
-    // The client's own commands leave nothing down yet, so the revision a move needs is added here.
-    const command = decodeCanonicalNode(body.command) as Body;
-    command.expected = { partitionRevision: BigInt(known.partitionRevision) };
-    const dropping = { ...body, command: encodeCanonicalNode(command) };
-    expect((await post("/v1/runtime/commands", dropping, ada.token)).status).toBe(200);
+    expect(await move(ada.token, "drop", thingId)).toBe(200);
 
     // An app that shows pictures gets the picture in the answer; one that can't, the words.
     const play = { token: bo.token, target: thingId, key: "open-1" };
     const shown = await tool("shared_play", { ...play, presents: "pictures" });
     expect(shown.perceived).toEqual([expect.stringContaining(DOOR)]);
     expect(shown.media).toEqual({ kind: "picture", words: WORDS, file: "attached" });
-    expect(carried).toEqual(PHOTO);
-    expect(caching).toBe("private, no-store");
+    expect(last.carried).toEqual(PHOTO);
+    expect(last.caching).toBe("private, no-store");
     // The world asked the desk for that one item, for Bo, in a request that dies in five minutes.
     const [asked] = desk.asked as Body[];
     expect(asked).toMatchObject({ item, exp: asked!.iat + 300 });
@@ -202,7 +57,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
       words: WORDS,
       reason: expect.stringContaining("Your app can't show this kind of media"),
     });
-    expect(carried).toBeUndefined();
+    expect(last.carried).toBeUndefined();
     expect(desk.asked).toHaveLength(1);
 
     // Ada perceives that it was shown; she can't open Bo's play as her own.
@@ -247,7 +102,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
       words: WORDS,
       reason: expect.stringContaining("too large"),
     });
-    expect(carried).toBeUndefined();
+    expect(last.carried).toBeUndefined();
     // Deleted at the desk before the world hears of it: no line of the answer has its words, in a
     // repeat or in a new play whose answer also tells of Ada's.
     desk.files.delete(item);
@@ -267,8 +122,6 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(await opened()).toEqual(openable);
 
     // Under a yes to a notice that never said finders open the file, Bo has the words alone.
-    const sql = (statement: string) =>
-      database.psqlQuery(fixture.tools, fixture.environment, statement);
     await sql("UPDATE clockgrove.media_desk_consents SET finders_open=false");
     const unshared = { kind: "picture", words: WORDS, reason: expect.stringContaining("no file") };
     expect(await opened()).toEqual(unshared);
@@ -281,7 +134,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect((await post("/v1/runtime/media/consent", taken, ada.token)).status).toBe(200);
     expect(await get(bo.token)).toMatchObject({ status: 403, error: "media_file_refused" });
     expect((await tool("shared_play", { ...play, presents: "pictures" })).media).toEqual(unshared);
-    expect(carried).toBeUndefined();
+    expect(last.carried).toBeUndefined();
     expect(await get(ada.token, mineToo)).toEqual(FILE);
     expect((await post("/v1/runtime/media/consent", agree, ada.token)).status).toBe(200);
     expect(await get(bo.token)).toEqual(FILE);
@@ -332,7 +185,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect((await tool("shared_play", { ...play, presents: "pictures" })).media).toEqual({
       reason: expect.stringContaining("nothing to open here now"),
     });
-    expect(carried).toBeUndefined();
+    expect(last.carried).toBeUndefined();
 
     // A private game answers the same: Cy brings one and leaves it, Di finds it.
     const start = await tool("start_game", { name: "Cy" });
@@ -342,9 +195,8 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const act = (who: Body, action: Body, more: Body = {}) =>
       tool("act", { ...who, action, ...more });
     const terms = (await tool("game_media", cy)).notice;
-    const link = await tool("game_media_page", { ...cy, kind: "photo", agree: terms.version });
-    const mine = await desk.upload(link.pageUrl, "a photo", "door.jpg");
-    await tool("game_media_bring", { ...cy, ticketId: link.ticketId });
+    const passed = await tool("game_media_send", { ...cy, agree: terms.version, ...photo });
+    const mine = passed.upload.item;
     const [print] = (await act(cy, { kind: "bring", item: mine })).inventory;
     const view = { kind: "play", objectId: print.id };
     expect((await act(di, view, { presents: "both" })).refusal.code).toBe("unknown-target");
@@ -360,8 +212,8 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const seen = await act(di, view, { presents: "both" });
     const file = "attached";
     expect(seen.media).toMatchObject({ words: WORDS, file });
-    expect(carried).toEqual(PHOTO);
-    expect(caching).toBe("private, no-store");
+    expect(last.carried).toEqual(PHOTO);
+    expect(last.caching).toBe("private, no-store");
     // Asked again after another act, as when the first answer was lost: all the words, no file.
     await act(di, view, { key: "lost" });
     expect((await act(di, { kind: "move", exit: "north" })).refusal).toBeUndefined();
@@ -369,7 +221,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
       const again = await act(di, view, { key: "lost", presents });
       expect(again.media).toMatchObject({ words: WORDS, reason: expect.any(String) });
       expect(again.media).not.toHaveProperty("file");
-      expect(carried).toBeUndefined();
+      expect(last.carried).toBeUndefined();
     }
     await act(di, { kind: "move", exit: "south" });
     // Deleted at the desk before the game hears of it, a repeat holds none of its words.
@@ -422,9 +274,9 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
       words: WORDS,
       reason: expect.stringContaining("no file"),
     });
-    expect(carried).toBeUndefined();
+    expect(last.carried).toBeUndefined();
     expect((await act(cy, view, { presents: "both" })).media).toMatchObject({ words: WORDS, file });
-    expect(carried).toEqual(PHOTO);
+    expect(last.carried).toEqual(PHOTO);
     expect((await consent(terms.version)).status).toBe(200);
     const who = await tool("why", { ...di, thing: print.id });
     expect(who).toMatchObject({ by: { name: "Cy" }, text: expect.stringMatching(/^Cy put /u) });
@@ -451,7 +303,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const after = await act(di, view, { presents: "both", key: "last" });
     expect(after.media.reason).toContain("nothing to open here now");
     expect(JSON.stringify(after)).not.toContain(DOOR);
-    expect(carried).toBeUndefined();
+    expect(last.carried).toBeUndefined();
 
     // Nothing the journey answered or logged is an address that gives a file to whoever has it.
     desk.files.set(item, small);
@@ -459,7 +311,8 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(logged.length).toBeGreaterThan(0);
     const said = [...answers, ...logged].join("\n");
     const urls = new Set(said.match(/https?:\/\/[^\s"'\\<>]+/gu));
-    expect(urls).toContain(new URL(page.pageUrl).href);
+    // The desk's address never leaves the world.
+    expect(said).not.toContain(JSON.parse(desk.settings.MEDIA_DESK).url);
     for (const url of urls)
       if (new URL(url).hostname === "127.0.0.1")
         for (const method of ["GET", "POST"])

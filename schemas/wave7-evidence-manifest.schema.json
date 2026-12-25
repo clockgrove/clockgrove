@@ -274,7 +274,6 @@
       "required": [
         "status",
         "samples",
-        "evals",
         "attacks"
       ],
       "properties": {
@@ -381,9 +380,6 @@
               }
             }
           }
-        },
-        "evals": {
-          "type": "array"
         },
         "attacks": {
           "type": "array"

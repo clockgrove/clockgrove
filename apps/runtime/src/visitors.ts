@@ -24,6 +24,13 @@ export function visitorPolicyOf(policies: readonly unknown[]) {
   return policy === undefined ? undefined : parseVisitorPolicy(policy);
 }
 
+/** The world's behavior policy among its installed `policies`. */
+export function behaviorPolicyOf(policies: readonly unknown[]): WorldBehaviorPolicy | undefined {
+  return (policies as readonly { type?: unknown; policy?: WorldBehaviorPolicy }[]).find(
+    (value) => value?.type === BEHAVIOR_POLICY_TYPE,
+  )?.policy;
+}
+
 /** The media kinds the world's visitor policy allows; none without a policy or a declaration. */
 export function allowedMediaOf(policies: readonly unknown[]): readonly MediaKind[] {
   return visitorPolicyOf(policies)?.allowedMedia ?? [];
@@ -37,6 +44,20 @@ export function guestMediaOf(policies: readonly unknown[]): readonly MediaKind[]
 /** What the world's visitor policy lets visitors bring; undefined when it declares nothing. */
 export function bringingOf(policies: readonly unknown[]): BringingPolicy | undefined {
   return visitorPolicyOf(policies)?.bringing;
+}
+
+/** The installed pack's rooms, each with the frame it is laid out on. */
+export function installedSpaces({ resources }: Pick<InstalledWorldResources, "resources">) {
+  return resources
+    .filter(({ kind }) => kind === "spaces")
+    .map(({ content, path, id, version }) => {
+      // Installed resources have passed pack validation. A root omits parent on disk.
+      const { frame, parent } = decodeResource(content, path) as Pick<
+        SpaceEntry,
+        "frame" | "parent"
+      >;
+      return { id, version, frame, parent: parent ?? null };
+    });
 }
 
 /** The kinds the world's behavior policy says come in amounts. */
@@ -61,16 +82,7 @@ export function installedVisitors(installed: InstalledWorldResources): Installed
       return {
         contentHash: installed.contentHash,
         policy,
-        spaceDefinitions: installed.resources
-          .filter(({ kind }) => kind === "spaces")
-          .map(({ content, path, id, version }) => {
-            // Installed resources have passed pack validation. A root omits parent on disk.
-            const { frame, parent } = decodeResource(content, path) as Pick<
-              SpaceEntry,
-              "frame" | "parent"
-            >;
-            return { id, version, frame, parent: parent ?? null };
-          }),
+        spaceDefinitions: installedSpaces(installed),
       };
     }
   }

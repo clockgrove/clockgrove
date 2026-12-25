@@ -702,7 +702,33 @@ export async function runLocalWorld(
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
                 ...(privateGames
                   ? {
-                      PRIVATE_GAMES: privateGames.fetch,
+                      PRIVATE_GAMES: async (request: Request) => {
+                        if (!new URL(request.url).pathname.endsWith("/media/send"))
+                          return privateGames.fetch(request);
+                        // A file refused unread is left where it is: Miniflare throws when its
+                        // stream is cancelled, and a connection that still holds a file would
+                        // stall the next request on it.
+                        const reader = request.body?.getReader();
+                        const file = new ReadableStream<Uint8Array>({
+                          async pull(controller) {
+                            const { value, done } = (await reader?.read()) ?? { done: true };
+                            if (done || value === undefined) controller.close();
+                            else controller.enqueue(value);
+                          },
+                        });
+                        const { url, headers } = request;
+                        const init = {
+                          method: request.method,
+                          headers,
+                          body: file,
+                          duplex: "half",
+                        };
+                        const answer = await privateGames.fetch(
+                          new Request(url, init as RequestInit),
+                        );
+                        answer.headers.set("connection", "close");
+                        return answer;
+                      },
                       PRIVATE_LEDGER_ACCESS: (request: Request) =>
                         privateGames.ledger(request, ownerPrincipal),
                     }

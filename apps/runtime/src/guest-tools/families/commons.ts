@@ -11,6 +11,13 @@ declare module "../family.js" {
       readonly name: unknown;
       readonly description: unknown;
     }[];
+    /** The visitor's own claims here that lapse untended. */
+    readonly claims?: readonly {
+      readonly spaceId: unknown;
+      readonly name: unknown;
+      readonly lapsesAt: unknown;
+      readonly notice?: unknown;
+    }[];
     readonly proposals?: readonly {
       readonly id: unknown;
       readonly settingId: unknown;
@@ -32,6 +39,18 @@ export const commonsGuestFamily: GuestFamily<"commons"> = {
             ? list(made).map(({ id, name, description }) => ({ id, name, description }))
             : undefined,
       },
+      claims: {
+        order: 45,
+        value: ({ claims }) =>
+          Array.isArray(claims)
+            ? list(claims).map(({ spaceId, name, lapsesAt, notice }) => ({
+                spaceId,
+                name,
+                lapsesAt,
+                ...(notice !== undefined && { notice }),
+              }))
+            : undefined,
+      },
       proposals: {
         order: 50,
         value: ({ proposals }) =>
@@ -50,6 +69,8 @@ export const commonsGuestFamily: GuestFamily<"commons"> = {
   commons: {
     actions: {
       claim: { order: 10, fields: [] },
+      keep: { order: 12, fields: [] },
+      release: { order: 14, fields: ["spaceId"] },
       build: { order: 20, fields: ["exit", "returnExit", "name", "description"] },
       describe: { order: 30, fields: ["spaceId", "name", "description"] },
       share: { order: 40, fields: ["spaceId", "personaId"] },
@@ -66,7 +87,7 @@ export const commonsGuestFamily: GuestFamily<"commons"> = {
     },
     description: {
       order: 10,
-      text: " claim a plot, build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours",
+      text: " claim a plot or a room no one owns, tend the claim you stand in (`keep`), give one up (`release`), build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours",
     },
   },
 };

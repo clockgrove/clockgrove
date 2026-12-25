@@ -81,10 +81,16 @@ DECLARE
   opts clockgrove.visitor_moderation_settings;
   targets text[];
   flagged boolean;
+  said text := NEW.payload->>'text';
 BEGIN
   SELECT * INTO opts FROM clockgrove.visitor_moderation_settings
     WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id;
   IF NOT FOUND THEN RETURN NEW; END IF;
+  -- Words written on a thing are in no event (issue 1932): whoever is there may read them.
+  IF NEW.event_type='visitor.written' THEN
+    SELECT words INTO said FROM clockgrove.media_writings
+      WHERE (tenant_id,world_id,writing_id)=(NEW.tenant_id,NEW.world_id,NEW.payload->>'writingId');
+  END IF;
   IF opts.terms IS NULL THEN
     targets := NULL;
   ELSIF NEW.payload->>'kind'='whisper' THEN
@@ -92,32 +98,29 @@ BEGIN
     targets := CASE WHEN NEW.payload ? 'recipientPrincipalId'
       THEN ARRAY[NEW.payload->>'recipientPrincipalId'] ELSE '{}' END;
   ELSE
-    -- Match the locked visitor anchor, including inherited branch presence.
+    -- The visitors in the speaker's room, as the place's state holds them.
     WITH cut AS (
       SELECT * FROM clockgrove.public_graph_fork_cut(NEW.tenant_id,NEW.world_id,NEW.timeline_id)
         WHERE partition_id=NEW.partition_id
-    ), latest AS (
-      SELECT DISTINCT ON (e.principal_id,e.attribution->>'worldMembershipId',e.attribution->>'personaId')
-        e.principal_id,e.attribution->>'worldMembershipId' AS membership_id,
-        e.attribution->>'personaId' AS persona_id,e.payload
-      FROM clockgrove.events e
-      WHERE e.tenant_id=NEW.tenant_id AND e.world_id=NEW.world_id AND e.partition_id=NEW.partition_id
-        AND e.space_id=NEW.space_id AND e.event_type='VisitorTransition' AND e.privacy_class='public_scene'
-        AND e.principal_id<>NEW.principal_id AND e.partition_sequence<NEW.partition_sequence
-        AND (e.timeline_id=NEW.timeline_id OR EXISTS (SELECT FROM cut
-          WHERE e.timeline_id=cut.parent_timeline_id AND e.partition_sequence<=cut.head_sequence))
-      ORDER BY e.principal_id,e.attribution->>'worldMembershipId',e.attribution->>'personaId',e.partition_sequence DESC
+    ), here AS (
+      SELECT visitor->>0 AS principal_id,visitor->>1 AS membership_id,visitor->>2 AS persona_id
+      FROM (SELECT body.row_key::jsonb AS visitor FROM clockgrove.partition_state_rows body
+        WHERE body.tenant_id=NEW.tenant_id AND body.timeline_id=NEW.timeline_id
+          AND body.partition_id=NEW.partition_id AND body.collection='visitor'
+          -- By equality: containment would find a room 'string' in every canonical string.
+          AND jsonb_build_array('spaceId',jsonb_build_array('string',NEW.payload->>'spaceId'))
+            IN (SELECT jsonb_array_elements(body.value->1))) AS standing
+      WHERE visitor->>0<>NEW.principal_id
     ), listeners AS MATERIALIZED (
       SELECT m.principal_id,m.persona_id
-      FROM latest l JOIN clockgrove.world_memberships m USING (principal_id,membership_id,persona_id)
+      FROM here l JOIN clockgrove.world_memberships m USING (principal_id,membership_id,persona_id)
       LEFT JOIN cut ON true
       LEFT JOIN clockgrove.fork_manifests f ON f.tenant_id=NEW.tenant_id AND f.world_id=NEW.world_id
         AND f.branch_timeline_id=NEW.timeline_id
       CROSS JOIN LATERAL (SELECT f.physical_members->NEW.space_id->m.principal_id AS facts,
         clockgrove.branch_membership_revoked(NEW.tenant_id,NEW.world_id,NEW.timeline_id,
           NEW.space_id,m.principal_id) AS revoked) pinned
-      WHERE l.payload->>'spaceId'=NEW.payload->>'spaceId' AND l.payload->>'kind'<>'left'
-        AND m.tenant_id=NEW.tenant_id AND m.world_id=NEW.world_id AND m.space_id=NEW.space_id
+      WHERE m.tenant_id=NEW.tenant_id AND m.world_id=NEW.world_id AND m.space_id=NEW.space_id
         AND m.timeline_id=coalesce(cut.parent_timeline_id,NEW.timeline_id)
         AND clockgrove.membership_in_force(m) AND m.principal_id NOT LIKE 'system:%'
         AND NOT ('actor'=ANY(m.roles)) AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'
@@ -133,8 +136,8 @@ BEGIN
       WHERE EXISTS (
         SELECT FROM unnest(ARRAY[principal_id,persona_id]) AS name
         -- Opaque IDs can contain regular expression punctuation.
-        WHERE length(name) BETWEEN 1 AND length(NEW.payload->>'text')
-          AND (NEW.payload->>'text') ~ ('(?i)(^|[^[:alnum:]_])' ||
+        WHERE length(name) BETWEEN 1 AND length(said)
+          AND said ~ ('(?i)(^|[^[:alnum:]_])' ||
             regexp_replace(name,'([\\.^$|?*+(){}\[\]])','\\\1','g') || '($|[^[:alnum:]_])'))
     )
     SELECT ARRAY(SELECT principal_id FROM named
@@ -154,7 +157,7 @@ BEGIN
   IF opts.terms IS NULL THEN RETURN NEW; END IF;
   SELECT EXISTS (SELECT FROM unnest(opts.terms) term
     -- PostgreSQL's q option quotes the entire remaining pattern, i folds case.
-    WHERE (NEW.payload->>'text') ~ ('(?iq)' || term)) INTO flagged;
+    WHERE said ~ ('(?iq)' || term)) INTO flagged;
   INSERT INTO clockgrove.visitor_reviews
     VALUES(NEW.tenant_id, NEW.world_id, opts.last_id, NEW.event_id, NEW.principal_id, targets, flagged);
   RETURN NEW;
@@ -162,13 +165,16 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.review_visitor_speech() FROM PUBLIC;
 CREATE TRIGGER visitor_speech_review AFTER INSERT ON clockgrove.events FOR EACH ROW
   -- A resident's answer is no guest's words to hold or review (issue 2192).
-  WHEN (NEW.event_type='VisitorSpeech' AND NOT NEW.payload ? 'speakerActorId') EXECUTE FUNCTION clockgrove.review_visitor_speech();
+  WHEN (NEW.event_type='VisitorSpeech' AND NOT NEW.payload ? 'speakerActorId' OR NEW.event_type='visitor.written')
+  EXECUTE FUNCTION clockgrove.review_visitor_speech();
 
 CREATE FUNCTION clockgrove.visitor_moderation_queue(t text,w text,after_id bigint)
 RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT jsonb_build_object(
     'id',r.review_id::text,'eventId',r.event_id,'speaker',r.speaker,'targets',r.targets,
-    'text',e.payload->>'text','flagged',r.flagged,'action',a.action,'moderator',a.moderator,
+    -- Empty once the thing it was written on is erased.
+    'text',CASE WHEN e.event_type='visitor.written' THEN coalesce((SELECT words FROM clockgrove.media_writings
+      WHERE (tenant_id,world_id,writing_id)=(t,w,e.payload->>'writingId')),'') ELSE e.payload->>'text' END,'flagged',r.flagged,'action',a.action,'moderator',a.moderator,
     'context',ARRAY(SELECT prior.line FROM (
       SELECT c.payload->>'text' AS line,c.partition_sequence
       FROM clockgrove.events c

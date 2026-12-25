@@ -5,17 +5,17 @@ import type {
   EncodedScheduleItem,
   EncodedStateRow,
   EncodedWorldContinuation,
-  EventlessContinuationCommit,
   InstalledVisitorPolicy,
   JournalExecuteRequest,
   JournalExecuteResult,
   JournalPostCommitNotifier,
   LockedPartitionState,
   PendingWorldWork,
-  PlaceSeeds,
   RuntimeAuthorizationContext,
   RuntimeMetrics,
   TimelineClockPolicy,
+  UnshownCommit,
+  VisitorLooker,
   WorldCommandAppend,
   WorldCommandJournal,
   WorldCommandStep,
@@ -29,6 +29,7 @@ import {
   decodeWorldContinuation,
   encodeCanonicalNode,
   encodePartitionCognition,
+  GamesUnreadError,
   isVisitorCommand,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
@@ -36,32 +37,38 @@ import {
   NO_METRICS,
   readsPossessions,
   recordMetric,
+  stateRowChanges,
+  VISITOR_REPLY,
   VISITOR_WITHDRAW,
+  VISITOR_WRITE,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
-import type { CommandId } from "@clockgrove/contracts";
-import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
+import type { CommandId, EventEnvelope } from "@clockgrove/contracts";
+import { leastDue, processDeadline } from "./place-deadline.js";
+import { mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
-import { type GlancedPlace, glanceAt, type PlaceGlance } from "./postgres-place-glance.js";
 import {
+  type GlancedPlace,
+  glanceAt,
+  type LookSeeds,
+  type PlaceGlance,
+} from "./postgres-place-glance.js";
+import {
+  isVisitorEvidence,
   type PlaceCaller,
   PlaceVisitors,
   type ReachedVisitor,
+  unshownCommit,
   writesVisitorEvidence,
 } from "./postgres-place-visitors.js";
-import { readContinuation, readPendingSchedules } from "./postgres-schedules.js";
+import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { joinsWorldCommandGroup, withClientTransaction } from "./postgres-transaction.js";
+import { namedDeskItem, placeBrought, readBringingItem } from "./postgres-visitors.js";
 import {
-  namedDeskItem,
-  placeBrought,
-  possessionsAt,
-  readBringingItem,
-} from "./postgres-visitors.js";
-import {
+  DECLARES_GAMES_SQL,
   decodeLockedPartitionState,
   dueLearners,
-  encodeAppend,
   type HeldLearnedCognition,
   PostgreSqlWorldCommandJournal,
   proposalCitation,
@@ -72,7 +79,7 @@ import {
   readWitnessedLead,
   WORLD_COMMAND_TIMEOUTS,
 } from "./postgres-world-command.js";
-import { currentTrace } from "./trace-context.js";
+import { currentTrace, type TraceContext, withTrace } from "./trace-context.js";
 
 /**
  * Where a place owner's partition stands in its memory: what `begin_command` and the reads under its
@@ -100,8 +107,6 @@ interface PlaceMemory {
   readonly visitors: PlaceVisitors;
   /** The learned cognition acts have read, by actor, each fenced by its version. */
   readonly learned: Map<string, HeldLearnedCognition>;
-  /** The stored state document as PostgreSQL holds it, which names its processes' deadlines. */
-  encodedDocument: unknown;
   /** The same place with its world live, which `locked` hands each act's step. */
   live: LivePartition;
   /** Whether the stored state still carries private cognition of its own, so every act runs alone. */
@@ -163,6 +168,8 @@ type PlaceClockState = Pick<
 
 interface QueuedAct {
   readonly request: JournalExecuteRequest;
+  /** Its command's bytes, as the batch sends them. */
+  readonly commandHex: string;
   readonly append: WorldCommandAppend;
   readonly fences: ActFences;
   /** The world's rows the act stepped from. */
@@ -173,9 +180,10 @@ interface QueuedAct {
   readonly incarnation: number;
   /** Waits for the act that follows it: no write takes it while nothing is queued behind it. */
   awaited: boolean;
-  /** The trace the act arrived in, which its rows carry as a lone command's would. */
-  readonly traceId: string | undefined;
-  readonly eventlessContinuation: EventlessContinuationCommit | undefined;
+  /** The trace the act arrived in, which its rows and what follows its commit carry as a lone command's
+   * would: the write that answers it runs in the trace of whichever act opened the connection. */
+  readonly trace: TraceContext | undefined;
+  readonly unshown: UnshownCommit | undefined;
   readonly notifier: JournalPostCommitNotifier | undefined;
   readonly act: PlaceActOptions;
   readonly resolve: (result: JournalExecuteResult) => void;
@@ -350,10 +358,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   /** Acts stepped and not yet answered, by command ID. */
   readonly #pending = new Map<string, PendingAct>();
   #writing: Promise<void> | undefined;
-  /** The batch being written or notified, and the committed head it was written on. */
-  #batch: { readonly from: bigint; readonly done: Promise<void> } | undefined;
+  /** The batches being written or notified, each with the committed head it was written on. */
+  readonly #unnotified = new Set<{ readonly from: bigint; readonly done: Promise<void> }>();
   /** Resolves when the next batch commits or the memory is thrown away: `#writing` spans batches. */
   #settled = Promise.withResolvers<void>();
+  /** Set while the last write's connection stays open: gives it the next write. */
+  #lingering: ((done: () => void) => void) | undefined;
   /**
    * The database has no `commit_place_batch` (42883): code deployed ahead of its schema upgrade
    * (docs/runbooks/database.md, "Schema upgrades"). Every act then runs alone, as before the batch.
@@ -541,16 +551,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const caller = callerOf(request);
     if (isVisitorCommand(request.command.type) && caller === undefined) return alone();
     // A withdrawal is rare and reads what no act before it left in memory, which is read afresh after.
-    if (request.command.type === VISITOR_WITHDRAW) return alone();
+    // So are writing on a thing and answering one.
+    if (READ_AFRESH.has(request.command.type)) return alone();
     const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
     const { principalId, worldMembershipId, personaId } = request.command.attribution;
-    const bytes = JSON.stringify([
-      hex(request.commandBytes),
-      principalId,
-      worldMembershipId,
-      personaId,
-    ]);
+    const commandHex = hex(request.commandBytes);
+    const bytes = JSON.stringify([commandHex, principalId, worldMembershipId, personaId]);
     let evidence: ActEvidence | undefined;
     for (let stale = false; ; ) {
       // An exact retry of an act still waiting for its answer gets that answer, however often the act
@@ -657,7 +664,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         memory.live.settle(false);
         // Work the owner must step first is no answer: the owner steps it on this memory, and the act
         // on top of it. If any of it is out of date, their write fails and both are stepped again.
-        if (error instanceof WorldTimeWorkPendingError) throw error;
+        // Nor is a control asking for the world's games: its caller steps it again with them.
+        if (error instanceof WorldTimeWorkPendingError || error instanceof GamesUnreadError)
+          throw error;
         // Memory may be ahead of the committed place or behind it, so nothing thrown while stepping
         // on it is an answer: the act runs alone, after the writes before it, on committed rows, and
         // the memory is read afresh after it. A decided refusal is a result, not a throw, and batches.
@@ -669,7 +678,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       }
       const held = memory.rows;
       try {
-        applyAppend(memory, append, request.command.commandId);
+        applyAppend(memory, append);
       } catch {
         // Some of the act may already be in the memory, so nothing more steps on it.
         this.forget();
@@ -688,13 +697,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         revision: memory.locked.revision,
         headSequence: memory.headSequence,
         continuation: memory.continuation,
-        clock: clockStateOf(memory.locked, memory.encodedDocument, memory.simulationTime),
+        clock: clockStateOf(memory.locked, memory.live, memory.simulationTime),
         clockPolicyText: memory.clockPolicyText,
         clockPolicy: memory.clockPolicy,
       };
       const queued = new Promise<JournalExecuteResult>((resolve, reject) => {
         this.#queue.push({
           request,
+          commandHex,
           append,
           fences,
           held,
@@ -702,22 +712,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           after,
           incarnation: memory.incarnation,
           awaited: act.followed === true && group !== undefined,
-          traceId: currentTrace()?.traceId,
-          eventlessContinuation:
-            locked.continuation !== undefined &&
-            append.outcome === "committed" &&
-            append.events.length === 0
-              ? {
-                  commandId: request.command.commandId,
-                  scope: {
-                    tenantId: request.authorization.tenantId,
-                    worldId: request.command.target.worldId,
-                    timelineId: request.command.target.timelineId,
-                    partitionId: request.route!.partitionId,
-                  },
-                  partitionSequence: locked.coveredHeadSequence,
-                }
-              : undefined,
+          trace: currentTrace(),
+          unshown: unshownCommit(request, append, locked),
           notifier: act.notifier,
           act,
           resolve,
@@ -937,10 +933,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       memory.scope.spaceId !== scope.spaceId
     )
       return undefined;
-    return factsOf(
-      memory,
-      clockStateOf(memory.locked, memory.encodedDocument, memory.simulationTime),
-    );
+    return factsOf(memory, clockStateOf(memory.locked, memory.live, memory.simulationTime));
   }
 
   /**
@@ -949,15 +942,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
    */
   glance(
     scope: Readonly<{ tenantId: string; worldId: string; timelineId: string; spaceId: string }>,
-    personaId: string,
-    seeds: PlaceSeeds,
+    visitor: VisitorLooker,
+    seeds: LookSeeds,
   ): PlaceGlance | undefined {
     const memory = this.clockFacts(scope) && this.#memory;
     if (memory === undefined) return undefined;
     const { live, visitors, headSequence, locked } = memory;
     const { revision, packContentHash } = locked;
-    const at = { headSequence, revision, packContentHash };
-    const glance = glanceAt(live, visitors, at, personaId, seeds);
+    const at = { headSequence, revision, packContentHash, brought: visitors.brought };
+    const glance = glanceAt(live, at, visitor, seeds);
     if (glance !== undefined) this.#glanced.set(glance, memory);
     return glance;
   }
@@ -1049,7 +1042,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         return Promise.resolve({
           revision: locked.revision,
           simulationTime: memory.simulationTime,
-          nextDueAt: clockStateOf(locked, memory.encodedDocument, memory.simulationTime).nextDueAt,
+          nextDueAt: clockStateOf(locked, memory.live, memory.simulationTime).nextDueAt,
           ...(locked.continuation === undefined ? {} : { continuation: locked.continuation }),
         });
       },
@@ -1138,7 +1131,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
                       state.partition_id),
                     'documentHash', state.document_hash,
                     'stateHash', state.state_hash,
-                    'packContentHash', installation.content_hash) AS aggregate,
+                    'packContentHash', installation.content_hash,
+                    'declaresGames', ${DECLARES_GAMES_SQL}) AS aggregate,
                   state.clock_owner_generation::text AS generation,
                   state.clock_policy::text AS clock_policy,
                   greatest(state.clock_admitted_horizon, state.simulation_time)::text AS horizon,
@@ -1191,17 +1185,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             worldId: request.command.target.worldId,
             spaceId: route.spaceId,
           };
-          const [cognition, visitors] = await asWorldOwner(
+          const [cognition, brought] = await asWorldOwner(
             client,
             request.authorization,
             request.command.target,
             async () =>
               [
                 await readPartitionCognition(client, key),
-                new PlaceVisitors(
-                  await possessionsAt(client, place, false),
-                  await placeBrought(client, place),
-                ),
+                await placeBrought(client, place),
               ] as const,
           );
           const locked = decodeLockedPartitionState(
@@ -1211,11 +1202,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             cognition,
           );
           const live = new LivePartition(locked.document);
+          const visitors = new PlaceVisitors(live, brought);
           const headSequence = BigInt(row.head_sequence as string);
           const simulationTime = BigInt(
             (row.aggregate as { simulationTime: string }).simulationTime,
           );
-          const encodedDocument = (row.aggregate as { document: unknown }).document;
           // The reads remembered while this loaded are this memory's from the start.
           const remembered = this.#seeds;
           this.#seeds = new Map();
@@ -1236,7 +1227,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             cognition,
             visitors,
             learned: new Map(),
-            encodedDocument,
             rows: () => decodeStateRows((row.aggregate as { rows: unknown }).rows),
             admittedHorizon: BigInt(row.horizon as string),
             remembered,
@@ -1245,7 +1235,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               revision: locked.revision,
               headSequence,
               continuation: continuationOf(continuation),
-              clock: clockStateOf(locked, encodedDocument, simulationTime),
+              clock: clockStateOf(locked, live, simulationTime),
               clockPolicyText: (row.clock_policy as string | null) ?? null,
               clockPolicy,
             },
@@ -1264,30 +1254,67 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     if (this.#writing || this.#writable() === 0) return;
     const written = Promise.withResolvers<void>();
     this.#writing = written.promise;
-    void this.#writeQueued(() => {
+    const done = () => {
       this.#writing = undefined;
       written.resolve();
       this.#pump();
-    });
+    };
+    const open = this.#lingering;
+    this.#lingering = undefined;
+    if (open) open(done);
+    else void this.#writeQueued(done);
+  }
+
+  /** Hands the open connection to the next write, or `undefined` once none has come for a while. */
+  #linger(): Promise<(() => void) | undefined> {
+    const next = Promise.withResolvers<(() => void) | undefined>();
+    const timer = setTimeout(() => {
+      this.#lingering = undefined;
+      next.resolve(undefined);
+    }, WRITE_CONNECTION_LINGER_MS);
+    this.#lingering = (done) => {
+      clearTimeout(timer);
+      next.resolve(done);
+    };
+    return next.promise;
   }
 
   /**
-   * Writes batches, one after another on one connection, until nothing is queued: a busy place pays
-   * for connecting, and PostgreSQL for planning the stored function, once and not at every batch. A
-   * failed batch ends the connection, and the next opens its own. `done` runs once the last batch is
-   * settled, before the connection closes: the next write does not wait for that. A journal given
-   * one client holds it for each batch's one call only, so its lookups take their turn between them.
+   * Writes batches, one after another on one connection, until none has come for
+   * `WRITE_CONNECTION_LINGER_MS`: a busy place pays for connecting, and PostgreSQL for planning the
+   * stored function, once and not at every batch. A failed batch ends the connection, and the next
+   * opens its own. `done` runs once the last queued batch is settled: no act waits for the connection
+   * to close. A journal given one client holds it for each batch's one call only, so its lookups take
+   * their turn between them.
+   *
+   * A committed batch's acts are answered, in order, while the next batch is written: the acts already
+   * waiting do not also wait for those answers.
    */
   async #writeQueued(done: () => void): Promise<void> {
-    if (this.#client !== undefined) return void (await this.#write(this.#open).finally(done));
+    if (this.#client !== undefined)
+      return void (await this.#write(this.#open)
+        .then((answer) => answer?.())
+        .finally(done));
     let began = false;
     try {
       await this.#open(async (client) => {
         began = true;
-        try {
-          while ((await this.#write((work) => work(client))) && this.#writable() > 0);
-        } finally {
-          done();
+        for (let settled: (() => void) | undefined = done; settled !== undefined; ) {
+          let next: Promise<(() => void) | undefined> | undefined;
+          try {
+            let answer: (() => Promise<void>) | undefined;
+            let answered = Promise.resolve();
+            do {
+              answer = await this.#write((work) => work(client));
+              if (answer) answered = answered.then(answer);
+              if (this.#writable() === 0) await answered;
+            } while (answer && this.#writable() > 0);
+            await answered;
+            if (answer) next = this.#linger();
+          } finally {
+            settled();
+          }
+          settled = await next;
         }
       });
     } catch (error) {
@@ -1311,33 +1338,34 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
 
   /**
    * Resolves once the notifiers have run for every batched act a read of the place at `head` saw. A
-   * batch is visible to readers before its notifiers run; one not yet committed is never waited for.
+   * batch is visible to readers before its notifiers run, and the next may commit while they do, so
+   * several can be owed at once. One not yet committed is never waited for.
    */
   async notified(head: bigint): Promise<void> {
-    if (this.#batch !== undefined && head > this.#batch.from) await this.#batch.done;
+    await Promise.all(
+      [...this.#unnotified].filter(({ from }) => head > from).map(({ done }) => done),
+    );
   }
 
-  /** Writes every act now queued as one batch over `connect`; `false` when it did not commit. */
-  async #write(connect: PlaceConnection): Promise<boolean> {
-    if (this.#memory === undefined) return this.#writeBatch(connect);
-    const done = Promise.withResolvers<void>();
-    this.#batch = { from: this.#memory.written.headSequence, done: done.promise };
-    try {
-      return await this.#writeBatch(connect);
-    } finally {
-      this.#batch = undefined;
-      done.resolve();
-    }
-  }
-
-  async #writeBatch(connect: PlaceConnection): Promise<boolean> {
+  /**
+   * Writes every act now queued as one batch over `connect`. Gives what answers them once they have
+   * committed, or `undefined` when they did not and have been refused.
+   */
+  async #write(connect: PlaceConnection): Promise<(() => Promise<void>) | undefined> {
     const memory = this.#memory;
     const batch = this.#queue.splice(0, this.#writable());
     const live = batch.filter((act) => memory && act.incarnation === memory.incarnation);
     for (const act of batch) if (!live.includes(act)) act.reject(new PlaceBatchStaleError());
-    if (live.length === 0 || memory === undefined) return true;
+    if (live.length === 0 || memory === undefined) return () => Promise.resolve();
     const first = live[0]!.request;
     const started = Date.now();
+    const notified = Promise.withResolvers<void>();
+    const owed = { from: memory.written.headSequence, done: notified.promise };
+    this.#unnotified.add(owed);
+    const settle = () => {
+      this.#unnotified.delete(owed);
+      notified.resolve();
+    };
     let results: JournalExecuteResult[];
     try {
       await this.options.testHooks?.beforeWrite?.(live.map((act) => act.request.command.commandId));
@@ -1346,13 +1374,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const { meter } = live[0]!.act;
       const { rows } = await connect((client) =>
         (meter?.(client) ?? client).query(
-          `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::text) AS results`,
+          `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::json, $5::text) AS written`,
           [
             JSON.stringify({
               tenantId: first.authorization.tenantId,
               worldId: first.command.target.worldId,
               timelineId: first.command.target.timelineId,
               partitionId: first.route!.partitionId,
+              spaceId: first.route!.spaceId,
+              streamId: first.route!.streamId,
               generation: this.options.ownerGeneration.toString(),
               revision: memory.written.revision.toString(),
               headSequence: memory.written.headSequence.toString(),
@@ -1365,72 +1395,82 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               routingEpoch: memory.routingEpoch.toString(),
               ...learnedFence(live),
             }),
-            encodeActs(live),
+            ...encodeBatch(live),
             this.options.testHooks?.failBeforeCommit?.() ? "before-commit" : null,
           ],
         ),
       );
-      const values = (rows[0] as { results: unknown }).results;
-      if (!Array.isArray(values) || values.length !== live.length)
-        throw new TypeError("PostgreSQL returned a malformed place batch");
-      results = values.map((result) => decodeResult({ result }));
+      results = storedAnswers(live, memory.written.headSequence, rows[0]);
     } catch (error) {
       this.#failed(error, first, live);
-      return false;
+      settle();
+      return undefined;
     }
     // Acts queued meanwhile stepped on top of this batch: the next write starts just after it.
     memory.written = live.at(-1)!.after;
     this.#settle();
-    memory.visitors.trim(memory.written.headSequence);
     this.batches.push(live.length);
     if (this.batches.length > BATCH_HISTORY) this.batches.shift();
     this.batchesWritten += 1;
     this.actsWritten += live.length;
-    for (const act of live) {
-      const point = {
-        tenantId: act.request.authorization.tenantId,
-        worldId: act.request.command.target.worldId,
-        label: commandFamily(act.request.command),
-      };
-      recordMetric(this.#metrics, {
-        ...point,
-        name: "journal_latency_ms",
-        value: Date.now() - started,
-      });
-      // The rows each act wrote, as today's journal counts them; a batch has no lock wait of its own.
-      const { append } = act;
-      const { done, put } = append.schedules ?? { done: [], put: [] };
-      const inputs = append.inputs === undefined ? {} : { count: append.inputs };
-      for (const [name, value] of [
-        ["command_events_written", append.events.length],
-        ["command_projection_rows_written", append.state === undefined ? 0 : 1],
-        ["command_schedules_written", done.length + put.length],
-        ["command_dispatches_written", append.dispatches?.length ?? 0],
-      ] as const)
-        recordMetric(this.#metrics, {
-          ...point,
-          name,
-          value,
-          ...(name === "command_events_written" ? inputs : {}),
-        });
-      if (append.learnedReadFailure !== undefined)
-        recordMetric(this.#metrics, {
-          ...point,
-          name: "learned_read_failures",
-          label: append.learnedReadFailure,
-          value: 1,
-        });
-    }
+    const took = Date.now() - started;
+    return () => this.#answer(live, results, took).finally(settle);
+  }
+
+  /** Records and answers one committed batch's acts, in the order they were stepped. */
+  async #answer(
+    live: readonly QueuedAct[],
+    results: readonly JournalExecuteResult[],
+    took: number,
+  ): Promise<void> {
+    for (const act of live) withTrace(act.trace, () => this.#measure(act, took));
     await this.options.testHooks?.afterCommit?.(live.map((act) => act.request.command.commandId));
     for (const [index, act] of live.entries()) {
       const result = answerOf(act, results[index]!);
-      if (act.notifier)
-        await act.notifier
-          .notify(result, act.eventlessContinuation, "live", true, act.append.startingThings)
-          .catch(() => undefined);
+      const { notifier } = act;
+      if (notifier)
+        await withTrace(act.trace, () =>
+          notifier.notify(result, act.unshown, "live", true, act.append.startingThings),
+        ).catch(() => undefined);
       act.resolve(result);
     }
-    return true;
+  }
+
+  /** The rows a committed act wrote and how long its batch took. */
+  #measure(act: QueuedAct, took: number): void {
+    const point = {
+      tenantId: act.request.authorization.tenantId,
+      worldId: act.request.command.target.worldId,
+      label: commandFamily(act.request.command),
+    };
+    recordMetric(this.#metrics, {
+      ...point,
+      name: "journal_latency_ms",
+      value: took,
+    });
+    // The rows each act wrote, as today's journal counts them; a batch has no lock wait of its own.
+    const { append } = act;
+    const { done, put } = append.schedules ?? { done: [], put: [] };
+    const inputs = append.inputs === undefined ? {} : { count: append.inputs };
+    for (const [name, value] of [
+      ["command_events_written", append.events.length],
+      ["command_projection_rows_written", append.state === undefined ? 0 : 1],
+      ["command_schedules_written", done.length + put.length],
+      ["command_dispatches_written", append.dispatches?.length ?? 0],
+    ] as const)
+      recordMetric(this.#metrics, {
+        ...point,
+        name,
+        value,
+        ...(name === "command_events_written" ? inputs : {}),
+      });
+    if (append.learnedReadFailure !== undefined)
+      recordMetric(this.#metrics, {
+        ...point,
+        name: "learned_read_failures",
+        label: append.learnedReadFailure,
+        value: 1,
+      });
   }
 
   async #runAlone(
@@ -1548,10 +1588,19 @@ function rollbackWatching(
   };
 }
 
+/** Rare acts that read of the journal what a place keeps no memory of. */
+const READ_AFRESH: ReadonlySet<string> = new Set([VISITOR_REPLY, VISITOR_WITHDRAW, VISITOR_WRITE]);
+
 /** SQLSTATE 42883, undefined_function. */
 const UNDEFINED_FUNCTION = "42883";
 /** How many recent batch sizes a journal keeps; its counters keep the totals. */
 const BATCH_HISTORY = 64;
+/**
+ * How long a write's connection stays open for the next batch. Decision (issue 1968): 1 s, past a far
+ * database's round trip and the answered clients' next acts, short enough that a quiet place soon
+ * holds no socket. No batch waits for it.
+ */
+const WRITE_CONNECTION_LINGER_MS = 1_000;
 
 /** The visitor a visitor act runs as; none for any other act. */
 function callerOf(request: JournalExecuteRequest): PlaceCaller | undefined {
@@ -1579,109 +1628,223 @@ function learnedFence(acts: readonly QueuedAct[]) {
 }
 
 /**
- * The batch's acts. A visitor's right to visit is checked where an act first relies on it: the check
- * keeps their membership locked until the batch commits, so a later act need not ask again.
+ * The batch as `commit_place_batch` takes it: what is each act's own, and what the batch writes
+ * together, its callers named by index. The place's state is the last act's, and a world row or
+ * schedule occurrence several acts changed is sent as the last of them left it.
+ *
+ * A visitor's right to visit is checked where an act first relies on it: the check keeps their
+ * membership locked until the batch commits, so a later act need not ask again.
  */
-function encodeActs(acts: readonly QueuedAct[]): string {
+function encodeBatch(
+  batch: readonly QueuedAct[],
+): readonly [acts: string, writes: string, captures: string] {
   const checked = new Set<string>();
-  const encoded = acts.map((act) => {
-    const reached = (act.fences.reached ?? []).filter(({ visitor, authorized }) => {
+  const callers = new Map<string, number>();
+  const rows = new Map<string, RowWrite>();
+  const schedules = new Map<string, ScheduleWrite>();
+  const acts: string[] = [];
+  const dispatches: string[] = [];
+  const captures: string[] = [];
+  const records: string[] = [];
+  let last: Pick<WorldCommandAppend, "state" | "continuation"> | undefined;
+  /** Acts that completed an occurrence: each retires expired schedule rows, as it would alone. */
+  let completers = 0;
+  for (const [index, act] of batch.entries()) {
+    const { request, append, fences } = act;
+    const { command, authorityDecision } = request;
+    const { commandId } = command;
+    const caller = callerJson(request);
+    const by = callers.get(caller) ?? callers.size;
+    callers.set(caller, by);
+    const reached = (fences.reached ?? []).filter(({ visitor, authorized }) => {
       const check = `${authorized}:${visitor}`;
       return !checked.has(check) && checked.add(check);
     });
-    return encodeAct(act, reached);
-  });
-  return `[${encoded.join(",")}]`;
+    acts.push(encodeAct(act, by, reached));
+    for (const dispatch of append.dispatches ?? [])
+      dispatches.push(encodeSchedules({ act: index + 1, ...dispatch }));
+    if (append.outcome !== "committed") continue;
+    const owner = {
+      by,
+      command_id: commandId,
+      decision_id: authorityDecision.authorityDecisionId,
+    };
+    // Each capture's document is JSON text already, and goes in as it is.
+    for (const [draft_index, { document, hash }] of (append.utilityInputs ?? []).entries())
+      captures.push(
+        `{"by":${by},"command_id":${JSON.stringify(commandId)},"decision_id":${JSON.stringify(owner.decision_id)},"draft_index":${draft_index},"hash":"${hash}","document":${document}}`,
+      );
+    for (const record of [
+      ...(append.cognitionReads ?? []),
+      ...(fences.proposal === undefined ? [] : [proposalCitation(request, append)]),
+    ])
+      records.push(
+        JSON.stringify({
+          ...owner,
+          draft_index: record.draftIndex,
+          object_id: record.objectId,
+          simulation_time: record.simulationTime.toString(),
+          document_version: record.documentVersion,
+          document: record.document,
+          reads_hash: record.readsHash,
+        }),
+      );
+    const { state } = append;
+    if (state === undefined) continue;
+    last = append;
+    const changed = append.rowChanges ?? stateRowChanges(act.held(), state.rows);
+    for (const { table, key } of changed.removed) {
+      const address = JSON.stringify([table, key]);
+      const held = rows.get(address);
+      // A row the batch itself put may never have been stored.
+      rows.set(address, held?.put || held?.dropped ? { dropped: true } : {});
+    }
+    for (const put of changed.put) rows.set(JSON.stringify([put.table, put.key]), { put });
+    if (append.schedules?.done.length) completers += 1;
+    for (const { scheduleId, idempotencyKey } of append.schedules?.done ?? []) {
+      const occurrence = JSON.stringify([scheduleId, idempotencyKey]);
+      const held = schedules.get(occurrence);
+      schedules.set(
+        occurrence,
+        held?.put === undefined
+          ? { done: { scheduleId, idempotencyKey, by: commandId } }
+          : { ...held, put: { ...held.put, doneBy: commandId } },
+      );
+    }
+    for (const item of append.schedules?.put ?? []) {
+      const occurrence = JSON.stringify([item.scheduleId, item.idempotencyKey]);
+      schedules.set(occurrence, {
+        ...schedules.get(occurrence),
+        put: { ...item, by: commandId },
+      });
+    }
+  }
+  const state = last?.state;
+  const written = [...schedules.values()];
+  const addressed = (kept: (row: RowWrite) => unknown) =>
+    [...rows].filter(([, row]) => kept(row)).map(([address]) => address);
+  return [
+    `[${acts.join(",")}]`,
+    `{"callers":[${[...callers.keys()].join(",")}],"dispatches":[${dispatches.join(",")}],"records":[${records.join(",")}]${
+      state === undefined
+        ? ""
+        : `,"state":{"revision":"${state.revision}","simulationTime":"${state.simulationTime}","document":${JSON.stringify(state.document)},"documentHash":${JSON.stringify(state.documentHash)},"stateHash":${JSON.stringify(state.stateHash)},"continuation":${encodeSchedules(last?.continuation ?? null)},"rows":{"put":${JSON.stringify([...rows.values()].flatMap(({ put }) => (put === undefined ? [] : [[put.table, put.key, put.value]])))},"removed":[${addressed((row) => !row.put && !row.dropped).join(",")}],"dropped":[${addressed((row) => row.dropped).join(",")}]},"schedules":${encodeSchedules(
+            {
+              done: written.flatMap(({ done }) => done ?? []),
+              put: written.flatMap(({ put }) => put ?? []),
+              completers,
+            },
+          )}}`
+    }}`,
+    `[${captures.join(",")}]`,
+  ];
 }
 
-function encodeAct(act: QueuedAct, reached: readonly ReachedVisitor[]): string {
-  const { request, fences } = act;
-  const authorization = request.authorization;
+/** What a batch does to one world row: puts it, removes a stored one, or undoes its own put. */
+interface RowWrite {
+  readonly put?: EncodedStateRow;
+  readonly dropped?: boolean;
+}
+
+/** What a batch does to one schedule occurrence: takes a stored one off the queue, then puts it. */
+interface ScheduleWrite {
+  readonly done?: Readonly<{ scheduleId: string; idempotencyKey: string; by: CommandId }>;
+  readonly put?: EncodedScheduleItem & Readonly<{ by: CommandId; doneBy?: CommandId }>;
+}
+
+/** Whose rows an act writes: what `installAuthorization` installs for a lone command. */
+function callerJson({ authorization }: JournalExecuteRequest): string {
   // The world owner's ceiling `asWorldOwner` installs: the caller's, with private cognition.
   const own = authorization.privacyCeiling;
   const categories = own.allowedCategories.includes("private_cognition")
     ? own.allowedCategories
     : [...own.allowedCategories, "private_cognition"];
-  const authority = JSON.stringify({
+  return JSON.stringify({
     principalId: authorization.principalId,
-    privacyCeiling: JSON.stringify(authorization.privacyCeiling),
+    privacyCeiling: JSON.stringify(own),
     ownerCeiling: JSON.stringify({ version: own.version, allowedCategories: categories }),
     callerKind: authorization.callerKind ?? "",
     authenticationMethod: authorization.authentication?.method ?? "",
-    ...(authorization.correlationId === undefined
-      ? {}
-      : { correlationId: authorization.correlationId }),
-    ...(act.traceId === undefined ? {} : { traceId: act.traceId }),
   });
-  const begin = encodeRequest(request, {
-    aggregate: true,
-    visitor: fences.caller !== undefined,
-  });
-  const { append } = act;
+}
+
+function encodeAct(act: QueuedAct, by: number, reached: readonly ReachedVisitor[]): string {
+  const { request, append, fences } = act;
+  const { command, authorityDecision } = request;
   const committed = append.outcome === "committed";
-  const records = committed
-    ? [
-        ...(append.cognitionReads ?? []),
-        ...(fences.proposal === undefined ? [] : [proposalCitation(request, append)]),
-      ]
-    : [];
-  const captures = committed ? (append.utilityInputs ?? []) : [];
-  // As `insertDecisionCognitionReads` writes them: each capture's document is its JSON text.
-  const cognition =
-    records.length || captures.length
-      ? `,"cognition":${JSON.stringify({
-          records: records.map((record) => ({
-            draft_index: record.draftIndex,
-            object_id: record.objectId,
-            simulation_time: record.simulationTime.toString(),
-            document_version: record.documentVersion,
-            document: record.document,
-            reads_hash: record.readsHash,
-          })),
-          captures: captures.map(({ document, hash }) => ({
-            document: JSON.stringify(document),
-            hash,
-          })),
-        })}`
-      : "";
-  const graph =
-    committed && append.graph !== undefined ? `,"graph":${JSON.stringify(append.graph)}` : "";
-  const clockPolicy =
-    committed && append.clockPolicy !== undefined
-      ? `,"clockPolicy":${JSON.stringify(encodeCanonicalNode(append.clockPolicy))}`
-      : "";
   const { caller, bringing, proposal, absent } = fences;
-  const checks = JSON.stringify({
-    ...(caller === undefined
-      ? {}
-      : {
-          visitor: {
-            membershipId: caller.worldMembershipId,
-            personaId: caller.personaId,
-            roles: caller.roles,
-          },
-        }),
-    ...(reached.length === 0
-      ? {}
-      : { reached: reached.map(({ eventId, authorized }) => ({ event_id: eventId, authorized })) }),
-    ...(bringing === undefined ? {} : { bringing }),
-    ...(proposal === undefined ? {} : { proposal }),
-    ...(absent === undefined ? {} : { absent }),
-    ...(writesVisitorEvidence(append.events) ? { evidence: true } : {}),
-  }).slice(1, -1);
-  return `{"authority":${authority},"commandType":${JSON.stringify(request.command.type)},"commandBytes":"${hex(request.commandBytes)}","basisRevision":"${act.basisRevision}","begin":${begin},"append":${encodeAppend(request, append, act.held)}${cognition}${graph}${clockPolicy}${checks && `,${checks}`}}`;
+  return jsonText({
+    by,
+    commandId: command.commandId,
+    commandType: command.type,
+    commandBytes: act.commandHex,
+    target: command.target,
+    route: request.route,
+    expected: Object.fromEntries(
+      Object.entries(command.expected).map(([name, value]) => [
+        name,
+        typeof value === "bigint" ? value.toString() : value,
+      ]),
+    ),
+    attribution: command.attribution,
+    correlationId: command.context.correlationId,
+    causationId: command.attribution.immediateCauseId,
+    traceId: act.trace?.traceId,
+    decision: authorityDecision,
+    outcome: append.outcome,
+    visitorDenial: append.visitorDenial,
+    mobility: append.mobility,
+    referee: append.referee,
+    basisRevision: act.basisRevision.toString(),
+    revision: committed ? append.state?.revision.toString() : undefined,
+    events: append.events.map((event) => ({
+      ...event,
+      simulationTime: event.simulationTime.toString(),
+    })),
+    stableResult: append.stableResult,
+    projectionDelta: append.projectionDelta,
+    visitor: caller && {
+      membershipId: caller.worldMembershipId,
+      personaId: caller.personaId,
+      roles: caller.roles,
+    },
+    reached:
+      reached.length === 0
+        ? undefined
+        : reached.map(({ eventId, authorized }) => ({ event_id: eventId, authorized })),
+    bringing,
+    proposal,
+    absent,
+    evidence: writesVisitorEvidence(append.events) ? true : undefined,
+    graph: committed ? append.graph : undefined,
+    clockPolicy:
+      committed && append.clockPolicy !== undefined
+        ? encodeCanonicalNode(append.clockPolicy)
+        : undefined,
+  });
+}
+
+/** `encodeSchedules` for a value that rarely holds a bigint: its replacer runs only for one that does. */
+function jsonText(value: unknown): string {
+  try {
+    return JSON.stringify(value);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return encodeSchedules(value);
+  }
 }
 
 function hex(bytes: Uint8Array): string {
   let out = "";
-  for (const byte of bytes) out += byte.toString(16).padStart(2, "0");
+  for (const byte of bytes) out += HEX[byte];
   return out;
 }
+const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
 
 /** The clock facts of a place state that an act can change. */
 function clockStateOf(
   locked: LockedPartitionState,
-  encodedDocument: unknown,
+  live: LivePartition,
   simulationTime: bigint,
 ): PlaceClockState {
   return {
@@ -1689,17 +1852,10 @@ function clockStateOf(
     revision: locked.revision,
     continuation: locked.continuation !== undefined,
     nextDueAt: leastDue([
-      processDeadline(encodedDocument),
+      processDeadline(live.head),
       ...locked.schedules.map((schedule) => BigInt(schedule.dueAt)),
     ]),
   };
-}
-
-function leastDue(deadlines: readonly (bigint | null)[]): bigint | null {
-  return deadlines.reduce<bigint | null>(
-    (least, due) => (due !== null && (least === null || due < least) ? due : least),
-    null,
-  );
 }
 
 /** The place's clock facts, with the admitted horizon of its memory and, unless given, its policy. */
@@ -1724,7 +1880,7 @@ function factsOf(
  * The memory after an act: the state, schedules and continuation `append_command` writes. An act that
  * ran on the live world left it there; any other act's state is decoded as a load decodes it.
  */
-function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId: CommandId): void {
+function applyAppend(memory: PlaceMemory, append: WorldCommandAppend): void {
   if (append.outcome === "committed" && append.clockPolicy !== undefined) {
     memory.clockPolicy = append.clockPolicy;
     memory.clockPolicyText = JSON.stringify(encodeCanonicalNode(append.clockPolicy));
@@ -1734,13 +1890,12 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
     memory.live.settle(false);
     return;
   }
-  memory.visitors.apply(append.events, commandId, memory.headSequence + 1n);
+  memory.visitors.apply(append.events);
   memory.headSequence += BigInt(append.events.length);
   memory.streamSequence += BigInt(append.events.length);
   // `append_command` stores `continuation ?? null`: a committed state without one has none.
   const continuation = append.continuation ?? undefined;
   memory.continuation = continuationOf(continuation);
-  memory.encodedDocument = state.document;
   memory.rows = () => state.rows;
   memory.simulationTime = state.simulationTime;
   if (append.rowChanges !== undefined) {
@@ -1774,6 +1929,7 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
       stateHash: state.stateHash,
       rows: state.rows.map(({ table, key, value }) => [table, key, value]),
       packContentHash: memory.locked.packContentHash,
+      declaresGames: memory.locked.declaresGames,
     },
     state.schedules,
     continuation,
@@ -1781,36 +1937,6 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
   );
   memory.live = new LivePartition(locked.document);
   memory.locked = { ...locked, live: memory.live };
-}
-
-/**
- * The earliest deadline among the document's processes and promises: what PostgreSQL derives as
- * `partition_states.next_process_due_at` (`clockgrove.world_process_deadline`), from the same
- * canonical node.
- */
-function processDeadline(document: unknown): bigint | null {
-  const field = (node: unknown, name: string): unknown =>
-    Array.isArray(node) && Array.isArray(node[1])
-      ? (node[1] as unknown[]).find(
-          (entry): entry is [string, unknown] => Array.isArray(entry) && entry[0] === name,
-        )?.[1]
-      : undefined;
-  const state = field(field(document, "header"), "state");
-  let least: bigint | null = null;
-  for (const [section, name] of [
-    ["processes", "nextAt"],
-    ["promises", "deadline"],
-  ] as const) {
-    const list = field(state, section);
-    if (!Array.isArray(list) || !Array.isArray(list[1])) continue;
-    for (const cursor of list[1] as unknown[]) {
-      const next = field(cursor, name);
-      if (!Array.isArray(next) || next[0] !== "bigint" || typeof next[1] !== "string") continue;
-      const due = BigInt(next[1]);
-      if (least === null || due < least) least = due;
-    }
-  }
-  return least;
 }
 
 function continuationOf(
@@ -1870,6 +1996,53 @@ function batchableAppend(request: JournalExecuteRequest, append: WorldCommandApp
 }
 
 /** The answer a lone command gives for the same append and stored result. */
+/**
+ * Each act's answer as its stored receipt reads: `commit_place_batch` builds the same envelopes from
+ * the same acts, and says only what it alone knows. Sending every receipt back would cost the owner
+ * more than writing them.
+ */
+function storedAnswers(
+  acts: readonly QueuedAct[],
+  headSequence: bigint,
+  row: unknown,
+): JournalExecuteResult[] {
+  const { streamSequence, recordedAt } =
+    (row as { written?: Record<string, unknown> }).written ?? {};
+  if (typeof streamSequence !== "string" || typeof recordedAt !== "string")
+    throw new TypeError("PostgreSQL returned a malformed place batch");
+  let stream = BigInt(streamSequence);
+  let partition = headSequence;
+  return acts.map(({ request: { command }, append, fences }) => {
+    const { tenantId, worldId, timelineId } = command.target;
+    const { commandId } = command;
+    const events = append.events.map(({ spaceId: _, ...draft }): EventEnvelope<string, unknown> => {
+      stream += 1n;
+      partition += 1n;
+      return Object.freeze({
+        ...draft,
+        envelopeVersion: 3,
+        tenantId,
+        worldId,
+        timelineId,
+        streamSequence: stream,
+        partitionSequence: partition,
+        recordedAt,
+        commandId,
+      });
+    });
+    return {
+      receiptVersion: 2,
+      ...(append.outcome === "rejected" ? { outcome: "rejected" } : {}),
+      // The caller's own copy of the JSON the receipt stores, a bigint as its digits.
+      value: JSON.parse(encodeSchedules(append.stableResult ?? null)) as unknown,
+      projectionDelta: append.projectionDelta ?? null,
+      // A visitor's answer never says who else sensed or heard the act.
+      events:
+        fences.caller === undefined ? events : events.filter((event) => !isVisitorEvidence(event)),
+    };
+  });
+}
+
 function answerOf(act: QueuedAct, stored: JournalExecuteResult): JournalExecuteResult {
   const { append, request } = act;
   if (append.perceptions === undefined || stored.outcome === "rejected") return stored;
@@ -1895,9 +2068,11 @@ function placeFailure(error: unknown, request: JournalExecuteRequest): unknown {
     );
   }
   // A reused command ID, or rows of one act that PostgreSQL refuses (a data exception, class 22, or an
-  // integrity violation, class 23), is that act's own failure, never its neighbours'.
+  // integrity violation, class 23, a muted visitor's speech, CG151), is that act's own failure, never
+  // its neighbours'.
   if (
     code === "CG001" ||
+    code === "CG151" ||
     code === UNDEFINED_FUNCTION ||
     (typeof code === "string" && /^2[23]/u.test(code))
   )

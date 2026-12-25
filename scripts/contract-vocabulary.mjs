@@ -232,6 +232,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       parents: "readonly CommandId[]",
       children: "readonly CommandId[]",
     },
+    PublicPerceivedCause: { eventId: "EventId", commandId: "CommandId" },
     PublicScheduledAction: {
       scheduleId: "string",
       idempotencyKey: "string",
@@ -287,6 +288,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       "visitorReferee?": "PublicVisitorReferee",
       schedules: "readonly PublicScheduledAction[]",
       links: "PublicCausalLinks",
+      "perceivedCause?": "PublicPerceivedCause",
     },
     SceneEntity: { id: "string", label: "string", description: "string" },
     DiagnosticSceneProjection: {
@@ -392,6 +394,13 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       '"look-for"',
       '"take-thing"',
       '"put-thing"',
+      '"clear-plot"',
+      '"draw-water"',
+      '"harvest-plot"',
+      '"plant-plot"',
+      '"store-food"',
+      '"trade"',
+      '"water-plot"',
     ],
     POLICY_WHY_OUTCOMES: ["...SELECTION_ACTIONS", '"abstained"', '"invalidated"'],
   };

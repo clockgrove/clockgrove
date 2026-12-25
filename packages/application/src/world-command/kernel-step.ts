@@ -3,8 +3,10 @@ import {
   type CommandId,
   decodeAttributionEnvelope,
   decodeOpaqueId,
+  type EventId,
   type RuleFiringId,
   type SimTimeMs,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import {
   createWorldState,
@@ -15,24 +17,29 @@ import {
 } from "@clockgrove/domain";
 import {
   type BeliefPolicy,
-  canonicalBytes,
+  canonicalDocument,
+  characterRooms,
   createDeterministicIdSource,
   emptyVisitorSenses,
   executeWorldKernel,
+  goingAlong,
   type LiveWorld,
+  type PlaceSeeds,
   type RelationshipPolicy,
   resolveLiveDecision,
   restoreNamedRandomState,
   serializeNamedRandomState,
   sha256Hex,
+  type ThingLookup,
   thingsOf,
   type UtilityDecisionResolution,
   versionOf,
   WholeWorldRefused,
   type WorldKernelInput,
+  withAmounts,
 } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "../authority-decision.js";
-import { decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
+import { decodeCanonicalNode } from "../canonical-node.js";
 import { encodeUtilityInputs, routineCognitionReads } from "../decision-cognition-reads.js";
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalDispatchIntent, JournalExecuteRequest } from "../journal.js";
@@ -52,7 +59,7 @@ import {
   changesPossessions,
   everyThing,
   exceedsMobilityCeiling,
-  goneAsPromised,
+  goneTogether,
   outOfReach,
   possessionsAndChanges,
   thingPairs,
@@ -92,6 +99,33 @@ function totalRandomDraws(state: WorldKernelInput["randomState"]): string {
     .toString();
 }
 
+/** Who and what goes along with the character a `character.go` sends; undefined when they cannot. */
+function alongWith(
+  { attribution, payload }: JournalExecuteRequest["command"],
+  thing: ThingLookup,
+  /** The world, or the place of it these seeds name. */
+  read: (seeds: PlaceSeeds) => WorldState,
+  possessions: Parameters<typeof goingAlong>[1]["possessions"],
+  policy: Parameters<typeof goingAlong>[0],
+  amounts: WorldBehaviorPack["policy"]["amounts"],
+) {
+  const { effectiveActorId } = attribution;
+  const { toSpaceId } = payload as { readonly toSpaceId?: SpaceId };
+  const character = effectiveActorId === undefined ? undefined : thing(effectiveActorId);
+  // The kernel says why nobody goes, or nowhere.
+  if (character === undefined || toSpaceId === undefined) return [];
+  // The room, and what anyone in it holds, wherever that is kept.
+  const held = possessions.flatMap(({ objectId, holder }) =>
+    holder.kind === "character" && thing(holder.objectId)?.spaceId === character.spaceId
+      ? [objectId]
+      : [],
+  );
+  const state = read({ things: [character.objectId], named: held });
+  // What it holds may be an amount, which weighs by its units, or one an act made.
+  const map = { ...policy, ...withAmounts(policy, amounts, state) };
+  return goingAlong(map, { state, possessions }, character, toSpaceId);
+}
+
 export function runKernel(
   request: JournalExecuteRequest,
   behavior: WorldBehaviorPack,
@@ -104,7 +138,12 @@ export function runKernel(
     readonly relationships?: RelationshipPolicy;
   },
   learned?: LearnedCognition,
-  ruleFiringId?: RuleFiringId,
+  firing?: {
+    readonly id: RuleFiringId;
+    readonly perceivedEventId: EventId | undefined;
+    readonly spaces: InstalledVisitorPolicy["spaceDefinitions"];
+    readonly facts: InstalledVisitorPolicy["facts"];
+  },
   authoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"],
   previewAccounting = false,
   previewPrefix: readonly unknown[] = [],
@@ -161,19 +200,23 @@ export function runKernel(
       },
     };
   }
-  const run: WorldKernel =
+  /** `trial`: only asks a live world, writing nothing to it. */
+  const run: (...args: [...Parameters<WorldKernel>, trial?: true]) => ReturnType<WorldKernel> =
     world === undefined
-      ? kernel
-      : (input) => {
-          const outcome = executeWorldKernel(input, { mode: "production", live: world });
+      ? (input) => kernel(input)
+      : (input, trial) => {
+          const outcome = executeWorldKernel(input, {
+            mode: "production",
+            live: world,
+            ...(trial ? { trial } : {}),
+          });
           // Only a live world that does not hold its own state is refused there: a defect of the
           // owner's memory, never the command's answer.
           if (!outcome.ok && outcome.error.path.startsWith("options.live"))
             throw new TypeError("the live world refused its own state");
           return outcome;
         };
-  const isRuleCommand =
-    ruleFiringId !== undefined && command.commandId === ruleCommandId(ruleFiringId);
+  const isRuleCommand = firing !== undefined && command.commandId === ruleCommandId(firing.id);
   const bindLockedRevision = isRuleCommand || locked.branchAuthoringAuthorized === true;
   const kernelCommand =
     open?.record.originCommand ??
@@ -234,6 +277,9 @@ export function runKernel(
       // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
       ...(learned === undefined ? {} : { learnedCognition: learned }),
       ...(locked.witnessedLead === undefined ? {} : { witnessedLead: locked.witnessedLead }),
+      ...(firing?.perceivedEventId && { byCharacter: true }),
+      ...(placementPolicy &&
+        firing?.spaces && { rooms: characterRooms(placementPolicy, firing.spaces) }),
       ...outOfReach(
         behavior.policy.utility?.wants,
         (id) =>
@@ -250,29 +296,24 @@ export function runKernel(
   if (open === undefined && runAt !== undefined && runAt > state.simulationTime) {
     // A pure lazy advance probes the span: with only `time.advanced` in it, no boundary lies there
     // and the command's own events carry canonical time to `runAt`.
-    const trial = world?.hold();
-    let probe: ReturnType<WorldKernel>;
-    try {
-      probe = run(
-        inputOf(
-          {
-            ...command,
-            commandId: decodeOpaqueId(`${command.commandId}:time`, "CommandId"),
-            type: "world.advance",
-            expected: { partitionRevision: state.revision },
-            payload: {
-              schemaVersion: 1,
-              targetTime: runAt,
-              ...DUE_WORK_ADVANCE_BUDGET,
-              lazy: true,
-            },
-          } as CommandEnvelope<string, unknown>,
-          state,
-        ),
-      );
-    } finally {
-      trial?.undo();
-    }
+    const probe = run(
+      inputOf(
+        {
+          ...command,
+          commandId: decodeOpaqueId(`${command.commandId}:time`, "CommandId"),
+          type: "world.advance",
+          expected: { partitionRevision: state.revision },
+          payload: {
+            schemaVersion: 1,
+            targetTime: runAt,
+            ...DUE_WORK_ADVANCE_BUDGET,
+            lazy: true,
+          },
+        } as CommandEnvelope<string, unknown>,
+        state,
+      ),
+      true,
+    );
     // Work due by then is pending too, though a lazy advance passes over it: another writer may
     // have left some since `runAt` was decided.
     if (
@@ -293,7 +334,36 @@ export function runKernel(
     const senses = locked.visitorSenses ?? emptyVisitorSenses;
     return runVisit(visit, request, locked, attribution, behavior, state, senses, perception);
   }
-  const input = inputOf(kernelCommand, state);
+  const readPlace = (seeds: PlaceSeeds) => live?.glance(seeds) ?? basis.state();
+  const going =
+    command.type === "character.go" && placementPolicy
+      ? alongWith(
+          command,
+          thingsOf(basis),
+          readPlace,
+          locked.holdings?.possessions ?? [],
+          {
+            ...placementPolicy,
+            ...(firing?.facts && { facts: firing.facts }),
+            spaceDefinitions: firing?.spaces ?? [],
+          },
+          behavior.policy.amounts,
+        )
+      : [];
+  if (going === undefined)
+    return {
+      outcome: "rejected",
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: { code: "precondition-failed", path: "payload.toSpaceId" },
+      },
+    };
+  const input = {
+    ...inputOf(kernelCommand, state),
+    ...(going.length > 0 && { along: going }),
+  };
   // The lazy time probe above never commits its drafts. Only the real command retains inputs.
   const committedInput = locked.physicalBranch
     ? input
@@ -304,10 +374,12 @@ export function runKernel(
       : run(committedInput);
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
-    const reason = describeTendingRefusal(behavior.policy, kernelCommand, {
-      path: String(path),
-      ...(check === undefined ? {} : { check: String(check) }),
-    });
+    const reason = describeTendingRefusal(
+      behavior.policy,
+      kernelCommand,
+      { path: String(path), ...(check === undefined ? {} : { check: String(check) }) },
+      state,
+    );
     return {
       outcome: "rejected",
       events: [],
@@ -369,7 +441,7 @@ export function runKernel(
       return decisions;
     });
   }
-  const judged = goneAsPromised(result.events, () => result.place ?? basis.state());
+  const { gone, walkers } = goneTogether(result.events, () => result.place ?? basis.state());
   const possessionChange =
     locked.holdings?.possessions.length &&
     changesPossessions(
@@ -378,7 +450,7 @@ export function runKernel(
         : possessionsAndChanges(live, world, locked.holdings),
       thingsOf(basis),
       locked.holdings,
-      judged,
+      gone,
       request.command.type === "world.advance",
     );
   if (
@@ -387,7 +459,7 @@ export function runKernel(
       exceedsMobilityCeiling(
         live === undefined ? thingPairs(state, result.state) : changedThings(live),
         placementPolicy,
-        judged,
+        walkers,
       ))
   )
     return {
@@ -406,7 +478,7 @@ export function runKernel(
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
   const events = result.events.map((event, index) =>
-    draftOf(request, attribution, event, index, result.events, ruleFiringId),
+    draftOf(request, attribution, event, index, result.events, firing),
   );
   const dispatches = worldReactionDispatches(request, events);
   const prefixes = previewPrefix as readonly {
@@ -421,6 +493,7 @@ export function runKernel(
     ),
     ...drafts,
   ];
+  const traces = canonicalDocument(retainedDrafts);
   const dispatchCounts = countDispatchIntents(dispatches);
   for (const prefix of prefixes)
     for (const channel of Object.keys(dispatchCounts) as (keyof typeof dispatchCounts)[])
@@ -475,12 +548,10 @@ export function runKernel(
     randomState: serializeNamedRandomState(result.updatedRandomState),
   };
   const commit = live?.encode(beside, unmoved);
-  const next =
-    commit?.state ??
-    encodePartitionState({
-      ...beside,
-      state: unmoved ? locked.document.state : result.state,
-    });
+  const stepped = commit
+    ? undefined
+    : { ...beside, state: unmoved ? locked.document.state : result.state };
+  const next = commit?.state ?? encodePartitionState(stepped!);
   if (!result.complete && result.continuation === undefined) {
     throw new TypeError("an incomplete kernel result omitted its continuation");
   }
@@ -528,11 +599,12 @@ export function runKernel(
         ? { utilityDecisions: encodeUtilityDecisions(result.utilityDecisions) }
         : {}),
       decisionTraces: {
-        drafts: encodeCanonicalNode(retainedDrafts),
-        hash: sha256Hex(canonicalBytes(retainedDrafts)),
+        drafts: traces.node,
+        hash: sha256Hex(traces.bytes),
       },
     },
     state: next,
+    ...(stepped && { after: stepped }),
     ...(commit === undefined ? {} : { rowChanges: commit.rowChanges }),
     schedules: scheduleChanges(locked.schedules, next.schedules),
     continuation,

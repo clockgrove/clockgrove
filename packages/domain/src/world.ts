@@ -1,6 +1,8 @@
 import type {
   AttributionEnvelope,
   BeliefRelation,
+  DeedClaim,
+  DeedKind,
   ObjectId,
   PartitionId,
   PolicyVersionSet,
@@ -62,7 +64,28 @@ import {
 } from "./changesets/relationship.js";
 import type { AuthoredRuleChange } from "./changesets/rule.js";
 import type { InstalledSuccessorPolicy } from "./changesets/successor.js";
-import { type CommonsState, validateCommonsState } from "./commons.js";
+import {
+  type CharacterEventData,
+  type Exchange,
+  reduceCharacterEvent,
+  validateExchanges,
+  withoutExchangesOf,
+} from "./characters.js";
+import {
+  claimOn,
+  endedClaims,
+  tendedClaims,
+  validateWorldClaims,
+  type WorldClaim,
+  withClaims,
+} from "./claims.js";
+import {
+  type CommonsStanding,
+  type CommonsState,
+  createEmptyCommons,
+  endCommonsClaim,
+  validateCommonsState,
+} from "./commons.js";
 import {
   type ContainmentState,
   containmentSchema,
@@ -122,6 +145,7 @@ import type { ContainmentEventData } from "./events/containment-events.js";
 import type { MovementEventData } from "./events/movement-events.js";
 import type { PortalEventData } from "./events/portal-events.js";
 import { worldEventVersion } from "./events/world-events.js";
+import { type GamesState, validateGamesState } from "./games.js";
 import {
   type Elsewhere,
   findLifecycleLife,
@@ -137,7 +161,9 @@ import {
 } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import {
+  endPlotClaim,
   type PlotEventData,
+  type PlotStanding,
   type PlotState,
   type PlotsPolicy,
   validatePlotState,
@@ -201,6 +227,13 @@ import {
   validateUtilityPolicy,
 } from "./utility/utility.js";
 import {
+  type Holder,
+  holderSchema,
+  type VisitorBody,
+  validateVisitorBody,
+  validateVisitorOrder,
+} from "./visitor-body.js";
+import {
   validateWellbeingPolicy,
   validateWellbeingState,
   type WellbeingEntry,
@@ -208,6 +241,7 @@ import {
   type WellbeingPolicy,
   type WellbeingState,
 } from "./wellbeing/wellbeing.js";
+import { isWorkAction, validateWorkPolicy, type WorkActionKind } from "./work.js";
 import {
   type ProcessCommandEventData,
   validateWorldProcesses,
@@ -282,7 +316,8 @@ export interface RoutineAction {
     | "investigate"
     | "leave-den"
     | "return-den"
-    | BeliefActKind;
+    | BeliefActKind
+    | WorkActionKind;
   readonly targetObjectId?: ObjectId;
   /** Exactly with a belief act: the thing it is done to. The target is the place. */
   readonly thingId?: ObjectId;
@@ -329,6 +364,8 @@ export interface WorldEntity {
   readonly resource?: ResourceState;
   /** An act, not the pack, made this amount: it leaves the world once nothing is left of it. */
   readonly made?: true;
+  /** The amount it was first divided from, by any number of divisions: whose that is, this is. */
+  readonly partOf?: ObjectId;
   /** One who left its group: an amount of one, with a name. */
   readonly individual?: IndividualState;
   readonly lifecycle?: LifecycleComponentState;
@@ -336,6 +373,10 @@ export interface WorldEntity {
   readonly personality?: PersonalityState;
   readonly physics?: PhysicsState;
   readonly useCondition?: UseCondition;
+  /** Who holds it. Only the outermost of what is carried has a holder; what is inside has none. */
+  readonly heldBy?: Holder;
+  /** It was lit and not put out since. */
+  readonly burning?: true;
   /** This object is a shelter; `coverRadius` (fixed point) extends it from its own coordinates to everything within that distance. */
   readonly shelter?: Readonly<{ rainProtection: number; coverRadius?: bigint }>;
   /** Protection this object carries itself (a coat); it never makes the object a shelter. */
@@ -372,6 +413,8 @@ export interface WorldNeeds {
 export interface WorldState {
   readonly promises?: readonly WorldPromise[];
   readonly confrontations?: readonly ConfrontationProgress[];
+  /** Characters and players talking with each other; absent while nobody is. */
+  readonly exchanges?: readonly Exchange[];
   /** Resident-owned result text; excluded from physical hashes and public projection. */
   readonly confrontationMemories?: readonly ConfrontationMemory[];
   readonly structuralRelationships?: readonly StructuralRelationship[];
@@ -383,10 +426,16 @@ export interface WorldState {
   readonly boundaryExchanges?: readonly BoundaryExchangeState[];
   /** Present exactly when the policy declares `plots`, in policy order. */
   readonly plots?: readonly PlotState[];
+  /** Claims on plots and commons spaces under a pack's lapse rule; absent when there are none. */
+  readonly claims?: readonly WorldClaim[];
   /** Open trade offers in id order; present exactly when the policy declares `trading`. */
   readonly trades?: readonly TradeOffer[];
   /** Visitor commons facts applied so far; absent until the first fact. */
   readonly commons?: CommonsState;
+  /** Every visitor who joined, in the order of `visitorKey`; absent until the first one does. */
+  readonly visitors?: readonly VisitorBody[];
+  /** The games visitors play here ([games](../docs/games.md)); absent until the first starts. */
+  readonly games?: GamesState;
   readonly schemaVersion: 1;
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
@@ -492,7 +541,9 @@ export type WorldEvent = WorldEventScope &
               payload: Readonly<{
                 recipientId: string;
                 subjectId: string;
-                relation: BeliefRelation;
+                relation: BeliefRelation | DeedKind;
+                /** What the speaker says of the deed `subjectId`, for a kind of deed. */
+                deed?: DeedClaim;
                 /** Exactly with `is-at`: where the subject is said to be. */
                 placeId?: string;
               }>;
@@ -533,6 +584,7 @@ export type WorldEvent = WorldEventScope &
             }>
           | PromiseEventData
           | ConfrontationEventData
+          | CharacterEventData
           | Readonly<{ type: "social.waited"; payload: Readonly<Record<string, never>> }>
           | Readonly<{
               type: "social.refused";
@@ -743,6 +795,8 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
         "decision interval plus timing jitter exceeds simulation-time range",
       );
   }
+  if (policy.utility !== undefined && Object.hasOwn(policy.utility, "work"))
+    validateWorkPolicy(policy.utility.work, policy);
   if (Object.hasOwn(policy, "lifecycle"))
     validateLifecyclePolicy(policy.lifecycle, policy.wellbeing);
   const familySafety = policy.utility?.familySafety;
@@ -800,6 +854,7 @@ function ownCanonicalCollection<K extends "spatialFrames" | "spatialRegions" | "
   return value !== undefined && known.has(value) ? value : undefined;
 }
 
+const validateStateGames: (value: unknown) => void = validateGamesState;
 const validateStateCommons = (value: unknown) => validateCommonsState(value, "state.commons");
 
 function validateOwnedPart<T>(value: T, validate: (value: T) => unknown): void {
@@ -854,14 +909,21 @@ export function validateWorldState(state: WorldState): void {
     }
     validatePromisesAt(state.promises!, state.simulationTime);
   }
+  if (Object.hasOwn(state, "exchanges")) validateOwnedPart(state.exchanges, validateExchanges);
   if (Object.hasOwn(state, "confrontations")) validateConfrontationState(state.confrontations);
   if (Object.hasOwn(state, "confrontationMemories"))
     validateConfrontationMemories(state.confrontationMemories);
   if (Object.hasOwn(state, "boundaryExchanges"))
     validateOwnedPart(state.boundaryExchanges, validateBoundaryExchangeState);
   if (Object.hasOwn(state, "plots")) validateOwnedPart(state.plots, validatePlotState);
+  if (Object.hasOwn(state, "claims")) validateOwnedPart(state.claims, validateWorldClaims);
   if (Object.hasOwn(state, "trades")) validateOwnedPart(state.trades, validateTradeState);
   if (Object.hasOwn(state, "commons")) validateOwnedPart(state.commons, validateStateCommons);
+  if (Object.hasOwn(state, "visitors")) {
+    for (const body of state.visitors!) validateOwnedPart(body, validateVisitorBody);
+    validateOwnedPart(state.visitors!, validateVisitorOrder);
+  }
+  if (Object.hasOwn(state, "games")) validateOwnedPart(state.games, validateStateGames);
   if (Object.hasOwn(state, "processes"))
     validateOwnedPart(state.processes, validateWorldProcessState);
   if (Object.hasOwn(state, "surfaces")) validateOwnedPart(state.surfaces, validateSurfaceState);
@@ -1030,6 +1092,11 @@ function validateEntityShape(state: WorldState, entity: WorldEntity): SpatialFra
   if (entity.resource !== undefined) validateOwnedPart(entity.resource, resourceSchema.parse);
   if (entity.made !== undefined && (entity.made !== true || entity.resource === undefined))
     throw new DomainValidationError("entity.made", "only an amount is made by an act");
+  if (entity.partOf !== undefined) {
+    requireName(entity.partOf, "entity.partOf");
+    if (entity.made !== true)
+      throw new DomainValidationError("entity.partOf", "only an act divides an amount");
+  }
   if (entity.individual !== undefined) {
     validateOwnedPart(entity.individual, individualSchema.parse);
     if ((entity.resource?.quantity ?? 2) > 1)
@@ -1052,6 +1119,9 @@ function validateEntityShape(state: WorldState, entity: WorldEntity): SpatialFra
     validateOwnedPart(entity.personality, personalitySchema.parse);
   if (entity.useCondition !== undefined)
     validateOwnedPart(entity.useCondition, useConditionSchema.parse);
+  if (entity.heldBy !== undefined) validateOwnedPart(entity.heldBy, holderSchema.parse);
+  if (entity.burning !== undefined && entity.burning !== true)
+    throw new DomainValidationError("entity.burning", "must be true or absent");
   if (entity.physics !== undefined) validateOwnedPart(entity.physics, physicsSchema.parse);
   if (entity.scriptedConversationLines !== undefined)
     conversationModeSchema.parse({
@@ -1179,6 +1249,14 @@ const STATE_PARTS: Partial<Record<keyof WorldState, StatePart>> = {
     64,
   ),
   plots: statePart(validatePlotState, (r: PlotState) => r.plotId, 64),
+  claims: statePart(
+    // The records that changed: none, when a claim only ended.
+    (changed) => {
+      if (!Array.isArray(changed) || changed.length > 0) validateWorldClaims(changed);
+    },
+    (r: WorldClaim) => `${r.place}\u0000${r.id}`,
+    Number.POSITIVE_INFINITY,
+  ),
   trades: statePart(validateTradeState, (r: TradeOffer) => r.tradeId, MAX_OPEN_TRADES),
   processes: statePart(validateWorldProcessState, (r: WorldProcessState) => r.processId, 64),
   surfaces: statePart(
@@ -1190,6 +1268,15 @@ const STATE_PARTS: Partial<Record<keyof WorldState, StatePart>> = {
   ecology: statePart(validateEcologyState, byObjectId, MAX_ECOLOGY_ENTRIES),
   wellbeing: statePart(validateWellbeingState, byObjectId, LIFECYCLE_MAX_ENTRIES),
   lifecycle: statePart(validateLifecycleState, byObjectId, LIFECYCLE_MAX_ENTRIES),
+  exchanges: statePart(
+    // When one ends, none of those left has changed.
+    (changed) => {
+      if (Array.isArray(changed) ? changed.length > 0 : changed !== undefined)
+        validateExchanges(changed);
+    },
+    ({ actorId, personaId }: Exchange) => `${actorId}\u0000${personaId}`,
+    Number.POSITIVE_INFINITY,
+  ),
 };
 
 /**
@@ -1289,7 +1376,6 @@ const FIXED_KEYS = [
   "partitionId",
   "spatialFrames",
   "anchorGraphs",
-  "commons",
   "scriptedCognition",
 ] as const satisfies readonly (keyof WorldState)[];
 const CHANGED_KEYS: ReadonlySet<string> = new Set<keyof WorldState>([
@@ -1303,6 +1389,7 @@ const CHANGED_KEYS: ReadonlySet<string> = new Set<keyof WorldState>([
   "spatialRegions",
   "entities",
   "environment",
+  "commons",
   ...(Object.keys(STATE_PARTS) as (keyof WorldState)[]),
 ]);
 
@@ -1316,6 +1403,7 @@ function validateChange(before: WorldState, next: WorldState, changes: EntityCha
     requireBasisPoints(next.weather.rainIntensity, "state.weather.rainIntensity");
   if (next.environment !== before.environment)
     validateOwnedPart(next.environment, validateEnvironmentState);
+  if (next.commons !== before.commons) validateOwnedPart(next.commons, validateStateCommons);
   if (next.promises !== before.promises || next.simulationTime !== before.simulationTime) {
     const held = new Set(before.promises);
     const added = (next.promises ?? []).filter((promise) => !held.has(promise));
@@ -1328,7 +1416,9 @@ function validateChange(before: WorldState, next: WorldState, changes: EntityCha
     validatePromisesAt(next.promises ?? [], next.simulationTime);
   }
   for (const [key, part] of Object.entries(STATE_PARTS) as [keyof WorldState, StatePart][])
-    if (next[key] !== before[key]) validateChangedPart(before[key], next[key], part);
+    if (next[key] !== before[key] && Object.hasOwn(next, key))
+      validateChangedPart(before[key], next[key], part);
+  if (next.claims?.length === 0) validateWorldClaims(next.claims);
   if (next.structuralRelationships !== before.structuralRelationships) {
     const held = new Set(before.structuralRelationships);
     const rows = next.structuralRelationships ?? [];
@@ -1409,7 +1499,10 @@ function nextWorldState(before: WorldState, candidate: WorldState): WorldState {
         !CHANGED_KEYS.has(key) &&
         copied[key as keyof WorldState] !== before[key as keyof WorldState],
     ) ||
-    Object.keys(before).some((key) => !Object.hasOwn(copied, key))
+    // The last exchange to end, and the last claim, take their field with them.
+    Object.keys(before).some(
+      (key) => key !== "exchanges" && key !== "claims" && !Object.hasOwn(copied, key),
+    )
   )
     return createWorldState(copied);
   const { changes } = own;
@@ -1534,6 +1627,15 @@ export function reducePlaceEvent(
     case "confrontation.opened":
     case "confrontation.resolved":
       return nextWorldState(state, { ...advanced, ...reduceConfrontation(state, event) });
+    case "character.turned":
+    case "character.called":
+    case "character.left":
+    case "character.arrived":
+    case "exchange.opened":
+    case "exchange.ended": {
+      const { exchanges: _exchanges, ...rest } = advanced;
+      return nextWorldState(state, { ...rest, ...reduceCharacterEvent(state, event) });
+    }
     case "asset.unbound": {
       const existing = state.assetBindings ?? [];
       const bindings = existing.filter((item) => item.bindingId !== event.payload.bindingId);
@@ -1771,11 +1873,11 @@ export function reducePlaceEvent(
     case "trade.offered": {
       const payload = event.payload;
       requireEntity(state, payload.actorId as ObjectId);
-      requireEntity(state, payload.toActorId as ObjectId);
+      if ("toActorId" in payload) requireEntity(state, payload.toActorId as ObjectId);
       if (
         state.trades === undefined ||
         state.trades.some((entry) => entry.tradeId === payload.tradeId) ||
-        payload.actorId === payload.toActorId ||
+        ("toActorId" in payload && payload.actorId === payload.toActorId) ||
         event.attribution.effectiveActorId !== payload.actorId
       )
         throw new DomainValidationError("event.tradeId", "invalid trade offer");
@@ -1784,10 +1886,11 @@ export function reducePlaceEvent(
       return nextWorldState(state, { ...advanced, trades });
     }
     case "trade.settled":
+    case "trade.declined":
     case "trade.withdrawn": {
       const payload = event.payload;
       const open = state.trades?.find((entry) => entry.tradeId === payload.tradeId);
-      const settled = event.type === "trade.settled" ? event.payload : undefined;
+      const settled = event.type === "trade.withdrawn" ? undefined : event.payload;
       const party =
         settled === undefined
           ? open !== undefined && "actorId" in open && open.actorId === payload.actorId
@@ -1819,6 +1922,67 @@ export function reducePlaceEvent(
       const plots = state.plots!.map((entry) => (entry === cursor ? { ...entry, grants } : entry));
       validatePlotState(plots);
       return nextWorldState(state, { ...advanced, plots });
+    }
+    case "plot.claimed": {
+      const { plotId, actorId } = event.payload;
+      const cursor = state.plots?.find((entry) => entry.plotId === plotId);
+      requireEntity(state, actorId);
+      if (cursor === undefined || cursor.holderPersonaId || cursor.holderActorId)
+        throw new DomainValidationError("event.plotId", "invalid plot claim");
+      const plots = state.plots!.map((entry) =>
+        entry === cursor ? { ...entry, holderActorId: actorId } : entry,
+      );
+      validatePlotState(plots);
+      return nextWorldState(state, { ...advanced, plots });
+    }
+    case "claim.tended": {
+      const { plotId, actorId, act, ...term } = event.payload;
+      if (state.plots?.some((entry) => entry.plotId === plotId) !== true)
+        throw new DomainValidationError("event.plotId", "invalid tended claim");
+      const tended = { tendedAt: event.simulationTime, tendedBy: actorId, act };
+      return nextWorldState(
+        state,
+        withClaims(
+          advanced,
+          tendedClaims(state.claims, { place: "plot", id: plotId, ...tended }, term),
+        ),
+      );
+    }
+    case "plot.released":
+    case "claim.lapsed": {
+      const payload = event.payload;
+      if (event.type === "claim.lapsed") {
+        const lapsed = event.payload;
+        const id = lapsed.place === "plot" ? lapsed.plotId : lapsed.spaceId;
+        const claim = claimOn(state, lapsed.place, id);
+        if (
+          claim === undefined ||
+          claim.deadline > event.simulationTime ||
+          claim.tendedAt !== lapsed.tendedAt ||
+          claim.tendedBy !== lapsed.tendedBy ||
+          claim.act !== lapsed.act
+        )
+          throw new DomainValidationError("event.payload", "only an untended claim lapses");
+        if (lapsed.place === "space")
+          return nextWorldState(state, {
+            ...withClaims(advanced, endedClaims(state.claims, "space", id)),
+            commons: endCommonsClaim(
+              state.commons ?? createEmptyCommons(),
+              id,
+              lapsed.standing as CommonsStanding,
+            ),
+          });
+      }
+      const { plotId, objectId, standing, lost } = payload as Extract<
+        typeof payload,
+        { plotId: string }
+      >;
+      const food = findEntity(state.entities, objectId)?.resource?.quantity;
+      if ((lost?.quantity ?? 0) !== (standing === "restarts" ? (food ?? 0) : 0))
+        throw new DomainValidationError("event.lost", "a restarted crop loses all its food");
+      const ended = endPlotClaim(advanced, plotId, objectId, standing as PlotStanding);
+      validatePlotState(ended.plots);
+      return nextWorldState(state, ended);
     }
     case "plot.watered": {
       const payload = event.payload;
@@ -2113,7 +2277,7 @@ export function reducePlaceEvent(
         ],
       ]);
       return nextWorldState(state, {
-        ...advanced,
+        ...withoutExchangesOf(advanced, entity.objectId),
         entities: retired,
         ...withEcology(
           settleArrivals(state.ecology, state.entities, retired, event.simulationTime),
@@ -2882,7 +3046,7 @@ export function applyLifecycleDeath(
   if (lost && (entity.resource?.kind !== lost.kind || entity.resource.quantity !== lost.quantity))
     throw new DomainValidationError("event.lost", "a group dies whole");
   return nextWorldState(checked, {
-    ...state,
+    ...withoutExchangesOf(state, payload.objectId),
     entities: withEntities(releaseHeld(state.entities, entity), [
       [
         entity.objectId,
@@ -3080,7 +3244,21 @@ function validateAction(state: WorldState, entity: WorldEntity, action: RoutineA
         "action.targetObjectId",
         "routine destination must be a non-actor object in the same frame",
       );
-  } else if (["stay", "rest", "groom", "play"].includes(action.kind)) {
+  } else if (isWorkAction(action.kind) && action.kind !== "trade") {
+    if (action.targetObjectId === undefined)
+      throw new DomainValidationError("action.targetObjectId", "work names what it is done to");
+    const target = requireEntity(state, action.targetObjectId);
+    const kind = action.kind === "draw-water" ? "water" : "food";
+    if (
+      target.needs !== undefined ||
+      target.spaceId !== entity.spaceId ||
+      target.resource?.kind !== kind
+    )
+      throw new DomainValidationError(
+        "action.targetObjectId",
+        `${action.kind} must reference a ${kind} holder in the same space`,
+      );
+  } else if (["stay", "rest", "groom", "play", "trade"].includes(action.kind)) {
     if (action.targetObjectId !== undefined)
       throw new DomainValidationError(
         "action.targetObjectId",

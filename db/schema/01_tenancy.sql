@@ -126,6 +126,14 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+-- The privacy classes `privacy_allows` allows, for a check that asks once a statement.
+CREATE FUNCTION clockgrove.runtime_privacy_classes() RETURNS text[]
+    LANGUAGE sql STABLE PARALLEL SAFE
+    AS $$
+  SELECT array_agg(category) FROM unnest(ARRAY['public_scene', 'private_cognition', 'conversation',
+    'credential', 'operator_evidence']) AS category WHERE clockgrove.privacy_allows(category)
+$$;
+
 CREATE FUNCTION clockgrove.runtime_can_access(row_tenant_id text, category text) RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
@@ -423,6 +431,8 @@ GRANT ALL ON FUNCTION clockgrove.privacy_allows(category text) TO clockgrove_run
 GRANT ALL ON FUNCTION clockgrove.runtime_can_access(row_tenant_id text, category text) TO clockgrove_runtime;
 
 GRANT ALL ON FUNCTION clockgrove.runtime_principal_id() TO clockgrove_runtime;
+
+GRANT ALL ON FUNCTION clockgrove.runtime_privacy_classes() TO clockgrove_runtime;
 
 GRANT ALL ON FUNCTION clockgrove.runtime_tenant_id() TO clockgrove_runtime;
 

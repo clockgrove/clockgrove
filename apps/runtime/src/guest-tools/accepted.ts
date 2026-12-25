@@ -1,0 +1,33 @@
+import { type Fields, message } from "./schema.js";
+
+/** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
+export class SharedRefusal extends Error {
+  constructor(readonly body: Fields) {
+    super("shared play refused");
+  }
+}
+
+/** An answer's body: its JSON, or its text when it is none. */
+export async function parsed(response: Response): Promise<unknown> {
+  const raw = await response.text();
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** The world's answer, or its refusal as the tool's. */
+export async function accepted(response: Response): Promise<Fields> {
+  const { ok, status } = response;
+  const body = await parsed(response);
+  const value = message(body);
+  if (ok && value !== undefined) return value;
+  throw new SharedRefusal({
+    ok: false,
+    status,
+    error: value?.error ?? value?.code ?? body,
+    ...(typeof value?.category === "string" && { category: value.category }),
+    ...(value?.reason !== undefined && { reason: value.reason }),
+  });
+}

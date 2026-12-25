@@ -139,3 +139,32 @@ export function heldBy(
   }
   return ancestor?.objectId === actorId && active(holder!) ? holder : undefined;
 }
+/**
+ * The first object of `kind`, by id, that `actorId` carries, at any depth; never a plant. A
+ * grower's can and basket.
+ */
+export function carriedHolder(
+  state: WorldState,
+  actorId: string,
+  kind: "food" | "water",
+): string | undefined {
+  const byId = new Map<string, WorldEntity>(state.entities.map((entry) => [entry.objectId, entry]));
+  const plants = new Set<string>(state.ecology?.plants.map((entry) => entry.objectId));
+  const carried = (entry: WorldEntity): boolean => {
+    const seen = new Set<string>();
+    let at: WorldEntity | undefined = entry;
+    while (at !== undefined && active(at) && !seen.has(at.objectId)) {
+      seen.add(at.objectId);
+      const container: string | undefined = at.containment?.containerId;
+      if (container === actorId) return true;
+      at = byId.get(container ?? "");
+    }
+    return false;
+  };
+  return state.entities
+    .filter(
+      (entry) => entry.resource?.kind === kind && !plants.has(entry.objectId) && carried(entry),
+    )
+    .map((entry) => entry.objectId as string)
+    .sort()[0];
+}

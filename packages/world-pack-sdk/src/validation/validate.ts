@@ -2,12 +2,16 @@ import {
   CONSOLIDATION_POLICY_TYPE,
   ConsolidationPolicyError,
   ContractDecodeError,
+  DEED_POLICY_TYPE,
   DISCLOSURE_POLICY_TYPE,
   decodeConsolidationPolicy,
+  decodeDeedPolicy,
   decodeDisclosurePolicy,
   decodeExternalObservationPolicy,
+  decodeGuessRules,
   decodeOpaqueId,
   EXTERNAL_OBSERVATION_POLICY_TYPE,
+  GUESS_PARTS,
   MAX_DOCUMENT_OCTETS,
   type SimTimeMs,
 } from "@clockgrove/contracts";
@@ -399,7 +403,7 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
   const record = exact(
     value,
     ["type", "schemaVersion", "actors", "modality", "modalities", "policy"],
-    ["resourceModalities"],
+    ["knownSounds", "resourceModalities"],
     loc,
     "INVALID_POLICY",
   );
@@ -418,6 +422,20 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
     if (seen.has(actor)) bad(at, "duplicate actor id");
     seen.add(actor);
   });
+  if (Object.hasOwn(record, "knownSounds")) {
+    const known = record.knownSounds;
+    if (!isRecord(known)) return bad("knownSounds", "expected an object of actor id to actor ids");
+    for (const [actor, sounds] of Object.entries(known)) {
+      const at = `knownSounds[${JSON.stringify(actor)}]`;
+      if (!seen.has(actor)) bad(at, "expected one of the policy's actors");
+      if (
+        !Array.isArray(sounds) ||
+        !sounds.every((id) => typeof id === "string" && actorIds.has(id)) ||
+        new Set(sounds).size !== sounds.length
+      )
+        bad(at, "expected a list of unique actors declared by the pack");
+    }
+  }
   if (Object.hasOwn(record, "resourceModalities")) {
     const list = record.resourceModalities;
     if (
@@ -478,6 +496,30 @@ const BELIEF_POLICY_BASIS_POINTS = [
   "assumedFreshness",
 ];
 
+/** Everyone and everything a rule names must be the pack's. */
+function checkGuesses(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+  try {
+    decodeGuessRules(value, loc).forEach((rule, index) => {
+      const known = (id: unknown, path: string) => {
+        if (typeof id === "string" && !actorIds.has(id))
+          fail("INVALID_POLICY", `${loc}[${index}].${path}`, "unknown object");
+      };
+      rule.actorIds.forEach((id, at) => {
+        known(id, `actorIds[${at}]`);
+      });
+      for (const part of GUESS_PARTS)
+        rule.when.forEach((premise, at) => {
+          known(premise[part], `when[${at}].${part}`);
+        });
+      known(rule.conclude.subjectId, "conclude.subjectId");
+      known(rule.conclude.placeId, "conclude.placeId");
+    });
+  } catch (error) {
+    if (!(error instanceof ContractDecodeError)) throw error;
+    fail("INVALID_POLICY", error.path, error.message);
+  }
+}
+
 /** Validation only: structural. The kernel's `decodeBeliefPolicy` decodes it at use. */
 function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
   const record = exact(
@@ -490,12 +532,13 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
       "bindingLifetime",
       ...BELIEF_POLICY_BASIS_POINTS,
     ],
-    ["policyShadowSampleBp"],
+    ["policyShadowSampleBp", "guesses"],
     loc,
     "INVALID_POLICY",
   );
   const bad = (field: string, message: string) =>
     fail("INVALID_POLICY", `${loc}.${field}`, message);
+  if (record.guesses !== undefined) checkGuesses(record.guesses, actorIds, `${loc}.guesses`);
   if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
   if (record.learning !== "on" && record.learning !== "off")
     bad("learning", 'expected "on" or "off"');
@@ -550,6 +593,21 @@ function checkDisclosurePolicy(value: unknown, actorIds: ReadonlySet<string>, lo
             );
         });
       });
+    });
+  } catch (error) {
+    if (!(error instanceof ContractDecodeError)) throw error;
+    fail("INVALID_POLICY", error.path, error.message);
+  }
+}
+
+/** Every thing named must be the pack's, and every owner one of its characters. */
+function checkDeedPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+  try {
+    const { owners } = decodeDeedPolicy(value, loc);
+    Object.entries(owners).forEach(([objectId, ownerId], index) => {
+      for (const [member, id] of Object.entries({ objectId, ownerId }))
+        if (!actorIds.has(id))
+          fail("INVALID_POLICY", `${loc}.belongings[${index}].${member}`, "unknown object");
     });
   } catch (error) {
     if (!(error instanceof ContractDecodeError)) throw error;
@@ -926,6 +984,7 @@ export async function validateWorldPackSource(
   let materialityPolicySeen = false;
   let consolidationPolicySeen = false;
   let disclosurePolicySeen = false;
+  let deedPolicySeen = false;
   let externalObservationPolicySeen = false;
   let graphExtractionPolicySeen = false;
   let visitorPolicySeen = false;
@@ -1017,6 +1076,12 @@ export async function validateWorldPackSource(
         fail("DUPLICATE_POLICY", policy.loc, "at most one disclosure policy");
       disclosurePolicySeen = true;
       checkDisclosurePolicy(decoded, actorIds, policy.loc);
+      return;
+    }
+    if (isRecord(decoded) && decoded.type === DEED_POLICY_TYPE) {
+      if (deedPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one deed policy");
+      deedPolicySeen = true;
+      checkDeedPolicy(decoded, actorIds, policy.loc);
       return;
     }
     if (isRecord(decoded) && decoded.type === "clockgrove.graph-extraction-policy") {
@@ -1194,7 +1259,7 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${CRISIS_REFERRAL_POLICY_TYPE}, ${AI_DISCLOSURE_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE}, ${VISITOR_POLICY_TYPE}, ${WORLD_GENERATOR_TYPE} and clockgrove.death-policy policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${CRISIS_REFERRAL_POLICY_TYPE}, ${AI_DISCLOSURE_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${DEED_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE}, ${VISITOR_POLICY_TYPE}, ${WORLD_GENERATOR_TYPE} and clockgrove.death-policy policies are supported`,
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));
@@ -1228,11 +1293,21 @@ export async function validateWorldPackSource(
     .map((item) => ({
       rule: parseRule(decode(item), item.entry, item.loc, ports.commandCatalog),
       entry: item.entry,
+      loc: item.loc,
     }))
     .sort(
       (left, right) =>
         compareText(left.rule.id, right.rule.id) || left.rule.version - right.rule.version,
     );
+  // A character perceives only as the perception policy's actor, so another's rule would never fire.
+  const perceivers = (perceptionPolicy?.actors ?? []) as readonly unknown[];
+  for (const { rule, loc } of ruleList)
+    if (rule.trigger.kind === "perception" && !perceivers.includes(rule.trigger.characterId))
+      fail(
+        "INVALID_RULE",
+        `${loc}#rule.trigger.characterId`,
+        "expected an actor of the pack's perception policy",
+      );
 
   const migrations = checkMigrationChains(
     migrationRefs.map((item) =>

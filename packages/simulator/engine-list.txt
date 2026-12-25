@@ -5,6 +5,9 @@ command amount.make 1
 command amount.settle 1
 command amount.single 1
 command boundary.exchange 1
+command character.call 1
+command character.go 1
+command character.turn 1
 command confrontation.act 1
 command confrontation.start 1
 command containment.put 1
@@ -17,10 +20,12 @@ command object.create 1
 command object.give 1
 command object.move_within_space 1
 command object.retire 1
+command plot.claim 1
 command plot.clear 1
 command plot.grant 1
 command plot.harvest 1
 command plot.plant 1
+command plot.release 1
 command plot.water 1
 command portal.close 1
 command portal.open 1
@@ -44,6 +49,7 @@ command social.wait 1
 command surface.interact 1
 command surface.repair 1
 command trade.accept 1
+command trade.decline 1
 command trade.offer 1
 command trade.withdraw 1
 command water.draw 1
@@ -88,6 +94,12 @@ event asset.unbound 1
 event belief.acted 1
 event boundary.departed 1
 event boundary.returned 1
+event character.arrived 1
+event character.called 1
+event character.left 1
+event character.turned 1
+event claim.lapsed 1
+event claim.tended 1
 event comfort.changed 1
 event component.authored 1
 event confrontation.opened 1
@@ -99,6 +111,8 @@ event containment.transferred 1
 event entity.relocated 1
 event entity.retyped 1
 event environment.phase-changed 1
+event exchange.ended 1
+event exchange.opened 1
 event exposure.threshold-crossed 1
 event growth.integrated 1
 event growth.stage-changed 1
@@ -124,9 +138,11 @@ event needs.threshold-crossed 1
 event object.created 1
 event object.retired 1
 event object.settled 1
+event plot.claimed 1
 event plot.cleared 1
 event plot.granted 1
 event plot.planted 1
+event plot.released 1
 event plot.seeds-gathered 1
 event plot.watered 1
 event policy.successor-referenced 1
@@ -165,6 +181,7 @@ event surface.carried-drained 1
 event surface.interacted 1
 event surface.repaired 1
 event time.advanced 1
+event trade.declined 1
 event trade.offered 1
 event trade.settled 1
 event trade.withdrawn 1
@@ -181,6 +198,12 @@ reducer asset.unbound 1
 reducer belief.acted 1
 reducer boundary.departed 1
 reducer boundary.returned 1
+reducer character.arrived 1
+reducer character.called 1
+reducer character.left 1
+reducer character.turned 1
+reducer claim.lapsed 1
+reducer claim.tended 1
 reducer comfort.changed 1
 reducer component.authored 1
 reducer confrontation.opened 1
@@ -192,6 +215,8 @@ reducer containment.transferred 1
 reducer entity.relocated 1
 reducer entity.retyped 1
 reducer environment.phase-changed 1
+reducer exchange.ended 1
+reducer exchange.opened 1
 reducer exposure.threshold-crossed 1
 reducer growth.integrated 1
 reducer growth.stage-changed 1
@@ -217,9 +242,11 @@ reducer needs.threshold-crossed 1
 reducer object.created 1
 reducer object.retired 1
 reducer object.settled 1
+reducer plot.claimed 1
 reducer plot.cleared 1
 reducer plot.granted 1
 reducer plot.planted 1
+reducer plot.released 1
 reducer plot.seeds-gathered 1
 reducer plot.watered 1
 reducer policy.successor-referenced 1
@@ -258,6 +285,7 @@ reducer surface.carried-drained 1
 reducer surface.interacted 1
 reducer surface.repaired 1
 reducer time.advanced 1
+reducer trade.declined 1
 reducer trade.offered 1
 reducer trade.settled 1
 reducer trade.withdrawn 1

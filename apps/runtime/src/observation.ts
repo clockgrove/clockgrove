@@ -297,21 +297,23 @@ export class PostgreSqlLivingSceneReader {
       return { scene: livingSceneOf(scope, state), stored, authorization };
 
     const { worldMembershipId, personaId, callerKind, authentication } = context;
-    const { senses, anchor, possessions } =
-      (worldMembershipId && personaId
+    const seen =
+      worldMembershipId && personaId
         ? await this.reader
-            .sceneVisitor(
+            .visitorView(
               { ...authorization, callerKind, authentication },
               { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
-              stored.coveredHeadSequence,
+              stored,
             )
             .catch((error: unknown) => {
               if (error instanceof AuthorizationRefusedError) return undefined;
               throw error;
             })
-        : undefined) ?? {};
-    const observer = personaId && senses ? { personaId, senses } : undefined;
-    const view = lookAsVisitor(policy, anchor ?? scope.spaceId, state, possessions, observer);
+        : undefined;
+    const possessions = seen?.possessions;
+    const observer = personaId && seen ? { personaId, senses: seen.senses } : undefined;
+    const anchor = seen?.body?.spaceId ?? scope.spaceId;
+    const view = lookAsVisitor(policy, anchor, state, possessions, observer);
     const held = new Set(possessions?.map((item) => item.objectId));
     const visible = new Set(
       view.ok && view.spaceId === scope.spaceId ? view.entities.map((item) => item.id) : [],
@@ -500,6 +502,8 @@ export function feedSentence(
           : `${who} reached its ${str("stageName")} stage.`;
       case "movement.completed":
         return who === undefined ? undefined : `${who} arrived.`;
+      case "character.arrived":
+        return who === undefined ? undefined : `${who} came in.`;
       case "movement.portal-crossed":
         return who === undefined || named("portalId") === undefined
           ? undefined

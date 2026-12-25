@@ -1,13 +1,10 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: Two visitors divide, give, trade and join what comes in amounts, and what each then
-//   holds is alike on today's journal and on a place's memory, and read back from either
+//   holds, and every event of it, is alike on today's journal and on a place's memory
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import {
-  currentVisitorView,
-  PostgreSqlPlaceJournal,
-  PostgreSqlWorldOwnerReader,
-} from "@clockgrove/persistence";
+import { visitorsOf } from "@clockgrove/kernel";
+import { PostgreSqlPlaceJournal, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
@@ -84,7 +81,7 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
   );
   for (const { personaId } of [reader, alice]) {
     const installed = { policy: { spaces: [], entities: [] } };
-    const read = { state, personaId, installed, resources: { resources: [] } };
+    const read = { state, personaId, installed, sight: {}, resources: { resources: [] } };
     const named = { ...read, personaName: (id: string) => id };
     expect(await readVisitorPlot({} as never, named as never, {})).toMatchObject({
       plot: null,
@@ -96,41 +93,60 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
     eventCount: 3,
   });
 
-  // Read back from the rows, by the visitor's own hands.
-  const through = BigInt(
-    await sql("SELECT covered_head_sequence FROM clockgrove.partition_states"),
+  await change(reader, {
+    kind: "trade-offer",
+    to: alice.personaId,
+    give: "log",
+    giveQuantity: 1,
+    want: "coin",
+    wantQuantity: 1,
+  });
+  const unwanted = await sql(
+    `SELECT payload#>>'{fact,offer,tradeId}' FROM clockgrove.events
+      WHERE payload#>>'{fact,action}'='trade-offer' ORDER BY partition_sequence DESC LIMIT 1`,
   );
+  expect(await change(alice, { kind: "trade-decline", tradeId: unwanted })).toMatchObject(
+    committed,
+  );
+
+  // Read back from the rows, by the visitor's own hands.
   return withClient(fixture.environment, async (client) => {
     const owner = await new PostgreSqlWorldOwnerReader(client).hydrate(authorization, scope);
     const amounts = new Map(
       owner.document.state.entities.map(({ objectId, resource }) => [objectId, resource]),
     );
-    const held = async (who: typeof reader) => {
-      const by = { ...authorization, principalId: who.principalId };
-      const view = await currentVisitorView(client, by, { ...scope, ...who }, through);
-      return view.possessions
-        .flatMap(({ objectId, holder }) => {
+    const held = ({ personaId }: typeof reader) =>
+      visitorsOf(owner.document.state)
+        .heldBy([personaId])
+        .map(({ objectId }) => {
           const amount = amounts.get(objectId);
-          return holder.kind === "persona" && holder.personaId === who.personaId
-            ? [`${amount?.quantity} ${amount?.kind}`]
-            : [];
+          return `${amount?.quantity} ${amount?.kind}`;
         })
         .sort();
-    };
-    return { reader: await held(reader), alice: await held(alice) };
+    const events = await sql(
+      `SELECT jsonb_agg(jsonb_build_array(command_id,event_type,payload) ORDER BY partition_sequence)
+        FROM clockgrove.events`,
+    );
+    return { hands: { reader: held(reader), alice: held(alice) }, events };
   });
 }
 
 it("keeps what visitors divide, give, trade and join, on the rows and in a place's memory", async () => {
   const hands = { reader: ["10 log", "5 coin"], alice: ["3 log", "7 coin", "7 log"] };
+  let events = "";
   await withDisposableDatabase(async (rows: DatabaseFixture) => {
-    expect(await play(rows, await visitorFixture(rows, "amounts"))).toEqual(hands);
+    const played = await play(rows, await visitorFixture(rows, "amounts"));
+    expect(played.hands).toEqual(hands);
+    events = played.events;
   });
   await withDisposableDatabase(async (memory: DatabaseFixture) => {
     const world = await visitorFixture(memory, "amounts");
     await withClient(memory.environment, async (client) => {
       const journal = new PostgreSqlPlaceJournal(client, { ownerGeneration: 0n });
-      expect(await play(memory, world, journal)).toEqual(hands);
+      const played = await play(memory, world, journal);
+      expect(played.hands).toEqual(hands);
+      expect(JSON.parse(played.events)).toEqual(JSON.parse(events));
+      expect(journal.actsWritten).toBeGreaterThan(10);
     });
   });
 });

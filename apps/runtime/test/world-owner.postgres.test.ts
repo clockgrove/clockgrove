@@ -532,9 +532,12 @@ describe("authenticated native physical owner", () => {
             "SELECT string_agg(command_id,',' ORDER BY (result->>'revision')::bigint) FROM clockgrove.command_receipts WHERE command_id IN ('native-cancelled-response','native-after-cancellation')",
           ),
         ).toBe("native-cancelled-response,native-after-cancellation");
-        expect(
-          await sql("SELECT count(*) FROM pg_stat_activity WHERE usename='clockgrove_runtime'"),
-        ).toBe("0");
+        // None is stranded: a place's write connection closes a second after its last batch.
+        await waitForOwnerSql(
+          sql,
+          "SELECT count(*) FROM pg_stat_activity WHERE usename='clockgrove_runtime'",
+          "0",
+        );
         await sql(
           "DROP TRIGGER native_order ON clockgrove.partition_states; DROP FUNCTION clockgrove.native_order()",
         );

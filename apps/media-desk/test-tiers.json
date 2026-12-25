@@ -59,10 +59,10 @@
     "seconds": 2,
     "claim": "On the visitor fixture world a real Settings read gates each media kind by the world, the token's grant, what the app presents and the desk's budget, naming the first that fails; a switch of app shows on the next read, and the desk draws and spends nothing without the world's pass or past the budget."
   },
-  "test/upload-page.journey.test.ts": {
+  "test/intake-answers.journey.test.ts": {
     "tier": 0,
     "seconds": 1.5,
-    "claim": "The upload page serves only its own files with no tracking, labelled native controls and a live status, says in plain words where the file goes, who sees it and how its check went, and keeps a page upload's answer, an author's filter refusal among them, for its own world and player only while the link works once."
+    "claim": "The desk's intake opens only to its world's one-use intake request, never to a pass or another request, and no page or upload route is left; each answer, an author's filter refusal among them, is kept for its own world and player only until it expires or its item is erased."
   },
   "test/making.journey.test.ts": {
     "tier": 0,

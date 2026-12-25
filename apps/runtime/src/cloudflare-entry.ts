@@ -65,7 +65,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { isBuiltInKind } from "@clockgrove/domain";
-import { sha256Hex } from "@clockgrove/kernel";
+import { sha256Hex, visitorsOf } from "@clockgrove/kernel";
 import type { DecisionAdapter, RouteAdapter } from "@clockgrove/model-gateway";
 import {
   AiSdkEmbeddingAdapter,
@@ -81,15 +81,16 @@ import {
   controlPreviewRun,
   conversationMessageLimit,
   currentTrace,
-  currentVisitorTransition,
   deletableMedia,
   deleteExpiredObjects,
+  dropMediaWriting,
   type EffectIntentMetadata,
   erasedObjectsDeleted,
   expireIdleWorlds,
   forgetBroughtMedia,
   forgetGoneMedia,
   freshTraceId,
+  holdMediaWriting,
   ingestionArtifactStore,
   openedMedia,
   PostgreSqlActivations,
@@ -126,6 +127,7 @@ import {
   sessionSelfResults,
   settlePreviewRun,
   sweepForgottenMedia,
+  visitorWitnessed,
   WebCryptoKeyring,
   WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
@@ -190,6 +192,7 @@ import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { guestIssuerPort } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
+import { heldWordsId } from "./held-words.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   isPrivateGamesRoute,
@@ -224,10 +227,11 @@ import {
   mediaDeskSigner,
   OPEN_WITHIN_S,
   PostgreSqlMediaItems,
-  PostgreSqlMediaTickets,
+  PostgreSqlMediaUploads,
 } from "./media-desk.js";
 import {
   catchUpWithDesk,
+  finishDue,
   MEDIA_GONE_ROUTE,
   type MediaGonePorts,
   takeGoneMessage,
@@ -535,9 +539,9 @@ function mediaDeskPort(
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaItems(client)),
       ),
-    tickets: (operation) =>
+    uploads: (operation) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
-        operation(new PostgreSqlMediaTickets(client)),
+        operation(new PostgreSqlMediaUploads(client)),
       ),
     brought: {
       find: (authorization, asked, key) =>
@@ -1299,15 +1303,22 @@ export async function perceiveScene(
           ? await scenePolicy(reader, authorization, scope)
           : undefined;
       const { worldMembershipId, personaId } = context;
+      const { principalId } = context;
+      const body =
+        worldMembershipId && personaId
+          ? visitorsOf(stored.document.state).body({ principalId, worldMembershipId, personaId })
+          : undefined;
       const visit =
         focus?.actorId &&
         worldMembershipId &&
         personaId &&
+        body &&
         context.grants.includes(decodeOpaqueId("runtime:world-command", "GrantRef"))
-          ? await currentVisitorTransition(
+          ? await visitorWitnessed(
               client,
               worldAuthorization(context),
               { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
+              body,
               stored.coveredHeadSequence,
               focus.actorId,
             ).catch((error: unknown) => {
@@ -3744,6 +3755,24 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         const { entities = [] } = visitorPolicyOf(await installedPolicies(scope, context)) ?? {};
         return { ...opened, carried: carriesAsset(entities, opened.assetId) };
       },
+      // Without the secret that names them no words are held apart, so none can be written.
+      ...(env.RUNTIME_SIGNING_SECRET && {
+        writings: {
+          id: heldWordsId(env.RUNTIME_SIGNING_SECRET),
+          hold: (scope, context, writing, words) =>
+            withHyperdrivePostgreSqlClient(connection, (client) =>
+              holdMediaWriting(client, worldAuthorization(context), scope, writing, words),
+            ),
+          drop: (scope, context, writing) =>
+            withHyperdrivePostgreSqlClient(connection, (client) =>
+              dropMediaWriting(client, worldAuthorization(context), scope, writing),
+            ),
+        },
+      }),
+      eraseTorn: async (thing) => {
+        const ports = mediaGonePorts(env);
+        if (ports) await finishDue(ports, thing);
+      },
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
         // An unreadable cap lowers the level to off, as the Settings read reports it.
@@ -4203,11 +4232,19 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorPlot(scope, context, query),
           );
         },
-        visitorLeft: async (scope, context, target) => {
+        visitorGames: async (scope, context) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorGames(scope, context),
+          );
+        },
+        visitorLeft: async (scope, context, target, before) => {
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorLeft(scope, context, target),
+            owner.visitorLeft(scope, context, target, before),
           );
         },
         // A shared guest plays only the live timeline it was admitted to.
@@ -5080,7 +5117,15 @@ export async function hintPerceivers(
  * In-flight activation hint passes per world timeline in this isolate, with the event types still
  * to hint. An entry older than one pass deadline is stale and never blocks a hint.
  */
-const activationHints = new Map<string, { types: Set<string>; passStartedAt: number }>();
+const activationHints = new Map<
+  string,
+  { types: Set<string>; passStartedAt: number; wake?: () => void }
+>();
+/**
+ * How long a hint's connection waits for the next commit. Decision (issue 1968): 1 s, as a place's
+ * write connection does, so a busy place does not sign in to the database at every batch.
+ */
+const HINT_CONNECTION_LINGER_MS = 1_000;
 
 /**
  * Post-commit wake for the actors whose enabled subscription or threshold names an event type the
@@ -5088,7 +5133,8 @@ const activationHints = new Map<string, { types: Set<string>; passStartedAt: num
  * and asks each actor's owner for a prompt check; the owner reads the journal itself. It is
  * scheduled with `waitUntil` and never awaited. A lost or failed hint costs latency only: the
  * actor's quiet poll still reads the journal. Hints coalesce per world timeline: a commit during a
- * running pass adds its event types to one more pass instead of another connection. A failed pass
+ * running pass, or within a second after it, adds its event types to one more pass on the same
+ * connection. A failed pass
  * logs `activation_hint_failed`; one more pass, if a commit asked for it, also retries the failed
  * pass's types, as the world-reactions hint does. A timed-out pass ends the loop.
  */
@@ -5105,20 +5151,21 @@ export function activationHintNotifier(
       const running = activationHints.get(key);
       if (running !== undefined && now() - running.passStartedAt < HINT_PASS_DEADLINE_MS) {
         for (const type of types) running.types.add(type);
+        running.wake?.();
         return;
       }
-      const entry = { types: new Set(types), passStartedAt: now() };
+      const entry: { types: Set<string>; passStartedAt: number; wake?: () => void } = {
+        types: new Set(types),
+        passStartedAt: now(),
+      };
       activationHints.set(key, entry);
       const authorization: RuntimeAuthorizationContext = {
         tenantId: first.tenantId,
         principalId: decodeOpaqueId(`system:world:${first.worldId}`, "PrincipalId"),
         privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       };
-      const pass = async (eventTypes: readonly string[]) => {
-        const actors = await withHyperdrivePostgreSqlClient(
-          env.HYPERDRIVE?.connectionString ?? "",
-          (client) => activationEventSubscribers(client, authorization, first, eventTypes),
-        );
+      const pass = async (client: PostgreSqlClient, eventTypes: readonly string[]) => {
+        const actors = await activationEventSubscribers(client, authorization, first, eventTypes);
         await Promise.allSettled(
           actors.map(async ({ actorId, spaceId }) => {
             const route = await runtimeRouteName(
@@ -5138,19 +5185,40 @@ export function activationHintNotifier(
       const hint = async () => {
         const logger = runtimeLogger(env);
         let timer: ReturnType<typeof setTimeout> | undefined;
+        const pending = () => entry.types.size > 0 && activationHints.get(key) === entry;
         try {
-          while (entry.types.size > 0 && activationHints.get(key) === entry) {
-            const eventTypes = [...entry.types];
-            entry.types.clear();
-            entry.passStartedAt = now();
-            const deadline = new Promise<never>((_, reject) => {
+          while (pending()) {
+            let eventTypes: readonly string[] = [];
+            const overdue = Promise.withResolvers<never>();
+            /** Starts a pass over the types asked for so far, with its own deadline. */
+            const start = () => {
+              eventTypes = [...entry.types];
+              entry.types.clear();
+              entry.passStartedAt = now();
+              clearTimeout(timer);
               timer = setTimeout(
-                () => reject(Object.assign(new Error("hint deadline"), { code: "ETIMEDOUT" })),
+                () =>
+                  overdue.reject(Object.assign(new Error("hint deadline"), { code: "ETIMEDOUT" })),
                 HINT_PASS_DEADLINE_MS,
               );
-            });
+            };
+            start();
             try {
-              await Promise.race([pass(eventTypes), deadline]);
+              await Promise.race([
+                withHyperdrivePostgreSqlClient(
+                  env.HYPERDRIVE?.connectionString ?? "",
+                  async (client) => {
+                    for (;;) {
+                      await pass(client, eventTypes);
+                      clearTimeout(timer);
+                      if (!pending()) await nextHint(entry);
+                      if (!pending()) return;
+                      start();
+                    }
+                  },
+                ),
+                overdue.promise,
+              ]);
             } catch (error) {
               logActivationHintFailure(
                 logger,
@@ -5173,6 +5241,18 @@ export function activationHintNotifier(
       waitUntil(hint());
     },
   };
+}
+
+/** Waits for a commit to ask for another pass, at most `HINT_CONNECTION_LINGER_MS`. */
+async function nextHint(entry: { passStartedAt: number; wake?: () => void }): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const timer = setTimeout(resolve, HINT_CONNECTION_LINGER_MS);
+  // Waiting is no pass that may have hung.
+  entry.passStartedAt = now();
+  entry.wake = resolve;
+  await promise;
+  clearTimeout(timer);
+  delete entry.wake;
 }
 
 /** Death batches settle their perception cursor before durable disposition. */

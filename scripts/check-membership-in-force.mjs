@@ -202,6 +202,7 @@ const FORMS = {
   DefElem:
     "defname{language|as|volatility|security|set|parallel|strict|security_invoker|rows|sequence_name|start|increment|minvalue|maxvalue|cache} arg defaction{DEFELEM_UNSPEC} location arg_location",
   DeleteStmt: "relation whereClause withClause",
+  DiscardStmt: "target{DISCARD_PLANS}",
   DoStmt: "args",
   Float: "fval",
   FuncCall:
@@ -348,16 +349,19 @@ const BODY_STATEMENTS = new Set([
   "LockStmt",
   "AlterTableStmt",
   "ReturnStmt",
+  // DISCARD PLANS alone: it forgets cached plans, and touches no row, setting or grant.
+  "DiscardStmt",
 ]);
 // Built-in functions the schema calls, unqualified or in pg_catalog. A schema function may not take
 // one of these names, so an unqualified call always reaches pg_catalog.
 const BUILTINS = new Set(
   `array_agg array_append array_fill array_ndims array_position array_remove bool_and bool_or btrim cardinality
   char_length clock_timestamp convert_from convert_to count current_setting date_trunc decode encode extract
-  floor format gen_random_uuid generate_series hashtext hashtextextended isfinite json_typeof jsonb_agg
+  floor format gen_random_uuid generate_series hashtext hashtextextended isfinite json_to_recordset
+  json_typeof jsonb_agg
   jsonb_array_elements jsonb_array_elements_text jsonb_array_length jsonb_build_array
   jsonb_build_object jsonb_each jsonb_object_agg jsonb_object_keys jsonb_path_exists
-  jsonb_populate_record jsonb_set jsonb_strip_nulls jsonb_to_recordset jsonb_typeof left length
+  jsonb_populate_record jsonb_set jsonb_strip_nulls jsonb_to_recordset jsonb_typeof left length log
   make_interval max min nextval now octet_length pg_advisory_xact_lock pg_advisory_xact_lock_shared
   pg_current_snapshot pg_current_xact_id pg_get_serial_sequence pg_get_userbyid pg_has_role
   pg_try_advisory_xact_lock pg_visible_in_snapshot plainto_tsquery regexp_replace regexp_split_to_array
@@ -395,6 +399,7 @@ const RESULT_TYPES = new Set(["record", "trigger", "void"]);
 // argument's element type, so it is listed only where its columns cannot matter.
 const FROM_BUILTINS = {
   generate_series: "scalar",
+  json_to_recordset: "coldeflist",
   jsonb_array_elements: ["value"],
   jsonb_array_elements_text: ["value"],
   jsonb_each: ["key", "value"],
@@ -419,10 +424,13 @@ const SETTINGS = new Set([
   // Issue 270: the moderation retention functions' transaction-local exemption from the shadows',
   // case audit's and sanction journal's no-delete triggers.
   "clockgrove.moderation_retention",
-  // Issue 1968: `commit_place_batch` (SECURITY INVOKER) installs each batched act's own caller, as
-  // `installAuthorization` does for a lone command from the same runtime role, so each act's row
-  // security runs as that act's caller; and the world owner's ceiling and the graph writer around
-  // the act's writes, as `asWorldOwner` and `writeWorldGraphInTransaction` do.
+  // Issue 1968: `commit_place_batch` retires expired schedule rows for each act itself, not once a
+  // statement as `retire_done_schedules` does.
+  "clockgrove.batch_retires_schedules",
+  // Issue 1968: `commit_place_batch` (SECURITY INVOKER) installs each of a batch's callers, as
+  // `installAuthorization` does for a lone command from the same runtime role, so row security
+  // checks what each caller may write, once per caller; and the world owner's ceiling and the graph
+  // writer around the batch's writes, as `asWorldOwner` and `writeWorldGraphInTransaction` do.
   "app.tenant_id",
   "app.principal_id",
   "app.privacy_ceiling",
@@ -430,7 +438,6 @@ const SETTINGS = new Set([
   "app.authentication_method",
   "app.world_step",
   "app.world_step_timeline",
-  "app.trace_id",
   "application_name",
   "lock_timeout",
 ]);
@@ -1938,6 +1945,8 @@ export async function checkMembershipInForce(root) {
     reads("lk", `BEGIN LOCK TABLE ${WM}; RETURN true; END`, "plpgsql"),
     reads("ag", `SELECT EXISTS (SELECT FROM ${WM} m WHERE ${R}(m) FILTER (WHERE true))`),
     reads("it", `INSERT INTO ${WM} (tenant_id) VALUES ('x') RETURNING true`),
+    reads("dp", "BEGIN DISCARD PLANS; RETURN true; END", "plpgsql"),
+    reads("da", "BEGIN DISCARD ALL; RETURN true; END", "plpgsql"),
   ];
   const fixture = lines.join("\n");
   const at = (line, text = fixture) => text.split("\n")[line - 1];
@@ -2148,6 +2157,7 @@ export async function checkMembershipInForce(root) {
       "a.sql:157: clockgrove.lk() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: it is not read through a query's FROM, UPDATE or DELETE",
       "a.sql:158: clockgrove.ag() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
       "a.sql:159: clockgrove.it() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: it is an INSERT or MERGE target, which no WHERE filters",
+      "a.sql:161: clockgrove.da(): the check does not accept body.DiscardStmt.target DISCARD_ALL",
       "db/schema must ENABLE and FORCE ROW LEVEL SECURITY on world_memberships once each; it enables it 2 time(s) and forces it 1",
       "stale membership allowlist entry (matches no read): clockgrove.f",
       "stale membership allowlist entry (matches no read): pol ON clockgrove.world_memberships:world_memberships",

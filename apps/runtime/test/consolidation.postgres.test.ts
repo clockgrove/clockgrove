@@ -2257,6 +2257,7 @@ describe("consolidation jobs over PostgreSQL", () => {
       ]).toEqual([20, 50, 500]);
       const manifest = {
         maintenance: {
+          keepsEvidence: true,
           policy: maintenancePolicy,
           sources: seeded.map(({ eventId, payload }) => ({
             eventId,

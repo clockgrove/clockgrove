@@ -13,7 +13,10 @@ import {
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_SENSE,
+  VISITOR_SOUND,
   VISITOR_SPEECH,
+  VISITOR_TRANSITION,
   VISITOR_USE,
   VISITOR_WITHDRAWN,
   WORLD_KERNEL_EVENT_TYPES,
@@ -32,27 +35,43 @@ const physicalTypes = new Set([
   VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_TRANSITION,
   VISITOR_USE,
   VISITOR_WITHDRAWN,
 ]);
-const perceivedTypes = new Set([...physicalTypes, VISITOR_MEDIA, VISITOR_SPEECH]);
+const perceivedTypes = new Set([...physicalTypes, VISITOR_MEDIA, VISITOR_SOUND, VISITOR_SPEECH]);
+
+/** Lighting a thing is a fact of the thing. What a visitor found is theirs alone: only recovery reads it. */
+const senseCrosses = (type: string, payload: unknown, recovery: boolean) => {
+  if (type !== VISITOR_SENSE) return false;
+  const kind = (payload as { kind?: unknown } | null)?.kind;
+  return kind === "light-changed" || (recovery && kind === "discovered");
+};
 
 function personaWhisper(payload: unknown): boolean {
   return typeof payload === "object" && payload !== null && "recipientPersonaId" in payload;
 }
 
+/** The database projection each reader is given. */
+const PROJECTIONS = {
+  rules: "rule_replay_positions",
+  perceptions: "perception_replay_positions",
+  recovery: "recovery_replay_positions",
+} as const;
+
 /**
  * The database redacts nonphysical entries before they cross the world system principal's boundary.
- * Rule evaluation reads `rule_replay_positions`, where visitor media and room speech stay positions.
- * Perception recovery (`words`) reads `perception_replay_positions`, which also carries them as the
- * public_scene content characters perceive; a whisper to a persona stays a position there too.
+ * `rules` leaves visitor media, sounds and room speech as positions. `perceptions`, for rule evaluation in
+ * a world whose characters' rules may answer what they perceive, also carries them as the public_scene
+ * content characters perceive; a whisper to a persona stays a position. `recovery` adds what visitors
+ * found, as the state it rebuilds is compared by hash: no rule evaluation reads it.
  */
 export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly authorization: RuntimeAuthorizationContext,
     private readonly worldId: string,
-    private readonly words = false,
+    private readonly reads: keyof typeof PROJECTIONS = "rules",
   ) {}
 
   async readPartition(
@@ -64,9 +83,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
       throw new RangeError("invalid physical replay range");
     return withClientTransaction(this.client, { authorization: this.authorization }, async () => {
       const result = await this.client.query(
-        this.words
-          ? "SELECT * FROM clockgrove.perception_replay_positions($1,$2,$3,$4,$5,$6)"
-          : "SELECT * FROM clockgrove.rule_replay_positions($1,$2,$3,$4,$5,$6)",
+        `SELECT * FROM clockgrove.${PROJECTIONS[this.reads]}($1,$2,$3,$4,$5,$6)`,
         [
           scope.tenantId,
           this.worldId,
@@ -111,8 +128,9 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           events.push(position);
           continue;
         }
+        const sense = senseCrosses(p.type, p.physical.payload, this.reads === "recovery");
         if (
-          !(this.words ? perceivedTypes : physicalTypes).has(p.type) ||
+          !(sense || (this.reads === "rules" ? physicalTypes : perceivedTypes).has(p.type)) ||
           (p.type === VISITOR_SPEECH && personaWhisper(p.physical.payload))
         )
           throw new JournalReadIntegrityError(
@@ -138,7 +156,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           event.timelineId !== scope.timelineId ||
           event.partitionId !== scope.partitionId ||
           event.partitionSequence !== position.partitionSequence ||
-          event.privacyClass !== "public_scene" ||
+          event.privacyClass !== (sense ? "operator_evidence" : "public_scene") ||
           event.commandId !== p.physical.commandId ||
           event.schemaVersion !== p.physical.schemaVersion ||
           event.payloadHash !== p.physical.payloadHash ||
@@ -157,6 +175,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           payload: event.payload,
           payloadHash: event.payloadHash,
           privacyClass: event.privacyClass,
+          attribution: event.attribution,
           simulationTime: event.simulationTime,
           ...(event.ruleFiringId === undefined
             ? {}

@@ -2,8 +2,8 @@
 // test-seconds: 12
 // test-claim: Owner metrics record queued commands, late alarms continued by catch-up, catch-up
 //   steps and rehydration, and a running place's due work from its acts and alarm steps on its
-//   memory, read once, with an act that arrives during an alarm's or catch-up's write in the next
-//   batch
+//   memory, read once, with every act that arrives during a client act's, alarm's or catch-up's write
+//   in the next batch
 
 import type { RuntimeMetricPoint } from "@clockgrove/application";
 import { describe, expect, it } from "vitest";
@@ -61,7 +61,8 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
   it.skipIf(isNativeWorldOwnerChild())(
     "owns a finite native runtime and disposable PostgreSQL",
     async () => {
-      await runNativeWorldOwnerProcess(FILE);
+      // Sixteen acts sign in at once, beside the connections the owner keeps open for a second.
+      await runNativeWorldOwnerProcess(FILE, undefined, { connections: 32 });
     },
     210_000,
   );
@@ -110,7 +111,7 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
           .map(Number);
         // Transactions and statements are literal: the claim adds 4 and 19 to the first entry. The
         // clock commands go into the place's batches (issue 1968). Each act's entry counts the
-        // place's load it starts (1 and 12) and the batch call it leads (1 and 1). Each
+        // place's load it starts (1 and 11) and the batch call it leads (1 and 1). Each
         // kernel transaction reads the partition's private cognition record as the world owner: one
         // SELECT between two transaction-local set_config calls, 3 statements (issue 483). The alarm's
         // and catch-up step's routine decisions read the scripted memory, so each writes one more
@@ -123,7 +124,7 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         expect(points).toEqual([
           ["owner_initializations", "rehydrated", 1],
           ...batched("clock", policy!, 0, 0),
-          ...settled("command", 0, 0, 0, [7, 32]),
+          ...settled("command", 0, 0, 0, [7, 31]),
           ...batched("clock", resume!, 0, 0),
           ...settled("command", 0, 0, 0, [1, 1]),
           ...settled("reconcile-alarm", 0, 0, 0, [1, 5]),
@@ -174,7 +175,7 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         expect(await drain()).toEqual([
           ["owner_initializations", "rehydrated", 1],
           ...batched("clock", 1, 0, 0),
-          ...settled("command", 0, 0, 0, [7, 32]),
+          ...settled("command", 0, 0, 0, [7, 31]),
         ]);
       });
     },
@@ -182,7 +183,7 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
   );
 
   it.skipIf(!isNativeWorldOwnerChild())(
-    "keeps the place in memory through an alarm with nothing due, so the next act reads nothing again",
+    "keeps the place in memory through an alarm with nothing due, so the next act reads nothing again, and puts every act that reaches it during a write into the next batch",
     async () => {
       await withNativeWorldOwner(async (owner) => {
         const sql = async (label: string) =>
@@ -209,6 +210,34 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         expect((await owner.request("/advance-clock", owner.scope)).status).toBe(200);
         expect(await sql("alarm")).toEqual([[0, 0]]);
         expect(await act("quiet-after-alarm")).toEqual([[1, 1]]);
+
+        // Sixteen acts reach the mailbox together as one act's write begins: that write ends while
+        // the owner is still stepping them, and the next one holds them all.
+        const query = new URLSearchParams(owner.scope).toString();
+        const read = async <T>(path: string) => (await owner.request(path, null)).body as T;
+        const send = (key: string, rainIntensity: number) => {
+          const command = {
+            ...advanceCommand(owner.world, key, 0n, null),
+            type: "world.weather.set",
+            payload: { schemaVersion: 2, rainIntensity },
+          };
+          return { id: command.commandId, answer: owner.submit(command) };
+        };
+        const count = 16;
+        await read(`/scene/place-arrivals?${query}&count=${count}`);
+        const arriving = Array.from({ length: count }, (_, index) =>
+          send(`arriving-${index}`, 2000 + index * 100),
+        );
+        await expect
+          .poll(() => read(`/scene/place-held?${query}`), { timeout: 30_000, interval: 50 })
+          .toMatchObject({ arriving: count });
+        await read(`/scene/place-memory?${query}`);
+        const writing = send("arrivals-writing", 6000);
+        for (const { answer } of [writing, ...arriving]) expect((await answer).status).toBe(200);
+        const { batches } = await read<{ batches: string[][] }>(`/scene/place-memory?${query}`);
+        expect(batches.map((batch) => batch.length)).toEqual([1, count]);
+        expect(batches[0]).toEqual([writing.id]);
+        expect([...batches[1]!].sort()).toEqual(arriving.map(({ id }) => id).sort());
       });
     },
     60_000,

@@ -13,13 +13,16 @@ Code: `packages/domain/src/belief-acts.ts` (acts, wants, reducer),
 
 - a [telling or lesson](tell.md) with `relation: "is-at"` and `placeId`, which must exist and differ
   from the subject. The telling is not checked against the truth;
-- an act on a belief that its owner did, or fully saw done.
+- an act on a belief that its owner did, or fully saw done;
+- a [guess](guesses.md) by a rule of the pack.
 
 Its [revisions](beliefs.md) differ from other relations' in two ways. One firsthand miss sets the
 confidence to 0 and the status to `contradicted`. A later telling may revive a contradicted belief.
 
 Beliefs still held reach a decision as `learnedCognition.whereabouts`, apart from `entries`: at most
-64 an actor, highest confidence first.
+64 an actor, highest confidence first. Of a thing it believes [taken or
+broken](deeds.md#answers-and-choices), only those learned from that deed or since,
+not counting upkeep.
 
 ## The wants
 
@@ -42,7 +45,7 @@ candidate never shows the confidence.
 
 | Action | Offered when |
 | --- | --- |
-| `look-for` | a `look` want, and the belief is hearsay |
+| `look-for` | a `look` want, and the belief is hearsay or a guess |
 | `take-thing` | a `take` or `put` want, the thing is not in hand, and a hand is free |
 | `put-thing` | a `put` want, and the thing is in hand and believed to be |
 
@@ -84,4 +87,4 @@ gives that revision, its episode, its perceptions and the world event it came fr
 public Why show the action's kind and place only. Command results and the causal chain leave out
 `beliefRef`, and a choice's `thingId`; the journal keeps both.
 
-[word-budget]: # (720)
+[word-budget]: # (725)

@@ -29,7 +29,6 @@ import {
   decodeCatchUpWorkflowEnvelope,
   decodeIngestionWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
-  type EventlessContinuationCommit,
   emitModerationJudgement,
   ForkRefusedError,
   INGESTION_STEP_RETRIES,
@@ -67,6 +66,7 @@ import {
   type StoredCommandProposal,
   type TurnCommandRecord,
   type TurnFiber,
+  type UnshownCommit,
   VISITOR_TRANSITION,
   type WakeTriagePolicy,
   type WorldCommandResult,
@@ -2013,13 +2013,7 @@ export class SpaceDO extends OwnerAdapter {
   /** Each hint only schedules its work; one failing never skips the other. */
   private committed(input?: WorldCommandInput): JournalPostCommitNotifier {
     return {
-      notify: async (
-        result,
-        eventlessContinuation,
-        timelineKind,
-        newlyCommitted,
-        startingThings,
-      ) => {
+      notify: async (result, unshown, timelineKind, newlyCommitted, startingThings) => {
         // Only a visitor action ends an idle interval. A clock advance or other command a
         // person's principal submits is not the persona acting in the room.
         if (
@@ -2041,7 +2035,7 @@ export class SpaceDO extends OwnerAdapter {
         const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
         await Promise.allSettled([
           worldReactionNotifier(this.environment, waitUntil).notify(result),
-          this.scheduleRulePass(result, eventlessContinuation),
+          this.scheduleRulePass(result, unshown),
           ...(timelineKind === "branch"
             ? [this.schedulePerceptionPass(result, true)]
             : [
@@ -2263,20 +2257,18 @@ export class SpaceDO extends OwnerAdapter {
    * awaited by the command. Each pass resumes pending firings and evaluates one committed command; a
    * pass that moved the cursor short of the delivered command's events runs again at once. A failed or
    * timed-out pass is logged by class; its gap and pending firings are left for the next pass. Each
-   * rule command is an owner entry of its own, so its commit schedules the pass its events need.
+   * rule command is an owner entry of its own, so its commit schedules the pass its events need. The
+   * pass goes to where the command's events end, though its answer may withhold them (`unshown`).
    */
   protected async scheduleRulePass(
     result: JournalExecuteResult,
-    eventlessContinuation?: EventlessContinuationCommit,
+    unshown?: UnshownCommit,
   ): Promise<void> {
     if (result.outcome === "rejected") return;
     const last = result.events.at(-1);
-    const target =
-      last === undefined
-        ? eventlessContinuation
-        : { scope: last, partitionSequence: last.partitionSequence };
+    const target = unshown ?? (last && { scope: last, partitionSequence: last.partitionSequence });
     if (target !== undefined)
-      this.queueRulePass(target, undefined, last?.commandId ?? eventlessContinuation?.commandId);
+      this.queueRulePass(target, undefined, last?.commandId ?? unshown?.commandId);
   }
   /** The state this owner's last rule pass reached, so its next pass need not replay to it. */
   readonly #ruleReached: { state?: RulePassState } = {};
@@ -2481,6 +2473,7 @@ export class SpaceDO extends OwnerAdapter {
             },
             true,
           );
+        // A preview or a branch's act: neither lives in the place's memory.
         const result = await this.admit(entry, input.scope, async () => {
           const generation = await this.claimAlarmGeneration(input.scope);
           await this.retainAlarm(input.scope, generation);

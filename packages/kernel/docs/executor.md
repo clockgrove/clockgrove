@@ -1,7 +1,7 @@
 # Executor, reducers and invariants
 
 `createKernel(definition)` binds a pure executor to five registries: commands, events, reducers,
-preconditions and invariants. `executeWorldKernel` is the production world kernel built from them.
+preconditions and invariants. `executeWorldKernel` is the production kernel built from them.
 Every outcome is `{ ok: true, result }` or `{ ok: false, error }`.
 
 ## Registering
@@ -60,17 +60,19 @@ owner assigns the persisted identity later.
 
 - The executor compares canonical snapshots of partition state, payload, random state and id seed
   before and after the handler and reducers. Any difference is `mutation-detected`.
-- In `development` and `test` mode (passed as `{ mode }`, never read from the environment) the
-  handler's declared delta must equal the reducer-derived delta, else `delta-mismatch`.
-  `production` mode skips this comparison.
+- In `development` and `test` mode (from `{ mode }`) the
+  handler's declared delta must equal the reducer-derived delta, else `delta-mismatch`, and events
+  are reduced again. `production` skips both.
+- `emit` reduces a deep-frozen copy.
 
 The kernel performs no persistence.
 
 ## Acts on a live state
 
 `{ mode, live }` runs an act on a state its owner keeps live: the partition is not decoded,
-the act's changed rows are written in one transaction, rolled back on a refusal, and the result's
-`access` lists the rows read and changed. See [live rows](live-world.md#a-live-world).
+its changed rows are written in one transaction, rolled back on a refusal, and the result's
+`access` lists rows read and changed. See [live rows](live-world.md#a-live-world).
+`trial: true` only asks: the whole state, no row written, no invariant run.
 
 An act runs on the place its `scope` names, or the definition's wider: `decodeInput` gets
 `{ holds, state, place }`. `holds(partition.state)` says whether the input names the live state;
@@ -92,13 +94,13 @@ never thrown, including from `register` and `createKernel`.
 | `precondition-failed` | A named precondition returned an offending path. |
 | `invariant-violated` | A named invariant returned an offending path. |
 | `delta-mismatch` | Declared and reducer-derived deltas differ (development and test). |
-| `mutation-detected` | An immutable input changed during execution. |
-| `empty-result` | Zero events from a command that is not an idempotent no-op. |
+| `mutation-detected` | An immutable input changed. |
+| `empty-result` | Zero events, without `idempotentNoOp`. |
 | `handler-failed` | The handler threw or returned malformed output. |
 | `reducer-failed` | A reducer threw. |
 | `check-error` | A precondition or invariant threw. |
 | `duplicate-registration` | The same type or name and version was registered twice. |
-| `missing-registration-part` | A registration lacks a required part or has an invalid one. |
+| `missing-registration-part` | A registration's required part is missing or invalid. |
 | `unknown-policy-kind` | The expected-revision policy kind is not one of the four above. |
 | `missing-reducer` | A registered event has no reducer. |
 | `orphan-reducer` | A reducer exists for no registered event. |

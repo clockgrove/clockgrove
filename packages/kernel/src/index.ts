@@ -4,8 +4,10 @@ export * from "./cognition/beliefs.js";
 export * from "./cognition/compiled-policy.js";
 export * from "./cognition/consolidation.js";
 export * from "./cognition/decision-distillation.js";
+export * from "./cognition/deeds.js";
 export * from "./cognition/episodes.js";
 export * from "./cognition/fold.js";
+export { guessRulesOf } from "./cognition/guesses.js";
 export * from "./cognition/maintenance.js";
 export {
   cognitionHash,
@@ -23,6 +25,7 @@ export {
   worldPerceptions,
 } from "./cognition/perceptions.js";
 export * from "./cognition/policy-counterfactual.js";
+export * from "./cognition/regard.js";
 export * from "./cognition/relationships.js";
 export * from "./cognition/teaching-choice.js";
 export * from "./deterministic-id.js";
@@ -43,7 +46,7 @@ export * from "./reducers/world.js";
 export * from "./rules/index.js";
 export * from "./scheduler/index.js";
 export * from "./scheduler.js";
-export { visitorGoods } from "./scopes.js";
+export { visitorGoods, visitorStops } from "./scopes.js";
 export * from "./spatial/boundary.js";
 export {
   DWELL_PRIORITY,
@@ -65,7 +68,20 @@ export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
 export * from "./visitor/amounts.js";
-export { isCharacter } from "./visitor/characters.js";
+export {
+  isPlaced,
+  placeBody,
+  recordDiscovery,
+  recordFlame,
+  recordHolder,
+  sensesOf,
+  standingIn,
+  visitorRoute,
+  visitorsOf,
+  type WorldVisitors,
+  withoutVisitorFacts,
+} from "./visitor/bodies.js";
+export { goingAlong, heldByCharacter } from "./visitor/characters.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";
 export * from "./visitor/effects.js";
 export * from "./visitor/families.js";
@@ -98,6 +114,7 @@ export {
   type HolderLookup,
   type InView,
   mediumNeedsSight,
+  resolveVisitorParty,
   resolveVisitorSource,
   resolveVisitorTarget,
   type VisibleMediaScope,

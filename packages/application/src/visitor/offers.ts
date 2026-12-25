@@ -13,7 +13,7 @@ import {
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import type { VisitorPayload } from "./family.js";
-import type { VisitorAsk } from "./operands.js";
+import type { VisitorAsk, WordsRange } from "./operands.js";
 
 /** Someone or something a visitor's look names. */
 export interface Named {
@@ -30,18 +30,26 @@ export interface VisitorOffer {
   readonly act: { readonly kind: string } & Readonly<Record<string, string | number>>;
   /** The act as something to do: "go north to the gallery". */
   readonly says: string;
+  /** What else helps the model tell it from other acts: never told to the player. */
+  readonly hint?: string;
   readonly type: string;
   readonly payload: VisitorPayload;
   /** Said to this resident, who answers. */
   readonly resident?: Named;
   /** What the act's own `action` still takes from the player's words, by its fields. */
   readonly asks?: Readonly<Record<string, VisitorAsk>>;
+  /** The payload field that is the player's sentence whole; a chosen act's payload holds it. */
+  readonly whole?: "text";
+  /** Where in their sentence the words this act writes on a thing stand: they are in no record. */
+  readonly writes?: WordsRange;
   /** The player's words this act shows others, beside a line of speech. */
   readonly heard?: readonly string[];
   /** The invitations the act rewrites, as it was listed: it is refused once they have changed. */
   readonly invited?: ListedInvitations;
   /** It names something a look does not show, so nothing suggests it: only their own words can. */
   readonly unseen?: true;
+  /** It is open wherever anyone stands, so it is no answer to someone looking for what to do here. */
+  readonly everywhere?: true;
 }
 
 /** Who was invited into a room when an act was listed. */

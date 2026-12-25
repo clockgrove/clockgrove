@@ -23,6 +23,7 @@ Both answer the caller's own agreement, `used` and `offered`: each kind with its
 
 A world offers a kind only where its rules let that happen while the player is away:
 
+<<<<<<< 9f7ddb20b670468a12bd1ecf0edac317ffdfe198
 | Kind | Tells of | Offered where | Stale after |
 | --- | --- | --- | --- |
 | `turn` | It is your turn. | A game waits for whose go it is. | 72 h |
@@ -30,9 +31,16 @@ A world offers a kind only where its rules let that happen while the player is a
 | `friend` | Someone you share the world with did something. | Its pack admits more than one player, and it was not started for one person. | 24 h |
 | `resident` | Someone who lives there said or did something where you are. | Its pack's perception policy names actors. | 24 h |
 | `claim` | A place you claimed is about to lapse. | Untended claims end. | 24 h |
+=======
+| Kind | Tells of | Offered where |
+| --- | --- | --- |
+| `turn` | It is your turn. | A game waits for whose go it is. |
+| `skip` | The others wait for your word to skip ahead. | Time skips on every player's word. |
+| `friend` | Someone you share the world with did something. | Its pack admits more than one player, and it was not started for one person. |
+| `claim` | A place you claimed is about to lapse. | Its pack says when an untended [claim](../../packages/domain/docs/claims.md) lapses. |
+>>>>>>> 26abc8a26cfe43d62945e4eb49eaa648171c98fe
 
-Turns, skips and lapsing claims are not in the shared runtime yet, so no world offers those three
-today. Each rule, when it lands, sets its field in `worldNewsRules`.
+Turns and skips are not in the shared runtime yet, so no world offers those two today. Each rule, when it lands, sets its field in `worldNewsRules`.
 
 ## Where it is kept
 

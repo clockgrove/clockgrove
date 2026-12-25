@@ -1,9 +1,9 @@
 // test-tier: 0
 // test-seconds: 3
-// test-claim: every kind of a visitor's act (join, move, take, put, use, sense, speech, plot and trade) takes the same counted steps in a village of 128 things and of 12,800, puts no whole state together, and gives what the same act gives on the decoded partition
+// test-claim: every kind of a visitor's act (join, move, take, put, use, sense, speech, plot and trade), and one that stops a resident's walk, takes the same counted steps in a village of 128 things and of 12,800, puts no whole state together, and gives what the same act gives on the decoded partition
 import { join } from "node:path";
 import { createWorldState, type WorldEntity, type WorldState } from "@clockgrove/domain";
-import { serializeNamedRandomState } from "@clockgrove/kernel";
+import { executeWorldKernel, serializeNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
 import {
@@ -53,6 +53,18 @@ const thing = (objectId: string, spaceId: string, more: object = {}) =>
 const uses = { targetUses: ["strike"], visitorUses: ["strike"], toolUses: ["strike"] };
 const HAND = ["ball", "bag", "lamp"];
 
+/** The two who act, as the world holds them. */
+const VISITORS = [A, B].map((personaId) => ({
+  principalId: FIXTURE_SCOPE.principalId,
+  worldMembershipId: `${personaId}-member`,
+  personaId,
+  spaceId: GREEN,
+  placedBy: "joined",
+  turn: 1,
+  discoveries: [],
+  crossings: [],
+}));
+
 /** The village with something to carry, two grown beds and, in lanes nobody visits, the rest. */
 function village(size: number, away?: RegExp, more: object = {}): WorldState {
   const near = born.entities.map((given) => {
@@ -69,7 +81,12 @@ function village(size: number, away?: RegExp, more: object = {}): WorldState {
     // Some have for an id a word that visitors' acts use of something else.
     thing(["water", "food"][index] ?? `zz-${String(index).padStart(5, "0")}`, `far-${index % 40}`),
   );
-  return createWorldState({ ...born, ...more, entities: [...near, ...hand, ...far] } as never);
+  return createWorldState({
+    ...born,
+    visitors: VISITORS,
+    ...more,
+    entities: [...near, ...hand, ...far],
+  } as never);
 }
 
 const path = "policies/visitors.json";
@@ -92,6 +109,17 @@ const policy = {
     { ...map.spaces[0], exits: [{ name: "north", to: LANE }] },
     { id: LANE, name: "Lane", description: "A lane.", exits: [{ name: "south", to: GREEN }] },
   ],
+  commons: {
+    builderRoles: ["builder"],
+    residentRoles: ["builder"],
+    claimable: [],
+    lots: ["lot-1", "lot-2"],
+    materials: [],
+    recipes: [],
+    settings: [],
+    quorum: 1,
+    claims: { standing: "clears" },
+  },
   mobility: {
     archetypes: [{ id: "loose.thing", mobility: "world", container: { open: true } }],
     acceptsGifts: [],
@@ -132,6 +160,7 @@ const ACTS: readonly Act[] = [
   ["join", "visitor.join", {}, "newcomer"],
   ["move", "visitor.move", { exit: "north" }],
   ["say", "visitor.say", { text: "Good day." }],
+  ["say", "visitor.say", { text: "Good day, Bettany.", actorId: "wick.bettany" }],
   ["emote", "visitor.emote", { text: "waves" }],
   [
     "whisper",
@@ -158,7 +187,29 @@ const ACTS: readonly Act[] = [
   answer("trade-decline", B),
   offer(2),
   answer("trade-accept", B),
+  // A grower is asked to help, is made an offer, and has the one it made accepted.
+  plot("plot-allow", { personaId: "wick.tamsin", uses: ["harvest"] }),
+  commons("trade-offer", {
+    to: "wick.corwin",
+    give: "food",
+    giveQuantity: 1,
+    want: "water",
+    wantQuantity: 1,
+  }),
+  answer("trade-withdraw"),
+  answer("trade-accept"),
+  offer(1),
+  plot("plot-release"),
 ];
+/** What Corwin has offered ada since before she came. */
+const GROWERS = {
+  tradeId: "a-growers-offer",
+  actorId: "wick.corwin",
+  give: { objectId: "wick.can-corwin", kind: "water", quantity: 1 },
+  receiveObjectId: "wick.basket-corwin",
+  toPersonaId: A,
+  want: { objectId: "wick.basket-green-1", kind: "food", quantity: 1 },
+};
 
 /** One act stepped as the owner's journal steps it, on the partition kept `live` or decoded. */
 async function step(
@@ -196,6 +247,7 @@ async function step(
           ...request.authorityDecision.inputs,
           ...person,
           ...visitor,
+          roles: ["builder"],
           grants: ["runtime:world-command"],
         },
       },
@@ -251,7 +303,7 @@ it("steps each visitor's act alike in a village of 128 things and of 12,800", as
   const counted: unknown[] = [];
   for (const size of [128, 12_800]) {
     let document: LivePartition["document"] = {
-      state: village(size),
+      state: village(size, undefined, { trades: [GROWERS] }),
       schedules: seeded.value.bundle.schedules as typeof base.schedules,
       randomState: serializeNamedRandomState(base.randomState),
     };
@@ -280,6 +332,12 @@ it("steps each visitor's act alike in a village of 128 things and of 12,800", as
       document = decodePartitionState(decoded!);
     }
     counted.push(steps);
+    // The bed given up is no one's, and neither its helpers nor the offer of its food are left.
+    const { plots, trades } = live.head!;
+    expect(plots!.find(({ plotId }) => plotId === "wick.plot-green-1")).toMatchObject({
+      grants: [],
+    });
+    expect(JSON.stringify([plots, trades])).not.toContain(`"${A}"`);
   }
   expect(counted[1]).toEqual(counted[0]);
 });
@@ -303,6 +361,149 @@ it("steps alike an act that only names someone whose plot is in another room", a
     const { outcome, events } = await step("allow", act, live.document, live);
     expect(outcome).toBe("committed");
     counted.push([events, difference(live.steps()!, before)]);
+  }
+  expect(counted[1]).toEqual(counted[0]);
+});
+
+it("reads a room its owner gives up from elsewhere, which clears only when nothing lies in it", async () => {
+  const built = (spaceId: string) => ({
+    spaceId,
+    fromSpaceId: GREEN,
+    exit: spaceId,
+    returnExit: "back",
+    name: spaceId,
+    description: "Four walls.",
+    entry: "open",
+    admitted: [],
+  });
+  const rooms = [built("lot-1"), built("lot-2")];
+  const owners = rooms.map(({ spaceId }) => ({ spaceId, personaIds: [A] }));
+  const none = { consumed: [], objects: [], settings: [], proposals: [], made: 0, proposed: 0 };
+  const counted: unknown[] = [];
+  for (const size of [128, 12_800]) {
+    const state = village(size, undefined, { commons: { ...none, rooms, owners } });
+    const entities = state.entities.map((entity) =>
+      entity.objectId === "ball" ? { ...entity, spaceId: "lot-2" } : entity,
+    ) as never;
+    const live = new LivePartition({
+      state: createWorldState({ ...state, entities }),
+      schedules: seeded.value.bundle.schedules as typeof base.schedules,
+      randomState: serializeNamedRandomState(base.randomState),
+    });
+    await step("open", ACTS[2]!, live.document, live);
+    live.settle(true);
+    const steps: unknown[] = [];
+    for (const spaceId of ["lot-1", "lot-2"]) {
+      const before = live.steps()!;
+      const { outcome, events } = await step(
+        `leave-${spaceId}`,
+        commons("release", { spaceId }),
+        live.document,
+        live,
+      );
+      expect(outcome).toBe("committed");
+      live.settle(true);
+      steps.push([events, difference(live.steps()!, before)]);
+    }
+    expect(live.head!.commons!.rooms.map(({ spaceId }) => spaceId)).toEqual(["lot-2"]);
+    counted.push(steps);
+  }
+  expect(counted[1]).toEqual(counted[0]);
+});
+
+const WALKER = "wick.bettany";
+const at = { kind: "character", characterId: WALKER };
+const TO_WALKER: { act: Act }[] = [
+  { act: ["say", "visitor.say", { text: "Wait!", actorId: WALKER }] },
+  { act: ["sing", "visitor.sound", { action: { kind: "sing", at } }] },
+];
+it.each(TO_WALKER)("stops a walking resident a visitor would $act.0 to", async ({ act: said }) => {
+  const counted: unknown[] = [];
+  for (const size of [128, 12_800]) {
+    // The other green's plants grow in a room the act never reads. Bettany has
+    // chosen food nine metres off.
+    const near = village(size, /-green-2$/u);
+    const { pose } = near.entities.find(({ objectId }) => objectId === WALKER)!;
+    const [x, y] = pose.coordinates;
+    const there = { ...pose, coordinates: [x! + 9_000n, y!] };
+    const state = createWorldState({
+      ...near,
+      entities: near.entities.map((entity) =>
+        entity.objectId === "ball"
+          ? { ...entity, pose: there, resource: { kind: "food", quantity: 2 } }
+          : entity.objectId === WALKER
+            ? { ...entity, selectedAction: { kind: "seek-food", targetObjectId: "ball" } }
+            : entity,
+      ),
+    } as never);
+    if (base.input.kind !== "command") throw new Error("command required");
+    const { command } = base.input;
+    const started = executeWorldKernel({
+      ...base,
+      partition: {
+        ...base.partition,
+        partitionId: state.partitionId,
+        revision: state.revision,
+        state,
+      },
+      simulationTime: state.simulationTime,
+      schedules: seeded.value.bundle.schedules,
+      pack: {
+        ...base.pack,
+        packId: behavior.packId,
+        packVersion: behavior.packVersion,
+        pack: behavior,
+      },
+      policies: {
+        schemaVersion: 1,
+        policyVersions: { routine: behavior.policy.version },
+        policy: behavior.policy,
+      },
+      input: {
+        kind: "command",
+        command: {
+          ...command,
+          type: "movement.start",
+          target: {
+            ...command.target,
+            tenantId: state.tenantId,
+            worldId: state.worldId,
+            timelineId: state.timelineId,
+            id: state.worldId,
+          },
+          expected: { partitionRevision: state.revision },
+          payload: {
+            schemaVersion: 1,
+            objectId: WALKER,
+            destination: { kind: "pose", pose: there },
+            unitsPerSecond: 1_000n,
+            observeUntil: state.simulationTime,
+          },
+        },
+      },
+    } as never);
+    if (!started.ok) throw new Error(JSON.stringify(started.error));
+    const walker = started.result.state.entities.find(({ objectId }) => objectId === WALKER)!;
+    expect([walker.spaceId, walker.movement?.status]).toEqual([GREEN, "active"]);
+    const document = {
+      state: started.result.state,
+      schedules: started.result.schedules as typeof base.schedules,
+      randomState: serializeNamedRandomState(base.randomState),
+    };
+    const live = new LivePartition(document);
+    await step("open", ["emote", "visitor.emote", { text: "waves" }], document, live);
+    live.settle(true);
+    const before = live.steps()!;
+    const { outcome, events, state: kept } = await step("say", said, live.document, live);
+    expect(outcome).toBe("committed");
+    expect(events.map(({ type }) => type)).toEqual(
+      expect.arrayContaining(["movement.interrupted", "exchange.opened"]),
+    );
+    const taken = difference(live.steps()!, before);
+    expect(taken).toContainEqual(["materialized", 0]);
+    if (size === 128)
+      expect(kept!.stateHash).toBe((await step("say", said, document)).state!.stateHash);
+    counted.push([events, taken]);
   }
   expect(counted[1]).toEqual(counted[0]);
 });

@@ -8,7 +8,7 @@ export type Item = VisitorMap["entities"][number];
 export type Condition = NonNullable<VisitorMap["stateConditions"]>[number];
 
 /** What the handle of a thing whose own id is not public starts with. */
-const HANDLE = "visitor-object-";
+export const HANDLE = "visitor-object-";
 
 /**
  * What a pack's items say, found without walking them. One made over another finds that one's items
