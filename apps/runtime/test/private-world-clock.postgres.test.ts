@@ -1,0 +1,128 @@
+// test-tier: 0
+// test-seconds: 20
+// test-claim: A private world takes its town's running clock, and one nobody visited catches up to the very events and state of one that lived through the same time; only a private world's clock may rest.
+import { decodeClockCommand, executeWorldCommand } from "@clockgrove/application";
+import { type PostgreSqlClient, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import {
+  fingerprint,
+  openTown,
+  packBirth,
+  partitionOf,
+  start,
+  TOWN,
+} from "./kept-world-fixture.js";
+import {
+  advanceCommand,
+  commandRequest,
+  holdCluster,
+  type ProvisionedPartition,
+  testWorld,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
+
+const MINUTE = 60_000n;
+let cluster: Awaited<ReturnType<typeof holdCluster>>;
+beforeAll(async () => {
+  cluster = await holdCluster((opened) => openTown(opened, 5));
+}, 60_000);
+afterAll(() => cluster?.close());
+
+const scopeOf = ({ partition }: ProvisionedPartition) => ({
+  ...partition.target,
+  spaceId: partition.route.spaceId,
+});
+
+it("finds the world as if its time had been lived through, however long nobody came", async () => {
+  const truth = truthOf(cluster.fixture);
+  const world = await testWorld("../packages/simulator/test/fixtures/neutral/fixture/reference");
+  const pack = packBirth(world);
+  await withClient(cluster.fixture.environment, async (client: PostgreSqlClient) => {
+    const born = async (caseId: string) =>
+      partitionOf(cluster.fixture, world, await start(client, pack, caseId));
+    const [town, lived, rested] = [
+      await born("town"),
+      await born("lived"),
+      await born("rested"),
+    ] as const;
+    for (const [type, payload] of [
+      [
+        "SetClockPolicy",
+        {
+          schemaVersion: 1,
+          simulationMillisecondsPerWallMillisecond: 60,
+          catchUpCapMs: 86_400_000n,
+        },
+      ],
+      ["ResumeWorld", { schemaVersion: 1 }],
+    ] as const)
+      await executeWorldCommand(
+        {
+          ...commandRequest(town, { ...advanceCommand(town.world, type, 0n, null), type, payload }),
+          clockCommand: decodeClockCommand(type, payload),
+          trustedWallTime: () => BigInt(Date.now()),
+        },
+        { journal: new PostgreSqlWorldCommandJournal(client), behavior: town.behavior },
+      );
+    const owner = new PostgreSqlCommandOwner(client);
+    /** Every alarm that falls due by `minutes` of wall time after the world's clock started. */
+    const until = async (played: ProvisionedPartition, minutes: bigint) => {
+      const { policy } = (await owner.reader.clockOwner(scopeOf(played)))!;
+      const wall = policy.wallAnchor + minutes * MINUTE;
+      for (let status = ""; status !== "idle"; ) {
+        ({ status } = await owner.advanceClock(scopeOf(played), wall));
+        expect(status).not.toBe("refused");
+      }
+    };
+    for (const played of [lived, rested]) {
+      await owner.followClock(scopeOf(played), scopeOf(town));
+      // A repeated start leaves the clock as it is.
+      await owner.followClock(scopeOf(played), scopeOf(town));
+      expect((await owner.reader.clockOwner(scopeOf(played)))!.policy).toMatchObject({
+        version: 2n,
+        running: true,
+        simulationMillisecondsPerWallMillisecond: 60,
+      });
+    }
+    for (let minutes = 1n; minutes <= 24n; minutes += 1n) await until(lived, minutes);
+    await until(rested, 24n);
+    const told = async ({ partition }: ProvisionedPartition) =>
+      fingerprint(
+        await truth(
+          `SELECT (SELECT jsonb_agg(jsonb_build_array(e.event_type, e.simulation_time, e.payload)
+                     ORDER BY e.partition_sequence)
+                     FROM clockgrove.events e WHERE e.world_id = '${partition.target.worldId}'
+                      AND e.event_type NOT LIKE ALL ('{World%,ClockPolicyChanged}'))::text || E'\\n' || concat_ws(' ', s.simulation_time, s.revision, s.document)
+             FROM clockgrove.partition_states s WHERE s.world_id = '${partition.target.worldId}'`,
+        ),
+        TOWN,
+        "no case",
+      );
+    const story = await told(lived);
+    expect(story.length).toBeGreaterThan(1000);
+    expect(await told(rested)).toBe(story);
+  });
+}, 60_000);
+
+it("lets only a private world nobody has been in for an hour rest", async () => {
+  const world = await testWorld();
+  const truth = truthOf(cluster.fixture);
+  await withClient(cluster.fixture.environment, async (client: PostgreSqlClient) => {
+    const born = await start(client, packBirth(world), "resting", "person-2");
+    const played = scopeOf(await partitionOf(cluster.fixture, world, born));
+    const owner = new PostgreSqlCommandOwner(client);
+    expect(await owner.unattended(played)).toBe(false);
+    await truth(
+      `SET session_replication_role = replica;
+       UPDATE clockgrove_birth.kept_worlds SET played_at = now() - interval '61 minutes'
+        WHERE world_id = '${born.worldId}';
+       UPDATE clockgrove.authority_decisions SET decided_at = now() - interval '61 minutes'
+        WHERE world_id = '${born.worldId}'`,
+    );
+    expect(await owner.unattended(played)).toBe(true);
+    await truth(`DELETE FROM clockgrove_birth.kept_worlds WHERE world_id = '${born.worldId}'`);
+    expect(await owner.unattended(played)).toBeNull();
+  });
+}, 60_000);

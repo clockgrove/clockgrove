@@ -380,6 +380,10 @@ function ordered(rows: readonly BirthSpaceRow[], kind: BirthElementKind): unknow
     .map((row) => decodeCanonicalNode(row.node));
 }
 
+/** A stored birth's random state, in the text a genesis gives it. */
+export const birthRandomState = (birth: Pick<BirthState, "randomStreams">): string =>
+  randomWire(birth.randomStreams);
+
 function randomWire(streams: readonly BirthRandomStreamRow[]): string {
   return canonicalSerialize([
     RANDOM_CONTRACT_VERSION,

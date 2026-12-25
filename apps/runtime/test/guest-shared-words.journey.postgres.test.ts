@@ -282,6 +282,16 @@ it("turns a guest's own words into one act of every family, or none", {
   expect(said).toMatchObject([{ type: "VisitorSpeech" }]);
   await replays();
 
+  // A world started from the town's pack takes the same words, by the same step.
+  const mine = (await call("start_world", { key: "mine" })).value;
+  expect(mine.world.worldId).not.toBe(world.world.scope.worldId);
+  const { words, picks } = lighthouse.moving;
+  const went = (await call("shared_attempt", { token: mine.token, text: words })).value;
+  expect(went).toMatchObject({
+    outcome: { status: "committed", ruling: { act: picks.act, disclosure } },
+    look: { place: { id: "beacon.gallery" } },
+  });
+
   const guild = await market;
   await sayEach(guild, (await guild.call("shared_join")).value.token, town);
   await journalOf(guild).replays();

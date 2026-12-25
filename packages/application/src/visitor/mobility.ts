@@ -133,18 +133,7 @@ export function movePossessions(
     ),
     payload: {
       action: resolved,
-      witnesses:
-        resolved.kind === "crossSpace"
-          ? []
-          : state.entities
-              .filter(
-                (actor) =>
-                  actor.spaceId === spaceId &&
-                  (actor.needs || actor.conversationMode) &&
-                  (!actor.lifecycle || actor.lifecycle.status === "active"),
-              )
-              .map((actor) => actor.objectId)
-              .sort(),
+      witnesses: resolved.kind === "crossSpace" ? [] : mobilityWitnesses(state, spaceId),
       spaceId,
       personaId,
       revision: next.revision.toString(),
@@ -153,6 +142,65 @@ export function movePossessions(
     },
   };
 }
+
+function mobilityWitnesses(state: WorldState, spaceId: SpaceId) {
+  return state.entities
+    .filter(
+      (actor) =>
+        actor.spaceId === spaceId &&
+        (actor.needs || actor.conversationMode) &&
+        (!actor.lifecycle || actor.lifecycle.status === "active"),
+    )
+    .map((actor) => actor.objectId)
+    .sort();
+}
+
+/**
+ * Puts down everything `personaId` holds where they stand, one ordinary drop for each, as they leave
+ * the world. No binding is consulted, so leaving is never refused for what is held. Others may share
+ * the persona, each in a place of their own: what they hold elsewhere stays with them.
+ */
+export function putDownPossessions(
+  state: WorldState,
+  possessions: readonly Possession[],
+  personaId: WorldPersonaId,
+  spaceId: SpaceId,
+) {
+  const here = new Set(
+    state.entities.filter((entity) => entity.spaceId === spaceId).map(({ objectId }) => objectId),
+  );
+  const held = visitorInventory(possessions, personaId).filter((objectId) => here.has(objectId));
+  if (held.length === 0) return;
+  const witnesses = mobilityWitnesses(state, spaceId);
+  const payloads = held.map((objectId, index): Movement["payload"] => {
+    const moving = new Set([objectId]);
+    for (const id of moving)
+      for (const entity of state.entities)
+        if (entity.containment?.containerId === id) moving.add(entity.objectId);
+    return {
+      action: { kind: "drop", objectId },
+      witnesses,
+      spaceId,
+      personaId,
+      revision: (state.revision + BigInt(index + 1)).toString(),
+      simulationTime: state.simulationTime.toString(),
+      kind: "drop",
+      objectIds: [...moving],
+      versions: [],
+    };
+  });
+  return {
+    payloads,
+    evidence: {
+      kind: "drop",
+      objectIds: payloads.flatMap(({ objectIds }) => objectIds),
+      versions: [],
+    },
+    next: createWorldState({ ...state, revision: state.revision + BigInt(held.length) }),
+  };
+}
+
+export type PutDown = NonNullable<ReturnType<typeof putDownPossessions>>;
 
 export type Movement = Extract<ReturnType<typeof movePossessions>, { ok: true }>;
 

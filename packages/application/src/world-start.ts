@@ -5,8 +5,14 @@ import { type CanonicalNode, decodeCanonicalNode, encodeCanonicalNode } from "./
 import type { JournalExecuteRequest } from "./journal.js";
 import { encodePartitionCognition, encodePartitionState, plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
-import type { BirthPartition, BirthState, DecodeResource } from "./world-birth.js";
+import type {
+  BirthPartition,
+  BirthState,
+  DecodeResource,
+  GenesisClockPolicy,
+} from "./world-birth.js";
 import {
+  birthRandomState,
   reconstructBirthState,
   reconstructSeedProjectionHash,
   seedProjectionHash,
@@ -15,7 +21,15 @@ import {
 import { projectGenesis, type WorldGraphBatch } from "./world-graph.js";
 import { WorldProvisioningRefusedError } from "./world-provisioning-errors.js";
 import { lifecycleEventId, worldBornRequest } from "./world-provisioning-journal.js";
-import type { GenesisBirth, LiveHandoff, ProvisionedWorld } from "./world-provisioning-ports.js";
+import type {
+  GenesisBirth,
+  LiveHandoff,
+  PackAuthoringDeclarations,
+  ProvisionedWorld,
+  ProvisioningArtifact,
+  ProvisioningResource,
+  StoredBirth,
+} from "./world-provisioning-ports.js";
 
 // Many worlds from one stored pack (issue 2164). The pack is seeded once; each world is that birth
 // under other IDs, so it needs no seeding and no copy of what the pack already stores.
@@ -148,6 +162,72 @@ function firstOf(genesis: GenesisBirth): [BirthPartition, BirthPartition[]] {
   return [first, partitions];
 }
 
+/** What a town stores of its own birth, and the pack it was born from. */
+export interface StoredPackBirth {
+  readonly birth: StoredBirth;
+  readonly artifact: ProvisioningArtifact;
+  readonly resources: readonly ProvisioningResource[];
+  readonly authoringDeclarations?: PackAuthoringDeclarations;
+  readonly timeline: {
+    readonly tenantId: string;
+    readonly worldId: string;
+    readonly timelineId: string;
+  };
+  readonly genesisCommandId: string;
+  /** The payload of the town's `WorldGenesisCreated`. */
+  readonly created: { readonly partitions: readonly { readonly spaceId: string }[] };
+  /** The payloads of its `WorldSeedCommandApplied` events, in journal order. */
+  readonly seeded: readonly (GenesisBirth["seedCommands"][number] & {
+    readonly events: CanonicalNode;
+  })[];
+}
+
+/** The birth of the pack a town runs, from what the town stored of its own: nothing is seeded again. */
+export function storedPackBirth(stored: StoredPackBirth, decode: DecodeResource): PackBirth {
+  const { birth, seedResources } = stored.birth;
+  const frames = new Map(
+    birth.spaceState.flatMap(({ kind, spaceId, key }) =>
+      kind === "frame" ? [[spaceId, key] as const] : [],
+    ),
+  );
+  return preparePackBirth(
+    {
+      artifact: stored.artifact,
+      world: { ...stored.timeline, partitionId: birth.statePartitionId },
+      spaces: stored.created.partitions.map(({ spaceId }) => {
+        const frameId = frames.get(spaceId);
+        if (frameId === undefined)
+          throw new TypeError(`the stored birth has no frame of ${spaceId}`);
+        return { spaceId, frameId };
+      }),
+      clock: decodeCanonicalNode(birth.clockPolicy) as GenesisClockPolicy,
+      cognitiveSeeds: seedResources.map(({ seedId, seedVersion, path, sha256 }) => ({
+        id: seedId,
+        version: seedVersion,
+        path,
+        sha256,
+      })),
+      resources: stored.resources,
+      ...(stored.authoringDeclarations && { authoringDeclarations: stored.authoringDeclarations }),
+      genesisCommandId: stored.genesisCommandId,
+      seedCommands: stored.seeded.map(({ key, type, version, commandId }) => ({
+        key,
+        type,
+        version,
+        commandId,
+      })),
+      events: stored.seeded.flatMap(({ events }) => decodeCanonicalNode(events) as unknown[]),
+      schedules: [...birth.schedules]
+        .sort((a, b) => a.ordinal - b.ordinal)
+        .map(({ node }) => decodeCanonicalNode(node)),
+      state: reconstructBirthState(birth, seedResources, decode),
+      randomState: birthRandomState(birth),
+      expectedSeedProjectionHash: birth.seedProjectionHash,
+    },
+    decode,
+  );
+}
+
 /** Whose world it is, for the operator's limit and for the idle time it is allowed. */
 export interface WorldKeeper {
   readonly personId: string;
@@ -160,7 +240,26 @@ export interface StartWorldRequest {
   readonly caseId: string;
   readonly keeper: WorldKeeper;
   readonly pack: PackBirth;
+  /** The town it is started from, whose owners enter with its keeper, and who else may. */
+  readonly from?: { readonly townWorldId: string; readonly entry: WorldEntry };
 }
+
+/** Who may enter a world: anyone who names it, those invited, or its keeper alone. */
+export const WORLD_ENTRIES = ["anyone", "invited", "one"] as const;
+export type WorldEntry = (typeof WORLD_ENTRIES)[number];
+
+/** A person's way into a private world, at the place its state is kept. */
+export interface EnteredWorld {
+  readonly worldId: string;
+  readonly timelineId: string;
+  readonly spaceId: string;
+  /** What they may do there: play, or only watch. */
+  readonly as: "play" | "watch";
+  readonly entry: WorldEntry;
+}
+
+/** A private world as an owner of its town sees it whom nobody let in. */
+export type OverseenWorld = Omit<EnteredWorld, "as"> & { readonly as: "oversee" };
 
 /** Everything one birth stores. */
 export interface WorldStart extends Omit<StartWorldRequest, "pack"> {
@@ -206,6 +305,27 @@ export interface KeptWorldStore {
     worldId: string,
     rule: WorldStartRule,
   ): Promise<void>;
+  /** What a town stores of its own birth, for `storedPackBirth`. */
+  readTown(
+    authorization: RuntimeAuthorizationContext,
+    town: { readonly worldId: string; readonly timelineId: string },
+  ): Promise<StoredPackBirth>;
+  /**
+   * Lets the caller into the world the words of an invitation are to, or the one they name when it is
+   * open to anyone or they are in it already. Undefined: they may not enter. `oversee`: an owner of
+   * the town whom nobody let in; they have an owner's views there and are not in it.
+   */
+  enter(
+    authorization: RuntimeAuthorizationContext,
+    way: { readonly invitation: string } | { readonly worldId: string },
+  ): Promise<EnteredWorld | OverseenWorld | undefined>;
+  /** Makes `invitation` the world's one of its kind. Only the world's keeper may, and not where they keep it alone. */
+  invite(
+    authorization: RuntimeAuthorizationContext,
+    worldId: string,
+    kind: EnteredWorld["as"],
+    invitation: string,
+  ): Promise<"invited" | "refused" | "one">;
   /** A player read or acted. `waiting`: a game there now waits on a player, so it never expires. */
   markPlayed(
     authorization: RuntimeAuthorizationContext,
@@ -263,6 +383,7 @@ export function startWorld(
         tenantId,
         keeper,
         artifact: pack.genesis.artifact,
+        ...(request.from && { from: request.from }),
       }),
     ),
     birthKey,

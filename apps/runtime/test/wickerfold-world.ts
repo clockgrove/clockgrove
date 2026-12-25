@@ -48,6 +48,7 @@ export function serving(
   privateGameDirectory: string,
   /** The loopback model gateway of a test that stubs the model; without one, models are off. */
   gatewayOrigin?: string,
+  refereeScript: NonNullable<Parameters<typeof runLocalWorld>[0]["refereeScript"]> = {},
 ) {
   return async <T>(
     mode: "provision" | "resume",
@@ -61,7 +62,7 @@ export function serving(
         workerScript,
         pack,
         privateGameDirectory,
-        refereeScript: {},
+        refereeScript,
         reuseSessions: true,
         port: 0,
         sessionMs: 5 * 60_000,

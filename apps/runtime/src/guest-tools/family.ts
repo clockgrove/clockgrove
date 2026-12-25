@@ -26,6 +26,8 @@ export interface GuestLookField<Value> extends Ordered {
 }
 
 export interface GuestLookActions extends Ordered {
+  /** Open to someone invited only to watch, too. */
+  readonly watching?: true;
   /** The typed actions the runtime's look allows now. */
   readonly actions: (seen: Fields) => readonly Fields[];
 }

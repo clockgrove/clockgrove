@@ -15,7 +15,7 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { perceptionPolicyOf } from "@clockgrove/kernel";
+import { perceptionPolicyOf, placeAfter, placeBefore } from "@clockgrove/kernel";
 import {
   type InstalledWorldResources,
   type PostgreSqlClient,
@@ -115,11 +115,11 @@ export async function awayVisitors(
       } else {
         const visit = decodeVisitorTransition(event);
         const action =
-          visit.spaceId === spaceId
+          placeAfter(visit) === spaceId
             ? visit.kind === "joined"
               ? "joined"
               : "moved into"
-            : visit.kind === "moved" && visit.fromSpaceId === spaceId
+            : placeBefore(visit) === spaceId
               ? "left"
               : undefined;
         if (!action) continue;

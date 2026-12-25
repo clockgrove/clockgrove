@@ -11,7 +11,20 @@ export type VisitorTransition =
       readonly spaceId: SpaceId;
       /** A carrying world's visitor crossed heavily laden, and so loudly. */
       readonly laden?: true;
-    };
+    }
+  /** `spaceId` is where they stood; they are nowhere until they join again. */
+  | { readonly kind: "left"; readonly spaceId: SpaceId };
+
+/** Where the transition leaves its visitor: nowhere once they left the world. */
+export function placeAfter(transition: VisitorTransition): SpaceId | null {
+  return transition.kind === "left" ? null : transition.spaceId;
+}
+
+/** Where the transition took its visitor from: nowhere when they joined. */
+export function placeBefore(transition: VisitorTransition): SpaceId | null {
+  if (transition.kind === "joined") return null;
+  return transition.kind === "left" ? transition.spaceId : transition.fromSpaceId;
+}
 
 export type Discovery = {
   readonly kind: "discovered";
