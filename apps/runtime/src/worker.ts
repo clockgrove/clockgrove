@@ -7,6 +7,7 @@ import {
   computePayloadHash,
   decodeVisitorTransition,
   encodeCanonicalNode,
+  examinedReceipt,
   freeTextRefusal,
   type IdentityLinkPort,
   isRuleControlCommand,
@@ -30,6 +31,7 @@ import {
   VISITOR_ANSWER,
   VISITOR_BRING,
   VISITOR_COMMONS,
+  VISITOR_EXAMINED,
   VISITOR_HEARING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
@@ -2010,6 +2012,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     if (event.type === VISITOR_MEDIA) return mediaReceipt(event);
     if (event.type === VISITOR_COMMONS) return commonsReceipt(event);
     if (event.type === VISITOR_SOUND) return soundReceipt(event);
+    if (event.type === VISITOR_EXAMINED) return examinedReceipt(event);
     if (event.type === VISITOR_MOBILITY) {
       // Witnesses, nested contents and policy scopes belong to the journal.
       const payload = { kind: (event.payload as { kind: string }).kind };
