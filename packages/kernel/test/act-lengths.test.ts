@@ -25,7 +25,7 @@ describe("an act's length", () => {
   it("is nothing for talk, close looks and a game's acts, and the pack's where it says so", () => {
     const free = VISITOR_ACT_KINDS.filter((kind) => visitorActLength({}, kind) === 0);
     expect(free).toEqual(
-      "answer ask emote game-agree game-give-up game-invite game-join game-start join keep leave listen plot-release release reply say show sound touch whisper withdraw"
+      "answer ask emote examine game-agree game-give-up game-invite game-join game-start join keep leave listen plot-release release reply say show sound touch whisper withdraw"
         .split(" ")
         .sort(),
     );
@@ -35,7 +35,7 @@ describe("an act's length", () => {
     expect(visitorActLength({ actLengths: { join: 5 } }, "join")).toBe(5);
     const always = VISITOR_ACT_KINDS.filter((kind) => !TIMED_ACT_KINDS.includes(kind));
     expect(always).toEqual(
-      "answer ask emote game-agree game-give-up game-invite game-join game-start listen reply say show sound touch whisper".split(
+      "answer ask emote examine game-agree game-give-up game-invite game-join game-start listen reply say show sound touch whisper".split(
         " ",
       ),
     );

@@ -71,6 +71,10 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     const second = await send(bo.token, { kind: "write", target: photo.thing, text: OIL });
     expect([second.status, (await second.again()).status]).toEqual([200, 200]);
     expect(await sql(writings)).toBe("2");
+    // The transaction that put them on the thing stored them: none before it had their words.
+    const together = `SELECT bool_and(w.recorded_at >= e.recorded_at) FROM clockgrove.media_writings AS w
+      JOIN clockgrove.events AS e ON e.payload->>'writingId' = w.writing_id`;
+    expect(await sql(together)).toBe("t");
     // Each is reviewed once, as words said to whoever stands in the room are.
     const reviews = `SELECT string_agg(flagged||' '||persona_id,',' ORDER BY review_id) FROM (
       SELECT DISTINCT r.review_id,r.flagged,m.persona_id

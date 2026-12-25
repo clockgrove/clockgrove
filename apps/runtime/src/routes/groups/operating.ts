@@ -49,13 +49,16 @@ export const operatingRoutes: RouteGroup<"operating"> = {
   ],
 };
 
-/** An operator action's refusals by outcome; `repaired`, `replayed` and `reconciled` answer 200. */
+/** An operator action's refusals by outcome; the actions done answer 200. */
 const ACTION_REFUSALS: Readonly<
   Partial<Record<RuntimeOperatorActionOutcome, readonly [RuntimeResponseCode, number]>>
 > = {
   "not-found": ["message_not_found", 404],
   "not-failed": ["publication_not_failed", 409],
   "not-published": ["message_not_published", 409],
+  "already-near": ["owner_already_near", 409],
+  "none-nearer": ["owner_none_nearer", 409],
+  busy: ["owner_busy", 409],
 };
 
 /** The runtime-state view: the causal chain's grant, codes and audit, and 404 for no partition. */
@@ -88,7 +91,7 @@ function runtimeState(
   });
 }
 
-/** Publication repair and message replay under `runtime:world-operate`. */
+/** Publication repair, message replay and owner replacement under `runtime:world-operate`. */
 function runtimeAction(
   server: RouteServer,
   request: Request,
@@ -104,7 +107,10 @@ function runtimeAction(
     ids: (input) => ({ ...input.scope, messageId: input.messageId }),
     answer: (outcome, input) => {
       const refused = ACTION_REFUSALS[outcome];
-      if (refused !== undefined) return refusal(note, refused[0], refused[1]);
+      if (refused !== undefined)
+        return input.action === "replace-owner" && outcome === "not-found"
+          ? refusal(note, "owner_not_found", 404)
+          : refusal(note, refused[0], refused[1]);
       note.outcome = "committed";
       return jsonResponse({ action: input.action, messageId: input.messageId, outcome });
     },

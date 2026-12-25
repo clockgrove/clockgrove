@@ -35,9 +35,31 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "visitor.commons",
 ] as const);
 
-/** What a rule may have a character perceive: those events, and a visitor's words and sounds. */
+/** What a rule may have a character perceive: those events, and a visitor's words, sounds and close looks. */
 export const PERCEPTION_RULE_EVENT_TYPES = Object.freeze([
   ...PERCEIVABLE_EVENT_TYPES,
+  "visitor.examined",
   "visitor.sound",
   "VisitorSpeech",
 ] as const);
+
+/**
+ * What a visitor can be seen to do with a thing, as a rule tells one act from another: the three deeds
+ * done with things, and handling one that is nobody's or already the visitor's to handle.
+ */
+export const PERCEIVED_ACTS = Object.freeze([
+  "gave",
+  "took",
+  "returned",
+  "picked-up",
+  "put-down",
+  "put-away",
+] as const);
+export type PerceivedAct = (typeof PERCEIVED_ACTS)[number];
+
+/** The events that say which of those acts a visitor did. */
+export const PERCEIVED_ACT_EVENT_TYPES: readonly string[] = Object.freeze([
+  "visitor.commons",
+  "visitor.mobility",
+  "visitor.use",
+]);

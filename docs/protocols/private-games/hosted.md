@@ -40,7 +40,9 @@ as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `gues
 `ended_tokens`, `game_activity`,
 `game_calls`, `game_call_viewers`, `game_call_audit` and `read_audit`.
 There is one per world and published definition, named by the sha256 of the definition's
-bytes. Games persist across Worker restarts and redeploys of the same pack. A deploy whose
+bytes. Games persist across Worker restarts and redeploys of the same pack. An operator can
+[move them nearer the database](../../runbooks/runtime.md#where-owners-run): every game, token and
+key goes along, and requests wait meanwhile. A deploy whose
 pack changes the definition starts a fresh store, which refuses earlier guest tokens.
 The local limits apply: 1,024 games, and 14 days of guest or 365 days of other inactivity.
 Each store also keeps a Durable Object alarm at its next game's expiry, or its next
@@ -95,4 +97,4 @@ Each world's rate limit counts requests per source IP. A program that relays man
 players from one IP, such as a storyteller's, shares one budget. Raise the world's
 `budgets.requestsPerMinute` for it.
 
-[word-budget]: # (984)
+[word-budget]: # (1003)

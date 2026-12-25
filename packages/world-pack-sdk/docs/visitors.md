@@ -164,7 +164,7 @@ These matter in a world whose time moves with play
 day. A kind it leaves out keeps the engine's length. `rousing` lists up to 64 marks: the event that
 ends a player's wait early, and what they are told. `when` narrows a mark to events whose payload
 holds those values. An act or an event the engine doesn't have is refused, and so is a length for talk,
-sounds, showing, listening, touching or a game's acts, which never take time.
+sounds, showing, listening, touching, looking closely or a game's acts, which never take time.
 
 ## Darkness and discovery
 

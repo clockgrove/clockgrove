@@ -109,19 +109,7 @@ export class PostgreSqlJournal implements Journal, JournalOutcomeReader {
       ),
     );
     const row = query.rows[0];
-    if (row === undefined) return undefined;
-    const { status, attribution } = row as {
-      readonly status?: unknown;
-      readonly attribution?: unknown;
-    };
-    if (status !== "committed" && status !== "rejected") {
-      throw new TypeError("PostgreSQL returned a malformed receipt status");
-    }
-    return {
-      status,
-      result: decodeResult<TResult>(row),
-      attribution: decodeAttributionIntent(attribution),
-    };
+    return row === undefined ? undefined : decodeStoredOutcome<TResult>(row);
   }
 
   /** The exact accepted bytes of a command ID's receipt in any status, for a server-built retry. */
@@ -221,6 +209,22 @@ export function encodeRequest<TResult>(
     },
     (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value),
   );
+}
+
+/** A decided receipt's `status`, `result` and `attribution`, as the answer its retry gets. */
+export function decodeStoredOutcome<TResult>(row: unknown): StoredJournalOutcome<TResult> {
+  const { status, attribution } = row as {
+    readonly status?: unknown;
+    readonly attribution?: unknown;
+  };
+  if (status !== "committed" && status !== "rejected") {
+    throw new TypeError("PostgreSQL returned a malformed receipt status");
+  }
+  return {
+    status,
+    result: decodeResult<TResult>(row),
+    attribution: decodeAttributionIntent(attribution),
+  };
 }
 
 /** Decodes a stored or returned journal result held in the row's `result` column. */

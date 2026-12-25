@@ -158,6 +158,8 @@ it("moves time by each act's length and by nothing else", {
     });
     await took(0, kind);
   }
+  const [thing] = (await call("shared_look", { token })).value.things;
+  await takes(0, "shared_examine", { target: thing.id }, done);
   const { speech } = (await call("shared_wait", { token: friend })).value;
   expect(speech.map(({ text }: { text: string }) => text)).toEqual([
     "Good evening.",

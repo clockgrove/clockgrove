@@ -76,7 +76,8 @@ stays, empty, even if made.
 
 ## What a look says
 
-`amountInWords` says one, two, a few (3 to 5), several (6 to 9), the nearest ten up to a hundred, and
-from 100 too many to count. Only the holder is told the number, as `counted`.
+`amountInWords` says one, two, a few (3 to 5), several (6 to 9), the nearest ten, and from 100 too
+many to count. Only the holder is told the number (`counted`), if they can
+[count](../../kernel/docs/examining.md#what-is-told) it.
 
 [word-budget]: # (754)

@@ -30,13 +30,13 @@ world, since nobody plays in it.
 Each kind of act has a length. The defaults are the `lengths` of each
 [family of act](../../packages/kernel/docs/visitor-families.md), and a pack's
 [`actLengths`](../../packages/world-pack-sdk/docs/visitors.md#act-lengths-and-what-rouses-a-player)
-changes them, except for talk, sounds, showing, listening, touching and a game's acts, which never
-take time.
+changes them, except for talk, sounds, showing, listening, touching, looking closely at a thing and
+a game's acts, which never take time.
 
 | What | Takes |
 | --- | --- |
 | Looking around, `why`, a recap, a notebook, a hint | Nothing, and leaves nothing on the record |
-| Saying, asking, whispering, answering, making a sound, showing, listening, touching, joining, leaving, keeping or giving up a claim, starting or leaving a game | Nothing. Whoever could perceive it does; what a close look finds stays the visitor's own |
+| Saying, asking, whispering, answering, making a sound, showing, listening, touching, looking closely at a thing, joining, leaving, keeping or giving up a claim, starting or leaving a game | Nothing. Whoever could perceive it does; what a close look finds stays the visitor's own |
 | Any other accepted act | Its length: by default 10 s for handling a thing or an amount, 1 min for most, 3 min for watering, 1 h for building |
 | A try that was ruled on and changed nothing | Its length |
 | Words that became another act | That act's length only |
@@ -79,7 +79,8 @@ record, and asks the model again only then, so a step that failed finds the same
 tried again: its claim spent nothing (`held` in the receipt's `utility_dispatch`), so the next try
 takes it over. The owner marks an answer with the command of the step that takes it before that step can
 commit. After a crash it looks up that command's receipt, so an answer already on the record is not used
-again. A restart loses only a call still under way, as if the model had not answered. One step's calls
+again. A place that [moves to a new owner](../runbooks/runtime.md#where-owners-run) takes its held
+answers along. A restart or a move loses only a call still under way, as if the model had not answered. One step's calls
 are made one after another, so together they stay within its budget.
 
 ## The record

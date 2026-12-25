@@ -13,7 +13,7 @@ import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted"
 import { afterEach, expect, it, vi } from "vitest";
 import { type DurableObjectState, SpaceDO } from "../src/cloudflare-adapters.js";
 import type { RuntimeEnvironment } from "../src/cloudflare-entry.js";
-import { stableRuntimeRouteName } from "../src/routing.js";
+import { runtimeRouteName, stableRuntimeRouteName } from "../src/routing.js";
 import {
   type PostgreSqlCommandOwner,
   WorldCatchingUpError,
@@ -32,6 +32,7 @@ const clock = vi.hoisted(() => ({
   catchUp: vi.fn<PostgreSqlCommandOwner["catchUpToEarned"]>(),
   live: vi.fn<PostgreSqlCommandOwner["livePlayed"]>(),
   look: vi.fn<PostgreSqlCommandOwner["look"]>(),
+  reader: { clockOwner: async () => undefined },
 }));
 vi.mock("../src/cloudflare-entry.js", () => ({
   withCommandOwner: async (
@@ -47,6 +48,7 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       catchUpToEarned: typeof clock.catchUp;
       livePlayed: typeof clock.live;
       look: typeof clock.look;
+      reader: typeof clock.reader;
     }) => Promise<unknown>,
   ) =>
     operation({
@@ -60,8 +62,11 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       catchUpToEarned: clock.catchUp,
       livePlayed: clock.live,
       look: clock.look,
+      reader: clock.reader,
     }),
   ruleExecutionEnabled: () => true,
+  durableObject: (_env: unknown, objects: { get(id: unknown): unknown }, name: string) =>
+    objects.get(name),
   composeRuntime: vi.fn(),
   runtimeLogger: () => ({ log: vi.fn() }),
   worldReactionNotifier: vi.fn(),
@@ -122,9 +127,11 @@ async function alarmFixture(
   const stateStorage: DurableObjectState["storage"] = {
     get: async <T>(_key: string): Promise<T | undefined> => undefined,
     put: async <T>(_key: string, _value: T): Promise<void> => undefined,
+    delete: async () => false,
     getAlarm: async () => null,
     setAlarm: async () => undefined,
     deleteAlarm: async () => undefined,
+    list: async () => new Map(),
     sync: async () => undefined,
     transaction: async (operation) => operation(stateStorage),
   };
@@ -754,9 +761,11 @@ it.each(["activation", "cleanup"] as const)(
       new JournalRevisionConflictError("owner-generation", 1n, 2n),
     );
     expect(currentGeneration).toBe(2n);
+    // Each claims with the seat it holds: the first, which no replacement has given away.
+    const held = { route: await runtimeRouteName("space", scope), seat: null };
     expect(clock.claim.mock.calls).toEqual([
-      [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n],
-      [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174001", 1n],
+      [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n, held],
+      [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174001", 1n, held],
     ]);
     expect(clock.plan.mock.calls.map((call) => call[2])).toEqual(
       phase === "activation" ? [1n, 2n] : [1n, 1n, 2n],
@@ -798,12 +807,39 @@ it("fences the native trusted continuation RPC with the cached owner generation"
   clock.resume.mockResolvedValueOnce(undefined);
   await owner.resumeWorldCommand(scope, context);
   await owner.resumeWorldCommand(scope, context);
+  const held = { route: await runtimeRouteName("space", scope), seat: null };
   expect(clock.claim.mock.calls).toEqual([
-    [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n],
+    [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n, held],
   ]);
   expect(clock.resume.mock.calls).toEqual([
     [scope, context, 1n],
     [scope, context, 1n],
   ]);
   expect(clock.plan.mock.calls.map((call) => call[2])).toEqual([1n, 1n]);
+});
+it("gives a place's held model answers to its new owner, which keeps any it has itself", async () => {
+  const next = await alarmFixture();
+  next.storage.get.mockImplementation(async (key) =>
+    key === "clock-alarm-generation"
+      ? 1n
+      : key === "late-choice:miller"
+        ? { choice: "newer" }
+        : undefined,
+  );
+  const held = new Map([
+    ["late-choice:baker", { choice: "rest", takenBy: "step-1" }],
+    ["late-choice:miller", { choice: "older" }],
+    ["late-choice:smith", null],
+  ]);
+  const { state } = await alarmFixture();
+  const listed = vi.spyOn(state.storage, "list").mockResolvedValue(held);
+  const old = new (class extends SpaceDO {
+    give = () => this.passOn(scope, "123e4567-e89b-42d3-a456-426614174009");
+  })(state, { ...environment, SPACE_DO: { ...namespace, get: () => next.owner } });
+  next.storage.put.mockClear();
+  await old.give();
+  expect(listed).toHaveBeenCalledWith({ prefix: "late-choice:" });
+  expect(next.storage.put.mock.calls.filter(([key]) => key.startsWith("late-choice:"))).toEqual([
+    ["late-choice:baker", { choice: "rest", takenBy: "step-1" }],
+  ]);
 });

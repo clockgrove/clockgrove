@@ -835,6 +835,10 @@ INSERT INTO clockgrove.member_feed_cursors VALUES
  ('tenant-a','world-a','timeline-a','principal-a',0),
  ('tenant-b','world-b','timeline-b','principal-b',0);
 
+INSERT INTO clockgrove.owner_placements (tenant_id,world_id,timeline_id,route_name,kind) VALUES
+ ('tenant-a','world-a','timeline-a','v1-world-a','world'),
+ ('tenant-b','world-b','timeline-b','v1-world-b','world');
+
 INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,state,words) VALUES
  ('tenant-a','world-a','00000000-0000-4000-8000-00000000000a','principal-a','photo','kept','a sender''s photo'),
  ('tenant-a','world-a','00000000-0000-4000-8000-0000000000a2','cursor-peer','sound','words','a peer''s sound'),

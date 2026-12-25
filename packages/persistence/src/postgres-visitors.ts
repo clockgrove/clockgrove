@@ -7,7 +7,9 @@ import {
   decodeVisitorSpeech,
   decodeVisitorTransition,
   type GameTable,
+  type HeldWords,
   type InstalledVisitorPolicy,
+  type JournalExecuteRequest,
   MEDIA_ITEM_ID,
   type RuntimeAuthorizationContext,
   VISITOR_REFEREE,
@@ -22,6 +24,7 @@ import {
   type WorldPartitionScope,
 } from "@clockgrove/application";
 import {
+  CommandIdempotencyInvariantError,
   decodeOpaqueId,
   type SpaceId,
   type WorldMembershipId,
@@ -216,58 +219,23 @@ async function readMarks(client: PostgreSqlClient, scope: Route, cut: Cut | unde
 }
 
 /**
- * Keeps a writing's checked words under `writing` for the command that puts them on a thing; false
- * when that command already holds other words. The journal carries the id alone.
+ * Holds a writing's checked words under its id, in the transaction that commits the event putting them
+ * on a thing, so words whose act does not commit are never stored. The journal carries the id alone.
  */
 export async function holdMediaWriting(
   client: PostgreSqlClient,
-  authorization: RuntimeAuthorizationContext,
-  scope: Pick<Route, "tenantId" | "worldId">,
-  writing: string,
-  words: string,
-): Promise<boolean> {
-  const { rows } = await withClientTransaction(client, { authorization }, () =>
-    client.query("SELECT clockgrove.hold_media_writing($1,$2,$3,$4) AS held", [
-      scope.tenantId,
-      scope.worldId,
-      writing,
-      words,
-    ]),
-  );
-  return (rows[0] as { held: boolean }).held;
-}
-
-/** The caller's own words held under `writing`; undefined once they are on a thing or let go. */
-export async function heldWords(
-  client: PostgreSqlClient,
-  authorization: RuntimeAuthorizationContext,
-  scope: Pick<Route, "tenantId" | "worldId">,
-  writing: string,
-): Promise<string | undefined> {
-  const { rows } = await withClientTransaction(client, { authorization }, () =>
-    client.query("SELECT clockgrove.held_media_writing($1,$2,$3) AS words", [
-      scope.tenantId,
-      scope.worldId,
-      writing,
-    ]),
-  );
-  return (rows[0] as { words: string | null }).words ?? undefined;
-}
-
-/** Lets go of the words of a command that was refused; words already on a thing stay. */
-export async function dropMediaWriting(
-  client: PostgreSqlClient,
-  authorization: RuntimeAuthorizationContext,
-  scope: Pick<Route, "tenantId" | "worldId">,
-  writing: string,
+  { command }: Pick<JournalExecuteRequest, "command">,
+  { id, words }: HeldWords,
 ): Promise<void> {
-  await withClientTransaction(client, { authorization }, () =>
-    client.query("SELECT clockgrove.drop_media_writing($1,$2,$3)", [
-      scope.tenantId,
-      scope.worldId,
-      writing,
-    ]),
-  );
+  const { tenantId, worldId } = command.target;
+  const { rows } = await client.query("SELECT clockgrove.hold_media_writing($1,$2,$3,$4) AS held", [
+    tenantId,
+    worldId,
+    id,
+    words,
+  ]);
+  if (!(rows[0] as { held: boolean }).held)
+    throw new CommandIdempotencyInvariantError(command.commandId);
 }
 
 /** The key a desk item's writes lock, of a tenant ($1), world ($2) and item ($3). */

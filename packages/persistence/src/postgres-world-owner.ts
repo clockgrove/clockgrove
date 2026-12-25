@@ -20,6 +20,7 @@ import {
   type SpaceId,
   type StreamId,
 } from "@clockgrove/contracts";
+import type { CarryingFact } from "@clockgrove/kernel";
 import { readPartitionCognition } from "./postgres-partition-cognition.js";
 import { DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
@@ -69,7 +70,7 @@ const ROUTE_FROM = `FROM clockgrove.timeline_partitions AS head
            JOIN clockgrove.partition_states AS state USING (tenant_id, world_id, timeline_id, partition_id, space_id)
            JOIN (SELECT tenant_id,world_id,timeline_id,kind FROM clockgrove.timelines WHERE state='active') AS timeline USING (tenant_id,world_id,timeline_id)`;
 
-function routeOf(stored: Readonly<Record<string, unknown>>): WorldOwnerRoute {
+export function routeOf(stored: Readonly<Record<string, unknown>>): WorldOwnerRoute {
   return {
     partitionId: decodeOpaqueId(stored.partition_id, "PartitionId"),
     spaceId: decodeOpaqueId(stored.space_id, "SpaceId"),
@@ -521,13 +522,13 @@ export class PostgreSqlWorldOwnerReader {
 
   /**
    * The installed pack's plain facts, kept with its authoring declarations at birth: what a
-   * world whose visitors handle things weighs and tends by. None for a pack born without them.
+   * world weighs and tends by, and what looking closely tells. None for a pack born without them.
    */
   installedFacts(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
     pack: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
-  ): Promise<readonly { subject: string; fact: string; value?: unknown }[]> {
+  ): Promise<readonly CarryingFact[]> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
         `SELECT authoring_declarations->'facts' AS facts FROM clockgrove_birth.pack_artifacts
@@ -538,7 +539,14 @@ export class PostgreSqlWorldOwnerReader {
       if (!Array.isArray(facts)) return [];
       return facts.flatMap((value) => {
         const fact = record(value, "installed plain fact");
-        return [{ subject: text(fact, "subject"), fact: text(fact, "fact"), value: fact.value }];
+        return [
+          {
+            subject: text(fact, "subject"),
+            fact: text(fact, "fact"),
+            value: fact.value,
+            ...(fact.secret === true && { secret: true as const }),
+          },
+        ];
       });
     });
   }

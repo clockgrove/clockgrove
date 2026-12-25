@@ -343,8 +343,8 @@ export function perceiveVisitorDeed(
 }
 
 /**
- * A visitor's say, emote, whisper or sound as its recorded observers took it in: detail of the room
- * they stood in, with no actor or target, at `state`'s time.
+ * A visitor's say, emote, whisper, sound or examination as its recorded observers took it in: detail
+ * of the room they stood in, with no actor and only an examined thing as target, at `state`'s time.
  */
 export function perceiveVisitorSpeech(
   state: WorldState,
