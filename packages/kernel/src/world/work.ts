@@ -2,10 +2,10 @@ import { isWorkAction, type WorkActionKind, type WorldEvent } from "@clockgrove/
 
 /** The ordinary events each kind of work may journal, after its `routine.selected`. */
 const WORK_EVENT_TYPES: Readonly<Record<WorkActionKind, readonly string[]>> = Object.freeze({
-  "clear-plot": ["growth.integrated", "plot.cleared"],
+  "clear-plot": ["growth.integrated", "plot.cleared", "claim.tended"],
   "draw-water": ["resource.transferred"],
-  "harvest-plot": ["resource.transferred", "plot.seeds-gathered"],
-  "plant-plot": ["growth.integrated", "plot.planted"],
+  "harvest-plot": ["resource.transferred", "plot.seeds-gathered", "claim.tended"],
+  "plant-plot": ["growth.integrated", "plot.planted", "claim.tended"],
   "store-food": ["resource.transferred"],
   trade: [
     "resource.transferred",
@@ -14,9 +14,10 @@ const WORK_EVENT_TYPES: Readonly<Record<WorkActionKind, readonly string[]>> = Ob
     "trade.offered",
     "trade.withdrawn",
   ],
-  "water-plot": ["growth.integrated", "plot.watered"],
+  "water-plot": ["growth.integrated", "plot.watered", "claim.tended"],
 });
-/** The most events one act of work journals: a settled trade's two transfers and its settlement. */
+/** The most events one act of work journals: a settled trade's two transfers and its settlement, or a
+ * harvest's transfer, seed and tending. */
 export const MAX_WORK_EVENTS = 3;
 /**
  * Whether an event is an act of the work its actor has just selected, at the same instant: of a

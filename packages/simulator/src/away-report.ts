@@ -1,4 +1,4 @@
-import { materialWorldEvent } from "@clockgrove/domain";
+import { materialWorldEvent, type WorldClaim } from "@clockgrove/domain";
 
 /** The fields of a committed journal event the report reads; a `WorldEvent` satisfies it. */
 export interface AwayReportEvent {
@@ -17,6 +17,8 @@ export interface PlotAwayReportInput {
   readonly names?: Readonly<Record<string, string>>;
   /** The id of the player reading the report, written as "you" ("You" at a sentence's start). */
   readonly reader?: string;
+  /** The claim on the plot, when it lapses untended: from its warning on, the last line says when. */
+  readonly claim?: WorldClaim | undefined;
 }
 
 export interface PlotAwayReport {
@@ -33,6 +35,13 @@ function clock(time: bigint): string {
   const into = time % DAY_MS;
   const pad = (value: bigint): string => String(value).padStart(2, "0");
   return `Day ${day} ${pad(into / HOUR_MS)}:${pad((into % HOUR_MS) / MINUTE_MS)}`;
+}
+
+/** What the holder of `place` is told from the claim's warning time on; undefined before it. */
+export function lapseNotice(claim: WorldClaim, place: string, now: bigint): string | undefined {
+  return now < claim.warnAt
+    ? undefined
+    : `The claim on ${place} lapses at ${clock(claim.deadline)} unless it is tended.`;
 }
 
 /** A payload field that references a plot or an object: `plotId`, `plantId`, `objectId`, `…ObjectId`. */
@@ -90,6 +99,21 @@ function sentence(event: AwayReportEvent, match: string, name: (id: unknown) => 
     }
     case "plot.claimed":
       return `${name(field(p, "actorId"))} claimed ${name(field(p, "plotId") ?? match)}.`;
+    case "plot.released":
+      return `${name(field(p, "actorId"))} gave up ${name(field(p, "plotId") ?? match)}.${
+        field(p, "standing") === "restarts" ? " Its crop began again." : ""
+      }`;
+    case "claim.lapsed": {
+      const tended = field(p, "tendedAt");
+      const lost = count(field(p, "lost"));
+      return `The claim on ${name(field(p, "plotId") ?? match)} lapsed; it was last tended ${
+        typeof tended === "bigint" ? `on ${clock(tended)}` : "long ago"
+      }.${
+        field(p, "standing") !== "restarts"
+          ? ""
+          : ` Its crop began again${lost === undefined ? "" : `, and ${lost} food was lost`}.`
+      }`;
+    }
     case "plot.planted":
       return `${name(field(p, "actorId"))} planted ${name(field(p, "plotId") ?? match)} again.`;
     case "plot.cleared":
@@ -137,7 +161,8 @@ function sentence(event: AwayReportEvent, match: string, name: (id: unknown) => 
 
 /**
  * What happened to a player's plot objects in `(since, until]`: one line per material journal
- * event whose plot or object reference fields name any of `objectIds`, in journal order. Pure and deterministic.
+ * event whose plot or object reference fields name any of `objectIds`, in journal order, then the
+ * claim's lapse notice once it is due. Pure and deterministic.
  */
 export function plotAwayReport(input: PlotAwayReportInput): PlotAwayReport {
   const ids = new Set(input.objectIds);
@@ -153,8 +178,9 @@ export function plotAwayReport(input: PlotAwayReportInput): PlotAwayReport {
   const lines: string[] = [];
   for (const event of input.events) {
     if (event.simulationTime <= input.since || event.simulationTime > input.until) continue;
-    // A choice to work is no news; what the work did follows it.
-    if (event.type === "routine.selected" || !materialWorldEvent(event)) continue;
+    // A choice to work, and the tending a `claim.tended` records, follow or lead an act with its own line.
+    if (event.type === "routine.selected" || event.type === "claim.tended") continue;
+    if (!materialWorldEvent(event)) continue;
     if (
       event.type === "resource.weather-integrated" &&
       !(Number(field(event.payload, "collected")) > 0)
@@ -166,5 +192,8 @@ export function plotAwayReport(input: PlotAwayReportInput): PlotAwayReport {
     const text = said.startsWith("you ") ? `Y${said.slice(1)}` : said;
     lines.push(`${clock(event.simulationTime)} ${text}`);
   }
-  return Object.freeze({ lines: Object.freeze(lines), eventCount: lines.length });
+  const eventCount = lines.length;
+  const notice = input.claim && lapseNotice(input.claim, name(input.claim.id), input.until);
+  if (notice !== undefined) lines.push(notice);
+  return Object.freeze({ lines: Object.freeze(lines), eventCount });
 }

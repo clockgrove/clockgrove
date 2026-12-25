@@ -762,7 +762,7 @@ function isSubsequence(keys: readonly string[], items: readonly (readonly [strin
 /**
  * Events whose reducer reads only the things they name, those things' place and the header, which
  * holds the clock, the weather, its environment, the surface zones, promises, trades, plots,
- * processes and confrontations; a birth also asks what the world holds elsewhere. The edits an
+ * claims, the commons, processes and confrontations; a birth also asks what the world holds elsewhere. The edits an
  * author makes to the world itself are not among them.
  */
 const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
@@ -815,6 +815,10 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "object.created",
   "portal.opened",
   "portal.closed",
+  "claim.tended",
+  "claim.lapsed",
+  "plot.claimed",
+  "plot.released",
   "plot.granted",
   "plot.watered",
   "plot.cleared",

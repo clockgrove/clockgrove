@@ -1,4 +1,5 @@
 import type { SpaceId } from "@clockgrove/contracts";
+import { isClaimTerm } from "@clockgrove/domain";
 import type { VisitorAccepted, VisitorDeclined, VisitorPayload } from "./family.js";
 
 /** A media desk item id: a lowercase UUID. */
@@ -70,4 +71,9 @@ export function* textsIn(value: unknown): Iterable<string> {
       yield name;
       yield* textsIn(item);
     }
+}
+
+/** Whether a fact's optional claim `term` is absent or well formed. */
+export function termed(record: Record<string, unknown>): boolean {
+  return !("term" in record) || isClaimTerm(record.term);
 }

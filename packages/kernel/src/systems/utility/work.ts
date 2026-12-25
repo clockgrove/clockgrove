@@ -8,6 +8,7 @@ import {
   MAX_OPEN_TRADES,
   type PlotDeclaration,
   type PlotUse,
+  plotHolder,
   type RoutineAction,
   type TradeOffer,
   timeOfDayAt,
@@ -179,13 +180,15 @@ export function workOptions(
 
   function tendPlots(): void {
     for (const plot of policy.plots?.entries ?? []) {
-      const own = plot.ownerActorId === actor.objectId;
+      const holder = plotHolder(policy, state, plot.id);
+      const own = holder !== undefined && "actorId" in holder && holder.actorId === actor.objectId;
       const cursor = state.plots?.find((entry) => entry.plotId === plot.id);
       const asked = own
         ? undefined
         : cursor?.grants.find((grant) => grant.actorId === actor.objectId)?.uses;
-      // A resident helps on an open plot whose holder asks; its own plot comes first.
-      if (!own && (plot.ownerActorId !== undefined || asked === undefined)) continue;
+      // A resident helps on a visitor's plot when its holder asks; its own plot comes first.
+      const helping = holder !== undefined && "personaId" in holder && asked !== undefined;
+      if (!own && !helping) continue;
       const may = (use: PlotUse) =>
         own
           ? resident!.tasks.includes(use)

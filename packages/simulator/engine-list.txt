@@ -17,10 +17,12 @@ command object.create 1
 command object.give 1
 command object.move_within_space 1
 command object.retire 1
+command plot.claim 1
 command plot.clear 1
 command plot.grant 1
 command plot.harvest 1
 command plot.plant 1
+command plot.release 1
 command plot.water 1
 command portal.close 1
 command portal.open 1
@@ -89,6 +91,8 @@ event asset.unbound 1
 event belief.acted 1
 event boundary.departed 1
 event boundary.returned 1
+event claim.lapsed 1
+event claim.tended 1
 event comfort.changed 1
 event component.authored 1
 event confrontation.opened 1
@@ -125,9 +129,11 @@ event needs.threshold-crossed 1
 event object.created 1
 event object.retired 1
 event object.settled 1
+event plot.claimed 1
 event plot.cleared 1
 event plot.granted 1
 event plot.planted 1
+event plot.released 1
 event plot.seeds-gathered 1
 event plot.watered 1
 event policy.successor-referenced 1
@@ -183,6 +189,8 @@ reducer asset.unbound 1
 reducer belief.acted 1
 reducer boundary.departed 1
 reducer boundary.returned 1
+reducer claim.lapsed 1
+reducer claim.tended 1
 reducer comfort.changed 1
 reducer component.authored 1
 reducer confrontation.opened 1
@@ -219,9 +227,11 @@ reducer needs.threshold-crossed 1
 reducer object.created 1
 reducer object.retired 1
 reducer object.settled 1
+reducer plot.claimed 1
 reducer plot.cleared 1
 reducer plot.granted 1
 reducer plot.planted 1
+reducer plot.released 1
 reducer plot.seeds-gathered 1
 reducer plot.watered 1
 reducer policy.successor-referenced 1
