@@ -1543,13 +1543,8 @@ export class SpaceDO extends OwnerAdapter {
     return withTrace({ traceId, spanId }, () =>
       worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
         await this.assertAlarmRoute(scope);
-        const clock = await this.withOwner((owner) => owner.reader.clockOwner(scope));
-        if (clock?.policy.time === "play") {
-          // What an act left, perhaps before a restart, is lived through as the act's own time is.
-          this.restCheckAt = clockNow() + REST_CHECK_MS;
-          this.livePlayed(scope);
+        if (this.played !== undefined) {
           await this.lived();
-          this.mayHaveRested = false;
           return null;
         }
         await this.admit(requestEntry("resume", scope, context), scope, async () => {

@@ -104,15 +104,15 @@ it("moves time by each act's length and by nothing else", {
   await takes(0, "shared_sleep", { minutes: 5 }, { ...refused, code: "not-alone" });
   await call("shared_leave", { token: friend });
 
-  // Reading takes no time and leaves nothing behind.
-  const post = poster(world.origin);
-  const scope = { version: 1, ...mine.world };
+  // Reading takes no time and leaves nothing behind: a look, why something happened, and a recap.
+  const [left] = (await call("shared_wait", { token })).value.items;
   const before = await clockOf(worldId!);
-  const looked = (await call("shared_look", { token })).value;
-  await call("shared_open", { token, eventIds: [] });
-  for (const path of ["why", "away-summary", "visitors/look"])
-    await post(`/v1/runtime/${path}`, scope, token);
-  expect(looked.place).toBeDefined();
+  expect((await call("shared_look", { token })).value.place).toBeDefined();
+  const { events } = (await call("shared_open", { token, eventIds: left.eventIds })).value;
+  expect(events).toMatchObject([{ eventId: left.eventIds[0], why: expect.anything() }]);
+  const post = poster(world.origin);
+  const recap = await post("/v1/runtime/away-summary", { version: 1, ...mine.world }, token);
+  expect(recap.status).toBe(200);
   expect(await clockOf(worldId!)).toEqual(before);
 
   // A wait passes the time it names, or ends when something the pack marks happens.
