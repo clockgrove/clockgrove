@@ -1498,7 +1498,7 @@ REVOKE ALL ON FUNCTION clockgrove.record_undo_state() FROM PUBLIC;
 
 -- Every rule on how a followed store's rows may change steps aside while they go back, and each
 -- store's writes keep their images. A trigger added to one of them later must do the same, as
--- `apps/runtime/test/private-world-undo.journey.postgres.test.ts` checks.
+-- `apps/runtime/test/undo-stores.postgres.test.ts` checks.
 DO $$
 DECLARE
   held record;

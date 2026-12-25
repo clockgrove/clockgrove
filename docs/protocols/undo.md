@@ -1,0 +1,120 @@
+# Undo in a private world
+
+In a [private world](private-worlds.md) a player may take back their last act
+([the words used here](../world-and-play.md)). The world goes back to just before it and goes on from
+there on a new line of its history. The journal is never rewritten: what was taken back stays in it,
+out of play. A town has no undo.
+
+The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree", undoId }` or
+`{ kind: "undo-decline", undoId }`. Guests send it with [`shared_commons`](mcp/guest-shared-play.md).
+
+## What goes back
+
+The point is the moment before the caller's last act. Everything the world did since goes back with
+it: what others did, what characters learned and said, and the time that passed. Coming in and leaving
+are no acts to take back, but whoever came or left since the point must agree. A hundred acts are
+kept to go back through (decision: twice the fifty a player is promised).
+
+Undo is recorded as `visitor.commons` with the fact `undone` (`acts`, `players`, `kept`), then
+`ClockPolicyChanged` with the reason `Undo`: a clock that runs goes on from the restored moment. The
+revision and the journal's sequence only grow, so a cursor, a cache or a connected scene that asks for
+what is newer stays right. A scene resumed across an undo gets a snapshot.
+
+## What undo keeps
+
+A [game's](../../packages/domain/docs/games.md) points marked `"undo": "kept"` stay with the player
+who had them, such as hints counted against them. They are carried in the `undone` fact, so replay
+gives them again, and the answer names them in `undone.kept` and its text. The engine keeps what was
+spent on models and sent outside the world.
+
+## With several players
+
+An undo reaches back over others' acts only when each player with an act after the point has agreed.
+Until then the answer is `agreement-needed` with `undoId` and `waiting`, the personas still to agree,
+and everyone's look shows `undo: { undoId, askedBy, needsYou }`. A yes covers the acts there were when
+it was said: whoever acts after must say it again. No timer and no silence counts as a yes. The last
+yes takes the acts back. One no ends the question.
+
+## Refusals
+
+| Code | When |
+| --- | --- |
+| `not-private` | The world is a town. |
+| `world-goes-on` | Its time runs on its own and [anyone](private-worlds.md) may enter. |
+| `nothing-to-undo` | The caller has no act left to take back. |
+| `agreement-needed`, `undo-declined`, `no-such-undo` | See above. |
+| `previewed` | A [preview](preview.md) was made of the world since the point. |
+
+## Reading what was taken back
+
+`clockgrove.events` is the journal in play; the table under it, `clockgrove.journal_events`, is the
+whole record. An act, a replay and a feed read the first. [Why](living-yard-observation.md) and the
+owner's journal page read the second, and mark what was taken back `takenBack: true`.
+`clockgrove.taken_back` holds the stretches; undos in a row share one, so reads stay as quick.
+
+## Every store of a world
+
+`apps/runtime/test/undo-stores.postgres.test.ts` holds these lists to the database: a new table of a
+world must be added to one.
+
+**Goes back.** Each write to one of these keeps what the row held (`undo_images`), for a world that has
+an undo line. An undo puts the first image after the point back. Rows a taken-back act had added to a
+record move whole to `taken_back_rows`.
+
+- State, visitors and the clock: `partition_states`, `partition_state_rows`, `partition_cognition`.
+  Visitors, what they hold and games are in the state.
+- Schedules: `partition_schedules`.
+- Beliefs and memories: `cognitive_events`, `cognitive_search`, `cognitive_embeddings`, `actor_beliefs`,
+  `actor_relationships`, `consolidation_jobs`, `consolidation_wake_inputs`, `graph_nodes`,
+  `graph_edges`, `graph_evidence`, `graph_claims`, `graph_proposals`, `graph_proposal_decisions`.
+- Notebooks and what characters took from them: `document_change_sets`, `actor_documents`,
+  `actor_document_versions`, `actor_policy_bindings`, `actor_policy_retirements`.
+- What characters are busy with: `actor_processes`, `actor_process_segments`,
+  `actor_activation_policies`, `actor_activations`.
+- Perceptions and feeds: `perception_cursors`, `member_news_signals`.
+- Rule firings: `rule_firings`, `rule_pass_cursors`. A firing's id names the line, so the same firing on
+  the new one is another.
+- Conversations: `conversation_sessions`. One the undo reaches into is closed with its words kept, and
+  the next Talk starts afresh.
+- Media: `media_writings`.
+
+**Follows by being derived or cut.** `snapshots` and `snapshot_cognition` that hold taken-back events are
+deleted, `retrieval_cache` is emptied, and an `event_dispatches` row still waiting is settled.
+`timeline_partitions` and `streams` hold the head, which only grows; `member_feed_cursors` is a place in
+it. A place's memory of its state is dropped when the line moves on.
+
+**Stays: the record.** `journal_events`, `authority_decisions` and `command_receipts` with their
+`decision_cognition_reads`, `decision_utility_inputs`, `decision_calls` and `decision_call_recoveries`; what was
+said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fibers`, `conversation_participants`,
+`context_manifests`, `turn_memory_selections`, `agent_runs`, `run_steps`, `actor_reply_shadow`, `wake_triage`,
+`world_offers` and `offer_presentations`; the notes of undo itself, in `undo_lines`, `undo_points`,
+`undo_images`, `undo_requests`, `taken_back` and `taken_back_rows`.
+
+**Stays: done outside the world.** Model calls and their cost: `model_calls`, `feature_model_calls`,
+`model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
+`usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
+`pilot_world_budgets`. Messages and effects sent: `channel_bindings`, `deliveries`, `delivery_consent`,
+`delivery_sink_receipts`, `model_delivery_heads`, `effect_intents`, `effect_attempts`, `effect_approvals`,
+`effect_resolutions`, `mcp_installations`, `mcp_bindings`, `mcp_read_admissions`,
+`mcp_read_retry_refusals`, `mcp_read_switches`, `mcp_read_turn_budgets`. Files and documents brought in:
+`media_desk_items`, `media_desk_consents`, `media_desk_tickets`, `media_desk_gone`, `media_deletions`,
+`media_forgettings`, `media_forgotten_runs`, `artifact_references`, `artifact_data_keys`,
+`artifact_tombstones`, `ingestion_requests`, `ingestion_events`, `ingestion_chunks`,
+`ingestion_deletions`, `embedding_routes`, `embedding_sweeps`. Deleting media ends undo to before the
+deletion, so nothing erased comes back.
+
+**Stays: people and operators.** `world_memberships`, `member_news`, `actor_mutes`, `actor_mute_changes`,
+`moderation_cases`, `moderation_case_audit`, `moderation_case_evidence`, `moderation_case_grants`,
+`moderation_case_keys`, `moderation_case_widenings`, `moderation_eval_labels`,
+`moderation_eval_label_settings`, `moderation_legal_holds`, `moderation_shadow`, `principal_sanctions`,
+`principal_sanction_journal`, `principal_sanction_statements`, `visitor_reviews`,
+`visitor_moderator_actions`, `visitor_moderation_settings`, `inspector_accesses`,
+`runtime_operator_actions`, `field_guide_operations`, `world_modes`, `clock_admissions`.
+
+**Stays: the world's birth and its previews.** `worlds`, `timelines`, `fork_manifests`, `changesets`,
+`compiled_policy_artifacts`, `authoring_workflows`, `preview_activity_receipts`,
+`preview_installation_denials`, `preview_model_binding_denials`, `kept_worlds`, `world_invitations`,
+`pack_installations`, `provisioning_cases`, `world_birth_states`, `birth_state_sections`,
+`birth_space_state`, `birth_schedules`, `birth_random_streams`, `birth_cognitive_seed_refs`.
+
+[word-budget]: # (1100)

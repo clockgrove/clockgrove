@@ -311,7 +311,7 @@ See the [consolidation event](consolidation.md#consolidationrecorded-body-versio
 ## Storage: the actor's cognitive stream
 
 Cognitive events append only to the owning actor's stream, sequenced per actor (`actor_sequence`).
-They never enter a partition's shared sequence (`clockgrove.events`). So a principal without
+They never enter a partition's shared sequence (`clockgrove.journal_events`). So a principal without
 `private_cognition` can replay the physical world with no hidden sequence gaps.
 
 Each row carries its type, schema version, simulation time, class, payload and `sha256:` payload

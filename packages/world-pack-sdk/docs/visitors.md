@@ -430,8 +430,8 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
   no `thing`. An event cannot be limited by `roles`.
 - `atOnce` is how many may run at the same time, 1 to 8, by default 1. One that starts with the world runs once.
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
-- `score` is `{name, points?, carry?}`. Each of `points` is `{id, worth, when}` and is earned once per
-  player. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
+- `score` is `{name, points?, carry?}`. Each of `points` is `{id, worth, when, undo?}` and is earned once per
+  player; `"undo": "kept"` keeps it with a player who [takes back](../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
 - `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?}`. `how` tells
   players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
   `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.

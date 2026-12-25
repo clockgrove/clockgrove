@@ -2,8 +2,9 @@
 
 A person starts a [world](../world-and-play.md#world) of their own from a town's pack, alone or with
 friends they invite. It is an ordinary world. Its acts, storage, rules, characters, Talk, media,
-`why` and owner's views are the town's code and routes, used with the private world's scope. Only two
-things differ: who may enter, and that its clock may rest or stop. `scripts/check-world-kinds.mjs` lists every
+`why` and owner's views are the town's code and routes, used with the private world's scope. Only three
+things differ: who may enter, that its clock may rest or stop, and that a player may
+[take back their last act](undo.md). `scripts/check-world-kinds.mjs` lists every
 place that tells one kind of world from another, with the reason, and fails on one it does not know.
 
 Code: `apps/runtime/src/private-worlds.ts`, `db/schema/28_world_entry.sql`. Birth, how many worlds a

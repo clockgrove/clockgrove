@@ -6,4 +6,6 @@
 
 `shared_games` reads your [games](../../../../packages/domain/docs/games.md#reading-and-acting): players, score, what ends them.
 
-[word-budget]: # (23)
+`undo` [takes back your last act](../../undo.md) in a private world.
+
+[word-budget]: # (33)

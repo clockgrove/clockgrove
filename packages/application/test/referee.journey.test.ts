@@ -363,7 +363,7 @@ it("recovers a silent refusal and a single audible mark from the public journal"
   };
   const replayed = await replayPartition(state, start, 2n, {
     ...recovery,
-    events: { readPartition: async () => page },
+    events: { readPartition: async () => page, partitionHead: unexpected },
   });
   expect(replayed.state.revision).toBe(8n);
   expect(replayed.state.entities.find(({ objectId }) => objectId === "desk")?.useCondition).toEqual(
@@ -699,6 +699,7 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
             ...event,
             partitionSequence: BigInt(index + 1),
           })),
+        partitionHead: unexpected,
       },
     },
   );

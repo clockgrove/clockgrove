@@ -2,7 +2,7 @@
 
 A pack's rules ([domain rules](../../packages/domain/docs/rules.md), evaluated by the kernel's
 `evaluateRules`, [kernel rules](../../packages/kernel/docs/rules.md)) react to a live world's
-committed transitions on the native owner and PostgreSQL (issue 526). Each firing is recorded once,
+committed transitions on the native owner and PostgreSQL (issue 526). Each firing is recorded once on each line of a world's history ([undo](undo.md) starts another),
 before its command is submitted, and its command commits as a fresh, attributed world command.
 
 ## The post-commit rule pass
