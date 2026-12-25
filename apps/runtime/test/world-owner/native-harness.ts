@@ -503,11 +503,13 @@ export async function runNativeWorldOwnerProcess(
             expect(result.error, result.stderr).toBeUndefined();
             expect(result.status, result.stderr).toBe(0);
           }, bridge);
-          expect(
-            await truthOf(fixture)(
-              "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND usename IN ('clockgrove_runtime','clockgrove_management_reader','clockgrove_world_reader')",
-            ),
-          ).toBe("0");
+          // None is stranded: a place's write connection and a hint's close a second after their last use.
+          await waitForOwnerSql(
+            truthOf(fixture),
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND usename IN ('clockgrove_runtime','clockgrove_management_reader','clockgrove_world_reader')",
+            "0",
+            10_000,
+          );
         },
         {
           deadlineMs: timeoutMs + 30_000,
