@@ -621,11 +621,9 @@ ranges, not bounds.
 | `SPACE_MAILBOX_BOUNDS.requestDeadlineMs` | 30000 | As above | not reached (1.4 to 1.7 s oldest wait) |
 | `SPACE_MAILBOX_BOUNDS.retryAfterSeconds` | 1 | As above | a hint: about 24 entries freed a second |
 
-**Busy place.** Acts a second at 1, 8 and 32 clients. Target: 400 at the owner. On a quiet host
-(load 4–9, twelve 4 s windows of adc808c5) the owner gave 284–318 at 8 and 379–453 at 32, eleven of
-them over 400. Four whole runs on a busy host (load 29–65) gave 14–29, 88–231, 144–257, and 33 ms away
-4–9, 25–37, 60–100; over HTTP, on the owner's own thread, 4–8, 18–39, 24–48, and 33 ms away 0–1, 3–4,
-10–14.
+**Busy place.** Acts a second at 1, 8 and 32 clients. At the owner on a quiet host (adc808c5, twelve
+4 s windows): 284–318 at 8, 379–453 at 32, eleven over the 400 target. Five runs on a busy host:
+11–29, 88–231, 144–257, and 33 ms away 4–9, 25–37, 60–100; over HTTP 4–8, 18–39, 24–48.
 
 **Seams.** A space needing more needs its lane split. In those runs one world drained 14 to 18
 advances a second, and 8 waking together caught up in 29 to 40 s. A clock earning work faster needs
