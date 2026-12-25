@@ -119,8 +119,8 @@ it("rebuilds a past Talk with the candidate keeper style without installing or s
     const { body } = await rerun(pack);
     expect(body).toMatchObject({
       status: "ok",
-      original: { answer: { reply: "Private fallback answer" } },
-      reruns: [{ answer: { reply: "Preview only" }, costMicrousd: 108 }],
+      original: { answer: { reply: [{ text: "Good evening to you." }] } },
+      reruns: [{ answer: { reply: [{ text: "Good day to you." }] }, costMicrousd: 108 }],
       requestDiff: {
         messages: {
           before: [{ text: expect.stringContaining("Communication style: warm") }],

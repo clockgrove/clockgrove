@@ -1,6 +1,7 @@
 import type { BeliefRevisedPayload, EpisodeRecordedPayload } from "./cognitive-events.js";
 import { type BelievedDeed, deedWords, isDeedKind } from "./deeds.js";
 import { decodeOpaqueId } from "./ids.js";
+import type { ReplySource } from "./reply-sources.js";
 import {
   array,
   ContractDecodeError,
@@ -188,8 +189,15 @@ export function withholdingRule(
 
 export const MEMORY_WITHHOLDING_NOTICE = "I am withholding something I remember.";
 
-export function scriptedMemoryAnswer(texts: readonly string[], withheld: number): string {
-  const answer = texts.length === 0 ? "I don't know." : `I remember: ${texts.join("; ")}.`;
+/** What a character with no model says it remembers, each thing with how it knows it. */
+export function scriptedMemoryAnswer(
+  sources: readonly Pick<ReplySource, "claim" | "words">[],
+  withheld: number,
+): string {
+  const answer =
+    sources.length === 0
+      ? "I don't know."
+      : `I remember: ${sources.map(({ claim, words }) => `${claim} (${words})`).join("; ")}.`;
   return withheld > 0 ? `${answer} ${MEMORY_WITHHOLDING_NOTICE}` : answer;
 }
 

@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 3
 // test-claim: Asks before a tool call once per call and records a refused one's cause on its step
-//   and event
+//   and event; asks again for a step's fallback routes and its reply's judge, with the calls before
+//   them counted
 
 import type { ConversationParticipant, TurnFiber } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, type UsageBudget } from "@clockgrove/contracts";
@@ -314,6 +315,100 @@ it("counts calls in flight, keeps shadows to their own reservation, tallies a pl
       ["abandoned", "owner_lost"],
       ["failed", "usage_refused"],
     ]);
+  });
+}, 120_000);
+
+it("asks again for each fallback route and a reply's judge, with the calls before them still held", async () => {
+  await withSpace(async ({ sql, store, budget }) => {
+    for (let n = 0; n < 4; n++)
+      await store.open(participant, {
+        scope,
+        actorId: decodeOpaqueId("actor", "ObjectId"),
+        voiceMode: "cognitive",
+      });
+    let judged = 0;
+    const codes: (string | undefined)[] = [];
+    const host: TurnFiberHost = {
+      holder: "owner",
+      actorId: "actor",
+      stores: async (operation) => operation(store),
+      replyJudge: () => ({
+        pick: async () => (
+          judged++, { status: "failed", code: "x", model: "m", latencyMs: 0, costMicrousd: 0 }
+        ),
+      }),
+      respond: async (_session, _count, _input, _prompt, context) => {
+        const outcome = await context!.judge!.pick({
+          alias: "reply.judge",
+          callId: "c",
+          state: "{}",
+          options: {},
+          instructions: "",
+        });
+        codes.push(outcome.status === "failed" ? outcome.code : undefined);
+        const calls = 1 + judged;
+        judged = 0;
+        return {
+          text: "Done.",
+          usage: { calls, inputTokens: 0, outputTokens: 0, costMicrousd: 0 },
+        };
+      },
+      admit: (p, f, category, resource, source) =>
+        admitSpend(async (op) => op(store), fetch, undefined, p, f, category, resource, source),
+      capabilityRevision: () => 1,
+      checkpointed: async () => {},
+      durable: async (_fiber, _participant, run) => run(),
+    };
+    const calls = {
+      scope: "world",
+      category: "model_call",
+      quantity: "calls",
+      period: "total",
+    } as const;
+    const state = () =>
+      sql(`SELECT (SELECT calls FROM clockgrove.usage_tallies) || '|' ||
+        (SELECT count(*) FROM clockgrove.usage_reservations)`);
+    const said = async (sessionId: string) =>
+      (
+        await store.acceptTurn(participant, {
+          scope,
+          sessionId,
+          messageId: "judged",
+          text: "Look it up",
+        })
+      ).fiber!;
+    // One call is left: the actor takes it, and its judge is refused before it is called.
+    await budget({ ...calls, limit: 1 });
+    await new TurnFibers(host).activate(participant, await said("s1"));
+    expect([codes, await state()]).toEqual([["usage_refused:usage_budget_exhausted"], "1|0"]);
+    // With two left both are made, and the step's usage gives back both reservations.
+    await budget({ ...calls, limit: 3 });
+    await new TurnFibers(host).activate(participant, await said("s2"));
+    expect([codes[1], await state()]).toEqual(["x", "3|0"]);
+    // With three left, a step that failed over twice takes them all, and its judge is refused.
+    const failsOver: TurnFiberHost = {
+      ...host,
+      respond: async (...args) => {
+        let calls = 1;
+        while (calls < 3 && (await args[4]!.reserveFallback!(1))) calls += 1;
+        codes.push(`${calls - 1} fallbacks`);
+        if (calls === 3) await host.respond(...args);
+        return {
+          text: "Done.",
+          usage: { calls, inputTokens: 0, outputTokens: 0, costMicrousd: 0 },
+        };
+      },
+    };
+    await budget({ ...calls, limit: 6 });
+    await new TurnFibers(failsOver).activate(participant, await said("s3"));
+    expect([codes.slice(2), await state()]).toEqual([
+      ["2 fallbacks", "usage_refused:usage_budget_exhausted"],
+      "6|0",
+    ]);
+    // With two left the second fallback itself is refused.
+    await budget({ ...calls, limit: 8 });
+    await new TurnFibers(failsOver).activate(participant, await said("s4"));
+    expect([codes.slice(4), await state()]).toEqual([["1 fallbacks"], "8|0"]);
   });
 }, 120_000);
 

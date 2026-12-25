@@ -63,6 +63,7 @@ import {
   type ActorMuteView,
   type AuthoringWorkflowRequest,
   type AuthoringWorkflowView,
+  authoredSources,
   type BringingCap,
   type BringingPolicy,
   type BrowserScope,
@@ -140,7 +141,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { UseCondition, WorldState } from "@clockgrove/domain";
-import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
+import { ALOUD_LINE, currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import type { ActivationOwners } from "./activation-routes.js";
 import type { CanonicalRuntimeStateSource } from "./canonical-state.js";
 import { nowDate } from "./clock.js";
@@ -1505,9 +1506,19 @@ export class RuntimeWorker {
             ? [DECLINED_LINE]
             : spokenLines(receipt.reply.text);
       const lines = words.length ? words : [await plainLine(scope, context, actorId)];
+      // A turn aloud keeps the sources of what it said; a refused command left all of that unsaid.
+      const known = words.length
+        ? (act?.status !== "declined" && receipt?.reply.grounding?.sources) || []
+        : authoredSources(lines.join(" "), actorId);
+      const sources = known.map(({ claim, words, how, parts }) => ({
+        claim,
+        words,
+        how,
+        ...(parts && { parts }),
+      }));
       for (const [index, text] of lines.entries()) {
         // A retry whose words are heard later answers them under its own command.
-        const suffix = said === undefined ? "plain" : `answer-${index}`;
+        const suffix = said === undefined ? "plain" : `${ALOUD_LINE}${index}`;
         const spoken = await line(suffix, VISITOR_ANSWER, { actorId, text });
         if (!(spoken instanceof Response)) continue;
         // With no line of the guest's own, this is the first word of a guest the world refuses.
@@ -1516,7 +1527,7 @@ export class RuntimeWorker {
         return answered({ reply: null, reason: "They did not answer." });
       }
       return answered({
-        reply: { actorId, text: lines.join(" ") },
+        reply: { actorId, text: lines.join(" "), ...(sources.length > 0 && { sources }) },
         ...(act && { act }),
         ...(said === undefined && { reason: UNHEARD_REASON }),
         ...(session && { disclosure: session.disclosure }),

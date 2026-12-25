@@ -50,7 +50,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         return decodeTalkReceipt(result.body);
       };
       expect((await talk("first", "fixture:breaker fallback")).reply.text).toContain(
-        "Private fallback answer",
+        "Good evening to you.",
       );
       const commandId = (await talk("second", "fixture:breaker fallback unknown")).command
         ?.commandId;
@@ -89,7 +89,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         reservedMicrousd: 1000,
         requestSha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
         outputSha256: createHash("sha256")
-          .update('{"reply":"Private fallback answer","command":null}')
+          .update('{"reply":[{"text":"Good evening to you."}],"command":null}')
           .digest("hex"),
         attempts: [
           {
@@ -117,7 +117,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           },
         ],
       });
-      expect(JSON.stringify(first)).not.toMatch(/Private fallback answer|fixture:breaker/u);
+      expect(JSON.stringify(first)).not.toMatch(/Good evening to you\.|fixture:breaker/u);
       expect(await search({ runId })).toEqual(first);
       const second = await search({ commandId });
       expect(second.calls).toMatchObject([
@@ -308,7 +308,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
         expect(result.status).toBe(200);
         const receipt = decodeTalkReceipt(result.body);
-        expect(receipt.reply.text).toContain("Private fallback answer");
+        expect(receipt.reply.text).toContain("Good evening to you.");
         expect(receipt.command).toMatchObject({
           status: "committed",
           commandId: expect.any(String),
@@ -431,7 +431,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       });
       for (const body of bodies) {
         expect(body).not.toMatch(
-          /fixture:breaker|Caretaker message:|You may propose at most one world command|Private fallback answer|Aria Verne|guest-fixture-419|principal-runtime|private-message-419/u,
+          /fixture:breaker|Caretaker message:|You may propose at most one world command|Good evening to you\.|Aria Verne|guest-fixture-419|principal-runtime|private-message-419/u,
         );
       }
     } finally {

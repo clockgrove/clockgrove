@@ -1,7 +1,9 @@
 // test-tier: 0
 // test-seconds: 35
 // test-claim: A Wickerfold guest greets a grower through /mcp and HTTP and asks about the well: she
-//  answers from what another guest whispered to her, a grower who was not told does not know until he
+//  answers from what another guest whispered to her and says so, in words and as data, and again when
+//  asked how she knows, with no model asked; what her model says that its record does not is not
+//  said, and a repeated message asks no model again; a grower who was not told does not know until he
 //  hears her say it, and whoever is near, signed in or not, perceives both lines; no guest can speak as a resident.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,10 +20,23 @@ import { growersModel, serving, wickerfold } from "./wickerfold-world.js";
 const NEWS = "The well has run sweet since the thaw.";
 const WELL = "Good day! What do you know of the well?";
 
+/** A model that words what a memory holds, and makes up something of its own. */
 function answer(_asked: string, prompt: string) {
-  const told = prompt.includes("I heard Bettany Crake say") ? "Bettany says" : "I was told";
-  const reply = prompt.includes(NEWS) ? `${told}: ${NEWS}` : "I have heard nothing of it.";
-  return { reply, command: null };
+  const [, { content }] = JSON.parse(prompt) as [unknown, { content: { text: string }[] }];
+  const { untrusted } = JSON.parse(content[0]!.text.split("\n", 1)[0]!) as {
+    untrusted: { key?: string; text: string }[];
+  };
+  const source = untrusted.find(({ key, text }) => key && text.includes(NEWS))?.key;
+  return source === undefined
+    ? { reply: [{ text: "I have heard nothing of it." }], command: null }
+    : {
+        reply: [
+          { text: "Good day." },
+          { text: NEWS, source },
+          { text: "The mill burned last night.", source },
+        ],
+        command: null,
+      };
 }
 
 it("answers a guest who asks a grower about the well from what that grower has heard", {
@@ -29,7 +44,10 @@ it("answers a guest who asks a grower about the well from what that grower has h
 }, async ({ onTestFinished }) => {
   const directory = await mkdtemp(path.join(tmpdir(), "wickerfold-talk-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  const model = await growersModel(answer, onTestFinished);
+  // The judge finds her news in the whisper she remembers, and nothing there of the mill.
+  const model = await growersModel(answer, onTestFinished, ({ text, record }) =>
+    record === undefined ? "no_claim" : record.includes(text) ? "supported" : "unsupported",
+  );
   const workerScript = bundleLocalWorker(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const games = path.join(directory, "games");
@@ -86,7 +104,12 @@ it("answers a guest who asks a grower about the well from what that grower has h
       const bettany = { id: "wick.bettany", name: "Bettany Crake" };
       const corwin = { id: "wick.corwin", name: "Corwin Ashby" };
       const nothing = "I have heard nothing of it.";
-      const heard = `I was told: ${NEWS}`;
+      const heard = `Good day. ${NEWS} A visitor told me.`;
+      const fromBettany = `Good day. ${NEWS} Bettany Crake told me.`;
+      const told = (words: string, tellerId: string) => [
+        { claim: NEWS, words, how: { way: "told", tellerId } },
+      ];
+      const sources = told("A visitor told me", teller.personaId);
       expect((await talk(WELL, corwin.id)).outcome.reply.text).toBe(nothing);
       // A signed-in visitor listens on its own feed.
       const { credential } = world.owner;
@@ -103,13 +126,13 @@ it("answers a guest who asks a grower about the well from what that grower has h
         status: "committed",
         talkId: expect.any(String),
         text: `You said: ${WELL}`,
-        reply: { speaker: bettany, text: heard },
+        reply: { speaker: bettany, text: heard, sources },
         disclosure: expect.any(String),
       });
       await hears({ kind: "say", speakerId: asker.personaId, text: WELL }, false);
       await hears({ kind: "say", speakerId: bettany.id, text: heard });
       await remembers(corwin.id, heard);
-      expect((await talk(WELL, corwin.id)).outcome.reply.text).toBe(`Bettany says: ${NEWS}`);
+      expect((await talk(WELL, corwin.id)).outcome.reply.text).toBe(fromBettany);
       // The guest standing by perceives both lines of each talk, each by its own speaker.
       const says = (speaker: object, text: string) => ({ speaker, kind: "say", text });
       const asks = says(visitor(asker.personaId), WELL);
@@ -119,11 +142,18 @@ it("answers a guest who asks a grower about the well from what that grower has h
         asks,
         says({ ...bettany, kind: "inhabitant" }, heard),
         asks,
-        says({ ...corwin, kind: "inhabitant" }, `Bettany says: ${NEWS}`),
+        says({ ...corwin, kind: "inhabitant" }, fromBettany),
       ]);
 
-      // Over HTTP a repeated message is one talk: one turn, and neither line said twice.
-      const before = model.turns;
+      // Over HTTP a repeated message is one talk: one turn, judged once, and neither line said twice.
+      // The verdicts are kept with the turn, those of what was left unsaid included.
+      const verdicts = () =>
+        sql(`SELECT count(*) FROM clockgrove.artifact_references WHERE artifact_id LIKE '%:verdicts:%'
+          AND privacy_class='private_cognition'`).then(Number);
+      const kept = await verdicts();
+      expect(kept).toBe(3);
+      const before = { ...model };
+      const asked = { ...before, turns: before.turns + 1, judged: before.judged + 1 };
       const message = {
         version: 1,
         ...scope,
@@ -139,12 +169,25 @@ it("answers a guest who asks a grower about the well from what that grower has h
       expect(first).toEqual([
         200,
         expect.objectContaining({
-          reply: { actorId: "wick.corwin", text: `Bettany says: ${NEWS}` },
+          reply: {
+            actorId: "wick.corwin",
+            text: fromBettany,
+            sources: told("Bettany Crake told me", bettany.id),
+          },
         }),
       ]);
       expect(await send()).toEqual(first);
-      expect(model.turns).toBe(before + 1);
+      expect(await verdicts()).toBe(kept + 1);
+      expect(model).toEqual(asked);
       expect((await call("shared_wait", { token: teller.token })).value.speech).toHaveLength(2);
+
+      // Asked how she knows, she gives the source of what she last said, and no model is asked.
+      expect((await talk("How do you know?")).outcome.reply).toEqual({
+        speaker: bettany,
+        text: "The well has run sweet since the thaw: A visitor told me.",
+        sources,
+      });
+      expect(model).toEqual(asked);
     });
   });
 });

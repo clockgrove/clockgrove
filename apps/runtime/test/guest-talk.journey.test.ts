@@ -258,7 +258,17 @@ it("answers words a spent budget left unjudged with the author's line, and keeps
     {
       version: 1,
       said: null,
-      reply: { actorId: KEEPER, text: PLAIN },
+      reply: {
+        actorId: KEEPER,
+        text: PLAIN,
+        sources: [
+          {
+            claim: PLAIN,
+            words: "I've always known it",
+            how: { way: "told", tellerId: "pack-author" },
+          },
+        ],
+      },
       reason: "Your words were not said or kept. Try again later.",
       disclosure: "Played by a model",
     },

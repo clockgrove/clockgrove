@@ -239,7 +239,10 @@ it("an actor's prompt lists what it perceives on the canonical read, named first
       HYPERDRIVE: { connectionString: connectionString(fixture.environment) },
     } as RuntimeEnvironment;
     const route = "vercel-ai-gateway/claude-opus-5.5";
-    const answer = { kind: "reply" as const, chunks: ['{"reply":"Yes.","command":null}'] };
+    const answer = {
+      kind: "reply" as const,
+      chunks: ['{"reply":[{"text":"Good day."}],"command":null}'],
+    };
     const provider = new ScriptedModelProvider({
       [route]: [answer, answer, answer].map((reply) => ({
         ...reply,

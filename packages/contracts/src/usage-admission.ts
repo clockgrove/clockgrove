@@ -59,19 +59,23 @@ export interface UsageAdmissionHookRegistration {
 }
 
 /**
- * What asks admission: a turn's model or tool step, or a shadow's model call beside the turn (the
+ * What asks admission: a turn's model or tool step, the fallback route its model step tries (settled
+ * with the step), or a shadow's model call beside the turn (the
  * wake triage and moderation shadows before the reply, the actor-reply shadow after it), or a
- * crowded turn's `scene.reference` decision before its reply step (issue 1754), or the
+ * crowded turn's `scene.reference` decision before its reply step (issue 1754), or the judge of what
+ * a model phrased for the reply, whose usage the step's own event counts (issue 1987), or the
  * personal-details judge's model call, which runs outside any turn (Say, world commands; issue 1889),
  * or a private game's character answering talk or its referee ruling an action, outside any turn
  * too (issues 1925, 1952).
  */
 export const USAGE_ADMISSION_SOURCES = [
   "run_step",
+  "run_fallback",
   "wake_triage",
   "moderation_shadow",
   "actor_reply_shadow",
   "scene_reference",
+  "reply_judge",
   "personal_details",
   "private_character",
   "private_referee",

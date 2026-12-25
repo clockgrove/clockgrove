@@ -515,7 +515,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
         }
       });
       const answer =
-        "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.";
+        "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood (I saw it). I am withholding something I remember.";
       expect(await ask(keeper, "meal-1")).toBe(answer);
       const manifest = await inspect(keeper);
       expect(manifest.entries.some((entry) => entry.rule === "vector_unavailable")).toBe(true);
@@ -556,6 +556,36 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
       ).toBe(false);
       expect(JSON.parse(prompt?.text ?? "{}").withheld).toBe(1);
       expect(await ask(keeper, "meal-2")).toBe(answer);
+      // With no model, it says how it knows what it just said, and says the same when asked again.
+      const how = `${EPISODE}: I saw it.`;
+      expect(await ask(keeper, "meal-how", "How do you know?")).toBe(how);
+      expect(await ask(keeper, "meal-how", "How do you know?")).toBe(how);
+
+      // An ordinary question is given what was said before, unless the policy keeps the session out.
+      const scopes = (edit: string) =>
+        owner.sql(`SET session_replication_role = replica;
+          UPDATE clockgrove_birth.pack_artifact_resources AS resource
+             SET content = edited, sha256 = encode(sha256(edited), 'hex')
+            FROM (SELECT path AS at, convert_to(jsonb_set(policy, '{actors}', (SELECT jsonb_agg(
+                    CASE WHEN actor->>'actorId' = '${KEEPER}' THEN actor ${edit} ELSE actor END)
+                    FROM jsonb_array_elements(policy->'actors') AS actor))::text, 'UTF8') AS edited
+                  FROM (SELECT path, convert_from(content, 'UTF8')::jsonb AS policy
+                    FROM clockgrove_birth.pack_artifact_resources
+                    WHERE resource_kind = 'policies') AS stored
+                 WHERE policy->>'type' = 'clockgrove.disclosure-policy') AS changed
+           WHERE resource_kind = 'policies' AND path = at;`);
+      const readBefore = async (messageId: string) =>
+        (
+          await owner.sql(`SELECT coalesce(said_message_id, 'none')
+            FROM clockgrove.conversation_turn_fibers
+            WHERE session_id = '${keeper}' AND message_id = '${messageId}'`)
+        ).trim();
+      expect(await readBefore("meal-2")).toBe("meal-1:reply");
+      await scopes(`|| '{"retrievalScopes":["actor"]}'`);
+      await ask(keeper, "meal-3");
+      expect(await readBefore("meal-3")).toBe("none");
+      expect(await ask(keeper, "meal-how-3", "How do you know?")).toBe(how);
+      await scopes("- 'retrievalScopes'");
 
       const unrelated = await open(KEEPER);
       await ask(unrelated, "sky", "Telescopes?");

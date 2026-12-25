@@ -18,6 +18,7 @@ import {
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
+import { judgeResponse } from "./reply-judge.js";
 import { advanceCommand, commandCounts } from "./world-fixture.js";
 import { configureAutonomousOwner } from "./world-owner/autonomous-parity.js";
 import { forkFixtureWorld } from "./world-owner/fork.js";
@@ -27,10 +28,13 @@ import { type NativeWorldOwner, runNativeWorldOwnerJourney } from "./world-owner
 it("visits the lighthouse through authenticated commands and looks after reconnecting", async () => {
   const prompts: string[] = [];
   const pilotTransport = async (request: Request) => {
-    prompts.push(await request.text());
+    const body = await request.text();
+    const judged = request.url.endsWith("/decision-model") && judgeResponse(body);
+    if (judged) return judged;
+    prompts.push(body);
     const parts = [
       { type: "text-start", id: "t" },
-      { type: "text-delta", id: "t", delta: '{"reply":"Hello.","command":null}' },
+      { type: "text-delta", id: "t", delta: '{"reply":[{"text":"Hello."}],"command":null}' },
       { type: "text-end", id: "t" },
       {
         type: "finish",
@@ -420,7 +424,10 @@ it("visits the lighthouse through authenticated commands and looks after reconne
 it("settles unmodelled actions once, keeping the paid referee receipt private through Why and replay", async () => {
   const prompts: string[] = [];
   const modelTransport = async (request: Request) => {
-    prompts.push(await request.text());
+    const body = await request.text();
+    const judged = request.url.endsWith("/decision-model") && judgeResponse(body);
+    if (judged) return judged;
+    prompts.push(body);
     const proposal = prompts.length === 1 ? { kind: "none" } : { kind: "mark", grade: 1 };
     const parts = [
       { type: "text-start", id: "t" },

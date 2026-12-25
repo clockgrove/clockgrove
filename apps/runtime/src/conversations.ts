@@ -4,6 +4,7 @@ import {
   type ConversationResponse,
   type ConversationStore,
   type OwnerTalkRequest,
+  type PromptDisclosure,
 } from "@clockgrove/application";
 import {
   type BrowserScope,
@@ -22,6 +23,7 @@ import {
   decodeTurnRequest,
   isScriptedQuestion,
   type ObjectId,
+  type ReplySource,
   scriptedConversationText,
   scriptedMemoryAnswer,
   type TalkStreamFrame,
@@ -31,6 +33,7 @@ import {
   wireValue,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { memoryWords } from "./reply-claims.js";
 
 /** The conversation routes of the HTTP API (`docs/protocols/conversations.openapi.json`). */
 export const CONVERSATION_ROUTES = [
@@ -102,15 +105,26 @@ export type ConversationStores = <T>(
  * (`evidenced`), it answers instead, so a turn makes one call and comes to rest (issue 674).
  */
 export function scriptedConversationReply(
-  _session: ConversationSession,
+  session: ConversationSession,
   caretakerMessages: number,
   input: string,
   evidenced = false,
-  disclosure?: { readonly withheld: number; readonly texts: readonly string[] },
+  disclosure?: PromptDisclosure,
   communicationStyle?: string,
 ): ConversationResponse & { readonly stale?: true } {
-  if (disclosure !== undefined && isScriptedQuestion(input))
-    return { text: scriptedMemoryAnswer(disclosure.texts, disclosure.withheld) };
+  if (disclosure !== undefined && isScriptedQuestion(input)) {
+    const personaId = String(session.participants[0]?.personaId ?? "");
+    const sources = disclosure.memories.map((memory): ReplySource => {
+      const { text, how, parts, record } = memory;
+      const words = memoryWords(memory, personaId);
+      return { claim: text, words, how, ...(parts && { parts }), record };
+    });
+    const first = (count: number) => ({
+      text: scriptedMemoryAnswer(sources.slice(0, count), disclosure.withheld),
+      ...(count > 0 && { sources: sources.slice(0, count) }),
+    });
+    return { ...first(sources.length), cut: { sentences: sources.length, first } };
+  }
   const text = scriptedConversationText(caretakerMessages, communicationStyle);
   const offer = /^fixture:(offer|stale-offer) (\S+) (\S+)$/.exec(input);
   if (offer !== null)

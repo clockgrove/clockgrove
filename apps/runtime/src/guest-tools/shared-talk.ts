@@ -4,7 +4,7 @@ import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
 
 defineSharedTool({
   name: "shared_talk",
-  description: `Talk aloud to one resident here, by the id a look listed in residents; whoever is near hears both of you. They answer from what they know and may do what you ask, or decline: outcome.reply is their words and outcome.act what became of it. After a pending answer, send the same words with its talkId.${after}`,
+  description: `Talk aloud to one resident here, by the id a look listed in residents; whoever is near hears both of you. They answer from what they know and may do what you ask, or decline: outcome.reply is their words, with how they know each thing they say in its sources, and outcome.act what became of it. Ask "How do you know?" for the source of what they last said. After a pending answer, send the same words with its talkId.${after}`,
   properties: { token: text, personId: text, text, talkId: text, ticket },
   optional: ["talkId", "ticket"],
   run: async (shared, args) => {

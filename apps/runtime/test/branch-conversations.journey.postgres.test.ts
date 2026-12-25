@@ -115,7 +115,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(session.sessionId).not.toBe(original.sessionId);
         expect((await opened(branch)).sessionId).toBe(session.sessionId);
         const first = await talk(branch, session.sessionId, "fixture:breaker branch conversation");
-        expect(first.reply.text).toBe("Scripted route recovered.");
+        expect(first.reply.text).toBe("Good morning to you.");
         await owner.replace(true);
         expect(
           (await talk(branch, session.sessionId, "fixture:breaker branch conversation")).reply,

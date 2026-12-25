@@ -18,6 +18,15 @@ beforeAll(async () => {
 });
 afterAll(() => scratch.dispose());
 
+const scripted = (claim: string) => [
+  {
+    claim,
+    words: "I've always known it",
+    how: { way: "told", tellerId: "pack-author" },
+    record: { kind: "script", id: "brief.actor-1", revision: 0 },
+  },
+];
+
 it("activates every quest chapter independently of empty or occupied cues", async () => {
   const brief = parse(await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"));
   brief.quest = [
@@ -50,6 +59,7 @@ it("activates every quest chapter independently of empty or occupied cues", asyn
       answer: "The keeper needs food, water or shelter from rain.",
       cited: [],
       withheld: [],
+      sources: scripted("The keeper needs food, water or shelter from rain."),
     },
     {
       step: "quest-2-wake-1",
@@ -59,6 +69,7 @@ it("activates every quest chapter independently of empty or occupied cues", asyn
       answer: "The keeper needs food, water or shelter from rain.",
       cited: [],
       withheld: [],
+      sources: scripted("The keeper needs food, water or shelter from rain."),
     },
   ]);
   expect(run.value.bundle.assertions.every((entry) => entry.passed)).toBe(true);
@@ -335,6 +346,7 @@ it("completes 128 alternating wake and cue chapters within the root step bound",
     answer: `Visit cue ${index + 1}.`,
     cited: [],
     withheld: [],
+    sources: scripted(`Visit cue ${index + 1}.`),
   }));
   // Reference parts hash the canonical field node, without the enclosing encoding version.
   const node = JSON.parse(new TextDecoder().decode(canonicalBytes(answers)))[1];

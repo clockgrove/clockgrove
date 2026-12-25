@@ -13,7 +13,8 @@ The resident is told that anyone near can hear. An `x-correlation-id` not in the
 The turn holds `world.command` alone, under the pack's actor-command policy. The answer is
 `{version,said,reply,code?,act?,reason?,disclosure?}`:
 
-- `reply` is `{actorId,text}`, or null with a `reason` when the resident did not hear or answer.
+- `reply` is `{actorId,text,sources?}`, or null with a `reason` when the resident did not hear or answer.
+- `sources` is [how the resident knows](answer-grounding.md#how-a-speaker-knows) what it said, without the `record`.
 - When an operator [muted](context-assembly.md#operator-mute) the resident or the conversation, or
   [sanctioned](conversation-fibers.md#sanctions) the guest, no line is spoken for the resident: `reply` is null, with the refusal's `code` and a
   `reason`. A warning is told this way.
@@ -25,8 +26,8 @@ Past a usage budget, with models off or on any other refusal, `reply.text` is th
 [`unavailable`](../../packages/world-pack-sdk/docs/visitors.md) line and the guest is told no cause.
 A `503` `turn_interrupted` is retriable: the same `messageId` resumes the talk and says neither line twice.
 
-A memory of heard speech is found by the words heard, among the resident's newest 512 heard lines, as
-well as by where it was heard. This holds for a member's Talk too.
+A memory of heard speech is found by the words heard, among the resident's newest 512 heard lines,
+and by where it was heard. This holds for a member's Talk too.
 
 A [sound](visitor-anchors.md#sounds) aimed at a resident is answered the same way: the first line is
 the sound, and the turn gets the server's words for it.

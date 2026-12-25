@@ -69,7 +69,7 @@ Paired `greeting-v1` fixtures retain their preparation, responder, admission and
 
 Cognitive actors covered by their pack's [memory disclosure policy](context-assembly.md#context-assembly)
 answer from admitted memories. The scripted route answers questions ending in `?` with fixed wording,
-or `I don't know.` without admitted memories. It marks withheld memories; other inputs retain
+or `I don't know.` without any, each with [its source](answer-grounding.md#how-a-speaker-knows). It marks withheld memories; other inputs retain
 the count reply and fixture directives.
 
 ## Channel threads

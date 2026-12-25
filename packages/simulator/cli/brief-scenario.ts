@@ -1,3 +1,4 @@
+import { authoredSources } from "@clockgrove/contracts";
 import { fixedPoint, movementCompletionTime } from "@clockgrove/domain";
 import { SCENARIO_LIMITS } from "../src/scenario/document.js";
 import {
@@ -103,6 +104,7 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
         answer: line,
         cited: [],
         withheld: [],
+        sources: authoredSources(line, id),
       });
       return { id, key: `actor-${wake + 1}` };
     });
