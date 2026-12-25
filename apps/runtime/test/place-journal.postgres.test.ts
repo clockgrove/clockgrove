@@ -224,7 +224,7 @@ function canonicalRows(truth: (sql: string) => Promise<string>) {
        'decisions', ${rows("authority_decisions", "t.command_id")},
        'events', ${rows("events", "t.partition_sequence, t.event_id")},
        'dispatches', ${rows("event_dispatches", "t.event_id")},
-       'schedules', ${rows("partition_schedules", "t.schedule_id")},
+       'schedules', ${rows("partition_schedules", "t.schedule_id, t.idempotency_key")},
        'state', ${rows("partition_states", "t.partition_id")})::text`,
   );
 }
