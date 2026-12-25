@@ -39,6 +39,9 @@ type Look =
       })[];
     };
 
+/** What stands for a description in the look of a visitor whose body has no sight. */
+export const UNSEEN = "You cannot see it.";
+
 /** Project only public local descriptions in pack order from the current timeline state. */
 export function lookAsVisitor(
   policy: VisitorMap,
@@ -86,7 +89,7 @@ function look(
     spaceId: anchor,
     name: current.name,
     ...nameReading(current),
-    description: current.description,
+    description: visitor?.sightless ? "You cannot see." : current.description,
     exits: current.exits.map(({ name, to }) => {
       const destination = visitorSpace(policy, to)!;
       const { proper, article } = nameReading(destination);
@@ -106,8 +109,18 @@ function look(
       if (item.group) {
         if (groups.has(item.group)) return [];
         groups.add(item.group);
-        return [view];
+        if (!visitor?.sightless) return [view];
       }
+      // Its article may count an amount, and its condition is told by sight.
+      if (visitor?.sightless)
+        return [
+          {
+            id: view.id,
+            name: view.name,
+            ...("proper" in view && view.proper ? { proper: true as const } : {}),
+            description: UNSEEN,
+          },
+        ];
       return [
         {
           ...view,

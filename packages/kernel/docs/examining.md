@@ -13,7 +13,9 @@ The answer comes from the world's state and the pack's facts, never from who ask
 - `condition` is what visitors changed (marked, opened, broken, used up, bound, on a lead), and
   whether it burns. Once a thing is marked, opened, broken or used up, the `condition` the pack gave
   it is no longer told.
-- An amount is told as it is now.
+- An amount is told in words as it is now, and its `value` is the number only for whoever holds it.
+- `mass` is what the thing weighs now, with its units and what is in it. Something inside whose mass
+  is `secret` is left out of it.
 - `heldBy` and `restsOn` are told only of a thing nobody can move, since they say where the
   pack first put it.
 - `writing` is told to a body that `reads` its `script`, or to anyone when it has none.
@@ -27,7 +29,8 @@ Each fact comes with the senses that told it:
 | `smell` | `material`, and the pack's `condition` |
 
 The body fact `senses` limits a visitor to those it lists; without it they have all of them. A
-character is seen, never handled.
+character is seen, never handled. To a visitor without sight, a look names what is there and
+describes none of it (`sightless`), so the look beside the answer tells no more than the answer.
 
 ## What is not told
 
@@ -39,7 +42,7 @@ that isn't there is.
 
 ## Who sees it
 
-`examiningWitnesses` gives the characters who see the visitor look, as they see a gesture: by sight,
+`examiningWitnesses` gives the living characters who see the visitor look, those with needs alone included: by sight,
 in the same room, and nobody in the dark. The
 [event](../../../docs/protocols/visitor-anchors.md#looking-closely) records them.
 

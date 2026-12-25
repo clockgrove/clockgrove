@@ -1,8 +1,9 @@
 // test-tier: 1
-// test-seconds: 45
+// test-seconds: 70
 // test-claim: Looking closely tells the same plain facts of a thing in a town and in a private world
 //  of its pack, by sense, know-how and state alone, and whoever sees the player sees them look.
 // test-reason: One answer crosses the pack's installed facts, two worlds' databases and the guest's tools.
+import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { decodeVisitorReceipt, visitorRequest } from "../../../packages/client/src/index.js";
 import { guestScope, guestWorlds, journalOf, poster, visitor } from "./guest-shared-world.js";
@@ -40,10 +41,17 @@ const UNKNOWN = {
 };
 const WORDS = "What is that desk made of?";
 
-const lighthouse = async (onTestFinished: Parameters<typeof guestWorlds>[0]) =>
+const lighthouse = async (
+  onTestFinished: Parameters<typeof guestWorlds>[0],
+  facts = FACTS,
+  extra: object = {},
+  stacks?: Record<string, readonly [string, number]>,
+) =>
   (await guestWorlds(onTestFinished))("facts", true, undefined, {
-    facts: FACTS,
+    facts,
+    ...(stacks && { stacks }),
     policy: ({ spaces }) => ({
+      ...extra,
       spaces: spaces.map((room) => (room.id === "beacon.gallery" ? { ...room, dark: true } : room)),
     }),
     refereeScript: {
@@ -154,12 +162,22 @@ it("tells the same plain facts in a town and in a private world of its pack", {
 it("is seen by whoever could see the player, characters included, and takes no time", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
-  const running = await lighthouse(onTestFinished);
+  const running = await lighthouse(
+    onTestFinished,
+    FACTS,
+    {
+      bringing: {
+        level: "words",
+        photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 9 },
+      },
+    },
+    { hammer: ["coin", 12] },
+  );
   const { call, world } = running;
   const join = async () => (await call("shared_join")).value as Guest;
   const [looker, near, next] = [await join(), await join(), await join()];
   await call("shared_go", { token: next.token, exit: "north" });
-  const { events, replays } = journalOf(running);
+  const { events, read, replays } = journalOf(running);
   const post = poster(world.origin);
   const scope = await guestScope(world.origin, looker.token);
   const context = async () =>
@@ -180,6 +198,7 @@ it("is seen by whoever could see the player, characters included, and takes no t
   const answer = await named("beacon.axe-01");
   const receipt = decodeVisitorReceipt(answer);
   expect(receipt.examined?.name).toBe("Axe");
+  expect(receipt.examined?.facts[0]).toMatchObject({ fact: "mass", value: "weighty" });
   const { outcome } = (await call("shared_attempt", { token: looker.token, text: WORDS })).value;
   expect(outcome).toMatchObject({
     status: "committed",
@@ -210,6 +229,35 @@ it("is seen by whoever could see the player, characters included, and takes no t
   });
   expect(await looks(before)).toEqual(["beacon.axe-01", "beacon.desk", "beacon.axe-01"].map(look));
 
+  // What the player divided off or brought is named to those who can see it, never by its words.
+  await call("shared_carry", { token: looker.token, act: "pickup", thingId: "beacon.hammer" });
+  const { thingId: coins } = (
+    await call("shared_commons", {
+      token: looker.token,
+      kind: "amount-divide",
+      objectId: "beacon.hammer",
+      quantity: 4,
+    })
+  ).value.outcome;
+  await call("shared_say", { token: looker.token, text: "Hello." });
+  const [guest] = await read(
+    "SELECT tenant_id,world_id,principal_id FROM clockgrove.events WHERE event_type='VisitorSpeech'",
+  );
+  const item = randomUUID();
+  await read(
+    `INSERT INTO clockgrove.media_desk_items(tenant_id,world_id,principal_id,item_id,kind,state,words)
+       VALUES ($1,$2,$3,$4,'photo','words','A pier in the rain.')`,
+    [...Object.values(guest!), item],
+    guest!.principal_id,
+  );
+  const { thingId: print } = (await call("shared_bring", { token: looker.token, item })).value
+    .outcome;
+  for (const thingId of [coins, print]) {
+    await call("shared_carry", { token: looker.token, act: "drop", thingId });
+    expect(decodeVisitorReceipt(await named(thingId)).examined?.targetId).toBe(thingId);
+  }
+  expect(await saw(near)).toEqual([seen("coins"), seen("Print")]);
+
   // Where it is dark nobody sees it, though they stand beside the player.
   await call("shared_carry", { token: looker.token, act: "pickup", thingId: "beacon.axe-01" });
   await call("shared_go", { token: looker.token, exit: "north" });
@@ -223,4 +271,32 @@ it("is seen by whoever could see the player, characters included, and takes no t
   ]);
   expect(await saw(next)).toEqual([]);
   await replays();
+});
+
+it("tells a body that only hears nothing by sight, in the answer or the look beside it", {
+  timeout: 240_000,
+}, async ({ onTestFinished }) => {
+  const hears = FACTS.map((each) =>
+    each.fact === "senses" ? { ...each, value: ["hearing"] } : each,
+  );
+  const { call } = await lighthouse(onTestFinished, hears);
+  const [one, other] = [
+    (await call("shared_join")).value as Guest,
+    (await call("shared_join")).value as Guest,
+  ];
+  const strike = { toolId: "beacon.hammer", targetId: "beacon.desk", use: "strike" };
+  await call("shared_use", { token: other.token, ...strike });
+  const { outcome, look } = (
+    await call("shared_examine", { token: one.token, target: "beacon.desk" })
+  ).value;
+  expect(outcome.examined).toMatchObject({
+    text: "You notice nothing more about it.",
+    facts: [],
+  });
+  const things = JSON.stringify(look);
+  expect(things).toContain("beacon.desk");
+  expect(things).not.toMatch(/deep mark|bolted/u);
+  // Nor do they see another look closely.
+  const { items } = (await call("shared_wait", { token: other.token })).value;
+  expect(items.filter(({ category }: { category: string }) => category === "examine")).toEqual([]);
 });

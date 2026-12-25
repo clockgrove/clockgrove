@@ -142,7 +142,7 @@ it, and never what was learned. The receipt's event payload and causal inspectio
 
 Each witness gets a `PerceptionRecorded` by sight and an `EpisodeRecorded` under
 `clockgrove-visitor-examined-salience@1`, live and on recovery alike. A guest in the room who can see
-reads who looks closely at what.
+reads who looks closely at what, a divided amount or a brought thing by its public name.
 
 ## Found media
 

@@ -14,6 +14,7 @@ import {
   VISITOR_MEDIA,
   VISITOR_SOUND,
   VISITOR_TRANSITION,
+  withBrought,
 } from "@clockgrove/application";
 import type {
   PrincipalId,
@@ -37,6 +38,7 @@ import {
   CANDIDATE_SOURCES,
   commonsVisitorMap,
   emptyVisitorSenses,
+  isBroughtArchetype,
   lookAsVisitor,
   mediaModality,
   PERCEIVABLE_EVENT_TYPES,
@@ -56,6 +58,7 @@ import {
   VISITOR_SOUNDS,
   type VisitorMap,
   type VisitorObserver,
+  visitorBodySenses,
   visitorDark,
   visitorItem,
   visitorItemById,
@@ -72,6 +75,7 @@ import {
   type PostgreSqlWorldOwnerReader,
   requireVisitor,
   tornThings,
+  visitorBrought,
   visitorHeard,
   withdrawnThings,
 } from "@clockgrove/persistence";
@@ -88,6 +92,7 @@ import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
 import { sceneHistory } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
+import { behaviorPolicyOf } from "./visitors.js";
 import {
   assertWorldCommandContext,
   isWorldWatcher,
@@ -810,6 +815,8 @@ export async function readScenePerceptions(
     }
   };
   let torn: ReadonlySet<string> | undefined;
+  let facts: Awaited<ReturnType<typeof reader.installedFacts>> | undefined;
+  let broughtHere: Awaited<ReturnType<typeof visitorBrought>> | undefined;
   for await (const entry of sceneHistory(
     client,
     authorization,
@@ -1023,12 +1030,18 @@ export async function readScenePerceptions(
       // Whoever looked is told by the act's own answer, and nobody sees it done in the dark.
       if (!lookerId || lookerId === personaId || lookedAt !== spaceId || dark) continue;
       if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sight")) continue;
+      facts ??= await reader.installedFacts(authorization, audience, installed);
+      if (!visitorBodySenses({ facts }).includes("sight")) continue;
       // The thing is named only as this listener's own senses show it.
       let map: VisitorMap | undefined = visitors;
+      const thing = at.entities.find((entity) => entity.objectId === objectId);
       // What an act divided off or made is named by the world's amounts, not by the pack.
-      if (map && at.entities.some((thing) => thing.objectId === objectId && thing.made)) {
-        const values = resources.map(({ value }) => value);
-        map = withAmounts(map, installedWorldBehaviorPack(installed, values).policy.amounts, at);
+      if (map && thing?.made)
+        map = withAmounts(map, behaviorPolicyOf(resources.map(({ value }) => value))?.amounts, at);
+      // What a visitor brought is named by the bringing rules; the words on it are never read here.
+      if (map && thing && isBroughtArchetype(thing.archetypeId)) {
+        broughtHere ??= await unlessRefused(visitorBrought(client, caller, visitorScope, head));
+        map = withBrought(map, broughtHere ?? []);
       }
       const item = map && visitorItemById(map, objectId);
       const shown = map && item && visitorItem(map, visitor, item, true);

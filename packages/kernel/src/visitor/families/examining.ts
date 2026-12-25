@@ -1,12 +1,25 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { hasCharacter, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import {
+  amountInWords,
+  amountKind,
+  countInWords,
+  hasCharacter,
+  isCharacter,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../../cognition/perceptions.js";
 import { resolveVisitorSpeechAudience } from "../../perception/resolver.js";
-import { describeAmount } from "../amounts.js";
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
-import { type CarryingMap, VISITOR_BODY_KIND, visitorFact, visitorFactRecord } from "../loads.js";
+import {
+  type CarryingMap,
+  feltMass,
+  VISITOR_BODY_KIND,
+  visitorFact,
+  visitorFactRecord,
+} from "../loads.js";
 import {
   FACT_SENSES,
   type FactSense,
@@ -17,7 +30,6 @@ import {
 import { ceilingOf, type MobilityState } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown } from "../reach.js";
 import { visitorItem, visitorItemById } from "../things.js";
-import { visitorWitnesses } from "../witnesses.js";
 
 /** One fact a player learned of a thing, by the senses that told it. */
 export interface ExaminedFact {
@@ -45,8 +57,22 @@ const ALTERED: ReadonlySet<string> = new Set(["marked", "opened", "broken", "con
 
 type Learned = Omit<ExaminedFact, "senses"> & { readonly by: readonly FactSense[] };
 
-/** A thing's plain facts as the world holds them now, before any sense is asked. */
-function factsOf(policy: CarryingMap, thing: WorldEntity): Learned[] {
+/** The senses every visitor's body has: all of them unless the pack's facts list fewer. */
+export function visitorBodySenses(policy: Pick<CarryingMap, "facts">): readonly FactSense[] {
+  const own = visitorFact(policy as CarryingMap, VISITOR_BODY_KIND, "senses");
+  return FACT_SENSES.filter((sense) => !Array.isArray(own) || own.includes(sense));
+}
+
+/**
+ * A thing's plain facts as the world holds them now, before any sense is asked. How many there are
+ * of an amount is counted only for whoever holds it, as `countedAmounts` does.
+ */
+function factsOf(
+  policy: CarryingMap,
+  state: WorldState,
+  thing: WorldEntity,
+  inHand: boolean,
+): Learned[] {
   const strength = visitorFact(policy, VISITOR_BODY_KIND, "strength");
   const tell = (fact: string, by: readonly FactSense[], value: unknown): Learned[] =>
     value === undefined ? [] : [{ fact, by, ...factInWords(fact, value as FactValue, strength) }];
@@ -63,18 +89,21 @@ function factsOf(policy: CarryingMap, thing: WorldEntity): Learned[] {
     : (thing.physics?.material ?? authored("material", source));
   const changes = useConditions(thing.useCondition);
   const altered = changes.some(({ value }) => ALTERED.has(value));
-  const amount = describeAmount(policy, thing).trim();
+  const kind =
+    thing.individual === undefined ? amountKind(policy, thing.resource?.kind) : undefined;
   const fixed = ceilingOf(policy, thing.archetypeId) === "anchored";
   return [
     ...[...TOLD, ...(fixed ? PLACED : [])].flatMap((fact) =>
       tell(
         fact,
         sensed(fact),
-        fact === "material"
-          ? material
-          : fact === "condition" && altered
-            ? undefined
-            : authored(fact),
+        fact === "mass"
+          ? feltMass(policy, state, thing.objectId)
+          : fact === "material"
+            ? material
+            : fact === "condition" && altered
+              ? undefined
+              : authored(fact),
       ),
     ),
     ...changes.map((change) => ({
@@ -92,13 +121,13 @@ function factsOf(policy: CarryingMap, thing: WorldEntity): Learned[] {
           },
         ]
       : []),
-    ...(amount
+    ...(kind
       ? [
           {
             fact: "amount",
             by: ["sight", "touch"] as const,
-            value: thing.resource!.quantity,
-            words: amount,
+            value: inHand ? thing.resource!.quantity : countInWords(thing.resource!.quantity),
+            words: amountInWords(kind, thing.resource!.quantity),
           },
         ]
       : []),
@@ -140,21 +169,24 @@ export function examineThing(
   );
   // In the dark only what is in hand, or was found by touch or ear, can be told from the rest.
   if (!thing || !view || !(lit || inHand || item.discoverBy)) return unknown;
-  const own = visitorFact(policy, VISITOR_BODY_KIND, "senses");
-  const senses = FACT_SENSES.filter(
+  const senses = visitorBodySenses(policy).filter(
     (sense) =>
       (lit || sense !== "sight") &&
-      (!Array.isArray(own) || own.includes(sense)) &&
       // Nobody is handled by being looked at.
       (sense === "sight" || !hasCharacter(thing)),
   );
-  const facts = factsOf(policy, thing).flatMap(({ by, fact, value, words }) => {
-    const told = senses.filter((sense) => by.includes(sense));
-    return told.length ? [{ fact, senses: told, value, words }] : [];
-  });
+  const facts = factsOf(policy, current.state, thing, inHand).flatMap(
+    ({ by, fact, value, words }) => {
+      const told = senses.filter((sense) => by.includes(sense));
+      return told.length ? [{ fact, senses: told, value, words }] : [];
+    },
+  );
+  const seen = senses.includes("sight");
+  // What an act made or divided off already says how many it is in its description.
+  const more = facts.filter(({ fact }) => !(seen && thing.made && fact === "amount"));
   const text = [
-    ...(senses.includes("sight") ? [view.description] : []),
-    ...(facts.length ? facts.map(({ words }) => words) : ["You notice nothing more about it."]),
+    ...(seen ? [view.description] : []),
+    ...(more.length ? more.map(({ words }) => words) : ["You notice nothing more about it."]),
   ].join(" ");
   return { ok: true, objectId, examined: { targetId: view.id, name: view.name, text, facts } };
 }
@@ -168,7 +200,11 @@ export function examiningWitnesses(
   perceivers: WorldPerceptionPolicy | undefined,
 ): readonly string[] {
   if (dark) return [];
-  const here = visitorWitnesses(state, spaceId).arrivals;
+  // Every living character there, those with needs alone included.
+  const here = state.entities
+    .filter((entity) => entity.spaceId === spaceId && isCharacter(entity))
+    .map(({ objectId }): string => objectId)
+    .sort();
   if (!perceivers) return here;
   const declared = new Set(perceivers.actors);
   const seen = resolveVisitorSpeechAudience(state, spaceId, personaId, "sight", perceivers.policy);

@@ -36,6 +36,8 @@ export interface VisitorExamined {
     readonly fact: string;
     /** The senses that told it. */
     readonly senses: readonly string[];
+    /** The fact itself: an amount is a number only to whoever holds it. */
+    readonly value: number | string | readonly string[];
     readonly words: string;
   }[];
 }
@@ -93,6 +95,11 @@ function decodeAnswer(value: unknown): VisitorAnswer {
   return { characterId, outcome: "later", reason, at: decimal(answer.at, "answer.at") };
 }
 
+function factValue(value: unknown, path: string): number | string | readonly string[] {
+  if (typeof value === "number") return nonNegativeInteger(value, path);
+  return Array.isArray(value) ? array(value, path, string) : string(value, path);
+}
+
 function decodeExamined(value: unknown): VisitorExamined {
   const { targetId, name, text, facts } = record(value, "examined");
   return {
@@ -100,10 +107,11 @@ function decodeExamined(value: unknown): VisitorExamined {
     name: string(name, "examined.name"),
     text: string(text, "examined.text"),
     facts: array(facts, "examined.facts", (each, path) => {
-      const { fact, senses, words } = record(each, path);
+      const { fact, senses, value, words } = record(each, path);
       return {
         fact: string(fact, `${path}.fact`),
         senses: array(senses, `${path}.senses`, string),
+        value: factValue(value, `${path}.value`),
         words: string(words, `${path}.words`),
       };
     }),

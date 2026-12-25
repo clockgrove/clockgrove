@@ -198,6 +198,19 @@ export function thingMass(policy: CarryingMap, state: WorldState, id: string) {
 }
 
 /**
+ * What a thing weighs in the hand now, with its units and contents. Undefined when the pack gives
+ * no mass for it, or keeps it secret; what a secret thing inside weighs is left out unsaid.
+ */
+export function feltMass(policy: CarryingMap, state: WorldState, id: string): number | undefined {
+  const secret = (each: string) => visitorFactRecord(policy, each, "mass")?.secret === true;
+  const known = visitorFact(policy, id, "mass") !== undefined || unitsMass(policy, state, id) > 0;
+  if (!known || secret(id)) return undefined;
+  return [id, ...contents(state, id)]
+    .filter((each) => !secret(each))
+    .reduce((total, each) => total + mass(policy, each) + unitsMass(policy, state, each), 0);
+}
+
+/**
  * The load of a body holding `held` (inventory roots) in this state. A thing in `shared` is borne
  * with another person ([together](../../docs/together.md)): it counts here even when another holds
  * it, at half its mass and half its grip, rounded up.
