@@ -1255,6 +1255,17 @@ export class PostgreSqlConversationStore implements ConversationStore {
         "conversation_busy",
         JSON_MEDIA_TYPE,
       );
+    // What became of each sentence a model phrased, those left out included, so it is the actor's own.
+    if (response.judged !== undefined)
+      await this.put(
+        participant,
+        stored,
+        turnArtifactId(fiber, "verdicts", answer),
+        JSON.stringify(response.judged),
+        "conversation_busy",
+        JSON_MEDIA_TYPE,
+        "private_cognition",
+      );
     // A proposal is checkpointed with the reply, so a recovered attempt commits the same one. It
     // holds actor document content, so it is the actor's private cognition (issue 17).
     let proposalArtifact: string | undefined;

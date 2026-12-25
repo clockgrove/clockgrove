@@ -79,23 +79,31 @@ The source is read from the speaker's own records (`packages/contracts/src/how-k
   made is no evidence, because a model may have decided it.
 - What the speaker perceives during the turn is seen, at the revision the reply is grounded on. A tool
   result or an ingested source is told, by that tool or source.
-- A line its pack's author wrote is sent as written, and is told by `pack-author`: "The one who wrote my
-  part told me". Its record is the speaker's own `script`.
+- A line its pack's author wrote is sent as written and always has a source, its own `script`, told by
+  `pack-author`. In words: "I've always known it."
 - A memory whose records don't say how it is known has no source, and isn't said.
 
-A model never says how the speaker knows. It puts each thing it says of the world in `claims`, with the
-key of a record from its prompt, and the runtime adds the words. A sentence that cites a tool
-result is a claim too, held to that result. The runtime sends:
+A model never says how the speaker knows. It answers with an ordered list of sentences, each with its text
+and the key of the record it rests on, or no key when it says nothing of the world
+(`apps/runtime/src/reply-claims.ts`):
 
-- a claim that says what its record says, in the record's words and order. It may leave out where, whose
-  or to whom, and call anyone it names by any name the speaker has for them, or by "someone". It may
-  not name who did what its record gives to someone unknown. Questions, and beliefs the speaker no
-  longer holds, support no claim;
-- a sentence outside `claims` that is known to say nothing of the world: a greeting, a courtesy, an
-  offer, a question, or that it doesn't know (`packages/contracts/src/small-talk.ts`).
+1. A sentence whose key names no record the speaker was given is dropped.
+2. One judge call reads the sentences left, with the text of each cited record. It goes through the world's
+   model gateway, with a deadline, a cost ceiling and a place in the world's
+   [usage](usage.md). Sentences and records are passed as data. It gives each sentence a verdict:
 
-Everything else is left out, however true. With nothing left, the reply is `I don't know.` The check
-reads English words.
+   | Verdict | Meaning | Sent |
+   | --- | --- | --- |
+   | `supported` | Its record says this, in any words | Yes, as phrased, then the source in words |
+   | `unsupported` | Its record doesn't say this, or gives another person, thing, place or deed | No |
+   | `no_claim` | It says nothing of the world | Yes |
+   | `unsourced` | It says something of the world and names no record | No |
+
+3. With nothing left, the reply is `I don't know.`
+4. With no judge, or one that fails, is refused or is late, nothing the model phrased is sent. The
+   reply is what the cited records say in their own words, as with models off, or `I don't know.`
+
+The verdicts are kept once with the turn, as a `private_cognition` artifact.
 
 "How do you know?" and its usual wordings are answered from the `sources` of the last reply in the
 session that had any, with no model call, whether models are on or off. A reply that nobody heard, because its command
@@ -104,4 +112,4 @@ those sources too, unless the speaker's `retrievalScopes` leave out `session`.
 
 `sources` quotes the reply, so it is a `conversation` artifact beside the reply's own and is never in a
 row. It is erased with the run's other artifacts when a memory the reply used, or one
-behind a source it repeated, is forgotten or its media deleted. A replay or retry returns the same words and sources.
+behind a source it repeated, is forgotten or its media deleted. A replay or retry returns the same words and sources, and calls no model.

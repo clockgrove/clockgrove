@@ -620,7 +620,6 @@ export function createPlanExecution(
     answer: string,
     mode: ScenarioAnswer["mode"] = "cognitive",
   ): ScenarioAnswer {
-    const sources = authoredSources(answer, step.actor, step.question);
     return {
       mode,
       step: step.key,
@@ -629,7 +628,7 @@ export function createPlanExecution(
       answer,
       cited: [],
       withheld: [],
-      ...(sources && { sources }),
+      sources: authoredSources(answer, step.actor),
     };
   }
   function answered(

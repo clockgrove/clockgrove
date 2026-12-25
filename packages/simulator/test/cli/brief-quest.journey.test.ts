@@ -21,7 +21,7 @@ afterAll(() => scratch.dispose());
 const scripted = (claim: string) => [
   {
     claim,
-    words: "The one who wrote my part told me",
+    words: "I've always known it",
     how: { way: "told", tellerId: "pack-author" },
     record: { kind: "script", id: "brief.actor-1", revision: 0 },
   },

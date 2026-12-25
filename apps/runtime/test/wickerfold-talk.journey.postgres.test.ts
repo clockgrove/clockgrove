@@ -2,7 +2,8 @@
 // test-seconds: 35
 // test-claim: A Wickerfold guest greets a grower through /mcp and HTTP and asks about the well: she
 //  answers from what another guest whispered to her and says so, in words and as data, and again when
-//  asked how she knows, with no model asked; what her model claims from no record is not said; a grower who was not told does not know until he
+//  asked how she knows, with no model asked; what her model says that its record does not is not
+//  said, and a repeated message asks no model again; a grower who was not told does not know until he
 //  hears her say it, and whoever is near, signed in or not, perceives both lines; no guest can speak as a resident.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,12 +28,12 @@ function answer(_asked: string, prompt: string) {
   };
   const source = untrusted.find(({ key, text }) => key && text.includes(NEWS))?.key;
   return source === undefined
-    ? { reply: "I have heard nothing of it.", command: null }
+    ? { reply: [{ text: "I have heard nothing of it." }], command: null }
     : {
-        reply: "Good day. The mill burned last night.",
-        claims: [
-          { says: NEWS, source },
-          { says: "The mill burned last night.", source },
+        reply: [
+          { text: "Good day." },
+          { text: NEWS, source },
+          { text: "The mill burned last night.", source },
         ],
         command: null,
       };
@@ -43,7 +44,10 @@ it("answers a guest who asks a grower about the well from what that grower has h
 }, async ({ onTestFinished }) => {
   const directory = await mkdtemp(path.join(tmpdir(), "wickerfold-talk-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  const model = await growersModel(answer, onTestFinished);
+  // The judge finds her news in the whisper she remembers, and nothing there of the mill.
+  const model = await growersModel(answer, onTestFinished, ({ text, record }) =>
+    record === undefined ? "no_claim" : record.includes(text) ? "supported" : "unsupported",
+  );
   const workerScript = bundleLocalWorker(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const games = path.join(directory, "games");
@@ -141,8 +145,15 @@ it("answers a guest who asks a grower about the well from what that grower has h
         says({ ...corwin, kind: "inhabitant" }, fromBettany),
       ]);
 
-      // Over HTTP a repeated message is one talk: one turn, and neither line said twice.
-      const before = model.turns;
+      // Over HTTP a repeated message is one talk: one turn, judged once, and neither line said twice.
+      // The verdicts are kept with the turn, those of what was left unsaid included.
+      const verdicts = () =>
+        sql(`SELECT count(*) FROM clockgrove.artifact_references WHERE artifact_id LIKE '%:verdicts:%'
+          AND privacy_class='private_cognition'`).then(Number);
+      const kept = await verdicts();
+      expect(kept).toBe(3);
+      const before = { ...model };
+      const asked = { ...before, turns: before.turns + 1, judged: before.judged + 1 };
       const message = {
         version: 1,
         ...scope,
@@ -166,7 +177,8 @@ it("answers a guest who asks a grower about the well from what that grower has h
         }),
       ]);
       expect(await send()).toEqual(first);
-      expect(model.turns).toBe(before + 1);
+      expect(await verdicts()).toBe(kept + 1);
+      expect(model).toEqual(asked);
       expect((await call("shared_wait", { token: teller.token })).value.speech).toHaveLength(2);
 
       // Asked how she knows, she gives the source of what she last said, and no model is asked.
@@ -175,7 +187,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
         text: "The well has run sweet since the thaw: A visitor told me.",
         sources,
       });
-      expect(model.turns).toBe(before + 1);
+      expect(model).toEqual(asked);
     });
   });
 });

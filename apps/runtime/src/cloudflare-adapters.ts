@@ -222,7 +222,12 @@ import {
   type TurnCrisisReferral,
 } from "./crisis-referral.js";
 import { storeDecisionEvidence } from "./decision-evidence.js";
-import { type DecisionRecorder, recordDecisionEvidence, utilityDriver } from "./decision-shadow.js";
+import {
+  type DecisionRecorder,
+  recordDecisionEvidence,
+  turnDecider,
+  utilityDriver,
+} from "./decision-shadow.js";
 import { engineSpan } from "./engine-telemetry.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import { isGuestPrincipal } from "./guest-shared.js";
@@ -252,7 +257,7 @@ import {
   scopedActorCapabilities,
 } from "./mcp-actor-capabilities.js";
 import { shadowAccountingConnection } from "./model-accounting.js";
-import { worldModelGateway } from "./model-gateway-choice.js";
+import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import {
   actorReplyShadowPolicy,
   moderationShadowDecider,
@@ -286,6 +291,7 @@ import {
   SERVICE_PROBE,
   serviceVersion,
 } from "./qualification-services.js";
+import { REPLY_JUDGE } from "./reply-claims.js";
 import { runningTalkStep, storeTalkSource } from "./rerun-source.js";
 import { runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
@@ -3087,6 +3093,14 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     );
   }
 
+  /** Judges what a model phrased for a turn's reply (issue 1987), on the turn's own gateway key. */
+  protected replyJudgeDecider(
+    fiber: TurnFiber,
+    bindings: ModelGatewayEnvironment = this.modelBindings(),
+  ): ShadowDecider | undefined {
+    return turnDecider(bindings, "reply-judge", REPLY_JUDGE, fiber, this.shadowAccounting());
+  }
+
   /**
    * The live crisis-referral judge's decider (issue 268). Not usage-admitted: a spent budget must
    * never suppress a referral, and the policy's per-call ceiling bounds the cost.
@@ -5218,6 +5232,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply, prompt) =>
         this.judgeActorReply(participant, fiber, reply, prompt),
+      replyJudge: (participant, fiber) =>
+        this.refusalCases(this.replyJudgeDecider(fiber), participant, fiber, null),
       crisisReferral: (participant, fiber, message) =>
         this.crisisReferral(participant, fiber, message),
       providerBlocked: async (participant, fiber) => {
@@ -5228,10 +5244,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       authoredResponse: async (_participant, _fiber, input) => {
         const text = this.scriptedAnswer(input.prompt);
         if (text === undefined) return undefined;
-        const sources = authoredSources(text, actorId, input.input);
         return {
           text,
-          ...(sources && { sources }),
+          sources: authoredSources(text, actorId),
           usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
         };
       },
@@ -5350,6 +5365,18 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
         configuration: RUBRIC_PILOT_MODEL,
         modelGateway: "vercel",
       }),
+      replyJudge: (participant, fiber) =>
+        this.refusalCases(
+          this.replyJudgeDecider(fiber, {
+            VERCEL_AI_GATEWAY_API_KEY: key,
+            ...(this.environment.RUNTIME_SIGNING_SECRET && {
+              RUNTIME_SIGNING_SECRET: this.environment.RUNTIME_SIGNING_SECRET,
+            }),
+          }),
+          participant,
+          fiber,
+          null,
+        ),
       reservePilotCall: (participant, fiber, ceiling) =>
         withActorCapabilityClient(this.environment, (client) =>
           reservePilotModelCall(client, participant, fiber, ceiling),

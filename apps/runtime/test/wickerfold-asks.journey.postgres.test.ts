@@ -26,8 +26,8 @@ const plainly = {
     text: PLAIN,
     sources: [
       {
-        claim: "I must see to my quickcress first.",
-        words: "The one who wrote my part told me",
+        claim: PLAIN,
+        words: "I've always known it",
         how: { way: "told", tellerId: "pack-author" },
       },
     ],
@@ -35,8 +35,8 @@ const plainly = {
   disclosure: expect.any(String),
 };
 
-const act = (reply: string, input: object) => ({
-  reply,
+const act = (text: string, input: object) => ({
+  reply: [{ text }] as { text: string; source?: string }[],
   command: {
     capability: "world.command",
     input: JSON.stringify({ actorId: "wick.bettany", ...input }),
@@ -51,16 +51,16 @@ const water = (plot: string) => ({
 function answer(asked: string, prompt: string) {
   if (asked.includes("Who can hear us"))
     return {
-      reply: /in a private conversation/u.test(prompt) ? "Only we two." : "Anyone near us.",
+      reply: [
+        { text: /in a private conversation/u.test(prompt) ? "Only we two." : "Anyone near us." },
+      ],
       command: null,
     };
   if (asked.includes("water your plot")) return act("Gladly.", water("bettany"));
   if (asked.includes("water Dellis's plot")) {
     const [, source, label] = /- (wick[.][\w-]+): ([^(\\]+) [(]/u.exec(prompt)!;
-    return {
-      ...act("With pleasure.", water("dellis")),
-      claims: [{ says: `${label} is here.`, source }],
-    };
+    const watering = act("With pleasure.", water("dellis"));
+    return { ...watering, reply: [...watering.reply, { text: `${label} is here.`, source }] };
   }
   const tradeId = /Offer (visitor-offer-\d+) to you/u.exec(prompt)?.[1];
   if (asked.includes("take my offer") && tradeId !== undefined)
@@ -69,7 +69,7 @@ function answer(asked: string, prompt: string) {
       tradeId,
       receiveObjectId: "wick.can-bettany",
     });
-  return { reply: "And to you.", command: null };
+  return { reply: [{ text: "And to you." }], command: null };
 }
 
 it("does what a guest asks by a grower's own rules, and answers plainly when it cannot", {

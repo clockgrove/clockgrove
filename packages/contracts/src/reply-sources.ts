@@ -206,5 +206,24 @@ export function asksHowKnown(input: string): boolean {
 
 /** What a character answers when asked how it knows what it last said. */
 export function howKnownAnswer(sources: readonly ReplySource[]): string {
-  return sources.map(({ claim, words }) => `${withoutEnd(claim, ".!?")}: ${words}.`).join(" ");
+  return sources
+    .map(({ claim, words, record }) =>
+      record.kind === "script" ? `${words}.` : `${withoutEnd(claim, ".!?")}: ${words}.`,
+    )
+    .join(" ");
+}
+
+/** Who gave a character the lines its pack holds for it. */
+const AUTHOR = "pack-author";
+
+/** The source of a line its pack's author wrote for a character, whatever the line says: its script. */
+export function authoredSources(line: string, actorId: string): readonly ReplySource[] {
+  return [
+    {
+      claim: line,
+      words: "I've always known it",
+      how: { way: "told", tellerId: AUTHOR },
+      record: { kind: "script", id: actorId, revision: 0 },
+    },
+  ];
 }

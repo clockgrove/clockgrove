@@ -14,6 +14,7 @@ import {
   PAIRED_FIXTURE_MODEL,
   promptCommunicationStyle,
   SELF_CAPABILITIES,
+  type ShadowDecider,
   type StoredCommandProposal,
   type TurnCommandRecord,
   type TurnFiber,
@@ -37,7 +38,12 @@ import {
 import type { TurnCrisisReferral } from "./crisis-referral.js";
 import { isGuestPrincipal } from "./guest-shared.js";
 import { aloudSources, spokenLines } from "./guest-talk.js";
-import type { AdmissionAnswer, SpendAdmission } from "./usage-admission.js";
+import { REPLY_JUDGE } from "./reply-claims.js";
+import {
+  type AdmissionAnswer,
+  admittedShadowDecider,
+  type SpendAdmission,
+} from "./usage-admission.js";
 
 /**
  * The portable half of `ActorAgentDO` (Wave 5 §7, RW-0503 with RW-0307): logical session lanes,
@@ -145,6 +151,8 @@ function citedReply(text: string, calls: readonly TurnToolCall[]): string {
 
 /** The owner-specific edges of a fiber: its lease holder, connection, checkpoint hook and keep-alive. */
 export interface TurnFiberHost {
+  /** Judges what a model phrased for a turn's reply (issue 1987); none without the gateway's key. */
+  replyJudge?(participant: ConversationParticipant, fiber: TurnFiber): ShadowDecider | undefined;
   readonly holder: string;
   /** The actor this owner serves. */
   readonly actorId: string;
@@ -691,7 +699,42 @@ export class TurnFibers {
             );
             let response: ConversationResponse | undefined;
             let prepared: PreparedModelStep | undefined;
-            const turn = current.runId === null ? undefined : { runId: current.runId };
+            let reservePreviewRoute: (() => Promise<SpendAdmission>) | undefined;
+            // A route beside the step's first (a fallback, or its reply's judge) reserves its own
+            // worst case against what is left of the turn's cap and a preview's allowance.
+            const reserveRoute = async (reserveMicrousd: number): Promise<SpendAdmission> => {
+              const policy = this.host.research?.policy;
+              if (policy !== undefined) {
+                const decision = await this.store((store) =>
+                  store.reserveModelRoute!(participant, current, {
+                    maxCostMicrousd: policy.maxCostMicrousd,
+                    reserveMicrousd,
+                  }),
+                );
+                if (decision === "cost_budget_exhausted")
+                  return { admitted: false, cause: decision };
+                // A fenced turn is not a spent budget: the step fails as unavailable and
+                // the fenced answer is refused where it commits.
+                if (decision !== "reserved") throw new Error(`model_route_${decision}`);
+              }
+              return (await reservePreviewRoute?.()) ?? { admitted: true };
+            };
+            const judge = admittedShadowDecider(
+              this.host.replyJudge?.(participant, current),
+              async () => {
+                const ceiling = REPLY_JUDGE.maxCostMicrousd;
+                if (
+                  this.host.reservePilotCall &&
+                  !(await this.host.reservePilotCall(participant, current, ceiling))
+                )
+                  return { admitted: false, cause: "cost_budget_exhausted" };
+                return reserveRoute(ceiling);
+              },
+            );
+            const turn =
+              current.runId === null
+                ? undefined
+                : { runId: current.runId, ...(judge && { judge }) };
             // A provider refused this step before (issue 270) and marked the turn with its case: it
             // is answered without another model call, also after an owner was lost in between.
             if (current.outcomeCode === "provider_blocked")
@@ -721,7 +764,6 @@ export class TurnFibers {
                 };
               }
             }
-            let reservePreviewRoute: (() => Promise<SpendAdmission>) | undefined;
             if (response === undefined) {
               const admission = await this.host.admit?.(participant, current, "model_call");
               if (admission?.admitted) reservePreviewRoute = admission.reservePreviewRoute;
@@ -791,24 +833,10 @@ export class TurnFibers {
                           said,
                         )
                       : await prepared.send(async (reserveMicrousd) => {
-                          // A fallback route reserves its own worst case against what is left of
-                          // the turn's cap before it is tried (issue 349).
-                          const policy = this.host.research?.policy;
-                          if (policy !== undefined) {
-                            const decision = await this.store((store) =>
-                              store.reserveModelRoute!(participant, current, {
-                                maxCostMicrousd: policy.maxCostMicrousd,
-                                reserveMicrousd,
-                              }),
-                            );
-                            if (decision === "cost_budget_exhausted") return false;
-                            // A fenced turn is not a spent budget: the step fails as unavailable and
-                            // the fenced answer is refused where it commits.
-                            if (decision !== "reserved") throw new Error(`model_route_${decision}`);
-                          }
-                          if (!reservePreviewRoute) return true;
-                          const admission = await reservePreviewRoute();
-                          if (!admission.admitted) previewRefusal = admission.cause;
+                          // A fallback route reserves its own before it is tried (issue 349).
+                          const admission = await reserveRoute(reserveMicrousd);
+                          if (!admission.admitted && admission.cause !== "cost_budget_exhausted")
+                            previewRefusal = admission.cause;
                           return admission.admitted;
                         });
                 if (previewRefusal !== undefined) {
@@ -862,12 +890,10 @@ export class TurnFibers {
               reply.outcomeCode === undefined
                 ? undefined
                 : await this.host.plainLine?.(participant, current);
-            const { sources: _unsaid, ...unsourced } = reply;
-            const sources = plain && authoredSources(plain, current.actorId, input);
             const answer =
               plain === undefined
                 ? reply
-                : { ...unsourced, text: plain, ...(sources && { sources }) };
+                : { ...reply, text: plain, sources: authoredSources(plain, current.actorId) };
             next = await this.store((store) => store.answerTurn(participant, current, answer));
             break;
           }

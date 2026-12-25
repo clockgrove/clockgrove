@@ -124,7 +124,7 @@ Absent commands resolve from the run or checkpointed reply’s retry, otherwise 
 Calls bind before dispatch and settle despite cancellation. Evidence and breaker failures log
 `model_call_evidence_not_recorded` and `breaker_transitions_not_recorded` independently.
 
-The same search covers `wake-triage`, `moderation-shadow`, `belief-check-shadow`, `policy-shadow`,
+The same search covers `wake-triage`, `moderation-shadow`, `reply-judge`, `belief-check-shadow`, `policy-shadow`,
 `consolidation`, `graph-extraction` and `qualification-demo`. The world system principal appends
 one immutable `clockgrove.feature_model_calls` row per invocation. Moderation rows expire
 with their session, others with their world. Missing actor/session/run IDs are null. Autonomous calls

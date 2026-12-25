@@ -44,13 +44,14 @@ write each when its source row commits. No role may insert, update or delete one
 | `delivery` | `deliveries` (1) |
 | `offer_shown`, `offer_chosen` | `offers` (1); no budget counts them |
 
-Runs count each provider attempt, including retries, once across recommits.
+Runs count each provider attempt and its reply's [judge](answer-grounding.md#how-a-speaker-knows),
+including retries, once across recommits.
 Shadows and memory selection count dispatches and reported tokens, zero before dispatch.
-Interrupted shadows report `null` quantities. Interrupted selectors settle once with one
+Interrupted shadows report `null` quantities. Interrupted selectors settle with one
 call and unknown tokens after dispatch.
 
 `cachedInputTokens` and `cacheWriteInputTokens` are parts of `inputTokens`; `reasoningTokens` is part
-of `outputTokens`. Never add a part to its total. A `null` quantity is unknown: never sum it as zero.
+of `outputTokens`. Never add a part to its total. A `null` quantity is unknown, never zero.
 
 ## Identity and forwarding
 

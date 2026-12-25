@@ -126,7 +126,14 @@ export function aloudSources(
 ): readonly ReplySource[] {
   const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim();
   const aloud = oneLine(lines.join(" "));
-  return sources.filter(({ claim }) => aloud.includes(withoutEnd(oneLine(claim), ".!…")));
+  if (aloud === "") return [];
+  return sources.flatMap((source) =>
+    source.record.kind === "script"
+      ? [{ ...source, claim: aloud }]
+      : aloud.includes(withoutEnd(oneLine(source.claim), ".!…"))
+        ? [source]
+        : [],
+  );
 }
 
 /**

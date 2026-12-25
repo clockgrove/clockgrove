@@ -264,7 +264,7 @@ it("answers words a spent budget left unjudged with the author's line, and keeps
         sources: [
           {
             claim: PLAIN,
-            words: "The one who wrote my part told me",
+            words: "I've always known it",
             how: { way: "told", tellerId: "pack-author" },
           },
         ],

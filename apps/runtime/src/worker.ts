@@ -1463,7 +1463,7 @@ export class RuntimeWorker {
       const lines = words.length ? words : [await plainLine(scope, context, actorId)];
       const known = words.length
         ? (receipt?.reply.grounding?.sources ?? [])
-        : (authoredSources(lines.join(" "), actorId, talk.text) ?? []);
+        : authoredSources(lines.join(" "), actorId);
       const sources = aloudSources(lines, known).map(({ claim, words, how, parts }) => ({
         claim,
         words,

@@ -25,6 +25,7 @@ import type {
 } from "@clockgrove/contracts";
 
 import type { DocumentProposal } from "./cognition.js";
+import type { ShadowDecider } from "./decision-shadow.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 
 /** The participant a conversation call acts for: the authorized principal and their world persona. */
@@ -54,12 +55,27 @@ export type ConversationResponder = (
   /** The turn's assembled prompt: its protected, governed and untrusted context sections. */
   prompt: string,
   /** The run the turn's attempt records, when it has one; its model calls' evidence names it. */
-  turn?: { readonly runId: string },
+  turn?: {
+    readonly runId: string;
+    /** Judges what a model phrased before it is sent; without one, nothing it phrased is. */
+    readonly judge?: ShadowDecider;
+  },
   /** The world's crisis-referral steering for this turn's reply (issue 268). */
   steering?: string,
   /** What the character last said about the world in this session, with its sources. */
   said?: readonly ReplySource[],
 ) => ConversationResponse | Promise<ConversationResponse>;
+
+/** What a judge says of one sentence a model phrased (`docs/protocols/answer-grounding.md`). */
+export type SentenceVerdict = "supported" | "unsupported" | "no_claim" | "unsourced";
+
+export interface JudgedSentence {
+  readonly text: string;
+  /** The key of the record the model named for it. */
+  readonly source?: string;
+  /** `no_record`: its key names no record the speaker was given. `unjudged`: no judge answered. */
+  readonly verdict: SentenceVerdict | "no_record" | "unjudged";
+}
 
 /**
  * The model's answer: its reply, and at most one proposal: a document change (issue 17) or a
@@ -72,6 +88,8 @@ export interface ConversationResponse {
   readonly groundingUncertainty?: "unknown" | "uncertain" | "withheld";
   /** How the character knows each thing `text` says about the world; absent when it says none. */
   readonly sources?: readonly ReplySource[];
+  /** Each sentence a model phrased and what became of it, recorded with the turn and never sent. */
+  readonly judged?: readonly JudgedSentence[];
   /** System failure/bound marker; never derived from model or tool text. */
   readonly outcomeCode?: string;
   readonly proposal?: DocumentProposal;

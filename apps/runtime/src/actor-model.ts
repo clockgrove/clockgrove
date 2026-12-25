@@ -15,6 +15,7 @@ import {
   promptDisclosure,
   promptMemories,
   type SceneReferenceUsage,
+  type ShadowDecider,
 } from "@clockgrove/application";
 import {
   BELIEF_RELATIONS,
@@ -79,6 +80,7 @@ import {
   type ReplyContext,
   sayableRecords,
   sourcedReply,
+  withJudgeUsage,
 } from "./reply-claims.js";
 import type { TalkStep } from "./rerun-source.js";
 import { modelTrace } from "./traced-model-gateway.js";
@@ -528,12 +530,18 @@ function listScene(
 
 // Decision: 4 KiB accommodates percent-encoded installation/candidate/version pins (256 bytes each).
 const OUTPUT_FIELDS = z.object({
-  reply: z.string().max(2000),
-  /** What the reply says about the world, each with the key of the record it rests on (issue 1987). */
-  claims: z
-    .array(z.object({ says: z.string().min(1).max(300), source: z.string().min(1).max(512) }))
-    .max(4)
-    .nullish(),
+  /**
+   * The sentences in the order they are said, each with the key of the record it rests on (issue
+   * 1987). Decision: eight of 400 characters, since a reply is asked to be one to three short ones.
+   */
+  reply: z
+    .array(
+      z.object({
+        text: z.string().min(1).max(400),
+        source: z.string().min(1).max(512).nullish(),
+      }),
+    )
+    .max(8),
   command: z
     .object({
       capability: z
@@ -548,7 +556,7 @@ const OUTPUT_FIELDS = z.object({
     .nullish(),
 });
 export const OUTPUT = OUTPUT_FIELDS.refine(
-  ({ reply, claims }) => reply !== "" || (claims ?? []).length > 0,
+  ({ reply }) => reply.length > 0,
   "an answer says something",
 );
 
@@ -632,8 +640,8 @@ export function talkPolicyInstructions(
 }
 
 /** How a model says anything about the world: by the record it rests on (issue 1987). */
-const CLAIM_INSTRUCTIONS =
-  'Whatever you say about the world, its people or what happened goes in claims, never in reply: {"says":<one short sentence>,"source":<key>}. The key is a memory\'s, one of your last words\', an object id or "scene" for what you perceive, or [tool:<callId>]. Say one thing that record holds, in its own words and order: "Wren took the bell", "The bell is here", or a sentence it quotes, word for word. Never say how you know it: the world adds that, and drops a claim its record doesn\'t make. A tool result\'s citation goes in source. Reply holds only a greeting, thanks, a question, an offer, or "I don\'t know."';
+const SOURCE_INSTRUCTIONS =
+  'Reply is the list of your sentences in the order you say them, each {"text":<one sentence>,"source":<key or null>}. A sentence that says anything about the world, its people or what happened names in source the one record it rests on: the key of a memory or of one of your last words, an object id or "scene" for what you perceive, or a tool result\'s [tool:<callId>], which goes in source and never in text. Say it in your own voice, but add no person, thing, place or deed that record doesn\'t give, and put what another record says in a sentence of its own. A greeting, thanks, a question, an offer or "I don\'t know." has source null. Never say how you know a thing: the world adds that, and leaves out a sentence its record doesn\'t support.';
 
 const ALOUD_IDENTITY =
   "You are a model-backed world actor talking aloud with one visitor. Say so plainly if asked.";
@@ -851,7 +859,7 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     const disclosure = promptDisclosure(prompt);
     const withheld = disclosure?.withheld ?? 0;
     const system =
-      `${actorSystem(grants, scene, deps.configuration, isGuestPrincipal(participant.principalId))}\n\n${CLAIM_INSTRUCTIONS}` +
+      `${actorSystem(grants, scene, deps.configuration, isGuestPrincipal(participant.principalId))}\n\n${SOURCE_INSTRUCTIONS}` +
       talkPolicyInstructions(disclosure, steering, participant.personaId);
     const sourced: ReplyContext = {
       input,
@@ -863,7 +871,6 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
         said,
         scene,
         spaceId: session.scope.spaceId,
-        actorId: String(session.actorId),
         personaId: String(participant.personaId),
         toolCalls: promptToolCalls(prompt),
       }),
@@ -941,6 +948,7 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
           trace,
           reserveFallback,
           sourced,
+          turn?.judge,
           async (record, answer = null) => {
             if (turn === undefined) return;
             try {
@@ -1061,6 +1069,7 @@ async function sendActorStep(
   trace: TraceContext,
   reserveFallback: ((microusd: number) => Promise<boolean>) | undefined,
   sourced: ReplyContext,
+  judge: ShadowDecider | undefined,
   recordEvidence: (record: ModelCallRecord, answer?: unknown) => Promise<void>,
 ): Promise<ConversationResponse> {
   let fallbackRefused = false;
@@ -1105,7 +1114,7 @@ async function sendActorStep(
     };
   }
   const { command } = outcome.value;
-  const spoken = sourcedReply(outcome.value, sourced);
+  const spoken = await sourcedReply(outcome.value.reply, sourced, judge);
   const reply = spoken.text;
   const call: CapabilityCall | undefined =
     command == null
@@ -1121,8 +1130,9 @@ async function sendActorStep(
         ? `${reply} ${MEMORY_WITHHOLDING_NOTICE}`
         : reply,
     ...(spoken.sources === undefined ? {} : { sources: spoken.sources }),
+    judged: spoken.judged,
     ...(call === undefined ? {} : { command: call }),
-    usage: callUsage(outcome.record),
+    usage: withJudgeUsage(callUsage(outcome.record), spoken.usage),
   };
 }
 

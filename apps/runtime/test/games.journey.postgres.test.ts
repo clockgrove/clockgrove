@@ -150,8 +150,8 @@ function answer(_asked: string, prompt: string) {
   };
   const source = untrusted.find(({ key, text }) => key && text.includes(HILLTOP))?.key;
   return source === undefined
-    ? { reply: "What race?", command: null }
-    : { reply: "", claims: [{ says: HILLTOP, source }], command: null };
+    ? { reply: [{ text: "What race?" }], command: null }
+    : { reply: [{ text: HILLTOP, source }], command: null };
 }
 type Guest = { readonly token: string; readonly personaId: string };
 

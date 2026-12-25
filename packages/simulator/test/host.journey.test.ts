@@ -366,7 +366,7 @@ it("completes a generated brief quest through the host without a cognition polic
     const scripted = (claim: string) => [
       {
         claim,
-        words: "The one who wrote my part told me",
+        words: "I've always known it",
         how: { way: "told", tellerId: "pack-author" },
         record: { kind: "script", id: "brief.actor-1", revision: 0 },
       },
@@ -388,9 +388,9 @@ it("completes a generated brief quest through the host without a cognition polic
         text: answer,
         sources: scripted(answer!),
       });
-    // Its author's line is said again with whose words it is.
+    // Its author's line is what it has always known; the data still names the script.
     expect(await host.talk({ actorId: "brief.actor-1", text: "How do you know?" })).toEqual({
-      text: "A mobile keeper who eats, drinks and remembers the cistern: The one who wrote my part told me.",
+      text: "I've always known it.",
       sources: scripted("A mobile keeper who eats, drinks and remembers the cistern."),
     });
     expect(await host.snapshot()).toEqual(before);

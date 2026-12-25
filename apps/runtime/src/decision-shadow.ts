@@ -1,6 +1,7 @@
 import {
   liveUtilityRun,
   type ShadowDecider,
+  type TurnFiber,
   type WorldCommandPorts,
 } from "@clockgrove/application";
 import type {
@@ -14,13 +15,15 @@ import {
   aliasesThroughGateway,
   type DecisionAdapter,
   decisionAlias,
+  decisionAliasThroughGateway,
   InMemoryModelBudget,
 } from "@clockgrove/model-gateway";
 import { type ActorModelKeys, actorModelConfiguration } from "./actor-model.js";
 import { now } from "./clock.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
-import { worldModelGateway } from "./model-gateway-choice.js";
+import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 import { type AdmissionAnswer, admittedShadowDecider } from "./usage-admission.js";
 
@@ -70,15 +73,18 @@ export function gatewayShadowDecider(
           options: request.options,
           instructions: request.instructions,
         },
-        ...(request.questions === undefined
+        ...(request.questions === undefined && request.choices === undefined
           ? {}
           : {
-              questions: Object.fromEntries(
-                Object.entries(request.questions).map(([name, instructions]) => [
-                  name,
-                  { type: "boolean" as const, instructions },
-                ]),
-              ),
+              questions: Object.fromEntries([
+                ...Object.entries(request.questions ?? {}).map(
+                  ([name, instructions]) =>
+                    [name, { type: "boolean" as const, instructions }] as const,
+                ),
+                ...Object.entries(request.choices ?? {}).map(
+                  ([name, choice]) => [name, { type: "choice" as const, ...choice }] as const,
+                ),
+              ]),
             }),
         ...(request.maxOutputTokens === undefined
           ? {}
@@ -111,20 +117,80 @@ export function gatewayShadowDecider(
         status: "completed",
         label: outcome.value.label,
         confidence: outcome.value.confidence,
-        ...(outcome.answers === undefined
+        ...(request.questions === undefined
           ? {}
           : {
               answers: Object.fromEntries(
-                Object.entries(outcome.answers).map(([name, answer]) => [
+                Object.keys(request.questions).map((name) => [
                   name,
-                  answer.label === "true",
+                  outcome.answers?.[name]?.label === "true",
                 ]),
+              ),
+            }),
+        ...(request.choices === undefined
+          ? {}
+          : {
+              choices: Object.fromEntries(
+                Object.keys(request.choices).flatMap((name) => {
+                  const label = outcome.answers?.[name]?.label;
+                  return label === undefined ? [] : [[name, label] as const];
+                }),
               ),
             }),
         ...accounting,
       };
     },
   };
+}
+
+/**
+ * A decider for one turn, on the world's gateway and attributed to the person the turn answers;
+ * undefined without the gateway's key. Each call is accounted under `feature`.
+ */
+export function turnDecider(
+  environment: ModelGatewayEnvironment & { readonly RUNTIME_SIGNING_SECRET?: string },
+  feature: "moderation-shadow" | "reply-judge",
+  policy: Omit<Parameters<typeof decisionAlias>[0], "alias" | "provider"> & {
+    readonly modelAlias: string;
+    readonly maxCostMicrousd: number;
+  },
+  fiber: TurnFiber,
+  connect: FeatureConnection,
+  adapter?: DecisionAdapter,
+  recordDecision?: DecisionRecorder,
+): ShadowDecider | undefined {
+  const choice = worldModelGateway(environment);
+  if (!adapter && !choice.key) return undefined;
+  const { modelAlias, ...bounds } = policy;
+  const alias = decisionAliasThroughGateway(
+    decisionAlias({ alias: modelAlias, ...bounds }),
+    choice.name,
+  );
+  const gateway = engineGateway(feature, {
+    aliases: [],
+    adapters: {},
+    decisionAliases: [alias],
+    decisionAdapters: {
+      [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
+    },
+    budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
+    accounting: featureAccounting(connect, fiber.scope, feature),
+    safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
+    now,
+  });
+  return gatewayShadowDecider(
+    gateway,
+    {
+      tenantId: fiber.scope.tenantId,
+      worldId: fiber.scope.worldId,
+      sessionId: fiber.sessionId,
+      ...(fiber.runId === null ? {} : { runId: fiber.runId }),
+      actorId: fiber.actorId,
+      principalId: fiber.principalId,
+      personaId: fiber.personaId,
+    },
+    recordDecision,
+  );
 }
 
 type UtilityScope = Parameters<typeof featureAccounting>[1];

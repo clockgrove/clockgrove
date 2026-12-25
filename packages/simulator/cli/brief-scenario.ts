@@ -95,7 +95,6 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
       const id = actorId(brief.actors.findIndex((item) => item.id === sourceId));
       const key = `quest-${chapter + 1}-wake-${wake + 1}`;
       const line = briefTalkLine(quest.when, sourceId);
-      const sources = authoredSources(line, id, line);
       steps.push({ kind: "ask", key, actor: id, question: line });
       wakes.push({
         step: key,
@@ -105,7 +104,7 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
         answer: line,
         cited: [],
         withheld: [],
-        ...(sources && { sources }),
+        sources: authoredSources(line, id),
       });
       return { id, key: `actor-${wake + 1}` };
     });

@@ -89,7 +89,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         reservedMicrousd: 1000,
         requestSha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
         outputSha256: createHash("sha256")
-          .update('{"reply":"Good evening to you.","command":null}')
+          .update('{"reply":[{"text":"Good evening to you."}],"command":null}')
           .digest("hex"),
         attempts: [
           {
