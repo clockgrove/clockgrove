@@ -1,4 +1,4 @@
-import type { VisitorOffer } from "./offers.js";
+import type { Named, VisitorOffer } from "./offers.js";
 
 /**
  * What an act still takes from the player's own words once it is chosen. Each is found by closed
@@ -21,6 +21,22 @@ export type VisitorAsk =
       readonly keep?: readonly string[];
       /** None of them is an answer too. */
       readonly orNone?: true;
+    }
+  /** At most one of these: words that name none of them leave the act without it. */
+  | {
+      readonly kind: "one";
+      readonly says: string;
+      readonly of: readonly {
+        /** As the choice is recorded and told. */
+        readonly value: string;
+        readonly says: string;
+        /** What it adds to the act's own `says`. */
+        readonly tells: string;
+        /** The fields it gives the act's own `action`. */
+        readonly gives: Readonly<Record<string, unknown>>;
+        /** The resident it is, who answers. */
+        readonly resident?: Named;
+      }[];
     };
 
 /** One bounded question: a label is its whole answer. */
@@ -88,6 +104,19 @@ export function operandQuestions(
             ),
           ],
         );
+      if (ask.kind === "one")
+        return [
+          [
+            `a${index}_which`,
+            question(
+              Object.fromEntries([
+                [NONE, "They name none of these, or it is not clear which."],
+                ...ask.of.map(({ says }, at) => [String(at + 1), says]),
+              ]),
+              `Which of these is ${ask.says}?`,
+            ),
+          ],
+        ];
       return ask.of.map(({ asks: asked }, at) => [
         `a${index}_${at}`,
         question({ yes: null, no: null }, asked),
@@ -122,6 +151,10 @@ export function operandsOf(
         continue;
       }
       if (Number.isSafeInteger(amount) && amount > 0) value = amount;
+    } else if (ask.kind === "one") {
+      const which = answer("which");
+      if (which === NONE) continue;
+      value = ask.of.find((_, at) => which === String(at + 1))?.value;
     } else {
       const some = ask.of.filter((_, at) => answer(at) === "yes").map((item) => item.value);
       if (some.length || ask.orNone) value = [...(ask.keep ?? []), ...some];
@@ -138,20 +171,30 @@ export function withOperands(
   offer: VisitorOffer,
   given: Extract<VisitorOperands, { given: unknown }>["given"],
 ): VisitorOffer {
-  const { asks, act, payload, ...rest } = offer;
+  const { asks = {}, act, payload, ...rest } = offer;
   const told = Object.fromEntries(
     Object.entries(given).map(([field, value]) => [
       field,
       typeof value === "object" ? value.join(",") : value,
     ]),
   );
-  const heard = Object.entries(asks ?? {}).flatMap(([field, { kind }]) =>
+  const heard = Object.entries(asks).flatMap(([field, { kind }]) =>
     kind === "words" ? [String(given[field])] : [],
+  );
+  const picked = Object.entries(asks).flatMap(([field, ask]) =>
+    ask.kind === "one" ? ask.of.filter(({ value }) => value === given[field]) : [],
+  );
+  const resident = picked.find((item) => item.resident)?.resident;
+  const action = Object.assign(
+    { ...(payload.action as object), ...given },
+    ...picked.map(({ gives }) => gives),
   );
   return {
     ...rest,
+    says: [rest.says, ...picked.map(({ tells }) => tells)].join(" "),
     act: { ...act, ...told },
-    payload: { ...payload, action: { ...(payload.action as object), ...given } },
+    payload: { ...payload, action },
+    ...(resident && { resident }),
     ...(heard.length && { heard }),
   };
 }

@@ -30,6 +30,8 @@ export interface VisitorOffer {
   readonly act: { readonly kind: string } & Readonly<Record<string, string | number>>;
   /** The act as something to do: "go north to the gallery". */
   readonly says: string;
+  /** What else helps the model tell it from other acts: never told to the player. */
+  readonly hint?: string;
   readonly type: string;
   readonly payload: VisitorPayload;
   /** Said to this resident, who answers. */
