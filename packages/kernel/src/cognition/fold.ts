@@ -28,7 +28,9 @@ import {
   type EvidenceHolder,
   episodeEvidence,
   learnedCognition,
+  propositionOf,
   reviseBelief,
+  whereaboutsEvidence,
 } from "./beliefs.js";
 import {
   agreedTransfers,
@@ -94,6 +96,8 @@ interface Testimony {
   readonly speakerId: string;
   readonly subjectId: string;
   readonly relation: BeliefRelation | DeedKind;
+  /** Exactly with `is-at`: where the subject is said to be. */
+  readonly placeId?: string;
   /** What is said of the deed `subjectId`, for a kind of deed. */
   readonly deed?: DeedClaim;
 }
@@ -103,6 +107,8 @@ export interface PerceivedCognition extends RecordedPerception {
   readonly testimony?: Testimony;
   /** What an episode's owner could tell of each deed it saw or heard done. */
   readonly deeds?: readonly ObservedDeed[];
+  /** What an act on a belief showed the episode's owner about where a thing is. */
+  readonly whereabouts?: readonly BeliefEvidenceInput[];
   readonly holder?: EvidenceHolder;
   readonly observedShelter?: string;
   readonly seekingFood?: string | null;
@@ -223,21 +229,30 @@ function perceive(
         (event.type === "social.told" || event.type === "social.taught") &&
         speakerId !== undefined
       ) {
-        const { subjectId, relation } = event.payload;
-        // One who caught only that something was said learns nothing of the deed it told.
-        const whole = perceived.perceptions.some(
-          ({ draft }) =>
-            draft.actorId === entry.draft.actorId && draft.payload.detailLevel === "full",
-        );
-        if (isDeedKind(relation) && !whole) {
+        // Only full detail names the speaker: a recipient that caught less heard no claim.
+        if (!decodeEpisodeRecorded(entry.draft.payload).participants.includes(speakerId)) {
           perceptions.push(entry);
           continue;
         }
+        const { subjectId, relation, placeId } = event.payload;
         const deed = event.type === "social.told" ? event.payload.deed : undefined;
         perceptions.push({
           ...entry,
-          testimony: { speakerId, subjectId, relation, ...(deed === undefined ? {} : { deed }) },
+          testimony: {
+            speakerId,
+            subjectId,
+            relation,
+            ...(placeId === undefined ? {} : { placeId }),
+            ...(deed === undefined ? {} : { deed }),
+          },
         });
+      } else if (event.type === "belief.acted") {
+        const whereabouts = whereaboutsEvidence(
+          decodeEpisodeRecorded(entry.draft.payload),
+          entry.draft.actorId,
+          event.payload,
+        );
+        perceptions.push({ ...entry, ...(whereabouts.length === 0 ? {} : { whereabouts }) });
       } else {
         const episode = decodeEpisodeRecorded(entry.draft.payload);
         const owner = entry.draft.actorId;
@@ -487,7 +502,7 @@ export function reviseWorldBeliefs(
     pending = [];
   };
   for (const entry of perceived) {
-    const { commandId, draft, holder, observedShelter, testimony } = entry;
+    const { commandId, draft, holder, observedShelter, testimony, whereabouts } = entry;
     if (draft.type !== "EpisodeRecorded") {
       flush();
       perceptions.push({ commandId, draft });
@@ -508,11 +523,11 @@ export function reviseWorldBeliefs(
     };
     const told = testimony && toldDeed(testimony, episode, owner, beliefs, histories, trust);
     for (const deed of entry.deeds ?? (told === undefined ? [] : [told])) {
-      const beliefId = beliefIdOf(beliefs.scope.worldId, owner, {
-        subject: deed.deedId,
-        relation: deed.kind,
-        object: owner,
-      });
+      const beliefId = beliefIdOf(
+        beliefs.scope.worldId,
+        owner,
+        propositionOf({ subject: deed.deedId, relation: deed.kind }, owner),
+      );
       commit(
         beliefId,
         reviseDeedBelief(
@@ -525,19 +540,24 @@ export function reviseWorldBeliefs(
         ),
       );
     }
-    const evidence =
+    const single =
       testimony === undefined
         ? episodeEvidence(episode, owner, holder, observedShelter)
         : testimonyEvidence(testimony, episode, owner, beliefs, histories, trust);
-    if (evidence === undefined) continue;
-    const beliefId = beliefIdOf(beliefs.scope.worldId, owner, {
-      subject: evidence.subject,
-      relation: evidence.relation,
-      object: owner,
-    });
-    const history = histories.get(beliefId) ?? [];
-    const revised = reviseBelief(history, episode, owner, evidence, beliefs.policy, beliefs.scope);
-    commit(beliefId, revised);
+    for (const evidence of whereabouts ?? (single === undefined ? [] : [single])) {
+      const beliefId = beliefIdOf(beliefs.scope.worldId, owner, propositionOf(evidence, owner));
+      commit(
+        beliefId,
+        reviseBelief(
+          histories.get(beliefId) ?? [],
+          episode,
+          owner,
+          evidence,
+          beliefs.policy,
+          beliefs.scope,
+        ),
+      );
+    }
   }
   flush();
   return { perceptions, revisions };
@@ -599,11 +619,11 @@ function toldDeed(
 ): ObservedDeed | undefined {
   const { speakerId, subjectId, relation, deed } = testimony;
   if (deed === undefined || !isDeedKind(relation)) return undefined;
-  const speakerBeliefId = beliefIdOf(beliefs.scope.worldId, speakerId, {
-    subject: subjectId,
-    relation,
-    object: speakerId,
-  });
+  const speakerBeliefId = beliefIdOf(
+    beliefs.scope.worldId,
+    speakerId,
+    propositionOf({ subject: subjectId, relation }, speakerId),
+  );
   return hearDeed(
     { speakerId, deedId: subjectId, kind: relation, claim: deed },
     episode.simulationTime,
@@ -621,22 +641,22 @@ function testimonyEvidence(
   histories: ReadonlyMap<string, readonly BeliefHistoryRevision[]>,
   trust: TestimonyTrust | undefined,
 ): BeliefEvidenceInput | undefined {
-  const { speakerId, subjectId, relation } = testimony;
+  const { speakerId, subjectId, relation, placeId } = testimony;
   if (isDeedKind(relation)) return undefined;
   const { scope } = beliefs;
-  const speakerBeliefId = beliefIdOf(scope.worldId, speakerId, {
+  const claim = {
     subject: subjectId,
     relation,
-    object: speakerId,
-  });
+    ...(placeId === undefined ? {} : { placeId }),
+  };
+  const speakerBeliefId = beliefIdOf(scope.worldId, speakerId, propositionOf(claim, speakerId));
   const speakerBelief = histories.get(speakerBeliefId)?.at(-1)?.payload;
   const base =
     speakerBelief?.provenance.epistemic === "hearsay"
       ? Math.min(beliefs.policy.testimonyConfidence, speakerBelief.confidence)
       : beliefs.policy.testimonyConfidence;
   return {
-    relation,
-    subject: subjectId,
+    ...claim,
     evidence: "supports",
     testimonyConfidence: Math.floor(
       (base * speakerTrust(testimony, episode, owner, scope, trust)) / 10000,
@@ -678,11 +698,12 @@ export function worldLearnedCognition(
   episodes: readonly EpisodeRecordedPayload[],
   policy: BeliefPolicy,
 ): LearnedCognition {
-  const byRef = (left: LearnedEntry, right: LearnedEntry) =>
+  const byRef = (left: { readonly ref: string }, right: { readonly ref: string }) =>
     left.ref < right.ref ? -1 : left.ref > right.ref ? 1 : 0;
   const learned = actorIds.map((actorId) => learnedCognition(actorId, beliefs, episodes, policy));
   const entries: LearnedEntry[] = learned.flatMap((cognition) => cognition.entries);
   const contradicted: LearnedEntry[] = learned.flatMap((cognition) => cognition.contradicted ?? []);
+  const whereabouts = learned.flatMap((cognition) => cognition.whereabouts ?? []);
   const cognition: LearnedCognition = {
     schemaVersion: 1,
     source: "learned",
@@ -690,6 +711,7 @@ export function worldLearnedCognition(
     ...(policy.learning
       ? { assumedFreshness: policy.assumedFreshness, contradicted: contradicted.sort(byRef) }
       : {}),
+    ...(whereabouts.length === 0 ? {} : { whereabouts: whereabouts.sort(byRef) }),
   };
   validateLearnedCognition(cognition);
   return cognition;

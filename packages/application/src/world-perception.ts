@@ -17,6 +17,7 @@ import {
   type PerceivedCognition,
   type PerceptionSourceEvent,
   perceiveWorldCognition,
+  propositionOf,
   type RecordedPerception,
   type RelationshipHistoryRevision,
   type RelationshipOwnerDeath,
@@ -278,35 +279,31 @@ function beliefInputs(
   const touched = new Map<string, { actorId: string; beliefId: string }>();
   const observations: { entry: PerceivedCognition; beliefId: string; episodeId: string }[] = [];
   for (const entry of perceived) {
-    const { draft, holder, observedShelter, testimony } = entry;
+    const { draft, holder, observedShelter, testimony, whereabouts } = entry;
     if (draft.type !== "EpisodeRecorded") continue;
     const episode = decodeEpisodeRecorded(draft.payload);
+    const touch = (actorId: string, proposition: Parameters<typeof beliefIdOf>[2]): string => {
+      const beliefId = beliefIdOf(scope.worldId, actorId, proposition);
+      touched.set(beliefId, { actorId, beliefId });
+      return beliefId;
+    };
+    for (const seen of whereabouts ?? []) touch(draft.actorId, propositionOf(seen, draft.actorId));
     const evidence =
       testimony === undefined
         ? episodeEvidence(episode, draft.actorId, holder, observedShelter)
-        : { subject: testimony.subjectId, relation: testimony.relation };
-    if (testimony !== undefined) {
-      const beliefId = beliefIdOf(scope.worldId, testimony.speakerId, {
-        subject: testimony.subjectId,
-        relation: testimony.relation,
-        object: testimony.speakerId,
-      });
-      touched.set(beliefId, { actorId: testimony.speakerId, beliefId });
-    }
+        : {
+            subject: testimony.subjectId,
+            relation: testimony.relation,
+            ...(testimony.placeId === undefined ? {} : { placeId: testimony.placeId }),
+          };
+    if (testimony !== undefined && evidence !== undefined)
+      touch(testimony.speakerId, propositionOf(evidence, testimony.speakerId));
     const observed =
       observe && learningOn(beliefs, draft.actorId) ? observedBelief(entry) : undefined;
     const proposition =
-      observed ??
-      (evidence === undefined
-        ? undefined
-        : {
-            subject: evidence.subject,
-            relation: evidence.relation,
-            object: draft.actorId,
-          });
+      observed ?? (evidence === undefined ? undefined : propositionOf(evidence, draft.actorId));
     if (proposition === undefined) continue;
-    const beliefId = beliefIdOf(scope.worldId, draft.actorId, proposition);
-    touched.set(beliefId, { actorId: draft.actorId, beliefId });
+    const beliefId = touch(draft.actorId, proposition);
     if (observed !== undefined)
       observations.push({ entry, beliefId, episodeId: episode.episodeId });
   }

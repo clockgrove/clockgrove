@@ -11,8 +11,8 @@ const pair = async () => {
 /**
  * A loopback media desk as a world sees it (docs/protocols/media-desk.md): it takes one upload on a
  * ticket the world signed, passes it with `words`, answers for a page's only to that world and
- * sender, names the item a ticket gives, and erases a file only for the sender whose file it is. The desk's own checks are proved
- * in apps/media-desk/test.
+ * sender, names the item a ticket gives, erases a file only for the sender whose file it is, and sends
+ * a file it still has on its world's signed request, taken once (`asked` keeps what each held). The desk's own checks are proved in apps/media-desk/test.
  */
 export async function standInDesk(words: () => string) {
   const [world, desk] = await Promise.all([pair(), pair()]);
@@ -25,6 +25,7 @@ export async function standInDesk(words: () => string) {
       .digest("hex")
       .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/u, "$1-$2-$3-$4-$5");
   const erased: string[] = [];
+  const asked: Record<string, unknown>[] = [];
   const state = {
     down: false,
     /** What happens elsewhere while the desk is asked to erase. */
@@ -56,6 +57,18 @@ export async function standInDesk(words: () => string) {
           200,
           receipt === undefined ? { item, status: "waiting" } : { item, status: "passed", receipt },
         );
+      }
+      if (request.url === "/file") {
+        const claims = (await signed("media-file+jwt")) as Record<string, unknown>;
+        if (asked.some(({ jti }) => jti === claims.jti)) throw new Error("already used");
+        asked.push(claims);
+        const file = files.get(String(claims.item));
+        if (!file?.owner.startsWith(`${claims.iss} `)) return answer(404, { error: "not-found" });
+        response.writeHead(200, {
+          "content-type": "image/jpeg",
+          "content-length": file.bytes.length,
+        });
+        return response.end(file.bytes);
       }
       if (request.url === "/erase") {
         const { owner, item } = (await signed("media-erase+jwt")) as Record<string, unknown>;
@@ -96,6 +109,7 @@ export async function standInDesk(words: () => string) {
     files,
     answers,
     erased,
+    asked,
     settings: {
       MEDIA_DESK: JSON.stringify({ url, publicKey: desk.publicJwk }),
       MEDIA_DESK_SIGNING_JWK: JSON.stringify(world.privateJwk),

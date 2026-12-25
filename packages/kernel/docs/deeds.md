@@ -2,12 +2,13 @@
 
 What a character believes someone did, how sure it is, who told it, and what it makes of them are
 held one way in every world: as [beliefs](beliefs.md) in its private `BeliefRevised` records. There
-is no other store. No model is called.
+is no other store and no model.
 
 ## What a deed is
 
-`deedOfEvent` reads each committed event against the state it met. A doer and an owner are
-characters: they have needs or a conversation mode. A visitor is a person too, named by persona ID.
+`deedOfEvent` reads each committed event, [acts on beliefs](belief-acts.md) too, against the state
+it met. A doer and an owner are characters: they have needs or a conversation mode. A visitor is a
+person too, named by persona ID.
 
 | Kind | What was done |
 | --- | --- |
@@ -41,8 +42,7 @@ member holds what the holder knows, and leaves out what it does not:
 
 The belief's own `confidence` is how sure the holder is that it happened. So a crash surely heard
 and a name doubtfully told stay apart. `deedWords` says a part's source, teller and confidence when
-any of them is not the deed's. Nothing yet makes a `trace` or a `height`: they are held for marks
-left on things.
+any of them is not the deed's. Nothing yet makes a `trace` or a `height`: they are for marks on things.
 
 | Perceived | Believed |
 | --- | --- |
@@ -125,6 +125,6 @@ The defaults are the private game's rules for word of deeds (`packages/simulator
 - 2500: what one good turn gives back there.
 - 5000: the fear or distrust at which its characters act. Any distrust above 0 questions.
 - A week, 604800000 ms: that game eased 100 a turn, and a world has no turns. The default
-  relationship policy also decays by the week.
+  relationship policy decays weekly too.
 
 [word-budget]: # (1250)

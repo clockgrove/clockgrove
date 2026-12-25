@@ -380,14 +380,18 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
 
   await items.settle(sender, scope, receipt, "erased");
   const gone = "What was shown or played here can't be read any more.";
+  // Nothing opens once it is erased: only what a repeat asks anew changes.
+  const closed = { reason: expect.stringContaining("nothing to open here now") };
   expect((await call("shared_play", play)).value).toEqual({
     ...shown.value,
+    media: closed,
     perceived: [gone],
     items: [{ ...shown.value.items[0], text: gone }],
   });
   // Only the brought one's line is withheld, at its own place.
   expect((await call("shared_play", again)).value).toEqual({
     ...both.value,
+    media: closed,
     perceived: [text, gone],
     items: [both.value.items[0], { ...both.value.items[1], text: gone }],
   });

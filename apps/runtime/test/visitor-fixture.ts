@@ -3,7 +3,7 @@ import {
   executeWorldCommand,
   type WorldCommandPorts,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import {
@@ -266,6 +266,7 @@ export async function visitorFixture(
     ordinary?: string,
     timelineId = target.timelineId,
     journal?: WorldCommandPorts["journal"],
+    visitorSpaceId?: SpaceId,
   ) => {
     const exit = typeof input === "string" ? input : undefined;
     const base = advanceCommand(world, key, 0n, expected);
@@ -295,6 +296,7 @@ export async function visitorFixture(
       executeWorldCommand(
         {
           ...commandRequest(provisioned, command),
+          ...(visitorSpaceId && { visitorSpaceId }),
           authorization: { ...authorization, principalId: actor.principalId },
           authorityDecision: allowDecision({
             ...target,

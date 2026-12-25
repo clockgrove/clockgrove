@@ -78,7 +78,8 @@ actor's own command name only itself.
 `BeliefRevised` draft (schema version 2, class `private_cognition`, payload hash `sha256:` of its
 canonical bytes) or nothing.
 
-- The proposition is `{subject: holder, relation, object: owner}`.
+- The proposition is `{subject: holder, relation, object: owner}`. [`is-at`](belief-acts.md#the-belief)
+  names a place as its object.
 - `history` is the belief's latest revisions visible on the fold's timeline, ascending and
   contiguous, each `{timelineId, payload}`: all from 1, or only the latest. A branch's history may
   begin with revisions inherited from its parent.

@@ -1,7 +1,7 @@
 # Tell
 
 The `social.tell` version 1 world command takes `recipientId`, `subjectId`, and a belief
-`relation`. The sender is the effective actor of an authorized actor proposal. Both actors must be
+`relation`, with a `placeId` exactly when the relation is [`is-at`](belief-acts.md#the-belief). The sender is the effective actor of an authorized actor proposal. Both actors must be
 active within the same space and frame. The recipient must be within the world behavior perception
 range, or at the speaker's position when the pack declares no range. The subject must be active.
 The relation may instead be a kind of deed, with a `deed` member and a deed ID for its subject

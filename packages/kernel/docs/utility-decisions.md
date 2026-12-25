@@ -13,6 +13,7 @@ Optional `policy.utility` requires `wellbeing` ([domain contract](../../domain/d
 | `perceptionRange` | non-negative fixed-point bigint |
 | `biteQuantity` | positive safe integer |
 | `hungerReliefPerUnit`, `thirstReliefPerUnit` | 1–10000 |
+| `wants` | optional; see [wants](belief-acts.md#the-wants) |
 | `ambiguity` | optional; see [Planning requests](#planning-requests) |
 | `decisionPoints` | optional live-selection scope and trigger ([domain contract](../../domain/docs/utility.md#decision-points)) |
 

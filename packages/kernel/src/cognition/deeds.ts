@@ -190,6 +190,14 @@ function deedOfEvent(
     case "containment.removed":
       thingId = event.payload.objectId;
       break;
+    case "belief.acted": {
+      const { actorId, objectId, placeId, outcome } = event.payload;
+      if (outcome !== "taken" && outcome !== "put") return undefined;
+      doerId = actorId;
+      thingId = objectId;
+      into = outcome === "taken" ? actorId : placeId;
+      break;
+    }
     case "object.retired":
       thingId = event.payload.objectId;
       kind = "broke";
@@ -227,6 +235,7 @@ function deedOfEvent(
 
 /** The events that move a thing with all that is inside it, and those that move a thing at all. */
 const CARRIES: ReadonlySet<string> = new Set([
+  "belief.acted",
   "containment.put",
   "containment.removed",
   "containment.transferred",

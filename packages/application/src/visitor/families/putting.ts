@@ -5,6 +5,7 @@ import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { heldByActor, moveThing, replayMobility } from "../mobility.js";
+import { type Named, offer } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 type PuttingAction = Extract<MobilityAction, { kind: "placeInContainer" | "removeFromContainer" }>;
@@ -42,6 +43,33 @@ export const puttingFamily: VisitorFamily<"putting"> = {
     if (!installed.spaceDefinitions || !holdsOnly(payload, "action")) return undefined;
     const action = decodePutting(payload.action);
     return action && joined({ action });
+  },
+  offers({ things, policy: { mobility }, act }) {
+    if (!mobility || !act.installed.spaceDefinitions) return [];
+    const put = (kind: PuttingAction["kind"], thing: Named, container: Named) =>
+      offer(
+        {
+          kind: kind === "placeInContainer" ? "put" : "take-out",
+          objectId: thing.id,
+          containerId: container.id,
+        },
+        `${kind === "placeInContainer" ? "put" : "take"} ${thing.name} ${kind === "placeInContainer" ? "into" : "out of"} ${container.name}`,
+        VISITOR_MOBILITY,
+        { action: { kind, objectId: thing.id, containerId: container.id } },
+      );
+    return things.flatMap((container) =>
+      mobility.archetypes.some(
+        (kind) => kind.container && kind.id === container.entity.archetypeId.split("@")[0],
+      )
+        ? things.flatMap((thing) => {
+            if (thing === container) return [];
+            if (thing.held) return [put("placeInContainer", thing, container)];
+            return thing.entity.containment?.containerId === container.objectId
+              ? [put("removeFromContainer", thing, container)]
+              : [];
+          })
+        : [],
+    );
   },
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, { action }) {

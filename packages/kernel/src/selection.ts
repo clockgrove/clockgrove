@@ -1,5 +1,6 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import {
+  BELIEF_ACT_KINDS,
   entityIsActive,
   type LearnedCognition,
   type WorldBehaviorPolicy,
@@ -39,6 +40,7 @@ export function impossibleSelections(
         "return-den",
         "investigate",
         "leave-den",
+        ...BELIEF_ACT_KINDS,
       ].includes(actor.selectedAction.kind),
   );
   if (seekers.length === 0) return [];

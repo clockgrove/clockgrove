@@ -18,6 +18,7 @@ import {
   decodeEpisodeRecorded,
   decodeOpaqueId,
   decodePerceptionRecorded,
+  type EventId,
 } from "@clockgrove/contracts";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -66,14 +67,17 @@ function readRevisions(document: unknown): readonly ReadRevision[] {
   const found: ReadRevision[] = [];
   for (const entry of reads as readonly { ref?: unknown; kind?: unknown }[]) {
     if (entry.kind !== "belief" || typeof entry.ref !== "string") continue;
-    if (!entry.ref.startsWith(LEARNED_BELIEF)) continue;
-    const at = entry.ref.lastIndexOf("@");
-    const revision = Number(entry.ref.slice(at + 1));
-    if (at < 0 || !Number.isSafeInteger(revision) || revision < 1)
-      throw new DecisionCognitionIntegrityError("record");
-    found.push({ ref: entry.ref, beliefId: entry.ref.slice("learned:".length, at), revision });
+    if (entry.ref.startsWith(LEARNED_BELIEF)) found.push(readRevision(entry.ref));
   }
   return found;
+}
+
+function readRevision(ref: string): ReadRevision {
+  const at = ref.lastIndexOf("@");
+  const revision = Number(ref.slice(at + 1));
+  if (at < 0 || !Number.isSafeInteger(revision) || revision < 1)
+    throw new DecisionCognitionIntegrityError("record");
+  return { ref, beliefId: ref.slice("learned:".length, at), revision };
 }
 
 /**
@@ -204,6 +208,55 @@ export class PostgreSqlDecisionCognitionReader {
       if (evaluationId === undefined) return view;
       const linked = await this.policyPage(authorization, scope, page, { evaluationId });
       return { ...view, ...linked };
+    });
+  }
+
+  /** The chain behind one act on a belief, from the belief revision its event names. */
+  actPage(
+    authorization: RuntimeAuthorizationContext,
+    scope: BrowserScope,
+    eventId: EventId,
+    page: number,
+  ): Promise<DecisionCognitionPage> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const acted = await this.client.query(
+        `SELECT event.payload
+           FROM clockgrove.events AS event
+           JOIN clockgrove.timeline_partitions AS partition
+             ON partition.tenant_id = event.tenant_id AND partition.world_id = event.world_id
+            AND partition.timeline_id = event.timeline_id
+            AND partition.partition_id = event.partition_id
+          WHERE event.tenant_id = $1 AND event.event_id = $2 AND event.event_type = 'belief.acted'
+            AND event.world_id = $3 AND event.timeline_id = $4 AND partition.space_id = $5`,
+        [scope.tenantId, eventId, scope.worldId, scope.timelineId, scope.spaceId],
+      );
+      const row = acted.rows[0] as Row | undefined;
+      if (row === undefined) throw new DecisionNotFoundError();
+      const kernelEvent = decodeCanonicalNode(payloadOf(row).kernelEvent) as {
+        payload?: { beliefRef?: unknown; actorId?: unknown };
+      } | null;
+      const { beliefRef, actorId: objectId } = kernelEvent?.payload ?? {};
+      if (
+        typeof objectId !== "string" ||
+        typeof beliefRef !== "string" ||
+        !beliefRef.startsWith(LEARNED_BELIEF)
+      )
+        throw new DecisionCognitionIntegrityError("record");
+      const { items, nextPage } = pageOf([readRevision(beliefRef)], page);
+      return {
+        version: 1,
+        status: "available",
+        privacyClass: "private_cognition",
+        eventId,
+        objectId,
+        page,
+        pageSize: DECISION_COGNITION_PAGE_SIZE,
+        nextPage,
+        revisions:
+          items.length === 0
+            ? []
+            : await this.revisions(scope, await this.visible(scope, objectId), objectId, items),
+      };
     });
   }
 

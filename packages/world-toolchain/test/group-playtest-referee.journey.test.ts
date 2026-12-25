@@ -24,6 +24,9 @@ const [UNAVAILABLE, UNPRICED, RULED, OVER] = [
   "Count the gulls aloud.",
 ];
 
+const FITS_NONE =
+  "Nothing you can do here matches that. You could take the way called north, to Chart gallery; listen here for something hidden; feel around here for something hidden; or say these very words aloud to everyone here.";
+
 // One scripted player: it saves its environment, joins and tries four odd actions, running the
 // PostToolUse hook of its --settings after each call as Claude Code does.
 const player = `#!/usr/bin/env node
@@ -109,7 +112,7 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
   });
   expect(await readdir(cwd)).not.toContain("playtests");
 
-  const { code, stdout, stderr } = await playtest("--spend-cap", "0.08");
+  const { code, stdout, stderr } = await playtest("--spend-cap", "0.0043");
   const report = JSON.parse(await readFile(join(cwd, stdout.split("Report: ")[1]!.trim()), "utf8"));
   expect([code, stderr]).toEqual([0, ""]);
   const [p] = report.players;
@@ -126,23 +129,23 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
     refused(
       2,
       UNAVAILABLE,
-      "budget_exceeded",
+      "unavailable",
       "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
     ),
     {
       call: 3,
       text: UNPRICED,
-      status: "committed",
-      code: null,
-      reply: "That action has no supported effect here.",
+      status: "refused",
+      code: "no-effect",
+      reply: FITS_NONE,
       ruled: true,
     },
     {
       call: 4,
       text: RULED,
-      status: "committed",
-      code: null,
-      reply: "That action has no supported effect here.",
+      status: "refused",
+      code: "no-effect",
+      reply: FITS_NONE,
       ruled: true,
     },
     refused(
@@ -152,23 +155,23 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
       "This world has spent what it allows for free-form words for now. Named actions still work; try one of the actions look lists.",
     ),
   ]);
-  // The referee spent the $0.02 the gateway reported for one ruled call. The failed call and the
+  // The referee spent the $0.0005 the gateway reported for one ruled call. The failed call and the
   // ruled call the gateway gave token counts but no cost for are counted as unpriced: the failed
-  // call's whole $0.024060 reservation (its system text carries the personal details rule) and
-  // the other's $0.0014 tariff estimate hold only against the world's cap. The players' $0.25 is
-  // not the referee's.
+  // call's whole $0.001356 reservation and the other's $0.00006 tariff estimate hold only against
+  // the world's cap. The world set aside the most each of the three could cost, so it refused the
+  // fourth itself and the host was never asked. The players' $0.25 is not the referee's.
   expect(report).toMatchObject({ oddActionsNotRuled: 2 });
   expect(report.referee).toEqual({
-    capMicrousd: 80000,
-    spentMicrousd: 20000,
+    capMicrousd: 4300,
+    spentMicrousd: 500,
     pricedCalls: 1,
     unpricedCalls: 2,
     refusedCalls: 0,
-    worldSpentMicrousd: 45460,
+    worldSpentMicrousd: 1916,
     code: null,
   });
   expect(stdout).toContain(
-    "\nOdd actions not ruled on: 2\nReferee: $0.020000 spent of $0.080000 cap, 2 unpriced calls, 0 refused calls (world $0.045460 held against the cap)\n",
+    "\nOdd actions not ruled on: 2\nReferee: $0.000500 spent of $0.004300 cap, 2 unpriced calls, 0 refused calls (world $0.001916 held against the cap)\n",
   );
   // The world host sent the key with each call it made; the over-budget action never reached it.
   const bearer = createHash("sha256").update(`Bearer ${key}`).digest("hex");

@@ -118,6 +118,16 @@ export interface WorldKernelInput
   readonly policyProposalAuthorized?: boolean;
   /** An original full perception read by the owner for this recipient and invitation. */
   readonly witnessedLead?: WitnessedLead;
+  /** What the kernel's containment does not say about things; absent means nothing to say. */
+  readonly outOfReach?: OutOfReach;
+}
+
+/** Things no character can take, by a ledger the caller keeps beside the world's containment. */
+export interface OutOfReach {
+  /** Carried by a visitor, or given to a character by one: not where they seem to stand. */
+  readonly carried: readonly string[];
+  /** Fixed where they stand. */
+  readonly fixed: readonly string[];
 }
 export type WorldSemanticEvent = WorldEvent & SemanticEventDraft;
 export type WorldScheduleMutation = ScheduleMutation<WorldScheduledPayload> &
@@ -255,6 +265,8 @@ export interface TellPayload {
   readonly relation: BeliefRelation | DeedKind;
   /** What the speaker says of the deed `subjectId`; given exactly for a kind of deed. */
   readonly deed?: DeedClaim;
+  /** Exactly with `is-at`: where the subject is said to be, a place or whoever holds it. */
+  readonly placeId?: string;
 }
 
 export interface DemonstratePayload {

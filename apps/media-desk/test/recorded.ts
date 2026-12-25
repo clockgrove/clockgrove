@@ -83,8 +83,13 @@ export function memoryKeeper(clock: () => number = Date.now) {
       return item?.finished ? (item.origin ?? "unknown") : undefined;
     },
     has: async (id) => items.get(id)?.finished === true,
-    link: async (id) =>
-      items.get(id)?.finished ? { url: `https://files.example/${id}`, expiresInS: 300 } : undefined,
+    read: async (id) => {
+      const item = items.get(id);
+      if (!item?.finished) return undefined;
+      const bytes = new Response(item.bytes.slice()).body!;
+      const contentType = item.kind === "photo" ? "image/jpeg" : "audio/mp4";
+      return { contentType, size: item.bytes.length, bytes };
+    },
     erase: async (id) => void items.delete(id),
   };
   return { keeper, items };
@@ -151,11 +156,17 @@ export async function recordedDeps(
   };
 
   type Key = Parameters<SignJWT["sign"]>[0];
-  const sign = (claims: Record<string, unknown>, typ: string, key: Key, sender = "player-7") => {
+  const sign = (
+    claims: Record<string, unknown>,
+    typ: string,
+    key: Key,
+    sender = "player-7",
+    world = "wickerfold",
+  ) => {
     const iat = Math.floor(Date.now() / 1000);
     return new SignJWT(claims)
       .setProtectedHeader({ alg: "EdDSA", typ })
-      .setIssuer("wickerfold")
+      .setIssuer(world)
       .setAudience("clockgrove-media-desk")
       .setSubject(sender)
       .setIssuedAt(iat)
@@ -182,8 +193,8 @@ export async function recordedDeps(
       "media-ticket+jwt",
       ticket.forged ? forger.privateKey : world.privateKey,
     );
-  const worldRequest = (purpose: "link" | "erase", item: string) =>
-    sign({ item }, `media-${purpose}+jwt`, world.privateKey);
+  const worldRequest = (purpose: "file" | "erase", item: string, from?: string) =>
+    sign({ item }, `media-${purpose}+jwt`, world.privateKey, undefined, from);
   /** The world asks which of its items the desk no longer keeps. */
   const compareRequest = (forged = false) =>
     sign({}, "media-compare+jwt", forged ? forger.privateKey : world.privateKey);

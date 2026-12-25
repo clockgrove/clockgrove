@@ -72,6 +72,7 @@ export async function sharedRetry(shared: SharedPlay, token: string, retry: stri
 
 defineSharedTool({
   name: "shared_retry",
+  opens: true,
   description:
     "Ask again about an action whose outcome was pending (the world had not answered), passing the retry it returned. The world applies it at most once.",
   properties: { token: text, retry: text },

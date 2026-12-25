@@ -14,8 +14,11 @@ import type {
 import type { UsedTokens } from "./tickets.js";
 import type { PageAnswer, PageAnswers } from "./upload.js";
 
-/** A link to a kept item lasts 5 minutes: enough to start a download. */
-export const LINK_EXPIRES_IN_S = 300;
+/**
+ * Decision: a kept file is read for at most 5 minutes, as fast as the player takes it: the largest
+ * photo in that time needs under 1 Mbit/s.
+ */
+const FILE_READ_MS = 300_000;
 /** A held file's GroveStore expiry; the bucket's rule on the holding prefix removes it too. */
 export const HOLD_EXPIRES_MS = 86_400_000;
 // `removeIf` removes only a blob not written after this time: any blob.
@@ -122,7 +125,7 @@ async function confirmGone(files: FileStore, store: BlobStore, name: string, has
  * The owner's GroveStore stores. The holding store keeps unfinished uploads as `held/<id>`; the
  * owner's bucket expires its prefix after a day. The kept store keeps finished items as
  * `items/<id>`. They must be different places, neither inside the other; both must list and
- * remove, and the kept store must share.
+ * remove.
  */
 export interface GroveStores {
   readonly hold: BlobStore;
@@ -368,17 +371,14 @@ export function groveKeeper(stores: GroveStores): Keeper {
       return entry !== undefined && (await kept.has(entry.hash, limit()));
     },
 
-    async link(id) {
+    async read(id) {
       if (typeof id !== "string" || !ID.test(id)) return undefined;
       const entry = await isKept(id);
-      if (entry === undefined || !kept.share) return undefined;
-      const link = await kept.share(entry.hash, {
-        expiresInS: LINK_EXPIRES_IN_S,
-        disposition: "attachment",
-        ...(entry.contentType === undefined ? {} : { contentType: entry.contentType }),
-        ...limit(),
-      });
-      return { url: link.url, expiresInS: link.expiresInS };
+      const kind = entry?.metadata?.kind;
+      if (entry === undefined || (kind !== "photo" && kind !== "sound")) return undefined;
+      const signal = AbortSignal.timeout(FILE_READ_MS);
+      const bytes = await keptFiles.read(entry, { signal });
+      return { contentType: CONTENT_TYPE[kind], size: entry.originalSize ?? entry.size, bytes };
     },
 
     async erase(id) {
