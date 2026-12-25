@@ -16,6 +16,12 @@ export const CLIENT_PRESENTS = ["pictures", "sound", "both", "text"] as const;
 export type ClientPresents = (typeof CLIENT_PRESENTS)[number];
 
 /**
+ * The largest file a tool's answer carries. Decision: 5 MB once in base64, about the largest picture
+ * AI apps read; more, and the app could drop the answer with its words.
+ */
+export const MAX_SHOWN_BYTES = 3_750_000;
+
+/**
  * The other forms an app says it does well: it presents `choices`, and it takes `descriptions`, one
  * with every picture. They name what an app can show, never which app it is.
  */

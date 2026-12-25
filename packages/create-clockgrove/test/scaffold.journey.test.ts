@@ -232,10 +232,14 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
         GIT_CONFIG_VALUE_0: sharedHooks,
       },
     );
-    let output = "";
+    let output = `[${performance.now()} ms] started`;
     creation.child.stdout?.on("data", (chunk) => {
-      output += chunk;
+      output += `\n[${performance.now()} ms] ${chunk}`;
       if (output.includes("scaffold inputs ready")) ready.resolve();
+    });
+    // A creator killed at its time limit names no step itself: say how far it came, and when.
+    creation.catch((error) => {
+      error.message += `\nSignal ${error.signal}; its output until then:\n${output}`;
     });
     void creation.then(() => ready.reject(new Error("Checker did not start")), ready.reject);
     const cleanReplay = async () => {
@@ -418,6 +422,6 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
     );
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(scratch, { recursive: true, force: true });
+    await rm(scratch, { recursive: true, force: true, maxRetries: 10 });
   }
 });
