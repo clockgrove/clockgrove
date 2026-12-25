@@ -2,7 +2,6 @@ import { act, blanks, type Case, type FamilyWords, picksOf } from "../guest-word
 
 /** Acts that take words of the player's own, on a plot of Tallowmere's that they own. */
 const LOT = "tallowmere.lot-2";
-const BUILD = "I build the Snug, a warm nook, by the low door and back by the green door.";
 export const building = {
   claim: {
     words: "This plot is mine.",
@@ -10,7 +9,7 @@ export const building = {
     records: [{ type: "visitor.commons", payload: { fact: { action: "claim" } } }],
   },
   build: {
-    words: BUILD,
+    words: "I build the Snug, a warm nook, by the low door and back by the green door.",
     picks: act(
       "build",
       {},

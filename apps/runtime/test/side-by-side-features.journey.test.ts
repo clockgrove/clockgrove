@@ -43,9 +43,8 @@ it("merges two features that each add an act, its words and a sentence", async (
   const directory = await mkdtemp(path.join(tmpdir(), "clockgrove-features-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   // A caller's own GIT_DIR (a hook's, say) must never point this at its repository.
-  const own = Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"));
-  const env: NodeJS.ProcessEnv = Object.fromEntries(own);
-  Object.assign(env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+  const own = { GIT_DIR: undefined, GIT_INDEX_FILE: undefined, GIT_WORK_TREE: undefined };
+  const env = { ...process.env, ...own, GIT_CONFIG_GLOBAL: "/dev/null", CONTRACT_BASE_COMMIT: "" };
   const run = (command: string, ...args: string[]) => {
     const result = spawnSync(command, args, { cwd: directory, encoding: "utf8", env });
     expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -60,21 +59,16 @@ it("merges two features that each add an act, its words and a sentence", async (
     await writeFile(at, change(await readFile(at, "utf8").catch(() => "")));
   };
   git("clone", "--quiet", "--shared", root, ".");
-  const base = git("rev-parse", "HEAD");
-  env.CONTRACT_BASE_COMMIT = base;
+  env.CONTRACT_BASE_COMMIT = git("rev-parse", "HEAD");
   for (const { id, act, beside, says } of features) {
-    git("checkout", "--quiet", "-b", id, base);
-    await put(
-      `apps/runtime/test/guest-shared-words/${id}.ts`,
-      () => 'export const words = { unreached: "A made-up family." };\n',
-    );
+    git("checkout", "--quiet", "-b", id, env.CONTRACT_BASE_COMMIT);
+    const words = 'export const words = { unreached: "A made-up family." };\n';
+    await put(`apps/runtime/test/guest-shared-words/${id}.ts`, () => words);
     // Both ask for the same place: neither knows of the other.
     const part = { order: 60, description: `; or ${says}` };
     const commons = { ...part, actions: { [act]: { fields: [`${id}Id`] } } };
-    await put(
-      `${GUEST}/families/${id}.ts`,
-      () => `export const ${id}GuestFamily = ${JSON.stringify({ id, commons })};\n`,
-    );
+    const family = `export const ${id}GuestFamily = ${JSON.stringify({ id, commons })};\n`;
+    await put(`${GUEST}/families/${id}.ts`, () => family);
     await put(`${GUEST}/families.ts`, (text) => {
       const lines = [...text.trimEnd().split("\n"), `export * from "./families/${id}.js";`];
       return `${lines.sort().join("\n")}\n`;
