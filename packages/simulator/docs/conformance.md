@@ -60,6 +60,7 @@ directory. Committed references are never rewritten. Review mismatches as in
 ```text
 worlds/<dir>/manifest.json                    the SDK source manifest
 worlds/<dir>/resources/<manifest path>        the exact resource bytes
+worlds/<dir>/media/<path>                     the files its [found media](../../world-pack-sdk/docs/visitors.md#found-media) name
 worlds/<dir>/scenarios/<scenario-name>.json   scenario documents ([Scenarios](scenarios.md))
 worlds/<dir>/goldens/<scenario-name>.json     the scenario's reference: hashes of its bundle
 worlds/<dir>/long-runs/<scenario-name>.json   long-horizon qualification scenarios (not part of the pack)
@@ -130,9 +131,9 @@ stored alongside ordinary scenarios and references.
 ## Discovery
 
 Every directory under `worlds/` (recursively) with a `manifest.json` is a committed pack; there is no
-registry. The suite loads the manifest, every file under `resources/`, every `scenarios/*.json` and every
+registry. The suite loads the manifest, every file under `resources/`, the `media/` files its things name, every `scenarios/*.json` and every
 `goldens/*.json` except `*.actual.json`, byte-exact. It builds the source
-`{ manifest, resources, dependencyArtifacts: [] }`, so packs with dependencies are not supported. With no
+`{ manifest, resources, media?, dependencyArtifacts: [] }`, so packs with dependencies are not supported. With no
 pack, only the engine-neutrality check runs. Turbo's `test` inputs include `worlds/**` but exclude
 `goldens/*.actual.json`, and full outputs live outside `worlds/`, so a test run never invalidates its
 own cache.
@@ -234,4 +235,4 @@ planted defect must fail with a message naming the pack and the check: a mismatc
 run, the part and the kept output), a missing reference, and an engine source that uses a pack identity
 or a reference-world name.
 
-[word-budget]: # (2030)
+[word-budget]: # (2050)

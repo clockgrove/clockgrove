@@ -289,5 +289,7 @@ export interface ValidatedWorldPack {
   readonly facts?: readonly PlainFactRecord[];
   /** `manifest.elementClasses` when not empty, sorted by material. */
   readonly elementClasses?: readonly ElementClassRecord[];
+  /** The files the pack carries for its things' media, sorted by asset id; absent when none. */
+  readonly mediaFiles?: readonly import("../media-files.js").PackMediaFile[];
   readonly definitions: PackDefinitions;
 }

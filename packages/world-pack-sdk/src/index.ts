@@ -149,6 +149,14 @@ export {
   WORLD_PACK_SCHEMA_VERSION,
 } from "./manifest/types.js";
 export { applyMaterialClasses } from "./materials.js";
+export {
+  namedMediaFiles,
+  PACK_MEDIA_DIRECTORY,
+  type PackMedia,
+  type PackMediaFile,
+  type WithheldMedia,
+  withholdMedia,
+} from "./media-files.js";
 export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";
 export type { MobilityPolicyBinding, VisitorMobility } from "./mobility-policy.js";
@@ -162,6 +170,7 @@ export {
   VISITOR_POLICY_TYPE,
   type VisitorManner,
   type VisitorPolicy,
+  WITHHELD_WORDS,
 } from "./visitor-policy.js";
 export {
   GENERATOR_ATTEMPT_LIMIT,
