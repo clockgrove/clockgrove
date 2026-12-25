@@ -195,6 +195,8 @@ export interface WorldCommandInput {
   /** Set by the captured observation workflow; the public transport decoder excludes it. */
   readonly capturedWeather?: true;
   readonly requireVisitorIdentity?: true;
+  /** Set by the world owner for the proposal of the conversation's own actor, never the decoder. */
+  readonly byActor?: true;
   readonly effect?: SceneCueKind;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
   readonly mcpClientId?: string;
@@ -314,6 +316,8 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     command.type === "trade.accept" ||
     command.type === "trade.decline" ||
     command.type === "trade.withdraw" ||
+    // Whoever owns a thing says who else may do as they like with it.
+    command.type === "object.allow" ||
     // Nor does a member make a grower offer its goods to a visitor: that is the grower's own work.
     (command.type === "trade.offer" &&
       typeof command.payload === "object" &&
@@ -996,6 +1000,13 @@ export class PostgreSqlCommandOwner {
       const standing = standingOf(installed.policy, visitorStanding(visitors, self), personaId);
       return {
         spaces: standing.anchor === null ? [] : [standing.anchor],
+        // Whoever is in the room, for what they lift together.
+        personas: [
+          personaId,
+          ...visitors
+            .all()
+            .flatMap((one) => (one.spaceId === standing.anchor ? [one.personaId] : [])),
+        ],
         referenced: [...named, ...glancedThings(standing)],
       };
     });
@@ -2004,6 +2015,7 @@ export class PostgreSqlCommandOwner {
           : { clockCommand: input.clockCommand, trustedWallTime }),
         ...(run?.earned === undefined ? {} : { runAt: run.earned }),
         commandBytes: worldCommandBytes(input, context.principalId),
+        ...(input.byActor && { byActor: true }),
         ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
         ...(input.visitorInvited && { visitorInvited: input.visitorInvited }),
         ...(input.held && command.type === VISITOR_WRITE && { writing: input.held }),
@@ -3297,6 +3309,9 @@ export function isBranchPhysicalCommand(type: string): boolean {
   );
 }
 
+/** What only the world's owner puts right. */
+const OWNERS_REPAIRS: readonly string[] = ["object.restore", "surface.repair"];
+
 /**
  * Whether the caller may write on a branch whose rows for this place are there: what the world's owner
  * asks before it hands such an act over (`physicalCommandRoute`, `materialize`), answered from the
@@ -3321,8 +3336,9 @@ export function mayWriteBranch(
 }
 
 /**
- * Clock controls need their own grant, and so does an owner's surface repair (issue 267): it zeroes
- * a zone and clears its marks, so it is the world owner's right, `runtime:world-repair`.
+ * Clock controls need their own grant, and so do an owner's surface repair (issue 267), which zeroes
+ * a zone and clears its marks, and putting a broken thing back: they are the world owner's right,
+ * `runtime:world-repair`.
  * `runtime:world-command` alone never allows either. A purchase needs `runtime:world-purchase`
  * (a world's owner's by default, delegable; never an actor's or a system identity's).
  */
@@ -3332,7 +3348,9 @@ export function worldCommandGrant(input: WorldCommandInput): string {
   if (PURCHASE_COMMAND_TYPES.includes(input.command.type)) return PURCHASE_GRANT;
   if (input.command.type === "object.move_within_space") return "runtime:world-move-object";
   if (isVisitorCommand(input.command.type)) return visitorCommandGrant(input.command.type);
-  return input.command.type === "surface.repair" ? "runtime:world-repair" : "runtime:world-command";
+  return OWNERS_REPAIRS.includes(input.command.type)
+    ? "runtime:world-repair"
+    : "runtime:world-command";
 }
 
 export function assertWorldCommandContext(

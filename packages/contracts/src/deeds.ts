@@ -54,6 +54,8 @@ export interface DeedClaim {
   readonly part?: true;
   /** Whose thing or person it was; for a gift, who it was given to. */
   readonly ownerId?: string;
+  /** Whoever it belongs to had said its doer may, so it is no wrong. */
+  readonly allowed?: true;
   readonly doer?: ClaimedDoer;
 }
 
@@ -99,6 +101,7 @@ const CLAIM_MEMBERS = [
   "thingId",
   "part",
   "ownerId",
+  "allowed",
   "doer",
 ] as const;
 
@@ -179,6 +182,9 @@ function decodeWhat(input: Record<string, unknown>, path: string): Omit<DeedClai
   if (part !== undefined && (part !== true || thingId === undefined))
     throw new ContractDecodeError(`${path}.part`, "expected true, beside a thing");
   const ownerId = optional(input, "ownerId", string, path);
+  const { allowed } = input;
+  if (allowed !== undefined && (allowed !== true || ownerId === undefined))
+    throw new ContractDecodeError(`${path}.allowed`, "expected true, beside an owner");
   return {
     at: nonNegativeInteger(input.at, `${path}.at`),
     ...(atRevision === undefined ? {} : { atRevision }),
@@ -187,6 +193,7 @@ function decodeWhat(input: Record<string, unknown>, path: string): Omit<DeedClai
     ...(thingId === undefined ? {} : { thingId }),
     ...(part === undefined ? {} : { part }),
     ...(ownerId === undefined ? {} : { ownerId }),
+    ...(allowed === undefined ? {} : { allowed }),
   };
 }
 
@@ -243,7 +250,7 @@ export function deedWords(
   confidence: number,
   nameOf: (id: string) => string = (id) => id,
 ): string {
-  const { doer, details, thingId, part, ownerId, placeId, heard, source, tellerId } = deed;
+  const { doer, details, thingId, part, ownerId, allowed, placeId, heard, source, tellerId } = deed;
   const who =
     doer?.personId !== undefined
       ? nameOf(doer.personId)
@@ -268,6 +275,7 @@ export function deedWords(
         ? ["someone"]
         : []
       : [...(link === "" ? [] : [link]), nameOf(ownerId)]),
+    ...(allowed ? ["with leave"] : []),
     ...(placeId === undefined ? [] : ["in", nameOf(placeId)]),
     ...(heard?.way === undefined ? [] : ["toward", nameOf(heard.way)]),
     from(deed),

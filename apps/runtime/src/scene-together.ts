@@ -1,0 +1,103 @@
+import { type Holder, personaHolder, sameHolder, type WorldEvent } from "@clockgrove/domain";
+import { publicVisitor } from "./world-commands.js";
+
+type Together = Extract<
+  WorldEvent,
+  {
+    type:
+      | "lift.asked"
+      | "lift.answered"
+      | "lift.raised"
+      | "lift.carried"
+      | "lift.set-down"
+      | "person.learned";
+  }
+>;
+
+const TOGETHER: ReadonlySet<string> = new Set<Together["type"]>([
+  "lift.asked",
+  "lift.answered",
+  "lift.raised",
+  "lift.carried",
+  "lift.set-down",
+  "person.learned",
+]);
+
+export const isTogether = (event: WorldEvent | undefined): event is Together =>
+  event !== undefined && TOGETHER.has(event.type);
+
+interface Onlooker {
+  readonly personaId: Parameters<typeof personaHolder>[0];
+  readonly spaceId: string;
+  /** A character or thing as this visitor's senses show it. */
+  readonly nameOf: (objectId: string) => string | undefined;
+  readonly knowHow: (id: string) => string | undefined;
+  /** Whether the thing it happened to is in this visitor's room. */
+  readonly here: (objectId: string) => boolean;
+}
+
+/** "you", "Ada and you", "Ada, Bo and Jo". */
+const listed = (names: readonly string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * One line for what people did together or told each other, as one visitor perceives it: a lift, a
+ * crossing with it and its end are each one act by all who did it. `social` is said to them alone.
+ */
+export function describeTogether(
+  { type, payload }: Together,
+  { personaId, spaceId, nameOf, knowHow, here }: Onlooker,
+): { readonly text: string; readonly modality: "sight" | "social" } | undefined {
+  const self = personaHolder(personaId);
+  const isSelf = (one: Holder) => sameHolder(one, self);
+  const name = (one: Holder) =>
+    isSelf(one)
+      ? "you"
+      : one.kind === "persona"
+        ? publicVisitor(one.personaId).name
+        : (nameOf(one.objectId) ?? "someone");
+  // Whoever reads it comes first of them all.
+  const all = (people: readonly Holder[]) =>
+    listed([...people.filter(isSelf), ...people.filter((one) => !isSelf(one))].map(name));
+  const seen = (text: string) => ({ text: sentence(text), modality: "sight" }) as const;
+  const told = (text: string) => ({ text: sentence(text), modality: "social" }) as const;
+  if (type === "person.learned") {
+    const { person, knowHow: id, by } = payload;
+    return isSelf(person) && by.kind === "taught"
+      ? told(`${name(by.teacher)} teaches you ${knowHow(id) ?? id}.`)
+      : undefined;
+  }
+  const thing = nameOf(payload.objectId) ?? "something";
+  switch (type) {
+    case "lift.asked":
+      return isSelf(payload.person)
+        ? told(`${name(payload.by)} asks you to help lift ${thing}. You can accept or decline.`)
+        : undefined;
+    case "lift.answered":
+      return payload.others.some(isSelf)
+        ? told(
+            `${name(payload.person)} ${payload.agreed ? "agrees to" : "will not"} help lift ${thing}.`,
+          )
+        : undefined;
+    case "lift.raised":
+      return here(payload.objectId)
+        ? seen(`${all(payload.bearers)} lift ${thing} together.`)
+        : undefined;
+    case "lift.set-down":
+      return here(payload.objectId)
+        ? seen(
+            `${name(payload.by)} ${isSelf(payload.by) ? "let" : "lets"} go of ${thing}, and ${all(payload.bearers)} set it down.`,
+          )
+        : undefined;
+    case "lift.carried": {
+      const who = `${all(payload.bearers)} carry ${thing}`;
+      if (payload.bearers.some(isSelf)) return seen(`${who} through the way ${payload.exit}.`);
+      if (payload.spaceId === spaceId) return seen(`${who} in together.`);
+      return payload.fromSpaceId === spaceId
+        ? seen(`${who} out together, by the way ${payload.exit}.`)
+        : undefined;
+    }
+  }
+}

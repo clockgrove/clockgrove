@@ -766,12 +766,14 @@ $$;
 CREATE FUNCTION clockgrove.visitor_denial_known(p_denial text) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     AS $$
-  SELECT p_denial = ANY (ARRAY['entry-denied','not-joined','policy-denied','unavailable','anchored','space-only',
+  SELECT p_denial = ANY (ARRAY['entry-denied','not-joined','policy-denied','not-yours','unavailable','anchored','space-only',
     'invalid-input','invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent','group','unknown-target',
     'unknown-use','same-object','tool-unreachable','target-unreachable','tool-unsupported','target-unsupported',
     'missing-physics','unusable','already-opened','too-dark','not-light','state-condition',
     'not-media','unplayable','no-player',
-    'too-much','does-not-fit','too-laden','too-wide','no-footing','too-heavy-for-way','out-of-reach','unsteady'])
+    'too-much','does-not-fit','too-laden','too-wide','no-footing','too-heavy-for-way','out-of-reach','unsteady',
+    'know-how','tired','not-known','already-known','nothing-to-learn','same-person','not-present','not-asked',
+    'already-asked','enough-asked','one-is-enough','already-lifting','not-ready','not-together'])
 $$;
 
 -- Installs one act's caller for the statements after it, as `installAuthorization` does for a lone
@@ -2562,6 +2564,33 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.visitor_authorized(text,text,text,text,text,text,text,text[],text,text) TO clockgrove_runtime;
 
+-- The membership roles of the visitor whom `placed` last placed, while they may still visit: a thing may
+-- be kept from a role, and whoever bears it with others is judged by their own (issue 2183). On a branch
+-- they are those its cut captured. Answers only a world's step or a command's own check, and locks the
+-- membership, as `visitor_authorized` does.
+CREATE FUNCTION clockgrove.placed_visitor_roles(t text, w text, tl text, p text, s text, placed text) RETURNS text[]
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH visit AS MATERIALIZED (
+    SELECT e.principal_id, e.attribution ->> 'worldMembershipId' AS membership_id, e.attribution ->> 'personaId' AS persona_id,
+           coalesce(l.parent_timeline_id, tl) AS live_id, l.kind, f.physical_members #> ARRAY[s, e.principal_id, 'roles'] AS captured
+      FROM clockgrove.timelines AS l
+      JOIN clockgrove.events AS e ON e.tenant_id = t AND e.world_id = w AND e.partition_id = p AND e.space_id = s
+       AND e.event_id = placed AND e.event_type = 'VisitorTransition'
+       AND e.timeline_id IN (tl, l.parent_timeline_id)
+      LEFT JOIN clockgrove.fork_manifests AS f ON f.tenant_id = t AND f.world_id = w
+       AND f.branch_timeline_id = tl AND f.parent_timeline_id = l.parent_timeline_id
+     WHERE t = clockgrove.runtime_tenant_id() AND (l.tenant_id, l.world_id, l.timeline_id) = (t, w, tl)
+       AND clockgrove.visitor_authorized(t, w, tl, p, s, NULL, NULL, NULL, placed))
+  SELECT CASE WHEN visit.kind = 'branch' THEN ARRAY(SELECT jsonb_array_elements_text(visit.captured)) ELSE m.roles END
+    FROM visit
+    JOIN clockgrove.world_memberships AS m
+      ON (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id, m.membership_id, m.persona_id)
+       = (t, w, visit.live_id, s, visit.principal_id, visit.membership_id, visit.persona_id)
+   WHERE clockgrove.membership_in_force(m)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.placed_visitor_roles(text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.placed_visitor_roles(text,text,text,text,text,text) TO clockgrove_runtime;
+
 -- The author acts from a current live membership. Preview membership grants no lifecycle authority.
 CREATE FUNCTION clockgrove.archive_physical_branch(p_tenant text, p_world text, p_live_timeline text, p_branch text, p_space text, p_membership text)
 RETURNS timestamptz LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -2741,6 +2770,11 @@ BEGIN
         'lifecycle.gestation-milestone',
         'lifecycle.stage-changed',
         'lifecycle.successor-intended',
+        'lift.answered',
+        'lift.asked',
+        'lift.carried',
+        'lift.raised',
+        'lift.set-down',
         'location.changed',
         'movement.completed',
         'movement.interrupted',
@@ -2754,8 +2788,21 @@ BEGIN
         'needs.relieved',
         'needs.threshold-crossed',
         'object.created',
+        'object.restored',
         'object.retired',
         'object.settled',
+        'order.arrived',
+        'order.given',
+        'order.held',
+        'order.moved',
+        'order.reported',
+        'order.stopped',
+        'order.told',
+        'order.tried',
+        'ownership.allowed',
+        'ownership.passed',
+        'person.learned',
+        'person.worked',
         'plot.claimed',
         'plot.cleared',
         'plot.granted',

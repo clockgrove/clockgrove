@@ -1402,13 +1402,16 @@ export async function perceiveScene(
       const { scene, stored, authorization } = await new PostgreSqlLivingSceneReader(
         reader,
       ).observeCanonical(scope, context);
-      // Only a world with plots or with amounts of its own pays for this read: the actor is told of
-      // the plots it tends, and of amounts in their units.
+      // Only a world with plots, with amounts of its own or with things that are someone's pays for
+      // this read: the actor is told of the plots it tends, of amounts in their units, and of whose
+      // things are, which the pack may say where another could harm them.
       const policy =
         focus?.actorId !== undefined &&
         (stored.document.state.plots !== undefined ||
+          visitorsOf(stored.document.state).shared() ||
           stored.document.state.entities.some(
-            ({ resource }) => resource !== undefined && !isBuiltInKind(resource.kind),
+            ({ resource, ownership }) =>
+              ownership !== undefined || (resource !== undefined && !isBuiltInKind(resource.kind)),
           ))
           ? await scenePolicy(reader, authorization, scope)
           : undefined;

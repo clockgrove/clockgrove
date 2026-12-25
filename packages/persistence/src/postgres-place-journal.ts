@@ -41,10 +41,11 @@ import {
   VISITOR_REPLY,
   VISITOR_WITHDRAW,
   VISITOR_WRITE,
+  visitorsJudged,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId, EventEnvelope } from "@clockgrove/contracts";
-import { leastDue, processDeadline } from "./place-deadline.js";
+import { leastDue, nextStepAt, passesOrder, processDeadline } from "./place-deadline.js";
 import { mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
 import {
@@ -553,7 +554,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     // A withdrawal is rare and reads what no act before it left in memory, which is read afresh after.
     // So are writing on a thing and answering one.
     if (READ_AFRESH.has(request.command.type)) return alone();
-    const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
     const { principalId, worldMembershipId, personaId } = request.command.attribution;
     const commandHex = hex(request.commandBytes);
@@ -612,6 +612,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       )
         return alone();
       if (memory.embeddedCognition) return alone();
+      // Whether everyone in a lift may raise the thing, or go where one leads, reads their roles,
+      // which no place keeps in memory: they are read, and their memberships locked, with the lone act.
+      if (visitorsJudged(request.command, memory.live.head.lifts, memory.live.visitors).length > 0)
+        return alone();
+      const passes = passesOrder(nextStepAt(memory.live.head.orders), request.command);
+      const asked = PlaceVisitors.asked(request, caller, visitorPolicy, passes);
       const learners = learning === undefined ? [] : dueLearners(memory.locked, learning.actorIds);
       const unread = learners.filter((actorId) => !memory.learned.has(actorId));
       if (evidence === undefined || unread.length > 0 || !memory.visitors.holds(asked)) {
@@ -642,7 +648,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         append = step({
           ...locked,
           ...visiting?.locked,
-          ...(readsPossessions(request.command) || learning?.possessions
+          ...(readsPossessions(request.command) || learning?.possessions || passes
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),
           ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),

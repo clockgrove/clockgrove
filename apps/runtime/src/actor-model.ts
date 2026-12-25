@@ -23,6 +23,7 @@ import {
   decodeOpaqueId,
   type LivingScene,
   MEMORY_WITHHOLDING_NOTICE,
+  type ObjectId,
 } from "@clockgrove/contracts";
 import {
   amountInWords,
@@ -31,7 +32,11 @@ import {
   claimOn,
   compareUtf16,
   cropSpent,
+  hasSay,
   isBuiltInKind,
+  ownerId,
+  ownerOf,
+  owns,
   PLOT_USES,
   plotAllows,
   plotHolder,
@@ -128,8 +133,8 @@ export interface PerceptionFocus {
   /** Object ids a `scene.reference` decision judged the message to refer to (issue 1754). */
   readonly referred?: readonly string[];
   /**
-   * The world's behavior policy, set when it has plots or amounts: the actor is told of the plots it
-   * tends, and amounts in their own units.
+   * The world's behavior policy, set when it has plots, amounts or things that are someone's: the
+   * actor is told of the plots it tends, amounts in their own units, and whose things are.
    */
   readonly policy?: WorldBehaviorPolicy;
 }
@@ -434,6 +439,17 @@ function listScene(
   visit: SceneVisit | undefined,
 ): { scene: ActorScene; perceived: LivingScene["entities"]; complete: boolean } {
   const held = new Map(state.entities.map((entity) => [entity.objectId, entity]));
+  /** Whose a thing is, where the world says so of the thing itself. */
+  const belonging = (objectId: string) => {
+    const ownership = focus.policy?.ownership;
+    const found = ownerOf(state, ownership, objectId);
+    if (!found?.owner || found.by === "kept") return "";
+    const self = { kind: "character", objectId: focus.actorId as ObjectId } as const;
+    if (focus.actorId === undefined) return `, belongs to ${ownerId(found.owner)}`;
+    if (owns(state, ownership, found.owner, self)) return ", yours";
+    const lent = hasSay(state, ownership, objectId, self) ? ", who lets you use it" : "";
+    return `, belongs to ${ownerId(found.owner)}${lent}`;
+  };
   /** What a thing holds, as this actor could know it: its own to the unit, others' at a glance. */
   const holding = (objectId: LivingScene["entities"][number]["objectId"]) => {
     const entity = held.get(objectId);
@@ -490,7 +506,7 @@ function listScene(
     digest += line;
   }
   for (const entity of perceived.slice(0, SCENE_DIGEST_ENTITIES)) {
-    const line = `\n- ${entity.objectId}: ${entity.presentation.label} (${entity.archetypeId})${holding(entity.objectId)}`;
+    const line = `\n- ${entity.objectId}: ${entity.presentation.label} (${entity.archetypeId})${holding(entity.objectId)}${belonging(entity.objectId)}`;
     if (octets(digest) + octets(line) > room) break;
     digest += line;
     listed += 1;
@@ -546,6 +562,8 @@ function commandFieldHint(type: string): string {
     return '"recipientId":<actor id>,"text":<commitment>,"deadline":<decimal simulation milliseconds>';
   if (type === "social.promise-keep" || type === "social.promise-break")
     return '"promiseId":<own pending promise id>';
+  if (type === "object.allow")
+    return '"actorId":<your own id>,"objectId":<a thing of yours>,"to":<{"kind":"character","objectId":<their id>} or {"kind":"persona","personaId":<their id>}>,"allowed":<true or false>';
   if (type === "social.wait") return "";
   if (type === "plot.grant")
     return `"plotId":<your plot id>,"actorId":<your own id>,"granteeActorId":<helper actor id>,"uses":[<any of ${PLOT_USES.join(", ")}; none revokes>]`;
@@ -1064,7 +1082,7 @@ export function actorCommandId(
 /** An accepted `world.command` proposal: a type the world declared and its object fields. */
 export interface ActorWorldCommand {
   readonly type: string;
-  readonly fields: Readonly<Record<string, string | readonly string[]>>;
+  readonly fields: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -1115,6 +1133,7 @@ export function actorWorldCommand(
             call.type === "trade.accept" ||
             call.type === "trade.decline" ||
             call.type === "trade.withdraw" ||
+            call.type === "object.allow" ||
             call.type === "plot.grant" ||
             call.type === "plot.claim" ||
             call.type === "plot.release" ||

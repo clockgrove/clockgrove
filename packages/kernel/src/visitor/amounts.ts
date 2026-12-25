@@ -6,6 +6,7 @@ import {
   type AmountsPolicy,
   amountInWords,
   amountKind,
+  applyOwnershipPass,
   changeAmounts,
   countInWords,
   createWorldState,
@@ -239,8 +240,9 @@ export type VisitorAmountDecision =
 
 /** Applies a recorded change of amounts by a visitor; revision and time stay as they were. */
 export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFact): WorldState {
-  const next = fact.changes.reduce((at, change) => changeAmounts(at, change), state);
-  const { tradeId } = fact;
+  const { tradeId, passes = [] } = fact;
+  const changed = fact.changes.reduce((at, change) => changeAmounts(at, change), state);
+  const next = passes.reduce(applyOwnershipPass, changed);
   if (tradeId === undefined) return createWorldState(next);
   if (!state.trades?.some((open) => open.tradeId === tradeId))
     throw new DomainValidationError("fact.tradeId", "unknown offer");

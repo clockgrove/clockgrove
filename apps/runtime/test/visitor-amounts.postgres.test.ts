@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: Two visitors divide, give, trade and join what comes in amounts, and what each then
-//   holds, and every event of it, is alike on today's journal and on a place's memory
+//   holds, whose it is, and every event of it, is alike on today's journal and on a place's memory
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { visitorsOf } from "@clockgrove/kernel";
 import { PostgreSqlPlaceJournal, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
@@ -108,6 +108,19 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
   expect(await change(alice, { kind: "trade-decline", tradeId: unwanted })).toMatchObject(
     committed,
   );
+
+  // Alice's purse is hers wherever it lies, and nobody takes it up before she says so.
+  expect(await change(alice, { kind: "own-claim", objectId: PURSE })).toMatchObject(committed);
+  await act(alice, { kind: "drop", objectId: PURSE });
+  const take = { kind: "pickup", objectId: PURSE };
+  expect(await act(reader, take)).toMatchObject({ code: "not-yours" });
+  const claim = { kind: "own-claim", objectId: PURSE };
+  expect(await change(reader, claim)).toMatchObject({ code: "not-yours" });
+  const allow = { kind: "own-allow", objectId: PURSE, to: reader.personaId };
+  expect(await change(alice, allow)).toMatchObject(committed);
+  expect(await act(reader, take)).toMatchObject(committed);
+  const recipient = { kind: "persona", personaId: alice.personaId };
+  expect(await act(reader, { kind: "give", objectId: PURSE, recipient })).toMatchObject(committed);
 
   // Read back from the rows, by the visitor's own hands.
   return withClient(fixture.environment, async (client) => {

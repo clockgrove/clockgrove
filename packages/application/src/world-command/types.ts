@@ -10,6 +10,7 @@ import {
   type ObjectId,
   type PartitionId,
   type RuleFiringId,
+  type SimTimeMs,
   type SpaceId,
   type StreamId,
   type TenantId,
@@ -24,8 +25,10 @@ import {
 } from "@clockgrove/domain";
 import type {
   BeliefPolicy,
+  GameTry,
   RelationshipPolicy,
   UtilityDecisionResolution,
+  VisitorRoles,
   WorldKernelInput,
   WorldKernelOutcome,
 } from "@clockgrove/kernel";
@@ -111,6 +114,8 @@ export interface LockedPartitionState {
    */
   readonly gameTables?: ReadonlyMap<string, GameTable | null>;
   readonly visitorAnchor?: SpaceId | null;
+  /** The membership roles of the other visitors the act judges as they lift (`visitorsJudged`). */
+  readonly visitorRoles?: VisitorRoles;
   /** The things brought into this partition, which a visitor sees and carries like any other. */
   readonly brought?: readonly BroughtThing[];
   /** A bring's desk item, when the caller holds it: its kind and words' fingerprint only. */
@@ -201,6 +206,8 @@ export interface WorldCommandAppend {
   readonly state?: EncodedPartitionState;
   /** `state` before it was encoded, when the act ran on no live world. */
   readonly after?: PartitionStateDocument;
+  /** What the visitor's client claimed of the act, and when: recorded with what games make of it. */
+  readonly tried?: { readonly fact: GameTry; readonly at: SimTimeMs };
   /**
    * The rows the act changed, when it ran on its owner's live world; otherwise they are the
    * difference between the rows it was given and those of `state`.
@@ -379,6 +386,11 @@ export interface WorldCommandRequest {
   /** The partition and stream that hold the world's kernel state. */
   readonly route: WorldRoute;
   readonly authorityDecision: JournalAuthorityDecision;
+  /**
+   * The character the attribution names proposed the command itself, in a conversation the server ran.
+   * Without it a person's or a service's command acts for their own persona alone.
+   */
+  readonly byActor?: true;
   /** The room a visitor's act belongs to: refused under the lock when they stand in another. */
   readonly visitorSpaceId?: SpaceId;
   /** The invitations a visitor's act rewrites: refused under the lock when they have changed. */

@@ -17,6 +17,11 @@ export type ContainmentEventData =
       }>;
     }>
   | Readonly<{
+      /** What was broken, marked, opened or used up is as it was before. */
+      type: "object.restored";
+      payload: Readonly<{ objectId: ObjectId }>;
+    }>
+  | Readonly<{
       type: "containment.put" | "containment.removed";
       payload: Readonly<{ objectId: ObjectId; containerId: ObjectId }>;
     }>
@@ -58,6 +63,7 @@ export type ContainmentEventData =
 export const CONTAINMENT_EVENT_TYPES = Object.freeze([
   "object.created",
   "object.retired",
+  "object.restored",
   "containment.put",
   "containment.removed",
   "containment.transferred",

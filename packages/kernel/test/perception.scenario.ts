@@ -360,6 +360,7 @@ export function assertResolution(
   const addressed =
     event.type === "social.told" ||
     event.type === "social.taught" ||
+    event.type === "order.told" ||
     event.type === "social.lead-offered";
   const participants = addressed
     ? [event.targetId]
