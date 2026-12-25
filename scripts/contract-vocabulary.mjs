@@ -285,6 +285,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       "resourceCauses?": "readonly PublicResourceCause[]",
       "visitorUse?": "PublicVisitorUse",
       "visitorReferee?": "PublicVisitorReferee",
+      "orderSteps?": "readonly PublicOrderStep[]",
       schedules: "readonly PublicScheduledAction[]",
       links: "PublicCausalLinks",
     },

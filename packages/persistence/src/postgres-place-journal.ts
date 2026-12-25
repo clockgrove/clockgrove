@@ -39,6 +39,7 @@ import {
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId } from "@clockgrove/contracts";
+import { nextStepAt, passesOrder, processDeadline } from "./partition-deadlines.js";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
 import { type GlancedPlace, glanceAt, type PlaceGlance } from "./postgres-place-glance.js";
@@ -539,7 +540,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     if (isVisitorCommand(request.command.type) && caller === undefined) return alone();
     // A withdrawal is rare and reads what no act before it left in memory, which is read afresh after.
     if (request.command.type === VISITOR_WITHDRAW) return alone();
-    const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
     const { principalId, worldMembershipId, personaId } = request.command.attribution;
     const bytes = JSON.stringify([
@@ -602,6 +602,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       )
         return alone();
       if (memory.embeddedCognition) return alone();
+      const passes = passesOrder(nextStepAt(memory.live.head.orders), request.command);
+      const asked = PlaceVisitors.asked(request, caller, visitorPolicy, passes);
       const learners = learning === undefined ? [] : dueLearners(memory.locked, learning.actorIds);
       const unread = learners.filter((actorId) => !memory.learned.has(actorId));
       if (evidence === undefined || unread.length > 0 || !memory.visitors.holds(asked)) {
@@ -632,7 +634,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         append = step({
           ...locked,
           ...visiting?.locked,
-          ...(readsPossessions(request.command.type) || learning?.possessions
+          ...(readsPossessions(request.command.type) || learning?.possessions || passes
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),
           ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),
@@ -1758,36 +1760,6 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
   );
   memory.live = new LivePartition(locked.document);
   memory.locked = { ...locked, live: memory.live };
-}
-
-/**
- * The earliest deadline among the document's processes and promises: what PostgreSQL derives as
- * `partition_states.next_process_due_at` (`clockgrove.world_process_deadline`), from the same
- * canonical node.
- */
-function processDeadline(document: unknown): bigint | null {
-  const field = (node: unknown, name: string): unknown =>
-    Array.isArray(node) && Array.isArray(node[1])
-      ? (node[1] as unknown[]).find(
-          (entry): entry is [string, unknown] => Array.isArray(entry) && entry[0] === name,
-        )?.[1]
-      : undefined;
-  const state = field(field(document, "header"), "state");
-  let least: bigint | null = null;
-  for (const [section, name] of [
-    ["processes", "nextAt"],
-    ["promises", "deadline"],
-  ] as const) {
-    const list = field(state, section);
-    if (!Array.isArray(list) || !Array.isArray(list[1])) continue;
-    for (const cursor of list[1] as unknown[]) {
-      const next = field(cursor, name);
-      if (!Array.isArray(next) || next[0] !== "bigint" || typeof next[1] !== "string") continue;
-      const due = BigInt(next[1]);
-      if (least === null || due < least) least = due;
-    }
-  }
-  return least;
 }
 
 function continuationOf(

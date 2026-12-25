@@ -61,6 +61,7 @@ import {
   decodeEpisodeRecorded,
   isAuthoringCommandType,
 } from "@clockgrove/contracts";
+import { nextOrderAt, passesOrder } from "./partition-deadlines.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { JournalFailureStage } from "./postgres-journal.js";
@@ -526,8 +527,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 request.command.payload,
               )
             : undefined;
+        const passes = passesOrder(
+          nextOrderAt(record(opened.aggregate, "partition state").document),
+          request.command,
+        );
         const physicalSounds =
-          !visitor && visitorPolicy?.standingSounds?.length
+          !visitor && (visitorPolicy?.standingSounds?.length || passes)
             ? await lockedPhysicalSounds(
                 this.client,
                 { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId },
@@ -665,7 +670,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.command.type === "world.space.move" ||
             request.command.type.startsWith("world.component.") ||
             request.command.type.startsWith("world.entity.") ||
-            learning?.possessions
+            learning?.possessions ||
+            passes
           ) {
             visitor = {
               holdings: {

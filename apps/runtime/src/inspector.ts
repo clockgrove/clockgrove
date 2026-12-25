@@ -39,6 +39,7 @@ import {
   type EventId,
   type PrincipalId,
   type PublicCausalEntry,
+  type PublicOrderStep,
   type PublicResourceCause,
   type PublicScheduledAction,
   type QueueEnvelope,
@@ -52,6 +53,7 @@ import {
   narrowTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
+import type { WorldEvent } from "@clockgrove/domain";
 import {
   type InspectorAccess,
   type PostgreSqlBranchTimelines,
@@ -317,6 +319,12 @@ async function commandAtCut(
       schedules,
       dispatches: [],
       ...(view.projection ? { projection: view.projection } : {}),
+      ...(view.orderSteps && {
+        orderSteps: view.orderSteps.filter(
+          ({ partitionId, partitionSequence }) =>
+            partitionId === cut.partitionId && partitionSequence <= cut.coveredPartitionSequence,
+        ),
+      }),
       links: {
         parents: [...parents],
         children: [...children],
@@ -837,6 +845,29 @@ export function recordedWhyTraces(
   }
 }
 
+/** How far the order a command gave got: its giving, then each step that cites it. */
+function publicOrderSteps(view: CausalCommandView): readonly PublicOrderStep[] {
+  const given = view.events.find(({ type }) => type === "order.given");
+  if (given === undefined) return [];
+  return [given, ...(view.orderSteps ?? [])].map(({ eventId, payload }) => {
+    const { kernelEvent } = payload as { readonly kernelEvent: unknown };
+    const event = decodeCanonicalNode(kernelEvent) as Extract<
+      WorldEvent,
+      { type: `order.${string}` }
+    >;
+    const { objectId, spaceId } = event.payload;
+    return {
+      eventId,
+      step: event.type.slice("order.".length) as PublicOrderStep["step"],
+      objectId,
+      spaceId,
+      simulationTime: event.simulationTime.toString(),
+      ...("result" in event.payload && { result: event.payload.result }),
+      ...("cause" in event.payload && { cause: event.payload.cause }),
+    };
+  });
+}
+
 /** Closed public projection of an audited, retained command view, never of current world state. */
 export async function publicRecordedWhy(
   input: CausalChainInput,
@@ -904,6 +935,7 @@ export async function publicRecordedWhy(
       scheduledBy: row.scheduledBy,
       completedBy: row.completedBy ?? null,
     }));
+  const orderSteps = publicOrderSteps(view);
   const channel =
     view.receipt.attribution?.channel ??
     (view.receipt.target.timelineId !== input.scope.timelineId
@@ -917,11 +949,18 @@ export async function publicRecordedWhy(
     grounding: {
       mode: "canonical",
       groundedRevision: BigInt(view.projection?.revision ?? "0"),
-      citations: view.events.map((event) => ({
-        kind: "journal_event" as const,
-        eventId: event.eventId,
-        privacyClass: event.privacyClass,
-      })),
+      citations: [
+        ...view.events.map(({ eventId, privacyClass }) => ({
+          kind: "journal_event" as const,
+          eventId,
+          privacyClass,
+        })),
+        ...(view.orderSteps ?? []).map(({ eventId }) => ({
+          kind: "journal_event" as const,
+          eventId,
+          privacyClass: "public_scene" as const,
+        })),
+      ],
       uncertainty:
         view.projection === undefined
           ? "unknown"
@@ -938,6 +977,7 @@ export async function publicRecordedWhy(
     traces,
     ...(visitorUse && { visitorUse }),
     ...(visitorReferee && { visitorReferee }),
+    ...(orderSteps.length > 0 && { orderSteps }),
     ...(includeResourceCauses ? { resourceCauses: publicResourceCauses(view) } : {}),
     schedules,
     links,

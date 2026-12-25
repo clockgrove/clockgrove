@@ -1685,6 +1685,42 @@ export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee
   return { ...outcome, changed: true, mark: v.mark, ...decodeConfirmation(v, path) };
 }
 
+const orderSteps = ["given", "moved", "tried", "held", "stopped", "arrived", "reported"] as const;
+
+/** One step of an order a visitor gave a character, as the journal recorded it. */
+export interface PublicOrderStep {
+  readonly eventId: EventId;
+  readonly step: (typeof orderSteps)[number];
+  /** Who carried the order then, or its word. */
+  readonly objectId: ObjectId;
+  /** Where they were. */
+  readonly spaceId: SpaceId;
+  readonly simulationTime: string;
+  /** What came of the task, on `tried`. */
+  readonly result?: string;
+  /** What kept them from going on, on `held` and `stopped`. */
+  readonly cause?: string;
+}
+
+function decodePublicOrderStep(value: unknown, path: string): PublicOrderStep {
+  const v = record(value, path);
+  exactKeys(
+    v,
+    ["eventId", "step", "objectId", "spaceId", "simulationTime"],
+    ["result", "cause"],
+    path,
+  );
+  return {
+    eventId: decodeOpaqueId(v.eventId, "EventId", `${path}.eventId`),
+    step: literal(v.step, orderSteps, `${path}.step`),
+    objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
+    spaceId: decodeOpaqueId(v.spaceId, "SpaceId", `${path}.spaceId`),
+    simulationTime: observationUnsigned(v.simulationTime, `${path}.simulationTime`),
+    ...(v.result === undefined ? {} : { result: string(v.result, `${path}.result`) }),
+    ...(v.cause === undefined ? {} : { cause: string(v.cause, `${path}.cause`) }),
+  };
+}
+
 interface RecordedWhyBase extends BrowserScope {
   readonly grounding: AnswerGrounding;
   readonly version: 1;
@@ -1698,6 +1734,8 @@ interface RecordedWhyBase extends BrowserScope {
   readonly resourceCauses?: readonly PublicResourceCause[];
   readonly visitorUse?: PublicVisitorUse;
   readonly visitorReferee?: PublicVisitorReferee;
+  /** How far the order this command gave got, and where it stopped. */
+  readonly orderSteps?: readonly PublicOrderStep[];
   readonly schedules: readonly PublicScheduledAction[];
   readonly links: PublicCausalLinks;
 }
@@ -1926,7 +1964,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
       "schedules",
       "links",
     ],
-    ["resourceCauses", "visitorUse", "visitorReferee", "channel", "counterfactual"],
+    ["resourceCauses", "visitorUse", "visitorReferee", "orderSteps", "channel", "counterfactual"],
     "why",
   );
   const evidence = decodeEvidenceLabels(v.evidence, RECORDED_WHY_EVIDENCE, "why.evidence");
@@ -1974,7 +2012,17 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
   const visitorUse = v.visitorUse === undefined ? undefined : decodePublicVisitorUse(v.visitorUse);
   const visitorReferee =
     v.visitorReferee === undefined ? undefined : decodePublicVisitorReferee(v.visitorReferee);
-  for (const [field, outcome] of Object.entries({ visitorUse, visitorReferee })) {
+  const steps =
+    v.orderSteps === undefined
+      ? undefined
+      : array(v.orderSteps, "why.orderSteps", (step, index) =>
+          decodePublicOrderStep(step, `why.orderSteps[${index}]`),
+        );
+  for (const [field, outcome] of [
+    ["visitorUse", visitorUse],
+    ["visitorReferee", visitorReferee],
+    ...(steps ?? []).map((step) => ["orderSteps", step] as const),
+  ] as const) {
     if (
       outcome &&
       !grounding.citations.some(
@@ -1993,6 +2041,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
     grounding,
     ...(visitorUse && { visitorUse }),
     ...(visitorReferee && { visitorReferee }),
+    ...(steps && { orderSteps: steps }),
     entry,
     commandId: decodeOpaqueId(v.commandId, "CommandId"),
     schedules,

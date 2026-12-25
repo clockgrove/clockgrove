@@ -11,7 +11,6 @@ import {
   createWorldState,
   reduceWorldEvent,
   type WorldEvent,
-  type WorldState,
 } from "@clockgrove/domain";
 import {
   createDeterministicIdSource,
