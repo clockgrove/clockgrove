@@ -12,6 +12,7 @@ import {
   type WorldBehaviorPolicy,
   type WorldState,
   withheldFrom,
+  withInside,
 } from "@clockgrove/domain";
 import { thingsScope } from "../scopes.js";
 import type { ActRun, WorldActs } from "./acts.js";
@@ -38,15 +39,6 @@ export function withheldFromCharacter(
   return sharedWorld(state)
     ? withheldFrom(state, policy.ownership, thingId, theCharacter(characterId))
     : undefined;
-}
-
-/** The thing itself and all inside it, however deep. */
-function withInside(state: WorldState, thingId: string): readonly string[] {
-  const along = new Set([thingId]);
-  for (const id of along)
-    for (const { objectId, containment } of state.entities)
-      if (containment?.containerId === id) along.add(objectId);
-  return [...along];
 }
 
 /** Whether taking the thing would take what is another's, itself or inside it, without their yes. */

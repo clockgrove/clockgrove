@@ -447,6 +447,16 @@ export function hasSay(
   );
 }
 
+/** The thing itself and all inside it, however deep. */
+export function withInside(
+  { entities }: Pick<OwnedWorld, "entities">,
+  thingId: string,
+): readonly string[] {
+  const along = new Set([thingId]);
+  for (const id of along) for (const inside of entitiesInside(entities, id)) along.add(inside);
+  return [...along];
+}
+
 /**
  * What passes when `from` hands `objectId` to `to`: the thing, and each thing inside it, that is by a
  * record or the pack's word the giver's own. What is only theirs because it was on them follows
@@ -460,10 +470,7 @@ export function passedAlong(
   to: Holder,
   by: "gift" | "trade",
 ): readonly OwnershipPass[] {
-  const moving = new Set<string>([objectId]);
-  for (const id of moving)
-    for (const inside of entitiesInside(state.entities, id)) moving.add(inside);
-  return [...moving].flatMap((id) => {
+  return withInside(state, objectId).flatMap((id) => {
     const found = ownerOf(state, policy, id);
     const own =
       found?.on === id &&
