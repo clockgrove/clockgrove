@@ -88,6 +88,7 @@ restarts only. PostgreSQL stores these rows, with the header in the partition's 
   | `lineage` | `lifecycle.lineage` | `objectId` |
   | `asset-binding` | `assetBindings` | `bindingId` |
   | `surface-carried` | `surfaces.carried` | `JSON.stringify([objectId, channel])` |
+  | `visitor` | `visitors` | `JSON.stringify([principalId, worldMembershipId, personaId])` |
 
 - One header row, `world`/`header`, holds the rest of the state, the tables its collections went
   to (`rowed`), and which of them a policy orders (`ordered`): those whose items are not in
@@ -175,7 +176,7 @@ by space, by the shelter they stand in (`locationId`) and by the container holdi
 bindings by the thing they bind, carried surface records by the thing carrying them, shelters with a
 declared cover by their space, carried records whose key may sort apart from them, food, water and shelters (`sought`), whatever a
 region's edit is checked against, whoever has still to cross a portal by that portal, things by the component ids an author gave them, whatever names a
-thing, individuals by name, and every made amount, actor, portal, plant, perishable and water holder. The row store tells them of every row it places, by building, a write or a
+thing, individuals by name, visitors by what they name, and every made amount, actor, portal, plant, perishable and water holder. The row store tells them of every row it places, by building, a write or a
 rollback, so they always agree with the rows. A write keeps its undo entry before the row is
 placed, so a write that fails part way is still put back by a rollback. Each lookup and each entry
 moved is counted.

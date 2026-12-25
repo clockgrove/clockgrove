@@ -9,18 +9,21 @@ import {
   executeWorldCommand,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  type RuntimeAuthorizationContext,
   rebuildActorCognition,
   recordWorldPerceptions,
   replayToSequence,
+  sensesOf,
   verifyPartitionReplay,
+  visitorsOf,
 } from "@clockgrove/application";
 import { decodeOpaqueId, FLASHBACK_BOUNDS } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import type { WorldState } from "@clockgrove/domain";
 import {
-  currentVisitorInventory,
-  currentVisitorSenses,
   PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
+  type PostgreSqlClient,
   PostgreSqlJournalRangeSource,
   PostgreSqlPerceptionStore,
   PostgreSqlSnapshotStore,
@@ -28,9 +31,8 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
-  replayVisitorAnchor,
-  scenePossessions,
-  sceneVisitorAnchor,
+  requireVisitor,
+  visitorHeard,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -71,6 +73,38 @@ afterAll(async () => {
     else process.env[sharedServerVariable] = inheritedServer;
   }
 });
+
+/** The visitors of a place's state replayed to one moment, for a caller who may still visit it. */
+async function visitorsAt(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Parameters<typeof visitorHeard>[2],
+  through: bigint,
+) {
+  await requireVisitor(client, authorization, scope);
+  let state: WorldState | undefined;
+  const artifacts = new PostgreSqlArtifactStore(client);
+  const history = sceneHistory(
+    client,
+    authorization,
+    scope,
+    undefined,
+    through,
+    through,
+    { describe: false, cues: [], artifacts },
+    (reached) => (state = reached),
+  );
+  for await (const entry of history) throw new Error(`unexpected history: ${entry}`);
+  if (state === undefined) throw new Error("no state");
+  const visitors = visitorsOf(state);
+  const visitor = { ...scope, principalId: authorization.principalId };
+  return {
+    anchor: visitors.body(visitor)?.spaceId,
+    senses: sensesOf(visitors, visitor),
+    possessions: visitors.held(),
+    inventory: visitors.heldBy([scope.personaId]).map(({ objectId }) => objectId),
+  };
+}
 
 async function observeAsReader({
   sql,
@@ -273,8 +307,8 @@ it("records only authorized visitor transitions and resumes the replayed lightho
     });
     const replay = (through: bigint) =>
       withClient(fixture.environment, (client) =>
-        replayVisitorAnchor(client, authorization, { ...target, ...route, ...identity }, through),
-      );
+        visitorsAt(client, authorization, { ...target, ...route, ...identity }, through),
+      ).then(({ anchor }) => anchor);
     expect(await replay(north.events[0]!.partitionSequence)).toBe("beacon.gallery");
     expect(await replay(tower.events[0]!.partitionSequence)).toBe("beacon.tower");
     await sql(
@@ -452,13 +486,12 @@ it("settles private hearings with the act and replays each listener at the reque
     const end = BigInt(await sql("SELECT max(partition_sequence) FROM clockgrove.events"));
     await withClient(fixture.environment, async (client) => {
       const scope = { ...target, ...route };
-      const read = (actor: typeof identity, through: bigint) =>
-        currentVisitorSenses(
-          client,
-          { ...authorization, principalId: actor.principalId },
-          { ...scope, ...actor },
-          through,
-        );
+      const read = async (actor: typeof identity, through: bigint) => {
+        const reader = { ...authorization, principalId: actor.principalId };
+        const { senses } = await visitorsAt(client, reader, { ...scope, ...actor }, through);
+        const heard = await visitorHeard(client, reader, { ...scope, ...actor }, through);
+        return { senses, soundChanges: heard.map(({ change }) => change) };
+      };
       const discoveries = [
         { kind: "discovered", personaId: "reader-persona", objectId: "beacon.axe-01" },
       ];
@@ -731,24 +764,16 @@ it("journals pickup, carrying and drop under the installed policies and replays 
         entry.state,
         decodeOpaqueId("beacon.gallery", "SpaceId"),
         policy,
-        await scenePossessions(client, authorization, scope, entry.event.partitionSequence),
+        (await visitorsAt(client, authorization, scope, entry.event.partitionSequence)).possessions,
       );
       expect(room?.entities.map((entity) => entity.id)).toEqual(["beacon.pilot"]);
       expect(
-        await currentVisitorInventory(
-          client,
-          authorization,
-          scope,
-          crossed.events[1]!.partitionSequence,
-        ),
+        (await visitorsAt(client, authorization, scope, crossed.events[1]!.partitionSequence))
+          .inventory,
       ).toEqual([objectId]);
       expect(
-        await currentVisitorInventory(
-          client,
-          authorization,
-          scope,
-          dropped.events[0]!.partitionSequence,
-        ),
+        (await visitorsAt(client, authorization, scope, dropped.events[0]!.partitionSequence))
+          .inventory,
       ).toEqual([]);
       const ports = {
         snapshots: new PostgreSqlSnapshotStore(client),
@@ -887,7 +912,7 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
     const { spaceId, partitionId } = route;
     const objectId = "beacon.hammer";
     const containerId = "beacon.chest";
-    await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-command','runtime:world-author'],
+    await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-command','runtime:world-observe','runtime:world-author'],
       privacy_ceiling='{"version":1,"allowedCategories":["public_scene","private_cognition"]}' WHERE principal_id='reader'`);
     await submit("join");
     const pick = await submit("pick", { kind: "pickup", objectId }, 0n);
@@ -900,7 +925,7 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
       ...identity,
       ...testPlayerCaller,
       roles: ["member"],
-      grants: ["runtime:world-command", "runtime:world-author"],
+      grants: ["runtime:world-command", "runtime:world-observe", "runtime:world-author"],
       correlationId: "preview",
       requestId: "preview",
       codeVersion: "test",
@@ -1015,13 +1040,13 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
       submit(key, input, revision, identity, ordinary, branch);
     const inventory = (id: typeof timelineId, through: bigint) =>
       withClient(fixture.environment, (client) =>
-        currentVisitorInventory(
+        visitorsAt(
           client,
           authorization,
           { ...target, ...route, ...identity, timelineId: id },
           through,
         ),
-      );
+      ).then(({ inventory }) => inventory);
     expect(
       (await preview("edit", { objectId, containerId }, 1n, "containment.put")).value,
     ).toMatchObject({ refusal: { check: "containment.possession" } });
@@ -1037,24 +1062,14 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
     const end = drop.events[0]!.partitionSequence;
     await withClient(fixture.environment, async (client) => {
       const scope = { ...target, ...route, ...identity, timelineId: branch };
-      expect(await sceneVisitorAnchor(client, authorization, scope, end)).toBe("beacon.hall");
-      expect(await scenePossessions(client, authorization, scope, cut)).toMatchObject([
+      expect((await visitorsAt(client, authorization, scope, end)).anchor).toBe("beacon.hall");
+      expect((await visitorsAt(client, authorization, scope, cut)).possessions).toMatchObject([
         { objectId, holder: { kind: "persona", personaId: identity.personaId } },
       ]);
     });
     expect(await inventory(branch, cut)).toEqual([objectId]);
     expect(await inventory(branch, end)).toEqual([]);
     expect(await inventory(timelineId, dropped.events[0]!.partitionSequence)).toEqual([]);
-    expect(
-      await withClient(fixture.environment, (client) =>
-        replayVisitorAnchor(
-          client,
-          authorization,
-          { ...target, ...route, ...identity, timelineId: branch },
-          end,
-        ),
-      ),
-    ).toBe("beacon.hall");
     expect((await submit("live-return", "south")).value).toMatchObject({
       visitorSpaceId: "beacon.hall",
     });

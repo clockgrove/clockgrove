@@ -4,7 +4,6 @@ import type {
   CarryingFact,
   decideVisitorAction,
   PerceivedCognition,
-  Possession,
   VisitorMap,
   VisitorSenses,
   WorldPerceptionPolicy,
@@ -88,7 +87,19 @@ export interface RecordedVisitorEvent {
   readonly payload?: unknown;
   readonly payloadHash?: string;
   readonly simulationTime?: bigint | string;
-  readonly attribution?: { readonly personaId?: string };
+  readonly attribution?: NonNullable<VisitorFactEvent["attribution"]>;
+}
+
+/** A recorded visitor event with what its facts need: whose it is, its id, and its verified payload. */
+export interface VisitorFactEvent {
+  readonly type: string;
+  readonly eventId?: string;
+  readonly payload?: unknown;
+  readonly payloadHash?: string;
+  readonly attribution?: Pick<
+    StoredEvent["attribution"],
+    "principalId" | "worldMembershipId" | "personaId"
+  >;
 }
 
 /** Who perceives a recorded act, on the state after it; `undefined` when nobody could. */
@@ -145,8 +156,14 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
   readonly replay?: Readonly<
     Record<string, (state: WorldState, payload: unknown) => WorldState | undefined>
   >;
-  /** Who a recorded event leaves holding a thing: nobody is `null`, another family's `undefined`. */
-  holder?(payload: Readonly<Record<string, unknown>>): Possession | null | undefined;
+  /**
+   * What a recorded event, by type, says of its visitor's body, or of who holds a thing and whether it
+   * burns; `undefined` when it is another family's. A live act folds these onto the state it made, and
+   * a replay after `replay`, so both write the same rows.
+   */
+  readonly facts?: Readonly<
+    Record<string, (state: WorldState, event: VisitorFactEvent) => WorldState | undefined>
+  >;
   /** How a recorded event is perceived after the fact; `null` leaves the event out whole. */
   recover?(event: RecordedVisitorEvent): PerceiveRecorded | null | undefined;
   /** The event as command and inspection surfaces carry it, for one whose content is private. */

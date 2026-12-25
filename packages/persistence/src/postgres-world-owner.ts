@@ -5,7 +5,12 @@ import type {
   RuntimeAuthorizationScope,
   TimelineClockPolicy,
 } from "@clockgrove/application";
-import { JournalRevisionConflictError, JournalRouteNotFoundError } from "@clockgrove/application";
+import {
+  JournalRevisionConflictError,
+  JournalRouteNotFoundError,
+  type VisitorLooker,
+  visitorView,
+} from "@clockgrove/application";
 import {
   decodeOpaqueId,
   type PartitionId,
@@ -17,12 +22,7 @@ import { DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-sc
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
-import {
-  currentVisitorSenses,
-  scenePossessions,
-  sceneVisitorAnchor,
-  withdrawnThings,
-} from "./postgres-visitors.js";
+import { visitorBrought, withdrawnThings } from "./postgres-visitors.js";
 import {
   clockPolicyOf,
   decodeLockedPartitionState,
@@ -509,16 +509,20 @@ export class PostgreSqlWorldOwnerReader {
     });
   }
 
-  /** Observe only the current member's visitor view at the same cut as the scene. */
-  async sceneVisitor(
+  /** The caller's visit as `read` holds it, and what was brought there; refused unless they may visit. */
+  async visitorView(
     authorization: RuntimeAuthorizationContext,
-    scope: Parameters<typeof currentVisitorSenses>[2],
-    through: bigint,
+    scope: Parameters<typeof visitorBrought>[2] & Pick<VisitorLooker, "watchesFrom">,
+    read: Pick<HydratedWorldOwner, "document" | "coveredHeadSequence">,
   ) {
-    const { senses } = await currentVisitorSenses(this.client, authorization, scope, through);
-    const anchor = await sceneVisitorAnchor(this.client, authorization, scope, through);
-    const possessions = await scenePossessions(this.client, authorization, scope, through);
-    return { senses, anchor, possessions };
+    const { principalId } = authorization;
+    const brought = await visitorBrought(
+      this.client,
+      authorization,
+      scope,
+      read.coveredHeadSequence,
+    );
+    return { ...visitorView(read.document.state, { ...scope, principalId }, brought), brought };
   }
 
   /** The installed pack's resources, or only those of one kind (`policies`, say). */

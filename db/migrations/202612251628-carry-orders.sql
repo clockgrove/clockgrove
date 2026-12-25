@@ -64,7 +64,9 @@ BEGIN
   SELECT x.head_sequence::text,
     CASE WHEN e.event_id IS NULL THEN NULL ELSE
       jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
-      || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
+      || CASE WHEN (e.event_type = 'visitor.sense' AND e.payload->>'kind' = 'light-changed')
+        OR e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
+        'VisitorTransition',
         'visitor.brought',
         'visitor.commons',
         'visitor.mobility',
@@ -184,7 +186,7 @@ BEGIN
         'wellbeing.integrated'
       ]) THEN jsonb_build_object('physical',jsonb_build_object(
         'commandId',e.command_id,'payload',e.payload,'payloadHash',e.payload_hash,'schemaVersion',e.schema_version,
-        'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = 'public_scene'
+        'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = e.privacy_class
           THEN convert_from(e.event_bytes,'UTF8') ELSE NULL END)) ELSE '{}'::jsonb END END
   FROM clockgrove.timeline_partitions x
   LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)

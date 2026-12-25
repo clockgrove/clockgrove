@@ -5,13 +5,13 @@ import {
   type HeardSound,
   heardStandingSounds,
   standingSoundHeard,
+  usesVisitorSenses,
+  type VisitorSenses,
   visitorDark,
 } from "@clockgrove/kernel";
-import { presentVisitors } from "@clockgrove/persistence";
+import { presentVisitors, type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
 import { seesVisitorsAt } from "../../scene-perceptions.js";
-import type { LookFamily, Standing } from "../family.js";
-
-type Senses = NonNullable<Standing["history"]>;
+import type { LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -26,7 +26,7 @@ declare module "../family.js" {
     /** Each of `sounds` by its description, never its id, with the exit a distant one comes through. */
     readonly heard: readonly HeardSound[];
     /** Each change names its sound, and the exit it was heard through, as `heard` does. */
-    readonly soundChanges: readonly (Senses["soundChanges"][number] & {
+    readonly soundChanges: readonly (VisitorHeard["change"] & {
       readonly sound?: string;
       readonly exit?: string;
     })[];
@@ -41,22 +41,15 @@ function heardIn(
   policy: Parameters<typeof heardStandingSounds>[0],
   spaceId: SpaceId,
   state: WorldState,
-  history: Senses,
-  changed: Standing["changed"],
+  senses: VisitorSenses,
+  changes: readonly VisitorHeard[],
 ) {
-  const heard = heardStandingSounds(
-    policy,
-    spaceId,
-    new Set(burningSpaces(state, history.senses)),
-    state,
-  );
+  const heard = heardStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses)), state);
   const declared = new Map(policy.standingSounds?.map((sound) => [sound.id, sound]));
   return {
     sounds: heard.map(({ text }) => text),
     heard,
-    soundChanges: history.soundChanges.map((change) => {
-      const hearing = changed.get(change.eventId);
-      if (hearing === undefined) return change;
+    soundChanges: changes.map(({ change, ...hearing }) => {
       const { soundId, spaceId: at } = hearing;
       const source = declared.get(soundId);
       const sound = source?.description;
@@ -78,11 +71,11 @@ function heardIn(
 
 export const sensingLookFamily: LookFamily<"sensing"> = {
   id: "sensing",
-  glanced: ({ history }) => history?.senses.burning ?? [],
+  glanced: ({ observer }) => observer.senses.burning,
   looks: [
     {
       order: 10,
-      async show({ client, authorization, visitor, head, state, resources, person, ...look }) {
+      async show({ client, authorization, visitor, state, resources, person, ...look }) {
         const { view, guest, sight } = look;
         // Only a shared guest's look lists who is here: a signed-in visitor's look keeps its
         // existing shape and never names another visitor's persona. The guest sees them only as a
@@ -93,15 +86,19 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
           !seesVisitorsAt(state, resources, view.spaceId, visitor.personaId)
         )
           return {};
-        const people = await presentVisitors(client, authorization, visitor, head, view.spaceId);
+        const people = await presentVisitors(client, authorization, visitor, sight.beside);
         return people.length > 0 ? { people: people.map(person) } : {};
       },
     },
     { order: 40, show: ({ watching }) => (watching ? { watching } : {}) },
     {
       order: 80,
-      show: ({ view, state, sight: { policy, history, changed } }) =>
-        history ? heardIn(policy, view.spaceId, state, history, changed) : {},
+      async show({ client, authorization, visitor, head, view, state, sight }) {
+        const { policy, observer } = sight;
+        if (!usesVisitorSenses(policy)) return {};
+        const changes = await visitorHeard(client, authorization, visitor, head);
+        return heardIn(policy, view.spaceId, state, observer.senses, changes);
+      },
     },
   ],
 };

@@ -2672,7 +2672,9 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.admit_preview_activity(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.admit_preview_activity(text,text,text) TO clockgrove_runtime;
 
--- Rule replay crosses private positions, never private content (issue 965 owner decision).
+-- Rule replay crosses private positions, never private content (issue 965 owner decision). Lighting a
+-- thing or putting it out is a fact of the thing (issue 2170), so that crosses whole; what a visitor
+-- found is theirs alone and stays a position.
 CREATE FUNCTION clockgrove.rule_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
 RETURNS TABLE(head text, entry jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -2691,7 +2693,9 @@ BEGIN
   SELECT x.head_sequence::text,
     CASE WHEN e.event_id IS NULL THEN NULL ELSE
       jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
-      || CASE WHEN e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
+      || CASE WHEN (e.event_type = 'visitor.sense' AND e.payload->>'kind' = 'light-changed')
+        OR e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
+        'VisitorTransition',
         'visitor.brought',
         'visitor.commons',
         'visitor.mobility',
@@ -2811,7 +2815,7 @@ BEGIN
         'wellbeing.integrated'
       ]) THEN jsonb_build_object('physical',jsonb_build_object(
         'commandId',e.command_id,'payload',e.payload,'payloadHash',e.payload_hash,'schemaVersion',e.schema_version,
-        'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = 'public_scene'
+        'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = e.privacy_class
           THEN convert_from(e.event_bytes,'UTF8') ELSE NULL END)) ELSE '{}'::jsonb END END
   FROM clockgrove.timeline_partitions x
   LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)
@@ -2824,9 +2828,9 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.rule_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.rule_replay_positions(text,text,text,text,bigint,bigint) TO clockgrove_runtime;
 
--- Perception recovery reads rule replay's positions plus the public_scene words characters perceive: visitor
--- media, a visitor's sounds and room speech (say, emote, a whisper to a character). A whisper to a persona stays a position
--- (#1894). Rule evaluation keeps reading rule_replay_positions, which never carries them.
+-- Rule replay's positions plus the public_scene words characters perceive: visitor media, a visitor's sounds
+-- and room speech (say, emote, a whisper to a character). A whisper to a persona stays a position (#1894), and
+-- so does what a visitor found. Rules that answer a perception read this.
 CREATE FUNCTION clockgrove.perception_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
 RETURNS TABLE(head text, entry jsonb)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -2845,3 +2849,22 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.perception_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.perception_replay_positions(text,text,text,text,bigint,bigint) TO clockgrove_runtime;
+
+-- Recovery alone also reads what a visitor found: a row of the state it compares by hash (issue 2170).
+CREATE FUNCTION clockgrove.recovery_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
+RETURNS TABLE(head text, entry jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT r.position_head, CASE WHEN e.event_id IS NULL THEN r.position_entry
+    ELSE r.position_entry || jsonb_build_object('physical',jsonb_build_object(
+      'commandId',e.command_id,'payload',e.payload,'payloadHash',e.payload_hash,'schemaVersion',e.schema_version,
+      'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = e.privacy_class
+        THEN convert_from(e.event_bytes,'UTF8') ELSE NULL END)) END
+  FROM clockgrove.perception_replay_positions(t, w, tl, p, first_sequence, last_sequence)
+    WITH ORDINALITY AS r(position_head, position_entry, position_order)
+  LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)
+    AND e.event_id = r.position_entry->>'eventId'
+    AND e.event_type = 'visitor.sense' AND e.payload->>'kind' = 'discovered'
+  ORDER BY r.position_order
+$$;
+REVOKE ALL ON FUNCTION clockgrove.recovery_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.recovery_replay_positions(text,text,text,text,bigint,bigint) TO clockgrove_runtime;

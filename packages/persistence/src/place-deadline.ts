@@ -38,29 +38,6 @@ export function passesOrder(
   return typeof targetTime !== "bigint" || nextAt <= targetTime;
 }
 
-/** When the next step of an order falls due, from a live partition's own orders. */
+/** When the next step of an order falls due, from a partition's own orders. */
 export const nextStepAt = (orders: LivePartition["head"]["orders"] = []): bigint | null =>
   leastDue(orders.map(({ nextAt }) => nextAt));
-
-/** The value of `name` in a canonical record node. */
-function field(node: unknown, name: string): unknown {
-  return Array.isArray(node) && Array.isArray(node[1])
-    ? (node[1] as unknown[]).find(
-        (entry): entry is [string, unknown] => Array.isArray(entry) && entry[0] === name,
-      )?.[1]
-    : undefined;
-}
-
-/** The same, from a partition's stored document. */
-export function nextOrderAt(document: unknown): bigint | null {
-  const orders = field(field(field(document, "header"), "state"), "orders");
-  if (!Array.isArray(orders) || !Array.isArray(orders[1])) return null;
-  return leastDue(
-    (orders[1] as unknown[]).map((order) => {
-      const next = field(order, "nextAt");
-      return Array.isArray(next) && next[0] === "bigint" && typeof next[1] === "string"
-        ? BigInt(next[1])
-        : null;
-    }),
-  );
-}
