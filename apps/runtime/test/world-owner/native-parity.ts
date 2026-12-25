@@ -638,6 +638,16 @@ function publicCommandLearned(authored: Rec, perCommand: Rec, plan: string): str
   return learned;
 }
 
+/** The document with only `plan` to run: another plan than main leaves main without a step. */
+function onlyPlan(document: Rec, plan: string | undefined): Rec {
+  if (plan === undefined) return document;
+  const { variants, equivalences: _equivalences, ...rest } = document;
+  const chosen = records(variants ?? [], "variants").filter(({ name }) => name === plan);
+  if (plan === "main") return { ...rest, assertions: [] };
+  if (chosen.length !== 1) throw new Error(`no plan ${plan}`);
+  return { ...rest, assertions: [], steps: [], variants: chosen };
+}
+
 /**
  * Runs every plan of `worlds/<pack>/<directory>/<scenario>` through the native owner and checks
  * each against the pure kernel's run of the same document.
@@ -647,6 +657,7 @@ export async function nativeScenarioParity(
   scenario: string,
   {
     directory = "scenarios",
+    plan,
     rules = false,
     publicCommandReads,
     onRoutineDecisions,
@@ -657,6 +668,8 @@ export async function nativeScenarioParity(
     compareDecisionsWithoutBeliefs = false,
   }: {
     readonly directory?: "scenarios" | "long-runs";
+    /** Runs and reports only this plan, without the assertions, which may compare plans. */
+    readonly plan?: string;
     readonly rules?: boolean;
     /** Plans whose public rule-split advances independently reread learned cognition. */
     readonly publicCommandReads?: readonly string[];
@@ -682,7 +695,7 @@ export async function nativeScenarioParity(
   // opt-out per world), and a document's `learning: "off"` has no native counterpart. The pure side
   // therefore runs such a document (the Wave 1 long runs, which opt out for their small-step-vs-
   // aggregate equivalence, not checked here) under the world's policy too, so both sides learn alike.
-  const { learning: declaredLearning, ...learning } = recorded as Rec;
+  const { learning: declaredLearning, ...learning } = onlyPlan(recorded as Rec, plan);
   const document: Rec = rules ? learning : { ...learning, rules: "off" };
   const publicFood = rules && `${pack}/${scenario}:main` === foodPublic.run;
   if (publicFood && records(document.variants ?? [], "variants").length)
@@ -849,7 +862,8 @@ export async function nativeScenarioParity(
     assert.deepEqual(failed, ["retry-refusal-code", "retry-refused"]);
     assert.ok(records(reference.assertions, "pure assertions").every((a) => a.passed));
   }
-  return [...drivers].map(([run, driver]) => {
+  const reported = [...drivers].filter(([run]) => plan === undefined || run === plan);
+  return reported.map(([run, driver]) => {
     const recorded = pureRecorded.get(run);
     const learning = learningRuns.get(run) ?? recorded;
     const expected = expectedLearned.get(run);

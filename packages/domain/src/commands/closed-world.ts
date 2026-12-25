@@ -49,6 +49,7 @@ const CREATES_RESOURCE: Readonly<Record<ContainmentCommandType, Refusal | null>>
   // Offers move nothing; a settled trade is two ordinary transfers.
   "trade.offer": null,
   "trade.accept": null,
+  "trade.decline": null,
   "trade.withdraw": null,
   "purchase.grant": null,
   "purchase.refund": null,

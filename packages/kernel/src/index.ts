@@ -98,6 +98,7 @@ export {
   type HolderLookup,
   type InView,
   mediumNeedsSight,
+  resolveVisitorParty,
   resolveVisitorSource,
   resolveVisitorTarget,
   type VisibleMediaScope,

@@ -52,6 +52,7 @@ import { MAX_EVENTS_PER_CALL, MAX_INPUTS_PER_CALL } from "./limits.js";
 import { isProcessCommandEvent } from "./processes.js";
 import { runWorld } from "./running.js";
 import { children, entitiesById, entityPath, removedEntityDisagreement } from "./things.js";
+import { isWorkEvent } from "./work.js";
 
 /** A movement or portal command, run by `runWorld` so it passes the world time like `world.advance`. */
 function runMovingCommand(
@@ -179,6 +180,7 @@ function movingEventAuthority(
   const mover = (subject.payload as { readonly objectId?: string }).objectId;
   const { events } = subject;
   const index = events.findIndex((event, at) => {
+    if (isWorkEvent(events, at)) return false;
     if (!WORLD_TIME_TYPES.includes(event.type)) return true;
     if (
       (event.type === "resource.transferred" ||
@@ -338,6 +340,11 @@ export function registerMovementChecks(
               released.set(id, set);
             }
           }
+          if (event.type === "plot.watered")
+            released.set(
+              event.payload.fromObjectId,
+              (released.get(event.payload.fromObjectId) ?? new Set<string>()).add("resource"),
+            );
           if (event.type === "social.promise-kept")
             for (const id of withContents(
               initial.entities,

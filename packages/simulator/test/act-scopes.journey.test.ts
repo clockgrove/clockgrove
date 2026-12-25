@@ -495,6 +495,122 @@ it("reads no room of someone an act only names", () => {
   const { actorId: _actor, ...payload } = events[0]!.payload as { actorId?: string };
   const state = { trades: [{ ...payload, ...corwin }] };
   kept({ ...change, state }, "trade.withdraw", { ...corwin, tradeId: "swap" });
+  // Zeb's offer turned down, and one made to a visitor whose bed is in that room.
+  const zebs = { ...payload, actorId: "wick.zeb", toActorId: "wick.corwin" };
+  const { events: no } = kept({ ...change, state: { trades: [zebs] } }, "trade.decline", {
+    ...corwin,
+    tradeId: "swap",
+  });
+  expect(no.map(({ type }) => type)).toEqual(["trade.declined"]);
+  const { toActorId: _to, ...unnamed } = offer;
+  const { access } = kept(
+    {
+      things: (near) =>
+        near.map((made) => (/-green-1$/u.test(made.objectId) ? sent(made, "far-0") : made)),
+      state: visited(),
+    },
+    "trade.offer",
+    {
+      ...unnamed,
+      toPersonaId: "ada",
+      want: { kind: "water", objectId: "wick.can-green-1", quantity: 1 },
+    },
+  );
+  const read = access!.reads.filter(([table, id]) => table === "thing" && /-green-1$/u.test(id));
+  expect(read).toEqual([
+    ["thing", "wick.can-green-1"],
+    ["thing", "wick.crop-green-1"],
+  ]);
+});
+
+/** The first open bed held by a visitor, ada, who lets Tamsin help. */
+const visited = () => ({
+  plots: born.plots!.map((entry) =>
+    entry.plotId === "wick.plot-green-1"
+      ? {
+          ...entry,
+          holderPersonaId: "ada",
+          grants: [{ actorId: "wick.tamsin", uses: ["harvest"] }],
+        }
+      : entry,
+  ),
+});
+
+it("lives a resident's working morning on the rooms of those who decide, as the whole world does", () => {
+  const { work, ...utility } = pack.policy.utility!;
+  const asks = (tradeId: string, toActorId: string, mine: string, quantity: number) => ({
+    tradeId,
+    personaId: "ada",
+    give: { kind: "food", objectId: "wick.basket-green-1", quantity: 1 },
+    receiveObjectId: "wick.can-green-1",
+    toActorId,
+    want: { kind: "water", objectId: mine, quantity },
+  });
+  const change = {
+    // Zeb lives elsewhere, and is offered what he cannot take from there. Sorrel has no food.
+    things: (near: Things) =>
+      near.map((made) =>
+        /zeb/u.test(made.objectId)
+          ? sent(made, "zebs")
+          : made.objectId === "wick.basket-sorrel"
+            ? ({ ...made, resource: { kind: "food", quantity: 0 } } as WorldEntity)
+            : made,
+      ),
+    // A resident's work is in its room: it reads no food elsewhere, however much there is.
+    far: (made: WorldEntity) =>
+      ({ ...made, resource: { kind: "food", quantity: 1 } }) as WorldEntity,
+    // The market is held in the day's first half hour, and Sorrel does nothing but trade.
+    policy: {
+      utility: {
+        ...utility,
+        work: {
+          ...work!,
+          market: { startMs: 6n * HOUR, endMs: 6n * HOUR + HOUR / 2n },
+          residents: work!.residents.map((resident) =>
+            resident.actorId === "wick.sorrel"
+              ? { actorId: resident.actorId, tasks: ["trade"] }
+              : resident,
+          ),
+        },
+      },
+    },
+    state: {
+      ...visited(),
+      trades: [
+        asks("a", "wick.corwin", can!, 1),
+        asks("b", "wick.dellis", "wick.can-dellis", 9),
+        asks("c", "wick.zeb", "wick.can-zeb", 1),
+      ],
+    },
+  };
+  const morning = { targetTime: 6n * HOUR + (3n * HOUR) / 4n, maxInputs: 1_024, maxEvents: 4_096 };
+  const { events, steps } = kept(change, "world.advance", morning);
+  expect(steps).toContainEqual(["materialized", 0]);
+  const did = events.map(({ type, payload, attribution }) => {
+    const { tradeId, toObjectId } = payload as { tradeId?: string; toObjectId?: string };
+    return [type, toObjectId ?? tradeId?.slice(0, 14), attribution.effectiveActorId].join(" ");
+  });
+  expect(did).toEqual(
+    expect.arrayContaining([
+      "trade.settled a wick.corwin",
+      "trade.declined b wick.dellis",
+      "trade.declined c wick.zeb",
+      "trade.offered resident-offer wick.sorrel",
+      "resource.transferred wick.basket-green-1 wick.tamsin",
+      "resource.transferred wick.larder wick.bettany",
+      "resource.transferred wick.can-bettany wick.bettany",
+      "plot.watered  wick.bettany",
+    ]),
+  );
+  // The recorded morning leads there too, no event of it on the whole world.
+  let state = village(SIZES[0], change);
+  const live = LiveWorld.from(state);
+  for (const event of events) {
+    live.replay(event);
+    state = reduceWorldEvent(state, event);
+  }
+  expect(live.steps().materialized).toBe(0);
+  expect(live.stateHash).toBe(worldStateFingerprint(state));
 });
 
 it("reads the room of no one a step stops before", () => {
@@ -649,18 +765,20 @@ it("settles an encounter under the shelter that covers where it sends someone", 
   expect(world.live.thing(playerId!)).toMatchObject({ pose, locationId: "roof" });
 });
 
-it("records every food, water and shelter in the world with a decision", () => {
+it("records every food, water and shelter in the world with a decision of someone with no working day", () => {
+  const { work: _work, ...utility } = pack.policy.utility!;
+  const policy = { utility };
   const far = (made: WorldEntity) =>
     ({ ...made, resource: { kind: "food", quantity: 1 } }) as WorldEntity;
   const step = { targetTime: born.simulationTime + 1n, maxInputs: 1, maxEvents: 4_096 };
   // Their ids are kept in order, so a decision sorts only the others, however many are sought.
   const sorted = [256, 512].map((size) => {
-    const { outcome, steps } = run(opened(size, { far }), "one", "world.advance", 1, step);
+    const { outcome, steps } = run(opened(size, { far, policy }), "one", "world.advance", 1, step);
     expect(outcome.ok).toBe(true);
     return new Map(steps).get("sorted");
   });
   expect(sorted[1]).toBe(sorted[0]);
-  const world = opened(256, { far });
+  const world = opened(256, { far, policy });
   const sought = world.live.state.entities
     .filter(
       ({ resource, shelter }) =>

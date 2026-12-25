@@ -58,6 +58,7 @@ import {
   type UtilityPolicy,
 } from "./utility/utility.js";
 import type { WellbeingPolicy, WellbeingState } from "./wellbeing/wellbeing.js";
+import type { WorkPolicy } from "./work.js";
 import {
   createWorldState,
   useConditionSchema,
@@ -948,6 +949,7 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       "familySafety",
       "scaleExpectationByNeed",
       "wants",
+      "work",
     ],
   );
   version(raw, path);
@@ -974,6 +976,7 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       ? {}
       : { familySafety: familySafety(raw.familySafety, `${path}.familySafety`) }),
     ...(raw.wants === undefined ? {} : { wants: list(raw.wants, `${path}.wants`, thingWant) }),
+    ...(raw.work === undefined ? {} : { work: workPolicy(raw.work, `${path}.work`) }),
     ...(raw.repertoire === undefined
       ? {}
       : { repertoire: routineRepertoire(raw.repertoire, `${path}.repertoire`) }),
@@ -986,6 +989,26 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
           decisionPoints: decisionPointsDeclaration(raw.decisionPoints, `${path}.decisionPoints`),
         }),
   };
+}
+
+/** Reads the durations and times of day; `validateWorkPolicy` checks everything else. */
+function workPolicy(input: unknown, path: string): WorkPolicy {
+  const raw = input as Record<string, unknown>;
+  if (raw === null || typeof raw !== "object") fail(path, "expected an object");
+  const span = (value: unknown, at: string) => {
+    const entry = object(value, ["startMs", "endMs"], at);
+    return {
+      startMs: decimal(entry.startMs, `${at}.startMs`),
+      endMs: decimal(entry.endMs, `${at}.endMs`),
+    };
+  };
+  return {
+    ...raw,
+    hours: span(raw.hours, `${path}.hours`),
+    turnMs: decimal(raw.turnMs, `${path}.turnMs`),
+    restMs: decimal(raw.restMs, `${path}.restMs`),
+    ...(raw.market === undefined ? {} : { market: span(raw.market, `${path}.market`) }),
+  } as WorkPolicy;
 }
 
 function familySafety(input: unknown, path: string): NonNullable<UtilityPolicy["familySafety"]> {

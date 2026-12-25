@@ -14,13 +14,15 @@ const gatewayUrl = new URL("../../model-gateway/src/index.ts", import.meta.url).
 const fixturePack = path.join(root, "worlds/fixture/reference");
 
 // Each span is simulated once for the file, started now so it overlaps the CLI's own process.
-const simulated = (spanMs: bigint) => {
-  const run = import(runnerUrl).then(({ simulate }) => simulate(fixturePack, spanMs));
+const simulated = (pack: string, spanMs: bigint) => {
+  const run = import(runnerUrl).then(({ simulate }) => simulate(pack, spanMs));
   run.catch(() => undefined);
   return () => run;
 };
 // 36 hours hold every case the margin tests need (a tie, a single candidate, a believed target).
-const simulateSpan = simulated(129600000n);
+const simulateSpan = simulated(fixturePack, 129600000n);
+// The fixture's residents have no declared work; Wickerfold's growers start theirs at six.
+const simulateWorkday = simulated(path.join(root, "worlds/wickerfold"), 21600001n);
 
 interface Margin {
   readonly gap: string;
@@ -390,12 +392,13 @@ it("charges an unknown cost against the point's spend budget and reports a share
 });
 
 it("states a scale for every feature the native scorer records", async () => {
-  const simulation = await simulateSpan();
+  const simulations = await Promise.all([simulateSpan(), simulateWorkday()]);
   const names = new Set<string>(
-    simulation.subjects.flatMap(
-      (subject: { trace: { candidates: { features: Record<string, bigint> }[] } }) =>
+    simulations
+      .flatMap((simulation) => simulation.subjects)
+      .flatMap((subject: { trace: { candidates: { features: Record<string, bigint> }[] } }) =>
         subject.trace.candidates.flatMap((candidate) => Object.keys(candidate.features)),
-    ),
+      ),
   );
   const registered = Object.keys(UTILITY_FEATURE_SCALES);
   expect([...names].sort()).toEqual(registered.sort());

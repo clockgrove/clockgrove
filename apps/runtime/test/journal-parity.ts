@@ -456,7 +456,7 @@ export class ParityCluster {
 
   /**
    * Runs every plan of a committed scenario (`worlds/<pack>/scenarios` or `long-runs`) through the
-   * Journal and checks each against the pure run, which for a committed scenario must match its reference.
+   * Journal and checks each against its committed reference, or a pure run when it is summarised or a long run.
    */
   async scenario(
     pack: string,
@@ -471,10 +471,11 @@ export class ParityCluster {
     // Clone first: the cluster's deadline bounds its psql calls, and a long-run's pure run comes next.
     const databases = new Map<string, string>();
     for (const run of runs) databases.set(run, await this.clone(world.template));
-    const references =
-      directory === "scenarios"
-        ? await this.goldenReference(pack, scenario)
-        : await pureReference(world, document);
+    // The reference of a summarised recording keeps no parity hashes, so a pure run gives them.
+    const golden = directory === "scenarios" && (document as Rec).recording !== "summarised";
+    const references = golden
+      ? await this.goldenReference(pack, scenario)
+      : await pureReference(world, document);
     const drivers = new Map<string, JournalDriver>();
     let ran: Awaited<ReturnType<typeof runScenario>>;
     try {
@@ -517,7 +518,7 @@ export class ParityCluster {
         pack,
         scenario,
         run,
-        reference: directory === "scenarios" ? "golden" : "pure",
+        reference: golden ? "golden" : "pure",
         checks,
         passed: checks.every((entry) => entry.passed),
         kernelCalls: drivers.get(run)!.calls,

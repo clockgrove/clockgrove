@@ -40,6 +40,7 @@ export const UTILITY_FEATURE_SCALES: Readonly<Record<string, UtilityFeatureScale
     max: 20000n,
     meaning: "urgency; 10000 while comfortable, rising as health falls while uncomfortable",
   }),
+  taskNeed: share("candidate", "how much a task of the resident's day matters now"),
   travelMs: Object.freeze({
     unit: "milliseconds",
     level: "candidate",

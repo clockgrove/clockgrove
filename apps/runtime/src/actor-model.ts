@@ -453,7 +453,7 @@ function listScene(
   let listed = 0;
   // Decision (issue 354): the omission note is at most 64 bytes, kept inside the digest bound.
   const room = SCENE_DIGEST_OCTETS - 64;
-  // The open offers made to this actor, which only its own trade.accept answers.
+  // The open offers made to this actor, which only its own trade.accept or trade.decline answers.
   for (const offer of state.trades ?? []) {
     if (focus.actorId === undefined || !("toActorId" in offer) || offer.toActorId !== focus.actorId)
       continue;
@@ -535,7 +535,9 @@ function commandFieldHint(type: string): string {
     return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>,"placeId":<place object id; only with is-at>`;
   const schemas: Readonly<Record<string, z.ZodReadonly<z.ZodObject>>> = {
     ...CONTAINMENT_PAYLOAD_SCHEMAS,
+    "trade.offer": TRADE_PAYLOAD_SCHEMAS["trade.offer"].unwrap().options[0].readonly(),
     "trade.accept": TRADE_PAYLOAD_SCHEMAS["trade.accept"],
+    "trade.decline": TRADE_PAYLOAD_SCHEMAS["trade.decline"],
     "trade.withdraw": TRADE_PAYLOAD_SCHEMAS["trade.withdraw"],
   };
   const schema = Object.hasOwn(schemas, type) ? schemas[type] : undefined;
@@ -1081,6 +1083,7 @@ export function actorWorldCommand(
             call.type === "social.refuse" ||
             call.type === "social.demonstrate" ||
             call.type === "trade.accept" ||
+            call.type === "trade.decline" ||
             call.type === "trade.withdraw" ||
             call.type === "plot.grant" ||
             call.type === "plot.clear" ||

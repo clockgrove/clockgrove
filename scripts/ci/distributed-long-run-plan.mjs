@@ -31,7 +31,8 @@ const packs = [
   "tallowmere",
   "wickerfold",
 ];
-const others = packs.filter((name) => name !== "fixture/reference");
+// Wickerfold's growers work through every simulated day, so its runs have runners of their own (PR 2218).
+const others = packs.filter((name) => name !== "fixture/reference" && name !== "wickerfold");
 export const parents = {
   "native-reference-golden": [[native, "runs every fixture/reference scenario natively"]],
   "native-reference-rule": [[native, "runs the fixture/reference rule scenarios natively"]],
@@ -41,7 +42,7 @@ export const parents = {
   "other-native": [
     ...others.flatMap((pack) => [
       [native, `runs every ${pack} scenario natively`],
-      ...(pack === "routine-household" || pack === "tallowmere" || pack === "wickerfold"
+      ...(pack === "routine-household" || pack === "tallowmere"
         ? []
         : [[native, `runs the ${pack} rule scenarios natively`]]),
       [autonomous, `owns bounded ${pack} native process and disposable PostgreSQL`],
@@ -50,6 +51,14 @@ export const parents = {
     [native, "runs differential perception natively under the scenario policy"],
     [native, "runs the food public commands natively"],
     [native, "runs the stale snack decisions natively"],
+  ],
+  wickerfold: [
+    [native, "runs every wickerfold scenario natively"],
+    [autonomous, "owns bounded wickerfold native process and disposable PostgreSQL"],
+  ],
+  "wickerfold-soak": [
+    [native, "runs the wickerfold soak's main plan natively"],
+    [native, "runs the wickerfold soak's aggregate plan natively"],
   ],
   journal: [
     [journal, "matches the golden for every committed scenario and variant"],
@@ -209,7 +218,9 @@ export async function coveragePlan(root) {
     const goldens = files.filter((f) => f.endsWith(".json") && !f.endsWith(".actual.json"));
     if (!goldens.length) continue;
     const ref = pack === "fixture/reference";
-    const goldenLane = ref ? "native-reference-golden" : "other-native";
+    const village = pack === "wickerfold";
+    const goldenLane = ref ? "native-reference-golden" : village ? "wickerfold" : "other-native";
+    const soakLane = village ? "wickerfold-soak" : goldenLane;
     for (const file of goldens) {
       const scenario = file.slice(0, -5);
       const base = `${pack}/${scenario}`;
@@ -242,7 +253,7 @@ export async function coveragePlan(root) {
               : null;
         if (controls.has(base)) plan[goldenLane].native[`rules-off control ${key}`] = null;
         if (!ref || !omitted.has(scenario)) {
-          plan[ref ? "autonomous-reference" : "other-native"].autonomous.push(
+          plan[ref ? "autonomous-reference" : goldenLane].autonomous.push(
             ...modes.map((mode) => `${key}:${mode}`),
           );
         }
@@ -254,7 +265,7 @@ export async function coveragePlan(root) {
     );
     for (const run of ["main", ...(soak.variants ?? []).map(({ name }) => name)]) {
       const key = `${pack}/long-run-30-days:${run}`;
-      plan[goldenLane].native[`parity ${key}`] = null;
+      plan[soakLane].native[`parity ${key}`] = null;
       if (pack === "fixture" || ref) plan.journal.journal[`long-runs:${key}`] = null;
     }
   }
