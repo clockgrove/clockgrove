@@ -1,12 +1,12 @@
 // test-tier: 0
 // test-seconds: 0.2
-// test-claim: A resident believes what it saw or heard a visitor do to what is another's: who took it
-//   in the light, into a hand or a bag, only that something broke in the dark; a replay of the journal
-//   believes the same, wherever in a trade it stops; what a character does when asked is its own deed,
-//   and food or a bandage given to someone is a kindness, and no return when it was theirs; and it
-//   perceives every thing a visitor picks up, puts down or puts away where a visitor there would,
-//   by the light the act leaves, a
-//   rule tells each act from the others, and only a deed is remembered
+// test-claim: A resident believes what it saw or heard a visitor do to what is another's: who took
+//   it in the light, into a hand or a bag, only that something broke in the dark; a replay of the
+//   journal believes the same, wherever in a trade it stops; what a character does when asked is
+//   its own deed, and food or a bandage given to someone is a kindness, and no return when it was
+//   theirs; and it perceives every thing a visitor picks up, puts down or puts away where a visitor
+//   there would, by the light the act leaves, a rule tells each act from the others, and only a
+//   deed is remembered
 
 import type { PrincipalId, SpaceId, StreamId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState, madeAmountId, type WorldState } from "@clockgrove/domain";
