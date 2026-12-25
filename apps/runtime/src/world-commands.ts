@@ -168,6 +168,7 @@ import {
   type RuntimeScope,
 } from "./types.js";
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
+import { readVisitorLeft } from "./visitor-left.js";
 import { readVisitorPlot, type VisitorPlotQuery } from "./visitor-plot.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
 import {
@@ -809,6 +810,26 @@ export class PostgreSqlCommandOwner {
         personaName: (id) => publicVisitor(id).name,
       },
       query,
+    );
+  }
+
+  /** Who left the photo, recording or film a visitor names, and when (`shared_who_left`). */
+  async visitorLeft(scope: RuntimeScope, context: TrustedExecutionContext, target: string) {
+    const read = await this.visitorRead(scope, context);
+    const { authorization, state, resources, visitor } = read;
+    return readVisitorLeft(
+      this.client,
+      {
+        authorization,
+        visitor,
+        head: state.coveredHeadSequence,
+        state: state.document.state,
+        resources,
+        personaId: visitor.personaId,
+        sight: await this.visitorSight(read),
+        person: publicVisitor,
+      },
+      target,
     );
   }
 

@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 3
-// test-claim: A journaled food offer reaches the memory embedder with the scene sentence and
-//   installed labels
+// test-claim: A journaled food offer or act on a belief reaches the memory embedder with the scene
+//   sentence and installed labels
 
 import { encodeCanonicalNode } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -45,6 +45,19 @@ it("embeds the food offer sentence with the visiting pilot and larder named by l
           "beacon.hammer",
           "beacon.pilot",
           { objectId: "beacon.hammer", containerId: "beacon.pilot" },
+        ],
+        [
+          5,
+          "belief.acted",
+          "beacon.pilot",
+          "beacon.larder",
+          {
+            actorId: "beacon.pilot",
+            act: "take-thing",
+            objectId: "beacon.hammer",
+            placeId: "beacon.larder",
+            outcome: "taken",
+          },
         ],
       ] as const) {
         const kernelEvent = encodeCanonicalNode({ type, payload });
@@ -97,7 +110,7 @@ it("embeds the food offer sentence with the visiting pilot and larder named by l
         adapter.route.alias,
         adapter.route.version,
       );
-      for (const type of ["resource.offered", "containment.removed"]) {
+      for (const type of ["resource.offered", "containment.removed", "belief.acted"]) {
         const item = pending.find((candidate) => candidate.sourceId === `episode-${type}`);
         expect(item).toBeDefined();
         expect(
@@ -112,6 +125,7 @@ it("embeds the food offer sentence with the visiting pilot and larder named by l
       expect(inputs).toEqual([
         "episode: Food was offered at Larder. Pilot and Larder in Chart gallery.",
         "episode: Pilot drops Hammer. A claw hammer with a worn ash handle. Hammer and Pilot in Chart gallery.",
+        "episode: Pilot took something at Larder. Pilot and Larder in Chart gallery.",
       ]);
     });
   });

@@ -22,7 +22,12 @@ export interface PerceivedRuleEvent extends RuleTransitionEvent {
 
 /** Whoever acted and whatever was acted on in a world event. */
 export function kernelEventAbout(event: WorldEvent): readonly string[] {
-  return (["actor", "target"] as const).flatMap((role) => worldEventRole(event, role) ?? []);
+  const roles = (["actor", "target"] as const).flatMap((role) => worldEventRole(event, role) ?? []);
+  // Its target is the place, so the thing that was taken or put there is named beside it.
+  return event.type === "belief.acted" &&
+    (event.payload.outcome === "taken" || event.payload.outcome === "put")
+    ? [...roles, event.payload.objectId]
+    : roles;
 }
 
 /**

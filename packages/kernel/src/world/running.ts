@@ -14,6 +14,7 @@ import {
   deriveEnvironmentState,
   dueSurfaceCrossings,
   expectedCrossings,
+  isBeliefAct,
   isRegionCrossing,
   lifecycleForKind,
   type MovementRecord,
@@ -33,6 +34,7 @@ import {
   removableLifecycleDead,
   type SurfaceRainHold,
   type SurfaceRainSettlement,
+  sameCoordinates,
   shelterMatches,
   surfaceRainHold,
   type WorldEntity,
@@ -98,6 +100,7 @@ import {
 import { isProtectiveFamilyRefuge, rainProtectionOf } from "../systems/utility/score.js";
 import { createWellbeingSystem } from "../systems/wellbeing/index.js";
 import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
+import { beliefActAt } from "./belief-acts.js";
 import { FIRST_DUE_CHECK, PASSED_TIME_CHECK, PASSED_TIME_VERSION } from "./checks.js";
 import {
   ecologyHolders,
@@ -663,9 +666,12 @@ export function runWorld(
     readonly relieve?: { readonly need: "hunger" | "thirst"; readonly value: number };
     readonly location?: string | null;
     readonly comfort?: Derived;
+    /** The act on a belief the actor came to do (`beliefActAt`): one event, whatever comes of it. */
+    readonly acts?: true;
   }
   const arrivalEventCount = (plan: ArrivalPlan): number =>
     (plan.location === undefined ? 0 : 1) +
+    (plan.acts === undefined ? 0 : 1) +
     (plan.consume === undefined ? 0 : 2) +
     (plan.comfort === undefined ? 0 : 1);
   /**
@@ -710,6 +716,7 @@ export function runWorld(
             ? target.objectId
             : was;
     const located = location === was ? {} : { location };
+    if (isBeliefAct(selectedKind)) return { ...located, acts: true };
     const resource = target.resource;
     if (
       !ROUTINE_REPERTOIRE_KINDS.some((kind) => kind === selectedKind) &&
@@ -904,6 +911,14 @@ export function runWorld(
           planId,
         }),
       );
+    if (plan.acts)
+      emit(
+        event(
+          "belief.acted",
+          at,
+          beliefActAt(current(), currentActorOf(objectId as ObjectId), planId, input.outOfReach),
+        ),
+      );
     if (plan.consume !== undefined && plan.relieve !== undefined) {
       emit(
         event("resource.consumed", at, {
@@ -999,6 +1014,15 @@ export function runWorld(
       return { steps, links };
     const planId = `plan:${actor.objectId}@${t}`;
     const position = actorPosition(actor, t);
+    // An act on a belief is done once where it is done: done again on the same belief revision, it
+    // could only come out the same way.
+    if (
+      isBeliefAct(selected.kind) &&
+      prior === undefined &&
+      sameAction(selected, priorAction) &&
+      sameCoordinates(position, target.pose.coordinates)
+    )
+      return { steps, links };
     if (
       reachedInPlace(
         actor,

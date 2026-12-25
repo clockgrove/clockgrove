@@ -18,6 +18,7 @@ import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
 import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./input.js";
 import { executeWorldKernel } from "./nested.js";
 import { immediateCommandResult, physicalEmitter } from "./results.js";
+import { containmentPath, entitiesById } from "./things.js";
 
 /** An installed room a character can walk into: the frame it is laid out on and its open ways out. */
 export interface CharacterRoom {
@@ -128,15 +129,27 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
     return refuse("payload.toSpaceId");
   let { schedules } = input;
   const scheduleMutations = [];
-  if (actor.movement?.status === "active") {
+  // Its own walk ends, and so does that of whoever is walking to something it takes along.
+  const byId = entitiesById(state.entities);
+  const walkers = state.entities.filter(
+    (entity) =>
+      entity.movement?.status === "active" &&
+      (entity === actor ||
+        containmentPath(byId, entity.selectedAction?.targetObjectId ?? "").includes(objectId)),
+  );
+  for (const walker of walkers) {
+    const working = context.workingState();
     const stopped = executeWorldKernel({
       ...input,
+      partition: { ...input.partition, revision: working.revision, state: working },
+      schedules,
       input: {
         kind: "command",
         command: {
           ...command,
+          expected: { partitionRevision: working.revision },
           type: "movement.interrupt",
-          payload: { schemaVersion: 1, objectId, at: state.simulationTime },
+          payload: { schemaVersion: 1, objectId: walker.objectId, at: state.simulationTime },
         },
       },
     });

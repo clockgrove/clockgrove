@@ -129,7 +129,13 @@ export async function runWorldCommand(
       : undefined;
   const learning =
     request.clockCommand === undefined && (learners.length > 0 || lead)
-      ? { actorIds: learners, ...(lead ? { lead } : {}) }
+      ? {
+          actorIds: learners,
+          ...(behavior?.policy?.utility?.wants && visit === undefined
+            ? { possessions: true as const }
+            : {}),
+          ...(lead ? { lead } : {}),
+        }
       : undefined;
   const pick =
     ports.utilityRun && ports.journal.recordUtilityAnswer && behavior?.policy.utility

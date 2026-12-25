@@ -48,6 +48,7 @@ export function perceptionStateAtEvent(state: WorldState, type: string): unknown
     type !== "visitor.use" &&
     type !== "visitor.media" &&
     type !== "lifecycle.died" &&
+    type !== "belief.acted" &&
     type !== "social.told" &&
     type !== "social.taught" &&
     type !== "social.demonstrated" &&

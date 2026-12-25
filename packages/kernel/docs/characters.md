@@ -49,7 +49,7 @@ not perceive from where it was, or missed for want of attention.
 A rule may name any other catalogued command. Each runs as the character. A character that is gone,
 dead or carried is refused every `character` command. `character.go` crosses one room. It uses the ways of the
 visitor policy, without closed rooms and ways that take two people. It ends the walk the character is on and records
-`character.left`, then `character.arrived`. Others perceive all four `character` events, and may answer them.
+`character.left`, then `character.arrived`. What it carries goes too; whoever was heading there stops. Others perceive all four `character` events.
 Clients cannot submit `character` commands.
 
 ## Exchanges

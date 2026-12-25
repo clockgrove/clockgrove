@@ -4,7 +4,7 @@ Where the pack's [bringing rules](../../../packages/world-pack-sdk/docs/visitors
 allow it and the world has a [media desk](../media-desk.md), hosted or in `pnpm dev:world`, a player
 brings their own photo or recording into their game. The desk's routes are the shared world's
 ([Routes](../media-desk.md#routes)) at `POST /v1/private-games/{gameId}/media/{route}`, `route` being
-`status`, `consent`, `ticket`, `report`, `receipt`, `collect`, `link` or `erase`, with the same
+`status`, `consent`, `ticket`, `report`, `receipt`, `collect`, `open`, `file` or `erase`, with the same
 bodies without the four scope ids: `{"version": 1, …}`. Over `/mcp` they are `game_media`,
 `game_media_page`, `game_media_bring` and `game_media_delete`. A world without a desk answers 503
 `media_desk_off`. Caves and expeditions take nothing in, so they give no ticket.
@@ -15,11 +15,27 @@ game. The rules' `perVisitor` and `worldTotal` count within that game.
 `act` with `{"kind": "bring", "item"}`, `item` being the caller's own item that passed, puts the
 new thing in their hands, at the cost of a [turn](../../world-and-play.md#words-with-no-special-meaning). It is then carried, hidden, put down and given
 like any other. Another's item, or an unknown or deleted one, is refused `absent`; one already in
-the game `unavailable`. `{"kind": "play", "objectId"}` shows the photograph or plays the recording
-to everyone there. The answer has `media: {objectId, medium, mediaId, words?}` and the others' feed
-`{kind: "media", person, text, medium, mediaId, words?}`. Refusals: `not-media`, `too-dark`,
-`unplayable`, `no-player`. A character there may later quote the words when it
+the game `unavailable`. `{"kind": "play", "objectId"}` shows or plays
+it to everyone there, as it does the photographs, recordings and films the pack's author put in the
+game. The answer has `media: {objectId, medium, mediaId?, words?, assetId?}` and the others' feed
+`{kind: "media", person, text, medium, mediaId?, words?, assetId?}`: `mediaId` for a brought one,
+`assetId` for the author's, only to a player granted that media kind. Refusals: `not-media`,
+`too-dark`, `unplayable`, `no-player`. A character there may later quote the words when it
 [talks](../../../packages/simulator/docs/private-game.md#brought-photos-and-recordings).
+
+**Open it.** `POST …/media/open` with `thing`, `presents?` and `pass?` answers as the shared world's
+[`open`](../media-desk.md#opening-it), all the words included, while the caller's own last act is the
+play of that thing, else 404 `media_not_opened`. A brought thing's `mediaId` as `thing`
+gets the words of any play of the caller's own. It gives `file` only for that last act, with the `pass` the
+play's `media` gave, which lasts five minutes. Another's file opens only while its bringer's yes is
+to the notice as it stands. `POST …/media/file` gives the file itself to the same request, or to one
+with the caller's own `item` in place of `thing` and `pass`, each time decided anew.
+`act` over `/mcp` asks both and adds the answer to `media`, with the picture or sound in its own answer;
+a repeated `key` gets all the words still, or none once the item is deleted.
+
+**Who left it.** `GET /why?left=ID`, or `why` with `thing` over `/mcp`, `ID` being the thing's id in
+the caller's look: `{thing, by, turn, text, causes}` from the journal's acts still in play, `by` null
+where the author put it. A thing out of reach is refused `unknown-target`, any other thing `not-media`.
 
 The game's store keeps the words apart from the journal and adds them, cut to 4,000 characters, as
 an answer leaves. The journal, kept answers and call records hold only the ids, who brought it,
@@ -56,4 +72,4 @@ which item the ticket gave. The Durable Object's alarm does this hosted; the run
 An item has one owner, so the world owner's copy of a game something was brought into answers 409
 `media-brought`.
 
-[word-budget]: # (608)
+[word-budget]: # (840)

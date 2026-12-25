@@ -156,7 +156,12 @@ export function reduceCharacterEvent(
       return {
         ...kept,
         entities: entities.map((entity) => {
-          if (!moved.has(entity.objectId)) return entity;
+          if (!moved.has(entity.objectId)) {
+            // Nobody left behind can still be about what went: whoever chose to go to it chooses anew.
+            if (!moved.has(entity.selectedAction?.targetObjectId ?? "")) return entity;
+            const { selectedAction: _gone, ...left } = entity;
+            return left;
+          }
           const {
             movement: _movement,
             settledDwells: _dwells,
