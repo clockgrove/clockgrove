@@ -51,6 +51,15 @@ it("attributes command, inspector and operator transactions to only their reques
       let statements = 0;
       const observed: PostgreSqlClient = {
         query: async (sql, values) => {
+          // One statement that is its own transaction is over once it answers: it says the name itself.
+          if (sql.includes("clockgrove.prepare_world_act(")) {
+            const named = sql.replace("*", "*, current_setting('application_name') AS named");
+            const result = await client.query(named, values);
+            expect(result.rows).toMatchObject([{ named: expected }]);
+            expect(await applicationName()).toBe(baseline);
+            statements++;
+            return result;
+          }
           const result = await client.query(sql, values);
           if (sql.includes("clockgrove.")) {
             expect(await applicationName()).toBe(expected);
