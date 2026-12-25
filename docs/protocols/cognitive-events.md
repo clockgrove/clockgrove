@@ -138,7 +138,8 @@ perceptions, episodes and policy-driven belief and relationship revisions, with 
 the SHA-256 of the canonical `[eventId, payloadHash]` list. Compute it over the perceptions,
 episodes and beliefs in stream order, then the relationship revisions in event-ID order. This lets
 the same revisions hash identically when the live pass appends them by command and the rebuild
-appends them by replay page.
+appends them by replay page. What consolidation revised is taken as recorded, not recomputed, after
+the last perception its actor had by then, so later revisions build on it.
 
 ## BeliefRevised body (version 2)
 
@@ -411,4 +412,4 @@ perception, nor an act's `beliefRef`.
 Logs, metrics and analytics name cognitive events by opaque IDs and safe categories only: type, class
 and counts. Raw perception, memory, belief or source text is never logged.
 
-[word-budget]: # (3620)
+[word-budget]: # (3640)

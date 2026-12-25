@@ -2,7 +2,7 @@
 // test-seconds: 25
 // test-claim: A hosted resident guesses from what it saw and what it was told, answers and acts on
 //   the guess, and passes it on; a branch guesses from what it inherited, and each mind rebuilt from
-//   the journal is the stored one
+//   the journal is the stored one, also when a ground had faded before the guess
 // test-reason: The perception pass, PostgreSQL, Talk, a fork and the journal rebuild must agree.
 
 import {
@@ -22,6 +22,7 @@ import { decodeResource, type ValidatedWorldPack } from "@clockgrove/world-pack-
 import { expect, it } from "vitest";
 import { perceptionReplayPorts } from "../src/perceptions.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
+import { consolidate } from "./world-owner/field-guide-writer.js";
 import { forkFixtureWorld, prepareFixtureCognition } from "./world-owner/fork.js";
 import {
   isNativeWorldOwnerChild,
@@ -133,20 +134,23 @@ async function guesses(owner: NativeWorldOwner) {
     `INSERT INTO clockgrove.world_memberships SELECT (jsonb_populate_record(m,jsonb_build_object('timeline_id','${branch}'))).* FROM clockgrove.world_memberships m WHERE timeline_id='${live}'`,
   );
   expect(await dishOf(owner, live, KEEPER)).toEqual([]);
+  // In the live world alone a quiet day fades the meal, by 1000, before it hears of the hollow.
+  await consolidate(owner, KEEPER, undefined, 86_400_000);
   for (const timelineId of [live, branch]) {
+    const [confidence, revision] = timelineId === live ? [3900, 2] : [4500, 1];
     await tell(timelineId, COMPANION, `dry-${timelineId}`, dry);
     const [guess, ...more] = await dishOf(owner, timelineId, KEEPER);
     expect(more).toEqual([]);
     expect(guess).toMatchObject({
       proposition: { subject: DISH, relation: "is-at", object: HOLLOW },
-      // Six tenths of the 7500 that a meal and a trusted word are each worth.
-      confidence: 4500,
+      // Six tenths of the 7500 that a meal and a trusted word are each worth, or of the faded 6500.
+      confidence,
       status: "active",
       provenance: { acquisition: "inference", epistemic: "inferred", modelVersion: "none" },
       guess: {
         source: "guessed",
         ruleId: "kept-in-the-dry",
-        from: [{ beliefId: meal.beliefId, revision: 1 }, { revision: 1 }],
+        from: [{ beliefId: meal.beliefId, revision }, { revision: 1 }],
       },
     });
   }
@@ -165,7 +169,7 @@ async function guesses(owner: NativeWorldOwner) {
 
   // In the live world it answers with the guess, goes there at its next decision, and is wrong.
   const { reply } = await talk(live, KEEPER, "ask", "Is it at the hollow?");
-  expect(reply.text).toContain(`belief ${DISH} is-at ${HOLLOW} (active, confidence 4500)`);
+  expect(reply.text).toContain(`belief ${DISH} is-at ${HOLLOW} (active, confidence 3900)`);
   const at = START + 86_460_000n;
   const bounds = { maxInputs: 1024, maxEvents: 4096 };
   const advanced = await owner.submit(advanceCommand(owner.world, "next-day", at, null, bounds));
@@ -181,7 +185,7 @@ async function guesses(owner: NativeWorldOwner) {
   expect(why.body).toMatchObject({
     status: "available",
     objectId: KEEPER,
-    revisions: [{ payload: { guess: { ruleId: "kept-in-the-dry" }, confidence: 4500 } }],
+    revisions: [{ payload: { guess: { ruleId: "kept-in-the-dry" }, confidence: 3900 } }],
   });
   expect((await dishOf(owner, live, KEEPER)).at(-1)).toMatchObject({
     proposition: { object: HOLLOW },

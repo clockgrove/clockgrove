@@ -137,12 +137,27 @@ export interface PerceptionReplayBaseline {
 export type PerceptionReplayPorts = PhysicalPartitionReplayPorts &
   PartitionSnapshotPorts & {
     readonly guideReadings?: NonNullable<PerceptionStorePort["guideReadings"]>;
+    /**
+     * What consolidation recorded of beliefs on the scope's own timeline, in each actor's stream
+     * order; without it, a replay knows of none.
+     */
+    readonly beliefMaintenance?: (
+      authorization: RuntimeAuthorizationContext,
+      scope: WorldPartitionScope,
+    ) => Promise<readonly RecordedMaintenance[]>;
     readonly perceptionBaseline?: (
       authorization: RuntimeAuthorizationContext,
       scope: WorldPartitionScope,
       actorId?: string,
     ) => Promise<PerceptionReplayBaseline | undefined>;
   };
+
+/** A belief revision consolidation recorded, and where it stands in its actor's stream. */
+export interface RecordedMaintenance {
+  readonly draft: CognitiveEventDraft;
+  /** The event ID of the actor's last perception recorded before it on the timeline, if any. */
+  readonly after: string | null;
+}
 
 /** One belief of an actor, or, without a `beliefId`, all that the actor believes. */
 export interface BeliefHistoryKey {
@@ -465,7 +480,9 @@ async function relationshipRevisions(
  * up to the end of each page; a page's relationship revisions follow its other drafts. With
  * `recordedSalience` (`recordedSalienceScores` of the actor's stored stream), the perceptions the
  * model scored re-form their episodes from the recorded scores, with no model call, each where it
- * was stored (`placeScoredEpisodes`). Answers the actor's drafts, each once, and their
+ * was stored (`placeScoredEpisodes`). What consolidation revised (`ports.beliefMaintenance`) is taken
+ * as recorded, for every actor, once the event its actor last perceived before it is folded: later
+ * revisions build on it, and the actor's own is among its drafts. Answers the actor's drafts, each once, and their
  * `cognitionHash`.
  */
 export async function rebuildActorCognition(
@@ -530,6 +547,22 @@ export async function rebuildActorCognition(
     baseline === undefined
       ? physicalSources(await ports.events.readPartition(partition, { from, to }))
       : await baseline.sources(from, to);
+  const maintenance = new Map<string | null, CognitiveEventDraft[]>();
+  if (beliefs !== undefined)
+    for (const { after, draft } of (await ports.beliefMaintenance?.(authorization, scope)) ?? [])
+      maintenance.set(after, [...(maintenance.get(after) ?? []), draft]);
+  const keep = (draft: CognitiveEventDraft): void => {
+    if (draft.actorId !== actorId || seen.has(draft.eventId)) return;
+    seen.add(draft.eventId);
+    drafts.push(draft);
+  };
+  const maintain = (after: string | null): void => {
+    for (const draft of maintenance.get(after) ?? []) {
+      history.push({ timelineId: scope.timelineId, payload: decodeBeliefRevised(draft.payload) });
+      keep(draft);
+    }
+  };
+  maintain(null);
   const readBeliefs = new Set<string>();
   const readKey = ({ actorId, beliefId }: BeliefHistoryKey) => beliefId ?? `all of ${actorId}`;
   const readRelationships = new Set<string>();
@@ -604,30 +637,52 @@ export async function rebuildActorCognition(
         ({ sourceSequence }) => sourceSequence !== undefined && sourceSequence >= Number(from),
       ),
     );
-    let folded: RecordedPerception[];
-    if (beliefs === undefined)
-      folded = learned.map(({ commandId, draft }) => ({ commandId, draft }));
-    else {
+    for (const { entries, maintained } of maintainedRuns(learned, maintenance)) {
+      if (beliefs === undefined) {
+        for (const { draft } of entries) keep(draft);
+        continue;
+      }
       const revised = reviseWorldBeliefs(
-        learned,
+        entries,
         { policy: beliefs, scope: foldScope, history },
         relationships === undefined
           ? undefined
           : { policy: relationships, history: relationshipHistory },
       );
       history.push(...revised.revisions);
-      folded = revised.perceptions;
+      for (const { draft } of revised.perceptions) keep(draft);
+      for (const after of maintained) maintain(after);
     }
-    folded.push(...related);
-    for (const { draft } of folded) {
-      if (draft.actorId !== actorId || seen.has(draft.eventId)) continue;
-      seen.add(draft.eventId);
-      drafts.push(draft);
-    }
+    for (const { draft } of related) keep(draft);
   }
   const rebuilt =
     recordedSalience === undefined ? drafts : placeScoredEpisodes(drafts, recordedSalience);
   return { drafts: rebuilt, cognitionHash: cognitionHash(rebuilt) };
+}
+
+/**
+ * `perceived` cut after each event whose perceptions recorded maintenance follows, with the
+ * perceptions it follows. An event's episodes end at the next event's first perception.
+ */
+function maintainedRuns(
+  perceived: readonly PerceivedCognition[],
+  maintenance: ReadonlyMap<string | null, unknown>,
+) {
+  const runs: { entries: PerceivedCognition[]; maintained: string[] }[] = [
+    { entries: [], maintained: [] },
+  ];
+  let event: unknown;
+  for (const entry of perceived) {
+    const { type, eventId, payload } = entry.draft;
+    if (type === "PerceptionRecorded" && payload.sourceEventId !== event) {
+      event = payload.sourceEventId;
+      if (runs.at(-1)!.maintained.length > 0) runs.push({ entries: [], maintained: [] });
+    }
+    const run = runs.at(-1)!;
+    run.entries.push(entry);
+    if (maintenance.has(eventId)) run.maintained.push(eventId);
+  }
+  return runs;
 }
 
 type PhysicalSource =

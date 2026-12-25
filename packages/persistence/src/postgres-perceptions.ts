@@ -7,6 +7,7 @@ import {
   formEpisode,
   JOURNAL_EVENT_REGISTRY,
   type PerceivedCognition,
+  type RecordedMaintenance,
   verifyCognitiveEvents,
 } from "@clockgrove/application";
 import type {
@@ -311,6 +312,60 @@ export class PostgreSqlPerceptionStore {
         return (rows as { timeline_id: string; payload: BeliefRevisedPayload }[]).map((row) => ({
           timelineId: row.timeline_id,
           payload: row.payload,
+        }));
+      }),
+    );
+  }
+
+  /**
+   * The belief revisions consolidation recorded on the scope's timeline, in each actor's stream order,
+   * each with the last perception its actor had recorded before it (`RecordedMaintenance`).
+   */
+  async beliefMaintenance(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+  ): Promise<readonly RecordedMaintenance[]> {
+    return withClientTransaction(this.client, { authorization }, async () =>
+      asWorldOwner(this.client, authorization, scope, async () => {
+        const result = await this.client.query(
+          `SELECT revision.event_id, revision.actor_id, revision.schema_version,
+                  revision.simulation_time::text AS simulation_time, revision.payload,
+                  revision.payload_hash,
+                  (SELECT perception.event_id FROM clockgrove.cognitive_events perception
+                    WHERE perception.tenant_id = $1 AND perception.world_id = $2
+                      AND perception.timeline_id = $3 AND perception.actor_id = revision.actor_id
+                      AND perception.actor_sequence < revision.actor_sequence
+                      AND perception.event_type = 'PerceptionRecorded'
+                    ORDER BY perception.actor_sequence DESC LIMIT 1) AS after
+             FROM clockgrove.cognitive_events revision
+            WHERE revision.tenant_id = $1 AND revision.world_id = $2 AND revision.timeline_id = $3
+              AND revision.event_type = 'BeliefRevised' AND revision.schema_version = 2
+              AND revision.payload->'provenance'->>'acquisition' = 'consolidation'
+            ORDER BY revision.actor_id, revision.actor_sequence`,
+          [scope.tenantId, scope.worldId, scope.timelineId],
+        );
+        return (
+          result.rows as {
+            event_id: string;
+            actor_id: string;
+            schema_version: number;
+            simulation_time: string;
+            payload: CognitiveEventDraft["payload"];
+            payload_hash: CognitiveEventDraft["payloadHash"];
+            after: string | null;
+          }[]
+        ).map((row) => ({
+          after: row.after,
+          draft: {
+            type: "BeliefRevised",
+            eventId: decodeOpaqueId(row.event_id, "EventId"),
+            actorId: row.actor_id,
+            schemaVersion: row.schema_version,
+            simulationTime: BigInt(row.simulation_time),
+            privacyClass: "private_cognition",
+            payload: row.payload,
+            payloadHash: row.payload_hash,
+          },
         }));
       }),
     );
