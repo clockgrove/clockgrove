@@ -57,6 +57,10 @@ owner's journal page read the second, and mark what was taken back `takenBack: t
 `apps/runtime/test/undo-stores.postgres.test.ts` holds these lists to the database: a new table of a
 world must be added to one.
 
+One that goes back is added to `undo_stores()` after the tables its rows refer to, gets the three
+`undo_` triggers, and `NOT clockgrove.taking_back()` stands first in the `WHEN` of every other trigger
+on it. All are in `db/schema/30_undo.sql` or beside the table.
+
 **Goes back.** Each write to one of these keeps what the row held (`undo_images`), for a world that has
 an undo line. An undo puts the first image after the point back. Rows a taken-back act had added to a
 record move whole to `taken_back_rows`.
@@ -117,4 +121,4 @@ deletion, so nothing erased comes back.
 `pack_installations`, `provisioning_cases`, `world_birth_states`, `birth_state_sections`,
 `birth_space_state`, `birth_schedules`, `birth_random_streams`, `birth_cognitive_seed_refs`.
 
-[word-budget]: # (1100)
+[word-budget]: # (1150)
