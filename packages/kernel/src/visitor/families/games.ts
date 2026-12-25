@@ -41,7 +41,11 @@ export interface GameWorld {
   readonly visitors: readonly (GamePerson & { readonly spaceId: string })[];
   /** Hands are a persona's, whoever uses it. */
   readonly holds: (personaId: string, thing: string) => boolean;
+  /** What the player's client claimed of the act that left the world so, when it claimed anything. */
+  readonly tried?: GameTry;
 }
+
+export type GameTry = Extract<GameFact, { readonly action: "game-try" }>;
 
 /** What just happened, as the declared starts read it. */
 export interface GameHappenings {
@@ -107,6 +111,16 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
     case "elapsed": {
       const from = game.from ?? game.since;
       return from !== undefined && world.time - from >= BigInt(condition.ms);
+    }
+    case "tried": {
+      const { tried } = world;
+      return (
+        tried !== undefined &&
+        tried.gameId === game.gameId &&
+        samePerson(tried, player) &&
+        tried.test === condition.test &&
+        tried.result === condition.result
+      );
     }
     case "all":
       return condition.of.every((one) => holdsFor(one, world, playing));
@@ -224,8 +238,8 @@ function runningTable(
 }
 
 /**
- * What follows in the world's games from an act that left the world as `world` shows it: the games
- * that start with it, the points it earned, and the endings it brought. Each fact applies to the
+ * What follows in the world's games from an act that left the world as `world` shows it: the claim made
+ * of it (`tried`), the games that start with it, the points it earned, and the endings it brought. Each fact applies to the
  * games the ones before it left. Endings are asked in the pack's order, and the first that holds ends
  * the game. `tableOf` finds a carried table the state no longer keeps.
  */
@@ -243,6 +257,7 @@ export function settleGames(
     facts.push(fact);
   };
   if (games?.over !== undefined) return { games, facts };
+  if (world.tried) record(world.tried);
   const end = (
     game: GameDeclaration,
     open: OpenGame,
@@ -477,6 +492,7 @@ export function gamesView(
           invited: open.invited.map(named),
           // No game has turns yet (issue 1990 and its sides): nobody's is it.
           turn: null,
+          ...(game.tests && { tests: game.tests }),
           ...(game.score && {
             score: {
               name: game.score.name,
