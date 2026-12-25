@@ -1,7 +1,8 @@
-import { nameReading, type VisitorSenseFact } from "@clockgrove/kernel";
+import { type LeavingAct, nameReading, type VisitorSenseFact } from "@clockgrove/kernel";
 import type { GameFact } from "@clockgrove/world-pack-sdk";
 import type { GameEvent, PrivateGameDefinition, PrivateGamePerson } from "./private-game.js";
 import { visitorName } from "./private-game-characters.js";
+import type { Helping } from "./private-game-together.js";
 
 /** A visitor as the others perceive them: a handle for this game and their name or ordinal. */
 export function personOf({ name, ordinal }: { readonly name?: string; readonly ordinal: number }) {
@@ -174,4 +175,115 @@ export function didTo(
     default:
       return "changed something here";
   }
+}
+
+/** An act that left a thing where another can find it, or brought it into the game. */
+export interface Leaving {
+  readonly act: LeavingAct;
+  /** The guest id of who did it. */
+  readonly by: string;
+  /** The active turn it was done in, and its position in the game's journal. */
+  readonly turn: number;
+  readonly position: number;
+}
+
+/** A turn as it stands once whoever left during it is gone: who has what, and helps whom. */
+interface LeftTurn {
+  readonly action: number;
+  readonly possessions: readonly {
+    readonly objectId: string;
+    readonly holder: { readonly kind: string; readonly personaId?: string };
+  }[];
+  readonly helping?: Helping;
+}
+
+/** The visitors who have `objectId` between them: its holder, and who bears it too or lent it. */
+function bearers({ possessions, helping }: LeftTurn, objectId: string): string[] {
+  const has = possessions.find((held) => held.objectId === objectId)?.holder.personaId;
+  if (has === undefined) return [];
+  const of = (item: { readonly objectId: string }) => item.objectId === objectId;
+  return [
+    has,
+    ...(helping?.lifts.filter(of) ?? []).flatMap(({ partner }) =>
+      "guestId" in partner ? [partner.guestId] : [],
+    ),
+    ...(helping?.holds.filter(of) ?? []).map((hold) => hold.for),
+  ];
+}
+
+/**
+ * Who brought the thing `objectId` into the game and who last left it, oldest first, by the active
+ * `turns`: an act undone since left nothing. A visitor who went away with it in hand, or while
+ * bearing or holding it with another, left it, as did one who let go of it.
+ */
+export function leavingsOf(
+  journal: readonly GameEvent[],
+  turns: readonly LeftTurn[],
+  objectId: string,
+  guestAt: (personId: string) => string | undefined,
+): readonly Leaving[] {
+  const first = journal[0];
+  const starter = first?.kind === "started" ? first.guestId : "";
+  let brought: Leaving | undefined;
+  let left: Leaving | undefined;
+  let having: string[] = [];
+  turns.forEach((state, turn) => {
+    const { action } = state;
+    const entry = journal[action - 1];
+    const leave = (act: LeavingAct, by: string, position = action) => {
+      left = { act, by, turn, position };
+      having = [];
+    };
+    if (entry?.kind === "action") {
+      const { event } = entry;
+      const by = entry.by ?? starter;
+      const lies = !state.possessions.some((held) => held.objectId === objectId);
+      if (event.kind === "let-go" && lies && having.length > 1 && having.includes(by))
+        leave("drop", by);
+      else if (event.kind === "answered" && entry.action.kind === "accept") {
+        // A yes to a lift or a hold puts the thing between the two.
+        const asker = guestAt(entry.action.personId);
+        const ask = turns[turn - 1]?.helping?.asks.find((one) => one.by === asker && one.to === by);
+        if (asker !== undefined && ask?.objectId === objectId) having = [asker, by];
+      } else if ("objectId" in event && event.objectId === objectId)
+        switch (event.kind) {
+          case "brought":
+            brought = { act: "brought", by, turn, position: action };
+            having = [by];
+            break;
+          case "pickup":
+            having = [by];
+            break;
+          case "received":
+            leave("give", guestAt(event.from) ?? by);
+            having = [by];
+            break;
+          case "gave":
+            leave("give", by);
+            break;
+          case "drop":
+            leave("drop", by);
+            break;
+          case "put":
+            leave("placeInContainer", by);
+            break;
+          case "recalled":
+            leave("recalled", by);
+            break;
+        }
+    }
+    const now = bearers(state, objectId);
+    if (now.length === 0 && having.length > 0) {
+      // It lies here though nobody put it down: the first of them to leave the game set it down.
+      const next = turns[turn + 1]?.action ?? journal.length + 1;
+      for (let position = action + 1; position < next; position += 1) {
+        const gone = journal[position - 1];
+        if (gone?.kind !== "left" || !having.includes(gone.guestId)) continue;
+        leave("drop", gone.guestId, position);
+        break;
+      }
+    }
+    having = now;
+  });
+  return [brought, left].filter((leaving) => leaving !== undefined);
 }

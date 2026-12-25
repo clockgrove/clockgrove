@@ -684,8 +684,8 @@ export const decodePrivateGameAnswer = fields(
     }),
     /** Only after an act a test of skill covers: its result, whose word it is, and what it did. */
     skill: fields({ ...skill, happens: boolean, words: string }),
-    /** Only after an act that showed or played a photo, recording or film. */
-    media: fields({ objectId: string, medium }, shownMedia),
+    /** Only after an act that showed or played a photo, recording or film; `pass` opens its file. */
+    media: fields({ objectId: string, medium }, { ...shownMedia, pass: string }),
     /** In a shared game: asks waiting on this visitor or theirs, and help in force. */
     together: list(
       fields(

@@ -1,7 +1,7 @@
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { observation } from "../first-moves.js";
-import { NO_LINK } from "../media-open.js";
+import { NO_LINK } from "../media-desk.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { findSensitiveText } from "../sensitive-text.js";
 import { guestActions, lookThings } from "./private-play.js";
@@ -185,13 +185,13 @@ function opener(call: GuestToolContext["call"], gameId: string, token: string, p
     if (media === undefined) return body;
     const response = await call(`/${gameId}/media/open`, token, {
       method: "POST",
-      body: JSON.stringify({ version: 1, thing: media.objectId, presents }),
+      body: JSON.stringify({ version: 1, thing: media.objectId, presents, pass: media.pass }),
     }).catch(() => undefined);
     const opened = message(await response?.json().catch(() => undefined));
     // The act stands and its words are here, whatever became of the file.
     const { kind: _kind, error: _error, ...file } = opened ?? { reason: NO_LINK };
     // Only that answer says whether this app may have the world's own asset.
-    const { assetId: _assetId, ...played } = media;
+    const { assetId: _assetId, pass: _pass, ...played } = media;
     return { ...body, media: { ...played, ...file } };
   };
 }

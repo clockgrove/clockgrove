@@ -687,6 +687,9 @@ it.each(["hosted", "local"])(
 
 it("opens a play's file for five minutes, and names the author's file only where pictures are granted", async () => {
   let offset = 0;
+  // The play's pass, like a guest token, is timed by the runtime's one clock.
+  installRuntimeClock(offsetClock(() => offset));
+  onTestFinished(() => installRuntimeClock(undefined));
   const shown = async (name: string, granted: object) => {
     const entities = definition.policy.entities.map((item) =>
       item.id === "beacon.hammer"
@@ -719,10 +722,14 @@ it("opens a play's file for five minutes, and names the author's file only where
 
   await brought(call, id, token);
   const thing = (await call(id, token)).inventory[0].id;
-  await call(`${id}/act`, token, { kind: "play", objectId: thing });
-  const open = () => call(`${id}/media/open`, token, { version: 1, thing, presents: "pictures" });
+  const { pass } = (await call(`${id}/act`, token, { kind: "play", objectId: thing })).media;
+  const open = () =>
+    call(`${id}/media/open`, token, { version: 1, thing, pass, presents: "pictures" });
   offset = 299_000;
   expect(await open()).toMatchObject({ words: WORDS, file: { expiresInS: 300 } });
+  // Without the pass that play gave there is no telling when it was.
+  const bare = await call(`${id}/media/open`, token, { version: 1, thing, presents: "pictures" });
+  expect(bare).not.toHaveProperty("file");
   offset = 301_000;
   expect(await open()).toEqual({
     kind: "picture",

@@ -24,6 +24,7 @@ import {
   deskErase,
   deskMissing,
   deskPageAnswer,
+  findersNotice,
   MEDIA_ROUTES,
   type MediaAnswer,
   type MediaDeskService,
@@ -32,8 +33,9 @@ import {
   mediaDeskConfig,
   mediaDeskFetch,
   mediaDeskSigner,
+  mediaOpening,
+  NOT_OPENED,
 } from "./media-desk.js";
-import { mediaOpening, NOT_OPENED, OPEN_WITHIN_S } from "./media-open.js";
 import { deskSender, everBrought, type MediaDeskJob } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
 import type { RuntimeScope } from "./types.js";
@@ -94,6 +96,8 @@ export async function openGameMedia(
     allowed,
     granted,
     authored,
+    bringing,
+    fresh,
   }: {
     readonly desk: PrivateGameDesk | undefined;
     readonly store: GameStore;
@@ -102,17 +106,22 @@ export async function openGameMedia(
     readonly granted: readonly MediaKind[] | undefined;
     /** The words and asset the pack's author gave a thing. */
     readonly authored: (thing: string) => { words: string; assetId?: string | undefined };
+    /** The pack's bringing rules; undefined where the game's own rules take nothing. */
+    readonly bringing: BringingPolicy | undefined;
+    /** Whether `pass`, which a play's answer gave this player for `thing`, is still in its time. */
+    readonly fresh: (pass: string, thing: string) => Promise<boolean>;
   },
   body: Record<string, unknown>,
   { gameId, viewer }: Pick<GameMediaCaller, "gameId" | "viewer">,
 ): Promise<MediaAnswer> {
-  exactKeys(body, ["version", "thing"], ["presents"], "media");
+  exactKeys(body, ["version", "thing"], ["presents", "pass"], "media");
   literalVersion(body.version, 1, "media.version");
   const thing = string(body.thing, "media.thing");
   const presents =
     body.presents === undefined
       ? "text"
       : literal(body.presents, CLIENT_PRESENTS, "media.presents");
+  const pass = body.pass === undefined ? undefined : string(body.pass, "media.pass");
   const last = ownJournal(store.peek(gameId, viewer) ?? [], viewer).entries.findLast(
     ({ entry }) => entry.kind === "action" || entry.kind === "undo",
   )?.entry;
@@ -122,14 +131,17 @@ export async function openGameMedia(
   const { objectId, medium, mediaId } = last.event;
   if (thing !== objectId && !("objectId" in last.action && last.action.objectId === thing))
     return refused;
+  const named = "objectId" in last.action ? String(last.action.objectId) : objectId;
+  const late = pass === undefined || !(await fresh(pass, named));
+  const notice = desk && (await findersNotice(bringing && capBringing(bringing, desk.cap), true));
   const words = mediaId === undefined ? undefined : store.media.words(gameId, mediaId);
   if (mediaId !== undefined && words === undefined) return refused;
   const played =
     mediaId === undefined || words === undefined
       ? authored(objectId)
-      : { words, ...(store.media.opens(gameId, viewer, mediaId) && { mediaId }) };
+      : { words, ...(store.media.opens(gameId, viewer, mediaId, notice) && { mediaId }) };
   const opening = await mediaOpening(
-    { kind: medium, late: store.media.playedLate(gameId, viewer, OPEN_WITHIN_S), ...played },
+    { kind: medium, late, ...played },
     mediaEntitlements(allowed, granted, { presents, budgetSpent: false }),
     desk,
     world,

@@ -55,6 +55,8 @@ export {
   triedFacts,
 } from "./plain-facts.js";
 export {
+  authoredMedia,
+  authoredShown,
   type BroughtMediaFact,
   createPrivateGameWorld,
   type GameAction,

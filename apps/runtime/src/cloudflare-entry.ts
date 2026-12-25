@@ -219,6 +219,7 @@ import {
   mediaDeskConfig,
   mediaDeskFetch,
   mediaDeskSigner,
+  OPEN_WITHIN_S,
   PostgreSqlMediaItems,
   PostgreSqlMediaTickets,
 } from "./media-desk.js";
@@ -228,7 +229,6 @@ import {
   type MediaGonePorts,
   takeGoneMessage,
 } from "./media-gone.js";
-import { OPEN_WITHIN_S } from "./media-open.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";

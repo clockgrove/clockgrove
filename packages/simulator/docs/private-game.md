@@ -898,7 +898,8 @@ visitor's hands. The host fills `media`, `{ kind, wordsSha256 }`, from its own r
 caller's item; a player never sends it. The event is `{ kind: "brought", objectId, mediaId,
 mediaKind, wordsSha256, personaId, spaceId }`. `{ kind: "play", objectId }` shows or plays it:
 `{ kind: "played", objectId, medium, mediaId }`. The pack's own media play the same way, without
-`mediaId`: their words come from the pack, in the answer's `media` and the feed.
+`mediaId`: their words come from the pack, in the answer's `media`, and the host adds
+them to the feed as it leaves (`authoredShown`); no game stores them.
 `session.whoLeft(id)` says who last left either kind, and when.
 
 A brought one's words never enter the game. `createPrivateGameWorld(definition, issuer, { words })` lets the

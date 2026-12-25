@@ -580,7 +580,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     if (departed !== undefined) delete visitors[departed];
     const updated = stored({ journal, ...(endings && { endings }), visitors });
     if (change(updated, turn, outcome, id, prior).length !== 1) return false;
-    media.shown(id, guestId, journal.slice(kept.journal.length));
+    media.shown(id, journal.slice(kept.journal.length));
     keepRows(id, rows);
     return true;
   }

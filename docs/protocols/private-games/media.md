@@ -23,9 +23,11 @@ game. The answer has `media: {objectId, medium, mediaId?, words?, assetId?}` and
 `too-dark`, `unplayable`, `no-player`. A character there may later quote the words when it
 [talks](../../../packages/simulator/docs/private-game.md#brought-photos-and-recordings).
 
-**Open it.** `POST …/media/open` with `thing` and `presents?` answers as the shared world's
+**Open it.** `POST …/media/open` with `thing`, `presents?` and `pass?` answers as the shared world's
 [`open`](../media-desk.md#opening-it), all the words included, while the caller's own last act is the
-play of that thing, else 404 `media_not_opened`; the file only within five minutes of it.
+play of that thing, else 404 `media_not_opened`; the file only with the `pass` the
+play's `media` gave, which lasts five minutes. Another's file opens only while its bringer's yes is
+to the notice as it stands.
 `act` over `/mcp` asks it and adds the answer to `media`.
 
 **Who left it.** `GET /why?left=ID`, or `why` with `thing` over `/mcp`, `ID` being the thing's id in
@@ -67,4 +69,4 @@ which item the ticket gave. The Durable Object's alarm does this hosted; the run
 An item has one owner, so the world owner's copy of a game something was brought into answers 409
 `media-brought`.
 
-[word-budget]: # (743)
+[word-budget]: # (765)

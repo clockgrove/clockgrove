@@ -317,8 +317,10 @@ import {
   MEDIA_ROUTES,
   type MediaDeskPort,
   type MediaPath,
+  mediaOpening,
+  NOT_OPENED,
+  type Openable,
 } from "./media-desk.js";
-import { mediaOpening, NOT_OPENED, type Openable } from "./media-open.js";
 import { decodeModelCallSearch, type ModelCallPage, type ModelCallSearch } from "./model-calls.js";
 import { decodeModelCostQuery, type ModelCostQuery } from "./model-costs.js";
 import {

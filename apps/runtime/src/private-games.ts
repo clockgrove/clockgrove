@@ -17,6 +17,8 @@ import {
 } from "@clockgrove/kernel";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
+  authoredMedia,
+  authoredShown,
   type CaveChooser,
   type CharacterAnswer,
   type CharacterTalkRequest,
@@ -35,7 +37,7 @@ import {
   type RefereeMenu,
   type RefereeRuling,
 } from "@clockgrove/simulator";
-import { base64url, SignJWT } from "jose";
+import { base64url, jwtVerify, SignJWT } from "jose";
 import { now } from "./clock.js";
 import {
   type EngineEnvironment,
@@ -45,9 +47,8 @@ import {
 } from "./engine-telemetry.js";
 import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
-import { worldDigest } from "./media-desk.js";
+import { MEDIUM_KINDS, OPEN_WITHIN_S, worldDigest } from "./media-desk.js";
 import { MEDIA_GONE_ROUTE } from "./media-gone.js";
-import { MEDIUM_KINDS } from "./media-open.js";
 import {
   PERSONAL_DETAILS_HEADER,
   type PersonalDetailsPort,
@@ -1024,6 +1025,32 @@ export function openPrivateGames(options: {
       .setIssuedAt()
       .setExpirationTime("365d")
       .sign(base64url.decode(store.key));
+  // A play's answer carries this pass, so how long its file opens is in the pass and nothing is kept.
+  const PLAY_PASS = { typ: "media-play+jwt", audience: "clockgrove-media-play" } as const;
+  const playPass = (gameId: string, viewer: string, thing: string) => {
+    const at = Math.floor(now() / 1000);
+    return new SignJWT({ game: gameId, thing })
+      .setProtectedHeader({ alg: "HS256", typ: PLAY_PASS.typ })
+      .setAudience(PLAY_PASS.audience)
+      .setSubject(viewer)
+      .setIssuedAt(at)
+      .setExpirationTime(at + OPEN_WITHIN_S)
+      .sign(base64url.decode(store.key));
+  };
+  const freshPlay = async (pass: string, gameId: string, viewer: string, thing: string) => {
+    try {
+      const { payload } = await jwtVerify(pass, base64url.decode(store.key), {
+        ...PLAY_PASS,
+        algorithms: ["HS256"],
+        subject: viewer,
+        requiredClaims: ["exp"],
+        currentDate: new Date(now()),
+      });
+      return payload.game === gameId && payload.thing === thing;
+    } catch {
+      return false;
+    }
+  };
   // The shared space as the runtime routes it: the world's first space, where visitors enter.
   const guestScope = () => {
     const { tenantId, worldId, timelineId } = options.scope;
@@ -1310,7 +1337,6 @@ export function openPrivateGames(options: {
     return json({ gone: true, finished: await finishDeskJob(store, desk, job, forgetGone) }, 200);
   }
 
-  /** The media desk's routes for one game, for its players and, to delete, the world's owner. */
   /** As in the shared world: the pack grants its guests media, a member's token its bearer. */
   const grantedMedia = async (verifier: TrustedIssuers, credential: string, issuer: string) =>
     issuer === guest.issuer
@@ -1318,6 +1344,7 @@ export function openPrivateGames(options: {
       : (await verifier.facts(credential)).media;
 
   /** The media kinds the world allows that the request's bearer was granted; none without one. */
+  /** The media desk's routes for one game, for its players and, to delete, the world's owner. */
   async function mediaKinds(
     request: Request,
     verifier: TrustedIssuers,
@@ -1364,7 +1391,7 @@ export function openPrivateGames(options: {
     const member = store.membership(gameId, viewer) !== undefined;
     if (!member && route !== "erase") return json({ error: "unknown-game" }, 404);
     if (route === "open") {
-      const { allowedMedia = [], entities } = options.definition.policy;
+      const { allowedMedia = [], bringing, entities } = options.definition.policy;
       const { tenantId, worldId } = guestScope() as unknown as RuntimeScope;
       try {
         const { status, body: answer } = await openGameMedia(
@@ -1374,11 +1401,9 @@ export function openPrivateGames(options: {
             world: { tenantId, worldId },
             allowed: allowedMedia,
             granted: await grantedMedia(verifier, credential, player.issuer),
-            authored: (thing) => {
-              const media = entities.find(({ id }) => id === thing)?.media;
-              const words = media?.transcript ?? media?.description ?? "";
-              return { words, assetId: media?.assetId };
-            },
+            authored: (thing) => authoredMedia(entities, thing) ?? { words: "" },
+            bringing,
+            fresh: (pass, thing) => freshPlay(pass, gameId, viewer, thing),
           },
           value as Record<string, unknown>,
           { gameId, viewer },
@@ -1473,9 +1498,15 @@ export function openPrivateGames(options: {
         return json({ status, position, place, exits, light: game.read().light });
       }
       if (after === null || !searchParams.has("perceptions")) return json({ status, position });
-      const perceptions = mine.flatMap(({ entry, position }) =>
+      const { entities } = options.definition.policy;
+      const perceptions = mine.flatMap(({ entry, position, shared }) =>
         entry.kind === "perception" && position > after
-          ? [{ position, perception: entry.perception }]
+          ? [
+              {
+                position,
+                perception: { ...entry.perception, ...authoredShown(entities, journal, shared) },
+              },
+            ]
           : [],
       );
       return json({ status, position, perceptions });
@@ -2363,6 +2394,7 @@ export function openPrivateGames(options: {
     }
     let rejected = false;
     let stored = false;
+    let pass: string | undefined;
     let idle = false;
     const play = () => {
       // A new game is dealt from where the world's dealing stands, never where a game was dealt.
@@ -2489,9 +2521,15 @@ export function openPrivateGames(options: {
                   ? [{ position: index + 1, cause: entry.cause, perception: entry.perception }]
                   : [],
               );
+          // The author's own words are in the pack, not the game: they join as the feed leaves.
+          const { entities } = options.definition.policy;
+          const { entries } = ownJournal(saved.journal, owner);
           const perceptions = feed.map(({ perception, ...entry }) => ({
             ...entry,
-            perception: conversation ? perception : redactPerception(perception),
+            perception: {
+              ...(conversation ? perception : redactPerception(perception)),
+              ...authoredShown(entities, saved.journal, entries[entry.position - 1]?.shared ?? 0),
+            },
           }));
           idle = perceptions.length === 0 && query.waitMs > 0;
           return result({ perceptions });
@@ -2740,8 +2778,10 @@ export function openPrivateGames(options: {
         const directWin = operation === "act" && answer.outcome === "won" && win && "kind" in win;
         stored = true;
         left = { journal, session };
+        const shown = playerAnswer(answer, narrator);
+        const { media } = shown;
         return {
-          response: json(tagged(playerAnswer(answer, narrator))),
+          response: json(tagged(media && pass ? { ...shown, media: { ...media, pass } } : shown)),
           call: callRecord(
             note,
             answer.refusal?.code ?? (answer.outcome === "won" ? "won" : "ok"),
@@ -2781,6 +2821,8 @@ export function openPrivateGames(options: {
         deadline,
       );
     }
+    if (operation === "act" && id && input?.kind === "play" && "objectId" in input)
+      pass = await playPass(id, owner, input.objectId);
     // Ask a cave's characters outside the store's transaction; never hold it over a model call.
     let live: { length: number; decisions: readonly LiveDecisionRecord[] } | undefined;
     if (
