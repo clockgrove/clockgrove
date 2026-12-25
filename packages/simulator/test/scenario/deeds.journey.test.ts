@@ -188,8 +188,12 @@ it("believes a false story of a visitor, asks them about it, and seeks its food 
   const claim = `${VISITOR} took ${DISH} of ${KEEPER} in ${PLACE} told by ${COMPANION}`;
   const known = `belief ${DISH} relieves-hunger ${KEEPER} (active, confidence 7500)`;
   const told = answers(main);
-  expect(told.wren).toContain(`First tell me about this, ${VISITOR}. I believe: ${claim} (${TOLD}). I rem`);
-  expect(told.robin).toContain(`I remember: belief ${claim} (active, confidence 3750) (${TOLD}); ${known}`);
+  expect(told.wren).toContain(
+    `First tell me about this, ${VISITOR}. I believe: ${claim} (${TOLD}). I rem`,
+  );
+  expect(told.robin).toContain(
+    `I remember: belief ${claim} (active, confidence 3750) (${TOLD}); ${known}`,
+  );
   // Asked how it knows, it gives the source of what it just said, and nothing else.
   expect(told.how).toMatch(new RegExp(`^${RegExp.escape(`${claim}: ${TOLD}. `)}`, "u"));
   const [first, how] = (main.answers as Rec[]).map(({ sources }) => sources);

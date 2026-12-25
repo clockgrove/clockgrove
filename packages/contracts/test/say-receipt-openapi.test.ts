@@ -214,4 +214,20 @@ it("publishes grounded character replies in Talk and transcripts in OpenAPI", as
   expect(transcript(empty)).toBe(true);
   for (const invalid of invalidPages) expect(transcript(invalid)).toBe(false);
   for (const invalid of invalidReceipts) expect(talk(invalid)).toBe(false);
+  const withSource = (how: object) => {
+    const source = {
+      claim: "Tansy watered the bed.",
+      words: "Wren told me",
+      how,
+      record: { kind: "belief", id: "watered", revision: 2 },
+    };
+    const grounding = { ...receipt.reply.grounding, sources: [source] };
+    return { ...receipt, reply: { ...receipt.reply, grounding } };
+  };
+  const told = withSource({ way: "told", tellerId: "wren" });
+  expect(talk(told)).toBe(true);
+  expect(decodeTalkReceipt(told).reply.grounding?.sources).toHaveLength(1);
+  const unnamed = withSource({ way: "told" });
+  expect(talk(unnamed)).toBe(false);
+  expect(() => decodeTalkReceipt(unnamed)).toThrow();
 });

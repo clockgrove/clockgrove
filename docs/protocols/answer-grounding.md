@@ -3,6 +3,9 @@
 `AnswerGrounding` and `decodeAnswerGrounding` provide the shared grounding contract for
 `cognitive`, `interpreted`, `canonical`, `inspectable` and `reactive` answers. Conversation messages carry it as `grounding` metadata on every cognitive and interpreted Talk reply. Participant messages and canonical operator explanations carry no transcript grounding.
 
+A cognitive or interpreted reply also carries `sources` when it says anything about the world: see
+[how a speaker knows](#how-a-speaker-knows).
+
 The envelope requires `mode`, a decimal `groundedRevision`, `citations`, `uncertainty`
 (`none`, `uncertain`, `unknown` or `withheld`), and `sessionScope` (the browser `scope` and a
 `sessionId`, null outside a conversation). Citations identify a `journal_event` by `eventId`
@@ -24,10 +27,10 @@ step replaces it with the exact scene revision supplied to that step, even if th
 before the reply commits. This is not the session message count. Session scope records the
 session's opening space, independently of the reader's current space.
 
-Talk currently emits no structured citations: admitted documents, memories and tool text do not
-establish a `journal_event` or `state_fact` citation. Empty citations and `unknown` (scripted or
+Talk emits no `citations`: admitted documents, memories and tool text do not
+establish a `journal_event` or `state_fact` citation. How the speaker knows what it says is in `sources`. Empty citations and `unknown` (scripted or
 unavailable-model replies), `uncertain` (model replies), or `withheld` (disclosure withholds evidence)
-make that limitation explicit. Interpreted envelopes never expose private cognition. Grounding
+make that limitation explicit. Interpreted envelopes never cite private cognition; their `sources` tell only how the speaker knows what it said. Grounding
 changes neither context admission nor reader ceilings and grants no evidence access.
 
 Entity inspection carries required grounding on `EntitySelection`. Its inspectable or reactive
@@ -40,3 +43,55 @@ without a retained projection reports revision zero and unknown uncertainty.
 Canonical Talk returns the typed `canonical_talk_use_why` refusal before writing any message or
 turn. Canonical explanations are produced only by Why with its canonical envelope; Talk never
 invokes Why or returns an operator-attributed message.
+
+## How a speaker knows
+
+`sources` holds one entry for each thing a reply says about the world. It is absent when the reply
+says nothing of the world.
+
+| Member | Meaning |
+| --- | --- |
+| `claim` | What is said, as the reply says it |
+| `words` | The source in the speaker's words, as the reply says it: `Bettany Crake told me` |
+| `how` | The source as data, below |
+| `parts` | The parts of a deed known another way: `{part,how}`, `part` one of `who`, `what`, `whose`, `where` or `sound` |
+| `record` | What holds the source: `{kind,id,revision}`, `kind` one of `belief`, `episode`, `scene`, `source` or `tool` |
+
+`how` is one of:
+
+| `way` | Meaning |
+| --- | --- |
+| `saw`, `heard`, `touched`, `smelled` | The speaker perceived it by that sense |
+| `told` | `tellerId` told it |
+| `guessed` | It guessed it from each of `from`: `{text,how?}` |
+
+`unknownWho` is true when the speaker doesn't know who was behind it: "I heard it and did not see who
+it was".
+
+The source is read from the speaker's own records (`packages/contracts/src/how-known.ts`):
+
+- An episode gives the sense of its perception. Words said to the speaker, or that it caught from a
+  visitor, are told by whoever said them. Words said to another character are only heard.
+- A belief about a [deed](../../packages/kernel/docs/deeds.md) gives the source it holds. Marks are a guess.
+- Any other belief gives the episode of its newest evidence. A revision that consolidation or upkeep
+  made is no evidence, because a model may have decided it.
+- What the speaker perceives during the turn is seen, at the revision the reply is grounded on. A tool
+  result or an ingested source is told, by that tool or source.
+- A memory whose records don't say how it is known has no source, and isn't said.
+
+A model never says how the speaker knows. It puts each thing it says of the world in `claims`, with the
+key of a record from its prompt, and the runtime adds the words. The runtime leaves out:
+
+- a claim whose key names no record, that shares no word with its record, that names someone or something its record
+  doesn't, that denies what its record doesn't, or that says "I saw" of what was told;
+- a sentence outside `claims` that reads as a claim, or names someone or something the prompt holds.
+
+What is left is sent, or `I don't know.` The check reads English words. It can't tell a wrong paraphrase
+from a right one when both use the record's words. Lines the pack's author wrote are sent as written.
+
+"How do you know?" and its usual wordings are answered from the `sources` of the last reply in the
+session that had any, with no model call, whether models are on or off.
+
+`sources` quotes the reply, so it is a `conversation` artifact beside the reply's own and is never in a
+row. It is erased with the run's other artifacts when a memory the reply used is
+forgotten. A replay or retry returns the same words and sources.

@@ -12,7 +12,8 @@ The resident is told that anyone near can hear. An `x-correlation-id` not in the
 The turn holds `world.command` alone, under the pack's actor-command policy. The answer is
 `{version,said,reply,code?,act?,reason?,disclosure?}`:
 
-- `reply` is `{actorId,text}`, or null with a `reason` when the resident did not hear or answer.
+- `reply` is `{actorId,text,sources?}`, or null with a `reason` when the resident did not hear or answer.
+- `sources` is [how the resident knows](answer-grounding.md#how-a-speaker-knows) each thing it said, without the `record`.
 - When an operator [muted](context-assembly.md#operator-mute) the resident or the conversation, or
   [sanctioned](conversation-fibers.md#sanctions) the guest, no line is spoken for the resident: `reply` is null, with the refusal's `code` and a
   `reason`. A warning is told this way.

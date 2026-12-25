@@ -68,7 +68,9 @@ it("preserves PostgreSQL alphanumeric lexemes in direct Talk", async () => {
     expect(await host.talk({ actorId: "fixture.keeper", text: `${query}?` })).toMatchObject({
       text: answer,
     });
-    expect(await host.talk({ actorId: "fixture.keeper", text: `${"0".repeat(900)}?` })).toMatchObject({
+    expect(
+      await host.talk({ actorId: "fixture.keeper", text: `${"0".repeat(900)}?` }),
+    ).toMatchObject({
       text: "I don't know.",
     });
   }
