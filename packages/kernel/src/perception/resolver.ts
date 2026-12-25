@@ -40,6 +40,8 @@ export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
 /** Semantic event types (version 1) the resolver knows how to place in space. */
 export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
+  "amount.joined",
+  "amount.made",
   "belief.acted",
   "containment.put",
   "containment.removed",

@@ -109,6 +109,7 @@ export const usingFamily: VisitorFamily<"using"> = {
       simulationTime: next.simulationTime,
       settlement: { ...settling(act), action: { kind: "use", after: next } },
       changed: next,
+      ...(facts.lost && { receipt: { lost: facts.lost } }),
     });
     return perceivingUse(act, append, next);
   },

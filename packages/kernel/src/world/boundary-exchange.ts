@@ -12,6 +12,7 @@ import { canonicalSerialize } from "../canonical.js";
 import { reduceOnce } from "../reducers/world.js";
 import { thingsScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
+import { boundaryAmountPath } from "./amounts.js";
 import { withoutVersion } from "./events.js";
 import { executing } from "./executing.js";
 import type { WorldSemanticEvent } from "./input.js";
@@ -71,6 +72,8 @@ export function boundaryExchangeRefusal(
     )
       return "payload.objectId";
   }
+  const amount = boundaryAmountPath(state, policy, payload);
+  if (amount !== undefined) return amount;
   const payment = payload.direction === "export" ? source.payment : undefined;
   if ((payload.paymentObjectId !== undefined) !== (payment !== undefined))
     return "payload.paymentObjectId";
@@ -84,10 +87,10 @@ export function boundaryExchangeRefusal(
       state.ecology?.perishables.some((entry) => entry.objectId === purse.objectId))
   )
     return "payload.paymentObjectId";
-  const amount = payload.quantity * payment.perUnit;
-  return Number.isSafeInteger(amount) &&
-    Number.isSafeInteger(purse.resource.quantity + amount) &&
-    (cursor?.purseRemaining ?? 0) >= amount
+  const price = payload.quantity * payment.perUnit;
+  return Number.isSafeInteger(price) &&
+    Number.isSafeInteger(purse.resource.quantity + price) &&
+    (cursor?.purseRemaining ?? 0) >= price
     ? undefined
     : "payload.quantity";
 }

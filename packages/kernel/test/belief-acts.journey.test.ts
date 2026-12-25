@@ -12,6 +12,7 @@ import {
   type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
+  applyBeliefAct,
   createWorldState,
   type DecisionTrace,
   reduceWorldEvent,
@@ -335,6 +336,38 @@ describe("acting on a belief", () => {
       expect(life.acts().map(({ payload }) => payload.outcome)).toEqual([outcome]);
       expect(life.where().containment!.containerId).toBe("shed");
     }
+  });
+
+  it("takes an amount of a declared kind whole, and leaves food and a group that acts", async () => {
+    const outcome = async (change: Partial<WorldEntity>) => {
+      const { state } = await village({ want: "take" }, "shed");
+      const entities = state.entities.map((entity) =>
+        entity.objectId === thing ? { ...entity, ...change } : entity,
+      );
+      const actor = {
+        ...entities.find(({ objectId }) => objectId === seeker)!,
+        selectedAction: {
+          kind: "take-thing" as const,
+          targetObjectId: "shed" as never,
+          thingId: thing as never,
+          beliefRef: "learned:belief:told@1",
+        },
+      };
+      const payload = beliefActAt({ ...state, entities }, actor, "plan", undefined);
+      const after = applyBeliefAct(entities, payload).find(({ objectId }) => objectId === thing)!;
+      return [payload.outcome, after.containment!.containerId, after.resource?.quantity];
+    };
+    const logs = { resource: { kind: "log", quantity: 20 } };
+    const { needs } = (await village({ want: "take" })).state.entities.find(
+      ({ objectId }) => objectId === teller,
+    )!;
+    expect(await outcome(logs)).toEqual(["taken", seeker, 20]);
+    expect(await outcome({ resource: { kind: "food", quantity: 20 } })).toEqual([
+      "refused",
+      "shed",
+      20,
+    ]);
+    expect(await outcome({ ...logs, needs: needs! })).toEqual(["refused", "shed", 20]);
   });
 
   it("puts what it took where it is wanted, and leaves it there", async () => {

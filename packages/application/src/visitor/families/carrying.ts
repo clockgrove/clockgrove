@@ -1,11 +1,12 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
+import { recoverDeeds } from "../deeds.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { heldByActor, moveThing, recoverMobility, replayMobility } from "../mobility.js";
-import { movableKinds, offer } from "../offers.js";
+import { heldByActor, moveThing, replayMobility } from "../mobility.js";
+import { giftTakers, movableKinds, offer } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>;
@@ -51,20 +52,12 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     installed.spaceDefinitions && holdsOnly(payload, "action")
       ? joined({ action: decodeCarrying(payload.action) })
       : undefined,
-  offers({ things, people, policy, act }) {
+  offers(scene) {
+    const { things, policy, act } = scene;
     const { mobility } = policy;
     if (!mobility || !act.installed.spaceDefinitions) return [];
     const movable = movableKinds(policy);
-    const takers = [
-      ...people.map(({ id, name }) => ({
-        id,
-        name,
-        recipient: { kind: "persona", personaId: id },
-      })),
-      ...things
-        .filter(({ objectId }) => mobility.acceptsGifts.includes(objectId))
-        .map(({ id, name }) => ({ id, name, recipient: { kind: "character", objectId: id } })),
-    ];
+    const takers = giftTakers(scene);
     return things.flatMap(({ id, name, held, loose, entity }) => {
       const carry = (kind: "pickup" | "drop", says: string) =>
         offer({ kind, objectId: id }, `${says} ${name}`, VISITOR_MOBILITY, {
@@ -105,7 +98,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
   },
   replay: { [VISITOR_MOBILITY]: replayMobility },
   // For every family that records a move.
-  recover: recoverMobility,
+  recover: recoverDeeds,
   holder(payload) {
     if (!("action" in payload) || !("personaId" in payload)) return undefined;
     const action = decodeCarrying(payload.action);

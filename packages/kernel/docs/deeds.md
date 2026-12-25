@@ -20,13 +20,13 @@ asked is its own deed.
 | `gave` | gave something to, fed or bandaged another, even with theirs |
 | `returned` | put another's thing back with that other |
 
-A thing is whose the pack says, else the character's that has it on it. A loose thing nobody owns
+A thing is whose the pack says, a part whose the whole was, else the character's that has it on it. A loose thing nobody owns
 makes no deed, nor does an act on one's own thing, either transfer of a settled trade, or moving or
 setting down what the doer already had on it. Putting a thing in what the doer carries is taking it.
-What goes along inside a moved thing is taken or returned too, each a deed of its own whose ID also
-hashes the thing's; one sees it only clearly, and not in a visitor's shut container.
-`part` marks some of a thing, the rest still there. The doer forms no belief about its own
-deed.
+What goes along inside a moved thing, or is used up with another to
+[make something](../../domain/docs/amounts.md), is a deed of its own whose ID also hashes the
+thing's, seen only clearly, and not in a visitor's shut container. Dividing an amount is no deed.
+`part` marks some of a thing, the rest still there. A doer believes nothing of its own deed.
 
 ## The belief
 
@@ -41,8 +41,7 @@ member holds only what the holder knows:
 - `details`: the same four for each of `thingId`, `ownerId`, `placeId` and `heard` that is known
   otherwise than the deed is.
 
-The belief's own `confidence` is how sure the holder is that it happened. So a crash surely heard
-and a name doubtfully told stay apart. `deedWords` says a part's source, teller and confidence when
+The belief's own `confidence` is how sure the holder is that it happened. `deedWords` says a part's source, teller and confidence when
 any of them is not the deed's. Nothing yet makes a `trace` or a `height`: they await marks on things.
 
 | Perceived | Believed |
@@ -68,7 +67,7 @@ is said of it. `tellOfDeed` builds that from a belief. It may be false. The list
 deed and its doer no surer than `floor(min(testimonyConfidence, the teller's own confidence) × trust
 / 10000)`, under the teller's name, and each fact the teller repeats no surer than the teller's own.
 Word worth 0, or not perceived in full, changes nothing. A teller that holds no such belief is as
-convincing as an honest one: the listener cannot tell.
+convincing as an honest one.
 
 ## Regard
 

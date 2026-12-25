@@ -62,7 +62,7 @@ export interface DoneDeed {
   /** Absent for a deed done to a person. */
   readonly thingId?: string;
   readonly part?: true;
-  /** The thing was inside the one the event moved, and went with it. */
+  /** It went along with another: inside the thing the event moved, or used up beside it. */
   readonly inside?: true;
 }
 
@@ -84,13 +84,18 @@ function keeperOf(state: WorldState, id: string | undefined): string | undefined
   return isSomeone(entity) ? entity?.objectId : undefined;
 }
 
-/** Whose a thing is: as the pack says, else the character that has it on it. */
+/**
+ * Whose a thing is: as the pack says of it, or of the amount it was divided from, else the character
+ * that has it on it.
+ */
 export function ownerOfThing(
   state: WorldState,
   policy: DeedPolicy,
   thingId: string,
 ): string | undefined {
-  return Object.hasOwn(policy.owners, thingId) ? policy.owners[thingId] : keeperOf(state, thingId);
+  for (const id of [thingId, entityOf(state, thingId)?.partOf])
+    if (id !== undefined && Object.hasOwn(policy.owners, id)) return policy.owners[id];
+  return keeperOf(state, thingId);
 }
 
 /** All that is inside `thingId`, however deep, through each container that `opens` lets one see in. */
@@ -133,7 +138,8 @@ export function agreedTransfers(
 
 /**
  * The deeds a committed event did: what it did to the thing it names, then to each thing that went
- * along inside it, for a bag that is nobody's can hold what is another's. A gift is of the whole.
+ * along inside it, for a bag that is nobody's can hold what is another's, or that was used up with
+ * it. A gift is of the whole.
  */
 export function deedsOfEvent(
   before: WorldState,
@@ -142,9 +148,13 @@ export function deedsOfEvent(
 ): readonly DoneDeed[] {
   const whole = deedOfEvent(before, event, policy);
   const deeds = whole === undefined ? [] : [whole];
-  if (!CARRIES.has(event.type)) return deeds;
-  const { objectId } = event.payload as { readonly objectId: string };
-  for (const id of thingsInside(before, objectId)) {
+  const along =
+    event.type === "amount.made"
+      ? event.payload.used.slice(1).map(({ objectId }) => objectId)
+      : CARRIES.has(event.type)
+        ? thingsInside(before, (event.payload as { readonly objectId: string }).objectId)
+        : [];
+  for (const id of along) {
     const deed = deedOfEvent(before, event, policy, id);
     if (deed !== undefined && deed.kind !== "gave") deeds.push({ ...deed, inside: true });
   }
@@ -155,13 +165,13 @@ export function deedsOfEvent(
  * The deed a committed event did, or undefined: a character ate of, took from, took away or did
  * away with what is another's, gave another something, or put another's thing back where that
  * other keeps things. `before` is the state the event met. The caller passes over a trade's
- * transfers (`agreedTransfers`). With `insideId`, the deed done to that thing inside the one moved.
+ * transfers (`agreedTransfers`). With `alongId`, the deed done to that thing beside the first.
  */
 function deedOfEvent(
   before: WorldState,
   event: WorldEvent,
   policy: DeedPolicy,
-  insideId?: string,
+  alongId?: string,
 ): DoneDeed | undefined {
   let doerId: string | undefined = event.attribution.effectiveActorId;
   let thingId: string;
@@ -179,6 +189,18 @@ function deedOfEvent(
       into = event.payload.toObjectId;
       part = leavesSome(before, thingId, event.payload.quantity);
       break;
+    case "amount.joined":
+      thingId = event.payload.fromObjectId;
+      into = event.payload.toObjectId;
+      break;
+    case "amount.made": {
+      const { actorId, used } = event.payload;
+      const from = used.find(({ objectId }) => objectId === alongId) ?? used[0]!;
+      doerId = actorId;
+      thingId = from.objectId;
+      part = leavesSome(before, thingId, from.quantity);
+      break;
+    }
     case "containment.put":
       thingId = event.payload.objectId;
       into = event.payload.containerId;
@@ -205,7 +227,7 @@ function deedOfEvent(
     default:
       return undefined;
   }
-  thingId = insideId ?? thingId;
+  thingId = alongId ?? thingId;
   if (doerId === undefined || !isSomeone(entityOf(before, doerId))) return undefined;
   if (thingId === doerId) return undefined;
   const ownerId = ownerOfThing(before, policy, thingId);
@@ -214,7 +236,10 @@ function deedOfEvent(
   const taker = into === undefined ? undefined : kept ? doerId : ownerOfThing(before, policy, into);
   const share = part ? { part: true as const } : {};
   if (taker !== undefined && taker !== doerId) {
-    if (taker === keeperOf(before, thingId)) return undefined;
+    const keeper = keeperOf(before, thingId);
+    if (taker === keeper) return undefined;
+    // To put a neighbour's two heaps together where they lie gives nothing back.
+    if (event.type === "amount.joined" && ownerId === taker && keeper !== doerId) return undefined;
     // One who hands on a third's thing still took it, and that is the graver deed.
     if (ownerId === undefined || ownerId === doerId || ownerId === taker)
       return {
@@ -240,7 +265,7 @@ const CARRIES: ReadonlySet<string> = new Set([
   "containment.removed",
   "containment.transferred",
 ]);
-const MOVES: ReadonlySet<string> = new Set([...CARRIES, "resource.transferred"]);
+const MOVES: ReadonlySet<string> = new Set([...CARRIES, "amount.joined", "resource.transferred"]);
 
 function leavesSome(before: WorldState, thingId: string, quantity: number): boolean {
   return (entityOf(before, thingId)?.resource?.quantity ?? 0) > quantity;

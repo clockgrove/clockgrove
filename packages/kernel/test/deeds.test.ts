@@ -263,6 +263,25 @@ describe("perceiving", () => {
     ]).toEqual([["took jar"], [], ["took jar"], ["took crate"], [], [], ["took jar"]]);
   });
 
+  it("tells a part taken, put back or used up from one only divided off where it lies", async () => {
+    const some = { kind: "food", quantity: 2 };
+    const divided = { ...some, fromObjectId: "crate", objectId: "part", archetypeId: "thing@1" };
+    const divide = ["amount.divided", divided];
+    const back = ["amount.joined", { ...some, fromObjectId: "part", toObjectId: "crate" }];
+    const used = ["purse", "crate"].map((objectId) => ({ ...some, objectId }));
+    const made = { ...some, objectId: "pie", archetypeId: "thing@1" };
+    const believed = async (...acts: unknown[]) => (await watching(acts as never)).believed;
+    expect([
+      await believed(divide, back),
+      await believed(divide, ["containment.put", { objectId: "part", containerId: "bag" }], back),
+      await believed([
+        "amount.joined",
+        { ...some, quantity: 5, fromObjectId: "crate", toObjectId: "purse" },
+      ]),
+      await believed(["amount.made", { actorId: "ada", recipeId: "pie", times: 1, used, made }]),
+    ]).toEqual([[], ["took part", "returned part"], ["took crate"], ["took crate"]]);
+  });
+
   it("learns of a deed told only from the whole of what was said", async () => {
     const deed = { at: 0, thingId: "jar", doer: { personId: "ada" } };
     const told = { recipientId: "smith", subjectId: deedId, relation: "took", deed };

@@ -14,7 +14,7 @@ import {
 } from "@clockgrove/kernel";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents } from "../causing.js";
-import { deedOfUse, deedsOfMove, perceivingUse } from "../deeds.js";
+import { deedOfUse, deedsOfMove, perceivingDeeds, perceivingUse } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import {
@@ -22,7 +22,6 @@ import {
   installedMap,
   type MobilityPayload,
   mobilityWitnesses,
-  perceivingMove,
   publicVisitorInventory,
   settlingWhoLeft,
 } from "../mobility.js";
@@ -346,7 +345,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
         {
           settlement: { ...settling(act), action: { kind: "ask", after: next } },
           changed: next,
-          receipt,
+          receipt: {
+            ...receipt,
+            ...(decided.transition.lost && { lost: decided.transition.lost }),
+          },
         },
       );
       return perceivingUse(act, append, next);
@@ -387,6 +389,6 @@ export const askingFamily: VisitorFamily<"asking"> = {
       settlement: { ...settling(act), action: { kind: "ask", after: settled.movement.next } },
       receipt,
     });
-    return perceivingMove(act, append, settled.movement.next);
+    return perceivingDeeds(act, append, settled.movement.next);
   },
 };

@@ -353,6 +353,8 @@ export function parseBehaviorPolicy(
   packId: string,
   packVersion: string,
   loc: string,
+  /** The pack's archetypes, each `id@version`. */
+  archetypes: readonly string[],
 ): WorldBehaviorPolicy {
   const record = exact(decoded, ["type", "policy"], [], loc, "MALFORMED_RESOURCE");
   if (!isRecord(record.policy)) fail("INVALID_POLICY", `${loc}#policy`, "expected a policy record");
@@ -365,7 +367,7 @@ export function parseBehaviorPolicy(
       packId,
       packVersion,
       contentHash: "0".repeat(64),
-      archetypes: [packId],
+      archetypes: archetypes.length ? archetypes : [packId],
       policy,
     });
   } catch (error) {

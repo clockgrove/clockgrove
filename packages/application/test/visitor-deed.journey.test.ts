@@ -6,7 +6,7 @@
 //   and food or a bandage given to someone is a kindness, and no return when it was theirs
 
 import type { PrincipalId, SpaceId, StreamId, WorldPersonaId } from "@clockgrove/contracts";
-import { createWorldState, type WorldState } from "@clockgrove/domain";
+import { createWorldState, madeAmountId, type WorldState } from "@clockgrove/domain";
 import {
   type BeliefHistoryRevision,
   DEFAULT_BELIEF_POLICY,
@@ -93,7 +93,9 @@ const senses = (dark: boolean) =>
         type: "clockgrove.deed-policy",
         schemaVersion: 1,
         belongings: [
+          { objectId: "flock", ownerId: "keeper" },
           { objectId: "jar", ownerId: "keeper" },
+          { objectId: "logs", ownerId: "keeper" },
           { objectId: "mallet", ownerId: "smith" },
         ],
       },
@@ -157,7 +159,13 @@ const birth = createWorldState({
 type Act = readonly [type: string, payload: object, held: readonly string[]];
 
 /** Ada's acts in the hall, one after another, and what each resident comes to believe of them. */
-async function acts(dark: boolean, steps: readonly Act[], start = birth, more: object = {}) {
+async function acts(
+  dark: boolean,
+  steps: readonly Act[],
+  start = birth,
+  more: object = {},
+  rules = {},
+) {
   const perception = senses(dark);
   const page: object[] = [];
   const live: PerceivedCognition[] = [];
@@ -195,7 +203,8 @@ async function acts(dark: boolean, steps: readonly Act[], start = birth, more: o
       {
         visitors: { policy: { ...visitors(dark), ...more }, contentHash: "pack", spaceDefinitions },
         behavior: {
-          behaviorFor: async () => ({ contentHash: "pack", policy: rates }) as never,
+          behaviorFor: async () =>
+            ({ contentHash: "pack", policy: { ...rates, ...rules } }) as never,
         },
         perception: { policyFor: async () => perception },
         journal: {
@@ -447,6 +456,69 @@ it("sees another's thing taken once, put into the visitor's bag or already in a 
   } as never);
   expect(await believed([bagged[1]!], shut)).toEqual(taken(what));
   expect(await believed([bagged[1]!], shut, false)).toEqual({ keeper: [], porter: [], smith: [] });
+});
+
+it("knows a visitor by what it does with some of another's heap as with the whole", async () => {
+  const kind = { mass: 5, splits: true, archetypeId: "thing@1" };
+  const log = { ...kind, kind: "log", one: "log", many: "logs" };
+  const fence = { ...kind, kind: "fence", one: "fence", many: "fences" };
+  const uses = [{ kind: "log", quantity: 2 }];
+  const recipes = [{ id: "fence", name: "A fence", uses, makes: { kind: "fence", quantity: 1 } }];
+  const heap = (id: string) => ({
+    ...at(id, hall, 0, thing("oak", 50)),
+    resource: { kind: "log", quantity: 9 },
+  });
+  const [first, second, ...rest] = birth.entities;
+  const flock = { ...heap("flock"), ...someone };
+  const entities = [flock, first, second, heap("logs"), rest[0], heap("mine"), ...rest.slice(1)];
+  const start = createWorldState({ ...birth, entities } as never);
+  const { entities: known, mobility } = visitors(false);
+  const all = ["strike", "consume"];
+  const more = {
+    entities: [
+      ...known.map((each) => (each.id === "mallet" ? { ...each, toolUses: all } : each)),
+      ...["flock", "logs"].map((id) => ({ ...named(id), targetUses: all, visitorUses: all })),
+      named("mine"),
+    ],
+    mobility: { ...mobility, acceptsGifts: ["keeper", "smith"] },
+  };
+  const amounts = { schemaVersion: 1, kinds: [log, fence], recipes };
+  const part = madeAmountId(start, "log");
+  const act = (action: object, ...held: string[]): Act => ["visitor.commons", { action }, held];
+  const join = (objectId: string, withObjectId: string, ...held: string[]) =>
+    act({ kind: "amount-join", objectId, withObjectId }, ...held);
+  const divide = act({ kind: "amount-divide", objectId: "logs", quantity: 2 });
+  const use = (kind: string, targetId = "logs"): Act => [
+    "visitor.use",
+    { ...strike[1], targetId, use: kind },
+    ["mallet"],
+  ];
+  const give = { kind: "amount-give", objectId: "logs", quantity: 2, to: "smith" };
+  const make = { kind: "amount-make", recipeId: "fence", times: 1 };
+  const does = async (...steps: Act[]) =>
+    (await acts(false, steps, start, more, { amounts })).keeper!.map((belief) => {
+      const [did, deed] = belief as [string, Record<string, unknown>];
+      return [did, deed.thingId, deed.ownerId, deed.part ?? false];
+    });
+  expect([
+    await does(divide, join(part, "logs")),
+    await does(divide, move({ kind: "pickup", objectId: part }, []), join(part, "logs", part)),
+    await does(join("logs", "mine", "mine")),
+    await does(act(make, "logs")),
+    await does(act(give, "logs")),
+    await does(use("strike")),
+    await does(use("consume")),
+    await does(use("strike", "flock")),
+  ]).toEqual([
+    [],
+    ["took", "returned"].map((did) => [did, part, "keeper", false]),
+    [["took", "logs", "keeper", false]],
+    [["took", "logs", "keeper", true]],
+    [["gave", part, "smith", false]],
+    [["broke", "logs", "keeper", true]],
+    [["took", "logs", "keeper", true]],
+    [["broke", "flock", "keeper", true]],
+  ]);
 });
 
 it("rebuilds a trade as agreed up to a cursor that stands between its two transfers", async () => {
