@@ -378,7 +378,12 @@ export function decodeEpisodeRecorded(payload: unknown, path = "payload"): Episo
   });
 }
 
-export const BELIEF_RELATIONS = ["relieves-hunger", "relieves-thirst", "shelters"] as const;
+export const BELIEF_RELATIONS = [
+  "relieves-hunger",
+  "relieves-thirst",
+  "shelters",
+  "is-at",
+] as const;
 export type BeliefRelation = (typeof BELIEF_RELATIONS)[number];
 
 export const BELIEF_STATUSES = [
@@ -393,7 +398,10 @@ export type BeliefStatus = (typeof BELIEF_STATUSES)[number];
 export const BELIEF_EVIDENCE = ["supports", "contradicts"] as const;
 export type BeliefEvidence = (typeof BELIEF_EVIDENCE)[number];
 
-/** What a belief holds: `subject` stands in `relation` to `object`. */
+/**
+ * What a belief holds: `subject` stands in `relation` to `object`. For `is-at` the object is the
+ * place, or whoever holds the subject; for every other relation it is the believer.
+ */
 export interface BeliefProposition {
   readonly subject: string;
   readonly relation: BeliefRelation;

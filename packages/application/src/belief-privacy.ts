@@ -1,0 +1,51 @@
+import { type CanonicalNode, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
+import { computePayloadHash } from "./journal-verification.js";
+
+/** Whether a stored document, canonical nodes included, holds an act's `beliefRef`. */
+export function namesActBelief(document: unknown): boolean {
+  return JSON.stringify(document)?.includes('"beliefRef"') ?? false;
+}
+
+/**
+ * A committed event as command and inspection surfaces carry it: an act on a belief, or the choice
+ * of one, does not say which belief led to it. The journal keeps the event whole; the belief is read
+ * under `private_cognition` (`/v1/runtime/decision-cognition`).
+ */
+export function withoutActBelief<
+  E extends { readonly type: string; readonly payload: unknown; readonly payloadHash: string },
+>(event: E): E {
+  if (event.type !== "belief.acted" && event.type !== "routine.selected") return event;
+  const recorded = event.payload as { readonly kernelEvent?: CanonicalNode } | null;
+  if (recorded?.kernelEvent === undefined || !namesActBelief(recorded.kernelEvent)) return event;
+  const kernelEvent = encodeCanonicalNode(redacted(decodeCanonicalNode(recorded.kernelEvent)));
+  const payload = { ...recorded, kernelEvent };
+  return { ...event, payload, payloadHash: computePayloadHash(payload) };
+}
+
+/** Retained routine drafts without the things and beliefs of the acts on beliefs they weighed. */
+export function draftsWithoutActBeliefs(drafts: CanonicalNode): CanonicalNode {
+  if (!namesActBelief(drafts)) return drafts;
+  const refs = new Set<unknown>();
+  const shown = redacted(decodeCanonicalNode(drafts), refs) as readonly {
+    readonly decision: { readonly beliefRefs: readonly string[] };
+  }[];
+  return encodeCanonicalNode(
+    shown.map((draft) => ({
+      ...draft,
+      decision: {
+        ...draft.decision,
+        beliefRefs: draft.decision.beliefRefs.filter((ref) => !refs.has(ref)),
+      },
+    })),
+  );
+}
+
+/** A copy with every `beliefRef` left out, and the `thingId` beside it; `refs` collects them. */
+function redacted(value: unknown, refs?: Set<unknown>): unknown {
+  if (Array.isArray(value)) return value.map((item) => redacted(item, refs));
+  if (typeof value !== "object" || value === null) return value;
+  const { beliefRef, thingId, ...rest } = value as Readonly<Record<string, unknown>>;
+  if (beliefRef !== undefined) refs?.add(beliefRef);
+  const kept = beliefRef === undefined && thingId !== undefined ? { ...rest, thingId } : rest;
+  return Object.fromEntries(Object.entries(kept).map(([key, item]) => [key, redacted(item, refs)]));
+}

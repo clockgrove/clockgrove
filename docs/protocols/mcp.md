@@ -30,6 +30,7 @@ research turn. Local runs cannot attest Workers routing.
 ## Pages
 
 - [Approvals](mcp/approvals.md)
+- [Apps a world includes](mcp/apps.md)
 - [Scoped binding policy and registry admission](mcp/bindings.md)
 - [Credentials](mcp/credentials.md)
 - [Transport and untrusted discovery](mcp/discovery.md)
@@ -44,4 +45,4 @@ research turn. Local runs cannot attest Workers routing.
 - [World tools](mcp/world-tools.md)
 - [Writes](mcp/writes.md)
 
-[word-budget]: # (205)
+[word-budget]: # (210)

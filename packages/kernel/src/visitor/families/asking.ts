@@ -123,6 +123,8 @@ export function decideAskedAct(
   const who = personName(policy, characterId);
   const manner = mannerOf(policy, characterId);
   const declined = (reason: string) => refuse("declined", reason);
+  /** Declined because they could not, whatever they would like. */
+  const unable = (reason: string) => ({ ...declined(reason), unable: true }) as const;
   const kind: AskedActKind = asked.kind;
   if (!manner?.heeds?.includes(kind)) return declined(`${who} will not do that when asked.`);
   const promised = promisedDenial(policy, state, characterId);
@@ -149,7 +151,7 @@ export function decideAskedAct(
   const cannot = ({ code, reason }: { readonly code: string; readonly reason: string }) =>
     code === "policy-denied"
       ? refuse(code, reason)
-      : declined(`${who} ${CANNOT[code] ?? "cannot do that here"}.`);
+      : unable(`${who} ${CANNOT[code] ?? "cannot do that here"}.`);
   const back = (list: MobilityState["possessions"]): MobilityState["possessions"] =>
     list.map((held) =>
       held.holder.kind === "persona" && held.holder.personaId === self
@@ -165,7 +167,7 @@ export function decideAskedAct(
     if (character.useCondition?.lead) return declined(`${who} is on a lead.`);
     if (staysInRoom(policy, character)) return declined(`${who} never leaves this room.`);
     const climb = climbDenial(policy, character, exit);
-    if (climb) return declined(climb);
+    if (climb) return unable(climb);
     const action = { kind: "crossSpace", ...crossing, exit: exit.name } as const;
     const carried = heldByCharacter(possessions, characterId);
     const laden = withContents(state.entities, [characterId, ...carried]).size > 1;
@@ -175,9 +177,9 @@ export function decideAskedAct(
     if (!taken.ok)
       return taken.code === "policy-denied"
         ? cannot(taken)
-        : declined(`${who} cannot take that way with what they carry.`);
+        : unable(`${who} cannot take that way with what they carry.`);
     const entities = relocated(state, taken.objectIds, crossing);
-    if (!entities) return declined(`${who} cannot go there now.`);
+    if (!entities) return unable(`${who} cannot go there now.`);
     if (busy) {
       const { movement } = character;
       const walked =
@@ -241,7 +243,7 @@ export function decideAskedAct(
   }
 
   const thing = state.entities.find(({ objectId }) => objectId === asked.objectId);
-  if (!thing) return declined(`${who} cannot find that here.`);
+  if (!thing) return unable(`${who} cannot find that here.`);
   if (asked.kind === "take") {
     const unwanted = giftDenial(policy, state, character, thing);
     if (unwanted) return declined(unwanted);

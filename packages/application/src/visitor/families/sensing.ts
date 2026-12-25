@@ -3,6 +3,7 @@ import { audibleStandingSounds, burningSpaces, type decideVisitorSense } from "@
 import { settling } from "../act.js";
 import { VISITOR_HEARING, VISITOR_SENSE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
+import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 
 type SenseAction = Parameters<typeof decideVisitorSense>[3];
@@ -35,6 +36,26 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
   events: [VISITOR_SENSE, VISITOR_HEARING],
   decode: ({ payload }) =>
     holdsOnly(payload, "action") ? joined({ sense: decodeSense(payload.action) }) : undefined,
+  offers: ({ things, act }) => [
+    offer({ kind: "listen" }, "listen here for something hidden", VISITOR_SENSE, {
+      action: { kind: "listen" },
+    }),
+    offer({ kind: "touch" }, "feel around here for something hidden", VISITOR_SENSE, {
+      action: { kind: "touch" },
+    }),
+    ...things
+      .filter(({ item }) => item.light)
+      .map(({ id, name, objectId }) => {
+        const burning = act.senses.burning.includes(objectId);
+        const kind = burning ? "extinguish" : "light";
+        return offer(
+          { kind, target: id },
+          `${burning ? "put out" : "light"} ${name}`,
+          VISITOR_SENSE,
+          { action: { kind, target: id } },
+        );
+      }),
+  ],
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, { sense }) {
     const { policy, spaceId, state, senses } = act;

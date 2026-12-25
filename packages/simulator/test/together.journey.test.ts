@@ -244,6 +244,106 @@ it("a lift too heavy for one is offered to another; on their yes they carry it a
   expect(world.resume(issuer, ada.session.snapshot().journal).read()).toEqual(ada.look());
 });
 
+it("names who left a photograph two bore or one held: whoever went away or let go", async () => {
+  const media = { kind: "photograph", description: "Two moons." } as const;
+  const borne = async (help: "lift" | "hold", more: { cal?: true } = {}) => {
+    const thing = help === "lift" ? chest : hammer;
+    const game = await lighthouse({}, [], {
+      ...more,
+      edit: (policy) => ({
+        ...policy,
+        entities: policy.entities.map((item) => (item.id === thing ? { ...item, media } : item)),
+      }),
+    });
+    if (help === "hold") game.ada.act({ kind: "pickup", objectId: thing });
+    game.ada.act({ kind: help, objectId: thing, personId: BO });
+    const accepted = game.bo.act({ kind: "accept", personId: ADA, help, objectId: thing });
+    expect(accepted.refusal).toBeUndefined();
+    return { ...game, left: (who: typeof game.ada) => who.session.whoLeft?.(thing) };
+  };
+  // Bo said yes, but it is Ada who had it, and she goes.
+  const first = await borne("lift");
+  first.ada.session.leave();
+  expect(first.left(first.bo)).toMatchObject({ by: { id: ADA, name: "Ada" }, turn: 2 });
+  // Either one's going sets it down, and so does letting go.
+  const second = await borne("lift");
+  second.bo.session.leave();
+  expect(second.left(second.ada)).toMatchObject({ by: { id: BO, name: "Bo" }, turn: 2 });
+  const third = await borne("lift");
+  third.bo.act({ kind: "let-go" });
+  expect(third.left(third.ada)).toMatchObject({ by: { id: BO, name: "Bo" }, turn: 3 });
+  const held = await borne("hold");
+  held.bo.session.leave();
+  expect(held.left(held.ada)).toMatchObject({ by: { id: BO, name: "Bo" }, turn: 3 });
+  const { journal } = held.ada.session.snapshot();
+  expect(held.world.replay(journal)).toEqual(held.ada.session.snapshot());
+  // Bo gives it back to Ada, who goes with it before anyone acts again: she left it, not Bo. Too
+  // far apart to give back, it is Bo who set it down, though Ada goes at once.
+  for (const apart of [false, true]) {
+    const back = await borne("hold", { cal: true });
+    if (apart) expect(back.ada.act({ kind: "move", exit: "north" }).refusal).toBeUndefined();
+    expect(back.bo.act({ kind: "let-go" }).refusal).toBeUndefined();
+    back.ada.session.leave();
+    const by = apart ? { id: BO, name: "Bo" } : { id: ADA, name: "Ada" };
+    expect(back.left(back.cal!)).toMatchObject({ by });
+  }
+});
+
+it("names who left a photograph a character held or bore for them", async () => {
+  const media = { kind: "photograph", description: "Two moons." } as const;
+  const character = {
+    id: pilot,
+    placeId: "beacon.gallery",
+    persona: "The harbour pilot, who watches the gallery.",
+    speech: "Short and gruff.",
+    unavailable: "The Pilot only grunts.",
+  };
+  // Bo brings the photograph to the gallery, where Ada waits, by turn 3.
+  const gallery = async () => {
+    const game = await lighthouse({}, [character], {
+      edit: (policy) => ({
+        ...policy,
+        entities: policy.entities.map((item) => (item.id === hammer ? { ...item, media } : item)),
+      }),
+    });
+    const did = (who: typeof game.ada, action: GameAction) =>
+      expect(who.act(action).refusal).toBeUndefined();
+    did(game.ada, { kind: "move", exit: "north" });
+    did(game.bo, { kind: "pickup", objectId: hammer });
+    did(game.bo, { kind: "move", exit: "north" });
+    return { ...game, did, left: () => game.ada.session.whoLeft?.(hammer) };
+  };
+  const byBo = { by: { id: BO, name: "Bo" } };
+  // The Pilot holds it for Bo, Ada acts, and Bo goes away.
+  const held = await gallery();
+  held.did(held.bo, { kind: "hold", objectId: hammer, personId: pilot });
+  held.did(held.ada, { kind: "say", text: "Good night." });
+  held.bo.session.leave();
+  expect(held.left()).toMatchObject({ ...byBo, turn: 5 });
+  // Bo lets go of it from another room, so the Pilot sets it down.
+  const apart = await gallery();
+  apart.did(apart.bo, { kind: "hold", objectId: hammer, personId: pilot });
+  apart.did(apart.bo, { kind: "move", exit: "south" });
+  apart.did(apart.bo, { kind: "let-go" });
+  expect(apart.left()).toMatchObject({ ...byBo, turn: 6 });
+  // Ada puts it down last, and Bo lifts it with the Pilot: letting go, or going away at once, leaves it.
+  const lifted = async () => {
+    const game = await gallery();
+    game.did(game.bo, { kind: "drop", objectId: hammer });
+    game.did(game.ada, { kind: "pickup", objectId: hammer });
+    game.did(game.ada, { kind: "drop", objectId: hammer });
+    expect(game.left()).toMatchObject({ by: { id: ADA }, turn: 6 });
+    game.did(game.bo, { kind: "lift", objectId: hammer, personId: pilot });
+    return game;
+  };
+  const loosed = await lifted();
+  loosed.did(loosed.bo, { kind: "let-go" });
+  expect(loosed.left()).toMatchObject({ ...byBo, turn: 8 });
+  const gone = await lifted();
+  gone.bo.session.leave();
+  expect(gone.left()).toMatchObject({ ...byBo, turn: 7 });
+});
+
 it("nothing touches another's body or hands without their yes; holding frees the hands", async () => {
   const { ada, bo } = await lighthouse();
   expect(ada.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();

@@ -2,15 +2,17 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { createWorldState, reduceWorldEvent } from "@clockgrove/domain";
 import {
   decideVisitorTending,
+  isCharacter,
   perceiveVisitorUse,
   TENDING_USES,
   type TendingUse,
 } from "@clockgrove/kernel";
-import { heldBy, refused, settling, withPerceptions } from "../act.js";
+import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
 import { causedEvents } from "../causing.js";
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
+import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 
 declare module "../family.js" {
@@ -21,6 +23,24 @@ declare module "../family.js" {
 
 const isTending = (use: unknown): use is TendingUse =>
   (TENDING_USES as readonly unknown[]).includes(use);
+
+/** The act as the world's rules decide it, its operands found. */
+const judge = (act: VisitorAct, tending: Parameters<typeof decideVisitorTending>[4]) =>
+  decideVisitorTending(
+    { ...act.policy, ...(act.installed.facts && { facts: act.installed.facts }) },
+    act.behavior.policy,
+    act.current,
+    act,
+    tending,
+  );
+
+const SAYS: Readonly<Record<TendingUse, (tool: string, who: string) => string>> = {
+  show: (tool, who) => `show ${tool} to ${who}`,
+  feed: (tool, who) => `feed ${tool} to ${who}`,
+  lead: (tool, who) => `put ${who} on ${tool} and lead them`,
+  unlead: (tool, who) => `let ${who} off ${tool}`,
+  bind: (tool, who) => `bind the wound of ${who} with ${tool}`,
+};
 
 /** Showing a held thing to a character or an animal, and feeding, leading or bandaging them. */
 export const tendingFamily: VisitorFamily<"tending"> = {
@@ -39,20 +59,35 @@ export const tendingFamily: VisitorFamily<"tending"> = {
       },
     });
   },
+  offers({ act, things }) {
+    const characters = things.filter(({ entity }) => isCharacter(entity));
+    return things.flatMap((tool) =>
+      characters.flatMap((target) =>
+        TENDING_USES.flatMap((use) => {
+          if (use === "unlead" ? target.entity.useCondition?.lead !== tool.objectId : !tool.held)
+            return [];
+          const judged = judge(act, { toolId: tool.objectId, targetId: target.objectId, use });
+          // Whether to eat or to come is theirs to say, so it may be tried.
+          if (!judged.ok && judged.code !== "declined") return [];
+          const operands = { toolId: tool.id, targetId: target.id };
+          return [
+            offer({ kind: use, ...operands }, SAYS[use](tool.name, target.name), VISITOR_USE, {
+              ...operands,
+              use,
+            }),
+          ];
+        }),
+      ),
+    );
+  },
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, { tending }) {
-    const { current, state, spaceId, commandId, installed } = act;
+    const { state, spaceId, commandId } = act;
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
     const found = findOperands(act, tending.toolId, tending.targetId);
     if (!found.ok) return refused(found);
-    const settled = decideVisitorTending(
-      { ...act.policy, ...(installed.facts && { facts: installed.facts }) },
-      act.behavior.policy,
-      current,
-      act,
-      { ...tending, toolId: found.first, targetId: found.other! },
-    );
+    const settled = judge(act, { ...tending, toolId: found.first, targetId: found.other! });
     if (!settled.ok) return refused(settled);
     const used = createWorldState({ ...settled.state, revision: state.revision + 1n });
     // A meal changes the eater's needs as the world's own events tell it.

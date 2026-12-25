@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   editVisitorPolicy,
@@ -119,9 +120,10 @@ async function together(
     );
     // One MCP client per guest; `as` is that guest's own gameId and token.
     const guest = async () => {
+      const events = new EventsClientExtension();
       const client = new Client(
         { name: "guest", version: "1.0.0" },
-        { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+        { versionNegotiation: { mode: { pin: "2026-07-28" } }, extensions: [events] },
       );
       await client.connect(
         new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
@@ -140,6 +142,7 @@ async function together(
         }),
       );
       const self = {
+        events,
         as: {} as Record<string, unknown>,
         call: async (name: string, args: Record<string, unknown> = {}) => {
           const result = await client.callTool({
@@ -435,6 +438,11 @@ it("three guests meet in the lighthouse: each sees the others, speech stays in i
 
   // Cal walks up to the gallery; Ada's words are heard in the hall only.
   expect((await act(cal, { kind: "move", exit: "north" })).look.name).toBe("Chart gallery");
+  const heard = await bo.events.subscribe({
+    name: "visitor.speech",
+    arguments: bo.as,
+    delivery: "poll",
+  });
   const said = "Meet at the tower.";
   expect((await act(ada, { kind: "say", text: said })).refusal).toBeUndefined();
   expect(await feed(bo)).toContainEqual({
@@ -454,6 +462,17 @@ it("three guests meet in the lighthouse: each sees the others, speech stays in i
     cause: 6,
     perception: { kind: "speech", speaker: ada1, text: whispered, private: true },
   });
+  // Bo's speech events mark the whisper as his alone, and not what the whole hall heard.
+  const speech = heard[Symbol.asyncIterator]();
+  const speakerId = ada1!.id;
+  expect((await speech.next()).value.data).toEqual({ speakerId, kind: "say", text: said });
+  expect((await speech.next()).value.data).toEqual({
+    speakerId,
+    kind: "say",
+    text: whispered,
+    private: true,
+  });
+  await heard.cancel();
 
   // Bo picks up the hammer and offers it to Ada; it changes hands on her yes.
   const hammer = { objectId: "beacon.hammer" };

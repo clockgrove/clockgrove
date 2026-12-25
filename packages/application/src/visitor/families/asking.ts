@@ -1,4 +1,4 @@
-import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId, type WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState, type WorldPromise } from "@clockgrove/domain";
 import {
   type AskedAct,
@@ -6,6 +6,7 @@ import {
   decideAskedAct,
   decideVisitorAction,
   hidesVisitorItems,
+  isCharacter,
   perceiveVisitorUse,
   resolveVisitorTarget,
   visitorDark,
@@ -24,6 +25,7 @@ import {
   publicVisitorInventory,
   settlingWhoLeft,
 } from "../mobility.js";
+import { movableKinds, namedApart, offer, type VisitorOffer } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 const VISITOR_ASK = "visitor.ask";
@@ -118,6 +120,34 @@ function findNamed(act: VisitorAct, character: ObjectId, asked: AskedAct) {
 const builtMap = ({ policy, state, personaId, spaceId }: VisitorAct) =>
   commonsVisitorMap(policy, state.commons, personaId, state.simulationTime, spaceId);
 
+/** The act as the world's rules and the character decide it, all it names found. */
+function judge(
+  act: VisitorAct,
+  presentPersonas: readonly WorldPersonaId[],
+  characterId: ObjectId,
+  asked: AskedAct,
+  map = { ...installedMap(act.installed), spaces: builtMap(act).spaces },
+) {
+  const { installed, current, personaId, spaceId, senses, eventId } = act;
+  // The way must be one the asker could take: dark, closed and missing ones are refused as to them.
+  const way =
+    asked.kind === "go"
+      ? decideVisitorAction(map, spaceId, { kind: "move", exit: asked.exit }, act)
+      : undefined;
+  if (way && !way.ok) return { decided: way };
+  const { roles } = act.request.authorityDecision.inputs;
+  const decided = decideAskedAct(
+    map,
+    current,
+    { spaceId, personaId, senses, roles, presentPersonas },
+    characterId,
+    asked,
+    eventId,
+    way && { spaceId: way.spaceId, frameId: frameOf(installed, way.spaceId) },
+  );
+  return { decided, way };
+}
+
 /**
  * Asking a character to go, take, drop, give or use something. What it does at once is recorded as
  * the act itself, naming the character; what it will do later as its promise, which the world's own
@@ -136,6 +166,93 @@ export const askingFamily: VisitorFamily<"asking"> = {
       act &&
       joined({ asked: { characterId: decodeOpaqueId(payload.characterId, "ObjectId"), act } })
     );
+  },
+  offers({ act, policy, things, people, exits }) {
+    if (!act.installed.spaceDefinitions) return [];
+    const gifted = policy.mobility?.acceptsGifts ?? [];
+    const { personaId, spaceId, current } = act;
+    const lit = !visitorDark(policy, spaceId, current.state, act.senses);
+    const map = { ...installedMap(act.installed), spaces: policy.spaces };
+    const present = people.map(({ id }) => decodeOpaqueId(id, "WorldPersonaId"));
+    const movable = movableKinds(policy);
+    const loose = things.filter((thing) => thing.loose && !thing.held);
+    const lying = loose.filter(
+      ({ entity }) => !isCharacter(entity) && movable.has(entity.archetypeId.split("@")[0]!),
+    );
+    // One who heeds no asking of a kind answers all of it alike, so only what they heed is listed.
+    return things.flatMap((character) => {
+      const heeds = character.item.manner?.heeds;
+      if (!heeds?.length || !isCharacter(character.entity)) return [];
+      const ask = (asked: AskedAct, told: object, action: object, says: string): VisitorOffer[] => {
+        if (!heeds.includes(asked.kind)) return [];
+        const { decided } = judge(act, present, character.objectId, asked, map);
+        // A no of their own is an answer to hear; what the world or their body forbids is not open.
+        if (!decided.ok && (decided.code !== "declined" || "unable" in decided)) return [];
+        return [
+          offer(
+            { kind: "ask", characterId: character.id, act: asked.kind, ...told },
+            `ask ${character.name} to ${says}`,
+            VISITOR_ASK,
+            { characterId: character.id, action: { kind: asked.kind, ...action } },
+          ),
+        ];
+      };
+      const hands = current.possessions.flatMap(({ objectId, holder }) => {
+        if (holder.kind !== "character" || holder.objectId !== character.objectId) return [];
+        const view = namedApart(policy, act, objectId, lit);
+        return view ? [{ ...view, objectId }] : [];
+      });
+      const receivers = [
+        ...[{ id: personaId, name: "you" }, ...people.filter(({ id }) => id !== personaId)].map(
+          ({ id, name }) => {
+            const personaId = decodeOpaqueId(id, "WorldPersonaId");
+            const recipient = { kind: "persona", personaId } as const;
+            return { id, name, recipient, named: recipient };
+          },
+        ),
+        ...things
+          .filter((one) => one !== character && gifted.includes(one.objectId))
+          .map(({ id, name, objectId }) => {
+            const recipient = { kind: "character", objectId } as const;
+            return { id, name, recipient, named: { ...recipient, objectId: id } };
+          }),
+      ];
+      return [
+        ...exits.flatMap(({ name: exit }) =>
+          ask({ kind: "go", exit }, { exit }, { exit }, `go ${exit}`),
+        ),
+        ...lying.flatMap(({ id, name, objectId }) =>
+          ask({ kind: "take", objectId }, { thingId: id }, { objectId: id }, `take ${name}`),
+        ),
+        ...[...hands, ...loose].flatMap((tool) =>
+          (tool.item.toolUses ?? []).flatMap((use) =>
+            loose.flatMap((target) => {
+              const { targetUses, visitorUses } = target.item;
+              if (target.objectId === tool.objectId) return [];
+              if (!targetUses?.includes(use) || !visitorUses?.includes(use)) return [];
+              const operands = { toolId: tool.id, targetId: target.id, use };
+              return ask(
+                { kind: "use", toolId: tool.objectId, targetId: target.objectId, use },
+                { thingId: tool.id, targetId: target.id, use },
+                operands,
+                `${use} ${target.name} with ${tool.name}`,
+              );
+            }),
+          ),
+        ),
+        ...hands.flatMap(({ id, name, objectId }) => [
+          ...ask({ kind: "drop", objectId }, { thingId: id }, { objectId: id }, `put down ${name}`),
+          ...receivers.flatMap((to) =>
+            ask(
+              { kind: "give", objectId, recipient: to.recipient },
+              { thingId: id, toId: to.id },
+              { objectId: id, recipient: to.named },
+              `give ${name} to ${to.name}`,
+            ),
+          ),
+        ]),
+      ];
+    });
   },
   reads({ payload }, { policy, anchor, personaId, world }) {
     const named = textsIn(payload);
@@ -162,28 +279,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     }
     const named = findNamed(act, characterId, asked.act);
     if (!named.ok) return refused(named);
-    const map = { ...installedMap(installed), spaces: builtMap(act).spaces };
-    // The way must be one the asker could take: dark, closed and missing ones are refused as to them.
-    const way =
-      named.asked.kind === "go"
-        ? decideVisitorAction(map, spaceId, { kind: "move", exit: named.asked.exit }, act)
-        : undefined;
-    if (way && !way.ok) return refused(way);
-    const decided = decideAskedAct(
-      map,
-      current,
-      {
-        spaceId,
-        personaId,
-        senses,
-        roles: act.request.authorityDecision.inputs.roles,
-        presentPersonas: held.holdings.presentPersonas,
-      },
-      characterId,
-      named.asked,
-      act.eventId,
-      way && { spaceId: way.spaceId, frameId: frameOf(installed, way.spaceId) },
-    );
+    const { decided, way } = judge(act, held.holdings.presentPersonas, characterId, named.asked);
     if (!decided.ok) return refused(decided);
     if (decided.outcome === "later") {
       const promise: WorldPromise = {

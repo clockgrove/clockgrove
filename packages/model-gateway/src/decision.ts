@@ -42,6 +42,8 @@ export interface DecisionRequest {
    * one byte of that body, so a caller pricing a call's worst case bounds its input with it.
    */
   readonly maxInputBytes?: number;
+  /** Local mode only, as for a generated call: the spend host keeps this caller's costs apart too. */
+  readonly spendFor?: "referee";
 }
 
 /** `confidence` is the model's probability for its answer, or null when it reported none. */

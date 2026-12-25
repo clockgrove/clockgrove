@@ -451,6 +451,40 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       },
     },
   },
+  // The keeper wants to see for itself where the snack dish is said to be, and trusts the companion,
+  // who is near enough to say so.
+  "fixture/reference+wants": {
+    expectedSeedProjectionHash: "461d89257f4fd2b4dd45a99cd042c5ebc68a3afd2c8610caaf86fa80b2147288",
+    base: "fixture/reference",
+    rewrites: {
+      "actors/companion.json": (resource) => ({
+        ...(resource as object),
+        placement: {
+          coordinates: [15000n, 9000n],
+          space: { id: "fixture.neighborhood", version: 1 },
+        },
+      }),
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as { policy: { utility: object } };
+        const wants = [
+          {
+            actorId: "fixture.keeper",
+            thingId: "fixture.snack-dish",
+            want: "look",
+            weight: 10000,
+          },
+        ];
+        return {
+          ...behavior,
+          policy: { ...behavior.policy, utility: { ...behavior.policy.utility, wants } },
+        };
+      },
+      "policies/relationship.json": (resource) => ({
+        ...(resource as object),
+        strangerTrust: 10000,
+      }),
+    },
+  },
   "fixture/reference+soak": soakPack,
   "fixture/reference+soak-learning-off": {
     ...soakPack,

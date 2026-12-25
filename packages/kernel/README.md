@@ -25,7 +25,6 @@ Import from `@clockgrove/kernel` (`src/index.ts`):
 - [Executor, reducers and invariants](docs/executor.md): registries, revision policy, refusal codes.
 - [Containment and resource conservation](docs/containment.md): objects, containers, resource totals.
 - [Carrying](docs/carrying.md) and [together](docs/together.md): bodies, loads, ways and help.
-- [Characters](docs/characters.md): giving to them, tending, leading and asking.
 - [Spatial frames and movement](docs/spatial-movement.md): regions, routing, portals, movement.
 - [Perception and audiences](docs/perception.md): audience resolution for events.
 - [Visitor senses](docs/visitor-senses.md): darkness, discovery and standing sounds.
@@ -33,6 +32,7 @@ Import from `@clockgrove/kernel` (`src/index.ts`):
 - [Commons](docs/commons.md): building, making, votes.
 - [Salience](docs/salience.md): model-scored episodes.
 - [Belief update policy](docs/beliefs.md): beliefs learned from episodes.
+- [Belief acts](docs/belief-acts.md): seeking, taking, putting.
 - [Compiled skill policies](../../docs/protocols/learning.md): governed skills without a model call.
 - [Relationship update policy](docs/relationships.md): one-way relationships revised from perception.
 - [Scheduler and offline aggregation](docs/scheduler.md): bounded catch-up of schedules.
@@ -45,6 +45,4 @@ Import from `@clockgrove/kernel` (`src/index.ts`):
 - [Graded surface state](docs/surfaces.md): surface marks, closed-form healing and repair.
 - [Live rows](docs/live-world.md): rows and running fingerprint.
 
-New subsystem contracts go in `docs/`, linked here.
-
-[word-budget]: # (333)
+[word-budget]: # (324)

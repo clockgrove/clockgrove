@@ -12,6 +12,7 @@ import { confirmationOf, confirming } from "../confirming.js";
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
+import { offer } from "../offers.js";
 import { joined, textsIn } from "../reading.js";
 
 type ObjectUse = Parameters<typeof decideVisitorUse>[3];
@@ -66,6 +67,23 @@ export const usingFamily: VisitorFamily<"using"> = {
     };
     return joined({ objectUse, ...confirmation });
   },
+  offers: ({ things }) =>
+    things.flatMap((tool) =>
+      (tool.item.toolUses ?? []).flatMap((use) =>
+        things.flatMap((target) =>
+          target === tool || !target.item.targetUses?.includes(use)
+            ? []
+            : [
+                offer(
+                  { kind: "use", toolId: tool.id, targetId: target.id, use },
+                  `${use} ${target.name} with ${tool.name}`,
+                  VISITOR_USE,
+                  { toolId: tool.id, targetId: target.id, use },
+                ),
+              ],
+        ),
+      ),
+    ),
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, { objectUse, confirmCommandId }) {
     const { policy, current, state, spaceId, commandId } = act;

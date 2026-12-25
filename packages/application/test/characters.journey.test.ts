@@ -32,6 +32,9 @@ import {
   replayRecordedUse,
   type WorldCommandAppend,
 } from "../src/index.js";
+import { askingFamily } from "../src/visitor/families/asking.js";
+import { tendingFamily } from "../src/visitor/families/tending.js";
+import { visitorScene } from "../src/visitor/offers.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const hall = "hall" as SpaceId;
@@ -212,18 +215,19 @@ async function live(
             packContentHash: pack.contentHash,
             visitorAnchor: hall,
             visitorSenses: emptyVisitorSenses,
-            // As the journal does, world time is given nobody's holdings.
-            holdings: !type.startsWith("visitor.")
-              ? undefined
-              : {
-                  possessions: [
-                    ...carries.map((id) => held(id, { kind: "persona", personaId: "ada" })),
-                    ...Object.entries({ lamp: "keeper", ...holds }).map(([id, objectId]) =>
-                      held(id, { kind: "character", objectId }),
-                    ),
-                  ],
-                  presentPersonas: [],
-                },
+            // As the journal does, world time is given holdings only where characters want things.
+            holdings:
+              !type.startsWith("visitor.") && !Object.keys(holds).length
+                ? undefined
+                : {
+                    possessions: [
+                      ...carries.map((id) => held(id, { kind: "persona", personaId: "ada" })),
+                      ...Object.entries({ lamp: "keeper", ...holds }).map(([id, objectId]) =>
+                        held(id, { kind: "character", objectId }),
+                      ),
+                    ],
+                    presentPersonas: [],
+                  },
           } as never);
           return { value: append.stableResult, events: [], projectionDelta: null };
         },
@@ -329,6 +333,53 @@ it("asks a character for an act it does, declines or does later, and is told whi
   expect((await ask({ kind: "go", exit: "north" }, "keeper", later.state)).refusal?.[1]).toContain(
     "has promised to go somewhere",
   );
+});
+
+it("lists for a player's words what a character may be asked or tended with, not what cannot be", () => {
+  const installed = {
+    policy,
+    contentHash: pack.contentHash,
+    spaceDefinitions,
+    // The glass is wanted, but more than the keeper could lift.
+    facts: [...facts, { subject: "glass", fact: "mass", value: 900_000 }],
+  };
+  const holder = { kind: "persona", personaId: "ada" };
+  const act = {
+    installed,
+    policy,
+    state: world,
+    current: {
+      state: world,
+      possessions: [
+        ...["ham", "bread", "rope", "rag"].map((objectId) => ({ objectId, holder })),
+        { objectId: "lamp", holder: { kind: "character", objectId: "keeper" } },
+      ],
+    },
+    behavior: { policy: behavior },
+    request: { authorityDecision: { inputs: { roles: [] } } },
+    senses: emptyVisitorSenses,
+    spaceId: hall,
+    personaId: visitor.personaId,
+    eventId: "asked",
+  } as never;
+  const scene = visitorScene(act, "", { people: [], residents: [], passed: [] })!;
+  const says = (family: typeof askingFamily | typeof tendingFamily) =>
+    family.offers(scene).map((offered) => offered.says);
+  expect(says(askingFamily)).toEqual([
+    "ask keeper to go north",
+    "ask keeper to go up",
+    // Not wanted, and not to be parted with: their own no, which asking may hear.
+    "ask keeper to take stone",
+    "ask keeper to give lamp to you",
+  ]);
+  expect(says(tendingFamily).filter((said) => /dog/u.test(said) && !/^show/u.test(said))).toEqual([
+    "feed bread to dog",
+    "feed ham to dog",
+    "bind the wound of dog with rag",
+    "put dog on rope and lead them",
+  ]);
+  expect(says(tendingFamily)).toContain("show bread to keeper");
+  expect(says(tendingFamily)).not.toContain("bind the wound of keeper with rag");
 });
 
 /** The hall with Ada's rope on the dog, and the pack changed by `more`. */
@@ -456,12 +507,13 @@ const idleSchedules = (state: WorldState) => {
 };
 
 /** Where each is, and what became of the promise, once the world's clock passes its time. */
-const kept = async (state: WorldState, map: object = policy) => {
+const kept = async (state: WorldState, map: object = policy, holds = {}) => {
   const schedules = idleSchedules(state);
   const budget = { targetTime: 320_000n, maxInputs: 64, maxEvents: 256 };
   const { types, of } = await live("world.advance", budget, state, [], {
     map,
     schedules,
+    holds,
   });
   const told = types.find((type) => type.startsWith("social."));
   return [told, ...["keeper", "rope", "dog", "stone"].map((id) => of(id)?.spaceId)];
@@ -496,6 +548,8 @@ it("takes what is inside a character along, now or later, and a dog only while i
   expect(promised.answer?.outcome).toBe("later");
   const done = "social.promise-kept";
   expect(await kept(promised.state)).toEqual([done, "yard", "yard", "yard", "yard"]);
+  // Where characters want things the world's clock knows who holds what, and still lets them go.
+  expect(await kept(promised.state, policy, holds)).toEqual([done, "yard", "yard", "yard", "yard"]);
   // Someone has chosen to look at what the keeper would take away, so the world goes on without it.
   const watched = createWorldState({
     ...promised.state,
