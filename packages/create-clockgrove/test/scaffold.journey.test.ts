@@ -405,6 +405,6 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
     );
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(scratch, { recursive: true, force: true });
+    await rm(scratch, { recursive: true, force: true, maxRetries: 10 });
   }
 });
