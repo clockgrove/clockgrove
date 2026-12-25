@@ -16,6 +16,7 @@ import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refusedAt, withPerceptions } from "../act.js";
+import { keepExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import { type Named, offer, type VisitorOffer } from "../offers.js";
 import { joined } from "../reading.js";
@@ -30,7 +31,11 @@ export const VISITOR_SPEECH = "VisitorSpeech";
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    speech: { readonly speech: Speech };
+    speech: {
+      readonly speech: Speech;
+      /** The character the words are said to, which stays to talk; the rest of the room hears them too. */
+      readonly addressedId?: ObjectId;
+    };
   }
 }
 
@@ -171,7 +176,11 @@ export const speechFamily: VisitorFamily<"speech"> = {
     const { text } = payload;
     const whispers = kind === "whisper";
     const answers = type === VISITOR_ANSWER;
-    if (!validSpeechText(text) || Object.keys(payload).length !== (whispers || answers ? 3 : 2))
+    const addresses = type === "visitor.say" && "actorId" in payload;
+    if (
+      !validSpeechText(text) ||
+      Object.keys(payload).length !== (whispers || answers || addresses ? 3 : 2)
+    )
       return undefined;
     const speech: Speech = {
       kind,
@@ -179,7 +188,10 @@ export const speechFamily: VisitorFamily<"speech"> = {
       ...(whispers ? speechRecipient(payload.recipient) : {}),
       ...(answers && { speakerActorId: decodeOpaqueId(payload.actorId, "ObjectId") }),
     };
-    return joined({ speech });
+    return joined({
+      speech,
+      ...(addresses && { addressedId: decodeOpaqueId(payload.actorId, "ObjectId") }),
+    });
   },
   // The player's sentence is said whole: which part of it they would speak is not for code to find.
   offers({ people, residents }) {
@@ -214,8 +226,10 @@ export const speechFamily: VisitorFamily<"speech"> = {
     ];
     return offers.map((listed) => ({ ...listed, whole: "text" }));
   },
-  reads: ({ type }) => (type === VISITOR_ANSWER ? undefined : {}),
-  run(act, { speech }) {
+  // Whoever the words are said to stops where they stand.
+  reads: ({ type, payload }) =>
+    type === VISITOR_ANSWER ? undefined : { stops: type === "visitor.say" && "actorId" in payload },
+  run(act, { speech, addressedId }) {
     const { state, spaceId, personaId, commandId } = act;
     const presentRecipient = act.locked.holdings?.presentRecipient;
     const recipient = speech.recipientPersonaId;
@@ -227,10 +241,17 @@ export const speechFamily: VisitorFamily<"speech"> = {
     )
       return refusedAt("payload.recipient", "absent", "Recipient unavailable.");
     const witnessed = witnessedSpeech(speech, spaceId, state, personaId, act.perception?.policy);
-    const append = act.append(VISITOR_SPEECH, {
-      ...witnessed,
-      ...(recipient !== undefined ? presentRecipient : {}),
-    });
+    // Nobody is held by words they did not hear.
+    const listener =
+      addressedId && witnessed.witnesses.includes(addressedId) ? addressedId : undefined;
+    const kept =
+      speech.kind === "say" ? keepExchanges(act, listener ?? speech.speakerActorId) : undefined;
+    const append = act.append(
+      VISITOR_SPEECH,
+      { ...witnessed, ...(recipient !== undefined ? presentRecipient : {}) },
+      kept,
+    );
+    if (kept) return act.perceiveEvents(kept.changed, append);
     if (witnessed.kind === "whisper" && character === undefined) return append;
     return withPerceptions(act, append, state, (policy, options) =>
       perceiveVisitorSpeech(

@@ -1,5 +1,6 @@
 import {
   isBuiltInKind,
+  isCharacter,
   type ThingWant,
   taskBodies,
   type WorldEntity,
@@ -30,22 +31,35 @@ export function* thingPairs(before: WorldState, after: WorldState): Iterable<Thi
 type ThingPair = readonly [before: WorldEntity, after: WorldEntity];
 
 /**
- * Who and what went where they promised to go. The policy's ceilings and bindings were asked when
- * they promised, and the promise is broken off if anything was put in them since, so the world's
- * clock is not refused for them, nor for what they hold.
+ * Who and what went to another room together (`gone`), and which of them the policy's ceilings are
+ * not asked of again (`walkers`). Those of a promise were judged when it was made, and it is broken
+ * off if anything was put in them since, so the world's clock is not refused for them. Of those who
+ * went by a character's own rule only the bodies were (`goingAlong`): each thing is asked of still.
  */
-export function goneAsPromised(
+export function goneTogether(
   events: readonly WorldSemanticEvent[],
   /** The world before the step, or the place of it the step ran on, which holds all who go. */
   before: () => WorldState,
-): ReadonlySet<string> {
-  return new Set(
-    events.flatMap((event) => {
-      if (event.type !== "social.promise-kept" || !event.payload.task) return [];
+): { readonly gone: ReadonlySet<string>; readonly walkers: ReadonlySet<string> } {
+  const gone = new Set<string>();
+  const walkers = new Set<string>();
+  for (const event of events) {
+    if (event.type === "social.promise-kept" && event.payload.task) {
       const { entities } = before();
-      return [...withContents(entities, taskBodies(event.payload, entities))];
-    }),
-  );
+      for (const id of withContents(entities, taskBodies(event.payload, entities))) {
+        gone.add(id);
+        walkers.add(id);
+      }
+    } else if (event.type === "character.arrived") {
+      const { objectId, along = [] } = event.payload;
+      const { entities } = before();
+      const bodies = new Set<string>([objectId, ...along]);
+      for (const id of withContents(entities, bodies)) gone.add(id);
+      for (const entity of entities)
+        if (bodies.has(entity.objectId) && isCharacter(entity)) walkers.add(entity.objectId);
+    }
+  }
+  return { gone, walkers };
 }
 
 const mobilityCeilings = (policy: InstalledVisitorPolicy["policy"]) =>
@@ -124,7 +138,10 @@ function exceedsCeiling(
   );
 }
 
-/** Whether an act that is no visitor's own could change what is in a visitor's hands. */
+/**
+ * Whether an act that is no visitor's own reads who holds what: it could change what is in a visitor's
+ * hands, or it sends a character away with what it holds.
+ */
 export function readsPossessions({
   type,
   payload,
@@ -132,6 +149,7 @@ export function readsPossessions({
   const kind = (payload as { kind?: unknown } | null)?.kind;
   return (
     type.startsWith("containment.") ||
+    type === "character.go" ||
     type === "object.retire" ||
     type === "object.create" ||
     type === "world.space.move" ||

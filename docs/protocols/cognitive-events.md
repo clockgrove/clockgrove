@@ -59,7 +59,7 @@ cognition is never broadcast.
 | `detailLevel` | `full`, `reduced` or `none` |
 | `modality` | `sight`, `sound`, `smell`, `touch`, `social`, `system` or `interpreted` |
 | `resolverVersion` | The resolver version, such as `clockgrove-audience-resolver@3` |
-| `perceived` | Present unless `detailLevel` is `none`: `simulationTime`, `spaceId` and `regionIds`. At `full` it also carries `actorId` and `targetId` when the event has them. |
+| `perceived` | Present unless `detailLevel` is `none`: `simulationTime`, `spaceId` and `regionIds`. `full` adds the event's `actorId` and `targetId`; a bystander's omits one in another space. At `reduced`, `recognizedId` names the source of a sound the actor knows. |
 
 `decodePerceptionRecorded` refuses malformed bodies as `cognitive-provenance-missing`.
 Sound through one open exit carries reduced detail, the listener's space and no source regions
@@ -409,4 +409,4 @@ perception, nor an act's `beliefRef`.
 Logs, metrics and analytics name cognitive events by opaque IDs and safe categories only: type, class
 and counts. Raw perception, memory, belief or source text is never logged.
 
-[word-budget]: # (3550)
+[word-budget]: # (3570)

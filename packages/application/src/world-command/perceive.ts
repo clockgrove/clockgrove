@@ -3,7 +3,7 @@ import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import { type BeliefPolicy, cognitionTime, type RelationshipPolicy } from "@clockgrove/kernel";
 import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft } from "../journal.js";
-import { changesWorld } from "../visitor/registered.js";
+import { familiesRecording } from "../visitor/registered.js";
 import {
   perceivePage,
   perceiveWorldCognition,
@@ -52,7 +52,7 @@ export function commandPerceptions(
   try {
     const options = { seekingFood: declared.relationships?.relationships === true };
     const folded =
-      events[0] && changesWorld(events[0].type)
+      events[0] && familiesRecording(events[0].type).length > 0
         ? perceivePage(
             before,
             physicalSources(events.map((draft) => ({ ...draft, commandId }))),

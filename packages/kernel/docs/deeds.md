@@ -1,8 +1,8 @@
 # Deeds and regard
 
 What a character believes someone did, how sure it is, who told it, and what it makes of them are
-held one way in every world: as [beliefs](beliefs.md) in its private `BeliefRevised` records. There
-is no other store or model.
+held one way: as [beliefs](beliefs.md) in its private `BeliefRevised` records. There
+is no other store.
 
 ## What a deed is
 
@@ -42,18 +42,20 @@ member holds only what the holder knows:
   otherwise than the deed is.
 
 The belief's own `confidence` is how sure the holder is that it happened. `deedWords` says a part's source, teller and confidence when
-any of them is not the deed's. Nothing yet makes a `trace` or a `height`: they await marks on things.
+any of them is not the deed's. Nothing yet makes a `trace` or `height`.
 
 | Perceived | Believed |
 | --- | --- |
 | seen in full | everything, and who |
+| seen, the doer elsewhere | all but who |
+| seen, the thing or receiver elsewhere | nothing |
 | seen in reduced detail | the kind, the place and the time |
 | heard in the same room | the kind and place of a `forced`, `broke` or `shoved`; one shoved knows it was itself |
 | heard from the next room | that something was forced or broken, and which way |
 
 A sound never tells who, and neither the perception nor the episode of a deed sensed by sound, smell
-or touch names anyone but the observer. No sense but sight and hearing gives a belief. In an unlit
-room a visitor's act is only heard.
+or touch names anyone but the observer. No sense but sight and hearing gives a belief. In the dark
+a visitor's act is only heard.
 
 What is learned later joins what is held. Surer evidence replaces the confidence and source. Of each
 fact the surer account stands and keeps its own source, and an owner goes with the thing it was said
@@ -94,10 +96,10 @@ An actor that keeps no relationships welcomes everyone.
 
 - An `ask` or in-page `talk` that says who speaks (`from`) is met by `response`, and the character
   says what it believes they did, less what its disclosure policy withholds.
-- Hosted talk gives the model the recalled beliefs, and says who is speaking when one is about them.
+- Hosted talk gives the model recalled beliefs, and says who is speaking when one is about them.
 - `learnedCognition` treats a thing its actor believes taken or broken whole as `contradicted`, so a
   hungry character looks elsewhere, until it sees the thing brought back or meets it again. Being told
-  what the thing is good for does not undo it.
+  its use does not undo it.
 
 ## The policy resource
 

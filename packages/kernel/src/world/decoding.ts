@@ -24,6 +24,7 @@ import { type LivePlace, worldRows } from "../live-world/world-rows.js";
 import { reduceBeside } from "../reducers/world.js";
 import { createScheduleQueue, type ScheduleQueue } from "../scheduler.js";
 import type { ScheduledKernelInput } from "../transition.js";
+import { actingCharacter } from "./character.js";
 import { executing } from "./executing.js";
 import type { WorldCommand, WorldKernelInput, WorldScheduledPayload } from "./input.js";
 import { dispatchWorldDecision, validateDecisionQueue } from "./schedules.js";
@@ -241,6 +242,7 @@ export function decodeWorldInput(input: WorldKernelInput, live: LiveState | unde
   } catch {
     return invalid("attribution");
   }
+  if (input.byCharacter) actingCharacter(state, attribution.effectiveActorId);
   if (
     input.partition.schemaVersion !== 1 ||
     input.partition.partitionId !== state.partitionId ||

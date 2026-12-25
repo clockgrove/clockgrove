@@ -1,6 +1,11 @@
-import { isAuthoringCommandType } from "@clockgrove/contracts";
+import {
+  isAuthoringCommandType,
+  PERCEPTION_MODALITIES,
+  type PerceptionModality,
+} from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
 import { closedWorldRefusal } from "../commands/closed-world.js";
+import { PERCEPTION_RULE_EVENT_TYPES } from "../events/perceivable-events.js";
 import { isPlainRecord } from "../spatial/parse.js";
 
 export const RULE_SCHEMA_VERSION = 1 as const;
@@ -42,7 +47,18 @@ export type RuleTrigger =
       regionId: string;
       transition: "entered" | "left";
       objectId: string | null;
-    }>;
+    }>
+  | RulePerceptionTrigger;
+
+/** A character perceives something: which character, by which sense, what kind of event, and what it is about. */
+export type RulePerceptionTrigger = Readonly<{
+  kind: "perception";
+  characterId: string;
+  sense: PerceptionModality;
+  eventType: string;
+  /** The thing or actor the event is about; null for any. */
+  aboutId: string | null;
+}>;
 
 export interface RuleBinding {
   readonly name: string;
@@ -151,6 +167,7 @@ function parseTrigger(value: unknown, path: string): RuleTrigger {
     "schedule",
     "threshold",
     "geofence",
+    "perception",
   ] as const);
   switch (kind) {
     case "event": {
@@ -192,6 +209,16 @@ function parseTrigger(value: unknown, path: string): RuleTrigger {
         objectId: nullableId(r["objectId"], `${path}.objectId`),
       };
     }
+    case "perception": {
+      const r = exactRecord(value, path, ["kind", "characterId", "sense", "eventType", "aboutId"]);
+      return {
+        kind,
+        characterId: text(r["characterId"], `${path}.characterId`),
+        sense: oneOf(r["sense"], `${path}.sense`, PERCEPTION_MODALITIES),
+        eventType: oneOf(r["eventType"], `${path}.eventType`, PERCEPTION_RULE_EVENT_TYPES),
+        aboutId: nullableId(r["aboutId"], `${path}.aboutId`),
+      };
+    }
   }
 }
 
@@ -209,6 +236,7 @@ function triggerVariables(trigger: RuleTrigger): Map<string, RuleType> {
       vars.set("subject", "string");
       break;
     case "event":
+    case "perception":
       break;
   }
   return vars;

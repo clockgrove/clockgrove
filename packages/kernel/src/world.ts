@@ -41,6 +41,11 @@ import type { DecisionDraft } from "./transition.js";
 import { registerScheduledDecision, worldCommand } from "./world/advancing.js";
 import { registerAuthoringCommands } from "./world/authoring.js";
 import {
+  CHARACTER_COMMAND_EVENTS,
+  isCharacterCommand,
+  registerCharacterCommands,
+} from "./world/character.js";
+import {
   WorldCheckRegistry,
   type WorldInvariantSubject,
   type WorldPrecondition,
@@ -97,6 +102,12 @@ import { livingActorsOf } from "./world/things.js";
 
 export type { UtilityAnswer, UtilityDecisionResolution } from "./systems/utility/live.js";
 export {
+  CHARACTER_COMMAND_TYPES,
+  type CharacterRoom,
+  characterRooms,
+  isCharacterCommand,
+} from "./world/character.js";
+export {
   addResourceQuantityChanges,
   checkResourceQuantityConservation,
   emptyResourceQuantityChanges,
@@ -105,7 +116,7 @@ export {
   type ResourceQuantityChanges,
   worldResourceTotals,
 } from "./world/conservation.js";
-export { integrateNeedsWith, worldContinuousAt } from "./world/continuous.js";
+export { integrateNeedsWith, neededUntilNow, worldContinuousAt } from "./world/continuous.js";
 export type {
   AuthoringKernelInput,
   ContainmentKernelInput,
@@ -158,6 +169,7 @@ function buildWorldKernel(): WorldKernelCreation {
     () => registerContainmentCommands(commands),
     () => registerMovementCommands(commands),
     () => registerSocialCommands(commands),
+    () => registerCharacterCommands(commands, preconditions),
     () => registerTeaching(commands),
     () => registerPolicyProposals(commands),
     () => registerTelling(commands, preconditions),
@@ -228,9 +240,14 @@ export function worldRuleCommandEffects(): readonly ChangesetCommandEffect[] {
   const registry = worldRegistryIdentity();
   return registry.commands.flatMap(([type, version]) => {
     const weather = type === "world.weather.set" && version === 2;
-    if (!weather && !((type === "portal.open" || type === "portal.close") && version === 1))
-      return [];
-    const allowed = weather ? WORLD_COMMAND_AUTHORITY_EVENTS : handlerTypes(type);
+    const character = isCharacterCommand(type);
+    const door = (type === "portal.open" || type === "portal.close") && version === 1;
+    if (!weather && !character && !door) return [];
+    const allowed = weather
+      ? WORLD_COMMAND_AUTHORITY_EVENTS
+      : character
+        ? CHARACTER_COMMAND_EVENTS[type]
+        : handlerTypes(type);
     return [
       {
         type,
@@ -239,8 +256,9 @@ export function worldRuleCommandEffects(): readonly ChangesetCommandEffect[] {
           .filter(([eventType]) => allowed.includes(eventType))
           .map(([eventType, eventVersion]) => ({ eventType, eventVersion })),
         // Weather v2 settles actors, plants and water at the current time, without moving
-        // an entity or region. An open/close reducer changes only the named portal.
-        moves: false,
+        // an entity or region. An open/close reducer changes only the named portal, and only a
+        // character that goes moves.
+        moves: type === "character.go",
         quantities: weather ? THRESHOLD_QUANTITIES : [],
       },
     ];

@@ -56,6 +56,7 @@ export interface PendingRuleFiring {
   readonly firingId: string;
   readonly triggerCommandId: string;
   readonly commandId: string;
+  readonly trigger: Readonly<Record<string, unknown>>;
   readonly intent: Readonly<Record<string, unknown>>;
 }
 
@@ -295,7 +296,7 @@ export class PostgreSqlRuleFiringStore {
   ): Promise<readonly PendingRuleFiring[]> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        `SELECT firing_id, trigger_command_id, command_id, intent FROM clockgrove.rule_firings
+        `SELECT firing_id, trigger_command_id, command_id, trigger, intent FROM clockgrove.rule_firings
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND partition_id = $4
             AND disposition = 'pending' AND clockgrove.admit_preview_activity($1,$2,$3)
           ORDER BY recorded_at, (evidence->>'ordinal')::integer, firing_id
@@ -306,6 +307,7 @@ export class PostgreSqlRuleFiringStore {
         firingId: text(row, "firing_id"),
         triggerCommandId: text(row, "trigger_command_id"),
         commandId: text(row, "command_id"),
+        trigger: row.trigger as Record<string, unknown>,
         intent: row.intent as Record<string, unknown>,
       }));
     });

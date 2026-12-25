@@ -2,7 +2,7 @@
 // test-seconds: 10
 // test-claim: Each post-commit rule pass starts from the state the owner's last pass reached, so a
 //   day's passes read that day's events, not the history, and replays when another writer moved the
-//   cursor past that state.
+//   cursor past that state. A pass over a world without rules keeps following the world.
 
 import {
   JOURNAL_EVENT_REGISTRY,
@@ -68,12 +68,14 @@ it.skipIf(parent)("starts each rule pass from the state the last one reached", a
       submit: () => Promise.reject(new Error("rule execution is off")),
       reached: {} as { state?: RulePassState },
     };
+    let ruleless = false;
     // Every row any statement of one day's passes returns.
     const passes = (partitionSequence: bigint, by: typeof owned = owned) =>
       owner.withSqlClient(async (client) => {
         let rows = 0;
         const counting: PostgreSqlClient = {
           query: async (text, values) => {
+            if (ruleless && JSON.stringify(values?.[1]) === '["rules"]') return { rows: [] };
             const result = await client.query(text, values);
             rows += result.rows.length;
             return result;
@@ -138,6 +140,13 @@ it.skipIf(parent)("starts each rule pass from the state the last one reached", a
       if (day === 5) afterOtherWriter = rows - Number(through - from);
       else if (day > 1) pastOwnEvents.push(rows - Number(through - from));
     }
+    // While no rule is installed, as after a creator removes the last, passes still follow the world.
+    await owner.submit(advanceCommand(owner.world, "ruleless-day", start + 8000n, null));
+    ruleless = true;
+    const bare = await head();
+    await passes(bare);
+    expect(reached.state!.coveredSequence).toBe(bare);
+    expect(reached.state!.state).toEqual(await replayed(bare, reached.state!.packHash));
     // Each day's passes read the day's events plus the same fixed rows, whatever the history.
     expect(new Set(pastOwnEvents).size).toBe(1);
     expect(afterOtherWriter).toBeGreaterThan(pastOwnEvents[0]!);

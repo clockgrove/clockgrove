@@ -171,6 +171,9 @@ class Life {
   /** The kinds of the events of each step nobody decided in. */
   undecided: string[] = [];
   readonly start;
+  /** The world as the teller left it, and the events before then. */
+  leftFrom: EnvironmentWorld["state"] | undefined;
+  #left = 0;
   constructor(
     public world: EnvironmentWorld,
     readonly outOfReach?: OutOfReach,
@@ -253,14 +256,53 @@ class Life {
     return this;
   }
 
-  /** Steps of one second, each reading what was learned before it, as a hosted world advances. */
+  /** The teller picks the bag up and walks out with it into the yard, by a rule of its own. */
+  carryOff() {
+    const entities = this.world.state.entities.map((entity) =>
+      entity.objectId === "bag"
+        ? { ...entity, containment: { ...entity.containment!, containerId: teller as never } }
+        : entity,
+    );
+    this.world = { ...this.world, state: { ...this.world.state, entities } };
+    this.leftFrom = this.world.state;
+    this.#left = this.events.length;
+    const base = advanceInput(this.world, "leave", this.world.state.simulationTime + 1n);
+    if (base.input.kind !== "command") throw new Error("command fixture required");
+    const command = {
+      ...base.input.command,
+      attribution: { ...base.input.command.attribution, effectiveActorId: teller },
+    };
+    this.#run({
+      ...(movementInput(
+        {
+          ...base,
+          attribution: { ...base.attribution, effectiveActorId: teller },
+          input: { kind: "command", command },
+        },
+        "character.go",
+        { ...SCHEMA, toSpaceId: "yard", reason: "Someone is calling outside." },
+        "leave",
+      ) as unknown as WorldKernelInput),
+      rooms: [
+        { id: "zone", frameId: "zone-ground", exits: ["yard"] },
+        { id: "yard", frameId: "zone-ground", exits: ["zone"] },
+      ],
+    });
+    return this;
+  }
+
+  /** Steps of one second unless said, each reading what was learned before it, as a hosted world advances. */
   live(seconds: number, stepMs = 1000n) {
-    const until = this.world.state.simulationTime + BigInt(seconds) * 1000n;
+    const until = this.world.state.simulationTime + BigInt(seconds * 1000);
     while (this.world.state.simulationTime < until) {
       const target = this.world.state.simulationTime + stepMs;
       this.#run(advanceInput(this.world, `advance-${target}`, target));
     }
     return this;
+  }
+
+  sinceLeft() {
+    return this.events.slice(this.#left);
   }
 
   acts() {
@@ -468,6 +510,28 @@ describe("acting on a belief", () => {
       expect(await outcome("take-thing", carriedTo)).toBe("missing");
       expect(await outcome("put-thing", carriedTo)).toBe("refused");
     }
+  });
+
+  it("gives up a walk to a bag that someone takes to another room, and the world goes on", async () => {
+    const life = new Life(await village({ want: "take" }, "bag", { at: ["2000", "0"] }));
+    life.tell("bag");
+    while (life.where(seeker).movement?.status !== "active") life.live(0.1, 100n);
+    expect(life.where(seeker)).toMatchObject({
+      movement: { status: "active" },
+      selectedAction: { kind: "take-thing", targetObjectId: "bag" },
+    });
+    life.carryOff();
+    expect(life.where(seeker).movement?.status).toBe("interrupted");
+    expect(life.where(seeker).selectedAction).toBeUndefined();
+    life.live(12);
+    expect(life.acts()).toEqual([]);
+    expect([teller, "bag", thing].map((id) => life.where(id).spaceId)).toEqual([
+      "yard",
+      "yard",
+      "yard",
+    ]);
+    expect(life.where().containment?.containerId).toBe("bag");
+    expect(replayWorldEvents(life.leftFrom!, life.sinceLeft())).toEqual(life.world.state);
   });
 
   it("learns nothing from a telling it only half caught", async () => {
