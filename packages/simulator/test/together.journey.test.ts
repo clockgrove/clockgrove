@@ -278,6 +278,61 @@ it("names who left a photograph two bore or one held: whoever went away or let g
   expect(held.world.replay(journal)).toEqual(held.ada.session.snapshot());
 });
 
+it("names who left a photograph a character held or bore for them", async () => {
+  const media = { kind: "photograph", description: "Two moons." } as const;
+  const character = {
+    id: pilot,
+    placeId: "beacon.gallery",
+    persona: "The harbour pilot, who watches the gallery.",
+    speech: "Short and gruff.",
+    unavailable: "The Pilot only grunts.",
+  };
+  // Bo brings the photograph to the gallery, where Ada waits, by turn 3.
+  const gallery = async () => {
+    const game = await lighthouse({}, [character], {
+      edit: (policy) => ({
+        ...policy,
+        entities: policy.entities.map((item) => (item.id === hammer ? { ...item, media } : item)),
+      }),
+    });
+    const did = (who: typeof game.ada, action: GameAction) =>
+      expect(who.act(action).refusal).toBeUndefined();
+    did(game.ada, { kind: "move", exit: "north" });
+    did(game.bo, { kind: "pickup", objectId: hammer });
+    did(game.bo, { kind: "move", exit: "north" });
+    return { ...game, did, left: () => game.ada.session.whoLeft?.(hammer) };
+  };
+  const byBo = { by: { id: BO, name: "Bo" } };
+  // The Pilot holds it for Bo, Ada acts, and Bo goes away.
+  const held = await gallery();
+  held.did(held.bo, { kind: "hold", objectId: hammer, personId: pilot });
+  held.did(held.ada, { kind: "say", text: "Good night." });
+  held.bo.session.leave();
+  expect(held.left()).toMatchObject({ ...byBo, turn: 5 });
+  // Bo lets go of it from another room, so the Pilot sets it down.
+  const apart = await gallery();
+  apart.did(apart.bo, { kind: "hold", objectId: hammer, personId: pilot });
+  apart.did(apart.bo, { kind: "move", exit: "south" });
+  apart.did(apart.bo, { kind: "let-go" });
+  expect(apart.left()).toMatchObject({ ...byBo, turn: 6 });
+  // Ada puts it down last, and Bo lifts it with the Pilot: letting go, or going away at once, leaves it.
+  const lifted = async () => {
+    const game = await gallery();
+    game.did(game.bo, { kind: "drop", objectId: hammer });
+    game.did(game.ada, { kind: "pickup", objectId: hammer });
+    game.did(game.ada, { kind: "drop", objectId: hammer });
+    expect(game.left()).toMatchObject({ by: { id: ADA }, turn: 6 });
+    game.did(game.bo, { kind: "lift", objectId: hammer, personId: pilot });
+    return game;
+  };
+  const loosed = await lifted();
+  loosed.did(loosed.bo, { kind: "let-go" });
+  expect(loosed.left()).toMatchObject({ ...byBo, turn: 8 });
+  const gone = await lifted();
+  gone.bo.session.leave();
+  expect(gone.left()).toMatchObject({ ...byBo, turn: 7 });
+});
+
 it("nothing touches another's body or hands without their yes; holding frees the hands", async () => {
   const { ada, bo } = await lighthouse();
   expect(ada.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();

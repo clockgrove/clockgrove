@@ -2,7 +2,7 @@ import { type LeavingAct, nameReading, type VisitorSenseFact } from "@clockgrove
 import type { GameFact } from "@clockgrove/world-pack-sdk";
 import type { GameEvent, PrivateGameDefinition, PrivateGamePerson } from "./private-game.js";
 import { visitorName } from "./private-game-characters.js";
-import type { Helping } from "./private-game-together.js";
+import { type Helping, inHelp } from "./private-game-together.js";
 
 /** A visitor as the others perceive them: a handle for this game and their name or ordinal. */
 export function personOf({ name, ordinal }: { readonly name?: string; readonly ordinal: number }) {
@@ -195,15 +195,18 @@ interface LeftTurn {
     readonly holder: { readonly kind: string; readonly personaId?: string };
   }[];
   readonly helping?: Helping;
+  readonly borne?: { readonly objectId: string; readonly by: string; readonly taken: boolean };
 }
 
-/** The visitors who have `objectId` between them: its holder, and who bears it too or lent it. */
+/**
+ * The visitors who have `objectId` between them: its holder, who bears it too, and whoever another
+ * visitor or a character holds it for.
+ */
 function bearers({ possessions, helping }: LeftTurn, objectId: string): string[] {
   const has = possessions.find((held) => held.objectId === objectId)?.holder.personaId;
-  if (has === undefined) return [];
   const of = (item: { readonly objectId: string }) => item.objectId === objectId;
   return [
-    has,
+    ...(has === undefined ? [] : [has]),
     ...(helping?.lifts.filter(of) ?? []).flatMap(({ partner }) =>
       "guestId" in partner ? [partner.guestId] : [],
     ),
@@ -238,12 +241,16 @@ export function leavingsOf(
       const { event } = entry;
       const by = entry.by ?? starter;
       const lies = !state.possessions.some((held) => held.objectId === objectId);
-      if (event.kind === "let-go" && lies && having.length > 1 && having.includes(by))
-        leave("drop", by);
+      const before = turns[turn - 1]?.helping;
+      if (event.kind === "let-go" && lies && before && inHelp(before, objectId)) {
+        if (having.includes(by)) leave("drop", by);
+      } else if (event.kind === "asked" && state.borne?.taken && state.borne.objectId === objectId)
+        // A character asked to lift it with them does so at once.
+        having = [state.borne.by];
       else if (event.kind === "answered" && entry.action.kind === "accept") {
         // A yes to a lift or a hold puts the thing between the two.
         const asker = guestAt(entry.action.personId);
-        const ask = turns[turn - 1]?.helping?.asks.find((one) => one.by === asker && one.to === by);
+        const ask = before?.asks.find((one) => one.by === asker && one.to === by);
         if (asker !== undefined && ask?.objectId === objectId) having = [asker, by];
       } else if ("objectId" in event && event.objectId === objectId)
         switch (event.kind) {
