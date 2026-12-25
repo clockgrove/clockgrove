@@ -4,7 +4,8 @@
 // test-reason: An act's length passes from the guest's tool through the owner's steps to the stored clock and back into the answer.
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { gold, guestScope, guestWorlds, poster, scratch } from "./guest-shared-world.js";
+import { visitorRequest } from "../../../packages/client/src/index.js";
+import { gold, guestScope, guestWorlds, pair, poster, scratch } from "./guest-shared-world.js";
 import { truthOf } from "./world-fixture.js";
 
 const MINUTE = 60_000;
@@ -63,17 +64,22 @@ it("moves time by each act's length and by nothing else", {
 
   const mine = (await call("start_world", { key: "mine", time: "play" })).value;
   const { token } = mine;
-  const { worldId } = await guestScope(world.origin, token);
+  const post = poster(world.origin);
+  const scope = await guestScope(world.origin, token);
+  const { worldId } = scope;
   const born = await clockOf(worldId!);
   let now = Number(born.now);
   /** Does `tool`, and expects the world's time to have moved by exactly `length`. */
   const takes = async (length: number, tool: string, args: object, outcome: object) => {
     const { value } = await call(tool, { token, ...args });
     expect(value.outcome, JSON.stringify([tool, value])).toMatchObject(outcome);
+    await took(length, tool);
+    return value.outcome;
+  };
+  const took = async (length: number, act: string) => {
     now += length;
     const after = await clockOf(worldId!);
-    expect([Number(after.now), Number(after.clock.simulationAnchor)], tool).toEqual([now, now]);
-    return value.outcome;
+    expect([Number(after.now), Number(after.clock.simulationAnchor)], act).toEqual([now, now]);
   };
   const done = { status: "committed" };
   const refused = { status: "refused" };
@@ -82,6 +88,19 @@ it("moves time by each act's length and by nothing else", {
   await takes(MINUTE, "shared_attempt", { text: scratch }, { ...done, ruling: { changed: true } });
   await takes(2 * MINUTE, "shared_go", { exit: "north" }, done);
   await takes(2 * MINUTE, "shared_go", { exit: "south" }, done);
+  // So does a try that fails: the referee rules on the hammer and the desk, and nothing changes.
+  const seenBy = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
+  const attempt = { kind: "referee", action: gold, ...pair } as const;
+  const { body } = visitorRequest(scope as never, (await seenBy.json()) as never, attempt);
+  const failed = await post("/v1/runtime/commands", body, token);
+  expect(decodeCanonicalNode(await failed.json())).toMatchObject({
+    value: { status: "committed" },
+    events: [
+      { payload: { outcome: { changed: false }, effect: { transition: null } } },
+      { type: "ClockPolicyChanged" },
+    ],
+  });
+  await took(MINUTE, "a failed try");
   // What can't be done, fits no act here or wasn't understood takes no time.
   await takes(0, "shared_attempt", { text: gold }, refused);
   await takes(0, "shared_go", { exit: "nowhere" }, refused);
@@ -110,7 +129,6 @@ it("moves time by each act's length and by nothing else", {
   expect((await call("shared_look", { token })).value.place).toBeDefined();
   const { events } = (await call("shared_open", { token, eventIds: left.eventIds })).value;
   expect(events).toMatchObject([{ eventId: left.eventIds[0], why: expect.anything() }]);
-  const post = poster(world.origin);
   const recap = await post("/v1/runtime/away-summary", { version: 1, ...mine.world }, token);
   expect(recap.status).toBe(200);
   expect(await clockOf(worldId!)).toEqual(before);
