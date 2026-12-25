@@ -4603,7 +4603,10 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     return { ...result, value: { ...result.value, reason: VISITOR_DENIED } };
   const events = result.events.map((event) => {
     // Secondary drafts carry canonical actor IDs even when the visitor used a protected handle.
-    if (command.type === VISITOR_REFEREE && event.type !== VISITOR_REFEREE) {
+    if (
+      (command.type === VISITOR_REFEREE && event.type !== VISITOR_REFEREE) ||
+      ("kernelEvent" in (event.payload as object) && isVisitorCommand(command.type))
+    ) {
       const payload = {};
       return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
     }
@@ -4617,8 +4620,11 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     // A successful use records resolved object IDs. Return the visitor's public operands.
     if (event.type === VISITOR_USE || event.type === VISITOR_REFEREE) {
       if (event.type === VISITOR_USE) {
-        const { toolId, targetId } = command.payload as VisitorUsePayload;
-        const payload = { ...(event.payload as VisitorUsePayload), toolId, targetId };
+        // An asked act names its operands within what was asked.
+        const { action = command.payload } = command.payload as { action?: unknown };
+        const { toolId, targetId } = action as VisitorUsePayload;
+        const { asked: _character, ...used } = event.payload as VisitorUsePayload;
+        const payload = { ...used, toolId, targetId };
         return { ...event, payload, payloadHash: computePayloadHash(payload) };
       }
       const { effect, outcome } = event.payload as VisitorRefereePayload;

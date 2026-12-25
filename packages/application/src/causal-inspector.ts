@@ -31,8 +31,8 @@ import type {
   RuntimeAuthorizationContext,
 } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
-import { VISITOR_HEARING } from "./visitor/events.js";
-import { VISITOR_REFEREE, VISITOR_USE } from "./visitor/families.js";
+import { VISITOR_HEARING, VISITOR_USE } from "./visitor/events.js";
+import { VISITOR_REFEREE } from "./visitor/families.js";
 import { visitorReceipt } from "./visitor/registered.js";
 import type { WorldPartitionScope } from "./world-command.js";
 

@@ -6,7 +6,7 @@ import {
   type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import { createWorldState, type WorldState } from "@clockgrove/domain";
+import { createWorldState, goneTo, type WorldState } from "@clockgrove/domain";
 import {
   bodyOf,
   carriedLoad,
@@ -27,6 +27,7 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { VISITOR_TRANSITION } from "./events.js";
+import type { InstalledVisitorPolicy } from "./family.js";
 
 export interface VisitorHoldings {
   readonly possessions: readonly Possession[];
@@ -71,6 +72,38 @@ export function publicVisitorInventory(
   return [...inventory];
 }
 
+/** A recorded change of who holds a thing, or of the space things and people are in. */
+export interface MobilityPayload {
+  readonly action: MobilityAction;
+  /** The character that did it because the visitor asked; absent, the visitor did. */
+  readonly asked?: ObjectId;
+  readonly witnesses: readonly ObjectId[];
+  readonly spaceId: SpaceId;
+  readonly personaId: WorldPersonaId;
+  readonly revision: string;
+  readonly simulationTime: string;
+  readonly kind: MobilityAction["kind"];
+  readonly objectIds: readonly ObjectId[];
+  readonly versions: ReturnType<typeof decideVisitorMobility>["versions"];
+}
+
+/** The frame of a space as the installed pack defines it; a missing or ambiguous one has none. */
+export function frameOf({ spaceDefinitions = [] }: InstalledVisitorPolicy, spaceId: SpaceId) {
+  const rooms = spaceDefinitions.filter((room) => room.id === spaceId);
+  return decodeOpaqueId(rooms.length === 1 ? rooms[0]!.frame.frameId : spaceId, "SpatialFrameId");
+}
+
+/** The map an act on things is judged on: the pack's, with its plain facts and its spaces. */
+export function installedMap({
+  policy,
+  facts,
+  spaceDefinitions,
+}: InstalledVisitorPolicy): Parameters<typeof decideVisitorMobility>[0] {
+  if (!spaceDefinitions)
+    throw new TypeError("visitor mobility requires installed space definitions");
+  return { ...policy, ...(facts && { facts }), spaceDefinitions };
+}
+
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
   { installed, state, senses, personaId, request }: VisitorAct,
@@ -80,27 +113,17 @@ export function movePossessions(
   exit?: string,
 ) {
   const { inputs } = request.authorityDecision;
-  const definitions = installed.spaceDefinitions;
-  if (!definitions) throw new TypeError("visitor mobility requires installed space definitions");
-  const rooms = definitions.filter((room) => room.id === action);
+  const policy = installedMap(installed);
   // Missing or ambiguous rooms must reach the kernel's hierarchy refusal, even without a frame.
   const resolved: MobilityAction =
     typeof action === "string"
       ? {
           kind: "crossSpace",
           spaceId: action,
-          frameId: decodeOpaqueId(
-            rooms.length === 1 ? rooms[0]!.frame.frameId : action,
-            "SpatialFrameId",
-          ),
+          frameId: frameOf(installed, action),
           ...(exit !== undefined && { exit }),
         }
       : action;
-  const policy = {
-    ...installed.policy,
-    ...(installed.facts && { facts: installed.facts }),
-    spaceDefinitions: definitions,
-  };
   // A heavily laden crossing is loud: its transition says so to those who witness it.
   const laden =
     resolved.kind === "crossSpace" &&
@@ -139,11 +162,11 @@ export function movePossessions(
       revision: next.revision.toString(),
       simulationTime: next.simulationTime.toString(),
       ...evidence,
-    },
+    } satisfies MobilityPayload as MobilityPayload,
   };
 }
 
-function mobilityWitnesses(state: WorldState, spaceId: SpaceId) {
+export function mobilityWitnesses(state: WorldState, spaceId: SpaceId) {
   return state.entities
     .filter(
       (actor) =>
@@ -236,12 +259,11 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
     if (action.kind === "crossSpace") {
       const frame = state.spatialFrames.find((item) => item.frameId === action.frameId);
       if (!frame) throw new PartitionStateIntegrityError("malformed-document");
-      const { locationId: _location, movement: _movement, ...rest } = entity;
-      return {
-        ...rest,
-        spaceId: action.spaceId,
-        pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },
-      };
+      return goneTo(entity, action.spaceId, {
+        frameId: frame.frameId,
+        frameVersion: frame.version,
+        coordinates: frame.origin,
+      });
     }
     if (entity.objectId !== action.objectId) return entity;
     const { containerId: _parent, ...base } = entity.containment!;

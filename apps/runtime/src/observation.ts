@@ -1037,7 +1037,10 @@ export class PostgreSqlAwaySummaryReader {
         const payload = kernelPayloadOf(event);
         if (status !== undefined) {
           validateWorldPromise(payload, 0);
-          social = `${needsAttention ? "Needs attention. " : ""}Promise ${status} from ${payload.promisorId} to ${payload.recipientId} (due ${payload.deadline} ms): ${payload.text}`;
+          const { task } = payload;
+          social = task
+            ? `Promise ${status} by ${payload.promisorId} to go to ${task.spaceId} (due ${payload.deadline} ms).`
+            : `${needsAttention ? "Needs attention. " : ""}Promise ${status} from ${payload.promisorId} to ${payload.recipientId} (due ${payload.deadline} ms): ${payload.text}`;
         }
         if (
           event.type === "resource.weather-integrated" &&

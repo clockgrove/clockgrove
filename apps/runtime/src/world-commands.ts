@@ -683,14 +683,17 @@ export class PostgreSqlCommandOwner {
     private readonly model?: ReturnType<typeof refereeModel>,
     private readonly utility?: UtilityDriver,
   ) {}
-  /** A carrying world's visitors, with the pack's plain facts their bodies and things are weighed by. */
-  private async carryingVisitors(
+  /**
+   * The visitors of a world where they handle things, with the pack's plain facts: what their loads
+   * are weighed by when it is `carrying`, and what a thing does used on a character.
+   */
+  private async factualVisitors(
     authorization: Parameters<PostgreSqlWorldOwnerReader["installedFacts"]>[0],
     scope: Parameters<PostgreSqlWorldOwnerReader["installedFacts"]>[1],
     resources: Parameters<typeof installedVisitors>[0],
   ) {
     const installed = installedVisitors(resources);
-    if (!installed.policy.carrying) return installed;
+    if (!installed.policy.carrying && !installed.policy.mobility) return installed;
     const facts = await this.reader.installedFacts(authorization, scope, resources);
     if (!facts.length) return installed;
     indexVisitorMap({ ...installed.policy, facts });
@@ -1874,7 +1877,7 @@ export class PostgreSqlCommandOwner {
       route,
     ) ?? route());
     const visitors = async () =>
-      this.carryingVisitors(
+      this.factualVisitors(
         authorization,
         input.scope,
         await this.reader.installedResources(authorization, input.scope, ["policies", "spaces"]),
