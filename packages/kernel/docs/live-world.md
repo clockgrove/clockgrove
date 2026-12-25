@@ -136,8 +136,8 @@ later, begins on the same live world, and what follows it (the world graph, stan
 cues) looks up only the things it needs. The visit's own rules read a place too
 (`live.place(seeds)`): the visitor's room, the things the act names, what they hold, and what sounds
 or perceives, and for an act on an open plot or an offer the plants, cans and baskets of everyone it
-is between (`visitorGoods`). Bringing something in, withdrawing it and the referee's acts still read
-the whole state.
+is between (`visitorGoods`). Bringing something in, withdrawing it, the referee's acts, acts on
+amounts and accepting an offer of a declared kind still read the whole state.
 
 ## The state hash
 
@@ -175,7 +175,7 @@ by space, by the shelter they stand in (`locationId`) and by the container holdi
 bindings by the thing they bind, carried surface records by the thing carrying them, shelters with a
 declared cover by their space, carried records whose key may sort apart from them, food, water and shelters (`sought`), whatever a
 region's edit is checked against, whoever has still to cross a portal by that portal, things by the component ids an author gave them, whatever names a
-thing, and every actor, portal, plant, perishable and water holder. The row store tells them of every row it places, by building, a write or a
+thing, individuals by name, and every made amount, actor, portal, plant, perishable and water holder. The row store tells them of every row it places, by building, a write or a
 rollback, so they always agree with the rows. A write keeps its undo entry before the row is
 placed, so a write that fails part way is still put back by a rollback. Each lookup and each entry
 moved is counted.

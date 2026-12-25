@@ -106,6 +106,7 @@ export const resourceActs: WorldActs = {
             const gift = payload as ContainmentPayload<"object.give">;
             const routes = input.pack.pack.policy.processes?.filter(
               ({ command }) =>
+                command.type === "resource.transfer" &&
                 command.payload.fromObjectId === gift.fromObjectId &&
                 command.payload.toObjectId === gift.toObjectId &&
                 command.payload.kind === gift.kind,

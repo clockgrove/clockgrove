@@ -1,6 +1,7 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
-import { materialQuantitySchema } from "./components/catalog/index.js";
+import { isBuiltInKind } from "./amounts.js";
+import { materialQuantitySchema, resourceKindSchema } from "./components/catalog/index.js";
 import { findEntity } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import { openPlotHolderInPlace, type PlotDeclaration } from "./plots.js";
@@ -20,7 +21,7 @@ const name = z
   .refine((value) => value.trim() === value);
 const side = z.strictObject({
   objectId: name,
-  kind: z.enum(["food", "water"]),
+  kind: resourceKindSchema,
   quantity: materialQuantitySchema.refine((value) => value > 0),
 });
 const offer = z.strictObject({
@@ -182,10 +183,11 @@ export function visitorTradeHolder(
   policy: WorldBehaviorPolicy,
   state: WorldState,
   personaId: string,
-  kind: "food" | "water",
+  kind: string,
 ): Readonly<{ plot: PlotDeclaration; objectId: string; spaceId: string }> | undefined {
   const plotId = state.plots?.find((entry) => entry.holderPersonaId === personaId)?.plotId;
   const plot = policy.plots?.entries.find((entry) => entry.id === plotId);
+  if (!isBuiltInKind(kind)) return undefined;
   const key = kind === "water" ? "waterObjectId" : "foodObjectId";
   if (plot === undefined || !openPlotHolderInPlace(state, plot, key)) return undefined;
   const spaceId = findEntity(state.entities, plot.plantId)!.spaceId;
