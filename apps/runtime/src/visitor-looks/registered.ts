@@ -48,8 +48,8 @@ export async function lookFields(look: Look): Promise<Partial<LookFields>> {
 }
 
 /** The acts this world has for one visitor beside those a look lists. */
-export const openActs = (world: ActsRead): readonly OpenAct[] =>
-  lookFamilies.flatMap(({ acts }) => acts?.(world) ?? []);
+export const openActs = async (world: ActsRead): Promise<readonly OpenAct[]> =>
+  (await Promise.all(lookFamilies.map(({ acts }) => acts?.(world) ?? []))).flat();
 
 /** The families' own reads, as a place's owner answers them. */
 export type OwnerReads = {

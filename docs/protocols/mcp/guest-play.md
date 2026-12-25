@@ -18,7 +18,7 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
 
 | Tool | What it does |
 | --- | --- |
-| `play_start {token?, entry?, key?}` | starts a private world of the player's own, enters it and gives the `invitation` to pass on |
+| `play_start {token?, entry?, key?}` | starts, enters a private world and gives its `invitation`; repeating `token` and `key` gives the same one; `key` alone gives a token |
 | `play_join {token?, invitation?, worldId?}` | enters by an [invitation](../../world-and-play.md#invitation) or a `worldId`, or, with neither, joins the town; with a `token` from before, comes back as the same visitor |
 | `play_invite {kind?}` | a new invitation, to `play` or to `watch`, in place of the last of its kind |
 | `play_look {placeId?, plot?}` | the place, its exits, things and people, what the player carries, and with `plot` a [plot](../../../packages/kernel/docs/commons.md#visitor-plots) |

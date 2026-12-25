@@ -55,6 +55,9 @@ async function visit(call: Call, ada: string, ben: string) {
   expect(seen.look).toMatchObject({ place: { id: HALL }, people: [{ kind: "visitor" }] });
   expect(seen.look.actions).toBeUndefined();
   expect(seen.may.act).toContainEqual({ kind: "say" });
+  // The author's own recording may be played where visitors may bring none.
+  expect(seen.may.act).toContainEqual({ kind: "play" });
+  expect(seen.may.act).not.toContainEqual({ kind: "bring" });
   const go = seen.may.act.find(({ kind }: { kind: string }) => kind === "go");
 
   const marked = await play("play_act", { words: scratch });
@@ -64,6 +67,9 @@ async function visit(call: Call, ada: string, ben: string) {
   const say = { action: { kind: "say", text: "Up we go." }, key: "once" };
   const said = await play("play_act", say);
   expect((await play("play_act", say)).outcome).toEqual(said.outcome);
+  // A plot that is refused uses up nothing the player has yet to hear.
+  const elsewhere = await call("play_look", { token: ben, plot: { plotId: "nowhere" } });
+  expect(elsewhere).toMatchObject({ error: true, value: { error: "not-yours" } });
   const heard = await play("play_look", {}, ben);
   expect(heard.speech).toMatchObject([{ text: "Up we go." }]);
   const { eventIds } = heard.items.at(-1);
@@ -77,6 +83,14 @@ async function visit(call: Call, ada: string, ben: string) {
   expect(seen.may.act).toContainEqual(start);
   const began = await play("play_act", { action: start });
   expect(began.outcome).toMatchObject({ status: "committed" });
+  // What the rules of the game would refuse is not offered: it is started once, and nobody asked Ben.
+  const gamesFor = (acts: { kind: string }[]) => acts.filter(({ kind }) => /^game-/u.test(kind));
+  expect(gamesFor(began.may.act).map(({ kind }) => kind)).toEqual([
+    "game-give-up",
+    "game-agree",
+    "game-invite",
+  ]);
+  expect(gamesFor((await play("play_recap", {}, ben)).may.act)).toEqual([start]);
   expect((await play("play_hint")).hint).toMatchObject({ level: "nudge", text: "Up: a nudge." });
 
   // An act `may` lists is an act play_act takes.
@@ -96,6 +110,9 @@ async function visit(call: Call, ada: string, ben: string) {
   expect(undone.outcome).toMatchObject({ status: "refused", code: "undo-not-allowed" });
   const left = await play("play_leave");
   expect(left).toMatchObject({ outcome: { status: "committed" }, may: { act: [] } });
+  // A repeat answers as the first call did, and says what is open now: nothing, once they left.
+  const repeated = await play("play_act", say);
+  expect(repeated).toMatchObject({ outcome: said.outcome, may: { act: [] } });
   const mine = (await play("play_look", {}, ben)).may.act;
   return [seen.may.act, went.may.act, mine].map((acts) =>
     acts.map(({ kind }: { kind: string }) => kind),
@@ -106,7 +123,13 @@ it("plays one pack as a town and as a private world with the same tools", {
   timeout: 240_000,
 }, async () => {
   const start = await guestWorlds(onTestFinished);
-  const { world, call } = await start("town", true, undefined, { policy: { games: [RAMBLE] } });
+  const media = { kind: "recording", transcript: "Wind, then a bell." } as const;
+  const { world, call } = await start("town", true, undefined, {
+    policy: ({ entities }) => ({
+      games: [RAMBLE],
+      entities: entities.map((thing) => (thing.id === "beacon.desk" ? { ...thing, media } : thing)),
+    }),
+  });
 
   const [ada, ben] = [await answered(call, "play_join", {}), await answered(call, "play_join", {})];
   const town = await visit(call, ada.token, ben.token);
@@ -116,6 +139,13 @@ it("plays one pack as a town and as a private world with the same tools", {
   const friend = await answered(call, "play_join", { invitation: own.invitation });
   expect(friend).toMatchObject({ as: "play", world: own.world });
   expect(await visit(call, own.token, friend.token)).toEqual(town);
+
+  // Someone new gets their token before a start they could repeat, so a repeat is the same world.
+  const nobody = await call("play_start", { key: "mine" });
+  expect(nobody).toMatchObject({ error: true, value: { error: "token-needed" } });
+  const mine = { token: nobody.value.token, key: "mine" };
+  const begun = await answered(call, "play_start", mine);
+  expect((await answered(call, "play_start", mine)).world).toEqual(begun.world);
 
   const { invitation } = await answered(call, "play_invite", { token: own.token, kind: "watch" });
   const watcher = await answered(call, "play_join", { invitation });

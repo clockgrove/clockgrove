@@ -4,7 +4,7 @@
 import { WORLD_ENTRIES } from "@clockgrove/application";
 import { GAME_HINT_LEVELS } from "@clockgrove/domain";
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
-import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { accepted } from "./accepted.js";
 import { citations, paperDay } from "./paper.js";
 import { playedActs, sharedRun } from "./played-acts.js";
@@ -47,14 +47,20 @@ async function openActs(
 /**
  * `result` with how the world's time moves (`time`) and what the player may do in it (`may`). An
  * answer that stands is never lost to a failure to read these: `unobserved` says why they are missing.
+ * A repeat's look is as old as its first answer, so what is open now is read again.
  */
-async function tell(shared: SharedPlay, token: string, result: Fields): Promise<Fields> {
+async function tell(
+  shared: SharedPlay,
+  token: string,
+  result: Fields,
+  fresh: boolean,
+): Promise<Fields> {
   const { suggestions: _suggestions, ...told } = result;
   const seen = message(result.look);
   try {
     const scope = await shared.authorizedScope(token);
     const { time, acts } = await shared.observe(WORLD_ROUTE, token, scope);
-    const act = await openActs(shared, token, scope, acts, seen);
+    const act = await openActs(shared, token, scope, acts, fresh ? seen : undefined);
     const { actions: _actions, ...look } = seen ?? {};
     return { ...told, ...(seen && { look }), time, may: { act, undo: UNDO } };
   } catch (error) {
@@ -110,16 +116,24 @@ definePlayTool<Entering & { entry?: string; key?: string }>({
   name: "play_start",
   commands: ["visitor.join"],
   description:
-    "Start a world of the player's own from this world's pack and join it. It is the same kind of place, with its own people and its story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, the player alone. Returns world, the invitation to pass on (unless `one`), and what play_join returns. Pass a new key of your choosing, and that same key again only when unsure the first call went through: it answers with the same world and a new invitation in place of the last.",
+    "Start a world of the player's own from this world's pack and join it. It is the same kind of place, with its own people and its story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, the player alone. Returns world, the invitation to pass on (unless `one`), and what play_join returns. To be able to ask again safely, pass a new key of your choosing with the player's token: the same token and key answer with the same world and a new invitation in place of the last. A key without a token starts nothing and is refused with a new token (`token-needed`): call again with that token and the same key.",
   properties: { token: text, entry: kind(...WORLD_ENTRIES), key },
   optional: ["token", "entry", "key"],
   programProperties,
-  run: async (shared, { guest, token, ...args }, context) =>
-    sharedRun("start_world")(
-      shared,
-      { ...args, token: await tokenOf({ guest, token } as Entering, context) },
-      context,
-    ),
+  run: async (shared, { guest, token, ...args }, context) => {
+    const player = await tokenOf({ guest, token } as Entering, context);
+    // A key is its player's own. One who has no token yet would be someone new on every repeat, and
+    // each would start another world: they get their token first, and nothing is started.
+    if (args.key !== undefined && player === undefined)
+      throw new SharedRefusal({
+        ok: false,
+        status: 409,
+        error: "token-needed",
+        reason: "Nothing was started. Call again with this token and the same key.",
+        token: (await shared.required("games", GUEST_PATH, undefined, {})).token,
+      });
+    return sharedRun("start_world")(shared, { ...args, token: player }, context);
+  },
 });
 
 definePlayTool<Entering & { invitation?: string; worldId?: string }>({
@@ -165,13 +179,11 @@ definePlayTool<{ token: string; placeId?: string; plot?: Fields }>({
   optional: ["placeId", "plot"],
   readOnly: true,
   async run(shared, { token, placeId, plot }, context) {
-    const { perceived, speech, items, ...look } = await sharedRun("shared_look")(
-      shared,
-      { token, placeId },
-      context,
-    );
+    const scope = await shared.scopeOf(token);
+    const look = await shared.lookAt(token, scope, placeId);
     const land = plot && (await sharedRun("shared_plot")(shared, { ...plot, token }, context));
-    return { look, perceived, speech, items, ...(land && { plot: land }) };
+    // Last, as it uses up what is new: a refused look or plot leaves that for the next call.
+    return { look, ...(await shared.perceptions(token, scope)), ...(land && { plot: land }) };
   },
 });
 

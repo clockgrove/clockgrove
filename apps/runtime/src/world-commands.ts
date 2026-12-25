@@ -138,6 +138,7 @@ import {
   passedAtDesk,
   readTimelineClockPolicy,
   requireVisitor,
+  visitorsWhoMay,
   withAtomicWorldCommands,
   withClientTransaction,
   worldMode,
@@ -784,12 +785,23 @@ export class PostgreSqlCommandOwner {
     const policy = await withClientTransaction(this.client, { authorization }, () =>
       readTimelineClockPolicy(this.client, visitor),
     );
-    const world = { authorization, installed, state: state.document.state, visitor };
+    const world = {
+      authorization,
+      installed,
+      state: state.document.state,
+      visitor,
+      roles: context.roles.map(String),
+      visitors: async () => {
+        const placed = visitorsOf(state.document.state).all();
+        const here = await visitorsWhoMay(this.client, authorization, visitor, placed);
+        return here.flatMap(({ spaceId, ...who }) => (spaceId ? [{ ...who, spaceId }] : []));
+      },
+    };
     return {
       version: 1,
       ...scope,
       time: timeOf(policy),
-      acts: watching ? [] : openActs(world),
+      acts: watching ? [] : await openActs(world),
     };
   }
 

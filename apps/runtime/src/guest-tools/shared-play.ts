@@ -771,8 +771,16 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly appOnly?: boolean;
   /** `play_act` takes it as the act of its name; by default each `keyed` `shared_*` tool. */
   readonly act?: boolean;
-  /** Adds what every answer of the tool says, once it is known; asked anew on every repeat. */
-  readonly tell?: (shared: SharedPlay, token: string, result: Fields) => Promise<Fields>;
+  /**
+   * Adds what every answer of the tool says, once it is known; asked anew on every repeat. `fresh`:
+   * this call made the answer, so its look is of now; a repeat's is as old as the first answer.
+   */
+  readonly tell?: (
+    shared: SharedPlay,
+    token: string,
+    result: Fields,
+    fresh: boolean,
+  ) => Promise<Fields>;
   /** Optional fields only a program that plays for guests is offered. */
   readonly programProperties?: Record<string, JsonSchemaType>;
 }): GuestTool {
@@ -818,14 +826,15 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             // What the app presents decides no action, so a repeat may say it differently.
             const { presents, ...given } = args as Record<string, unknown>;
             const { key: chosen, ...rest } = given;
+            let made: Fields | undefined;
             const answered =
               keyed && typeof chosen === "string"
                 ? await context.shared.keyed(
                     String(rest.token),
                     chosen,
                     request(name, rest),
-                    (claim) =>
-                      run(
+                    async (claim) => {
+                      made = await run(
                         {
                           ...context.shared,
                           act: (token, kind, payload, ticket) =>
@@ -843,15 +852,22 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                         },
                         rest as Args,
                         { ...context, key: chosen },
-                      ),
+                      );
+                      return made;
+                    },
                   )
                 : // A tool that is not `keyed` may take a `key` of its own.
-                  await run(context.shared, given as Args, context);
+                  (made = await run(context.shared, given as Args, context));
             const { result: opened, shown } = opens
               ? await withOpened(context.shared, String(rest.token), answered, presents)
               : { result: answered, shown: undefined };
             const result = spec.tell
-              ? await spec.tell(context.shared, String(opened.token ?? rest.token), opened)
+              ? await spec.tell(
+                  context.shared,
+                  String(opened.token ?? rest.token),
+                  opened,
+                  answered === made,
+                )
               : opened;
             return {
               content: [

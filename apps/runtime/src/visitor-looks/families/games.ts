@@ -1,5 +1,11 @@
 import type { GameHintLevel } from "@clockgrove/domain";
-import { forgottenTables, gameHint, gamesView } from "@clockgrove/kernel";
+import {
+  decideGame,
+  forgottenTables,
+  type GameAction,
+  gameHint,
+  gamesView,
+} from "@clockgrove/kernel";
 import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
 import type { LookFamily } from "../family.js";
 
@@ -21,16 +27,27 @@ declare module "../family.js" {
 
 export const gamesLookFamily: LookFamily<"games"> = {
   id: "games",
-  acts({ authorization, installed, state, visitor }) {
-    const player = { ...visitor, principalId: authorization.principalId };
-    const named = () => "";
-    const view = gamesView(installed.policy.games, state.games, player, named);
+  // Only what the rules of the games would let this player do now, in the world as it stands.
+  async acts({ authorization, installed, state, visitor, roles, visitors }) {
+    const { games: declared = [] } = installed.policy;
+    if (declared.length === 0) return [];
+    const { principalId } = authorization;
+    const here = await visitors();
+    const player = { ...visitor, principalId, roles, visitors: here };
+    const may = (action: GameAction) => decideGame(declared, state.games, player, action).ok;
     return [
-      ...view.mayStart.map(({ id }) => ({ kind: "game-start", game: id })),
-      ...view.invitations.map(({ id }) => ({ kind: "game-join", gameId: id })),
-      ...view.playing.flatMap(({ id }) =>
-        ["game-invite", "game-give-up", "game-agree"].map((kind) => ({ kind, gameId: id })),
+      ...declared.flatMap(({ id: game }) =>
+        may({ kind: "game-start", game }) ? [{ kind: "game-start", game }] : [],
       ),
+      ...(state.games?.open ?? []).flatMap(({ gameId }) => [
+        ...(["game-join", "game-give-up", "game-agree"] as const).flatMap((kind) =>
+          may({ kind, gameId }) ? [{ kind, gameId }] : [],
+        ),
+        // Whom to invite is the player's to choose, when there is anyone they could.
+        ...(here.some(({ personaId }) => may({ kind: "game-invite", gameId, personaId }))
+          ? [{ kind: "game-invite", gameId }]
+          : []),
+      ]),
     ];
   },
   looks: [
