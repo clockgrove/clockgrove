@@ -1,0 +1,35 @@
+{
+  "name": "shared_reply",
+  "description": "Answer a photo or recording that a player brought, in your hands or in reach, with one you brought yourself (shared_bring) and have in your hands. The two are linked: shared_who_left on either one says so. `target` is the one you answer, `with` your own, each by its id or name from shared_look. Yours stays in your hands: put it down for others to find. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "target": {
+        "type": "string",
+        "minLength": 1
+      },
+      "with": {
+        "type": "string",
+        "minLength": 1
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "token",
+      "target",
+      "with"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

@@ -37,7 +37,9 @@ import {
   NO_METRICS,
   readsPossessions,
   recordMetric,
+  VISITOR_REPLY,
   VISITOR_WITHDRAW,
+  VISITOR_WRITE,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId } from "@clockgrove/contracts";
@@ -543,7 +545,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const caller = callerOf(request);
     if (isVisitorCommand(request.command.type) && caller === undefined) return alone();
     // A withdrawal is rare and reads what no act before it left in memory, which is read afresh after.
-    if (request.command.type === VISITOR_WITHDRAW) return alone();
+    // So are writing on a thing and answering one.
+    if (READ_AFRESH.has(request.command.type)) return alone();
     const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
     const { principalId, worldMembershipId, personaId } = request.command.attribution;
@@ -1553,6 +1556,9 @@ function rollbackWatching(
   };
 }
 
+/** Rare acts that read of the journal what a place keeps no memory of. */
+const READ_AFRESH: ReadonlySet<string> = new Set([VISITOR_REPLY, VISITOR_WITHDRAW, VISITOR_WRITE]);
+
 /** SQLSTATE 42883, undefined_function. */
 const UNDEFINED_FUNCTION = "42883";
 /** How many recent batch sizes a journal keeps; its counters keep the totals. */
@@ -1790,7 +1796,7 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
 }
 
 /**
- * The earliest deadline among the document's processes and promises: what PostgreSQL derives as
+ * The earliest deadline among the document's processes, promises and claims: what PostgreSQL derives as
  * `partition_states.next_process_due_at` (`clockgrove.world_process_deadline`), from the same
  * canonical node.
  */
@@ -1806,6 +1812,7 @@ function processDeadline(document: unknown): bigint | null {
   for (const [section, name] of [
     ["processes", "nextAt"],
     ["promises", "deadline"],
+    ["claims", "deadline"],
   ] as const) {
     const list = field(state, section);
     if (!Array.isArray(list) || !Array.isArray(list[1])) continue;

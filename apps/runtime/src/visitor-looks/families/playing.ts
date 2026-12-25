@@ -7,14 +7,14 @@ declare module "../family.js" {
   }
   interface LookReads {
     /** Who left the photo, recording or film a visitor names, and when (`shared_who_left`). */
-    visitorLeft(target: string): ReturnType<typeof readVisitorLeft>;
+    visitorLeft(target: string, before?: string): ReturnType<typeof readVisitorLeft>;
   }
 }
 
 export const playingLookFamily: LookFamily<"playing"> = {
   id: "playing",
   reads: {
-    visitorLeft: ({ client, ...read }, target) =>
-      readVisitorLeft(client, { ...read, personaId: read.visitor.personaId }, target),
+    visitorLeft: ({ client, ...read }, target, before) =>
+      readVisitorLeft(client, { ...read, personaId: read.visitor.personaId }, target, before),
   },
 };

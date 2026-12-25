@@ -11,7 +11,6 @@ import {
   perceiveVisitorUse,
   type RecordedUse,
   thingsInside,
-  type VisitorUseTransition,
   visitorDark,
   visitorInventory,
 } from "@clockgrove/kernel";
@@ -62,7 +61,7 @@ function onDoer(act: VisitorAct, { holdings }: Held, id: string, asked: Asked): 
 /** What a use did: broke, forced open or used up another's thing, or struck a person. */
 export function deedOfUse(
   act: VisitorAct,
-  { targetId, use, condition, lost }: Omit<VisitorUseTransition, "personaId">,
+  { targetId, use, condition, lost }: Pick<RecordedUse, "targetId" | "use" | "condition" | "lost">,
   asked?: Asked,
 ): RecordedDeed | undefined {
   if (!act.perception || targetId === asked) return undefined;

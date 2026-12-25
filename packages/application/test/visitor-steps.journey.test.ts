@@ -92,6 +92,17 @@ const policy = {
     { ...map.spaces[0], exits: [{ name: "north", to: LANE }] },
     { id: LANE, name: "Lane", description: "A lane.", exits: [{ name: "south", to: GREEN }] },
   ],
+  commons: {
+    builderRoles: ["builder"],
+    residentRoles: ["builder"],
+    claimable: [],
+    lots: ["lot-1", "lot-2"],
+    materials: [],
+    recipes: [],
+    settings: [],
+    quorum: 1,
+    claims: { standing: "clears" },
+  },
   mobility: {
     archetypes: [{ id: "loose.thing", mobility: "world", container: { open: true } }],
     acceptsGifts: [],
@@ -169,6 +180,8 @@ const ACTS: readonly Act[] = [
   }),
   answer("trade-withdraw"),
   answer("trade-accept"),
+  offer(1),
+  plot("plot-release"),
 ];
 /** What Corwin has offered ada since before she came. */
 const GROWERS = {
@@ -216,6 +229,7 @@ async function step(
           ...request.authorityDecision.inputs,
           ...person,
           ...visitor,
+          roles: ["builder"],
           grants: ["runtime:world-command"],
         },
       },
@@ -300,6 +314,12 @@ it("steps each visitor's act alike in a village of 128 things and of 12,800", as
       document = decodePartitionState(decoded!);
     }
     counted.push(steps);
+    // The bed given up is no one's, and neither its helpers nor the offer of its food are left.
+    const { plots, trades } = live.head!;
+    expect(plots!.find(({ plotId }) => plotId === "wick.plot-green-1")).toMatchObject({
+      grants: [],
+    });
+    expect(JSON.stringify([plots, trades])).not.toContain(`"${A}"`);
   }
   expect(counted[1]).toEqual(counted[0]);
 });
@@ -323,6 +343,52 @@ it("steps alike an act that only names someone whose plot is in another room", a
     const { outcome, events } = await step("allow", act, live.document, live);
     expect(outcome).toBe("committed");
     counted.push([events, difference(live.steps()!, before)]);
+  }
+  expect(counted[1]).toEqual(counted[0]);
+});
+
+it("reads a room its owner gives up from elsewhere, which clears only when nothing lies in it", async () => {
+  const built = (spaceId: string) => ({
+    spaceId,
+    fromSpaceId: GREEN,
+    exit: spaceId,
+    returnExit: "back",
+    name: spaceId,
+    description: "Four walls.",
+    entry: "open",
+    admitted: [],
+  });
+  const rooms = [built("lot-1"), built("lot-2")];
+  const owners = rooms.map(({ spaceId }) => ({ spaceId, personaIds: [A] }));
+  const none = { consumed: [], objects: [], settings: [], proposals: [], made: 0, proposed: 0 };
+  const counted: unknown[] = [];
+  for (const size of [128, 12_800]) {
+    const state = village(size, undefined, { commons: { ...none, rooms, owners } });
+    const entities = state.entities.map((entity) =>
+      entity.objectId === "ball" ? { ...entity, spaceId: "lot-2" } : entity,
+    ) as never;
+    const live = new LivePartition({
+      state: createWorldState({ ...state, entities }),
+      schedules: seeded.value.bundle.schedules as typeof base.schedules,
+      randomState: serializeNamedRandomState(base.randomState),
+    });
+    await step("open", ACTS[2]!, live.document, live);
+    live.settle(true);
+    const steps: unknown[] = [];
+    for (const spaceId of ["lot-1", "lot-2"]) {
+      const before = live.steps()!;
+      const { outcome, events } = await step(
+        `leave-${spaceId}`,
+        commons("release", { spaceId }),
+        live.document,
+        live,
+      );
+      expect(outcome).toBe("committed");
+      live.settle(true);
+      steps.push([events, difference(live.steps()!, before)]);
+    }
+    expect(live.head!.commons!.rooms.map(({ spaceId }) => spaceId)).toEqual(["lot-2"]);
+    counted.push(steps);
   }
   expect(counted[1]).toEqual(counted[0]);
 });

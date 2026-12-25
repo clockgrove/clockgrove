@@ -1,8 +1,8 @@
 // test-tier: 0
 // test-seconds: 4
 // test-claim: A game starts on an event of any committed command, a clock control and an earlier chunk
-//  of an unfinished one included, by what the event refers to, a deed told and an amount
-//  changed included, and never by its words; a stopped world takes only its own due work; and a receipt says nothing of the games an act touched elsewhere.
+//  of an unfinished one included, by what the event refers to, a deed told, an amount
+//  changed and a claim that lapsed included, and never by its words; a stopped world takes only its own due work; and a receipt says nothing of the games an act touched elsewhere.
 import { createWorldState, eventRefersTo } from "@clockgrove/domain";
 import { serializeNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -229,6 +229,27 @@ it("knows a thing told of in a deed, and one whose amount changed", () => {
       eventRefersTo("visitor.commons", { fact }, id),
     ),
   ).toEqual(["pile", "part", "heap", "flour", "pie"]);
+});
+
+it("knows whose claim lapsed on what, and which brought things an answer links", () => {
+  const lapsed = { place: "plot", plotId: "patch", objectId: "beans", holders: ["ada"] };
+  const about = (type: string, payload: object, ids: string[]) =>
+    ids.filter((id) => eventRefersTo(type, payload, id));
+  expect(
+    about("claim.lapsed", { ...lapsed, tendedBy: "bo", act: "water" }, [
+      "beans",
+      "ada",
+      "bo",
+      "water",
+    ]),
+  ).toEqual(["beans", "ada", "bo"]);
+  const marked = { objectId: "photo", personaId: "ada", spaceId: "hall" };
+  expect(
+    about("visitor.replied", { ...marked, answers: "letter" }, ["photo", "letter", "hall"]),
+  ).toEqual(["photo", "letter"]);
+  expect(about("visitor.written", { ...marked, writingId: "w" }, ["photo", "w"])).toEqual([
+    "photo",
+  ]);
 });
 
 const hours = (count: bigint, maxInputs = 1024) => ({

@@ -84,12 +84,14 @@ import {
   currentVisitorTransition,
   deletableMedia,
   deleteExpiredObjects,
+  dropMediaWriting,
   type EffectIntentMetadata,
   erasedObjectsDeleted,
   expireIdleWorlds,
   forgetBroughtMedia,
   forgetGoneMedia,
   freshTraceId,
+  holdMediaWriting,
   ingestionArtifactStore,
   openedMedia,
   PostgreSqlActivations,
@@ -190,6 +192,7 @@ import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { guestIssuerPort } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
+import { heldWordsId } from "./held-words.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   isPrivateGamesRoute,
@@ -228,6 +231,7 @@ import {
 } from "./media-desk.js";
 import {
   catchUpWithDesk,
+  finishDue,
   MEDIA_GONE_ROUTE,
   type MediaGonePorts,
   takeGoneMessage,
@@ -3712,6 +3716,24 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         const { entities = [] } = visitorPolicyOf(await installedPolicies(scope, context)) ?? {};
         return { ...opened, carried: carriesAsset(entities, opened.assetId) };
       },
+      // Without the secret that names them no words are held apart, so none can be written.
+      ...(env.RUNTIME_SIGNING_SECRET && {
+        writings: {
+          id: heldWordsId(env.RUNTIME_SIGNING_SECRET),
+          hold: (scope, context, writing, words) =>
+            withHyperdrivePostgreSqlClient(connection, (client) =>
+              holdMediaWriting(client, worldAuthorization(context), scope, writing, words),
+            ),
+          drop: (scope, context, writing) =>
+            withHyperdrivePostgreSqlClient(connection, (client) =>
+              dropMediaWriting(client, worldAuthorization(context), scope, writing),
+            ),
+        },
+      }),
+      eraseTorn: async (thing) => {
+        const ports = mediaGonePorts(env);
+        if (ports) await finishDue(ports, thing);
+      },
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
         // An unreadable cap lowers the level to off, as the Settings read reports it.
@@ -4179,11 +4201,11 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorGames(scope, context),
           );
         },
-        visitorLeft: async (scope, context, target) => {
+        visitorLeft: async (scope, context, target, before) => {
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorLeft(scope, context, target),
+            owner.visitorLeft(scope, context, target, before),
           );
         },
         // A shared guest plays only the live timeline it was admitted to.

@@ -270,6 +270,7 @@ const PAYLOADS: Readonly<Record<string, object>> = {
   "object.retire": { objectId: "ball", disposition: "discard" },
   "plot.grant": { ...plot, granteeActorId: "wick.bettany", uses: ["water"] },
   "plot.harvest": { ...plot, quantity: 2, toObjectId: basket },
+  "plot.release": plot,
   "plot.water": { ...plot, fromObjectId: can, quantity: 1 },
   "resource.consume": { objectId: basket, consumerId: "wick.corwin", kind: "food", quantity: 1 },
   "resource.transfer": {
@@ -464,7 +465,8 @@ it("waters a plot whatever room another declared plant is in", () => {
   const things = (near: Things) =>
     near.map((made) => (made.objectId === "wick.crop-green-4" ? sent(made, "far-0") : made));
   const { events } = kept({ things }, "plot.water", PAYLOADS["plot.water"]!);
-  expect(events.at(-1)!.type).toBe("plot.watered");
+  // The pack counts watering as tending.
+  expect(events.slice(-2).map(({ type }) => type)).toEqual(["plot.watered", "claim.tended"]);
 });
 
 it("reads no room for a word that is also a distant thing's id", () => {
@@ -726,6 +728,113 @@ it("reads who goes as they promised only when their time is passed, and none who
   });
   expect(replayed[0]).toHaveLength(1);
   expect(replayed[1]).toEqual(replayed[0]);
+});
+
+it("lapses claims on the crops and rooms they are on, and ends a plot's helpers and offers", () => {
+  const { claims } = pack.policy.plots!;
+  const deadline = born.simulationTime + 1_000n;
+  const due = (place: string, id: string, standing: string) => ({
+    place,
+    id,
+    tendedAt: born.simulationTime,
+    tendedBy: "ada",
+    act: "claim",
+    warnAt: born.simulationTime + 500n,
+    deadline,
+    standing,
+  });
+  const built = (spaceId: string) => ({
+    spaceId,
+    fromSpaceId: "wick.village",
+    exit: spaceId,
+    returnExit: "back",
+    name: spaceId,
+    description: "Four walls.",
+    entry: "open",
+    admitted: [],
+  });
+  const goods = (kind: string, objectId: string) => ({ kind, objectId, quantity: 1 });
+  const hands = {
+    personaId: "ada",
+    toPersonaId: "ben",
+    give: goods("log", "stack"),
+    receiveObjectId: "hands",
+    want: goods("fence", "ball"),
+  };
+  const food = goods("food", "wick.basket-green-1");
+  const change = {
+    things: (near: Things) => [...near, thing("stool", "lot-2")],
+    state: {
+      ...visited(),
+      claims: [
+        due("plot", "wick.plot-green-1", claims!.standing),
+        due("space", "lot-1", "clears"),
+        due("space", "lot-2", "clears"),
+      ],
+      commons: {
+        owners: ["lot-1", "lot-2"].map((spaceId) => ({ spaceId, personaIds: ["ada"] })),
+        rooms: [built("lot-1"), built("lot-2")],
+        consumed: [],
+        objects: [],
+        settings: [],
+        proposals: [],
+        made: 0,
+        proposed: 0,
+      },
+      trades: [
+        { ...hands, tradeId: "a", want: food, toPersonaId: "ada", personaId: "ben" },
+        {
+          tradeId: "b",
+          actorId: "wick.corwin",
+          toPersonaId: "ada",
+          give: goods("water", can!),
+          receiveObjectId: basket,
+          want: food,
+        },
+        { ...hands, tradeId: "c" },
+        { ...hands, tradeId: "d", give: food },
+      ],
+    },
+    idle: HOUR,
+  };
+  const step = { targetTime: deadline, maxInputs: 64, maxEvents: 4_096 };
+  const { events, steps, access } = kept(change, "world.advance", step);
+  expect(steps).toContainEqual(["materialized", 0]);
+  const lapsed = events.filter(({ type }) => type === "claim.lapsed");
+  expect(lapsed.map(({ payload }) => (payload as { standing: string }).standing)).toEqual([
+    "restarts",
+    "clears",
+    "stays",
+  ]);
+  // What lies in a room says whether it clears, so it is read when its claim is due and not before.
+  const reads = (read: typeof access) => read!.reads.some(([, id]) => id === "stool");
+  expect(reads(access)).toBe(true);
+  const before = { ...step, targetTime: deadline - 1n };
+  const early = run(opened(SIZES[0], change), "early", "world.advance", 1, before).outcome;
+  expect(early.ok && reads(early.result.access)).toBe(false);
+  expect(early.ok).toBe(true);
+
+  // The recorded lapses lead there too, each checking only what it changed.
+  const counted = SIZES.map((size) => {
+    let state = village(size, change);
+    const live = LiveWorld.from(state);
+    const checked = events.map((event) => {
+      live.replay(event);
+      const before = checkedStateRecords();
+      state = reduceWorldEvent(state, event);
+      return checkedStateRecords() - before;
+    });
+    expect(live.steps().materialized).toBe(0);
+    expect(live.stateHash).toBe(worldStateFingerprint(state));
+    const bed = state.plots!.find(({ plotId }) => plotId === "wick.plot-green-1")!;
+    expect([bed.holderPersonaId, bed.helpers, bed.grants]).toEqual([undefined, undefined, []]);
+    // Only the offer of what is in their hands, for the like, still stands.
+    expect(state.trades!.map(({ tradeId }) => tradeId)).toEqual(["c"]);
+    expect(state.commons!.rooms.map(({ spaceId }) => spaceId)).toEqual(["lot-2"]);
+    expect(state.claims).toBeUndefined();
+    return checked;
+  });
+  expect(counted[1]).toEqual(counted[0]);
 });
 
 it("settles an encounter under the shelter that covers where it sends someone", () => {

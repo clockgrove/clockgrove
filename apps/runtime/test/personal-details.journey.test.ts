@@ -8,7 +8,7 @@
 // sender sees does not. Through the runtime's HTTP surface with a scripted judge.
 
 import { AuthorizationRefusedError, type ShadowDecider } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
 import { GUEST_PATH } from "../src/guest-shared.js";
@@ -805,5 +805,37 @@ describe("personal details at the runtime's doors", () => {
       play.act("guest-token", "move", { exit: "jane.quarrie@example.com" }, undefined, claim),
     );
     expect(kept).toEqual([""]);
+  });
+
+  it("a keyed act keeps the bytes of words said, never of words written on a thing", async () => {
+    const act = (ruling?: object) => ({
+      commandId: "command-1",
+      outcome: "committed",
+      value: { status: "committed", visitorSpaceId: SCOPE.spaceId, ...(ruling && { ruling }) },
+      events: [],
+    });
+    const keeps = async (kind: string, payload: object, ruling?: object) => {
+      const kept: string[] = [];
+      const { play } = guestPlay(
+        () => ({ status: 200, body: encodeCanonicalNode(act(ruling) as never) }),
+        (path, body) => {
+          if (path === GUEST_PATH) return { scope: SCOPE };
+          if (body.step === "claim") return { state: "run", holder: "holder-1" };
+          if (body.step === "bytes") kept.push(String(body.bytes));
+          if (body.step === "answer") return { state: "answer", answer: body.answer };
+          return { state: "run" };
+        },
+      );
+      await play.keyed("guest-token", "key-1", kind, (claim) =>
+        play.act("guest-token", kind, payload as never, undefined, claim),
+      );
+      return kept.join().includes("Rosebud");
+    };
+    const wrote = { act: { kind: "write", target: "thing" }, reason: "write on it" };
+    const said = { act: { kind: "say" }, reason: "say it" };
+    expect(await keeps("say", { text: "Rosebud" })).toBe(true);
+    expect(await keeps("write", { target: "thing", text: "Rosebud" })).toBe(false);
+    expect(await keeps("referee", { action: "Say Rosebud" }, said)).toBe(true);
+    expect(await keeps("referee", { action: "Write Rosebud" }, wrote)).toBe(false);
   });
 });

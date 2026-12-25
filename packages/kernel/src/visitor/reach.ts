@@ -330,13 +330,16 @@ export function resolveVisitorParty(
   return operand;
 }
 
+/** An act a condition is asked about; `tear` is one no pack can list among a rule's `actions`. */
+type ConditionedAct = NonNullable<Condition["actions"]>[number] | "tear";
+
 export function visitorConditionDenial(
   policy: VisitorMap,
   state: WorldState,
   spaceId: SpaceId,
   senses: VisitorSenses = emptyVisitorSenses,
   rule: Condition,
-  action: NonNullable<Condition["actions"]>[number],
+  action: ConditionedAct,
 ) {
   return conditionDenial(policy, state, spaceId, lighting(policy, state, senses), rule, action);
 }
@@ -347,10 +350,10 @@ export function conditionDenial(
   spaceId: SpaceId,
   light: ReturnType<typeof lighting>,
   rule: Condition,
-  action: NonNullable<Condition["actions"]>[number],
+  action: ConditionedAct,
 ) {
   if (
-    (rule.actions && !rule.actions.includes(action)) ||
+    (rule.actions && !rule.actions.some((allowed) => allowed === action)) ||
     (rule.state === "found" &&
       !rule.actions &&
       visitorItemById(policy, rule.entityId)?.discoverBy !== action) ||

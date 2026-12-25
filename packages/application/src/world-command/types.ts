@@ -53,6 +53,7 @@ import type { ClockCommand, TimelineClockPolicy } from "../timeline-clock.js";
 import type {
   BringingItem,
   BroughtThing,
+  MediaMarks,
   PreparedReferee,
   RefereeAnswer,
   RefereeEvidence,
@@ -114,6 +115,8 @@ export interface LockedPartitionState {
   readonly brought?: readonly BroughtThing[];
   /** A bring's desk item, when the caller holds it: its kind and words' fingerprint only. */
   readonly bringing?: BringingItem;
+  /** What is written on the brought things and answers them, for an act that adds to it. */
+  readonly marks?: MediaMarks;
   /** As whom the caller may delete the thing a withdrawal names; absent, they may not. */
   readonly withdrawal?: Withdrawal;
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */
@@ -321,7 +324,12 @@ export interface WorldCommandPorts {
   readonly referee?: {
     readonly alias: string;
     /** For words that name no thing: who is asked, and what the sender's look names around them. */
-    readonly words?: { readonly alias: string; readonly around: VisitorSurroundings };
+    readonly words?: {
+      readonly alias: string;
+      readonly around: VisitorSurroundings;
+      /** The words, when the command names them by an id: nothing recorded of it may hold them. */
+      readonly held?: string;
+    };
     dispatch(prepared: PreparedReferee, anchor: SpaceId): Promise<RefereeAnswer>;
   };
   readonly visitors?: InstalledVisitorPolicy;

@@ -13,6 +13,7 @@ import type {
 export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
   "social.promise-kept",
   "social.promise-expired",
+  "claim.lapsed",
   "environment.phase-changed",
   "weather.transitioned",
   "exposure.threshold-crossed",
@@ -55,6 +56,7 @@ export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
 export const WORLD_COMMAND_AUTHORITY_EVENTS: readonly string[] = Object.freeze([
   "social.promise-kept",
   "social.promise-expired",
+  "claim.lapsed",
   "weather.changed",
   "needs.changed",
   "routine.selected",
@@ -118,6 +120,7 @@ export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof World
     "needs.changed": ["needs"],
     "needs.relieved": ["needs"],
     "resource.spoiled": ["resource"],
+    "claim.lapsed": ["resource"],
     "resource.appeared": ["resource"],
     "resource.weather-integrated": ["resource"],
     "growth.stage-changed": ["resource"],
