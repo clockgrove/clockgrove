@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 4.1
+// test-claim: Observation, inspection and mutation stay separate authorities at the HTTP boundary
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeLivingScene } from "@clockgrove/contracts";
 import { expect, it } from "vitest";

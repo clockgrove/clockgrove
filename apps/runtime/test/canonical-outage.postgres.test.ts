@@ -1,3 +1,11 @@
+// test-tier: 2
+// test-seconds: 31.1
+// test-claim: The runtime fails closed during a canonical database outage and recovers when
+//   connections return
+// test-reason: Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and
+//   restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full
+//   stack.
+
 import {
   type CausalCommandView,
   decodeCanonicalNode,

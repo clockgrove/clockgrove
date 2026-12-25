@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 1.7
+// test-claim: A developer's offers show in an actor conversation, and shown and chosen become
+//   journaled events
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import {
   decodeConversationSession,
   decodeOfferChoice,

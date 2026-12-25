@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.3
+// test-claim: Journal range reads return the golden byte for byte and store and read back only
+//   verified drafts
+
 import { readFile } from "node:fs/promises";
 
 import {

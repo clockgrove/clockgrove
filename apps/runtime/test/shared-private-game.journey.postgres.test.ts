@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: On a running local world, a starter invites and named guests join once by invitation,
+//   refused alike otherwise, and each visitor plays and reads only their own share of one game.
+
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

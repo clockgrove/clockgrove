@@ -1,0 +1,38 @@
+# Families of visitor act
+
+What a visitor can do in a living world is a file per family of act (carrying, speech, plots and so
+on) in the kernel and one in the application, so two features that each add a family merge side by
+side.
+
+## Where things are
+
+| File | What it holds |
+| --- | --- |
+| `packages/kernel/src/visitor/families/<id>.ts` | Its pure rules and refusals |
+| `packages/application/src/visitor/families/<id>.ts` | Its commands, what it reads and records, its replay |
+| `families.ts` beside each | The list: one line per family, sorted by the formatter |
+| `family.ts` beside each | What a family is |
+| The other files beside them | What families share, each passed what it needs |
+| `apps/runtime/src/guest-tools/families/<id>.ts` | What the guest tools show and say of it, if anything |
+
+`act.ts` in the application is the locked state of one act and the ways to answer it. The kernel's
+`things.ts` finds a thing by name, `knowledge.ts` holds what a visitor knows, and `scene.ts` reads out
+a scene. `world.ts`, `world-command.ts` and `visitor-command.ts` keep entry points and wiring.
+
+## Adding a family
+
+1. Write its file in both packages. Each adds the id to `VisitorFamilies` and exports `<id>Family`.
+   `sensing.ts` is a short pair to copy.
+2. Add its line to both lists. The compiler refuses a family that is not listed.
+3. Run `pnpm format`, which sorts them.
+
+Families that share a command or event type, as commons, plots and trades do, are asked by `order`,
+then by id. Never rely on the place in the list.
+
+## What the check refuses
+
+`scripts/check-visitor-families.mjs`, part of `pnpm check`, names the file when a list and its
+directory differ, families share an id, a family is in one package only, a family reaches another
+or an entry file, or a rule goes into an entry file.
+
+[word-budget]: # (314)

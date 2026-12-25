@@ -16,6 +16,8 @@ Otherwise `guests-not-shared`.
 - `shared_bring {item,key?}`/`shared_play {target,key?}` [bring/play media](../media-desk.md#bringing-it-into-the-world).
 - `shared_media`/`shared_media_page`/`shared_media_bring`: [desk](../media-desk.md#the-upload-page) notice, tickets, link, file. [`shared_media_delete {thingId?,item?}`](../media-desk.md#deleting-it).
 - `shared_plot {plotId?,since?}` reads [your, open, growers' plots](../../../packages/kernel/docs/commons.md#visitor-plots).
+- `start_world {entry?,key?}`, `enter_world {invitation?,worldId?}`, `invite_to_world {kind?}`: [private worlds](../private-worlds.md).
+- `shared_leave` leaves the world, putting down what you hold.
 - `shared_retry {retry}` resends that [guest’s](../../world-and-play.md#player) command within five minutes (else `invalid-retry`).
 - `shared_open {eventIds,day?}` returns perceived `events` as
   `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
@@ -35,4 +37,4 @@ never identity-linked. Visitor commands and grants only, `public_scene` ceiling,
 512-character speech, 64 KiB arguments, [MCP budgets](world-tools.md#input-and-principal-limits),
 per-subject request budget, 1,024 guests/world (`world-full`).
 
-[word-budget]: # (208)
+[word-budget]: # (227)

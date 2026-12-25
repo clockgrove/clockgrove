@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 16.5
+// test-claim: Wickerfold guests find, claim, water, share, harvest and plant again an open plot;
+//   its holder reads on return what happened, the same after a restart.
+
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";

@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 13.3
+// test-claim: Recovers approved writes at the wait, interrupted transport and reply boundaries
+//   without resending
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import {
   decodeConversationSession,
   decodeEffectApprovalsAnswer,

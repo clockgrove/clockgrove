@@ -131,7 +131,7 @@ export function parseFastenings(
  * The exit of `exit`'s destination that leads back to `spaceId`, the door's other side: the one
  * `exit` names as its `reverse`, else the one that names `exit` as its own, else the only way back
  * when no other way joins the two places. Undefined when no return is paired with it. These are
- * the kernel's own pairing rules for a remembered passage (`reverseExit` in its visitors.ts).
+ * the kernel's own pairing rules for a remembered passage (`reverseExit` in its visitor/).
  */
 export function returnExit(
   spaces: readonly {

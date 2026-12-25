@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.5
+// test-claim: A decision that stops a walk or moving commands put the actor in the right shelter
+//   and location
+
 import { replayWorldEvents, type WorldEvent } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {

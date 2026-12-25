@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 417.4
+// test-claim: The residents' one-year run through the Journal on PostgreSQL matches the pure
+//   simulator
+// test-reason: A long-horizon run (30 days or more): nightly, bounded by its own budget.
+
 import { LONG_RUNS } from "./journal-long-runs.js";
 import { journalParityLongRuns } from "./journal-parity-long-run.js";
 

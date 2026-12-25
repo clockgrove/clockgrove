@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1.3
+// test-claim: Reauthorizes human exact previews and decisions and operator uncertainty resolution
+//   through PostgreSQL
+
 import { type ConversationParticipant, mcpReadArgumentsHash } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import {

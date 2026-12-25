@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 7
+// test-claim: A player using only the published client can talk to, give to and hear the cave's
+//   characters, and the world's owner can copy the game.
+
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

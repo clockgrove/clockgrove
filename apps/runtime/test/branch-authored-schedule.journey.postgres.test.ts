@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 9.6
+// test-claim: A named signed schedule changes cadence on one branch, retaining its command payload,
+//   condition and cooldown before removal
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { applyBranchChangeset } from "../src/branch-changesets.js";

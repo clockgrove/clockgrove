@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 1200
+// test-claim: Every frozen scenario converges through the SDK and forks an independently advancing
+//   replayable branch at its final authored boundary.
+// test-reason: Native owner and PostgreSQL scenario executions are nightly qualification.
+
 import type { ActorHouseholdView } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import freeze from "../../../tests/ci/wave8-entry.json" with { type: "json" };

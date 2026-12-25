@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Validates compiled-policy utility proposals and reuses seek and stop movement plans
+
 import { createWorldState, reduceWorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { executeWorldKernel } from "../src/index.js";

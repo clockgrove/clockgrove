@@ -472,6 +472,14 @@ BEGIN
   h := encode(sha256(convert_to(guest_issuer || E'\n' || guest_subject, 'UTF8')), 'hex');
   guest := 'guest:' || h;
   persona := 'persona-guest-' || left(h, 16);
+  -- A private world is entered from its town (28_world_entry.sql): only a guest already in it comes back.
+  IF EXISTS (SELECT FROM clockgrove_birth.kept_worlds AS kept
+      WHERE kept.tenant_id = guest_tenant_id AND kept.world_id = guest_world_id)
+     AND NOT EXISTS (SELECT FROM clockgrove.world_memberships AS inside
+      WHERE inside.tenant_id = guest_tenant_id AND inside.world_id = guest_world_id
+        AND inside.principal_id = guest AND clockgrove.membership_in_force(inside)) THEN
+    RAISE EXCEPTION 'a private world is entered by invitation' USING ERRCODE = '42501';
+  END IF;
   -- Admissions to one timeline queue, so concurrent guests cannot pass the cap together.
   PERFORM pg_advisory_xact_lock(hashtextextended(
     'admit_world_guest' || E'\n' || guest_tenant_id || E'\n' || guest_world_id || E'\n' || guest_timeline_id, 0));

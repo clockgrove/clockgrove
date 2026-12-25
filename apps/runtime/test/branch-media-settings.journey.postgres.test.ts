@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 4
+// test-claim: A branch member's Settings read reports media entitlements under its own branch
+//   membership without routing, materializing or recording anything on the untouched branch
+
 // Issue 1482: a branch member's Settings read reports media entitlements under the Settings
 // authorization alone; it neither requires the fork's physical membership nor materializes the
 // branch's untouched partition.

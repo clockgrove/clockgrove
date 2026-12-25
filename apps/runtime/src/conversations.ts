@@ -70,6 +70,14 @@ export const FREE_TEXT_CONVERSATION_ROUTES: ReadonlySet<ConversationRoute> = new
   "/v1/runtime/talk",
 ]);
 
+/** The conversation routes that only read, which someone who only looks on in a private world keeps. */
+export const READ_CONVERSATION_ROUTES: ReadonlySet<ConversationRoute> = new Set([
+  "/v1/runtime/conversations/list",
+  "/v1/runtime/conversations/read",
+  "/v1/runtime/turns/status",
+  "/v1/runtime/conversations/offers",
+]);
+
 /** Runs one operation against a store over its own connection. */
 export type ConversationStores = <T>(
   operation: (store: ConversationStore) => Promise<T>,

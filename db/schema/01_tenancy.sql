@@ -180,10 +180,19 @@ CREATE FUNCTION clockgrove.world_mode(t text, w text, tl text, s text) RETURNS T
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
-  SELECT coalesce(m.mode, 'active'), m.reason
-    FROM (SELECT 1) AS one
-    LEFT JOIN clockgrove.world_modes m
-      ON m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = s
+  -- A private world is held by its own mode and its town's together, so neither weakens the other:
+  -- one that refuses commands and one that refuses spending refuse both, as `paused` does.
+  SELECT CASE WHEN m.commands AND m.spending THEN 'paused' WHEN m.commands THEN 'read_only'
+      WHEN m.spending THEN 'restricted' ELSE 'active' END, m.reason
+    FROM (
+      SELECT bool_or(x.mode IN ('paused', 'read_only')) AS commands,
+          bool_or(x.mode IN ('paused', 'restricted')) AS spending,
+          (array_agg(x.reason ORDER BY x.mode = 'paused' DESC, x.world_id = w DESC))[1] AS reason
+        FROM clockgrove.world_modes x
+       WHERE x.tenant_id = t AND x.space_id = s AND x.mode <> 'active'
+         AND (x.world_id, x.timeline_id) IN
+           (SELECT w, tl UNION SELECT g.world_id, g.timeline_id FROM clockgrove.governing_scope(t, w, tl) g)
+    ) m
    WHERE clockgrove.runtime_tenant_id() IS NULL OR clockgrove.runtime_tenant_id() = t
 $$;
 

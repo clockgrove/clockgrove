@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 6
+// test-claim: Two guests over /mcp carry a chest too heavy for one through a door and up a stair:
+//   the lift is offered, nothing moves until the other accepts, each move takes both, and letting
+//   go sets it down
+
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";

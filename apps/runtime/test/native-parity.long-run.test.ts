@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 453.6
+// test-claim: Every scenario of every pack run on the native owner matches its golden run over a
+//   long run
+// test-reason: A long-horizon run (30 days or more): nightly, bounded by its own budget.
+
 import { describe, expect, it } from "vitest";
 import foodPublic from "../../../scripts/ci/food-public-command-reference.json" with {
   type: "json",

@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: Review labelled visitor speech and enforce only a human owner's journaled actions
+
 import { AuthorizationRefusedError, decodeForkRequest } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";

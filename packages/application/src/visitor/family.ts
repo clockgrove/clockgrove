@@ -1,0 +1,138 @@
+import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
+import type {
+  CarryingFact,
+  decideVisitorAction,
+  PerceivedCognition,
+  Possession,
+  VisitorMap,
+  VisitorSenses,
+  WorldPerceptionPolicy,
+} from "@clockgrove/kernel";
+import type { StoredEvent } from "../journal-reader.js";
+import type { WorldCommandAppend } from "../world-command/types.js";
+import type { VisitorAct } from "./act.js";
+
+/**
+ * The families of visitor act, by id. Each family's file adds its own member with
+ * `declare module`: the fields its decided act carries, such as `{ readonly speech: Speech }`.
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: every family's own file adds its member.
+export interface VisitorFamilies {}
+
+export type VisitorFamilyId = keyof VisitorFamilies;
+
+type FieldsOf<Id extends VisitorFamilyId> = Id extends unknown ? VisitorFamilies[Id] : never;
+type KeyIn<Fields> = Fields extends unknown ? keyof Fields : never;
+type ValueIn<Fields, Key extends PropertyKey> = Fields extends unknown
+  ? Key extends keyof Fields
+    ? Fields[Key]
+    : never
+  : never;
+
+/** Every field some family's act carries, each absent from the acts of the others. */
+export type VisitorActFields = {
+  readonly [Key in KeyIn<FieldsOf<VisitorFamilyId>>]?: ValueIn<FieldsOf<VisitorFamilyId>, Key>;
+};
+
+export interface InstalledVisitorPolicy {
+  readonly contentHash: string;
+  readonly policy: VisitorMap;
+  /** The pack's plain facts a carrying world weighs bodies and things by; none for other worlds. */
+  readonly facts?: readonly CarryingFact[];
+  readonly spaceDefinitions?: readonly {
+    id: string;
+    version: number;
+    parent: { id: string; version: number } | null;
+    frame: { frameId: string };
+  }[];
+}
+
+type Decision = ReturnType<typeof decideVisitorAction>;
+export type VisitorAccepted = Extract<Decision, { ok: true }>;
+export type VisitorDeclined = Extract<Decision, { ok: false }>;
+
+/** Whether the visitor may try the act from where they are, and what it is: `Fields`. */
+export type DecideVisitorAct<Fields> = (
+  anchor: SpaceId | null,
+  context?: { readonly state: WorldState; readonly senses: VisitorSenses },
+) => VisitorDeclined | (VisitorAccepted & Fields);
+
+/** The payload of a visitor command: an object of schema version 1. */
+export type VisitorPayload = Readonly<Record<string, unknown>>;
+
+/** A command's own text, and the visitor who sent it, before anything is locked. */
+export interface VisitorCommand {
+  readonly type: string;
+  readonly payload: VisitorPayload;
+  readonly installed: InstalledVisitorPolicy;
+  readonly personaId: WorldPersonaId;
+}
+
+/** Where a visitor stands as their act's reads are gathered. */
+export interface VisitorPlace {
+  readonly policy: VisitorMap;
+  readonly anchor: SpaceId | undefined;
+  readonly personaId: string;
+  readonly world: Pick<WorldState, "commons" | "simulationTime">;
+}
+
+/** A recorded visitor event, as a replay or the perception catch-up reads it. */
+export interface RecordedVisitorEvent {
+  readonly type: string;
+  readonly eventId: string;
+  readonly commandId: string;
+  readonly privacyClass?: string;
+  readonly payload?: unknown;
+  readonly payloadHash?: string;
+  readonly simulationTime?: bigint | string;
+}
+
+/** Who perceives a recorded act, on the state after it; `undefined` when nobody could. */
+export type PerceiveRecorded = (
+  state: WorldState,
+  policy: WorldPerceptionPolicy,
+  options: { readonly seekingFood: boolean },
+) => readonly PerceivedCognition[] | undefined;
+
+/**
+ * One family of visitor act on the living path: what its commands say, its rules and refusals, and
+ * what it records. Its file is `families/<id>.ts`, and `families.ts` lists it.
+ */
+export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
+  readonly id: Id;
+  /** Families that share a command or event type are asked in this order, 0 unless it is given. */
+  readonly order?: number;
+  /** The command types it answers. */
+  readonly commands: readonly string[];
+  /** The journal event types it records beside the kernel's own. */
+  readonly events: readonly string[];
+  /** The grant a command of `type` needs, when it isn't `runtime:world-command`. */
+  grant?(type: string): string;
+  /** Residents perceive its acts, so a command reads the world's perception policy. */
+  readonly perceived?: true;
+  /** The refusals of `decode`'s decision that the journal names as denials; all, unless given. */
+  readonly recordedDenials?: readonly string[];
+  /** Reads a command, or `undefined` when it isn't one of this family's. */
+  decode(command: VisitorCommand): DecideVisitorAct<VisitorFamilies[Id]> | undefined;
+  /**
+   * The things the act names and the spaces it reaches besides the visitor's own, when it reads only
+   * those. A family without it, or an answer of `undefined`, reads the world whole.
+   */
+  reads?(
+    command: Pick<VisitorCommand, "type" | "payload">,
+    place: VisitorPlace,
+  ): { readonly named?: Iterable<string>; readonly spaces?: readonly SpaceId[] } | undefined;
+  /** Judges the act on the locked state and records it. */
+  run(act: VisitorAct, decided: VisitorAccepted & VisitorFamilies[Id]): WorldCommandAppend;
+  /** Folds a recorded event, by type, into the state; `undefined` when it is another family's. */
+  readonly replay?: Readonly<
+    Record<string, (state: WorldState, payload: unknown) => WorldState | undefined>
+  >;
+  /** Who a recorded event leaves holding a thing: nobody is `null`, another family's `undefined`. */
+  holder?(payload: Readonly<Record<string, unknown>>): Possession | null | undefined;
+  /** How a recorded event is perceived after the fact; `null` leaves the event out whole. */
+  recover?(event: RecordedVisitorEvent): PerceiveRecorded | null | undefined;
+  /** The event as command and inspection surfaces carry it, for one whose content is private. */
+  receipt?(event: StoredEvent): StoredEvent;
+}

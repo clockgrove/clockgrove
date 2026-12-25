@@ -1,0 +1,392 @@
+import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { standingSoundActive } from "../standing-sounds.js";
+import {
+  type Discovery,
+  discovered,
+  discoveries,
+  emptyVisitorSenses,
+  seenHidden,
+  shownLit,
+  type VisitorObserver,
+  type VisitorSenses,
+} from "./knowledge.js";
+import { lighting, visitorDark } from "./light.js";
+import type { VisitorMap } from "./map.js";
+import type { MobilityState } from "./possessions.js";
+import { enterable } from "./rooms.js";
+import { op, visit } from "./steps.js";
+import {
+  type Condition,
+  foundCondition,
+  groupDenial,
+  HANDLE,
+  type Item,
+  indexedItems,
+  visitorHandle,
+  visitorItem,
+  visitorItemById,
+  visitorItemsOf,
+} from "./things.js";
+
+export type Here = VisitorObserver & {
+  readonly spaceId: SpaceId;
+  /**
+   * Handles a world issued for things whose public handle is ambiguous or does not resolve. Each
+   * resolves to exactly its thing while it is in reach, before any id or name is matched.
+   */
+  readonly issued?: ReadonlyMap<string, ObjectId>;
+};
+
+/**
+ * The pack's items within the visitor's reach that some medium names as its player, in pack order:
+ * found among the things in reach, so the pack's players elsewhere are never tried.
+ */
+export function visitorPlayersInReach(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+): readonly Item[] {
+  const index = indexedItems(policy);
+  const near: string[] = [];
+  for (const id of reachable(policy, current, visitor, true)?.keys() ?? []) {
+    visit();
+    if (index.isPlayer(id)) near.push(id);
+  }
+  return visitorItemsOf(policy, near);
+}
+
+/**
+ * Who holds each possessed thing, by the thing's id. The owner of the possessions keeps it and
+ * changes only the entries an act changed, so a look reads only the things in view.
+ */
+export type HolderLookup = ReadonlyMap<string, MobilityState["possessions"][number]["holder"]>;
+
+const holderMaps = new WeakMap<
+  readonly MobilityState["possessions"][number][],
+  ReadonlyMap<string, MobilityState["possessions"][number]["holder"]>
+>();
+
+/**
+ * Who holds each possessed thing, built once per possessions list (a read-only list: a change
+ * makes a new one), so a look finds a thing's holder without walking every possession.
+ */
+function holdersOf(possessions: MobilityState["possessions"]): HolderLookup {
+  let holders = op(holderMaps.get(possessions));
+  if (holders) return holders;
+  const built = new Map<string, MobilityState["possessions"][number]["holder"]>();
+  for (const p of possessions) {
+    visit();
+    op(built.set(p.objectId, p.holder));
+  }
+  holders = built;
+  op(holderMaps.set(possessions, holders));
+  return holders;
+}
+
+/** A thing in view: `loose` when in no container, `held` when this visitor carries it. */
+export interface InView {
+  readonly entity: WorldEntity;
+  readonly loose: boolean;
+  readonly held: boolean;
+}
+
+/** What is in view across `rooms`, in one pass over the world's entities. */
+function inView(
+  policy: VisitorMap,
+  current: MobilityState,
+  personaId: WorldPersonaId | undefined,
+  rooms: ReadonlySet<string>,
+  lookup?: HolderLookup,
+) {
+  const holders = lookup ?? holdersOf(current.possessions);
+  const view = new Map<string, InView>();
+  const contents = new Map<ObjectId, WorldEntity[]>();
+  for (const entity of current.state.entities) {
+    visit();
+    if (
+      !op(rooms.has(entity.spaceId)) ||
+      (entity.lifecycle && entity.lifecycle.status !== "active")
+    )
+      continue;
+    const holder = op(holders.get(entity.objectId));
+    const held = holder?.kind === "persona" && holder.personaId === personaId;
+    if (holder && !held) continue;
+    const parent = entity.containment?.containerId;
+    if (!parent) op(view.set(entity.objectId, { entity, loose: true, held }));
+    else if (!holder) {
+      const children = op(contents.get(parent)) ?? [];
+      children.push(entity);
+      op(contents.set(parent, children));
+    }
+  }
+  if (!contents.size) return view;
+  const open = new Set<string>();
+  for (const archetype of policy.mobility?.archetypes ?? []) {
+    visit();
+    if (archetype.container?.open) op(open.add(archetype.id));
+  }
+  // A fastening's lid says whether its container stands open, whatever its archetype says.
+  const lids = policy.mobility?.lids?.length ? new Map<string, boolean>() : undefined;
+  const containers = new Set<string>();
+  if (lids) {
+    for (const archetype of policy.mobility?.archetypes ?? []) {
+      visit();
+      if (archetype.container) op(containers.add(archetype.id));
+    }
+    for (const { objectId, open } of policy.mobility?.lids ?? []) {
+      visit();
+      op(lids.set(objectId, open));
+    }
+  }
+  const index = indexedItems(policy);
+  // Map iteration also visits newly reached open containers. A cycle has no reachable root.
+  for (const { entity } of view.values()) {
+    visit();
+    const kind = entity.archetypeId.split("@")[0]!;
+    const lid = lids && op(lids.get(entity.objectId));
+    if (
+      !index.itemsOf(entity.objectId).length ||
+      !(lid === undefined ? op(open.has(kind)) : lid && op(containers.has(kind)))
+    )
+      continue;
+    for (const child of op(contents.get(entity.objectId)) ?? []) {
+      visit();
+      if (child.spaceId === entity.spaceId)
+        op(view.set(child.objectId, { entity: child, loose: false, held: false }));
+    }
+  }
+  return view;
+}
+
+/**
+ * The one rule for what a visitor could perceive in a room: active things there not held by
+ * someone else, loose or inside open installed containers at any depth. Darkness and discovery
+ * are left to the caller. Undefined for an unknown or `denyEntry` room.
+ */
+export function visitorInView(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: { readonly personaId: WorldPersonaId } | undefined,
+  spaceId: string,
+  /** Who holds what, kept by the possessions' owner; without it, indexed from `possessions`. */
+  holders?: HolderLookup,
+): ReadonlyMap<string, InView> | undefined {
+  if (!enterable(policy, spaceId)) return;
+  const rooms = new Set<string>();
+  op(rooms.add(spaceId));
+  return inView(policy, current, visitor?.personaId, rooms, holders);
+}
+
+type Media = NonNullable<Item["media"]>;
+
+/** Whether making a medium out takes light: what it says, else photographs and films do. */
+export function mediumNeedsSight(media: Media) {
+  return media.needsLight ?? media.kind !== "recording";
+}
+
+/** One room, or every room the visitor may enter. A room is wrapped, so no room id means the world. */
+export type VisibleMediaScope = { readonly room: SpaceId } | "world";
+
+/**
+ * Media in view in one room, or in every room the visitor may enter, in pack order. Undiscovered
+ * media are listed with `noticed: false`; sight media in a room dark for this visitor are not, nor
+ * is a grouped medium in a lit room, which shows only as its group.
+ */
+export function visibleVisitorMedia(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: VisitorObserver,
+  scope: VisibleMediaScope,
+) {
+  const rooms = new Set<string>();
+  if (scope !== "world") {
+    if (enterable(policy, scope.room)) op(rooms.add(scope.room));
+  } else
+    for (const space of policy.spaces) {
+      visit();
+      if (space.denyEntry === undefined) op(rooms.add(space.id));
+    }
+  const view = inView(policy, current, visitor.personaId, rooms);
+  const light = lighting(policy, current.state, visitor.senses);
+  const known = discoveries(visitor);
+  const listed: { objectId: ObjectId; spaceId: SpaceId; kind: Media["kind"]; noticed: boolean }[] =
+    [];
+  const items = policy.brought ? [...policy.entities, ...policy.brought] : policy.entities;
+  for (const item of items) {
+    visit();
+    const seen = item.media && op(view.get(item.id));
+    if (!item.media || !seen) continue;
+    const { objectId, spaceId } = seen.entity;
+    const dark = light.dark(spaceId);
+    if (mediumNeedsSight(item.media) && dark) continue;
+    // In the light a grouped thing is seen only as its group, as looking and reaching have it,
+    // unless it was carried out of its hiding room: then it reads as an ordinary thing.
+    const shown = shownLit(visitor, item.id, !dark);
+    if (item.group && !dark && !shown) continue;
+    const noticed = !item.discoverBy || op(known.has(item.id)) || shown;
+    listed.push({ objectId, spaceId, kind: item.media.kind, noticed });
+  }
+  return listed;
+}
+
+function reachable(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  includeContents = false,
+) {
+  const view = visitorInView(policy, current, visitor, visitor.spaceId);
+  if (!view) return;
+  const local = new Map<string, WorldEntity>();
+  for (const [id, { entity, loose }] of view) if (includeContents || loose) local.set(id, entity);
+  return local;
+}
+
+export const unknown = {
+  ok: false,
+  code: "unknown-target",
+  reason: "Try listening or feeling around here.",
+} as const;
+
+/** Also enforce sensory restrictions on commands that already carry canonical IDs. */
+export function visitorTargetDenial(
+  policy: VisitorMap,
+  state: WorldState,
+  spaceId: SpaceId,
+  objectId: ObjectId,
+  visitor?: VisitorObserver,
+) {
+  const item = visitorItemById(policy, objectId);
+  if (!item) return;
+  const lit = !visitorDark(policy, spaceId, state, visitor?.senses);
+  if (item.group && lit && !shownLit(visitor, objectId, lit)) return groupDenial(item.group);
+  if (item.discoverBy && !seenHidden(visitor, objectId, lit)) return unknown;
+  return;
+}
+
+/** Resolve public operands before applying the ordinary ownership and mobility checks. */
+export function resolveVisitorTarget(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  target: string,
+) {
+  const local = reachable(policy, current, visitor, true);
+  if (!local) return unknown;
+  const issued = visitor.issued?.get(target);
+  if (issued !== undefined)
+    return local.has(issued) ? ({ ok: true, objectId: issued } as const) : unknown;
+  const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
+  const matches = new Set<ObjectId>();
+  for (const item of visitorItemsOf(policy, local.keys())) {
+    const entity = local.get(item.id)!;
+    const view = visitorItem(policy, visitor, item, lit);
+    if (!view) continue;
+    if (item.group && lit && !shownLit(visitor, item.id, lit)) {
+      const named = !item.discoverBy || seenHidden(visitor, item.id, lit);
+      if (
+        target === view.name ||
+        target === view.id ||
+        (named && [item.name, item.id, visitorHandle(policy, item)].includes(target))
+      )
+        return groupDenial(item.group);
+    } else if (target === view.id || target === view.name) matches.add(entity.objectId);
+  }
+  const [objectId] = matches;
+  return matches.size === 1 && objectId ? ({ ok: true, objectId } as const) : unknown;
+}
+
+/**
+ * The canonical id of the thing a visitor names to draw from it, or undefined when they know no such
+ * thing. One shown to every visitor is also known by its own id from elsewhere, so a use of it is
+ * refused as too far rather than as unknown.
+ */
+export function resolveVisitorSource(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  operand: string,
+): string | undefined {
+  const resolved = resolveVisitorTarget(policy, current, visitor, operand);
+  if (resolved.ok) return resolved.objectId;
+  return visitorItemsOf(policy, [operand]).find((item) => !item.discoverBy && !item.group)?.id;
+}
+
+/**
+ * Whom a visitor names to trade with or to ask for help: the canonical id of a grower they can tell
+ * apart, by its public handle, or the operand itself when the pack's policy lists nothing by it (another
+ * visitor, or a grower left out of the policy). Undefined for a grower they have not found or know only as one of a group.
+ */
+export function resolveVisitorParty(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  operand: string,
+): string | undefined {
+  const known = resolveVisitorSource(policy, current, visitor, operand);
+  if (known !== undefined) return known;
+  if (operand.startsWith(HANDLE) || visitorItemsOf(policy, [operand]).length > 0) return undefined;
+  return operand;
+}
+
+export function visitorConditionDenial(
+  policy: VisitorMap,
+  state: WorldState,
+  spaceId: SpaceId,
+  senses: VisitorSenses = emptyVisitorSenses,
+  rule: Condition,
+  action: NonNullable<Condition["actions"]>[number],
+) {
+  return conditionDenial(policy, state, spaceId, lighting(policy, state, senses), rule, action);
+}
+
+export function conditionDenial(
+  policy: VisitorMap,
+  state: WorldState,
+  spaceId: SpaceId,
+  light: ReturnType<typeof lighting>,
+  rule: Condition,
+  action: NonNullable<Condition["actions"]>[number],
+) {
+  if (
+    (rule.actions && !rule.actions.includes(action)) ||
+    (rule.state === "found" &&
+      !rule.actions &&
+      visitorItemById(policy, rule.entityId)?.discoverBy !== action) ||
+    (rule.dark !== undefined && light.dark(spaceId) !== rule.dark) ||
+    (rule.soundId !== undefined &&
+      !standingSoundActive(policy, rule.soundId, state, light.burning()))
+  )
+    return { ok: false, code: "state-condition", reason: rule.reason } as const;
+  return undefined;
+}
+
+export function visitorDiscoveryCandidates(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+) {
+  const local = reachable(policy, current, visitor);
+  if (!local) return;
+  const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
+  const candidates: { item: Item; fact: Discovery; rule: Condition | undefined; thing: string }[] =
+    [];
+  for (const item of visitorItemsOf(policy, local.keys())) {
+    if (!item.discoverBy || (lit && item.group) || discovered(visitor, item.id)) continue;
+    const entity = local.get(item.id)!;
+    const rule = foundCondition(policy, item.id);
+    const fact: Discovery = {
+      kind: "discovered",
+      personaId: visitor.personaId,
+      objectId: entity.objectId,
+    };
+    candidates.push({
+      item,
+      fact,
+      rule,
+      thing: `hidden-${indexedItems(policy).position(item)! + 1}`,
+    });
+  }
+  return candidates;
+}

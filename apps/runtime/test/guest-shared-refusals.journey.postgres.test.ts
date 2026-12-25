@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 5.6
+// test-claim: A world without the shared-guest opt-in or a visitor policy refuses every shared tool
+//   with its plain reason, and its private game has no referee and scores the gallery without
+//   ending
+
 import { expect, it } from "vitest";
 import { guestWorlds, moveNorth, playground, REFUSED, scratch } from "./guest-shared-world.js";
 

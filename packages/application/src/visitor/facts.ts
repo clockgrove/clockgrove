@@ -1,0 +1,63 @@
+import { createWorldState, DomainValidationError, type WorldState } from "@clockgrove/domain";
+import { PartitionStateIntegrityError } from "../partition-state.js";
+import type { WorldCommandAppend } from "../world-command/types.js";
+import { refused, type VisitorAct } from "./act.js";
+import { VISITOR_COMMONS } from "./events.js";
+
+/**
+ * Records a decided `visitor.commons` act: the state it leaves, one revision on, and `fact`, what the
+ * journal keeps of it.
+ */
+export function recordFact(
+  act: VisitorAct,
+  decision:
+    | { readonly ok: false; readonly code: string; readonly reason: string }
+    | { readonly ok: true; readonly state: WorldState; readonly fact: object },
+): WorldCommandAppend {
+  // The journal records a commons refusal as a policy denial; the caller gets its own code.
+  if (!decision.ok) return { ...refused(decision), visitorDenial: "policy-denied" };
+  const next = createWorldState({ ...decision.state, revision: act.state.revision + 1n });
+  return act.append(
+    VISITOR_COMMONS,
+    {
+      revision: next.revision.toString(),
+      simulationTime: next.simulationTime.toString(),
+      fact: decision.fact,
+    },
+    { changed: next },
+  );
+}
+
+/**
+ * Applies one recorded `visitor.commons` fact and the revision it took, or answers `undefined` when
+ * `parse` says the fact is another family's.
+ */
+export function replayFact<Fact>(
+  state: WorldState,
+  payload: unknown,
+  parse: (fact: unknown) => Fact | undefined,
+  apply: (state: WorldState, fact: Fact) => WorldState,
+): WorldState | undefined {
+  const event = (payload ?? {}) as { revision?: unknown; simulationTime?: unknown; fact?: unknown };
+  if (
+    typeof event.revision !== "string" ||
+    typeof event.simulationTime !== "string" ||
+    !/^(0|[1-9][0-9]*)$/.test(event.simulationTime) ||
+    event.revision !== (state.revision + 1n).toString() ||
+    BigInt(event.simulationTime) < state.simulationTime
+  )
+    throw new PartitionStateIntegrityError("revision-mismatch");
+  const fact = parse(event.fact);
+  if (fact === undefined) return undefined;
+  const simulationTime = BigInt(event.simulationTime) as WorldState["simulationTime"];
+  try {
+    // A fact applies at its recorded time, as it was decided: the live clock may have moved past the
+    // last journaled event without one of its own.
+    const at = createWorldState({ ...state, simulationTime });
+    return createWorldState({ ...apply(at, fact), revision: state.revision + 1n, simulationTime });
+  } catch (error) {
+    if (error instanceof DomainValidationError)
+      throw new PartitionStateIntegrityError("malformed-document");
+    throw error;
+  }
+}

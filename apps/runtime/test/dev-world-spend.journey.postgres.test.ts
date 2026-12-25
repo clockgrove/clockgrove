@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 25
+// test-claim: A local world refuses uncapped paid play and shares one cent across real actor turns,
+//   including unknown usage.
+// test-reason: Nightly developer command journey provisions a disposable PostgreSQL cluster and
+//   Worker with a loopback gateway.
+
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

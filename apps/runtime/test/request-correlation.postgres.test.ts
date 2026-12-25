@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 5
+// test-claim: Command, inspector and operator correlations are transaction-local in real PostgreSQL
+//   activity, including denials and reused connections.
+
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   type PostgreSqlClient,

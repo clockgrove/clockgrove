@@ -7,7 +7,7 @@ import {
   carriedLoad,
   freeHands,
   UNITS_PER_HAND,
-} from "./carrying.js";
+} from "./visitor/loads.js";
 
 /** What one person can ask another to do with them. */
 export type HelpKind = "lift" | "leg-up" | "hold" | "steady";

@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: The FNV-1a 64-bit hash keeps its pinned outputs, and IDs derived from it never change
+
 import { decodeDeterministicIdSeed } from "@clockgrove/contracts";
 import { describe, expect, it } from "vitest";
 import {

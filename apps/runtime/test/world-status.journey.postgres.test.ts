@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 9.8
+// test-claim: Feed is derived from authorized semantic events, not raw logs, beside the canonical
+//   clock
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { executeWorldCommand } from "@clockgrove/application";
 import { decodeOpaqueId, decodeWorldStatus } from "@clockgrove/contracts";
 import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";

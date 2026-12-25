@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Round-trips every canonical node tag and matches the kernel encoding exactly
+
 import { canonicalSerialize } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 

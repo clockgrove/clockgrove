@@ -186,6 +186,21 @@ it("offers a visitor only what it can keep to: within its reserve, its space and
   });
   expect(chosen(asks(5))?.type).toBe("trade.accept");
   expect(chosen(asks(6))?.type).toBe("trade.decline");
+  // A second offer it has open, first in order, promises one more: now only four may be paid.
+  const second = {
+    tradeId: "a-first-offer",
+    actorId: SORREL,
+    give: { objectId: "wick.can-sorrel", kind: "water", quantity: 1 },
+    receiveObjectId: "wick.basket-sorrel",
+    toActorId: "wick.ansel",
+    want: { objectId: "wick.basket-ansel", kind: "food", quantity: 1 },
+  };
+  const both = (quantity: number) => {
+    const now = asks(quantity);
+    return { ...now, trades: [second, ...now.trades] as unknown as Trades };
+  };
+  expect(chosen(both(4))?.type).toBe("trade.accept");
+  expect(chosen(both(5))?.type).toBe("trade.decline");
 
   // The visitor's bed grows elsewhere: no offer is made there, and one made is taken back.
   const away = (now: WorldState) =>

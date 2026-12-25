@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.3
+// test-claim: Accepts the canonical envelope and makes all epoch, scope and authenticated identity
+//   bytes significant
+
 import { readFileSync } from "node:fs";
 import {
   CanonicalNodeError,

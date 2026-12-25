@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1.1
+// test-claim: Reports accuracy and the routine blind-spot rate for labelled wakes from the
+//   evaluation command
+
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

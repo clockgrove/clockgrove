@@ -1,3 +1,11 @@
+// test-tier: 2
+// test-seconds: 25.9
+// test-claim: The production Worker preserves journal authority, admission, fences, retries and
+//   recovery in the native owner
+// test-reason: Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and
+//   restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full
+//   stack.
+
 import {
   type CausalCommandView,
   continuationCommandId,

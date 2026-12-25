@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 1.8
+// test-claim: The installed mirror's explicit goal is available to its own session and absent from
+//   the witness's session before any model turn.
+// test-reason: Requires a provisioned pack, authorized native operator setup and participant-scoped
+//   PostgreSQL reads.
+
 import { createHash } from "node:crypto";
 import { decodeConversationSession, decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlActorDocuments, withClientTransaction } from "@clockgrove/persistence";

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2.9
+// test-claim: Reads each committed event once when partitions commit out of position order: the
+//   lower position's transaction began first
+
 import { spawnSync } from "node:child_process";
 import { type ActivationAddress, encodeCanonicalNode } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";

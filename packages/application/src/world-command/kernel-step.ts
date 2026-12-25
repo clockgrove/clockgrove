@@ -1,0 +1,557 @@
+import {
+  type CommandEnvelope,
+  type CommandId,
+  decodeAttributionEnvelope,
+  decodeOpaqueId,
+  type RuleFiringId,
+  type SimTimeMs,
+} from "@clockgrove/contracts";
+import {
+  createWorldState,
+  describeTendingRefusal,
+  type LearnedCognition,
+  type WorldBehaviorPack,
+  type WorldState,
+} from "@clockgrove/domain";
+import {
+  type BeliefPolicy,
+  canonicalBytes,
+  createDeterministicIdSource,
+  emptyVisitorSenses,
+  executeWorldKernel,
+  type LiveWorld,
+  type RelationshipPolicy,
+  resolveLiveDecision,
+  restoreNamedRandomState,
+  serializeNamedRandomState,
+  sha256Hex,
+  thingsOf,
+  type UtilityDecisionResolution,
+  versionOf,
+  WholeWorldRefused,
+  type WorldKernelInput,
+} from "@clockgrove/kernel";
+import { TRUSTED_ID_PREFIX } from "../authority-decision.js";
+import { decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
+import { encodeUtilityInputs, routineCognitionReads } from "../decision-cognition-reads.js";
+import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
+import type { JournalDispatchIntent, JournalExecuteRequest } from "../journal.js";
+import { verifyJournalRequest } from "../journal-verification.js";
+import {
+  encodePartitionCognition,
+  encodePartitionState,
+  scheduleChanges,
+} from "../partition-state.js";
+import { encodeUtilityDecisions, replayUtilityCommand } from "../replay.js";
+import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { settlePhysicalSounds } from "../visitor/senses.js";
+import { encodeWorldContinuation } from "../world-continuation.js";
+import type { WorldPerceptionPolicy } from "../world-perception.js";
+import {
+  changedThings,
+  changesPossessions,
+  everyThing,
+  exceedsMobilityCeiling,
+  possessionsAndChanges,
+  thingPairs,
+} from "./changes.js";
+import {
+  UtilityPrepared,
+  WorldBehaviorMismatchError,
+  WorldContinuationPendingError,
+  WorldTimeWorkPendingError,
+} from "./errors.js";
+import { commandPerceptions, holdsAll, spacesOf } from "./perceive.js";
+import { draftOf, graphOf, headOf, thingsBefore, worldReactionDispatches } from "./record.js";
+import { ruleCommandId } from "./trusted.js";
+import {
+  DUE_WORK_ADVANCE_BUDGET,
+  type LockedPartitionState,
+  type UtilityPick,
+  WORLD_COMMAND_ID_STREAM,
+  type WorldCommandAppend,
+  type WorldKernel,
+} from "./types.js";
+import { runVisit, type Visit, visitorPlace } from "./visit.js";
+
+function countDispatchIntents(intents: readonly JournalDispatchIntent[]) {
+  const counts: Record<JournalDispatchIntent["channel"], number> = {
+    "world-reactions": 0,
+    "cognitive-indexing": 0,
+    "external-effects": 0,
+  };
+  for (const intent of intents) counts[intent.channel] += 1;
+  return counts;
+}
+
+function totalRandomDraws(state: WorldKernelInput["randomState"]): string {
+  return Object.values(state)
+    .reduce((sum, stream) => sum + stream.draws, 0n)
+    .toString();
+}
+
+export function runKernel(
+  request: JournalExecuteRequest,
+  behavior: WorldBehaviorPack,
+  kernel: WorldKernel,
+  locked: LockedPartitionState,
+  runAt?: bigint,
+  perception?: {
+    readonly policy: WorldPerceptionPolicy;
+    readonly beliefs?: BeliefPolicy;
+    readonly relationships?: RelationshipPolicy;
+  },
+  learned?: LearnedCognition,
+  ruleFiringId?: RuleFiringId,
+  authoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"],
+  previewAccounting = false,
+  previewPrefix: readonly unknown[] = [],
+  previewStartRevision?: string,
+  previewRoots?: readonly CommandId[],
+  visit?: Visit,
+  placementPolicy?: InstalledVisitorPolicy["policy"],
+  pick?: UtilityPick,
+): WorldCommandAppend {
+  if (locked.packContentHash !== behavior.contentHash) {
+    throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
+  }
+  const { command, authorityDecision } = request;
+  // The journal attribution of this command's events: its own, sealed with its own decision.
+  const attribution = decodeAttributionEnvelope({
+    ...command.attribution,
+    authorityDecisionId: authorityDecision.authorityDecisionId,
+  });
+  // A chunk resumes the origin call: the kernel binds the continuation to that call's command,
+  // attribution, ID seed and kept random state, so the chunk passes exactly those.
+  const open = locked.continuation;
+  if (open !== undefined && (visit || open.commandId !== command.commandId)) {
+    throw new WorldContinuationPendingError(command.commandId, open.commandId);
+  }
+  if (open === undefined && isContinuationCommand(command)) {
+    throw new WorldContinuationPendingError(command.commandId, undefined);
+  }
+  // The rule's receipt identifies the firing independently of when it reaches this partition.
+  // Only its kernel input binds the revision protected by the command transaction's lock.
+  // An owner that keeps the partition live hands the kernel its live world, so the act decodes and
+  // encodes only what it touches; whichever act comes first opens it, which checks the whole state. A
+  // visitor's act reads the visitor's place (`visitorPlace`) and stores its clock only with a change of
+  // its own. A kernel a test supplies runs on a state of its own, as it always did.
+  const live = kernel === executeWorldKernel ? locked.live : undefined;
+  let world: LiveWorld | undefined;
+  try {
+    world = live?.begin(behavior);
+  } catch (error) {
+    if (!(error instanceof WholeWorldRefused)) throw error;
+    // What the kernel answers when it is handed the state whole.
+    const { code, path, check } = error.refusal;
+    return {
+      outcome: "rejected",
+      ...(visit && { visitorDenial: "unavailable" }),
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: {
+          code: String(code),
+          path: String(path),
+          ...(check === undefined ? {} : { check: String(check) }),
+        },
+      },
+    };
+  }
+  const run: WorldKernel =
+    world === undefined
+      ? kernel
+      : (input) => {
+          const outcome = executeWorldKernel(input, { mode: "production", live: world });
+          // Only a live world that does not hold its own state is refused there: a defect of the
+          // owner's memory, never the command's answer.
+          if (!outcome.ok && outcome.error.path.startsWith("options.live"))
+            throw new TypeError("the live world refused its own state");
+          return outcome;
+        };
+  const isRuleCommand =
+    ruleFiringId !== undefined && command.commandId === ruleCommandId(ruleFiringId);
+  const bindLockedRevision = isRuleCommand || locked.branchAuthoringAuthorized === true;
+  const kernelCommand =
+    open?.record.originCommand ??
+    (bindLockedRevision
+      ? { ...command, expected: { partitionRevision: headOf(locked).revision } }
+      : command);
+  const kernelAttribution = open?.record.attribution ?? attribution;
+  const { schedules, randomState } = locked.document;
+  const inputOf = (
+    kernelCommand: CommandEnvelope<string, unknown>,
+    state: WorldState,
+  ): WorldKernelInput =>
+    ({
+      ...(request.route === undefined ? {} : { authorizedSpaceId: request.route.spaceId }),
+      partition: {
+        schemaVersion: 1,
+        partitionId: state.partitionId,
+        revision: state.revision,
+        state,
+      },
+      input: { kind: "command", command: kernelCommand },
+      simulationTime: state.simulationTime,
+      attribution: kernelAttribution,
+      policies: {
+        schemaVersion: 1,
+        policyVersions: { routine: behavior.policy.version },
+        policy: behavior.policy,
+      },
+      pack: {
+        schemaVersion: 1,
+        packId: behavior.packId,
+        packVersion: behavior.packVersion,
+        pack: behavior,
+      },
+      randomState: restoreNamedRandomState(randomState),
+      ids: createDeterministicIdSource({
+        commandId: kernelCommand.commandId,
+        eventIndex: 0,
+        randomStream: WORLD_COMMAND_ID_STREAM,
+      }),
+      schedules,
+      policyProposalAuthorized: locked.policyProposalAuthorized,
+      ...(locked.branchAuthoringAuthorized
+        ? {
+            branchAuthoringAuthorized: true,
+            branchAuthoringDefinitions: authoringDefinitions,
+            branchPriorRule: locked.branchPriorRule,
+          }
+        : {}),
+      ...(locked.livePromotionAuthorized
+        ? {
+            livePromotionAuthorized: true as const,
+            branchPriorRule: locked.branchPriorRule,
+            branchAuthoringDefinitions: authoringDefinitions,
+          }
+        : {}),
+      ...(open === undefined ? {} : { continuation: open.record.continuation }),
+      // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
+      ...(learned === undefined ? {} : { learnedCognition: learned }),
+      ...(locked.witnessedLead === undefined ? {} : { witnessedLead: locked.witnessedLead }),
+    }) as unknown as WorldKernelInput;
+  // On a live world, `state` names its version and holds only its own fields until read whole.
+  let state = world?.current ?? locked.document.state;
+  let moved = false;
+  if (open === undefined && runAt !== undefined && runAt > state.simulationTime) {
+    // A pure lazy advance probes the span: with only `time.advanced` in it, no boundary lies there
+    // and the command's own events carry canonical time to `runAt`.
+    const trial = world?.hold();
+    let probe: ReturnType<WorldKernel>;
+    try {
+      probe = run(
+        inputOf(
+          {
+            ...command,
+            commandId: decodeOpaqueId(`${command.commandId}:time`, "CommandId"),
+            type: "world.advance",
+            expected: { partitionRevision: state.revision },
+            payload: {
+              schemaVersion: 1,
+              targetTime: runAt,
+              ...DUE_WORK_ADVANCE_BUDGET,
+              lazy: true,
+            },
+          } as CommandEnvelope<string, unknown>,
+          state,
+        ),
+      );
+    } finally {
+      trial?.undo();
+    }
+    // Work due by then is pending too, though a lazy advance passes over it: another writer may
+    // have left some since `runAt` was decided.
+    if (
+      !probe.ok ||
+      probe.result.events.some((event) => event.type !== "time.advanced") ||
+      schedules.some((item) => item.dueAt <= runAt)
+    )
+      throw new WorldTimeWorkPendingError(runAt);
+    world?.moveClock(runAt as SimTimeMs);
+    state = world?.current ?? createWorldState({ ...state, simulationTime: runAt as SimTimeMs });
+    moved = true;
+  }
+  const basis = world?.version() ?? versionOf(state);
+  if (visit) {
+    const seeds = live && visitorPlace(visit, request, locked, state, perception?.policy);
+    state = live && seeds ? live.place(seeds) : basis.state();
+    const senses = locked.visitorSenses ?? emptyVisitorSenses;
+    return runVisit(visit, request, locked, attribution, behavior, state, senses, perception);
+  }
+  const input = inputOf(kernelCommand, state);
+  // The lazy time probe above never commits its drafts. Only the real command retains inputs.
+  const committedInput = locked.physicalBranch
+    ? input
+    : { ...input, retainUtilityInputs: true as const };
+  const outcome =
+    locked.utilityAnswer !== undefined
+      ? replayUtilityCommand(committedInput, locked.utilityAnswer, run)
+      : run(committedInput);
+  if (!outcome.ok) {
+    const { code, path, check } = outcome.error;
+    const reason = describeTendingRefusal(behavior.policy, kernelCommand, {
+      path: String(path),
+      ...(check === undefined ? {} : { check: String(check) }),
+    });
+    return {
+      outcome: "rejected",
+      events: [],
+      stableResult: {
+        status: "refused",
+        refusal: {
+          code: String(code),
+          path: String(path),
+          ...(check === undefined ? {} : { check: String(check) }),
+          ...(reason === undefined ? {} : { reason }),
+        },
+      },
+      projectionDelta: null,
+    };
+  }
+  const result = outcome.result;
+  if (
+    locked.utilityAnswer === undefined &&
+    pick &&
+    !locked.physicalBranch &&
+    !previewAccounting &&
+    result.utilityDecisions
+  ) {
+    // The journal commits a dispatch claim before provider I/O. Only a changed action invalidates
+    // the remaining trial menus. Each new trial starts with fresh random and ID sources.
+    // The trials run after the step, when the live world may have moved on: on a state of their own.
+    const initial = result.utilityDecisions;
+    throw new UtilityPrepared(async () => {
+      let trial = initial;
+      const answers: (string | null | undefined)[] = [];
+      const decisions: UtilityDecisionResolution[] = [];
+      while (answers.length < trial.length) {
+        const subject = trial[answers.length]!;
+        const answer = await pick(subject);
+        answers.push(answer);
+        const record = resolveLiveDecision(subject.record, answer);
+        if (record.choice !== record.fallback) {
+          const next = kernel({
+            ...inputOf(kernelCommand, basis.state()),
+            utilityAnswers: answers,
+          });
+          if (
+            !next.ok &&
+            next.error.code === "invalid-input" &&
+            next.error.path === "payload.maxEvents"
+          ) {
+            // The alternative cannot fit even the first dispatch. Keep the previous valid trial.
+            answers[answers.length - 1] = undefined;
+            decisions.push({ ...subject, record: { ...subject.record, status: "invalid" } });
+            continue;
+          }
+          if (!next.ok || !next.result.utilityDecisions) throw new Error("Utility trial failed");
+          trial = next.result.utilityDecisions;
+          const changed = trial[answers.length - 1];
+          if (!changed) throw new Error("Utility trial mismatch");
+          decisions.push(changed);
+        } else decisions.push({ ...subject, record });
+      }
+      return decisions;
+    });
+  }
+  const possessionChange =
+    locked.holdings?.possessions.length &&
+    changesPossessions(
+      live === undefined || world === undefined
+        ? everyThing(basis.state(), result.state)
+        : possessionsAndChanges(live, world, locked.holdings),
+      thingsOf(basis),
+      locked.holdings,
+    );
+  if (
+    possessionChange ||
+    (placementPolicy?.mobility &&
+      exceedsMobilityCeiling(
+        live === undefined ? thingPairs(state, result.state) : changedThings(live),
+        placementPolicy,
+      ))
+  )
+    return {
+      outcome: "rejected",
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: {
+          code: "precondition-failed",
+          path: "payload",
+          check: possessionChange ? "containment.possession" : "containment.mobility",
+        },
+      },
+    };
+  // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
+  const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
+  const events = result.events.map((event, index) =>
+    draftOf(request, attribution, event, index, result.events, ruleFiringId),
+  );
+  const dispatches = worldReactionDispatches(request, events);
+  const prefixes = previewPrefix as readonly {
+    fromRevision: string;
+    decisionTraces: { drafts: unknown };
+    previewRandomDraws: { before: string; after: string };
+    previewDispatchIntents: ReturnType<typeof countDispatchIntents>;
+  }[];
+  const retainedDrafts = [
+    ...prefixes.flatMap(
+      (prefix) => decodeCanonicalNode(prefix.decisionTraces.drafts) as typeof drafts,
+    ),
+    ...drafts,
+  ];
+  const dispatchCounts = countDispatchIntents(dispatches);
+  for (const prefix of prefixes)
+    for (const channel of Object.keys(dispatchCounts) as (keyof typeof dispatchCounts)[])
+      dispatchCounts[channel] += prefix.previewDispatchIntents[channel];
+
+  const sensory =
+    placementPolicy?.standingSounds?.length && events.length && locked.visitorListeners?.length
+      ? settlePhysicalSounds({
+          policy: placementPolicy,
+          before: thingsOf(basis),
+          senses: locked.visitorSenses ?? emptyVisitorSenses,
+          listeners: locked.visitorListeners,
+          commandId: command.commandId,
+          firstEventIndex: events.length,
+          principalId: request.authorization.principalId,
+          ...(authorityDecision.inputs.personaId && authorityDecision.inputs.worldMembershipId
+            ? {
+                personaId: authorityDecision.inputs.personaId,
+                worldMembershipId: authorityDecision.inputs.worldMembershipId,
+              }
+            : {}),
+          action: {
+            kind:
+              command.type === "containment.put"
+                ? "placeInContainer"
+                : command.type === "containment.remove"
+                  ? "removeFromContainer"
+                  : "referee",
+            after: thingsOf(world?.version() ?? versionOf(result.state)),
+          },
+        })
+      : undefined;
+  if (sensory && !sensory.ok) throw new TypeError("Physical sound settlement failed");
+  const journalEvents = sensory?.events.length
+    ? [...events, ...sensory.events.map((draft) => ({ ...events[events.length - 1]!, ...draft }))]
+    : events;
+  verifyJournalRequest({ ...request, events: journalEvents }, JOURNAL_EVENT_REGISTRY);
+  // Private cognition is fixed at birth and stored apart (`partition_cognition`), so the state written
+  // below never carries it; a kernel that changed it would lose that change, which is a defect.
+  const before = world === undefined ? locked.document.state : basis.current();
+  const after = world === undefined ? result.state : world.current;
+  if (
+    after.scriptedCognition !== before.scriptedCognition &&
+    encodePartitionCognition(after)?.cognitionHash !==
+      encodePartitionCognition(before)?.cognitionHash
+  )
+    throw new TypeError("the kernel changed private cognition");
+  // Time moves only with an event: a command that wrote none leaves the stored time alone.
+  const unmoved = moved && events.length === 0;
+  const beside = {
+    schedules: result.schedules,
+    randomState: serializeNamedRandomState(result.updatedRandomState),
+  };
+  const commit = live?.encode(beside, unmoved);
+  const next =
+    commit?.state ??
+    encodePartitionState({
+      ...beside,
+      state: unmoved ? locked.document.state : result.state,
+    });
+  if (!result.complete && result.continuation === undefined) {
+    throw new TypeError("an incomplete kernel result omitted its continuation");
+  }
+  const continuation =
+    result.complete || result.continuation === undefined
+      ? null
+      : encodeWorldContinuation({
+          originCommand: kernelCommand,
+          attribution: kernelAttribution,
+          chunk: (open?.record.chunk ?? 0) + 1,
+          continuation: result.continuation,
+        });
+  return {
+    outcome: "committed",
+    events: journalEvents,
+    dispatches,
+    stableResult: {
+      status: "committed",
+      revision: next.revision.toString(),
+      simulationTime: next.simulationTime.toString(),
+      complete: result.complete,
+      eventCount: events.length,
+      ...(sensory?.changes.length ? { soundChanges: sensory.changes } : {}),
+      stateHash: next.stateHash,
+    },
+    projectionDelta: {
+      fromRevision: locked.revision.toString(),
+      toRevision: next.revision.toString(),
+      ...(previewRoots ? { previewRootCommands: previewRoots } : {}),
+      ...(previewAccounting && result.complete
+        ? {
+            // An eventless checkpoint still has an exact historical partition position.
+            ...(events.length === 0
+              ? { previewCoveredSequence: locked.coveredHeadSequence.toString() }
+              : {}),
+            ...(previewStartRevision ? { previewFromRevision: previewStartRevision } : {}),
+            previewDispatchIntents: dispatchCounts,
+            previewRandomDraws: {
+              before: prefixes[0]?.previewRandomDraws.before ?? totalRandomDraws(input.randomState),
+              after: totalRandomDraws(result.updatedRandomState),
+            },
+          }
+        : {}),
+      ...(result.utilityDecisions && !locked.physicalBranch && !previewAccounting
+        ? { utilityDecisions: encodeUtilityDecisions(result.utilityDecisions) }
+        : {}),
+      decisionTraces: {
+        drafts: encodeCanonicalNode(retainedDrafts),
+        hash: sha256Hex(canonicalBytes(retainedDrafts)),
+      },
+    },
+    state: next,
+    ...(commit === undefined ? {} : { rowChanges: commit.rowChanges }),
+    schedules: scheduleChanges(locked.schedules, next.schedules),
+    continuation,
+    // The kernel keeps one routine draft per dispatched input, the quantity `maxInputs` bounds.
+    inputs: drafts.length,
+    ...graphOf(events, result.events, basis),
+    startingThings: thingsBefore(result.events, thingsOf(basis)),
+    cognitionReads: routineCognitionReads(
+      drafts.map((draft) => draft.decision),
+      before.scriptedCognition,
+      learned,
+    ),
+    ...(result.utilityInputs
+      ? { utilityInputs: encodeUtilityInputs(result.utilityInputs, drafts.length) }
+      : {}),
+    ...(perception === undefined
+      ? {}
+      : {
+          perceptions: commandPerceptions(
+            perception,
+            // An act on part of a live world is perceived there: it holds every actor.
+            result.place !== undefined && holdsAll(result.place, perception.policy.actors)
+              ? result.place
+              : locked.document.state,
+            after,
+            events,
+            command.commandId,
+          ),
+          ...(world === undefined
+            ? {}
+            : { perceiverSpaces: spacesOf(perception.policy.actors, (id) => world.thing(id)) }),
+        }),
+  };
+}
+
+function isContinuationCommand(command: CommandEnvelope<string, unknown>): boolean {
+  return command.commandId.startsWith(`${TRUSTED_ID_PREFIX}continue:`);
+}

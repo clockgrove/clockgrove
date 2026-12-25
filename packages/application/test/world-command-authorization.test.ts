@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Only committed participation's world-command authority admits a world command
+
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {

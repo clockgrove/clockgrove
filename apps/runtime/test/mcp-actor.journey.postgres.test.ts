@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 5.2
+// test-claim: Canonical MCP admission is refreshed before an actor uses it, and no remote tool
+//   executes
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type {

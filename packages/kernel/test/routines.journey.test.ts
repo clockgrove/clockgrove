@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Executes pack repertoire with exact named draws, preferred dens and continuation
+//   replay
+
 import { decodeSelectionAction } from "@clockgrove/contracts";
 import {
   createWorldState,

@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 15.9
+// test-claim: Records private reversible shadow judgements and reports independent accuracy, model
+//   agreement and recurring misses through native turns
+// test-reason: Nightly (question 1): decision evidence for an evaluated model judgement, not a
+//   regression gate on merge.
+
 import {
   MODERATION_CATEGORY_CODES,
   MODERATION_LABELLED_CASES,

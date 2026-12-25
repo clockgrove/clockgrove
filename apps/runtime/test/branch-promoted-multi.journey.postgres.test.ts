@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 8
+// test-claim: Four ordered pond commands commit atomically, recover connection interruption and
+//   retain complete fresh live receipts without private branch history.
+
 import { canonicalBytes } from "@clockgrove/application";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";

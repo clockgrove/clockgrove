@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 4.3
+// test-claim: Observes canonical entity state and earned values without writes and pages recorded
+//   public actions
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { executeWorldCommand } from "@clockgrove/application";
 import { decodeEntitySelection, decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlWorldCommandJournal, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";

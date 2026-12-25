@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: The timeline clock installs paused, keeps earned backlog through pauses and clamps
+//   backwards server time
+
 import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {

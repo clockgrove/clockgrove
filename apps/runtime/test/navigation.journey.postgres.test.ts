@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 11.5
+// test-claim: A scene client follows a manual anchor walk, replan, interruption and detour while
+//   the owner refuses a blocked destination
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

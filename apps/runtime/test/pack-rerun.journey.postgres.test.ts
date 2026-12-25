@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 4.9
+// test-claim: A candidate pack changes a historical Talk preview while world history and installed
+//   resources stay identical and refused previews spend nothing.
+
 import { encodeProvisioningSource } from "@clockgrove/application";
 import { decodeConversationSession } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";

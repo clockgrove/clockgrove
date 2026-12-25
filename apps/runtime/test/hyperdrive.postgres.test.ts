@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 6.5
+// test-claim: Trusted-issuer authentication and durable authority work together through the
+//   Hyperdrive PostgreSQL adapter
+
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { decodeOpaqueId } from "@clockgrove/contracts";

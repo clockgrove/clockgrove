@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: A hosted Worker refuses plain HTTP on every host with 403 https_required, and keys
+//   each request's budget by token subject, else client IP, refusing an exhausted one with 429 and
+//   retry-after 60.
+
 import { SignJWT } from "jose";
 import { expect, it } from "vitest";
 import * as native from "../src/cloudflare-entry.js";

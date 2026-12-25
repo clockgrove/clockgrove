@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 7.4
+// test-claim: A real fork routes a fake-channel turn and usage webhook to their local receipts and
+//   replays both without another callback.
+
 import {
   decodeBrowserScope,
   decodeConversationSession,

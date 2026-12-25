@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: Compiler service retrieves authorized native world context and refuses malformed
+//   structured and v1 proposals without creating a branch.
+
 import {
   type AuthoringWorkflowSnapshot,
   decodeCanonicalNode,

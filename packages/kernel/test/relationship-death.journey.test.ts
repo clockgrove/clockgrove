@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Canonical death revises only observed existing ties, preserves history and freezes
+//   dead outgoing ties
+
 import { decodeOpaqueId, decodeRelationshipRevised, type SimTimeMs } from "@clockgrove/contracts";
 import {
   createWorldState,

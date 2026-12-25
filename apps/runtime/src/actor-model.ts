@@ -276,6 +276,7 @@ function namesWholeWord(text: string, word: string): boolean {
 
 /** The arrivals, departures and witnessed acts of the visitor speaking to the actor. */
 type SceneVisit = {
+  readonly kind: "joined" | "moved" | "left";
   readonly spaceId: string;
   readonly arrivals: readonly string[];
   readonly departures: readonly string[];
@@ -424,7 +425,7 @@ function listScene(
         digest += "\nYou saw the visitor speaking to you drop an object.";
       if (visit.witnessed === "give")
         digest += "\nYou saw the visitor speaking to you give an object.";
-      if (actor.spaceId === visit.spaceId)
+      if (visit.kind !== "left" && actor.spaceId === visit.spaceId)
         digest += "\nThe visitor speaking to you is here with you.";
     }
   }

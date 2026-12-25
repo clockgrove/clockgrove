@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Every fixture pack and every hash-changing mutation of it still builds
+
 import { describe, expect, it } from "vitest";
 import { buildCase, hashChangeMutations, type OutputSummary } from "./pack-fixtures/evidence.js";
 import { buildFixtureSource, type PackName, packSpecs } from "./pack-fixtures/index.js";

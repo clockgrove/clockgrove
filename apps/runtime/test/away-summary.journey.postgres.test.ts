@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 8
+// test-claim: Authorized deterministic world-wide away summaries cite real Why and flashback
+//   sources and advance only the caller cursor.
+
 import {
   decodeCanonicalNode,
   encodeCanonicalNode,

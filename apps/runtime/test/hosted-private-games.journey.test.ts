@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 9
+// test-claim: A deployed world plays its published private game to guests with its own origin's
+//   tokens, keeps their games apart and across restarts, resumes a trusted program's guest over
+//   /mcp, and serves none without a definition
+
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";

@@ -81,6 +81,7 @@ export default defineConfig({
             "tests/ci/test-tiers.test.mjs",
             "tests/ci/tier-headers.test.mjs",
             "tests/ci/doc-budgets.test.mjs",
+            "tests/ci/private-game-engine.journey.test.mjs",
             "tests/ci/doc-terms.test.mjs",
             "tests/ci/affected.test.mjs",
             "tests/ci/schema-releases.journey.test.mjs",

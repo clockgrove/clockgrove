@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: Catching up in bounded chained calls matches a single unbounded call over every
+//   pinned pair
+
 import { describe, expect, it } from "vitest";
 import { canonicalSerialize } from "../src/canonical.js";
 import { createScheduleQueue } from "../src/scheduler.js";

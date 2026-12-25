@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 23.44
+// test-claim: The plain-text Home command returns the player-authorized directory and current world
+//   status through dev:world, and handles a real read refusal without leaking partial results.
+// test-reason: Real-stack product text-parity journey provisions PostgreSQL and the production
+//   Worker through dev:world.
+
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";

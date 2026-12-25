@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.4
+// test-claim: Journals weather water at exact instants with bounded inventory and execution-shape
+//   parity
+
 import {
   createWorldState,
   decodeWorldScenario,
