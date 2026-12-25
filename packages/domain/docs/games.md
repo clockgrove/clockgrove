@@ -21,7 +21,7 @@ persona. What a persona holds in hand counts for each of them.
 
 Everything is a `visitor.commons` event whose `fact` has one of these actions, and `applyGameFact`
 replays it without the pack: `game-start`, `game-invite`, `game-join`, `game-give-up`, `game-agree`,
-`game-points`, `game-ended`. An ending holds each player's result (`win`, `loss` or `neither`) and score,
+`game-try`, `game-points`, `game-ended`. An ending holds each player's result (`win`, `loss` or `neither`) and score,
 and the words it is told in, so a later pack never rewrites it.
 
 ## When they are decided
@@ -45,6 +45,27 @@ moves, so an ending on elapsed time falls at that act, not between two.
 A carried score belongs to one game and one set of players. It is complete after so many games or at so
 many points, and the next game between them starts another.
 
+## Tests of skill
+
+A client may settle how well its player did something, never what is so. A game can declare
+[tests of skill](../../world-pack-sdk/docs/visitors.md#tests-of-skill-in-a-game), and one that declares none
+takes no claims. Only a game that players start may, so everyone in it began it or was invited.
+
+`visitor.try {gameId, result, type, action, confirmCommandId?}` carries one ordinary command: `type` is
+`visitor.move`, `visitor.use`, `visitor.mobility` or `visitor.sense`, and `action` that command's own payload
+fields. `result` is `good`, `fair` or `poor`. One rule (`packages/kernel/src/visitor/families/trying.ts`)
+settles it in every world:
+
+1. The world's rules decide the act as if it were sent alone. What they refuse stays refused, and what they warn
+   of is warned of first, whatever is claimed.
+2. The claim picks the result the pack declared for that act. One that `happens` is the act, with everything
+   it causes. One that does not changes nothing, and nobody perceives it.
+3. The journal keeps a `game-try` fact after the act's own events: the player, `test`, `result`, `happens` and
+   `source: "client"`. The claim is that client's word, attributed to it.
+
+The receipt's `skill` is `{test, result, happens, words}`. The same act sent plainly is no claim: it happens as ever.
+A preview branch takes none.
+
 ## An ending in the world
 
 An ending is heard as words said aloud are, in the game's place or wherever its players stand. A character
@@ -62,11 +83,12 @@ The receipt of the act that brought it about does not say so: only those who may
 
 `POST /v1/runtime/visitors/games`, or the guests' `shared_games`, answers one visitor with
 `{playing, ended, invitations, mayStart, over}`. Each game in `playing` has its players (`you` marks the one
-asking), `turn`, `score` and `endsWhen`: each declared ending with its condition `when` and `who` it must hold
+asking), `turn`, `score`, any `tests` of skill and `endsWhen`: each declared ending with its condition `when` and `who` it must hold
 for, giving up with the number of players it needs (`fewerThan`), and agreeing. `turn` is null: no game has turn rules yet.
 
 Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, personaId}`, and `game-join`,
 `game-give-up` and `game-agree` with `{gameId}`. Refusals: `unknown-game`, `not-allowed`, `already-playing`,
-`game-running`, `not-invited`, `game-full`, `not-playing`, `absent`.
+`game-running`, `not-invited`, `game-full`, `not-playing`, `absent`. A claim's own are `no-skill-test`,
+`unknown-skill-result` and `not-begun`.
 
-[word-budget]: # (766)
+[word-budget]: # (1010)
