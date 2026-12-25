@@ -6,12 +6,14 @@ import type {
   TimelineClockPolicy,
 } from "@clockgrove/application";
 import {
+  decodeTimelineClockPolicy,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   type VisitorLooker,
   visitorView,
 } from "@clockgrove/application";
 import {
+  decodeCanonicalNode,
   decodeOpaqueId,
   type PartitionId,
   type SpaceId,
@@ -379,6 +381,50 @@ export class PostgreSqlWorldOwnerReader {
     scope: RuntimeAuthorizationScope,
   ): Promise<ReadonlySet<string>> {
     return withdrawnThings(this.client, authorization, scope);
+  }
+
+  /**
+   * What the journal tells of when the space's time reached `time`: each change of its clock, oldest
+   * first, from the last one written by `since`, and when the first event at or after `time` was
+   * written, if one was.
+   */
+  async clockHistory(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    partitionId: PartitionId,
+    time: bigint,
+    since: Date,
+  ): Promise<{
+    readonly changes: readonly { readonly policy: TimelineClockPolicy; readonly writtenAt: Date }[];
+    readonly eventAt: Date | undefined;
+  }> {
+    const at = [scope.tenantId, scope.timelineId, partitionId];
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const changes = await this.client.query(
+        `SELECT payload -> 'clockPolicy' AS policy, recorded_at FROM clockgrove.events
+          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3 AND event_type = 'ClockPolicyChanged'
+            AND partition_sequence >= coalesce((SELECT max(partition_sequence) FROM clockgrove.events
+              WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
+                AND event_type = 'ClockPolicyChanged' AND recorded_at <= $4), 0)
+          ORDER BY partition_sequence`,
+        [...at, since],
+      );
+      const events = await this.client.query(
+        `SELECT recorded_at FROM clockgrove.events
+          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3 AND simulation_time >= $4
+            AND privacy_class = 'public_scene'
+          ORDER BY simulation_time, partition_sequence LIMIT 1`,
+        [...at, time.toString()],
+      );
+      const [first] = events.rows as { recorded_at: string }[];
+      return {
+        changes: (changes.rows as { policy: unknown; recorded_at: string }[]).map((row) => ({
+          policy: decodeTimelineClockPolicy(decodeCanonicalNode(row.policy)),
+          writtenAt: new Date(row.recorded_at),
+        })),
+        eventAt: first && new Date(first.recorded_at),
+      };
+    });
   }
 
   async hydrate(

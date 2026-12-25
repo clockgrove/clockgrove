@@ -7,7 +7,6 @@ import {
   type ArtifactStore,
   clockEarnedSimulationTime,
   type RuntimeAuthorizationContext,
-  type TimelineClockPolicy,
   type WorldAuthorizationPort,
 } from "@clockgrove/application";
 import {
@@ -20,7 +19,7 @@ import {
   constructTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
-import { claimOn, commonsClaimsOf, type WorldState } from "@clockgrove/domain";
+import { claimOn, commonsClaimsOf } from "@clockgrove/domain";
 import { sha256Hex } from "@clockgrove/kernel";
 import {
   guestScenePosition,
@@ -38,7 +37,12 @@ import { openNewsAddress, resealNewsAddress, sendNews } from "./visitor-news.js"
 import { listed } from "./visitor-webhooks.js";
 import { worldAuthorization } from "./world-commands.js";
 import { holdNews, type KeptNews, mayStillSend, signalWorldNews } from "./world-news.js";
-import { type NewsByKind, staleAt, type WorldNewsKind } from "./world-news-kinds.js";
+import {
+  type NewsByKind,
+  staleAt,
+  WORLD_NEWS_KINDS,
+  type WorldNewsKind,
+} from "./world-news-kinds.js";
 
 /**
  * Decision: a sweep takes no more members after 60 s, as the usage webhooks' sweep beside it. Any not
@@ -89,6 +93,14 @@ interface KeptSignal {
   readonly told: NewsByKind;
   readonly decidedAt: Date;
 }
+
+/**
+ * Whether `signal` stood for the due `claim`: it named it, or another that was due with it, as the
+ * account it sent them to showed both. A claim due since is news of its own, never told under this one.
+ */
+const stoodFor = ({ told, decidedAt }: KeptSignal, claim: News): boolean =>
+  told.claim !== undefined &&
+  (told.claim.eventId === claim.eventId || claim.happenedAt <= decidedAt);
 
 const listNews = (news: NewsByKind): News[] =>
   Object.entries(news).map(([kind, { eventId, happenedAt }]) => ({
@@ -195,20 +207,18 @@ async function tellMember(
   const stored = news.agreement.on ? await sweep.reader.hydrate(authorization, scope) : undefined;
   const claims =
     stored && context.personaId
-      ? claimsDue(stored.document.state, stored.clockPolicy, context.personaId, warned)
+      ? await claimsDue(sweep.reader, authorization, scope, stored, context.personaId, warned)
       : [];
   // A claim's warning is read afresh below: tended since, it is no news.
   const found = listNews(before).filter(({ kind }) => kind !== "claim");
   if (stored && (delayed || news.used < news.agreement.limit)) {
     through = stored.coveredHeadSequence;
     // It is told once, however often it is looked at.
-    const toldOf = new Set(
-      signals.flatMap(({ status, told }) =>
-        status === "approved" ? (told.claim?.eventId ?? []) : [],
-      ),
-    );
     found.push(
-      ...claims.filter(({ eventId }) => !toldOf.has(eventId)),
+      ...claims.filter(
+        (claim) =>
+          !signals.some((signal) => signal.status === "approved" && stoodFor(signal, claim)),
+      ),
       ...(await newsSince(client, sweep, scope, context, stored, lookedThrough, actedAt)),
     );
   }
@@ -225,16 +235,19 @@ async function tellMember(
       latest.set(kind, one);
   }
   // Once told of a kind they hear no more of it until they act, or until what they were told is stale:
-  // what comes meanwhile waits.
+  // what comes meanwhile waits. A claim tended or lapsed since keeps no other quiet.
   const telling = [...latest.values()].filter(
     ({ kind }) =>
-      !signals.some(
-        ({ status, decidedAt, told }) =>
+      !signals.some((signal) => {
+        const { status, decidedAt, told } = signal;
+        return (
           status === "approved" &&
           decidedAt > actedAt &&
           told[kind] &&
-          present < staleAt(kind, new Date(told[kind].happenedAt)),
-      ),
+          present < staleAt(kind, new Date(told[kind].happenedAt)) &&
+          (kind !== "claim" || claims.some((claim) => stoodFor(signal, claim)))
+        );
+      }),
   );
   // One signal says it all, so the news that lasts longest stands for the rest, each kept by its kind in
   // case they change what they agree to before it goes.
@@ -305,12 +318,10 @@ async function post(
       const done = { address, sealed, signalId, again: null, id: undefined };
       const signal = signals.find(({ eventId }) => eventId === signalId);
       // Any kind it stands for that they still agree to is enough to send it. A claim tended or lapsed
-      // since is no news, but another of theirs now due is.
+      // since is no news, and one due since is told under an id of its own.
       const fresh = listNews(signal?.told ?? {})
         .flatMap((one) =>
-          one.kind === "claim"
-            ? (claims.find(({ eventId }) => eventId === one.eventId) ?? claims[0] ?? [])
-            : one,
+          one.kind === "claim" && signal ? claims.filter((claim) => stoodFor(signal, claim)) : one,
         )
         .filter(({ happenedAt }) => happenedAt > actedAt)
         .map(({ kind, happenedAt }) => ({
@@ -394,17 +405,21 @@ function keptNews(
   });
 }
 
+type Stored = Awaited<ReturnType<PostgreSqlWorldOwnerReader["hydrate"]>>;
+
 /**
  * The claims of `personaId` their own account warns of now, latest first, each from when its warning
- * began: `warned` when it was found before, since the clock's speed may have changed. Time alone brings
- * it, so no event tells of it; tended and due again, it is another.
+ * began: `warned` when it was found before. Time alone brings it, so no event tells of it; tended and
+ * due again, it is another.
  */
-function claimsDue(
-  state: WorldState,
-  clock: TimelineClockPolicy | undefined,
+async function claimsDue(
+  reader: PostgreSqlWorldOwnerReader,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+  { document: { state }, clockPolicy: clock, partitionId }: Stored,
   personaId: string,
   warned: DueMember["warned"],
-): News[] {
+): Promise<News[]> {
   if (clock === undefined) return [];
   const present = now();
   const earned = clockEarnedSimulationTime(clock, BigInt(present));
@@ -412,21 +427,55 @@ function claimsDue(
   const plots = (state.plots ?? [])
     .filter(({ holderPersonaId }) => holderPersonaId === personaId)
     .flatMap(({ plotId }) => claimOn(state, "plot", plotId) ?? []);
-  return [...commonsClaimsOf(state, personaId), ...plots]
-    .filter(({ warnAt, deadline }) => warnAt <= time && time < deadline)
-    .map(({ place, id, warnAt, deadline }): News => {
-      const eventId = sha256Hex(
-        new TextEncoder().encode(JSON.stringify(["claim", place, id, deadline.toString()])),
-      );
-      // Before the clock last changed, its speed is not known: the change is the latest it can have begun.
-      const began =
-        clock.version > 0n && warnAt < clock.simulationAnchor
-          ? Number(clock.wallAnchor)
-          : present -
-            Number((time - warnAt) / BigInt(clock.simulationMillisecondsPerWallMillisecond));
-      return { kind: "claim", eventId, happenedAt: new Date(warned[eventId] ?? began) };
-    })
-    .sort((a, b) => b.happenedAt.getTime() - a.happenedAt.getTime());
+  const due: News[] = [];
+  for (const { place, id, warnAt, deadline } of [...commonsClaimsOf(state, personaId), ...plots]) {
+    if (warnAt > time || time >= deadline) continue;
+    const eventId = sha256Hex(
+      new TextEncoder().encode(JSON.stringify(["claim", place, id, deadline.toString()])),
+    );
+    const happenedAt = new Date(
+      warned[eventId] ??
+        (await reachedAt(reader, authorization, scope, partitionId, warnAt, present)),
+    );
+    due.push({ kind: "claim", eventId, happenedAt });
+  }
+  return due.sort((a, b) => b.happenedAt.getTime() - a.happenedAt.getTime());
+}
+
+/**
+ * When the place's time, now past `time`, reached it, by every clock it ran under since. Where only a
+ * bound is known (time moved ahead of its clock) it is the earliest the journal shows.
+ */
+async function reachedAt(
+  reader: PostgreSqlWorldOwnerReader,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+  partitionId: Stored["partitionId"],
+  time: bigint,
+  present: number,
+): Promise<number> {
+  // What a change older than any fresh warning came after need not be read.
+  const fresh = WORLD_NEWS_KINDS.claim.staleAfterHours * 60 * 60_000;
+  const since = new Date(toPlatform(present - fresh));
+  const { changes, eventAt } = await reader.clockHistory(
+    authorization,
+    scope,
+    partitionId,
+    time,
+    since,
+  );
+  const index = changes.findLastIndex(({ policy }) => policy.simulationAnchor < time);
+  const under = changes[index]?.policy;
+  const next = changes[index + 1];
+  const known = [present];
+  if (under?.running) {
+    const speed = BigInt(under.simulationMillisecondsPerWallMillisecond);
+    known.push(Number(under.wallAnchor + (time - under.simulationAnchor + speed - 1n) / speed));
+  }
+  // A game's ending stops the clock but keeps its wall anchor, so when that was written counts too.
+  if (next) known.push(Math.max(Number(next.policy.wallAnchor), next.writtenAt.getTime()));
+  if (eventAt) known.push(eventAt.getTime());
+  return Math.min(...known);
 }
 
 /** What the member would perceive since `lookedThrough`, or since a guest last read, as kinds of news. */
@@ -435,7 +484,7 @@ async function newsSince(
   { reader, artifacts }: NewsSweep,
   scope: RuntimeScope,
   context: TrustedExecutionContext,
-  stored: Awaited<ReturnType<PostgreSqlWorldOwnerReader["hydrate"]>>,
+  stored: Stored,
   lookedThrough: bigint,
   actedAt: Date,
 ): Promise<News[]> {

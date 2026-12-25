@@ -65,8 +65,8 @@ clockgrove.member_news_addresses WHERE sealed LIKE '<old>.%'` returns 0.
 The five-minute cron then looks, for each registered member who agreed and did nothing for ten minutes,
 at what they themselves would perceive since they last read or were looked at. Each place a storyteller
 registered in is looked at on its own. A claim's warning is no event: it is news from when their own
-account first warns of it, once for each time the claim comes due. When it was first found due is
-kept, whatever the clock's speed becomes. News there since their last act makes one signal for all their
+account first warns of it, worked out from every speed the clock ran at since and then kept, once for
+each time the claim comes due. News there since their last act makes one signal for all their
 addresses in it:
 
 - It is a Standard Webhooks post, signed with the secret the storyteller chose. Its `data` is
@@ -75,7 +75,8 @@ addresses in it:
 - Later news joins a signal that waits for quiet hours to end. The latest of each kind is kept, so one
   they still agree to goes when they drop another.
 - Once told of a kind, they hear no more of it until they act or the news they were told of is stale. What
-  comes meanwhile waits, and goes then if it is still fresh.
+  comes meanwhile waits, and goes then if it is still fresh. A claim tended or lapsed holds back no other:
+  the next to come due makes a signal of its own.
 - Turning news off, or ending the last registration in a place, lets go of a signal that waits, which
   then uses up nothing.
 - A refused signal is forgotten after 72 hours, when any news is stale.
