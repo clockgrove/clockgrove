@@ -102,9 +102,10 @@ it("loses and doubles nobody in 10,000 crossings with owners killed at random", 
     );
     let lostWork = 0;
     const kill = async (machine: (typeof machines)[number]) => {
-      const { client, pid } = machine;
+      const { client, pid, last } = machine;
       Object.assign(machine, await start());
       await sql(`SELECT pg_terminate_backend(${pid})`);
+      await last;
       await client.close().catch(() => {});
     };
     /** Runs on the machine that has the place, again until it is answered, as a sender retries. */
@@ -120,10 +121,8 @@ it("loses and doubles nobody in 10,000 crossings with owners killed at random", 
         try {
           return await turn;
         } catch (error) {
-          // What a killed machine had sent can still commit before a later try reads the place.
-          const raced = error instanceof JournalRevisionConflictError;
-          if (client === machine.client && !raced) throw error;
-          if (!raced) lostWork += 1;
+          if (client === machine.client) throw error;
+          lostWork += 1;
         }
       }
     };
@@ -132,12 +131,17 @@ it("loses and doubles nobody in 10,000 crossings with owners killed at random", 
     const act = async (index: number, key: string, type: string, fields: object) => {
       for (let sent = 0; ; sent += 1) {
         let made: bigint | undefined;
-        const { commandId, value } = await run(index, async (owners) => {
-          made ??= await owners.revisionOf(index);
-          return owners.act(index, `${key}-${sent}`, type, fields, undefined, made);
-        });
-        if (value.status === "committed") return commandId;
-        expect(value).toMatchObject({ refusal: { code: "stale-revision" } });
+        try {
+          const { commandId, value } = await run(index, async (owners) => {
+            made ??= await owners.revisionOf(index);
+            return owners.act(index, `${key}-${sent}`, type, fields, undefined, made);
+          });
+          expect(value).toMatchObject({ status: "committed" });
+          return commandId;
+        } catch (error) {
+          // The place is past what this was made against and holds no receipt of it.
+          if (!(error instanceof JournalRevisionConflictError)) throw error;
+        }
       }
     };
 
