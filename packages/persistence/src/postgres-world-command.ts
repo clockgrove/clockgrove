@@ -82,9 +82,9 @@ import {
 import {
   lockedGoneThing,
   lockedPhysicalSounds,
-  readsEveryone,
   lockedVisitorAnchor,
   possessionsAt,
+  readsEveryone,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";

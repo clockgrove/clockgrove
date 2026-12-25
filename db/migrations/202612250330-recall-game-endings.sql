@@ -80,3 +80,43 @@ CREATE OR REPLACE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, ro
             AND clockgrove.manifest_sources_readable(m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.entries)))
    ORDER BY item.source_id, item.revision DESC
 $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(event_id text, rank integer)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  WITH scope AS MATERIALIZED (
+    SELECT * FROM clockgrove.actor_memory_scope(row_tenant_id, row_session_id)
+  ), heard AS MATERIALIZED (
+    SELECT item.event_id, item.source_id, scope.*
+      FROM scope
+      JOIN clockgrove.cognitive_search AS item
+        ON item.tenant_id = row_tenant_id AND item.world_id = scope.world_id
+       AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
+       AND item.actor_sequence <= scope.through_sequence
+     WHERE item.source_kind = 'episode' AND item.epistemic = 'direct'
+       AND item.search_vector @@ 'visitorspeech | visitor & common'::tsquery
+     ORDER BY item.actor_sequence DESC LIMIT 512
+  )
+  SELECT heard.event_id, round(ts_rank(to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}')),
+           clockgrove.actor_memory_query(row_query)) * 1000000)::integer
+    FROM heard
+    JOIN clockgrove.cognitive_events AS c ON c.tenant_id = row_tenant_id AND c.event_id = heard.event_id
+    JOIN clockgrove.events AS e
+      ON e.tenant_id = row_tenant_id AND e.world_id = heard.world_id AND e.timeline_id = heard.timeline_id
+     AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type IN ('visitor.commons', 'VisitorSpeech')
+     AND e.privacy_class = 'public_scene'
+   WHERE to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}')) @@ clockgrove.actor_memory_query(row_query)
+     AND (e.event_type = 'visitor.commons'
+       OR e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? heard.actor_id
+       OR e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = heard.actor_id
+          AND NOT e.payload ? 'recipientUnheard')
+     AND NOT EXISTS (
+       SELECT 1 FROM clockgrove.cognitive_events AS accessibility
+        WHERE accessibility.tenant_id = row_tenant_id AND accessibility.world_id = heard.world_id
+          AND accessibility.timeline_id = heard.timeline_id AND accessibility.actor_id = heard.actor_id
+          AND accessibility.actor_sequence <= heard.through_sequence
+          AND accessibility.event_type = 'EpisodeAccessibilityChanged'
+          AND accessibility.payload ->> 'episodeId' = heard.source_id
+          AND accessibility.payload ->> 'accessibility' = 'inaccessible')
+$$;

@@ -17,7 +17,7 @@ import {
 } from "../visitor/families.js";
 import { isRecord, textsIn } from "../visitor/reading.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
-import { visitorPossession } from "../visitor-command.js";
+import { isVisitorCommand, visitorPossession } from "../visitor-command.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { headOf } from "./record.js";
 import {
@@ -37,14 +37,18 @@ export function refusedAfterTheEnd(
   { command: { type } }: JournalExecuteRequest,
   locked: LockedPartitionState,
 ): WorldCommandAppend | undefined {
-  return headOf(locked).games?.over === undefined ||
+  if (
+    headOf(locked).games?.over === undefined ||
     AFTER_THE_END.has(type) ||
     type.startsWith("world.")
-    ? undefined
-    : refused({
-        code: "world-over",
-        reason: "This world's game has ended, and the world with it.",
-      });
+  )
+    return undefined;
+  const { visitorDenial: _denial, ...refusal } = refused({
+    code: "world-over",
+    reason: "This world's game has ended, and the world with it.",
+  });
+  // The journal keeps a visitor's refusal as a policy denial; the caller gets its own code.
+  return { ...refusal, ...(isVisitorCommand(type) && { visitorDenial: "policy-denied" }) };
 }
 
 /** Where each visitor stands after the act. */
@@ -109,18 +113,20 @@ export function withGames(
   mayStop: boolean,
   perception: WorldCommandPerceptions | undefined,
 ): WorldCommandAppend {
-  const { events, state, rowChanges, after } = append;
+  // The state an act left is handed over for its games alone, and goes no further.
+  const { after, ...act } = append;
+  const { events, state, rowChanges } = act;
   const [first] = events;
   if (
     !policy?.games?.length ||
-    append.outcome !== "committed" ||
+    act.outcome !== "committed" ||
     first === undefined ||
     state === undefined ||
     // The kernel resumes an unfinished step from the very state it left: its last part settles them.
-    append.continuation ||
+    act.continuation ||
     locked.physicalBranch
   )
-    return append;
+    return act;
   const live = rowChanges && locked.live;
   if (!live && !after) throw new TypeError("an act's state is unavailable to its games");
   const thing = live ? (id: string) => live.thing(id) : thingsOf(versionOf(after!.state));
@@ -138,16 +144,18 @@ export function withGames(
           roles: request.authorityDecision.inputs.roles.map(String),
         },
       }),
-      happened: (type, thing) =>
-        events.some(
+      happened: (type, thing) => {
+        const found = events.find(
           (event) =>
             event.type === type &&
             (thing === undefined || [...textsIn(event.payload)].includes(thing)),
-        ),
+        );
+        return found && (found.attribution.personaId ?? null);
+      },
       mayStop,
     },
   );
-  if (!settled.facts.length) return append;
+  if (!settled.facts.length) return act;
 
   const { causationId: _causation, ...envelope } = first;
   const added: JournalEventDraft[] = [];
@@ -210,9 +218,9 @@ export function withGames(
   const next =
     commit?.state ?? encodePartitionState({ ...after!, state: { ...after!.state, ...header } });
   const ended = settled.facts.some(({ action }) => action === "game-ended");
-  const result = append.stableResult as Readonly<Record<string, unknown>>;
+  const result = act.stableResult as Readonly<Record<string, unknown>>;
   return {
-    ...append,
+    ...act,
     events: all,
     state: next,
     ...(commit && { rowChanges: commit.rowChanges }),
@@ -226,7 +234,7 @@ export function withGames(
     },
     projectionDelta: {
       fromRevision: locked.revision.toString(),
-      ...(append.projectionDelta as object | null),
+      ...(act.projectionDelta as object | null),
       toRevision: next.revision.toString(),
     },
     // Who perceives an ending is worked out over the whole world, from the journal, after the commit.

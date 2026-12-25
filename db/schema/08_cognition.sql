@@ -372,7 +372,8 @@ CREATE FUNCTION clockgrove.actor_memory_matches_private(row_tenant_id text, row_
 $$;
 REVOKE ALL ON FUNCTION clockgrove.actor_memory_matches_private(text,text,text) FROM PUBLIC;
 
--- The actor's own memories of words it heard in full that match the query, best first by rank. Its search
+-- The actor's own memories of words it heard in full, a game's ending as its pack tells it among them,
+-- that match the query, best first by rank. Its search
 -- index holds an episode's type and place only: the words stay in their journaled event, so they are
 -- matched there (issue 2192). Gated by actor_memory_scope and accessibility as actor_memory_matches is.
 -- Bounded to the actor's newest 512 heard lines (0.25 MiB of text at 512 characters), so a long life
@@ -391,19 +392,20 @@ CREATE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_session_id 
        AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
        AND item.actor_sequence <= scope.through_sequence
      WHERE item.source_kind = 'episode' AND item.epistemic = 'direct'
-       AND item.search_vector @@ 'visitorspeech'::tsquery
+       AND item.search_vector @@ 'visitorspeech | visitor & common'::tsquery
      ORDER BY item.actor_sequence DESC LIMIT 512
   )
-  SELECT heard.event_id, round(ts_rank(to_tsvector('pg_catalog.english'::regconfig, e.payload ->> 'text'),
+  SELECT heard.event_id, round(ts_rank(to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}')),
            clockgrove.actor_memory_query(row_query)) * 1000000)::integer
     FROM heard
     JOIN clockgrove.cognitive_events AS c ON c.tenant_id = row_tenant_id AND c.event_id = heard.event_id
     JOIN clockgrove.events AS e
       ON e.tenant_id = row_tenant_id AND e.world_id = heard.world_id AND e.timeline_id = heard.timeline_id
-     AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type = 'VisitorSpeech'
+     AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type IN ('visitor.commons', 'VisitorSpeech')
      AND e.privacy_class = 'public_scene'
-   WHERE to_tsvector('pg_catalog.english'::regconfig, e.payload ->> 'text') @@ clockgrove.actor_memory_query(row_query)
-     AND (e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? heard.actor_id
+   WHERE to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}')) @@ clockgrove.actor_memory_query(row_query)
+     AND (e.event_type = 'visitor.commons'
+       OR e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? heard.actor_id
        OR e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = heard.actor_id
           AND NOT e.payload ? 'recipientUnheard')
      AND NOT EXISTS (

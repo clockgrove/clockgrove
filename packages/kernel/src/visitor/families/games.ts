@@ -43,7 +43,8 @@ export interface GameWorld {
 export interface GameHappenings {
   /** Whoever came into the world with the act. */
   readonly arrived?: { readonly personaId: string; readonly roles: readonly string[] };
-  readonly happened: (type: string, thing: string | undefined) => boolean;
+  /** Whoever did it, `null` for the world itself, or `undefined` when it did not happen. */
+  readonly happened: (type: string, thing: string | undefined) => string | null | undefined;
   /** Whether an ending may stop this world. */
   readonly mayStop: boolean;
 }
@@ -261,16 +262,19 @@ export function settleGames(
           begins: open.since === undefined && stillPlaying(open).length + 1 >= players.min,
         });
     }
+    const by = start.on === "event" ? happened(start.type, start.thing) : undefined;
     if (
-      start.on === "event" &&
-      happened(start.type, start.thing) &&
+      by !== undefined &&
       (running.length < atOnce || running.some((open) => deserted(open, world.visitors)))
     ) {
       const present = world.visitors
         .filter(({ spaceId }) => space === undefined || spaceId === space)
         .map(({ personaId }) => personaId)
         .filter((id) => !running.some((open) => plays(open, id)));
-      const taken = [...new Set(present)].sort().slice(0, players.max);
+      // Where there is no room for everyone there, whoever did it plays first.
+      const taken = [...new Set(present)]
+        .sort((one, two) => Number(two === by) - Number(one === by) || (one < two ? -1 : 1))
+        .slice(0, players.max);
       if (taken.length >= players.min) begin(game, taken);
     }
     const now = runningOf(games, game.id);

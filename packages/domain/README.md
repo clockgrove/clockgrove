@@ -20,5 +20,6 @@ search, persistence, rendering or process execution.
 - [Component composition](docs/component-composition.md): versioned components and pinned composition.
 - [Surfaces](docs/surfaces.md): surface zones, channels, bands, marks and carried matter.
 - [Commons](docs/commons.md): visitor commons state, facts and `applyCommonsFact`.
+- [Games](docs/games.md): games with players, endings and a score.
 
-[word-budget]: # (120)
+[word-budget]: # (132)
