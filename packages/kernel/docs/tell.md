@@ -4,6 +4,8 @@ The `social.tell` version 1 world command takes `recipientId`, `subjectId`, and 
 `relation`, with a `placeId` exactly when the relation is [`is-at`](belief-acts.md#the-belief). The sender is the effective actor of an authorized actor proposal. Both actors must be
 active within the same space and frame. The recipient must be within the world behavior perception
 range, or at the speaker's position when the pack declares no range. The subject must be active.
+The relation may instead be a kind of deed, with a `deed` member and a deed ID for its subject
+([deeds](deeds.md#telling)): the deed may be false or its things gone, but not yet to come.
 
 The journal's `social.told` event records the statement. Its only potential cognitive observer is the
 recipient, who needs full perception and attention to form a private `hearsay` episode and

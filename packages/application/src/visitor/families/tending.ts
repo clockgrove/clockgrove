@@ -1,13 +1,9 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { createWorldState, isCharacter, reduceWorldEvent } from "@clockgrove/domain";
-import {
-  decideVisitorTending,
-  perceiveVisitorUse,
-  TENDING_USES,
-  type TendingUse,
-} from "@clockgrove/kernel";
-import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
+import { decideVisitorTending, TENDING_USES, type TendingUse } from "@clockgrove/kernel";
+import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents } from "../causing.js";
+import { deedOfTending, perceivingUse } from "../deeds.js";
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
@@ -81,7 +77,7 @@ export const tendingFamily: VisitorFamily<"tending"> = {
   },
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, { tending }) {
-    const { state, spaceId, commandId } = act;
+    const { state } = act;
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
     const found = findOperands(act, tending.toolId, tending.targetId);
@@ -92,7 +88,9 @@ export const tendingFamily: VisitorFamily<"tending"> = {
     // A meal changes the eater's needs as the world's own events tell it.
     const lifecycle = causedEvents(act, used, settled.events);
     const next = lifecycle.reduce(reduceWorldEvent, used);
+    const deed = deedOfTending(act, settled.transition);
     const payload = {
+      ...(deed && { deed }),
       ...settled.transition,
       revision: used.revision.toString(),
       simulationTime: used.simulationTime.toString(),
@@ -104,14 +102,7 @@ export const tendingFamily: VisitorFamily<"tending"> = {
       changed: next,
       remaining: act.locked.document.schedules,
     });
-    const { targetId } = settled.transition;
-    return withPerceptions(act, append, next, (perceivers, options) =>
-      perceiveVisitorUse(
-        next,
-        { eventId: append.events[0]!.eventId, commandId, targetId, spaceId },
-        perceivers,
-        options,
-      ),
-    );
+    // With a meal's own events after it, each is perceived on the state it left, as a replay does.
+    return lifecycle.length ? act.perceiveEvents(next, append) : perceivingUse(act, append, next);
   },
 };

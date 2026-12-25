@@ -30,6 +30,8 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "character.arrived",
   "visitor.use",
   "visitor.media",
+  "visitor.mobility",
+  "visitor.commons",
 ] as const);
 
 /** What a rule may have a character perceive: those events, and a visitor's words and sounds. */

@@ -28,8 +28,11 @@ import {
 } from "@clockgrove/contracts";
 import { replayWorldEvents, type WorldEvent, type WorldState } from "@clockgrove/domain";
 import {
+  type DoneDeed,
   evaluateRules,
   kernelEventAbout,
+  namesNobody,
+  type PerceivedAs,
   perceivedRuleEvents,
   type RuleHeldGroup,
   type RuleSuppression,
@@ -166,23 +169,32 @@ function perceivedEvents(
   const drafts = perceivePage(before, physicalSources(command), policy, {
     seekingFood: false,
   }).perceptions.map(({ draft }) => draft);
-  const about = (eventId: string, characterId: string): readonly string[] => {
+  const about = (eventId: string, as: PerceivedAs): readonly string[] => {
     const source = sources.get(eventId);
     const payload = (source?.payload ?? {}) as Readonly<Record<string, unknown>>;
     if (source !== undefined && KERNEL_EVENT_TYPES.has(source.type))
       return kernelEventAbout(
         plainValue(decodeCanonicalNode(payload.kernelEvent as never)) as never,
+        as,
       );
     // What a sound was made at is known only to whoever saw it made.
     if (source?.type === VISITOR_SOUND) {
       const { at, saw } = decodeVisitorSound(source);
-      if (at === undefined || !saw.includes(characterId)) return [];
+      if (at === undefined || !saw.includes(as.characterId)) return [];
       return at.kind === "character" ? [at.characterId] : at.kind === "thing" ? [at.objectId] : [];
     }
-    return VISITOR_ABOUT.flatMap((key) => {
-      const id = payload[key];
-      return typeof id === "string" ? [id] : [];
-    });
+    const { deed, deeds = [] } = payload as { deed?: DoneDeed; deeds?: readonly DoneDeed[] };
+    const done = deed ? [deed] : deeds;
+    // The sound of a deed tells what was done, never to what, with what or by whom.
+    if (done.length > 0 && namesNobody(as.sense) && payload.asked !== as.characterId) return [];
+    return [
+      ...VISITOR_ABOUT.flatMap((key) => {
+        const id = payload[key];
+        return typeof id === "string" ? [id] : [];
+      }),
+      // Whoever sees one knows each thing it was done to, and whose that was or is now.
+      ...done.flatMap(({ ownerId, thingId }) => [ownerId, thingId ?? []].flat()),
+    ];
   };
   return perceivedRuleEvents(drafts, about).map((event) => {
     const source = sources.get(event.sourceEventId)!;

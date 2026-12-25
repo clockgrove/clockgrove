@@ -9,6 +9,7 @@ import {
   withAmounts,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
+import { deedsOfAmounts, deedsOfMove, recoverDeeds } from "../deeds.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordAmounts, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
@@ -47,6 +48,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
   id: "amounts",
   commands: [VISITOR_COMMONS],
   events: [VISITOR_COMMONS],
+  perceived: true,
   decode({ payload }) {
     if (!holdsOnly(payload, "action")) return undefined;
     const amount = decodeAction<VisitorAmountAction>(
@@ -188,7 +190,10 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
         )[0]
       : undefined;
     // The receipt names the new thing, so the player can carry, put down or give it.
-    const record = made === undefined ? {} : { receipt: { made } };
+    const record = {
+      ...(made !== undefined && { receipt: { made } }),
+      ...(decision.ok && { deeds: deedsOfAmounts(act, held, decision.fact.changes) }),
+    };
     const [given] = decision.ok ? decision.hands : [];
     if (!decision.ok || given?.kind !== "give") return recordAmounts(act, decision, record);
     // All of a thing is given as any other thing is.
@@ -201,9 +206,13 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       const named = withAmounts(policy, behavior.policy.amounts, state);
       const giving = { ...act, state, policy: named, installed: { ...installed, policy: named } };
       const movement = movePossessions(giving, giver, given);
-      return movement.ok ? movement : refusedMovement(movement);
+      if (!movement.ok) return refusedMovement(movement);
+      const deeds = deedsOfMove(giving, giver, given);
+      return deeds.length ? { ...movement, payload: { ...movement.payload, deeds } } : movement;
     });
   },
+  // For every family that records such a fact.
+  recover: recoverDeeds,
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
       replayFact(state, payload, parseVisitorAmountFact, applyVisitorAmountFact),

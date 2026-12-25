@@ -1,5 +1,6 @@
 import type { CognitiveEventDraft, PerceptionRecordedPayload } from "@clockgrove/contracts";
 import type { RulePerceptionTrigger, WorldEvent } from "@clockgrove/domain";
+import { namesNobody } from "../cognition/deeds.js";
 import type { RuleTransitionEvent } from "./evaluate.js";
 
 /** The type of the transition event that stands for one character's perception of one event. */
@@ -19,8 +20,24 @@ export interface PerceivedRuleEvent extends RuleTransitionEvent {
   }>;
 }
 
-/** What a world event was about besides the actor and target a perception of it records. */
-export function kernelEventAbout(event: WorldEvent): readonly string[] {
+/** How a character took an event in, and whom and what its perception names. */
+export interface PerceivedAs {
+  readonly characterId: string;
+  readonly sense: string;
+  readonly actorId?: string | undefined;
+  readonly targetId?: string | undefined;
+}
+
+/**
+ * What a world event was about besides the actor and target a perception of it records. One whose
+ * perception names nothing it was done to, or by such a sense only itself, knows no more of it.
+ */
+export function kernelEventAbout(
+  event: WorldEvent,
+  { characterId, sense, actorId, targetId }: PerceivedAs,
+): readonly string[] {
+  if (targetId === undefined && actorId !== characterId) return [];
+  if (targetId === characterId && actorId !== characterId && namesNobody(sense)) return [];
   switch (event.type) {
     // Its target is the place, so the thing that was taken or put there is named beside it.
     case "belief.acted":
@@ -47,7 +64,7 @@ export function kernelEventAbout(event: WorldEvent): readonly string[] {
  */
 export function perceivedRuleEvents(
   perceptions: readonly CognitiveEventDraft[],
-  about: (sourceEventId: string, characterId: string) => readonly string[],
+  about: (sourceEventId: string, as: PerceivedAs) => readonly string[],
 ): PerceivedRuleEvent[] {
   return perceptions.flatMap((draft) => {
     if (draft.type !== "PerceptionRecorded") return [];
@@ -55,8 +72,8 @@ export function perceivedRuleEvents(
     if (perception.detailLevel === "none") return [];
     const { actorId, targetId, recognizedId } = perception.perceived ?? {};
     const known = [actorId, targetId, recognizedId].flatMap((id) => id ?? []);
-    const beside =
-      perception.detailLevel === "full" ? about(perception.sourceEventId, draft.actorId) : [];
+    const as = { characterId: draft.actorId, sense: perception.modality, actorId, targetId };
+    const beside = perception.detailLevel === "full" ? about(perception.sourceEventId, as) : [];
     return [
       {
         type: PERCEIVED_EVENT_TYPE,

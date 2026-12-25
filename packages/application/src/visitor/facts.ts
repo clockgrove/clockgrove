@@ -1,9 +1,12 @@
 import { createWorldState, DomainValidationError, type WorldState } from "@clockgrove/domain";
 import { spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
+import type { StoredEvent } from "../journal-reader.js";
+import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { ControlRecord } from "../world-command/record.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { refused, type VisitorAct } from "./act.js";
+import { perceivingDeeds, type RecordedDeed } from "./deeds.js";
 import { VISITOR_COMMONS } from "./events.js";
 import { handMoves, type Movement } from "./mobility.js";
 
@@ -33,12 +36,18 @@ export function recordFact(
 
 /**
  * Records a decided change of amounts: what is used up is let go first, then the change itself, then
- * whose hands things are in. `give` instead moves one of them as an ordinary gift.
+ * whose hands things are in. `give` instead moves one of them as an ordinary gift. `deeds` is what the
+ * change itself did to what is another's.
  */
 export function recordAmounts(
   act: VisitorAct,
   decision: VisitorAmountDecision,
-  record: Pick<ControlRecord, "receipt"> = {},
+  {
+    deeds = [],
+    ...record
+  }: Pick<ControlRecord, "receipt"> & {
+    readonly deeds?: readonly RecordedDeed[];
+  } = {},
   give?: (state: WorldState) => Movement | WorldCommandAppend,
 ): WorldCommandAppend {
   if (!decision.ok) return recordFact(act, decision);
@@ -52,12 +61,13 @@ export function recordAmounts(
   const hands = give ? undefined : handMoves(next, personaId, spaceId, decision.hands);
   const { schedules } = act.locked.document;
   const spent = new Set(spentDwells(schedules, state, next).map(({ id }) => id));
-  return act.append(
+  const append = act.append(
     VISITOR_COMMONS,
     {
       revision: revision.toString(),
       simulationTime: next.simulationTime.toString(),
       fact: decision.fact,
+      ...(deeds.length > 0 && { deeds }),
     },
     {
       ...record,
@@ -68,6 +78,15 @@ export function recordAmounts(
       ...(spent.size > 0 && { remaining: schedules.filter(({ id }) => !spent.has(id)) }),
     },
   );
+  return perceivingDeeds(act, append, movement?.next ?? next);
+}
+
+/** A `visitor.commons` event as its visitor gets it: its deeds name owners they may not have found. */
+export function commonsReceipt(event: StoredEvent): StoredEvent {
+  const { deeds, ...payload } = event.payload as { readonly deeds?: unknown };
+  return deeds === undefined
+    ? event
+    : { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
 
 /**

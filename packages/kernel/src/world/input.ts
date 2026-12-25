@@ -5,6 +5,8 @@ import type {
   CommandEnvelope,
   CommandId,
   CompiledPolicyProposal,
+  DeedClaim,
+  DeedKind,
   ObjectId,
   ScheduleId,
   SimTimeMs,
@@ -267,7 +269,9 @@ export interface TellPayload {
   readonly schemaVersion: 1;
   readonly recipientId: string;
   readonly subjectId: string;
-  readonly relation: BeliefRelation;
+  readonly relation: BeliefRelation | DeedKind;
+  /** What the speaker says of the deed `subjectId`; given exactly for a kind of deed. */
+  readonly deed?: DeedClaim;
   /** Exactly with `is-at`: where the subject is said to be, a place or whoever holds it. */
   readonly placeId?: string;
 }
@@ -279,7 +283,8 @@ export interface DemonstratePayload {
   readonly kind: "food" | "water";
 }
 
-export interface TeachPayload extends TellPayload {
+export interface TeachPayload extends Omit<TellPayload, "relation" | "deed"> {
+  readonly relation: BeliefRelation;
   readonly topic: string;
   readonly learningGoal: string;
   readonly evidence: readonly string[];

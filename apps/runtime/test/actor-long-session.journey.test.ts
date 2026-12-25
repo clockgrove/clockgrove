@@ -47,6 +47,7 @@ import {
   actorSystem,
   describeReferredScene,
   describeScene,
+  talkPolicyInstructions,
 } from "../src/actor-model.js";
 import { gatewayShadowDecider } from "../src/decision-shadow.js";
 import { featureAccounting } from "../src/model-accounting.js";
@@ -944,6 +945,22 @@ it("names the fields of each declared world command in the actor's instructions"
   );
   expect(system).not.toContain('"schemaVersion"');
   expect(system).not.toContain('"quantity"');
+});
+
+it("tells the model who is speaking only when a memory it was given says what they did", () => {
+  const memory = (text: string) => ({ withheld: 0, texts: [text] });
+  const deed = memory(
+    "belief ada took jar of keeper in hall told by smith (active, confidence 3750)",
+  );
+  expect(talkPolicyInstructions(deed, undefined, "ada")).toContain(
+    'The person talking to you is "ada".',
+  );
+  for (const [texts, persona] of [
+    [deed, "bert"],
+    [memory("belief jar relieves-hunger ada (active, confidence 7500)"), "ada"],
+    [undefined, "ada"],
+  ] as const)
+    expect(talkPolicyInstructions(texts, undefined, persona)).not.toContain("talking to you is");
 });
 
 it("keeps a paid step's answer when its breaker evidence cannot be written (issue 374)", async () => {

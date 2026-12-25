@@ -10,10 +10,11 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { decideVisitorPlot, decideVisitorTrade, scoreUtility, sha256Hex } from "@clockgrove/kernel";
-import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
+import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { createSimulatorPackPorts, runScenario } from "../src/index.js";
 import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
+import { answer } from "./fixtures/visitor-world.js";
 
 type Rec = Record<string, unknown>;
 const HOUR = 3_600_000n;
@@ -21,14 +22,17 @@ const ports = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
 const pack = await loadPack(`${REPO_ROOT}/worlds/wickerfold`);
 const day = pack.scenarios.find((file) => file.name === "wickerfold-day")!.document as Rec;
 
-async function live(steps: unknown[], extra: Rec = {}) {
-  const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+async function live(steps: unknown[], extra: Rec = {}, source = pack.source) {
+  const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(built.error.code);
-  const scenario = { ...day, assertions: [], name: "residents", steps, ...extra };
-  const ran = await runScenario(
-    { artifact: built.value.artifact, source: pack.source, scenario },
-    ports,
-  );
+  const { rules, ...rest } = day;
+  const scenario = {
+    ...rest,
+    // The day runs none of the pack's rules; a test that adds its own runs them.
+    ...(source === pack.source && { rules }),
+    ...{ assertions: [], name: "residents", steps, ...extra },
+  };
+  const ran = await runScenario({ artifact: built.value.artifact, source, scenario }, ports);
   if (!ran.ok) throw new Error(JSON.stringify(ran.error));
   return ran.value.bundle.runs[0]!;
 }
@@ -87,6 +91,30 @@ it("lives a day of work the same by hours as in one go, each act caused by its d
       .map(({ attribution }) => `${attribution.effectiveActorId} ${attribution.immediateCauseId}`)
       .filter((cause) => !links.has(cause)),
   ).toEqual([]);
+});
+
+it("answers a call at work by its own rule, and works on as if nobody had called", async () => {
+  const source = structuredClone(pack.source) as { manifest: Rec; resources: Rec };
+  const [bettany, corwin] = ["wick.bettany", "wick.corwin"];
+  // Corwin calls when he sees her set out for her plot, and she turns to him.
+  for (const rule of [
+    answer(corwin, "sight", "movement.started", bettany, "character.call", { text: "Morning!" }),
+    answer(bettany, "sound", "character.called", corwin, "character.turn", { towardId: corwin }),
+  ]) {
+    const [id, path] = [`${rule.id}-work`, `rules/${rule.id}.json`];
+    const bytes = encodeResource({
+      ...rule,
+      id,
+      budget: { ...rule.budget, cooldownMs: 24n * HOUR },
+    });
+    source.resources[path] = bytes;
+    (source.manifest.rules as Rec[]).push({ id, version: 1, path, sha256: sha256Hex(bytes) });
+  }
+  const called = await live([until(7n * HOUR)], {}, source as unknown as typeof pack.source);
+  const did = events(called).filter(({ type }) => type.startsWith("character."));
+  expect(did.map(({ payload }) => payload.objectId)).toEqual([corwin, bettany]);
+  // As on the day nobody called.
+  expect(acts(called, bettany)).toEqual(["6.0 plot.watered 10", "6.1 resource.transferred 10"]);
 });
 
 it("leaves the watering to the rain, and answers an offer by what it is worth", async () => {

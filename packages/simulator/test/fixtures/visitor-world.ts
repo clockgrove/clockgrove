@@ -245,7 +245,8 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
 /** Why the pilot goes when the bell rings: what whoever it was talking with is told. */
 export const BELL_REASON = "The tower bell is ringing.";
 const literal = (value: string) => ({ op: "literal", type: "string", value });
-const answer = (characterId: string, sense: string, eventType: string, aboutId: string | null, commandType: string, payload: Record<string, string>) => ({
+/** A rule by which a character answers what it perceives with one command. */
+export const answer = (characterId: string, sense: string, eventType: string, aboutId: string | null, commandType: string, payload: Record<string, string>) => ({
   schemaVersion: 1,
   id: `beacon.${characterId.slice(7)}-${commandType.slice(10)}-${sense}`,
   version: 1,
@@ -306,6 +307,8 @@ export async function buildBellWorldSource(): Promise<FixtureSource> {
     answer("beacon.master", "sound", "visitor.use", "beacon.glass", "character.call", { text: "Mind the glass!" }),
     { ...answer("beacon.master", "sound", "visitor.sound", null, "character.call", { text: "Who is up there?" }), id: "beacon.master-knock" },
     { ...answer("beacon.pilot", "sound", "visitor.sound", "beacon.pilot", "character.call", { text: "Yes, I hear you." }), id: "beacon.pilot-knock" },
+    answer("beacon.master", "sight", "visitor.mobility", "beacon.axe-01", "character.turn", { towardId: "beacon.axe-01" }),
+    answer("beacon.pilot", "sight", "visitor.mobility", null, "character.call", { text: "What have you there?" }),
     answer("beacon.pilot", "sound", "character.called", "beacon.master", "character.call", { text: "What broke?" }),
   ])
     manifest.rules.push({ id: rule.id, ...(await write(`rules/${rule.id}.json`, rule)) });

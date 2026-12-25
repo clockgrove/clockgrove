@@ -75,6 +75,7 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 | `clockgrove.perception-policy` | see below |
 | `clockgrove.ecology-envelope-policy` | [Ecology envelopes](ecology-envelopes.md) |
 | `clockgrove.belief-policy` | see below; absent means the engine default, learning on ([kernel beliefs](../../kernel/docs/beliefs.md)) |
+| `clockgrove.deed-policy` | optional: whose things are whose, and what [deeds](../../kernel/docs/deeds.md#the-policy-resource) do to regard |
 | `clockgrove.structural-relationships` | Optional v1 catalog of `kinds`; initial `relationships` have unique IDs, a declared kind and placed actors `fromId`, `toId`. |
 | `clockgrove.relationship-policy` | see below; absent means the engine default, relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
 
@@ -201,4 +202,4 @@ hash. Validation fills classified entries' `surface` into definitions and overri
 record as `materialClasses`; provisioning keeps it so installed definitions get the same surface.
 Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).
 
-[word-budget]: # (1585)
+[word-budget]: # (1605)

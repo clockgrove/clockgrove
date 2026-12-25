@@ -62,7 +62,7 @@ with the character's body and hands. The receipt's `answer` is one of:
   water, or in an [exchange](#exchanges) with another player, and was asked to go. It goes when its
   walk ends, else five world minutes later, never before that exchange would lapse.
 
-A no is a refusal with code `declined` and the character's reason. The visitor's authority decision
+A no is a refusal (`declined`) with the character's reason. The visitor's authority decision
 stays an `allow`.
 
 "Later" is a [promise](tell.md#deadline-promises) with a `task`: `social.promised` at once and, at the deadline,
@@ -103,17 +103,18 @@ The character must be an actor of the pack's [perception](perception.md) policy.
 
 ### When a rule runs
 
-`perceivedRuleEvents` (`src/rules/perceived.ts`) turns a command's perceptions into events the
-rules read. A character never answers what it could not perceive, or missed through inattention.
+`perceivedRuleEvents` (`src/rules/perceived.ts`) turns a command's perceptions into events rules
+read. A character never answers what it did not perceive.
 
-- `aboutId` names whoever acted or whatever was acted on: a character [asked](#asking) to use
-  something or [tended](#tending), what a sound was seen aimed at, any amount units left or went to;
-  `null` is anything.
+- `aboutId` names whoever acted or was acted on: a character [asked](#asking) or
+  [tended](#tending), what a sound was seen aimed at, any amount units left or went to, a
+  [deed](deeds.md)'s thing and its owner or receiver, if seen; `null` is anything.
+- Of `visitor.mobility`, only deeds are perceived.
 - A sound from the next room is recorded without its source, unless the perception policy's
-  `knownSounds` says the character knows it. The record then keeps it as `recognizedId`: the thing
-  struck, or whoever called, never the tool.
-- What privacy or another room hides from the character never matches a named thing.
-- A character may perceive its own act. `maxDepth` ends a chain.
+  `knownSounds` says the character knows it. The record keeps it as `recognizedId`: the thing
+  struck or whoever called, never the tool or a deed's parties.
+- What privacy or another room hides never matches a named thing.
+- A character may perceive its own act.
 
 ### What a rule can have it do
 
@@ -124,7 +125,7 @@ rules read. A character never answers what it could not perceive, or missed thro
 | `character.go` | `toSpaceId`, `reason` | no open exit of its room leads there; it is on a lead or has promised to go; it, or whoever it leads, cannot take the way ([leading](#leading)), or the mobility policy keeps something they take in the room |
 | `portal.open`, `portal.close` | `portalId` | the door is not in the character's room |
 
-A rule may name any other catalogued command. Each runs as the character; a gone, dead or carried one is refused. `character.go` crosses one room by the visitor policy's ways, without closed rooms and ways that take two people. It ends its walk and records `character.left`, then `character.arrived`. What it holds and whoever it leads go too
+A rule may name any other catalogued command. Each runs as the character; a gone, dead or carried one is refused. `character.go` crosses one room by the visitor policy's ways, without closed rooms and ways that take two people. It ends its walk and records `character.left` and `character.arrived`. What it holds and whoever it leads go too
 (`along`); whoever was heading there stops. Others perceive all four `character` events.
 Clients cannot submit `character` commands.
 
@@ -136,7 +137,7 @@ A character stays while a [player](../../../docs/world-and-play.md#player) talks
   [guest talk](../../../docs/protocols/guest-talk.md)) or a [sound](../../../docs/protocols/visitor-anchors.md#sounds)
   meant for it, or answers the player. The character stops walking.
 - While open, the character's routine decisions wait.
-- Each word keeps it open for five minutes of the player's time.
+- Each word keeps it open five minutes of the player's time.
 - It ends when the player leaves the room or the world or [asks](#asking) the character to go, the
   character dies or it lapses.
 - It is broken off when the character goes by its own rule, keeps a promise to go, or is led away. The

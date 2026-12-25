@@ -16,7 +16,6 @@ import {
   decideVisitorRefereeFound,
   lookAsVisitor,
   type MobilityState,
-  perceiveVisitorUse,
   type RefereeTransition,
   refereeDeath,
   replayVisitorReferee,
@@ -38,7 +37,8 @@ import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
 import { causedEvents } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
-import type { VisitorFamily } from "../family.js";
+import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
+import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
 import { type VisitorOperands, withOperands } from "../operands.js";
 import { joined } from "../reading.js";
@@ -512,6 +512,7 @@ export interface VisitorRefereePayload {
     readonly mark?: 1 | 2 | 3;
     readonly lost?: AmountLoss;
   };
+  readonly deed?: RecordedDeed;
 }
 
 export function publicVisitorRefereePayload({
@@ -636,6 +637,13 @@ function prepare(
 
 const REFEREE_FIELDS = ["schemaVersion", "action", "toolId", "targetId", "confirmCommandId"];
 
+function perceived(event: Omit<RecordedVisitorEvent, "type">): PerceiveRecorded {
+  const { effect, deed } = event.payload as VisitorRefereePayload;
+  const { transition } = effect;
+  if (!transition) return () => undefined;
+  return perceiveUse(event, { ...transition, ...(deed && { deed }) });
+}
+
 export const attemptingFamily: VisitorFamily<"attempting"> = {
   id: "attempting",
   commands: [VISITOR_REFEREE],
@@ -714,7 +722,8 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       });
       if (warned) return { ...warned, referee: settled.evidence };
     }
-    const payload = publicVisitorRefereePayload(settled);
+    const deed = transition && deedOfUse(act, { ...transition, use: "strike" });
+    const payload = { ...publicVisitorRefereePayload(settled), ...(deed && { deed }) };
     const lifecycle = transition?.killed
       ? refereeDeathEvents(act, context.current.state, settled.state, transition.targetId)
       : [];
@@ -761,40 +770,22 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     };
     if (!transition || append.outcome === "rejected") return append;
     if (lifecycle.length && act.perception) return act.perceiveEvents(next, append);
-    return withPerceptions(act, append, next, (policy, options) =>
-      perceiveVisitorUse(
-        next,
-        {
-          eventId: append.events[0]!.eventId,
-          commandId,
-          targetId: transition.targetId,
-          spaceId,
-        },
-        policy,
-        options,
-      ),
+    const recorded = {
+      payload,
+      eventId: append.events[0]!.eventId,
+      commandId,
+      attribution: act.attribution,
+    };
+    return withPerceptions(
+      act,
+      append,
+      next,
+      (policy, options) => perceived(recorded)(next, policy, options) ?? [],
     );
   },
   replay: {
     [VISITOR_REFEREE]: (state, payload) =>
       replayRecordedReferee(state, (payload as VisitorRefereePayload).effect),
   },
-  recover({ payload, eventId, commandId, privacyClass }) {
-    if (privacyClass !== "public_scene") return null;
-    const { transition } = (payload as VisitorRefereePayload).effect;
-    return (state, policy, options) =>
-      transition
-        ? perceiveVisitorUse(
-            state,
-            {
-              commandId,
-              eventId,
-              targetId: transition.targetId,
-              spaceId: transition.spaceId,
-            },
-            policy,
-            options,
-          )
-        : undefined;
-  },
+  recover: (event) => (event.privacyClass === "public_scene" ? perceived(event) : null),
 };

@@ -1,3 +1,11 @@
+import {
+  type BelievedDeed,
+  DEED_ID_PATTERN,
+  DEED_KINDS,
+  type DeedKind,
+  decodeBelievedDeed,
+  isDeedKind,
+} from "./deeds.js";
 import type { EventId } from "./ids.js";
 import type { PrivacyCategory } from "./privacy.js";
 import {
@@ -404,11 +412,12 @@ export type BeliefEvidence = (typeof BELIEF_EVIDENCE)[number];
 
 /**
  * What a belief holds: `subject` stands in `relation` to `object`. For `is-at` the object is the
- * place, or whoever holds the subject; for every other relation it is the believer.
+ * place, or whoever holds the subject; for every other relation it is the believer. A belief about a
+ * deed has the deed's ID as its subject and the kind of deed as its relation.
  */
 export interface BeliefProposition {
   readonly subject: string;
-  readonly relation: BeliefRelation;
+  readonly relation: BeliefRelation | DeedKind;
   readonly object: string;
 }
 
@@ -428,13 +437,22 @@ export interface BeliefRevisionSummary {
   readonly revisionIds: readonly string[];
 }
 
+/** When, by which event of the journal, and how its holder last learned what a belief rests on. */
+export interface BeliefLastEvidence {
+  readonly simulationTime: number;
+  readonly revision: number;
+  readonly epistemic: CognitiveEpistemicLabel;
+}
+
 /** The version-2 payload of `BeliefRevised`: one revision of an actor's belief. */
 export interface BeliefRevisedPayload {
   /** `belief:` and the SHA-256 of the canonical `[worldId, actorId, proposition]`. */
   readonly beliefId: string;
   readonly provenance: CognitiveProvenance;
   readonly proposition: BeliefProposition;
-  /** Basis points, 0 to 10000. */
+  /** What is believed of the deed; present exactly when the relation is a kind of deed. */
+  readonly deed?: BelievedDeed;
+  /** Basis points, 0 to 10000. For a deed, how sure its holder is that it happened. */
   readonly confidence: number;
   readonly status: BeliefStatus;
   /**
@@ -449,6 +467,8 @@ export interface BeliefRevisedPayload {
   readonly evidence: BeliefEvidence;
   /** Maintenance retains a contradicted head in the separate contradicted decision input. */
   readonly evidenceStatus?: "contradicted";
+  /** Only on a revision consolidation made: the evidence it upholds, which its own time is not. */
+  readonly lastEvidence?: BeliefLastEvidence;
   /** Present for a deterministic maintenance revision. */
   readonly consolidationId?: string;
   /** Present exactly when status is consolidated; earlier rows remain readable. */
@@ -473,7 +493,7 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
       "evidence",
       "simulationTime",
     ],
-    ["consolidationId", "revisionSummary", "evidenceStatus"],
+    ["consolidationId", "revisionSummary", "evidenceStatus", "deed", "lastEvidence"],
     path,
   );
   const beliefId = string(input.beliefId, `${path}.beliefId`);
@@ -481,6 +501,17 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
     throw new ContractDecodeError(`${path}.beliefId`, "expected a belief: ID");
   const proposition = record(input.proposition, `${path}.proposition`);
   exactKeys(proposition, ["subject", "relation", "object"], [], `${path}.proposition`);
+  const subject = string(proposition.subject, `${path}.proposition.subject`);
+  const relation = literal(
+    proposition.relation,
+    [...BELIEF_RELATIONS, ...DEED_KINDS],
+    `${path}.proposition.relation`,
+  );
+  const deed = optional(input, "deed", decodeBelievedDeed, path);
+  if (isDeedKind(relation) !== (deed !== undefined))
+    throw new ContractDecodeError(`${path}.deed`, "required exactly for a belief about a deed");
+  if (deed !== undefined && !DEED_ID_PATTERN.test(subject))
+    throw new ContractDecodeError(`${path}.proposition.subject`, "expected a deed: ID");
   const confidence = nonNegativeInteger(input.confidence, `${path}.confidence`);
   if (confidence > 10000)
     throw new ContractDecodeError(`${path}.confidence`, "expected at most 10000 basis points");
@@ -500,6 +531,9 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
   const status = literal(input.status, BELIEF_STATUSES, `${path}.status`);
   const provenance = decodeCognitiveProvenance(input.provenance, `${path}.provenance`);
   const consolidationId = optional(input, "consolidationId", consolidationIdValue, path);
+  const lastEvidence = optional(input, "lastEvidence", decodeBeliefLastEvidence, path);
+  if (lastEvidence !== undefined && provenance.acquisition !== "consolidation")
+    throw new ContractDecodeError(`${path}.lastEvidence`, "expected a consolidation revision");
   const evidenceStatus = optional(
     input,
     "evidenceStatus",
@@ -545,20 +579,32 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
     beliefId,
     provenance,
     proposition: freeze({
-      subject: string(proposition.subject, `${path}.proposition.subject`),
-      relation: literal(proposition.relation, BELIEF_RELATIONS, `${path}.proposition.relation`),
+      subject,
+      relation,
       object: string(proposition.object, `${path}.proposition.object`),
     }),
+    ...(deed === undefined ? {} : { deed }),
     confidence,
     status,
     revision,
     previousRevisionId: previousRevisionId as string | null,
     episodeId: string(input.episodeId, `${path}.episodeId`),
     evidence: literal(input.evidence, BELIEF_EVIDENCE, `${path}.evidence`),
+    ...(lastEvidence === undefined ? {} : { lastEvidence }),
     ...(consolidationId === undefined ? {} : { consolidationId }),
     ...(revisionSummary === undefined ? {} : { revisionSummary }),
     ...(evidenceStatus === undefined ? {} : { evidenceStatus }),
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
+  });
+}
+
+function decodeBeliefLastEvidence(value: unknown, path: string): BeliefLastEvidence {
+  const input = record(value, path);
+  exactKeys(input, ["simulationTime", "revision", "epistemic"], [], path);
+  return freeze({
+    simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
+    revision: nonNegativeInteger(input.revision, `${path}.revision`),
+    epistemic: literal(input.epistemic, COGNITIVE_EPISTEMIC_LABELS, `${path}.epistemic`),
   });
 }
 

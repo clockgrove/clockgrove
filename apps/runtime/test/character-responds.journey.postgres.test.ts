@@ -140,19 +140,24 @@ it("answers a bell only from where it was heard, breaking off a talk and telling
     expect(called).toMatch(/… “Mind the glass!”$/u);
     expect(called).toHaveLength(4096);
 
+    // Handed the axe, the keeper looks at it; the pilot, who sees nothing of it next door, does nothing.
+    const answers = async (cause: string) =>
+      (await events("character.turned", "character.called"))
+        .filter((event: { cause: string }) => event.cause === `${cause}:event:0`)
+        .map(({ payload }: { payload: object }) => payload);
+    const axe = "beacon.axe-01";
+    await act("lift", "visitor.mobility", { action: { kind: "pickup", objectId: axe } });
+    const recipient = { kind: "character", objectId: keeper };
+    await act("gift", "visitor.mobility", { action: { kind: "give", objectId: axe, recipient } });
+    expect(await answers("gift")).toEqual([{ objectId: keeper, towardId: axe }]);
+
     // One visitor talks with the pilot while the other climbs to the bell and rings it.
     await act("north", "visitor.move", { exit: "north" });
     await act("tide", "visitor.say", { text: "When does the tide turn?", actorId: pilot });
     await act("north-ringer", "visitor.move", { exit: "north" }, RINGER);
     // The keeper answers a knock heard faintly from the next room; the pilot does not, as it is not at him.
     await act("knock", "visitor.sound", { action: { kind: "knock" } }, RINGER);
-    const answers = async (cause: string) =>
-      (await events("character.called"))
-        .filter((event: { cause: string }) => event.cause === cause)
-        .map(({ payload }: { payload: object }) => payload);
-    expect(await answers("knock:event:0")).toEqual([
-      { objectId: keeper, text: "Who is up there?" },
-    ]);
+    expect(await answers("knock")).toEqual([{ objectId: keeper, text: "Who is up there?" }]);
     await act("up-ringer", "visitor.move", { exit: "up" }, RINGER);
     await perceives();
     await act("ring", "visitor.use", { toolId: hammer, targetId: bell, use: "strike" }, RINGER);
@@ -235,19 +240,11 @@ it("answers a bell only from where it was heard, breaking off a talk and telling
 
     // Shown the hammer where it went, the pilot answers that by its own rule too.
     await act("show", "visitor.use", { toolId: hammer, targetId: pilot, use: "show" }, RINGER);
-    expect(await events("character.called")).toContainEqual(
-      expect.objectContaining({
-        actor: pilot,
-        cause: "show:event:0",
-        payload: { objectId: pilot, text: "Who has my hammer?" },
-      }),
-    );
+    expect(await answers("show")).toEqual([{ objectId: pilot, text: "Who has my hammer?" }]);
     // He answers a knock made at him too.
     const at = { kind: "character", characterId: pilot };
     await act("knock-at", "visitor.sound", { action: { kind: "knock", at } }, RINGER);
-    expect(await answers("knock-at:event:0")).toEqual([
-      { objectId: pilot, text: "Yes, I hear you." },
-    ]);
+    expect(await answers("knock-at")).toEqual([{ objectId: pilot, text: "Yes, I hear you." }]);
     await expectHistoryReplayInert(owner);
   });
 }, 180_000);
