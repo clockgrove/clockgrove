@@ -10,11 +10,17 @@ read the clock or random streams.
 
 ## Who may do what
 
-- Builders (a role in `builderRoles`) may `claim`, `build`, `describe`, `share` and `access`.
-  Otherwise the action is refused with `not-builder`.
+- Builders (a role in `builderRoles`) may `claim`, `keep`, `release`, `build`, `describe`, `share` and
+  `access`.
+  Otherwise the action is refused with `not-builder`. An owner without the role, given a share, may still
+  `release` it.
 - Residents (a role in `residentRoles`) may `make`, `name`, `propose` and `vote`.
   Otherwise the action is refused with `not-resident`.
-- `claim` takes the actor's current space when it is `claimable` and unowned. A builder holds at most one plot.
+- `claim` takes the actor's current space when it is unowned and either `claimable` or a built room. A
+  builder holds at most one `claimable` plot.
+- `keep` tends the claim on the actor's current space. `release` gives up any space the actor owns,
+  from anywhere. When the last owner leaves, a built room stays or clears as the pack's
+  `claims.standing` says ([claims](../../domain/docs/claims.md)).
 - `build` adds a room from the actor's current space, which the actor must own or co-own. The room
   goes on the first unbuilt `lot` in policy order. The `exit` leads to the room and `returnExit`
   leads back. The builder owns the new room, so further rooms can be built from it.
@@ -38,7 +44,7 @@ read the clock or random streams.
 | `exit-taken` | <Space> already has an exit called <exit>. |
 | `no-lot` | Every lot in this world is built. |
 | `invalid-text` | Give a name of at most 64 characters and a description of at most 512. |
-| `unknown-space` | That is not a place you can change. |
+| `unknown-space` | That is not a place you can change. / That is not a place you own. |
 | `already-shared` | <Space> is already shared with them. |
 | `owners-full` | <Space> already has 8 owners, the most a place may have. |
 | `has-claim` | They already hold a plot. (sharing a plot) |
@@ -88,7 +94,10 @@ built from is closed to them, so the return exits always lead back.
   those its owners invite." instead.
 - A setting's space is closed with the setting's `closedReason` unless `simulationTime` modulo
   `dayLengthMs` falls in `[opensAtMs, closesAtMs)` for the current option.
-- Unbuilt lots stay as declared. Without a `commons` policy, the input map is returned unchanged.
+- Unbuilt lots stay as declared. A persona whose room cleared around them stands on bare ground with
+  one exit, `out`, to the entry space. When a new room is built on that lot, whoever stands in it may never
+  have come through the space it was built from: if that space refuses them entry or is closed, the return
+  exit leads them to the entry space instead. Without a `commons` policy, the input map is returned unchanged.
 
 ## On a live world
 
@@ -99,13 +108,14 @@ error. The application decides it under the partition lock from the visitor's an
 reason above, journals no event and records its authority decision as `policy-denied`. Success
 commits one public-scene `visitor.commons` event `{ revision, simulationTime, fact }` and advances
 the partition revision by one. Every reader that folds visitor physical events (partition replay,
-perception, rule replay, forks, branches, scene history) applies the fact with `applyCommonsFact`
+perception, rule replay, forks, branches, scene history) applies the fact with `applyWorldCommonsFact`
 and rejects a revision gap or an earlier time.
 
 `visitor.join`, `visitor.move`, the visitor look and the scene feed read `commonsVisitorMap` at
 the visitor's anchor. The look lists the made objects in its space as
 `made: [{ id, name, description }]` and the open proposals as
-`proposals: [{ id, settingId, optionId, yes, no }]`. [Guests](../../../docs/world-and-play.md#player) use the MCP tool `shared_commons`
+`proposals: [{ id, settingId, optionId, yes, no }]`, and the visitor's own spaces under a lapse rule
+as `claims: [{ spaceId, name, lapsesAt, notice? }]`, `notice` from the warning on. [Guests](../../../docs/world-and-play.md#player) use the MCP tool `shared_commons`
 ([MCP](../../../docs/protocols/mcp/guest-shared-play.md)).
 
 ## Visitor plots
@@ -115,7 +125,7 @@ plant it again, fill its can, and let a neighbour, visitor or willing grower, he
 `decideVisitorPlot` decides those actions against the world state, not the commons state; see
 [open plots and visitors](../../domain/docs/plots.md#open-plots-and-visitors).
 
-On a live world the plot actions (`plot-claim`, `plot-allow`, `plot-water`, `plot-harvest`,
+On a live world the plot actions (`plot-claim`, `plot-release`, `plot-allow`, `plot-water`, `plot-harvest`,
 `plot-clear`, `plot-plant` and `plot-fill`, each
 with exactly its declared fields) ride the same `visitor.commons` command and event. The
 application decides them with `decideVisitorPlot` under the world's behavior policy; no commons
@@ -123,7 +133,7 @@ policy and no builder or resident role is needed, only a joined visitor. A refus
 a commons refusal is. Success commits `{ revision, simulationTime, fact }` with the
 `VisitorPlotFact`, and every reader replays it with `applyVisitorPlotFact` on the whole world
 state rather than `applyCommonsFact`, at the event's recorded simulation time. A watering,
-clearing or planting fact's `growth` records `growingMs`,
+clearing, planting or release fact's `growth` records `growingMs`,
 `wetnessRemainder` and `integratedAt` as decimal strings, as the journal stores no bigints;
 replay reads them back as bigints. Guests read their plot with `shared_plot {plotId?, since?}` ([MCP](../../../docs/protocols/mcp/guest-shared-play.md)),
 served by `POST /v1/runtime/visitors/plot`. Only the holder or a helper may read it; otherwise it
@@ -136,7 +146,7 @@ grows reads it by its id (`not-here` elsewhere): `{plot: {id, name, grower, crop
 since the day began. It lists only a plot
 whose crop grows in a space of the installed visitor policy and whose crop, can and basket are its
 entities (`discoverableOpenPlots`). Otherwise it returns
-`{plot: {id, name, holder, helpers, crop: {id, stage, food, wetness}, water, food, seeds, fallow}, sources, report: {since, lines}}`.
+`{plot: {id, name, holder, helpers, crop: {id, stage, food, wetness}, water, food, seeds, fallow, claim?: {lapsesAt, tending}}, sources, report: {since, lines}}`.
 `sources` lists, as `{id, name, water}`, the declared wells and barrels the visitor sees while in the
 plot's space, by [public handle](visitor-senses.md): the `sourceObjectId`s `plot-fill` takes. A
 source the visitor has not found, or sees only as one of a group, is not listed, and filling from
