@@ -42,21 +42,11 @@ export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 export { PERCEIVABLE_EVENT_TYPES } from "@clockgrove/domain";
 export const PERCEPTION_EVENT_VERSION = 1;
 
-/** Statements, characters' acts, object uses and deaths during a walk use each active movement's event-time position. */
-export function perceptionStateAtEvent(state: WorldState, type: string): unknown {
-  if (
-    type !== "visitor.use" &&
-    type !== "visitor.media" &&
-    type !== "lifecycle.died" &&
-    type !== "belief.acted" &&
-    type !== "social.told" &&
-    type !== "social.taught" &&
-    type !== "social.demonstrated" &&
-    type !== "visitor.speech" &&
-    type !== "social.lead-offered" &&
-    !type.startsWith("character.")
-  )
-    return state;
+/**
+ * The state an event is perceived in. Any event can happen while someone else walks, so whoever is
+ * walking stands where its walk has brought it by then, not at the pose it set out from.
+ */
+export function perceptionStateAtEvent(state: WorldState): unknown {
   return {
     ...state,
     entities: state.entities.map((entity) =>
@@ -960,7 +950,7 @@ function speechAudience(
   try {
     const audience = resolve(
       event,
-      perceptionStateAtEvent(state, event.type),
+      perceptionStateAtEvent(state),
       policy,
       anchored ? { anchor: { observerId: actorId, spaceId } } : {},
     );

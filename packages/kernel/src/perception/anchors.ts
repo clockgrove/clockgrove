@@ -33,7 +33,7 @@ export function resolveAnchoredPerception(
   const input = worldPerceptionInput(state, source, policy);
   if (!("event" in input) || input.recipientId !== undefined) return;
   const { event } = input;
-  const outcome = resolveAudience(event, perceptionStateAtEvent(state, event.type), policy.policy, {
+  const outcome = resolveAudience(event, perceptionStateAtEvent(state), policy.policy, {
     ...roomAcoustics(policy, event.spaceId),
     anchor,
   });

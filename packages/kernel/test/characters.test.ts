@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 0.5
 // test-claim: A character's own act needs it alive, its call reaches whoever is in earshot at that
-//   moment, and its death ends its exchanges
+//   moment, whatever it perceives it perceives from where it has walked to, and its death ends its
+//   exchanges
 
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import { createWorldState, openExchanges } from "@clockgrove/domain";
@@ -34,6 +35,23 @@ const actAs = (base: WorldKernelInput, actorId: string, type: string, payload: o
     return outcome.ok ? "accepted" : outcome.error.path;
   };
 };
+
+/** Everyone in the room perceives by `modality`, up to a metre away. */
+const within = (modality: string) => ({
+  policyVersion: "near@1",
+  actors: ["idler", "walker"],
+  modality,
+  modalities: {},
+  policy: {
+    version: 3,
+    modalities: [{ modality, range: 1000 }],
+    access: [],
+    attention: [],
+    occlusions: [],
+    subscribers: [],
+    viewers: [],
+  },
+});
 
 it("ends a character's exchanges with its life", async () => {
   const world = await lifeWorld({ ...FOUNDERS_SPEC, founderBornAt: { "a-resident": -2000 } });
@@ -94,20 +112,52 @@ it("carries a call to where its listener has walked, not to where the walk began
       payload: { objectId: "caller", text: "Wait!" },
     } as never,
   };
-  const heard = worldPerceptions(state, [source], {
-    policyVersion: "ears@1",
-    actors: ["idler", "walker"],
-    modality: "sight",
-    modalities: {},
-    policy: {
-      version: 3,
-      modalities: [{ modality: "sound", range: 1000 }],
-      access: [],
-      attention: [],
-      occlusions: [],
-      subscribers: [],
-      viewers: [],
-    },
-  });
+  const heard = worldPerceptions(state, [source], within("sound"));
   expect(new Set(heard.map(({ draft }) => draft.actorId))).toEqual(new Set(["idler"]));
+});
+
+it("shows a walk's stop and start to whoever is near by then, not to who has walked off", async () => {
+  const base = await spatialFixture([
+    mover("seeker", [0n, -5000n], talker),
+    mover("walker", [4000n, -5000n], talker),
+    mover("idler", [4000n, -5000n], talker),
+  ]);
+  const { simulationTime } = base.partition.state;
+  const run = (state: WorldState, type: string, payload: object) => {
+    const partition = { ...base.partition, revision: state.revision, state };
+    const outcome = executeWorldKernel(
+      movementInput({ ...base, partition }, type, { schemaVersion: 1, ...payload }, `${type}-now`),
+      { mode: "test" },
+    );
+    if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+    return outcome.result;
+  };
+  const walk = (objectId: string, x: bigint, y: bigint, observeUntil = simulationTime) =>
+    startPayload(objectId, toPose(x, y), { observeUntil });
+  const seeking = run(base.partition.state, "movement.start", walk("seeker", 8000n, -5000n));
+  const walking = run(seeking.state, "movement.start", walk("walker", 4000n, -13000n));
+  // Two seconds on, the seeker is beside the idler, and the walker who set out from there is gone.
+  const at = (simulationTime + 2000n) as SimTimeMs;
+  const before = createWorldState({ ...walking.state, simulationTime: at });
+  const stopped = run(before, "movement.interrupt", { objectId: "seeker", at });
+  const started = run(stopped.state, "movement.start", walk("seeker", 8000n, -5000n, at));
+  const seen = worldPerceptions(
+    before,
+    [...stopped.events, ...started.events].map((kernelEvent, index) => ({
+      eventId: `event-${index}`,
+      commandId: "walks",
+      kernelEvent,
+    })),
+    within("sight"),
+  );
+  const observers = (type: string) =>
+    new Set(
+      seen
+        .filter(
+          ({ draft }) => (draft.payload as { sourceEventType?: string }).sourceEventType === type,
+        )
+        .map(({ draft }) => draft.actorId),
+    );
+  expect(observers("movement.interrupted")).toEqual(new Set(["idler"]));
+  expect(observers("movement.started")).toEqual(new Set(["idler"]));
 });

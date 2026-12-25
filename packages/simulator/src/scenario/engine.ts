@@ -1074,7 +1074,7 @@ export function createPlanExecution(
         targetId,
         regionIds: typeof regionId === "string" ? [regionId] : [],
       },
-      perceptionStateAtEvent(after, event.type),
+      perceptionStateAtEvent(after),
       perception.policy,
     );
     if (!outcome.ok) {

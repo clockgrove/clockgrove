@@ -181,7 +181,7 @@ export function foldWorldPerceptions(
  * Only perceivable, addressable sources supply an event. A shelter visit can still
  * inform cognition when no audience can be resolved.
  *
- * Resolve against `perceptionStateAtEvent(state, event.type)`. The resolver restricts
+ * Resolve against `perceptionStateAtEvent(state)`. The resolver restricts
  * directed speech, teaching and leads to their targets. Callers must also enforce
  * `recipientId` for confrontations and demonstrations and apply the observer's privacy
  * ceiling before exposing participants or content.
@@ -302,7 +302,7 @@ export function perceiveWorldEvent(
   const { modality, spaceId, regionIds, actorId, targetId } = event;
   const outcome = resolveAudience(
     event,
-    perceptionStateAtEvent(state, event.type),
+    perceptionStateAtEvent(state),
     policy.policy,
     roomAcoustics(policy, spaceId),
   );
