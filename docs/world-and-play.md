@@ -152,6 +152,7 @@ doesn't link here.
 - [docs/protocols/usage.md](protocols/usage.md): what a paused world refuses
 - [docs/protocols/visitor-anchors.md](protocols/visitor-anchors.md): how visitors and guests enter and move
 - [docs/protocols/world-graph.md](protocols/world-graph.md): what was true at a given time
+- [docs/protocols/world-news.md](protocols/world-news.md): what a player may be told of while away
 - [docs/protocols/world-presentation.md](protocols/world-presentation.md): rain and marks shown as they are at the scene's time
 - [docs/runbooks/database.md](runbooks/database.md): the stored clock policy
 - [docs/runbooks/development.md](runbooks/development.md): a local world's clock and recorded rulings
