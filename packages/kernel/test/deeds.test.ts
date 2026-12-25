@@ -15,7 +15,6 @@ import {
 import { createWorldState } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {
-  type BeliefEvidenceInput,
   type BeliefHistoryRevision,
   DEFAULT_BELIEF_POLICY,
   DEFAULT_RELATIONSHIP_POLICY,
@@ -498,62 +497,40 @@ describe("things believed gone", () => {
     expect(outcomes).toEqual(outcomes.map(() => [1, 0]));
   });
 
+  /** What smith comes to believe of the jar by the `revision`th event. */
+  const learns = (more: object, simulationTime = 200, revision = 9) => {
+    const sources = [{ kind: "event" as const, id: "event", revision }];
+    return reviseBelief(
+      [],
+      { episodeId: "episode:later", simulationTime, provenance: { sources } },
+      "smith",
+      { relation: "relieves-hunger", subject: "jar", evidence: "supports", ...more },
+      DEFAULT_BELIEF_POLICY,
+      scope,
+    )!.payload as unknown as BeliefRevisedPayload;
+  };
+
   it("is undone by meeting the thing again, not by word of what it is good for", () => {
     const smith = mind("smith");
     smith.learn(sensed(theft, "sight")!);
-    const later = (testimonyConfidence?: number) =>
-      reviseBelief(
-        [],
-        { episodeId: "episode:later", simulationTime: 200, provenance: { sources: [] } },
-        "smith",
-        {
-          ...{ relation: "relieves-hunger", subject: "jar", evidence: "supports" },
-          ...(testimonyConfidence && { testimonyConfidence }),
-        },
-        DEFAULT_BELIEF_POLICY,
-        scope,
-      )!.payload as unknown as BeliefRevisedPayload;
-    expect([gone(smith.belief, later(3750)), gone(smith.belief, later())]).toEqual([1, 0]);
+    const told = learns({ testimonyConfidence: 3750 });
+    expect([gone(smith.belief, told), gone(smith.belief, learns({}))]).toEqual([1, 0]);
   });
 
   it("keeps only what was learned of where the thing is by the deed itself or since", () => {
     const smith = mind("smith");
     smith.learn(sensed(theft, "sight")!);
-    /** Its belief that the jar is at `placeId`, told or, with no such confidence, seen there. */
-    const placed = (
-      placeId: string,
-      [simulationTime, revision]: readonly [number, number],
-      evidence: Partial<BeliefEvidenceInput> = {},
-      history: readonly BeliefRevisedPayload[] = [],
-    ) =>
-      reviseBelief(
-        history.map((payload) => ({ timelineId: "live", payload })),
-        {
-          episodeId: `episode:${simulationTime}-${revision}`,
-          simulationTime,
-          provenance: { sources: [{ kind: "event", id: "event", revision }] },
-        },
-        "smith",
-        { relation: "is-at", subject: "jar", placeId, evidence: "supports", ...evidence },
-        DEFAULT_BELIEF_POLICY,
-        scope,
-      )!.payload as unknown as BeliefRevisedPayload;
-    const told = { testimonyConfidence: 3750 };
-    const known = (...beliefs: BeliefRevisedPayload[]) =>
-      learnedCognition(
-        "smith",
-        [smith.belief, ...beliefs],
-        [],
-        DEFAULT_BELIEF_POLICY,
-      ).whereabouts?.map(({ placeId }) => placeId);
-    // The deed was the seventh event, at 100.
-    expect(known(placed("shelf", [50, 3]), placed("ada", [100, 7]))).toEqual(["ada"]);
-    expect(known(placed("shelf", [100, 6], told))).toBeUndefined();
-    const cellar = placed("cellar", [200, 9], told);
-    expect(known(placed("shelf", [50, 3]), cellar)).toEqual(["cellar"]);
-    // To look there and find nothing is not to have met the thing again.
-    const missing = placed("cellar", [300, 11], { evidence: "contradicts" }, [cellar]);
-    expect(known(placed("shelf", [50, 3]), missing)).toBeUndefined();
+    const known = (placeId: string, at: number, revision: number, more: object = {}) => {
+      const placed = { ...learns({ relation: "is-at", placeId }, at, revision), ...more };
+      const beliefs = [smith.belief, placed];
+      const learned = learnedCognition("smith", beliefs, [], DEFAULT_BELIEF_POLICY);
+      return [learned.whereabouts?.[0]?.placeId, gone(...beliefs)];
+    };
+    // The deed was the seventh event, at 100. To look and find nothing is not to meet the jar again.
+    expect(known("shelf", 100, 6)).toEqual([undefined, 1]);
+    expect(known("ada", 100, 7)).toEqual(["ada", 1]);
+    expect(known("cellar", 200, 9)).toEqual(["cellar", 0]);
+    expect(known("cellar", 200, 9, { status: "contradicted" })).toEqual([undefined, 1]);
   });
 });
 
