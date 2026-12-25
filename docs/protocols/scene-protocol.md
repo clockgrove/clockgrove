@@ -195,7 +195,7 @@ Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-cond
 `public_scene` journal `eventId` in `grounding.citations`. Irreversible acts carry `confirmed:true`.
 `visitorReferee` includes `eventId`, engine `reason`, boolean `changed` and
 `disclosure` (`voiceMode:"interpreted"`, `text:"AI decision"`).
-Refusals allow known `code` values. Only successful strikes carry `mark` (1–3) or confirmation.
+Refusals allow known `code` values. Only successful strikes carry `mark` (1–3)/`lost:{kind,quantity}` or confirmation.
 Discovery returns `changed:true` and “You discovered something.”
 Visitor text, identities and receipts remain private.
 

@@ -3,6 +3,7 @@ import {
   cropSpent,
   distanceFloor,
   entityIsActive,
+  isBuiltInKind,
   isVisitorTradeOffer,
   MAX_OPEN_TRADES,
   type PlotDeclaration,
@@ -315,7 +316,7 @@ export function workOptions(
     for (const { offer, answer } of offersTo(self)) {
       if (answer === "wait") continue;
       const before = options.length;
-      if (answer === "accept")
+      if (answer === "accept" && isBuiltInKind(offer.give.kind))
         say(NEED.answer, "trade.accept", {
           tradeId: offer.tradeId,
           receiveObjectId: mine[offer.give.kind],
@@ -326,6 +327,8 @@ export function workOptions(
     }
     for (const offer of offered) {
       const { give, want } = offer;
+      // Its interests say nothing of a declared kind: it stands by such an offer, made when asked to.
+      if (!isBuiltInKind(give.kind) || !isBuiltInKind(want.kind)) continue;
       const told = "toActorId" in offer;
       const wanting = held[want.kind] < interests.keeps[want.kind];
       // One it made of its own accord comes out of what it does not keep, wherever its goods went since.
@@ -408,6 +411,8 @@ export function workOptions(
     { worth, keeps }: WorkInterests,
   ): "accept" | "decline" | "wait" {
     const { give: gets, want: pays } = offer;
+    // Its interests are in food and water alone, and it parts with nothing else unasked.
+    if (!isBuiltInKind(gets.kind) || !isBuiltInKind(pays.kind)) return "decline";
     const capacity =
       can !== undefined && policy.plots?.water?.vessels.some((vessel) => vessel.objectId === can)
         ? vesselCapacity(policy, can)

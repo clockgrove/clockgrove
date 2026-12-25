@@ -1,5 +1,5 @@
 import type { GuestFamily } from "../family.js";
-import { kind } from "../schema.js";
+import { text } from "../schema.js";
 
 declare module "../family.js" {
   interface GuestFamilies {
@@ -7,7 +7,6 @@ declare module "../family.js" {
   }
 }
 
-const goods = kind("food", "water");
 const quantity = { type: "integer", minimum: 1 } as const;
 
 export const tradesGuestFamily: GuestFamily<"trades"> = {
@@ -19,10 +18,10 @@ export const tradesGuestFamily: GuestFamily<"trades"> = {
       "trade-decline": { order: 190, fields: ["tradeId"] },
       "trade-withdraw": { order: 200, fields: ["tradeId"] },
     },
-    schemas: { give: goods, giveQuantity: quantity, want: goods, wantQuantity: quantity },
+    schemas: { give: text, giveQuantity: quantity, want: text, wantQuantity: quantity },
     description: {
       order: 30,
-      text: "; or trade your plot's water and food: offer a grower or a neighbour holding a plot (`to`) some `give` for some `want`, and accept or decline an offer made to you, or withdraw your own (`tradeId`, listed by `shared_plot`)",
+      text: "; or trade your plot's water and food: offer a grower or a neighbour holding a plot (`to`) some `give` for some `want`, and accept or decline an offer made to you, or withdraw your own (`tradeId`, listed by `shared_plot`); with a visitor here, `give` or `want` may instead be a kind of thing in your hands or theirs, such as `log`",
     },
   },
 };

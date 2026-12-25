@@ -39,14 +39,9 @@ import { WETNESS_SCALE } from "./limits.js";
 import { processJournalDisagreement } from "./processes.js";
 import { decisionsOf } from "./schedules.js";
 import { surfaceJournalDisagreement } from "./surfaces.js";
+import { gestatingCount } from "./things.js";
 
 /** The actors with needs, which `world.actor-bound@1` keeps within `LIFECYCLE_MAX_ENTRIES`. */
-function gestatingCount(state: WorldState) {
-  let pending = 0;
-  for (const entry of state.lifecycle?.entries ?? []) if (entry.gestation !== null) pending++;
-  return pending;
-}
-
 function actorCount(state: WorldState) {
   let actors = 0;
   for (const entity of state.entities) if (entity.needs !== undefined) actors++;
@@ -312,7 +307,14 @@ export function registerWorldChecks(
     preconditions.register({
       name: "world.entity-limit",
       version: 1,
-      commands: ["object.create", "world.entity.create", "world.portal.create"],
+      commands: [
+        "object.create",
+        "world.entity.create",
+        "world.portal.create",
+        "amount.divide",
+        "amount.single",
+        "amount.make",
+      ],
       check: ({ state, command, payload }) => {
         // A portal on an existing host adds no entity.
         if (

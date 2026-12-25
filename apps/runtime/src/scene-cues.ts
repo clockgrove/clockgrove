@@ -24,6 +24,32 @@ export type SceneCueHint = Omit<SceneTransientCue, "objectId"> & {
   readonly objectId?: ObjectId;
 };
 
+/**
+ * The cues of events just committed, each kept until it expires. Only a commit's own fanout turn
+ * carries its cues, but any earlier turn or recovery still reading can reach its event first, and a
+ * feed reads each event once: whichever read that is finds the event's cues here.
+ */
+export class LiveCues {
+  private kept: { readonly at: number; readonly cue: SceneCueHint }[] = [];
+  /** How many cues came before the next one: a connection's events before it resumed are replay. */
+  position = 0;
+
+  add(cues: readonly SceneCueHint[]): void {
+    this.expire();
+    for (const cue of cues) this.kept.push({ at: this.position++, cue });
+  }
+
+  since(position: number): readonly SceneCueHint[] {
+    this.expire();
+    return this.kept.filter(({ at }) => at >= position).map(({ cue }) => cue);
+  }
+
+  private expire(): void {
+    const time = now();
+    this.kept = this.kept.filter(({ cue }) => Date.parse(cue.expiresAt) > time);
+  }
+}
+
 function movementKind(type: string): SceneCueKind | undefined {
   switch (type) {
     case "movement.started":

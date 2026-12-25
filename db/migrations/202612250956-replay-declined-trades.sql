@@ -24,6 +24,10 @@ BEGIN
         'visitor.referee',
         'visitor.use',
         'visitor.withdrawn',
+        'amount.divided',
+        'amount.joined',
+        'amount.made',
+        'amount.settled',
         'asset.bound',
         'asset.rebound',
         'asset.unbound',
@@ -126,5 +130,3 @@ BEGIN
   ORDER BY e.partition_sequence;
 END
 $$;
-REVOKE ALL ON FUNCTION clockgrove.rule_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.rule_replay_positions(text,text,text,text,bigint,bigint) TO clockgrove_runtime;

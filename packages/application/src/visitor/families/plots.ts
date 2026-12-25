@@ -16,7 +16,7 @@ import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
-import { mostOf, offer, type VisitorOffer } from "../offers.js";
+import { offer, type VisitorOffer } from "../offers.js";
 import { decodeAction, fieldsOf, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -170,13 +170,13 @@ export const plotsFamily: VisitorFamily<"plots"> = {
       const { id: plotId, name } = plot;
       const some = (
         kind: "plot-water" | "plot-harvest",
-        available: number,
+        most: number,
         says: string,
         amount: string,
       ) => {
-        const most = mostOf(available, (quantity) => allowed({ kind, plotId, quantity }));
         const act = { kind, plotId };
-        return most === 0
+        // What there is and what there is room for bound the most; the rest is the same for one.
+        return most < 1 || !allowed({ ...act, quantity: 1 })
           ? []
           : [
               offer(
@@ -195,6 +195,15 @@ export const plotsFamily: VisitorFamily<"plots"> = {
         ...(cursor?.helpers ?? []).map((helper) => helper.personaId),
         ...(cursor?.grants ?? []).map((grant) => String(grant.actorId)),
       ];
+      const seeds = cursor?.seeds ?? 0;
+      const harvest = Math.min(
+        quantityOf(plot.plantId),
+        Number.MAX_SAFE_INTEGER - quantityOf(plot.foodObjectId),
+        // Each unit's seed must fit the plot's store.
+        plot.seedsPerFood
+          ? Math.floor((Number.MAX_SAFE_INTEGER - seeds) / plot.seedsPerFood)
+          : Number.MAX_SAFE_INTEGER,
+      );
       return [
         ...simple("plot-claim", "claim"),
         ...some(
@@ -203,12 +212,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
           `water ${name} from its can`,
           "how much water they pour",
         ),
-        ...some(
-          "plot-harvest",
-          quantityOf(plot.plantId),
-          `harvest ${name}`,
-          "how much they harvest",
-        ),
+        ...some("plot-harvest", harvest, `harvest ${name}`, "how much they harvest"),
         ...simple("plot-clear", "clear the spent crop from"),
         ...simple("plot-plant", "plant"),
         ...(behavior.plots?.water?.sources ?? []).flatMap((objectId) => {

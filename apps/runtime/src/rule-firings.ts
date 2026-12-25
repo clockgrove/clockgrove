@@ -268,9 +268,10 @@ export async function recordCommittedRuleFirings(
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     return { continue: moved === "recorded" && through < to };
   }
-  // A lethal referee strike, feeding someone or taking them to another room precedes kernel events
-  // in the same command.
-  const visitor = command.find(
+  // A visitor's own events come first: a lethal referee strike, feeding someone or taking them to
+  // another room precedes kernel events in the same command. One act may record several: what is let
+  // go, the act itself, and whose hands things are in.
+  const visited = command.filter(
     (event) =>
       event.type === VISITOR_BROUGHT ||
       event.type === VISITOR_WITHDRAWN ||
@@ -279,10 +280,10 @@ export async function recordCommittedRuleFirings(
       event.type === VISITOR_REFEREE ||
       event.type === VISITOR_USE,
   );
-  if (visitor && !command.some((event) => KERNEL_EVENT_TYPES.has(event.type))) {
+  if (visited.length > 0 && !command.some((event) => KERNEL_EVENT_TYPES.has(event.type))) {
     const cached = owner.reached?.state;
     const kept = reached(covered, cached?.packHash);
-    const after = kept && replayVisitorEvent(kept.state, visitor);
+    const after = kept && visited.reduce(replayVisitorEvent, kept.state);
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     if (moved === "recorded" && kept && after) reach(through, kept.packHash, after);
     return { continue: moved === "recorded" && through < to };
@@ -365,7 +366,7 @@ export async function recordCommittedRuleFirings(
           birth: new PostgreSqlWorldProvisioningStore(client),
           decodeResource,
         }));
-  const before = visitor ? replayVisitorEvent(atCursor.state, visitor) : atCursor.state;
+  const before = visited.reduce(replayVisitorEvent, atCursor.state);
   const after: WorldState = replayWorldEvents(
     before,
     kernelEvents.map(({ event }) => event) as never,

@@ -127,8 +127,8 @@ clearing or planting fact's `growth` records `growingMs`,
 `wetnessRemainder` and `integratedAt` as decimal strings, as the journal stores no bigints;
 replay reads them back as bigints. Guests read their plot with `shared_plot {plotId?, since?}` ([MCP](../../../docs/protocols/mcp/guest-shared-play.md)),
 served by `POST /v1/runtime/visitors/plot`. Only the holder or a helper may read it; otherwise it
-answers `not-yours`. Without `plotId`, a persona holding no plot gets `{plot: null, open, growers}`:
-each open plot as `{id, name, placeId, free}`, so a guest learns the ids to claim, and each grower's
+answers `not-yours`. Without `plotId`, a persona holding no plot gets `{plot: null, open, growers, offers}`:
+each open plot as `{id, name, placeId, free}`, so a guest learns the ids to claim, the trade offers they made or were made, and each grower's
 plot whose crop and grower the policy lists and this visitor can tell apart as
 `{id, name, placeId, growerId}`, by [public handle](visitor-senses.md). `plot-allow` and `trade-offer` take
 that handle, and refuse a grower the visitor has not found. Any visitor standing where a grower's plot
