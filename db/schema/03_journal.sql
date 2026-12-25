@@ -1204,11 +1204,13 @@ BEGIN
        OR jsonb_typeof(v_new->'rows'->'dropped') IS DISTINCT FROM 'array'
        OR jsonb_typeof(v_new->'schedules'->'done') IS DISTINCT FROM 'array'
        OR jsonb_typeof(v_new->'schedules'->'put') IS DISTINCT FROM 'array'
+       OR jsonb_typeof(v_new->'schedules'->'completers') IS DISTINCT FROM 'number'
        OR NOT v_new ? 'continuation'
        OR jsonb_typeof(v_new->'continuation') NOT IN ('null', 'object'))) THEN
     RAISE EXCEPTION 'malformed partition state' USING ERRCODE = '22023';
   END IF;
   IF jsonb_typeof(v_new) = 'object' THEN
+    PERFORM set_config('clockgrove.batch_retires_schedules', 'on', true);
     -- Occurrences the queue held before the batch leave it first, then the new or changed ones go in as
     -- the batch left them, so the pending indexes never see two live entries for one ID or tuple.
     UPDATE clockgrove.partition_schedules AS schedule
@@ -1223,6 +1225,10 @@ BEGIN
     IF v_matched <> jsonb_array_length(v_new->'schedules'->'done') THEN
       RAISE EXCEPTION 'schedule mutation names no pending occurrence' USING ERRCODE = 'CG011';
     END IF;
+    -- Each act that completed an occurrence retires as much as it would alone, whichever rows are left
+    -- to show it: one act's occurrence may be put or completed again by a later one.
+    PERFORM clockgrove.retire_expired_schedules(v_tenant, v_timeline, v_partition,
+      (v_new->'schedules'->>'completers')::integer);
     INSERT INTO clockgrove.partition_schedules AS schedule (
       tenant_id, world_id, timeline_id, partition_id, space_id, schedule_id, idempotency_key,
       owner_partition_id, due_at, priority, tie_break_key, kind, payload_version, catch_up_class,

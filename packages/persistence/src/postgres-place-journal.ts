@@ -1639,6 +1639,8 @@ function encodeBatch(
   const captures: string[] = [];
   const records: string[] = [];
   let last: Pick<WorldCommandAppend, "state" | "continuation"> | undefined;
+  /** Acts that completed an occurrence: each retires expired schedule rows, as it would alone. */
+  let completers = 0;
   for (const [index, act] of batch.entries()) {
     const { request, append, fences } = act;
     const { command, authorityDecision } = request;
@@ -1690,6 +1692,7 @@ function encodeBatch(
       rows.set(address, held?.put || held?.dropped ? { dropped: true } : {});
     }
     for (const put of changed.put) rows.set(JSON.stringify([put.table, put.key]), { put });
+    if (append.schedules?.done.length) completers += 1;
     for (const { scheduleId, idempotencyKey } of append.schedules?.done ?? []) {
       const occurrence = JSON.stringify([scheduleId, idempotencyKey]);
       const held = schedules.get(occurrence);
@@ -1721,6 +1724,7 @@ function encodeBatch(
             {
               done: written.flatMap(({ done }) => done ?? []),
               put: written.flatMap(({ put }) => put ?? []),
+              completers,
             },
           )}}`
     }}`,

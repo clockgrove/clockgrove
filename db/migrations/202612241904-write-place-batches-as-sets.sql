@@ -431,11 +431,13 @@ BEGIN
        OR jsonb_typeof(v_new->'rows'->'dropped') IS DISTINCT FROM 'array'
        OR jsonb_typeof(v_new->'schedules'->'done') IS DISTINCT FROM 'array'
        OR jsonb_typeof(v_new->'schedules'->'put') IS DISTINCT FROM 'array'
+       OR jsonb_typeof(v_new->'schedules'->'completers') IS DISTINCT FROM 'number'
        OR NOT v_new ? 'continuation'
        OR jsonb_typeof(v_new->'continuation') NOT IN ('null', 'object'))) THEN
     RAISE EXCEPTION 'malformed partition state' USING ERRCODE = '22023';
   END IF;
   IF jsonb_typeof(v_new) = 'object' THEN
+    PERFORM set_config('clockgrove.batch_retires_schedules', 'on', true);
     -- Occurrences the queue held before the batch leave it first, then the new or changed ones go in as
     -- the batch left them, so the pending indexes never see two live entries for one ID or tuple.
     UPDATE clockgrove.partition_schedules AS schedule
@@ -450,6 +452,10 @@ BEGIN
     IF v_matched <> jsonb_array_length(v_new->'schedules'->'done') THEN
       RAISE EXCEPTION 'schedule mutation names no pending occurrence' USING ERRCODE = 'CG011';
     END IF;
+    -- Each act that completed an occurrence retires as much as it would alone, whichever rows are left
+    -- to show it: one act's occurrence may be put or completed again by a later one.
+    PERFORM clockgrove.retire_expired_schedules(v_tenant, v_timeline, v_partition,
+      (v_new->'schedules'->>'completers')::integer);
     INSERT INTO clockgrove.partition_schedules AS schedule (
       tenant_id, world_id, timeline_id, partition_id, space_id, schedule_id, idempotency_key,
       owner_partition_id, due_at, priority, tie_break_key, kind, payload_version, catch_up_class,
@@ -1462,3 +1468,59 @@ ALTER POLICY decision_utility_inputs_writer ON clockgrove.decision_utility_input
 ALTER POLICY decision_cognition_reads_writer ON clockgrove.decision_cognition_reads WITH CHECK ((tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())) AND privacy_class = ANY ((SELECT clockgrove.runtime_privacy_classes())::text[]) AND (principal_id = clockgrove.runtime_principal_id()) AND (EXISTS ( SELECT 1
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = decision_cognition_reads.tenant_id) AND (decision.authority_decision_id = decision_cognition_reads.authority_decision_id) AND (decision.command_id = decision_cognition_reads.command_id) AND (decision.outcome = 'allow'::text) AND (decision.timeline_id = decision_cognition_reads.timeline_id) AND (((decision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
+
+-- A batch retires expired schedule rows for each of its acts that completed one, as each would alone.
+CREATE FUNCTION clockgrove.retire_expired_schedules(p_tenant text, p_timeline text, p_partition text, p_commands integer) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF NOT clockgrove.has_runtime_context(p_tenant) THEN
+    RAISE EXCEPTION 'schedule retirement needs its tenant''s context' USING ERRCODE = '42501';
+  END IF;
+  DELETE FROM clockgrove.partition_schedules
+   WHERE ctid = ANY (ARRAY(
+     SELECT candidate.ctid FROM clockgrove.partition_schedules AS candidate
+      WHERE candidate.tenant_id = p_tenant
+        AND candidate.timeline_id = p_timeline
+        AND candidate.partition_id = p_partition
+        AND candidate.status = 'done'
+        AND candidate.updated_at < statement_timestamp() - interval '90 days'
+      ORDER BY candidate.updated_at
+      LIMIT 100::bigint * greatest(p_commands, 0)
+      FOR UPDATE SKIP LOCKED
+   ));
+END;
+$$;
+
+REVOKE ALL ON FUNCTION clockgrove.retire_expired_schedules(p_tenant text, p_timeline text, p_partition text, p_commands integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.retire_expired_schedules(p_tenant text, p_timeline text, p_partition text, p_commands integer) TO clockgrove_runtime;
+
+CREATE OR REPLACE FUNCTION clockgrove.retire_done_schedules() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  part record;
+BEGIN
+  -- `commit_place_batch` retires for each of its commands itself: its statements write many commands' rows.
+  IF current_setting('clockgrove.batch_retires_schedules', true) = 'on' THEN RETURN NULL; END IF;
+  FOR part IN
+    SELECT DISTINCT tenant_id, timeline_id, partition_id FROM completed WHERE status = 'done'
+  LOOP
+    DELETE FROM clockgrove.partition_schedules
+     WHERE ctid = ANY (ARRAY(
+       SELECT candidate.ctid FROM clockgrove.partition_schedules AS candidate
+        WHERE candidate.tenant_id = part.tenant_id
+          AND candidate.timeline_id = part.timeline_id
+          AND candidate.partition_id = part.partition_id
+          AND candidate.status = 'done'
+          AND candidate.updated_at < statement_timestamp() - interval '90 days'
+        ORDER BY candidate.updated_at
+        LIMIT 100
+        FOR UPDATE SKIP LOCKED
+     ));
+  END LOOP;
+  RETURN NULL;
+END;
+$$;

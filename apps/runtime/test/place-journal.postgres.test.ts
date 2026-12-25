@@ -879,6 +879,7 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
     const world = await testWorld();
     const WALL = 1_700_000_000_000n;
     const clientActs = weather(world, "running", 10);
+    const AGED = 6000;
     /** The same acts and alarms through the place's memory, or through today's path. */
     const run = (fixture: DatabaseFixture, inPlace: boolean) =>
       withClient(fixture.environment, async (ownerClient) => {
@@ -886,6 +887,17 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         const generation = await claim(fixture, provisioned, "owner-a");
         const { target, route } = provisioned.partition;
         const scope = { ...target, spaceId: route.spaceId };
+        // Long-done occurrences: each command that completes one retires up to 100 of them, so more
+        // are kept here than all the commands can retire.
+        await truthOf(fixture)(
+          `INSERT INTO clockgrove.partition_schedules
+           SELECT (jsonb_populate_record(r, jsonb_build_object('status', 'done',
+                    'schedule_id', 'aged-' || lpad(n::text, 5, '0'), 'completed_by_command_id', 'aged',
+                    'updated_at', now() - interval '91 days' - n * interval '1 second'))).*
+             FROM (SELECT s AS r FROM clockgrove.partition_schedules s
+                    ORDER BY s.schedule_id LIMIT 1) AS one, generate_series(1, ${AGED}) AS n;
+           SELECT 'aged'`,
+        );
         const lone = new PostgreSqlWorldCommandJournal(ownerClient);
         await submit(provisioned, lone, {
           ...act(world, "running-policy", "SetClockPolicy", {
@@ -964,6 +976,7 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
             lone: statements.filter((text) => text.includes("begin_command")).length,
             rollbacks: statements.filter((text) => /^\s*ROLLBACK/iu.test(text)).length,
             acts: journal.actsWritten,
+            batches: journal.batchesWritten,
           };
         });
       });
@@ -984,6 +997,14 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         const rows = JSON.parse(await canonicalRows(truthOf(fixture)));
         const expected = JSON.parse(await canonicalRows(truthOf(expectedFixture)));
         expect(untimed(rows)).toBe(untimed(expected));
+        // Of the long-done occurrences some are left, and some batch retired for more than one act.
+        const aged = Number(
+          await truthOf(fixture)(
+            "SELECT count(*) FROM clockgrove.partition_schedules WHERE completed_by_command_id = 'aged'",
+          ),
+        );
+        expect(aged).toBeGreaterThan(0);
+        expect(AGED - aged).toBeGreaterThan(got.batches * 100);
       });
     });
   });

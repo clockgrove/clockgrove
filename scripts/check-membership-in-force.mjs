@@ -424,6 +424,9 @@ const SETTINGS = new Set([
   // Issue 270: the moderation retention functions' transaction-local exemption from the shadows',
   // case audit's and sanction journal's no-delete triggers.
   "clockgrove.moderation_retention",
+  // Issue 1968: `commit_place_batch` retires expired schedule rows for each act itself, not once a
+  // statement as `retire_done_schedules` does.
+  "clockgrove.batch_retires_schedules",
   // Issue 1968: `commit_place_batch` (SECURITY INVOKER) installs each of a batch's callers, as
   // `installAuthorization` does for a lone command from the same runtime role, so row security
   // checks what each caller may write, once per caller; and the world owner's ceiling and the graph
