@@ -116,7 +116,7 @@ const files = async (root, list) =>
     })),
   );
 
-/** Every committed scenario reference: file digest, bundle hash and each run's final state hash. */
+/** Every committed scenario reference: file digest, output hash and each run's final state hash. */
 async function scenarios(root) {
   const found = [];
   for (const pack of await deployableWorldPackDirectories(root)) {
@@ -132,7 +132,7 @@ async function scenarios(root) {
         scenario: name.slice(0, -".json".length),
         path: `${directory}/${name}`,
         digest: digest(bytes),
-        bundleHash: reference.bundleHash,
+        outputHash: reference.sha256,
         runs: reference.runs.map((run) => ({
           run: run.name,
           finalStateHash: run.finalStateHash,
