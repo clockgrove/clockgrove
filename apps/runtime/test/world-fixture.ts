@@ -411,6 +411,35 @@ const soakPack = {
   rewrites: {},
 } satisfies PackVariant;
 
+const wantsRewrites: PackVariant["rewrites"] = {
+  "actors/companion.json": (resource) => ({
+    ...(resource as object),
+    placement: {
+      coordinates: [15000n, 9000n],
+      space: { id: "fixture.neighborhood", version: 1 },
+    },
+  }),
+  "policies/behavior.json": (resource) => {
+    const behavior = resource as { policy: { utility: object } };
+    const wants = [
+      {
+        actorId: "fixture.keeper",
+        thingId: "fixture.snack-dish",
+        want: "look",
+        weight: 10000,
+      },
+    ];
+    return {
+      ...behavior,
+      policy: { ...behavior.policy, utility: { ...behavior.policy.utility, wants } },
+    };
+  },
+  "policies/relationship.json": (resource) => ({
+    ...(resource as object),
+    strangerTrust: 10000,
+  }),
+};
+
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   // Its memories are named like minted IDs, one like the genesis command's own.
   "mirror-room+lookalikes": {
@@ -456,33 +485,43 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   "fixture/reference+wants": {
     expectedSeedProjectionHash: "461d89257f4fd2b4dd45a99cd042c5ebc68a3afd2c8610caaf86fa80b2147288",
     base: "fixture/reference",
+    rewrites: wantsRewrites,
+  },
+  // The keeper also supposes that a dish that feeds is kept wherever it is dry, and says all it holds.
+  "fixture/reference+guesses": {
+    expectedSeedProjectionHash: "461d89257f4fd2b4dd45a99cd042c5ebc68a3afd2c8610caaf86fa80b2147288",
+    base: "fixture/reference",
     rewrites: {
-      "actors/companion.json": (resource) => ({
+      ...wantsRewrites,
+      "policies/belief.json": (resource) => ({
         ...(resource as object),
-        placement: {
-          coordinates: [15000n, 9000n],
-          space: { id: "fixture.neighborhood", version: 1 },
-        },
-      }),
-      "policies/behavior.json": (resource) => {
-        const behavior = resource as { policy: { utility: object } };
-        const wants = [
+        guesses: [
           {
-            actorId: "fixture.keeper",
-            thingId: "fixture.snack-dish",
-            want: "look",
-            weight: 10000,
+            id: "kept-in-the-dry",
+            actorIds: ["fixture.keeper"],
+            when: [
+              { relation: "relieves-hunger", subjectId: "fixture.snack-dish" },
+              { relation: "shelters", subjectId: { any: "place" } },
+            ],
+            conclude: {
+              relation: "is-at",
+              subjectId: "fixture.snack-dish",
+              placeId: { any: "place" },
+            },
+            confidence: 6000,
           },
-        ];
-        return {
-          ...behavior,
-          policy: { ...behavior.policy, utility: { ...behavior.policy.utility, wants } },
-        };
-      },
-      "policies/relationship.json": (resource) => ({
-        ...(resource as object),
-        strangerTrust: 10000,
+        ],
       }),
+      "policies/disclosure.json": (resource) => ({
+        ...(resource as object),
+        actors: [{ actorId: "fixture.keeper", withhold: [] }],
+      }),
+      "policies/relationship.json": (resource) => {
+        const relationship = resource as { evidence: { presence: object } };
+        const presence = { ...relationship.evidence.presence, trust: 0 };
+        const evidence = { ...relationship.evidence, presence };
+        return { ...relationship, evidence, strangerTrust: 10000 };
+      },
     },
   },
   "fixture/reference+soak": soakPack,

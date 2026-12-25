@@ -205,7 +205,8 @@ export function consolidationCandidates(
   const beliefs = manifest.items
     .filter((item) => item.kind === "belief")
     .map((item) => payloadOf<BeliefRevisedPayload>(payloads, item))
-    .filter((belief) => REVISABLE.includes(belief.status))
+    // Only rules make, raise or end a guess: no model is asked about one.
+    .filter((belief) => REVISABLE.includes(belief.status) && belief.guess === undefined)
     .sort((left, right) => compare(left.beliefId, right.beliefId));
   const candidates: ConsolidationCandidate[] = [];
   for (const item of manifest.items) {

@@ -8,8 +8,10 @@ import {
   decodeDeedPolicy,
   decodeDisclosurePolicy,
   decodeExternalObservationPolicy,
+  decodeGuessRules,
   decodeOpaqueId,
   EXTERNAL_OBSERVATION_POLICY_TYPE,
+  GUESS_PARTS,
   MAX_DOCUMENT_OCTETS,
   type SimTimeMs,
 } from "@clockgrove/contracts";
@@ -494,6 +496,30 @@ const BELIEF_POLICY_BASIS_POINTS = [
   "assumedFreshness",
 ];
 
+/** Everyone and everything a rule names must be the pack's. */
+function checkGuesses(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+  try {
+    decodeGuessRules(value, loc).forEach((rule, index) => {
+      const known = (id: unknown, path: string) => {
+        if (typeof id === "string" && !actorIds.has(id))
+          fail("INVALID_POLICY", `${loc}[${index}].${path}`, "unknown object");
+      };
+      rule.actorIds.forEach((id, at) => {
+        known(id, `actorIds[${at}]`);
+      });
+      for (const part of GUESS_PARTS)
+        rule.when.forEach((premise, at) => {
+          known(premise[part], `when[${at}].${part}`);
+        });
+      known(rule.conclude.subjectId, "conclude.subjectId");
+      known(rule.conclude.placeId, "conclude.placeId");
+    });
+  } catch (error) {
+    if (!(error instanceof ContractDecodeError)) throw error;
+    fail("INVALID_POLICY", error.path, error.message);
+  }
+}
+
 /** Validation only: structural. The kernel's `decodeBeliefPolicy` decodes it at use. */
 function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
   const record = exact(
@@ -506,12 +532,13 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
       "bindingLifetime",
       ...BELIEF_POLICY_BASIS_POINTS,
     ],
-    ["policyShadowSampleBp"],
+    ["policyShadowSampleBp", "guesses"],
     loc,
     "INVALID_POLICY",
   );
   const bad = (field: string, message: string) =>
     fail("INVALID_POLICY", `${loc}.${field}`, message);
+  if (record.guesses !== undefined) checkGuesses(record.guesses, actorIds, `${loc}.guesses`);
   if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
   if (record.learning !== "on" && record.learning !== "off")
     bad("learning", 'expected "on" or "off"');
