@@ -156,6 +156,15 @@ export const plotsFamily: VisitorFamily<"plots"> = {
       allowed(action) ? [offer(told, says, VISITOR_COMMONS, { action })] : [];
     const quantityOf = (objectId: string | undefined) =>
       state.entities.find((entry) => entry.objectId === objectId)?.resource?.quantity ?? 0;
+    // Whoever may be asked to help: the other visitors here, and the growers this one can name.
+    const others = [
+      ...people
+        .filter(({ id }) => id !== personaId)
+        .map(({ id, name }) => ({ id, name, helperId: id })),
+      ...things
+        .filter(({ entity }) => entity.needs)
+        .map(({ id, name, objectId }) => ({ id, name, helperId: String(objectId) })),
+    ];
     return (behavior.plots?.entries ?? []).flatMap((plot) => {
       const { id: plotId, name } = plot;
       const some = (
@@ -180,7 +189,11 @@ export const plotsFamily: VisitorFamily<"plots"> = {
       };
       const simple = (kind: "plot-claim" | "plot-clear" | "plot-plant", says: string) =>
         open({ kind, plotId }, `${says} ${name}`, { kind, plotId });
-      const helpers = state.plots?.find((entry) => entry.plotId === plotId)?.helpers ?? [];
+      const cursor = state.plots?.find((entry) => entry.plotId === plotId);
+      const helpers = [
+        ...(cursor?.helpers ?? []).map((helper) => helper.personaId),
+        ...(cursor?.grants ?? []).map((grant) => String(grant.actorId)),
+      ];
       return [
         ...simple("plot-claim", "claim"),
         ...some(
@@ -207,10 +220,13 @@ export const plotsFamily: VisitorFamily<"plots"> = {
               )
             : [];
         }),
-        ...people
-          .filter(({ id }) => id !== personaId)
-          .flatMap(({ id, name: person }) => [
-            ...(allowed({ kind: "plot-allow", plotId, personaId: id, uses: PLOT_USES })
+        ...others.flatMap(({ id, name: person, helperId }) => {
+          // A grower is asked only for what it is willing to do.
+          const willing = PLOT_USES.filter((use) =>
+            allowed({ kind: "plot-allow", plotId, personaId: id, uses: [use] }),
+          );
+          return [
+            ...(willing.length > 0
               ? [
                   offer(
                     { kind: "plot-allow", plotId, personaId: id },
@@ -220,8 +236,8 @@ export const plotsFamily: VisitorFamily<"plots"> = {
                     {
                       uses: {
                         kind: "some",
-                        says: `which of ${PLOT_USES.join(", ")} they may do`,
-                        of: PLOT_USES.map((use) => ({
+                        says: `which of ${willing.join(", ")} they may do`,
+                        of: willing.map((use) => ({
                           value: use,
                           asks: `By the action, may ${person} ${use} there?`,
                         })),
@@ -230,14 +246,15 @@ export const plotsFamily: VisitorFamily<"plots"> = {
                   ),
                 ]
               : []),
-            ...(helpers.some((helper) => helper.personaId === id)
+            ...(helpers.includes(helperId)
               ? open(
                   { kind: "plot-allow", plotId, personaId: id, uses: [] },
                   `stop letting ${person} help with ${name}`,
                   { kind: "plot-allow", plotId, personaId: id, uses: "" },
                 )
               : []),
-          ]),
+          ];
+        }),
       ];
     });
   },

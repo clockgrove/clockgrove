@@ -5,6 +5,7 @@ import {
   resolveVisitorParty,
   type VisitorTradeAction,
 } from "@clockgrove/kernel";
+import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
@@ -38,6 +39,16 @@ function tradeField(field: string, value: unknown): boolean {
   return typeof value === "string";
 }
 
+/** The visitor as the trade rules read them, naming a grower by the handle they know it by. */
+function visitorInTrade(act: VisitorAct) {
+  const { policy, current, personaId, spaceId } = act;
+  return {
+    personaId,
+    spaceId,
+    partyOf: (operand: string) => resolveVisitorParty(policy, current, act, operand),
+  };
+}
+
 export const tradesFamily: VisitorFamily<"trades"> = {
   id: "trades",
   commands: [VISITOR_COMMONS],
@@ -53,9 +64,13 @@ export const tradesFamily: VisitorFamily<"trades"> = {
   },
   offers({ act, behavior, state, things, people, personaId }) {
     if (!behavior.trading || !state.trades) return [];
-    const names = new Map([...things, ...people].map(({ id, name }) => [id, name]));
+    const visitor = visitorInTrade(act);
+    const names = new Map([
+      ...things.map(({ objectId, name }) => [String(objectId), name] as const),
+      ...people.map(({ id, name }) => [id, name] as const),
+    ]);
     const open = (action: VisitorTradeAction, says: string) =>
-      decideVisitorTrade(behavior, state, act, action).ok
+      decideVisitorTrade(behavior, state, visitor, action).ok
         ? [offer(action, says, VISITOR_COMMONS, { action })]
         : [];
     const held = (kind: "food" | "water") => {
@@ -63,10 +78,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
       return state.entities.find(({ objectId }) => objectId === holder?.objectId)?.resource
         ?.quantity;
     };
-    const partners = [
-      ...things.filter(({ id, objectId, entity }) => entity.needs && id === String(objectId)),
-      ...people,
-    ];
+    const partners = [...things.filter(({ entity }) => entity.needs), ...people];
     return [
       ...partners.flatMap(({ id, name }) =>
         (["food", "water"] as const).flatMap((give) => {
@@ -74,7 +86,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
           const some = { kind: "trade-offer", to: id, give, want } as const;
           const one = { ...some, giveQuantity: 1, wantQuantity: 1 };
           // Who may trade with whom does not turn on the amounts, except what one has to give.
-          if (!decideVisitorTrade(behavior, state, act, one).ok) return [];
+          if (!decideVisitorTrade(behavior, state, visitor, one).ok) return [];
           return [
             offer(
               some,
@@ -99,12 +111,14 @@ export const tradesFamily: VisitorFamily<"trades"> = {
         }),
       ),
       ...state.trades.flatMap((trade) => {
-        if (!isVisitorTradeOffer(trade)) return [];
         const { tradeId, give, want } = trade;
         const goods = `${give.quantity} ${give.kind} for ${want.quantity} ${want.kind}`;
-        if (trade.personaId === personaId)
+        const byVisitor = isVisitorTradeOffer(trade);
+        if (byVisitor && trade.personaId === personaId)
           return open({ kind: "trade-withdraw", tradeId }, `withdraw your offer of ${goods}`);
-        const from = names.get(trade.personaId) ?? "another visitor";
+        const from = byVisitor
+          ? (names.get(trade.personaId) ?? "another visitor")
+          : (names.get(trade.actorId) ?? "a grower");
         return [
           ...open({ kind: "trade-accept", tradeId }, `accept the offer of ${goods} from ${from}`),
           ...open({ kind: "trade-decline", tradeId }, `decline the offer of ${goods} from ${from}`),
@@ -116,16 +130,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
   run: (act, { commons }) =>
     recordFact(
       act,
-      decideVisitorTrade(
-        act.behavior.policy,
-        act.state,
-        {
-          personaId: act.personaId,
-          spaceId: act.spaceId,
-          partyOf: (operand) => resolveVisitorParty(act.policy, act.current, act, operand),
-        },
-        commons,
-      ),
+      decideVisitorTrade(act.behavior.policy, act.state, visitorInTrade(act), commons),
     ),
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
