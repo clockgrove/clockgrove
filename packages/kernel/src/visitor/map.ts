@@ -73,6 +73,8 @@ export interface VisitorMap {
       readonly transcript?: string;
       readonly description?: string;
       readonly assetId?: string;
+      /** The file the pack carries for `assetId`, for the host's media desk; never in an event. */
+      readonly file?: string;
       readonly playerId?: string;
       /** Absent, a photograph or film needs light and a recording doesn't. */
       readonly needsLight?: boolean;
