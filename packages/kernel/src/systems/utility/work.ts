@@ -94,7 +94,7 @@ export function workRest(policy: WorldBehaviorPolicy, work: WorkPolicy, time: bi
 /**
  * What a resident could do at `time`, most needed first ([work](../../../../domain/docs/work.md)).
  * Every option is one the world's ordinary rules would allow it where the work is. It reads no
- * random stream and asks no model.
+ * random stream and asks no model. `walkable` says whether the actor could walk to where an option is.
  */
 export function workOptions(
   state: WorldState,
@@ -102,6 +102,7 @@ export function workOptions(
   position: readonly bigint[],
   time: SimTimeMs,
   policy: WorldBehaviorPolicy,
+  walkable: (action: RoutineAction, target: WorldEntity) => boolean,
 ): readonly WorkOption[] {
   const work = policy.utility?.work;
   const resident = workResident(policy, actor.objectId);
@@ -113,7 +114,8 @@ export function workOptions(
   const options: WorkOption[] = [];
   /**
    * Adds the option when the ordinary checks would pass for the actor standing at its target, and
-   * says whether it did.
+   * says whether it did and the actor could get there. One it cannot walk to stays in the list, for
+   * the scorer to record as unreachable.
    */
   const add = (
     kind: RoutineAction["kind"],
@@ -147,17 +149,12 @@ export function workOptions(
     };
     if (ordinaryRefusal(policy, standing, command.type, command.payload, actor.objectId))
       return false;
-    options.push({
-      action: Object.freeze({
-        kind,
-        ...(target === undefined ? {} : { targetObjectId: target.objectId }),
-      }),
-      target,
-      need,
-      inPlace,
-      command,
+    const action: RoutineAction = Object.freeze({
+      kind,
+      ...(target === undefined ? {} : { targetObjectId: target.objectId }),
     });
-    return true;
+    options.push({ action, target, need, inPlace, command });
+    return inPlace || walkable(action, target);
   };
   const can = carriedHolder(state, actor.objectId, "water");
   const basket = carriedHolder(state, actor.objectId, "food");
@@ -247,8 +244,8 @@ export function workOptions(
     });
   }
   /**
-   * Fills its can at the nearest well or barrel it may draw from, when it is half empty or more, or
-   * when an offer it would take waits for the water to pay it.
+   * Fills its can at the nearest well or barrel it may draw from and can get to, when it is half empty
+   * or more, or when an offer it would take waits for the water to pay it.
    */
   function drawWater(): void {
     const water = policy.plots?.water;

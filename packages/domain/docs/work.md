@@ -49,6 +49,8 @@ an ordinary command, so every rule for that command holds and a task it would re
 On a visitor's plot a need counts half, so its own plot comes first. There it uses the plot's own can
 and basket.
 
+It draws at the nearest source that holds water, that the draw's own rules allow and that it can walk to.
+
 ## Trading
 
 - It accepts an offer when what it gets is worth at least what it pays, and it can pay from what it

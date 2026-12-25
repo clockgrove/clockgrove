@@ -261,6 +261,23 @@ it("offers a visitor only what it can keep to: within its reserve, its space and
   const next = chosen(shut as WorldState, SORREL, drawing);
   expect(next).toMatchObject({ type: "water.draw" });
   expect(next!.payload.sourceObjectId).not.toBe(nearest);
+  // So is one too broad to walk up to, seen from beyond its reach.
+  const far = wells.entities.find((item) => item.objectId === SORREL)!;
+  const walking = change(wells, SORREL, {
+    pose: { ...far.pose, coordinates: [28_000n, 9_000n] },
+  }) as WorldState;
+  const walkedTo = (now: WorldState) => {
+    const actor = now.entities.find((item) => item.objectId === SORREL)!;
+    const command = "command" as CommandId;
+    return scoreUtility(now, actor, now.simulationTime, drawing, command).trace.selectedAction;
+  };
+  const near = walkedTo(walking);
+  expect(near.kind).toBe("draw-water");
+  const broad = walkedTo(
+    change(walking, near.targetObjectId!, { blockingRadius: 100n }) as WorldState,
+  );
+  expect(broad.kind).toBe("draw-water");
+  expect(broad.targetObjectId).not.toBe(near.targetObjectId);
   expect(chosen(asked(4), SORREL, drawing)?.type).toBe("trade.accept");
   expect(chosen(six(state, []), SORREL, drawing)?.type).toBe("trade.offer");
 
