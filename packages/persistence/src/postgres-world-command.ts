@@ -245,7 +245,7 @@ function decodeStoredPartitionState(
  * Encodes `append` for `append_command`; `held` gives the world's rows as stored before the act, read
  * only when the act does not name the rows it changed.
  */
-export function encodeAppend(
+function encodeAppend(
   request: JournalExecuteRequest,
   append: WorldCommandAppend,
   held: () => readonly EncodedStateRow[],

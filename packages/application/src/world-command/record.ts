@@ -22,7 +22,11 @@ import type {
   JournalEventDraft,
   JournalExecuteRequest,
 } from "../journal.js";
-import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
+import {
+  computePayloadHash,
+  sealKernelPayload,
+  verifyJournalRequest,
+} from "../journal-verification.js";
 import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
@@ -278,11 +282,10 @@ export function draftOf(
 ): JournalEventDraft {
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
-  const payload = {
-    kernelEvent: encodeCanonicalNode(event),
+  const { payload, hash } = sealKernelPayload(event, {
     ...(event.type === "lifecycle.died" ? { lifecycleActorId: event.payload.objectId } : {}),
     ...(event.type === "rule.authored" ? { ruleId: event.payload.ruleId } : {}),
-  };
+  });
   let causationId: JournalEventDraft["causationId"] =
     firing?.perceivedEventId && decodeOpaqueId(firing.perceivedEventId, "CausationId");
   if (event.type === "social.demonstrated") {
@@ -323,7 +326,7 @@ export function draftOf(
     ...(firing && { ruleFiringId: firing.id }),
     policyVersions: event.policyVersions,
     privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-    payloadHash: computePayloadHash(payload),
+    payloadHash: hash,
     payload,
   };
 }

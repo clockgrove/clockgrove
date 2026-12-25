@@ -5072,7 +5072,15 @@ export async function hintPerceivers(
  * In-flight activation hint passes per world timeline in this isolate, with the event types still
  * to hint. An entry older than one pass deadline is stale and never blocks a hint.
  */
-const activationHints = new Map<string, { types: Set<string>; passStartedAt: number }>();
+const activationHints = new Map<
+  string,
+  { types: Set<string>; passStartedAt: number; wake?: () => void }
+>();
+/**
+ * How long a hint's connection waits for the next commit. Decision (issue 1968): 1 s, as a place's
+ * write connection does, so a busy place does not sign in to the database at every batch.
+ */
+const HINT_CONNECTION_LINGER_MS = 1_000;
 
 /**
  * Post-commit wake for the actors whose enabled subscription or threshold names an event type the
@@ -5080,7 +5088,8 @@ const activationHints = new Map<string, { types: Set<string>; passStartedAt: num
  * and asks each actor's owner for a prompt check; the owner reads the journal itself. It is
  * scheduled with `waitUntil` and never awaited. A lost or failed hint costs latency only: the
  * actor's quiet poll still reads the journal. Hints coalesce per world timeline: a commit during a
- * running pass adds its event types to one more pass instead of another connection. A failed pass
+ * running pass, or within a second after it, adds its event types to one more pass on the same
+ * connection. A failed pass
  * logs `activation_hint_failed`; one more pass, if a commit asked for it, also retries the failed
  * pass's types, as the world-reactions hint does. A timed-out pass ends the loop.
  */
@@ -5097,20 +5106,21 @@ export function activationHintNotifier(
       const running = activationHints.get(key);
       if (running !== undefined && now() - running.passStartedAt < HINT_PASS_DEADLINE_MS) {
         for (const type of types) running.types.add(type);
+        running.wake?.();
         return;
       }
-      const entry = { types: new Set(types), passStartedAt: now() };
+      const entry: { types: Set<string>; passStartedAt: number; wake?: () => void } = {
+        types: new Set(types),
+        passStartedAt: now(),
+      };
       activationHints.set(key, entry);
       const authorization: RuntimeAuthorizationContext = {
         tenantId: first.tenantId,
         principalId: decodeOpaqueId(`system:world:${first.worldId}`, "PrincipalId"),
         privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       };
-      const pass = async (eventTypes: readonly string[]) => {
-        const actors = await withHyperdrivePostgreSqlClient(
-          env.HYPERDRIVE?.connectionString ?? "",
-          (client) => activationEventSubscribers(client, authorization, first, eventTypes),
-        );
+      const pass = async (client: PostgreSqlClient, eventTypes: readonly string[]) => {
+        const actors = await activationEventSubscribers(client, authorization, first, eventTypes);
         await Promise.allSettled(
           actors.map(async ({ actorId, spaceId }) => {
             const route = await runtimeRouteName(
@@ -5130,19 +5140,40 @@ export function activationHintNotifier(
       const hint = async () => {
         const logger = runtimeLogger(env);
         let timer: ReturnType<typeof setTimeout> | undefined;
+        const pending = () => entry.types.size > 0 && activationHints.get(key) === entry;
         try {
-          while (entry.types.size > 0 && activationHints.get(key) === entry) {
-            const eventTypes = [...entry.types];
-            entry.types.clear();
-            entry.passStartedAt = now();
-            const deadline = new Promise<never>((_, reject) => {
+          while (pending()) {
+            let eventTypes: readonly string[] = [];
+            const overdue = Promise.withResolvers<never>();
+            /** Starts a pass over the types asked for so far, with its own deadline. */
+            const start = () => {
+              eventTypes = [...entry.types];
+              entry.types.clear();
+              entry.passStartedAt = now();
+              clearTimeout(timer);
               timer = setTimeout(
-                () => reject(Object.assign(new Error("hint deadline"), { code: "ETIMEDOUT" })),
+                () =>
+                  overdue.reject(Object.assign(new Error("hint deadline"), { code: "ETIMEDOUT" })),
                 HINT_PASS_DEADLINE_MS,
               );
-            });
+            };
+            start();
             try {
-              await Promise.race([pass(eventTypes), deadline]);
+              await Promise.race([
+                withHyperdrivePostgreSqlClient(
+                  env.HYPERDRIVE?.connectionString ?? "",
+                  async (client) => {
+                    for (;;) {
+                      await pass(client, eventTypes);
+                      clearTimeout(timer);
+                      if (!pending()) await nextHint(entry);
+                      if (!pending()) return;
+                      start();
+                    }
+                  },
+                ),
+                overdue.promise,
+              ]);
             } catch (error) {
               logActivationHintFailure(
                 logger,
@@ -5165,6 +5196,18 @@ export function activationHintNotifier(
       waitUntil(hint());
     },
   };
+}
+
+/** Waits for a commit to ask for another pass, at most `HINT_CONNECTION_LINGER_MS`. */
+async function nextHint(entry: { passStartedAt: number; wake?: () => void }): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const timer = setTimeout(resolve, HINT_CONNECTION_LINGER_MS);
+  // Waiting is no pass that may have hung.
+  entry.passStartedAt = now();
+  entry.wake = resolve;
+  await promise;
+  clearTimeout(timer);
+  delete entry.wake;
 }
 
 /** Death batches settle their perception cursor before durable disposition. */

@@ -425,6 +425,8 @@ export interface LiveRows<TState> {
   readonly stage: (next: TState) => StagedRows;
   /** The place an act on `seeds` runs on, or `undefined` (or a `whole` place) for the whole state. */
   readonly place?: (seeds: PlaceSeeds) => LivePlace<TState> | undefined;
+  /** The live state as it stands, to read whole after it has moved on; without it, `state` is read. */
+  readonly version?: () => { readonly state: () => TState };
   /** The report of an act that read the whole state and was refused before it wrote anything. */
   readonly wholeRead?: () => RowAccessReport;
 }

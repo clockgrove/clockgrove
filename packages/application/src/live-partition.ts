@@ -10,9 +10,10 @@ import {
   type WorldHold,
   type WorldVersion,
 } from "@clockgrove/kernel";
-import { encodeCanonicalNode } from "./canonical-node.js";
+import { type CanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import {
   type EncodedPartitionState,
+  type EncodedStateRow,
   encodePartitionRows,
   encodePartitionState,
   encodeStateDocument,
@@ -28,6 +29,19 @@ export interface LivePartitionCommit {
 }
 
 type Beside = Omit<PartitionStateDocument, "state">;
+
+/** A changed row, encoded when first read: a batch stores only the last of a row's changes. */
+function putRow(table: string, key: string, row: unknown): EncodedStateRow {
+  let value: CanonicalNode | undefined;
+  return {
+    table,
+    key,
+    get value() {
+      value ??= encodeCanonicalNode(row);
+      return value;
+    },
+  };
+}
 
 /**
  * One partition its owner keeps in memory between acts, with its world live (issue 1964): the kernel
@@ -123,7 +137,7 @@ export class LivePartition {
 
   /**
    * The partition as stored after the act: with `unmoved`, its world as the act found it. Encodes the
-   * header and the changed rows, and hashes the header.
+   * changed rows, and the header when its document is first read.
    */
   encode(beside: Beside, unmoved = false): LivePartitionCommit {
     const world = this.#world;
@@ -136,21 +150,29 @@ export class LivePartition {
     const changed = this.changes().filter(({ table }) => table !== WORLD_HEADER_TABLE);
     const version = world.version();
     const { revision, simulationTime } = world.current;
+    const stored = encodeStateDocument(world.physicalHeader, beside);
     let rows: EncodedPartitionState["rows"] | undefined;
     return {
       state: {
         revision,
         simulationTime,
-        ...encodeStateDocument(world.physicalHeader, beside),
+        documentVersion: stored.documentVersion,
+        get document() {
+          return stored.document;
+        },
+        get documentHash() {
+          return stored.documentHash;
+        },
         stateHash: world.stateHash,
         get rows() {
           rows ??= encodePartitionRows(version.state()).rows;
           return rows;
         },
+        schedules: stored.schedules,
       },
       rowChanges: {
         put: changed.flatMap(({ table, key, after }) =>
-          after === undefined ? [] : [{ table, key, value: encodeCanonicalNode(after) }],
+          after === undefined ? [] : [putRow(table, key, after)],
         ),
         removed: changed.flatMap(({ table, key, after }) =>
           after === undefined ? [{ table, key }] : [],

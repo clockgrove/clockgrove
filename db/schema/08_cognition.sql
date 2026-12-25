@@ -2008,7 +2008,7 @@ ALTER TABLE clockgrove.decision_cognition_reads ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY decision_cognition_reads_reader ON clockgrove.decision_cognition_reads FOR SELECT USING ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (timeline_id, partition_id) IN (SELECT r.timeline_id, r.partition_id FROM clockgrove.runtime_private_partitions() r)));
 
-CREATE POLICY decision_cognition_reads_writer ON clockgrove.decision_cognition_reads FOR INSERT WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (EXISTS ( SELECT 1
+CREATE POLICY decision_cognition_reads_writer ON clockgrove.decision_cognition_reads FOR INSERT WITH CHECK ((tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())) AND privacy_class = ANY ((SELECT clockgrove.runtime_privacy_classes())::text[]) AND (principal_id = clockgrove.runtime_principal_id()) AND (EXISTS ( SELECT 1
    FROM clockgrove.authority_decisions decision
   WHERE ((decision.tenant_id = decision_cognition_reads.tenant_id) AND (decision.authority_decision_id = decision_cognition_reads.authority_decision_id) AND (decision.command_id = decision_cognition_reads.command_id) AND (decision.outcome = 'allow'::text) AND (decision.timeline_id = decision_cognition_reads.timeline_id) AND (((decision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))))));
 
@@ -2853,7 +2853,8 @@ GRANT SELECT,INSERT ON clockgrove.decision_utility_inputs TO clockgrove_runtime;
 CREATE POLICY decision_utility_inputs_reader ON clockgrove.decision_utility_inputs FOR SELECT USING
  (clockgrove.runtime_can_access(tenant_id,'private_cognition') AND (timeline_id, partition_id) IN (SELECT r.timeline_id, r.partition_id FROM clockgrove.runtime_private_partitions() r));
 CREATE POLICY decision_utility_inputs_writer ON clockgrove.decision_utility_inputs FOR INSERT WITH CHECK
- (clockgrove.runtime_can_access(tenant_id,'private_cognition') AND principal_id=clockgrove.runtime_principal_id()
+ (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.runtime_can_access(clockgrove.runtime_tenant_id(),'private_cognition'))
+  AND principal_id=clockgrove.runtime_principal_id()
   AND EXISTS (SELECT 1 FROM clockgrove.authority_decisions a
     WHERE (a.tenant_id,a.command_id,a.authority_decision_id,a.timeline_id) =
       (decision_utility_inputs.tenant_id,decision_utility_inputs.command_id,decision_utility_inputs.authority_decision_id,decision_utility_inputs.timeline_id)

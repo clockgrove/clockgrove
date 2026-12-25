@@ -655,6 +655,7 @@ export function executeWorldKernel(
             },
             holds: (state: WorldState): boolean =>
               typeof live.holds === "function" ? live.holds(state) : state === live.state,
+            ...(typeof live.version === "function" ? { version: () => live.version!() } : {}),
             stage: (next: WorldState): StagedRows => hold(live.stage(next)),
             ...(placeOf === undefined
               ? {}
@@ -794,7 +795,7 @@ export function executeWorldKernel(
       evidenceDrafts: result.evidenceDrafts,
       updatedRandomState: result.updatedRandomState,
       state: onPlace ? (undefined as unknown as WorldState) : result.state,
-      ...(result.access === undefined ? {} : { access: readBefore(tried, result.access) }),
+      ...("access" in result ? { access: undefined as unknown as RowAccessReport } : {}),
       ...(extra.utilityDecisions ? { utilityDecisions: extra.utilityDecisions } : {}),
       ...(extra.utilityInputs ? { utilityInputs: extra.utilityInputs } : {}),
       schedules: extra.schedules,
@@ -809,8 +810,10 @@ export function executeWorldKernel(
               timelineId: from.timelineId,
               partitionId: from.partitionId,
               inputIdentity: extra.inputIdentity,
+              // A trial leaves the live rows as they were, so its own state says where it stopped.
               stateIdentity: continuationIdentity(
-                live?.fingerprint ?? worldFingerprint(result.state),
+                (given?.trial === true ? undefined : live?.fingerprint) ??
+                  worldFingerprint(result.state),
                 extra.schedules,
               ),
               commandId: (input.input as { command: WorldCommand }).command.commandId,
@@ -823,15 +826,21 @@ export function executeWorldKernel(
             }),
           }),
     };
+    const access =
+      "access" in result
+        ? { access: () => readBefore(tried, result.access as RowAccessReport) }
+        : ({} as Readonly<Record<string, never>>);
     const built: WorldKernelOutcome = Object.freeze({
       ok: true,
       result: onPlace
         ? lazily<WorldKernelResult>(
             fields as WorldKernelResult,
-            { state: () => result.state, projectionDelta: () => result.projectionDelta },
+            { ...access, state: () => result.state, projectionDelta: () => result.projectionDelta },
             { place: placeBefore as WorldState },
           )
-        : Object.freeze(fields),
+        : "access" in result
+          ? lazily<WorldKernelResult>(fields as WorldKernelResult, access)
+          : Object.freeze(fields),
     });
     if (onPlace && checked) {
       const whole = onWhole();

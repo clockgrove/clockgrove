@@ -23,9 +23,10 @@ export interface RowSteps {
 /** Told of each row placed: its value before and after, `undefined` for an absent row. */
 export type RowObserver = (table: string, key: string, before: unknown, after: unknown) => void;
 
+/** A row as placed; its digest is taken once, when a fingerprint or a comparison first asks. */
 interface Row {
   readonly value: unknown;
-  readonly digest: bigint;
+  digest: bigint | undefined;
 }
 
 interface Undo {
@@ -82,6 +83,11 @@ class AddressMap<T> {
     keys.set(key, value);
   }
 
+  delete(table: string, key: string): void {
+    const keys = this.#tables.get(table);
+    if (keys?.delete(key) && keys.size === 0) this.#tables.delete(table);
+  }
+
   *addresses(): Generator<RowAddress> {
     for (const [table, keys] of this.#tables) for (const key of keys.keys()) yield [table, key];
   }
@@ -110,18 +116,22 @@ export interface RowHold {
   readonly undo: (restored?: (rows: readonly RowChange[]) => void) => void;
 }
 
-/** A report whose reads are listed, sorted, the first time someone asks for them. */
-export function accessReport(
+/** A report whose reads and writes are each listed, sorted, the first time someone asks for them. */
+function accessReport(
   reads: () => Iterable<RowAddress>,
-  writes: readonly RowAddress[],
+  writes: () => Iterable<RowAddress>,
 ): RowAccessReport {
   let listed: readonly RowAddress[] | undefined;
+  let changed: readonly RowAddress[] | undefined;
   return Object.freeze({
     get reads() {
       listed ??= sortAddresses(reads());
       return listed;
     },
-    writes,
+    get writes() {
+      changed ??= sortAddresses(writes());
+      return changed;
+    },
   });
 }
 
@@ -131,11 +141,14 @@ export function readBefore(
   report: RowAccessReport,
 ): RowAccessReport {
   if (tried === undefined) return report;
-  return accessReport(() => {
-    const seen = new AddressMap<true>();
-    for (const [table, key] of [...tried.reads, ...report.reads]) seen.set(table, key, true);
-    return seen.addresses();
-  }, report.writes);
+  return accessReport(
+    () => {
+      const seen = new AddressMap<true>();
+      for (const [table, key] of [...tried.reads, ...report.reads]) seen.set(table, key, true);
+      return seen.addresses();
+    },
+    () => report.writes,
+  );
 }
 
 type HeldRows = AddressMap<{ readonly before: Row | undefined }>;
@@ -150,14 +163,18 @@ function sortAddresses(addresses: Iterable<RowAddress>): readonly RowAddress[] {
 
 /**
  * The live rows of one world: named tables of values keyed by id, with a running fingerprint. All
- * reads and writes go through a transaction, which records them, keeps an undo log, and hashes
- * only the rows it writes. Building a store and listing its rows are whole-state operations.
+ * reads and writes go through a transaction, which records them and keeps an undo log. Only rows
+ * written since are hashed for the next fingerprint. Building a store and listing its rows are whole-state operations.
  */
 export class RowStore {
   readonly #tables = new Map<string, Map<string, Row>>();
   /** The open holds, outermost first; each has the earlier value of every row written since it. */
   readonly #holds: HeldRows[] = [];
+  /** The digests of every row but the `#unsummed` ones. */
   #sum = 0n;
+  /** Rows placed since the sum was last whole. A row an act writes and the next replaces, as each
+   * act does the header, is never hashed. */
+  readonly #unsummed = new AddressMap<true>();
   #open: RowTransaction | undefined;
   #observer: RowObserver | undefined;
   #reads = 0;
@@ -168,7 +185,7 @@ export class RowStore {
   #broken = false;
 
   /**
-   * A store holding `rows`; hashes each one. A repeated address is refused. `observer` is told of
+   * A store holding `rows`, each hashed when a fingerprint first needs it. A repeated address is refused. `observer` is told of
    * every row placed, by building, a write or a rollback, so an index kept beside it stays exact.
    */
   static from(
@@ -181,9 +198,8 @@ export class RowStore {
       const rowsOf = store.#table(name(table, "table"));
       if (rowsOf.has(name(key, "key"))) throw new RowStoreError("repeated row address");
       if (value === undefined) throw new RowStoreError("a row value must not be undefined");
-      const row = store.#row(table, key, value);
-      rowsOf.set(key, row);
-      store.#sum = (store.#sum + row.digest) % FINGERPRINT_MODULUS;
+      rowsOf.set(key, { value, digest: undefined });
+      store.#unsummed.set(table, key, true);
       observer?.(table, key, undefined, value);
     }
     return store;
@@ -191,12 +207,13 @@ export class RowStore {
 
   /**
    * A store of its own holding the same rows, for another owner to change. The rows are values and
-   * their digests are kept, so nothing is hashed again. `observer` is told of every row.
+   * their digests are kept, so no row is hashed twice. `observer` is told of every row.
    */
   fork(observer?: RowObserver): RowStore {
     if (this.#open !== undefined) throw new RowStoreError("a transaction is already open");
     const store = new RowStore();
     store.#observer = observer;
+    this.#settle();
     store.#sum = this.#sum;
     for (const [table, rows] of this.#tables) {
       store.#tables.set(table, new Map(rows));
@@ -226,7 +243,7 @@ export class RowStore {
         for (const [table, key] of sortAddresses(held.addresses())) {
           const before = held.get(table, key)!.before;
           const after = this.#tables.get(table)?.get(key);
-          if (before?.digest !== after?.digest)
+          if (this.#differs(table, key, before, after))
             changed.push(
               Object.freeze({ table, key, before: before?.value, after: after?.value } as const),
             );
@@ -264,6 +281,7 @@ export class RowStore {
 
   /** The running fingerprint of every row in the store. */
   get fingerprint(): string {
+    this.#settle();
     return fingerprintHex(this.#sum);
   }
 
@@ -276,8 +294,10 @@ export class RowStore {
     if (row === undefined) throw new RowStoreError(`no row ${table}/${key}`);
     const next = change(row.value);
     if (next === row.value) return this.fingerprint;
-    const replaced = this.#row(table, key, next).digest;
-    return fingerprintHex(this.#sum - row.digest + replaced + FINGERPRINT_MODULUS);
+    this.#settle(row);
+    const replaced = this.#hash(table, key, next);
+    const rest = this.#unsummed.get(table, key) ? this.#sum : this.#sum - row.digest!;
+    return fingerprintHex(rest + replaced);
   }
 
   /** One row's value outside any act, for its owner; `undefined` when there is none. */
@@ -345,7 +365,7 @@ export class RowStore {
         this.#writes += 1;
         const rows = this.#table(table);
         const before = rows.get(key);
-        const after = value === undefined ? undefined : this.#row(table, key, value);
+        const after = value === undefined ? undefined : { value, digest: undefined };
         this.#place(table, key, before, after);
       },
       restore: (table, key, before) => this.#restore(table, key, before),
@@ -356,7 +376,7 @@ export class RowStore {
       },
       row: (table, key) => this.#tables.get(table)?.get(key),
       addresses: () => [...this.#tables].map(([table, rows]) => [table, [...rows.keys()]] as const),
-      digest: (table, key) => this.#tables.get(table)?.get(key)?.digest,
+      differs: (table, key, before, after) => this.#differs(table, key, before, after),
       close: () => {
         this.#open = undefined;
       },
@@ -385,9 +405,34 @@ export class RowStore {
     return rows;
   }
 
-  #row(table: string, key: string, value: unknown): Row {
+  #hash(table: string, key: string, value: unknown): bigint {
     this.#hashed += 1;
-    return Object.freeze({ value, digest: rowDigest(table, key, value) });
+    return rowDigest(table, key, value);
+  }
+
+  #digest(table: string, key: string, row: Row): bigint {
+    row.digest ??= this.#hash(table, key, row.value);
+    return row.digest;
+  }
+
+  /** Whether two rows of one address differ in content. */
+  #differs(table: string, key: string, before: Row | undefined, after: Row | undefined): boolean {
+    if (before === undefined || after === undefined) return before !== after;
+    if (before === after || before.value === after.value) return false;
+    return (
+      fieldDiffers(before.value, after.value) ||
+      this.#digest(table, key, before) !== this.#digest(table, key, after)
+    );
+  }
+
+  /** Makes the sum whole, but for `except`. */
+  #settle(except?: Row): void {
+    for (const [table, key] of this.#unsummed.addresses()) {
+      const row = this.#tables.get(table)!.get(key)!;
+      if (row === except) continue;
+      this.#sum = (this.#sum + this.#digest(table, key, row)) % FINGERPRINT_MODULUS;
+      this.#unsummed.delete(table, key);
+    }
   }
 
   #place(table: string, key: string, before: Row | undefined, after: Row | undefined): void {
@@ -395,14 +440,31 @@ export class RowStore {
     if (after === undefined) rows.delete(key);
     else rows.set(key, after);
     if (rows.size === 0) this.#tables.delete(table);
-    this.#sum =
-      (this.#sum - (before?.digest ?? 0n) + (after?.digest ?? 0n) + FINGERPRINT_MODULUS) %
-      FINGERPRINT_MODULUS;
+    if (before !== undefined && !this.#unsummed.get(table, key))
+      this.#sum = (this.#sum - before.digest! + FINGERPRINT_MODULUS) % FINGERPRINT_MODULUS;
+    if (after === undefined) this.#unsummed.delete(table, key);
+    else this.#unsummed.set(table, key, true);
     this.#observer?.(table, key, before?.value, after?.value);
   }
 }
 
 type EveryAddress = readonly (readonly [table: string, keys: readonly string[]])[];
+
+/**
+ * Whether two records are told apart by a field of one of their first two levels alone, so neither
+ * need be hashed. `false` says nothing: only their digests say they are the same.
+ */
+function fieldDiffers(left: unknown, right: unknown, depth = 0): boolean {
+  if (typeof left !== typeof right) return true;
+  if (typeof left !== "object") return left !== right;
+  if (depth > 2 || !isPlain(left) || !isPlain(right) || left === right) return false;
+  for (const key in left)
+    if (Object.hasOwn(right, key) && fieldDiffers(left[key], right[key], depth + 1)) return true;
+  return false;
+}
+
+const isPlain = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
 
 interface StoreAccess {
   readonly read: (table: string, key: string) => unknown;
@@ -413,7 +475,12 @@ interface StoreAccess {
   readonly row: (table: string, key: string) => Row | undefined;
   /** Every row's key, table by table, as they stand now. */
   readonly addresses: () => EveryAddress;
-  readonly digest: (table: string, key: string) => bigint | undefined;
+  readonly differs: (
+    table: string,
+    key: string,
+    before: Row | undefined,
+    after: Row | undefined,
+  ) => boolean;
   readonly close: () => void;
 }
 
@@ -510,21 +577,30 @@ export class RowTransaction {
 
   #report(): RowAccessReport {
     this.#live();
-    const changed = this.#undo
-      .filter((undo) => undo.before?.digest !== this.#store.digest(undo.table, undo.key))
-      .map((undo) => [undo.table, undo.key] as const);
-    const writes = sortAddresses(changed);
+    const reads = [...this.#reads.addresses()];
+    const written = this.#undo.map(({ table, key, before }) => ({
+      table,
+      key,
+      before,
+      after: this.#store.row(table, key),
+    }));
+    const store = this.#store;
     const whole = this.#whole;
-    if (whole === undefined)
-      return Object.freeze({ reads: sortAddresses(this.#reads.addresses()), writes });
-    // The rows it also read one by one: those it compared before writing, some not there before.
-    const others = [...this.#reads.addresses()];
-    return accessReport(() => {
-      const every = new AddressMap<true>();
-      for (const [table, keys] of whole) for (const key of keys) every.set(table, key, true);
-      for (const [table, key] of others) every.set(table, key, true);
-      return every.addresses();
-    }, writes);
+    // Told apart and sorted when someone reads them: most acts' reports are never read.
+    return accessReport(
+      () => {
+        if (whole === undefined) return reads;
+        // The rows it also read one by one: those it compared before writing, some not there before.
+        const every = new AddressMap<true>();
+        for (const [table, keys] of whole) for (const key of keys) every.set(table, key, true);
+        for (const [table, key] of reads) every.set(table, key, true);
+        return every.addresses();
+      },
+      () =>
+        written
+          .filter(({ table, key, before, after }) => store.differs(table, key, before, after))
+          .map(({ table, key }) => [table, key] as const),
+    );
   }
 
   #live(): void {

@@ -433,5 +433,9 @@ function reachedOf(anchor: PlaceAnchor): ReachedVisitor {
 
 /** Whether an act appends what a visitor sensed or heard, which is private evidence. */
 export function writesVisitorEvidence(events: readonly JournalEventDraft[]): boolean {
-  return events.some(({ type }) => type === VISITOR_SENSE || type === VISITOR_HEARING);
+  return events.some(isVisitorEvidence);
+}
+
+export function isVisitorEvidence({ type }: Pick<JournalEventDraft, "type">): boolean {
+  return type === VISITOR_SENSE || type === VISITOR_HEARING;
 }

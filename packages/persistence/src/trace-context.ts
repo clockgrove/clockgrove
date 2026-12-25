@@ -6,13 +6,14 @@ export interface TraceContext {
   readonly spanId?: string | undefined;
 }
 
-const traces = new AsyncLocalStorage<TraceContext>();
+const traces = new AsyncLocalStorage<TraceContext | undefined>();
 
 export function currentTrace(): TraceContext | undefined {
   return traces.getStore();
 }
 
-export function withTrace<T>(context: TraceContext, work: () => T): T {
+/** Runs `work` in the trace `context`, or in none whatever trace its caller is in. */
+export function withTrace<T>(context: TraceContext | undefined, work: () => T): T {
   return traces.run(context, work);
 }
 
