@@ -11,12 +11,16 @@ import {
   type ShadowDecider,
   type ShadowUsage,
 } from "@clockgrove/application";
-import { USAGE_REFUSAL_CAUSES, type UsageRefusalCause } from "@clockgrove/contracts";
+import {
+  type PrincipalId,
+  USAGE_REFUSAL_CAUSES,
+  type UsageRefusalCause,
+} from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { jwtVerify, SignJWT } from "jose";
 import { now, nowDate } from "./clock.js";
 import type { RuntimeScope } from "./types.js";
-import type { SpendAdmission } from "./usage-admission.js";
+import type { SpaceAdmissionGrant, SpendAdmission } from "./usage-admission.js";
 
 /** The longest heard text waits for the judge; a later answer leaves it unjudged. */
 export const PERSONAL_DETAILS_DEADLINE_MS = 3000;
@@ -49,8 +53,21 @@ export interface PersonalDetailsPort<Caller extends PersonalDetailsCaller = Trus
   /**
    * Usage admission for one judge call, per space (source `personal_details`). Asked only when the
    * call is about to be made; a refusal, or an admission that throws, leaves the text unjudged.
+   * `granted` is the space's own answer when the act's one question already asked for it.
    */
-  admit(scope: RuntimeScope, context: Caller, call: string): Promise<SpendAdmission>;
+  admit(
+    scope: RuntimeScope,
+    context: Caller,
+    call: string,
+    granted?: SpaceAdmissionGrant,
+  ): Promise<SpendAdmission>;
+  /** Releases the hold of a call the act's question admitted, and that was never to be made. */
+  release?(scope: RuntimeScope, principalId: PrincipalId, call: string): void;
+  /**
+   * Holds what is written beside an answer (accounting, settlement) until the returned function is
+   * called, so that an act on its way to its place opens no connection for it.
+   */
+  defer?(): () => void;
   /**
    * Settles an admitted call once: releases its hold and adds what it used to the space's budget
    * tallies (no usage event). A call admission let through but never made settles `SHADOW_NO_CALL`.
@@ -97,12 +114,24 @@ export type PersonalDetailsAnswer =
       readonly spent?: true;
     };
 
+/** What the act's one question already read and admitted for the judge (issue 2051). */
+export interface PreparedJudgement {
+  readonly call: string;
+  /** Throws when the world could not be read, as `PersonalDetailsPort.world` does. */
+  readonly world: () => PersonalDetailsSpace;
+  /** Absent, the space was not asked or did not answer, and is asked now. */
+  readonly admission?: SpaceAdmissionGrant;
+  /** Set once the door settles the call itself; until then an admitted call is still to release. */
+  taken?: true;
+}
+
 interface Door<Caller extends PersonalDetailsCaller = TrustedContext> {
   readonly port: PersonalDetailsPort<Caller> | undefined;
   readonly texts: readonly string[];
   readonly scope: RuntimeScope;
   readonly context: Caller;
   readonly ticket: string | null;
+  readonly prepared?: PreparedJudgement;
 }
 
 /** Whether this request's text is judged at all: a bound door, models on, some text. */
@@ -192,13 +221,14 @@ function settle<Caller extends PersonalDetailsCaller>(
  * admitted hold is released.
  */
 async function admitted<Caller extends PersonalDetailsCaller>(
-  door: Pick<Door<Caller>, "scope" | "context">,
+  door: Pick<Door<Caller>, "scope" | "context" | "prepared">,
   port: PersonalDetailsPort<Caller>,
   attempt: Attempt,
 ) {
   attempt.asking = true;
+  if (door.prepared !== undefined) door.prepared.taken = true;
   const admission = await port
-    .admit(door.scope, door.context, attempt.call)
+    .admit(door.scope, door.context, attempt.call, door.prepared?.admission)
     .catch((): SpendAdmission => ({ admitted: false, cause: "usage_admission_unavailable" }));
   attempt.asking = false;
   // A refusal may follow the database's admission (the hook's), so its hold is released too.
@@ -211,22 +241,24 @@ async function admitted<Caller extends PersonalDetailsCaller>(
   return false;
 }
 
-const newAttempt = (): Attempt => ({
-  call: `personal-details:${crypto.randomUUID()}`,
+const newCall = () => `personal-details:${crypto.randomUUID()}`;
+
+const newAttempt = (call = newCall()): Attempt => ({
+  call,
   late: false,
   asking: false,
   counted: false,
 });
 
 async function judged<Caller extends PersonalDetailsCaller>(
-  door: Pick<Door<Caller>, "scope" | "context">,
+  door: Pick<Door<Caller>, "scope" | "context" | "prepared">,
   judge: Judge<Caller>,
   message: string,
   attempt: Attempt,
 ): Promise<(PersonalDetailsJudgement & { readonly open: boolean }) | typeof OFF | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const judgement = async () => {
-    const world = await judge.port.world(door.scope, door.context);
+    const world = door.prepared?.world() ?? (await judge.port.world(door.scope, door.context));
     if (world.branch === true) return OFF;
     if (attempt.late || !(await admitted(door, judge.port, attempt))) return undefined;
     const answer = await judgePersonalDetails({
@@ -265,6 +297,31 @@ const UNAVAILABLE: Extract<PersonalDetailsAnswer, { status: 503 }> = {
   body: { error: "personal-details-unavailable", reason: UNAVAILABLE_REASON },
 };
 
+const subjectOf = async (
+  { tenantId, worldId }: RuntimeScope,
+  principalId: string,
+  message: string,
+): Promise<TicketSubject> => ({ tenantId, worldId, principalId, text: await sha256(message) });
+
+/**
+ * The judge call the door will make for this text, named before the act asks its one question so
+ * that the question reads and admits for it; undefined when the door will make none.
+ */
+export async function personalDetailsCall({
+  port,
+  texts,
+  scope,
+  principalId,
+  ticket,
+}: Pick<Door, "port" | "texts" | "scope" | "ticket"> & {
+  readonly principalId: string;
+}): Promise<string | undefined> {
+  if (!personalDetailsJudged(port, scope, texts) || port.policy === undefined) return undefined;
+  const subject = await subjectOf(scope, principalId, texts.join("\n"));
+  const confirmed = (await readTicket(port.secret, ticket, subject))?.action === "confirm";
+  return confirmed ? undefined : newCall();
+}
+
 /**
  * The door for text others will hear: undefined lets it go ahead, otherwise the refusal, the
  * confirmation request or the unavailable answer. No answer echoes the text or the detail. With
@@ -276,12 +333,7 @@ export async function personalDetailsDoor<Caller extends PersonalDetailsCaller =
   const { port } = door;
   if (!personalDetailsJudged(port, door.scope, door.texts)) return undefined;
   const message = door.texts.join("\n");
-  const subject = {
-    tenantId: door.scope.tenantId,
-    worldId: door.scope.worldId,
-    principalId: door.context.principalId,
-    text: await sha256(message),
-  };
+  const subject = await subjectOf(door.scope, door.context.principalId, message);
   const ticket = await readTicket(port.secret, door.ticket, subject);
   if (ticket?.action === "confirm") return undefined;
   // A correction reverses the kinds it names. The other kinds the earlier judgement found stay
@@ -300,7 +352,7 @@ export async function personalDetailsDoor<Caller extends PersonalDetailsCaller =
     );
   const judge = bound(port, door);
   if (judge === undefined) return UNAVAILABLE;
-  const attempt = newAttempt();
+  const attempt = newAttempt(door.prepared?.call);
   const judgement = await judged(door, judge, message, attempt);
   if (judgement === OFF) return undefined;
   const found = PERSONAL_DETAIL_KINDS.filter(

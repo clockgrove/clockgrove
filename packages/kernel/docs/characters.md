@@ -108,8 +108,8 @@ read. A character never answers what it missed.
 
 - `aboutId` names whoever acted or was acted on: a character [asked](#asking) or
   [tended](#tending), what a sound was seen aimed at, any amount units left or went to, a
-  [deed](deeds.md)'s thing and its owner or receiver, if seen; `null` is anything.
-- Of `visitor.mobility`, only deeds are perceived.
+  [thing handled](visitor-acts.md) and its owner, receiver or container, if seen; `null` is
+  anything. `act` names what a visitor did.
 - A sound from the next room is recorded without its source, unless the perception policy's
   `knownSounds` says the character knows it. The record keeps it as `recognizedId`: the thing
   struck or whoever called, never the tool or a deed's parties.

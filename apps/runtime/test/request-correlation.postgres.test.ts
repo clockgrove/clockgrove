@@ -51,6 +51,15 @@ it("attributes command, inspector and operator transactions to only their reques
       let statements = 0;
       const observed: PostgreSqlClient = {
         query: async (sql, values) => {
+          // One statement that is its own transaction is over once it answers: it says the name itself.
+          if (sql.includes("clockgrove.prepare_world_act(")) {
+            const named = `SELECT asked.*, current_setting('application_name') AS named FROM (${sql}) AS asked`;
+            const result = await client.query(named, values);
+            expect(result.rows).toMatchObject([{ named: expected }]);
+            expect(await applicationName()).toBe(baseline);
+            statements++;
+            return result;
+          }
           const result = await client.query(sql, values);
           if (sql.includes("clockgrove.")) {
             expect(await applicationName()).toBe(expected);
@@ -134,6 +143,9 @@ it("attributes command, inspector and operator transactions to only their reques
         },
         async () => {
           throw new Error("missing message cannot reconcile");
+        },
+        async () => {
+          throw new Error("a message is no owner");
         },
       );
       const worker = new RuntimeWorker(auth.authenticator, {

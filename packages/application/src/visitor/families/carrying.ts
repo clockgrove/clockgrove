@@ -2,7 +2,7 @@ import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts } from "../bodies.js";
-import { recoverDeeds } from "../deeds.js";
+import { recoverActs } from "../deeds.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
@@ -99,7 +99,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
   },
   replay: { [VISITOR_MOBILITY]: replayMobility },
   // For every family that records a move.
-  recover: recoverDeeds,
+  recover: recoverActs,
   facts: {
     [VISITOR_MOBILITY](state, { payload }) {
       const action = decodeCarrying(actionOf(payload));
