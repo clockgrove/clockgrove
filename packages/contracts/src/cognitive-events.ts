@@ -433,6 +433,13 @@ export interface BeliefRevisionSummary {
   readonly revisionIds: readonly string[];
 }
 
+/** When, by which event of the journal, and how its holder last learned what a belief rests on. */
+export interface BeliefLastEvidence {
+  readonly simulationTime: number;
+  readonly revision: number;
+  readonly epistemic: CognitiveEpistemicLabel;
+}
+
 /** The version-2 payload of `BeliefRevised`: one revision of an actor's belief. */
 export interface BeliefRevisedPayload {
   /** `belief:` and the SHA-256 of the canonical `[worldId, actorId, proposition]`. */
@@ -456,6 +463,8 @@ export interface BeliefRevisedPayload {
   readonly evidence: BeliefEvidence;
   /** Maintenance retains a contradicted head in the separate contradicted decision input. */
   readonly evidenceStatus?: "contradicted";
+  /** Only on a revision consolidation made: the evidence it upholds, which its own time is not. */
+  readonly lastEvidence?: BeliefLastEvidence;
   /** Present for a deterministic maintenance revision. */
   readonly consolidationId?: string;
   /** Present exactly when status is consolidated; earlier rows remain readable. */
@@ -480,7 +489,7 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
       "evidence",
       "simulationTime",
     ],
-    ["consolidationId", "revisionSummary", "evidenceStatus", "deed"],
+    ["consolidationId", "revisionSummary", "evidenceStatus", "deed", "lastEvidence"],
     path,
   );
   const beliefId = string(input.beliefId, `${path}.beliefId`);
@@ -518,6 +527,9 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
   const status = literal(input.status, BELIEF_STATUSES, `${path}.status`);
   const provenance = decodeCognitiveProvenance(input.provenance, `${path}.provenance`);
   const consolidationId = optional(input, "consolidationId", consolidationIdValue, path);
+  const lastEvidence = optional(input, "lastEvidence", decodeBeliefLastEvidence, path);
+  if (lastEvidence !== undefined && provenance.acquisition !== "consolidation")
+    throw new ContractDecodeError(`${path}.lastEvidence`, "expected a consolidation revision");
   const evidenceStatus = optional(
     input,
     "evidenceStatus",
@@ -574,10 +586,21 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
     previousRevisionId: previousRevisionId as string | null,
     episodeId: string(input.episodeId, `${path}.episodeId`),
     evidence: literal(input.evidence, BELIEF_EVIDENCE, `${path}.evidence`),
+    ...(lastEvidence === undefined ? {} : { lastEvidence }),
     ...(consolidationId === undefined ? {} : { consolidationId }),
     ...(revisionSummary === undefined ? {} : { revisionSummary }),
     ...(evidenceStatus === undefined ? {} : { evidenceStatus }),
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
+  });
+}
+
+function decodeBeliefLastEvidence(value: unknown, path: string): BeliefLastEvidence {
+  const input = record(value, path);
+  exactKeys(input, ["simulationTime", "revision", "epistemic"], [], path);
+  return freeze({
+    simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
+    revision: nonNegativeInteger(input.revision, `${path}.revision`),
+    epistemic: literal(input.epistemic, COGNITIVE_EPISTEMIC_LABELS, `${path}.epistemic`),
   });
 }
 

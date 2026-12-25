@@ -20,7 +20,8 @@ confidence to 0 and the status to `contradicted`. A later telling may revive a c
 
 Beliefs still held reach a decision as `learnedCognition.whereabouts`, apart from `entries`: at most
 64 an actor, highest confidence first. Of a thing it believes [taken or
-broken](deeds.md#answers-and-choices), only those learned from that deed or since.
+broken](deeds.md#answers-and-choices), only those learned from that deed or since, even once it has met
+the thing again. Consolidation does not change when a belief was learned.
 
 ## The wants
 

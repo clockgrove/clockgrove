@@ -2,6 +2,7 @@ import {
   BELIEF_RELATIONS,
   BELIEF_REVISED_SCHEMA_VERSION,
   type BeliefEvidence,
+  type BeliefLastEvidence,
   type BeliefProposition,
   type BeliefRelation,
   type BeliefRevisedPayload,
@@ -556,7 +557,7 @@ export function reviseBelief(
  *
  * An `is-at` belief still held is never an entry of either list: it goes to `whereabouts`, bounded
  * and sorted the same way, unless the actor learned it before the thing was, as it believes, taken or
- * broken (`goneThings`).
+ * broken (`takenThings`), though it has met the thing since.
  *
  * `beliefs` must be the revisions visible on one timeline: its own and those it inherits. A belief
  * ID is the same on every timeline of a world and a payload carries no timeline, so two revisions
@@ -583,8 +584,9 @@ export function learnedCognition(
       if (seen === undefined || seen.revision < belief.revision)
         latest.set(belief.beliefId, belief);
     }
-    const gone = goneThings([...latest.values()], policy.contradictedBelow);
-    for (const [thingId, belief] of gone)
+    const taken = takenThings([...latest.values()], policy.contradictedBelow);
+    for (const [thingId, { belief, met }] of taken) {
+      if (met) continue;
       contradicted.push(
         entry(
           `${LEARNED_REF_PREFIX}${belief.beliefId}@${belief.revision}`,
@@ -595,11 +597,12 @@ export function learnedCognition(
           belief.simulationTime,
         ),
       );
+    }
     for (const belief of latest.values()) {
       if (belief.deed !== undefined) continue;
-      const lost = gone.get(belief.proposition.subject);
+      const lost = taken.get(belief.proposition.subject);
       const placed = belief.proposition.relation === "is-at";
-      if (lost !== undefined && !(placed && learnedSince(belief, lost))) continue;
+      if (lost !== undefined && !(placed ? learnedSince(belief, lost.belief) : lost.met)) continue;
       const ref = `${LEARNED_REF_PREFIX}${belief.beliefId}@${belief.revision}`;
       if (placed) {
         if (!isContradicted(belief) && belief.status !== "superseded")
@@ -676,13 +679,31 @@ function doneAfter(next: BeliefRevisedPayload, other: BeliefRevisedPayload): boo
 }
 
 /**
- * The things the holder believes someone took whole or broke, and did not bring back since, each
- * with the belief that says so: what it once knew of the thing no longer holds.
+ * When and how the holder last learned what a belief rests on, from its revisions, oldest first.
+ * Consolidation learns nothing new; undefined when it made them all and kept no word of it.
  */
-function goneThings(
+export function lastEvidenceOf(
+  revisions: readonly BeliefRevisedPayload[],
+): BeliefLastEvidence | undefined {
+  const last = revisions.findLast(
+    ({ lastEvidence, provenance }) =>
+      lastEvidence !== undefined || provenance.acquisition !== "consolidation",
+  );
+  if (last === undefined || last.lastEvidence !== undefined) return last?.lastEvidence;
+  const { simulationTime, provenance } = last;
+  const revision = provenance.sources.find(({ kind }) => kind === "event")?.revision ?? 0;
+  return { simulationTime, revision, epistemic: provenance.epistemic };
+}
+
+/**
+ * The things the holder believes someone took whole or broke, and did not bring back since, each
+ * with the belief that says so. Where it knew the thing to be no longer holds, nor does what it was
+ * good for, until the holder has met it since (`met`).
+ */
+function takenThings(
   held: readonly BeliefRevisedPayload[],
   floor: number,
-): ReadonlyMap<string, BeliefRevisedPayload> {
+): ReadonlyMap<string, { readonly belief: BeliefRevisedPayload; readonly met: boolean }> {
   const latest = new Map<string, BeliefRevisedPayload>();
   for (const belief of held) {
     const { deed, proposition } = belief;
@@ -695,30 +716,31 @@ function goneThings(
   for (const [thingId, { proposition }] of latest)
     if (proposition.relation === "returned") latest.delete(thingId);
   // Meeting the thing after the deed says more than the deed does; being told of it does not.
+  const met = new Set<string>();
   for (const belief of held) {
-    const { deed, proposition, simulationTime, consolidationId, provenance } = belief;
-    if (provenance.epistemic === "hearsay") continue;
+    const { deed, proposition } = belief;
+    const taking = deed === undefined ? latest.get(proposition.subject) : undefined;
     // To look for it and find it missing is not to meet it.
-    if (proposition.relation === "is-at" && isContradicted(belief)) continue;
-    const gone = deed === undefined ? latest.get(proposition.subject) : undefined;
-    if (gone !== undefined && consolidationId === undefined && simulationTime > gone.deed!.at)
-      latest.delete(proposition.subject);
+    if (taking === undefined || (proposition.relation === "is-at" && isContradicted(belief)))
+      continue;
+    const learned = lastEvidenceOf([belief]);
+    if (learned === undefined || learned.epistemic === "hearsay") continue;
+    if (learned.simulationTime > taking.deed!.at) met.add(proposition.subject);
   }
-  return latest;
+  return new Map(
+    [...latest].map(([thingId, belief]) => [thingId, { belief, met: met.has(thingId) }]),
+  );
 }
 
 /**
  * Whether its holder learned where a thing is no earlier than `deed` took it away: by that very act,
- * or since. Upkeep of a belief says nothing new, and leaves no word of when it was learned.
+ * or since.
  */
-function learnedSince(
-  { simulationTime, consolidationId, provenance }: BeliefRevisedPayload,
-  { deed }: BeliefRevisedPayload,
-): boolean {
-  if (consolidationId !== undefined) return false;
-  if (simulationTime !== deed!.at) return simulationTime > deed!.at;
-  const revision = provenance.sources.find(({ kind }) => kind === "event")?.revision ?? 0;
-  return revision >= (deed!.atRevision ?? 0);
+function learnedSince(belief: BeliefRevisedPayload, { deed }: BeliefRevisedPayload): boolean {
+  const learned = lastEvidenceOf([belief]);
+  if (learned === undefined) return false;
+  if (learned.simulationTime !== deed!.at) return learned.simulationTime > deed!.at;
+  return learned.revision >= (deed!.atRevision ?? 0);
 }
 
 function byRef(left: { readonly ref: string }, right: { readonly ref: string }): number {

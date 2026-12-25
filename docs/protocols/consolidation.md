@@ -178,7 +178,9 @@ The original episode and revision rows remain readable under their existing acce
 ## Belief maintenance revisions
 
 Maintenance uses the [BeliefRevised body](cognitive-events.md#beliefrevised-body-version-2)
-and retains the previous head’s `episodeId` and `evidence`. It adds these members.
+and retains the previous head’s `episodeId` and `evidence`. Its `lastEvidence` says when the belief's last
+evidence was learned, since `simulationTime` is when it was maintained. A manifest whose `maintenance`
+has no `keepsEvidence` was frozen before that member, and replays without it. It adds these members.
 
 | Member | Meaning |
 |---|---|

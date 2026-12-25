@@ -16,7 +16,10 @@ import { createWorldState } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {
   type BeliefHistoryRevision,
+  beliefRevisionId,
+  consolidationMaintenanceDrafts,
   DEFAULT_BELIEF_POLICY,
+  DEFAULT_CONSOLIDATION_POLICY,
   DEFAULT_RELATIONSHIP_POLICY,
   type DoneDeed,
   deedIdOf,
@@ -531,6 +534,52 @@ describe("things believed gone", () => {
     expect(known("ada", 100, 7)).toEqual(["ada", 1]);
     expect(known("cellar", 200, 9)).toEqual(["cellar", 0]);
     expect(known("cellar", 200, 9, { status: "contradicted" })).toEqual([undefined, 1]);
+  });
+
+  const whereabouts = (...beliefs: BeliefRevisedPayload[]) =>
+    learnedCognition("smith", beliefs, [], DEFAULT_BELIEF_POLICY).whereabouts?.map(
+      ({ placeId }) => placeId,
+    );
+
+  it("does not go back to where it knew the thing before, once it has met it since", () => {
+    const smith = mind("smith");
+    smith.learn(sensed(theft, "sight")!);
+    const shelf = learns({ relation: "is-at", placeId: "shelf", testimonyConfidence: 7500 }, 50, 3);
+    const beliefs = [shelf, smith.belief, learns({ relation: "is-at", placeId: "cellar" })];
+    expect([whereabouts(...beliefs), gone(...beliefs)]).toEqual([["cellar"], 0]);
+  });
+
+  it("keeps when each belief was learned through upkeep, and whether it was seen", () => {
+    const smith = mind("smith");
+    smith.learn(sensed(theft, "sight")!);
+    const day = DEFAULT_CONSOLIDATION_POLICY.decayIntervalMs;
+    /** The belief after `times` days of upkeep, each reading its whole history. */
+    const kept = (belief: BeliefRevisedPayload, times = 2) => {
+      const revisions = [
+        { eventId: beliefRevisionId(belief.beliefId, "live", 1), payload: belief },
+      ];
+      for (let time = 1; time <= times; time += 1)
+        for (const { eventId, payload } of consolidationMaintenanceDrafts({
+          consolidationId: `consolidation:${String(time).repeat(64)}`,
+          timelineId: "live",
+          actorId: "smith",
+          simulationTime: 200 + time * day,
+          policy: DEFAULT_CONSOLIDATION_POLICY,
+          revisions,
+          episodes: [],
+          inaccessibleEpisodeIds: [],
+        }))
+          revisions.push({ eventId, payload: decodeBeliefRevised(payload) });
+      return revisions.at(-1)!.payload;
+    };
+    const at = (placeId: string, time: number, revision: number) =>
+      kept(learns({ relation: "is-at", placeId, testimonyConfidence: 6000 }, time, revision));
+    expect(at("cellar", 200, 9)).toMatchObject({ status: "weakened", confidence: 4000 });
+    // The deed was the seventh event, at 100.
+    const beliefs = [at("shelf", 100, 6), at("ada", 100, 7), at("cellar", 200, 9), smith.belief];
+    expect([whereabouts(...beliefs)?.sort(), gone(...beliefs)]).toEqual([["ada", "cellar"], 1]);
+    const [told, met] = [kept(learns({ testimonyConfidence: 6000 })), kept(learns({}))];
+    expect([gone(smith.belief, told), gone(smith.belief, met)]).toEqual([1, 0]);
   });
 });
 

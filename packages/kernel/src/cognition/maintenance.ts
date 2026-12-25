@@ -13,7 +13,7 @@ import {
 } from "@clockgrove/contracts";
 import { canonicalBytes } from "../canonical.js";
 import { sha256Hex } from "../perception/sha256.js";
-import { beliefRevisionId } from "./beliefs.js";
+import { beliefRevisionId, lastEvidenceOf } from "./beliefs.js";
 
 export interface MaintenanceEvidence {
   readonly eventId: string;
@@ -33,6 +33,8 @@ export interface ConsolidationMaintenanceInput {
     readonly payload: EpisodeRecordedPayload;
   }[];
   readonly inaccessibleEpisodeIds: readonly string[];
+  /** False only to redo a job frozen before revisions carried `lastEvidence`. */
+  readonly keepsEvidence?: boolean;
 }
 
 /** Pure maintenance: no history row changes, model calls, wall clock, or catch-up loop. */
@@ -105,11 +107,19 @@ export function consolidationMaintenanceDrafts(
     );
     const decisionEvidence =
       head.payload.status === "contradicted" ? { evidenceStatus: "contradicted" as const } : {};
+    const lastEvidence =
+      input.keepsEvidence === false
+        ? undefined
+        : lastEvidenceOf(history.map(({ payload }) => payload));
+    const upheld = {
+      ...decisionEvidence,
+      ...(lastEvidence === undefined ? {} : { lastEvidence }),
+    };
     let previous = head;
     if (simulationTime - anchor >= policy.decayIntervalMs && head.payload.confidence > 0) {
       const payload: BeliefRevisedPayload = {
         ...head.payload,
-        ...decisionEvidence,
+        ...upheld,
         provenance: provenance([
           source(head.eventId, head.payload.revision),
         ]) as BeliefRevisedPayload["provenance"],
@@ -139,7 +149,7 @@ export function consolidationMaintenanceDrafts(
       if (first === undefined || last === undefined) continue;
       const payload: BeliefRevisedPayload = {
         ...previous.payload,
-        ...decisionEvidence,
+        ...upheld,
         provenance: provenance(
           span.map(({ eventId, payload }) => source(eventId, payload.revision)),
         ) as BeliefRevisedPayload["provenance"],
@@ -223,6 +233,7 @@ export function appendConsolidationMaintenance(
     },
     revisions,
     episodes,
+    keepsEvidence: frozen.keepsEvidence === true,
     inaccessibleEpisodeIds: frozen.sources
       .filter((source) => source.payload.accessibility === "inaccessible")
       .map((source) => source.payload.episodeId as string),

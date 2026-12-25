@@ -24,6 +24,7 @@ import {
   consolidationProposals,
   consolidationProposalsHash,
   DEFAULT_BELIEF_POLICY,
+  DEFAULT_CONSOLIDATION_POLICY,
   freezeConsolidationManifest,
   learnedCognition,
 } from "../src/index.js";
@@ -106,6 +107,29 @@ describe("consolidation", () => {
     expect(decodeConsolidationRecorded(drafts[2]?.payload).committedEventIds).toEqual(
       proposals.map(({ eventId }) => eventId).sort(),
     );
+  });
+
+  it("says when the evidence it judged was learned, except for a job frozen before it did", () => {
+    const judged = (relation: "relieves-thirst" | "is-at", label: "supports" | "contradicts") => {
+      const placed = { ...belief, proposition: { ...PROPOSITION, relation } };
+      return [{ keepsEvidence: true as const }, {}].map((kept) => {
+        return consolidationProposals({
+          manifest: {
+            ...manifest,
+            maintenance: { policy: DEFAULT_CONSOLIDATION_POLICY, sources: [], ...kept },
+          },
+          payloads: new Map([...payloads, [BELIEF_EVENT, placed]]),
+          decisions: [decision("episode-3", label), decision("episode-2", label)],
+          beliefPolicy: DEFAULT_BELIEF_POLICY,
+          simulationTime: 400,
+        }).map(({ payload }) => decodeBeliefRevised(payload).lastEvidence?.simulationTime);
+      });
+    };
+    const never = [undefined, undefined];
+    expect(judged("relieves-thirst", "contradicts")).toEqual([[300, 300], never]);
+    expect(judged("is-at", "supports")).toEqual([[300, 300], never]);
+    // What speaks against a place shows no other: the belief is as old as it was.
+    expect(judged("is-at", "contradicts")).toEqual([[100, 100], never]);
   });
 
   it("refuses a proposal citing a source outside the manifest", () => {
