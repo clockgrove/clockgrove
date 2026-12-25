@@ -16,10 +16,8 @@ Send a Bearer session credential and a strict JSON envelope:
 | `command` | `encodeCanonicalNode(CommandEnvelope)` |
 
 Target the outer world scope. Unknown fields and `trusted:` command IDs are refused.
-Caller attribution and context confer no authority. Only authorized proposals can speak
-as the conversation's actor via `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`. Raw envelopes are refused.
-A grower's `trade.accept`, `trade.decline`, `trade.withdraw`, and `trade.offer` to a visitor are refused too: it
-[trades by its own proposal or work](../../packages/domain/docs/trades.md#visitor-offers).
+Caller attribution and context confer no authority. Only authorized proposals speak
+as the conversation's actor: `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`. Raw envelopes and [visitor-bound trades](../../packages/domain/docs/trades.md#visitor-offers) are refused.
 [Tell command and evidence](../../packages/kernel/docs/tell.md)
 
 ## Route names and epochs
