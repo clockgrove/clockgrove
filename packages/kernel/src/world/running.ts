@@ -40,6 +40,7 @@ import {
   type WorldEvent,
   type WorldNeeds,
   type WorldState,
+  withContents,
   worldEventVersion,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
@@ -396,16 +397,20 @@ export function runWorld(
   function firePromises(at: SimTimeMs): boolean {
     for (const promise of current().promises ?? []) {
       if (promise.deadline > at) continue;
-      const { task, promisorId } = promise;
-      const promisor = objectsOf(current(), promisorId);
+      const { task } = promise;
+      const { entities } = current();
+      const bodies = taskBodies(promise, entities);
+      const moving = withContents(entities, bodies);
       // A promised act is done at its time; one its promisor can no longer do is broken off, as is
-      // that of a mover whose own command is what passes this time.
+      // one that would take along a mover whose own command is what passes this time.
       const goes =
         task !== undefined &&
-        promisorId !== mover &&
-        promisor !== undefined &&
-        relocated(current(), taskBodies(promise), task) !== undefined;
-      const size = goes ? 1 + integrationEvents(promisor, at) : 1;
+        (mover === undefined || !moving.has(mover)) &&
+        relocated(current(), bodies, task) !== undefined;
+      const leaving = goes
+        ? livingActorsOf(current()).filter(({ objectId }) => moving.has(objectId))
+        : [];
+      const size = leaving.reduce((sum, actor) => sum + integrationEvents(actor, at), 1);
       if (context.eventCount() + size > payload.maxEvents) {
         if (context.eventCount() === 0) invalid("payload.maxEvents");
         return false;
@@ -415,7 +420,7 @@ export function runWorld(
         continue;
       }
       // What the old place did to them is settled before they leave it.
-      integrateActor(promisor, at);
+      for (const actor of leaving) integrateActor(actor, at);
       emit(event("social.promise-kept", promise.deadline, promise));
       shelterChanged = true;
     }

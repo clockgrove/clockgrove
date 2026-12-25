@@ -1,4 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
+import { promisedDenial } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import { carriedLoad, fitDenial } from "../loads.js";
 import type { PossessionAct } from "../possession-acts.js";
@@ -62,6 +63,11 @@ function placeInContainer(
   const denied = inaccessible(act);
   if (denied) return denied;
   const container = act.container!;
+  let root = container;
+  while (root.containment?.containerId) root = entities.get(root.containment.containerId)!;
+  // What someone about to go somewhere takes along was judged when they promised.
+  const promised = promisedDenial(policy, state, root.objectId);
+  if (promised) return refuse("inaccessible", promised);
   if ((children.get(container.objectId)?.length ?? 0) >= container.containment!.capacity)
     return refuse("full", "That container is full.");
   if (policy.carrying) {

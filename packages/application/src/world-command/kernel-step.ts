@@ -52,6 +52,7 @@ import {
   changesPossessions,
   everyThing,
   exceedsMobilityCeiling,
+  goneAsPromised,
   possessionsAndChanges,
   thingPairs,
 } from "./changes.js";
@@ -372,6 +373,7 @@ export function runKernel(
       exceedsMobilityCeiling(
         live === undefined ? thingPairs(state, result.state) : changedThings(live),
         placementPolicy,
+        goneAsPromised(result.events, basis),
       ))
   )
     return {

@@ -1,13 +1,16 @@
 import type { ObjectId, SimTimeMs, SpaceId, SpatialFrameId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
+import type { WorldEntity } from "./world.js";
 
 /** What the world itself does for the promisor at the deadline: they go, with what they carry. */
 export interface PromisedTask {
   readonly kind: "go";
   readonly spaceId: SpaceId;
   readonly frameId: SpatialFrameId;
-  /** The things the promisor holds, each with everything inside it. */
+  /** The things the promisor holds; what is inside them, or the promisor, goes too. */
   readonly carried: readonly ObjectId[];
+  /** Who was on a lead among `carried`, with what each holds. They go only if still on it. */
+  readonly led: readonly { readonly objectId: ObjectId; readonly carried: readonly ObjectId[] }[];
 }
 
 /** Pending commitments only; terminal outcomes remain in the world journal. */
@@ -89,17 +92,28 @@ export function validateWorldPromise(
 
 const named = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
+const namesOnce = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(named) && new Set(value).size === value.length;
+
 function isPromisedTask(value: unknown): value is PromisedTask {
   if (typeof value !== "object" || value === null) return false;
   const task = value as Record<string, unknown>;
   return (
-    Object.keys(task).sort().join(",") === "carried,frameId,kind,spaceId" &&
+    Object.keys(task).sort().join(",") === "carried,frameId,kind,led,spaceId" &&
     task.kind === "go" &&
     named(task.spaceId) &&
     named(task.frameId) &&
-    Array.isArray(task.carried) &&
-    task.carried.every(named) &&
-    new Set(task.carried).size === task.carried.length
+    namesOnce(task.carried) &&
+    Array.isArray(task.led) &&
+    task.led.every(
+      (each) =>
+        typeof each === "object" &&
+        each !== null &&
+        Object.keys(each).sort().join(",") === "carried,objectId" &&
+        named(each.objectId) &&
+        namesOnce(each.carried),
+    ) &&
+    namesOnce(task.led.map(({ objectId }) => objectId))
   );
 }
 
@@ -110,13 +124,46 @@ export function samePromise(promise: WorldPromise, payload: WorldPromise): boole
       ...Object.entries(words)
         .map(([key, value]) => [key, String(value)])
         .sort(),
-      task && [task.kind, task.spaceId, task.frameId, ...task.carried],
+      task && [
+        task.kind,
+        task.spaceId,
+        task.frameId,
+        task.carried,
+        task.led.map(({ objectId, carried }) => [objectId, carried]),
+      ],
     ]);
   return told(promise) === told(payload);
 }
 
-/** Who and what a promised task moves. */
-export const taskBodies = ({ promisorId, task }: WorldPromise): readonly ObjectId[] => [
+/** Everyone and everything a promised task names, whether or not it still moves them. */
+export const taskThings = ({ promisorId, task }: WorldPromise): readonly ObjectId[] => [
   promisorId,
   ...(task?.carried ?? []),
+  ...(task?.led ?? []).flatMap(({ objectId, carried }) => [objectId, ...carried]),
+];
+
+/** Those of a promised task still on the promisor's lead, in the same room. */
+function followers({ promisorId, task }: WorldPromise, entities: readonly WorldEntity[]) {
+  if (!task?.led.length) return [];
+  const spaceId = entities.find(({ objectId }) => objectId === promisorId)?.spaceId;
+  return task.led.filter((each) => {
+    const body = entities.find(({ objectId }) => objectId === each.objectId);
+    const lead = body?.useCondition?.lead;
+    return (
+      lead !== undefined &&
+      task.carried.some((id) => id === lead) &&
+      body?.spaceId === spaceId &&
+      (!body?.lifecycle || body.lifecycle.status === "active")
+    );
+  });
+}
+
+/** Who and what a promised task moves as things stand: one let off the lead since stays. */
+export const taskBodies = (
+  promise: WorldPromise,
+  entities: readonly WorldEntity[],
+): readonly ObjectId[] => [
+  promise.promisorId,
+  ...(promise.task?.carried ?? []),
+  ...followers(promise, entities).flatMap(({ objectId, carried }) => [objectId, ...carried]),
 ];

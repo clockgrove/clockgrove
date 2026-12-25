@@ -187,7 +187,7 @@ export function visitorUseDenial(
   state: WorldState,
   senses: VisitorSenses | undefined,
   previous: UseCondition | undefined,
-  transition: VisitorUseTransition,
+  transition: Pick<VisitorUseTransition, "targetId" | "spaceId" | "use" | "condition">,
 ) {
   const { targetId, spaceId, use, condition } = transition;
   for (const rule of visitorConditionsOf(policy, targetId)) {

@@ -210,7 +210,7 @@ import {
   wireValue,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
-import type { WorldState } from "@clockgrove/domain";
+import type { UseCondition, WorldState } from "@clockgrove/domain";
 import {
   ActorMuteRefusedError,
   currentTrace,
@@ -4598,6 +4598,16 @@ function decodeRefereeBudget(value: unknown) {
   return { scope: decodeBrowserScope(scope), enabled, limitMicrousd };
 }
 
+/** A recorded condition without its lead, which may be a thing this visitor has not discovered. */
+function withoutLead<Transition extends { readonly condition?: UseCondition }>({
+  condition,
+  ...transition
+}: Transition) {
+  if (!condition) return transition;
+  const { lead: _lead, ...seen } = condition;
+  return { ...transition, ...(Object.keys(seen).length > 0 && { condition: seen }) };
+}
+
 function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["command"]) {
   if (result.value.status === "denied")
     return { ...result, value: { ...result.value, reason: VISITOR_DENIED } };
@@ -4624,7 +4634,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
         const { action = command.payload } = command.payload as { action?: unknown };
         const { toolId, targetId } = action as VisitorUsePayload;
         const { asked: _character, ...used } = event.payload as VisitorUsePayload;
-        const payload = { ...used, toolId, targetId };
+        const payload = withoutLead({ ...used, toolId, targetId });
         return { ...event, payload, payloadHash: computePayloadHash(payload) };
       }
       const { effect, outcome } = event.payload as VisitorRefereePayload;
@@ -4635,7 +4645,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
       if (!targetId) throw new TypeError("Missing visitor referee target handle.");
       const payload = {
         outcome,
-        effect: { ...effect, transition: { ...effect.transition, targetId } },
+        effect: { ...effect, transition: withoutLead({ ...effect.transition, targetId }) },
       };
       return { ...event, payload, payloadHash: computePayloadHash(payload) };
     }

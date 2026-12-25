@@ -329,7 +329,10 @@ export function registerMovementChecks(
             }
           }
           if (event.type === "social.promise-kept")
-            for (const id of withContents(initial.entities, taskBodies(event.payload)))
+            for (const id of withContents(
+              initial.entities,
+              taskBodies(event.payload, initial.entities),
+            ))
               released.set(
                 id,
                 new Set([

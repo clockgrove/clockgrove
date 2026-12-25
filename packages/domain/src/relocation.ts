@@ -28,10 +28,18 @@ export function goneTo(entity: WorldEntity, spaceId: SpaceId, pose: SemanticPose
   return { ...actor, spaceId, pose };
 }
 
+/** Choices whose target must stay in the chooser's own space. */
+const LOCAL: ReadonlySet<string> = new Set([
+  "seek-shelter",
+  "return-den",
+  "investigate",
+  "leave-den",
+]);
+
 /**
  * The entities after `bodies`, with all that is inside them, went to the origin of another space's
  * frame. Undefined when they cannot: one of them or the frame is gone, or someone who stays
- * shelters in what would leave.
+ * shelters in what would leave or has chosen to go to it.
  */
 export function relocated(
   state: Pick<WorldState, "entities" | "spatialFrames">,
@@ -47,6 +55,9 @@ export function relocated(
   for (const entity of state.entities) {
     if (!left.delete(entity.objectId)) {
       if (entity.locationId !== undefined && moving.has(entity.locationId)) return undefined;
+      const choice = entity.selectedAction;
+      if (choice?.targetObjectId && moving.has(choice.targetObjectId) && LOCAL.has(choice.kind))
+        return undefined;
       entities.push(entity);
     } else {
       if (entity.lifecycle && entity.lifecycle.status !== "active") return undefined;

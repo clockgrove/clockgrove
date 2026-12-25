@@ -6,7 +6,7 @@ import {
   type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import { createWorldState, goneTo, type WorldState } from "@clockgrove/domain";
+import { createWorldState, goneTo, reduceWorldEvent, type WorldState } from "@clockgrove/domain";
 import {
   bodyOf,
   carriedLoad,
@@ -14,6 +14,7 @@ import {
   hidesVisitorItems,
   type MobilityAction,
   type MobilityState,
+  neededUntilNow,
   type Possession,
   VISITOR_BODY_KIND,
   type VisitorMap,
@@ -26,6 +27,7 @@ import {
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
+import { causedEvents } from "./causing.js";
 import { VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
 
@@ -226,6 +228,22 @@ export function putDownPossessions(
 export type PutDown = NonNullable<ReturnType<typeof putDownPossessions>>;
 
 export type Movement = Extract<ReturnType<typeof movePossessions>, { ok: true }>;
+
+/**
+ * A crossing with what the old room did to everyone who left it recorded, so that their next
+ * integration does not count time spent under its shelter as spent in the open.
+ */
+export function settlingWhoLeft(act: VisitorAct, movement: Movement) {
+  if (movement.payload.action.kind !== "crossSpace") return { movement };
+  const left = neededUntilNow(act.state, act.behavior.policy, new Set(movement.payload.objectIds));
+  if (!left.length) return { movement };
+  const lifecycle = causedEvents(act, movement.next, left);
+  return {
+    movement: { ...movement, next: lifecycle.reduce(reduceWorldEvent, movement.next) },
+    lifecycle,
+    remaining: act.locked.document.schedules,
+  };
+}
 
 /** The world's refusal of a movement, with the evidence the journal keeps of it. */
 export function refusedMovement(

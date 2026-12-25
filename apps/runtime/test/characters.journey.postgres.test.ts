@@ -50,6 +50,10 @@ async function visit(town: NativeWorldOwner, world: Awaited<ReturnType<typeof pr
   await use(HAM, "feed");
   expect(await use(HAM, "feed", 409)).toMatchObject({ refusal: { code: "unusable" } });
   await use(ROPE, "lead");
+  // A receipt says nothing of the lead itself, which another visitor may never have found.
+  const shown = await command("visitor.use", { toolId: HAM, targetId: DOG, use: "show" }, PERSON);
+  expect(JSON.stringify(shown.body)).toContain(HAM);
+  expect(JSON.stringify(shown.body)).not.toContain(ROPE);
   expect(await act("visitor.move", { exit: "up" }, 409)).toMatchObject({
     refusal: {
       code: "will-not-climb",

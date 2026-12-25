@@ -2,15 +2,34 @@
 // test-seconds: 0.3
 // test-claim: Characters answer a visitor's gifts, tending and requests by the pack's facts and
 //   their own manner: a gift is kept or declined, a dog is fed, led and bandaged but climbs no
-//   ladder, and an act asked for is done, declined or promised for later
+//   ladder, and an act asked for is done, declined or promised for later; whoever crosses takes
+//   only what may cross, is settled under the shelter they leave, and replays to the same place
 
-import type { PrincipalId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { createWorldState, type WorldState } from "@clockgrove/domain";
-import { emptyVisitorSenses } from "@clockgrove/kernel";
+import {
+  decodeCanonicalNode,
+  type PrincipalId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
+import {
+  createWorldState,
+  reduceWorldEvent,
+  type WorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
+import {
+  createDeterministicIdSource,
+  createWorldSchedules,
+  emptyVisitorSenses,
+  initializeNamedRandomStreams,
+  serializeNamedRandomState,
+} from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
   decodeStoredPartitionDocument,
   executeWorldCommand,
+  replayMobility,
+  replayRecordedUse,
   type WorldCommandAppend,
 } from "../src/index.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
@@ -99,10 +118,10 @@ const needs = {
 };
 const world = createWorldState({
   schemaVersion: 1,
-  tenantId: "tenant",
-  worldId: "world",
-  timelineId: "live",
-  partitionId: "partition",
+  tenantId: FIXTURE_SCOPE.tenantId,
+  worldId: FIXTURE_SCOPE.worldId,
+  timelineId: FIXTURE_SCOPE.timelineId,
+  partitionId: FIXTURE_SCOPE.partitionId,
   revision: 7n,
   simulationTime: 100n,
   weather: { rainIntensity: 0 },
@@ -113,16 +132,42 @@ const world = createWorldState({
     thing("keeper", { conversationMode: "cognitive" }),
   ].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)),
 } as never);
+const RANDOM = serializeNamedRandomState(
+  initializeNamedRandomStreams({ version: 1, seed: "hall" }, []),
+);
 const behavior = {
+  schemaVersion: 1,
   version: "1",
   decisionIntervalMs: 1000n,
   hungerPerInterval: 0,
   wetnessPerInterval: 0,
   dryingPerInterval: 0,
+  hungerWeight: 0,
+  shelterWeight: 0,
+};
+
+const pack = {
+  schemaVersion: 1,
+  packId: "pack",
+  packVersion: "1.0.0",
+  contentHash: "a".repeat(64),
+  archetypes: [...world.entities.map(({ archetypeId }) => archetypeId), "watcher-kind@1"],
 };
 
 /** One command of Ada's, who holds what `carries` names, and the world it leaves. */
-async function live(type: string, payload: object, state = world, carries = HELD) {
+async function live(
+  type: string,
+  payload: object,
+  state = world,
+  carries = HELD,
+  {
+    map = policy as object,
+    says = facts as object[],
+    holds = {},
+    rules = behavior as object,
+    schedules = [] as object,
+  } = {},
+) {
   const request = fixtureRequest(
     { ...FIXTURE_SCOPE, ...visitor, spaceId: hall } as never,
     type,
@@ -147,6 +192,7 @@ async function live(type: string, payload: object, state = world, carries = HELD
       },
       command: {
         ...request.command,
+        schemaVersion: 1,
         type,
         expected: { partitionRevision: state.revision },
         attribution: { ...request.command.attribution, ...identity, effectiveActorId: "ada" },
@@ -154,25 +200,30 @@ async function live(type: string, payload: object, state = world, carries = HELD
       },
     } as never,
     {
-      visitors: { policy, contentHash: "pack", spaceDefinitions, facts },
-      behavior: { behaviorFor: async () => ({ contentHash: "pack", policy: behavior }) as never },
+      visitors: { policy: map, contentHash: pack.contentHash, spaceDefinitions, facts: says },
+      behavior: { behaviorFor: async () => ({ ...pack, policy: rules }) as never },
       journal: {
         async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
           append = step({
-            document: { state, randomState: "untouched", schedules: [] },
+            document: { state, randomState: RANDOM, schedules },
             schedules: [],
             coveredHeadSequence: 0n,
             revision: state.revision,
-            packContentHash: "pack",
+            packContentHash: pack.contentHash,
             visitorAnchor: hall,
             visitorSenses: emptyVisitorSenses,
-            holdings: {
-              possessions: [
-                ...carries.map((id) => held(id, { kind: "persona", personaId: "ada" })),
-                held("lamp", { kind: "character", objectId: "keeper" }),
-              ],
-              presentPersonas: [],
-            },
+            // As the journal does, world time is given nobody's holdings.
+            holdings: !type.startsWith("visitor.")
+              ? undefined
+              : {
+                  possessions: [
+                    ...carries.map((id) => held(id, { kind: "persona", personaId: "ada" })),
+                    ...Object.entries({ lamp: "keeper", ...holds }).map(([id, objectId]) =>
+                      held(id, { kind: "character", objectId }),
+                    ),
+                  ],
+                  presentPersonas: [],
+                },
           } as never);
           return { value: append.stableResult, events: [], projectionDelta: null };
         },
@@ -184,6 +235,14 @@ async function live(type: string, payload: object, state = world, carries = HELD
     answer?: { outcome: string; reason?: string };
   };
   const next = append.state && decodeStoredPartitionDocument(append.state).state;
+  // What the journal says happened gives the same world, whatever it was decided from.
+  const replayed = append.events.reduce((at, { type: told, payload: fact }) => {
+    if (told === "visitor.mobility") return replayMobility(at, fact);
+    if (told === "visitor.use") return replayRecordedUse(at, fact);
+    const { kernelEvent } = (fact ?? {}) as { kernelEvent?: never };
+    return kernelEvent ? reduceWorldEvent(at, decodeCanonicalNode(kernelEvent) as WorldEvent) : at;
+  }, state);
+  if (next) expect(replayed).toEqual(next);
   return {
     refusal: result.refusal && [result.refusal.code, result.refusal.reason],
     answer: result.answer,
@@ -270,4 +329,181 @@ it("asks a character for an act it does, declines or does later, and is told whi
   expect((await ask({ kind: "go", exit: "north" }, "keeper", later.state)).refusal?.[1]).toContain(
     "has promised to go somewhere",
   );
+});
+
+/** The hall with Ada's rope on the dog, and the pack changed by `more`. */
+const led = (map: object, holds: object, says: object[] = [], state = world) =>
+  live(
+    "visitor.move",
+    { exit: "north" },
+    createWorldState({
+      ...state,
+      entities: state.entities.map((e) =>
+        e.objectId === "dog" ? { ...e, useCondition: { lead: "rope" } } : e,
+      ),
+    } as never),
+    ["rope"],
+    { map: { ...policy, ...map }, holds, says: [...facts, ...says] },
+  );
+
+it("takes a led animal's load through a door only when it may leave and the way takes it", async () => {
+  const { mobility } = policy;
+  const north = (way: object) => ({
+    spaces: policy.spaces.map((space) => ({
+      ...space,
+      exits: space.exits.map((exit) => (exit.name === "north" ? { ...exit, way } : exit)),
+    })),
+  });
+  const holds = { stone: "dog" };
+  const along = await led({}, holds);
+  expect([along.of("dog")?.spaceId, along.of("stone")?.spaceId]).toEqual(["yard", "yard"]);
+
+  const roomOnly = mobility.archetypes.map((kind) =>
+    kind.id === "stone-kind" ? { ...kind, mobility: "space" } : kind,
+  );
+  const kept = { mobility: { ...mobility, archetypes: roomOnly } };
+  expect((await led(kept, holds)).refusal?.[0]).toBe("space-only");
+  const deny = (scopeId: string) => ({
+    mobility: {
+      ...mobility,
+      bindings: [
+        ...mobility.bindings,
+        {
+          policyId: "stay",
+          policyVersion: "1",
+          scopeType: "object",
+          scopeId,
+          rules: { crossSpace: "deny" },
+        },
+      ],
+    },
+  });
+  expect((await led(deny("stone"), holds)).refusal?.[0]).toBe("policy-denied");
+  expect((await led(deny("dog"), {})).refusal?.[0]).toBe("space-only");
+
+  const big = [{ subject: "stone", fact: "size", value: "armful" }];
+  expect((await led(north({ width: "tight" }), holds, big)).refusal?.[0]).toBe("too-wide");
+  const heavy = [{ subject: "stone", fact: "mass", value: 3000 }];
+  expect((await led(north({ bears: 2000 }), holds, heavy)).refusal?.[0]).toBe("too-heavy-for-way");
+  expect((await led(north({ bears: 3000 }), holds, heavy)).refusal).toBeUndefined();
+});
+
+it("uses food or a bandage up only where the pack lets it be consumed", async () => {
+  const map = {
+    ...policy,
+    stateConditions: ["ham", "rag"].map((entityId) => ({
+      entityId,
+      state: "consumed",
+      dark: true,
+      reason: "Not in the light.",
+    })),
+  };
+  for (const [use, toolId] of [
+    ["feed", "ham"],
+    ["bind", "rag"],
+  ]) {
+    const payload = { toolId, targetId: "dog", use };
+    const refused = await live("visitor.use", payload, world, HELD, { map });
+    expect(refused.refusal).toEqual(["state-condition", "Not in the light."]);
+  }
+});
+
+/** The hall in the rain for four seconds, with a hut the keeper and the dog shelter in. */
+const RAIN = { ...behavior, wetnessPerInterval: 100 };
+const sheltered = (keeper: object, dog: object) =>
+  createWorldState({
+    ...world,
+    simulationTime: 4100n,
+    weather: { rainIntensity: 10_000 },
+    entities: [
+      ...world.entities.map((e) =>
+        e.objectId === "keeper"
+          ? { ...e, needs, locationId: "hut", ...keeper }
+          : e.objectId === "dog"
+            ? { ...e, locationId: "hut", ...dog }
+            : e,
+      ),
+      thing("hut", { shelter: { rainProtection: 10_000, purposes: ["refuge"] } }),
+    ].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)),
+  } as never);
+
+it("settles whoever crosses under the shelter they leave, asked or led", async () => {
+  const north = { exit: "north" };
+  const rules = { rules: RAIN };
+  const state = sheltered({}, { useCondition: { lead: "rope" } });
+  const dry = { wetness: 0, integratedAt: 4100n };
+  const asked = await live(
+    "visitor.ask",
+    { characterId: "keeper", action: { kind: "go", ...north } },
+    state,
+    HELD,
+    rules,
+  );
+  expect(asked.of("keeper")).toMatchObject({ spaceId: "yard", needs: dry });
+  const moved = await live("visitor.move", north, state, ["rope"], rules);
+  expect(moved.of("dog")).toMatchObject({ spaceId: "yard", needs: dry });
+});
+
+it("takes what is inside a character along, now or later, and a dog only while it is led", async () => {
+  const inside = with_("stone", {
+    containment: { kind: "object", capacity: 1, containerId: "keeper" },
+  });
+  const gone = await ask({ kind: "go", exit: "north" }, "keeper", inside);
+  expect(gone.of("stone")?.spaceId).toBe("yard");
+
+  // The keeper has the dog on the rope, and the dog has the stone.
+  const holds = { rope: "keeper", stone: "dog" };
+  const resting = { needs, selectedAction: { kind: "rest" } };
+  const promised = await live(
+    "visitor.ask",
+    { characterId: "keeper", action: { kind: "go", exit: "north" } },
+    createWorldState({
+      ...world,
+      entities: world.entities.map((e) =>
+        e.objectId === "dog"
+          ? { ...e, useCondition: { lead: "rope" } }
+          : e.objectId === "keeper"
+            ? { ...e, ...resting }
+            : e,
+      ),
+    } as never),
+    [],
+    { holds },
+  );
+  expect(promised.answer?.outcome).toBe("later");
+  /** Where each is, and what became of the promise, once the world's clock passes its time. */
+  const kept = async (state: WorldState) => {
+    // Nobody chooses anew before then.
+    const idle = createWorldState({ ...state, promises: [], simulationTime: 350_000n as never });
+    const ids = createDeterministicIdSource({
+      commandId: "hall" as never,
+      eventIndex: 0,
+      randomStream: "hall",
+    });
+    const schedules = createWorldSchedules(idle, { ...pack, policy: behavior } as never, ids);
+    const budget = { targetTime: 320_000n, maxInputs: 64, maxEvents: 256 };
+    const { types, of } = await live("world.advance", budget, state, [], { schedules });
+    const told = types.find((type) => type.startsWith("social."));
+    return [told, ...["keeper", "rope", "dog", "stone"].map((id) => of(id)?.spaceId)];
+  };
+  const done = "social.promise-kept";
+  expect(await kept(promised.state)).toEqual([done, "yard", "yard", "yard", "yard"]);
+  // Someone has chosen to look at what the keeper would take away, so the world goes on without it.
+  const watched = createWorldState({
+    ...promised.state,
+    entities: [
+      ...promised.state.entities,
+      thing("watcher", { needs, selectedAction: { kind: "investigate", targetObjectId: "rope" } }),
+    ],
+  } as never);
+  expect(await kept(watched)).toEqual(["social.promise-expired", hall, hall, hall, hall]);
+  const loose = await live(
+    "visitor.use",
+    { toolId: "rope", targetId: "dog", use: "unlead" },
+    promised.state,
+    [],
+    { holds },
+  );
+  expect(loose.refusal).toBeUndefined();
+  expect(await kept(loose.state)).toEqual([done, "yard", "yard", hall, hall]);
 });

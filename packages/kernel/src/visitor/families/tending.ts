@@ -9,7 +9,7 @@ import {
 } from "@clockgrove/domain";
 import { worldContinuousAt } from "../../world/continuous.js";
 import { isCharacter, personName, promisedDenial } from "../characters.js";
-import { replayVisitorUse, type TendingUse } from "../effects.js";
+import { replayVisitorUse, type TendingUse, visitorUseDenial } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorSenses } from "../knowledge.js";
 import { bodyKind, type CarryingMap, visitorFact } from "../loads.js";
@@ -29,6 +29,31 @@ export type FedEvent = {
 
 /** Decision: food whose `feeds` the pack leaves out takes a fifth of the longest hunger away. */
 export const PLAIN_FEEDS = 2_000;
+
+/**
+ * What has been done until now to those of `ids` who have needs, by the cover each is under. An act
+ * that takes them from it settles this, so time spent there is not counted under what comes next.
+ */
+export function neededUntilNow(
+  state: WorldState,
+  behavior: WorldBehaviorPolicy,
+  ids: ReadonlySet<string>,
+): FedEvent[] {
+  if (!state.entities.some(({ objectId, needs }) => needs && ids.has(objectId))) return [];
+  const integratedAt = state.simulationTime;
+  const now = worldContinuousAt(state, behavior, integratedAt, ids);
+  return [
+    ...now.needs.map(
+      ({ objectId, needs }): FedEvent => ({
+        type: "needs.changed",
+        payload: { objectId, ...needs },
+      }),
+    ),
+    ...now.wellbeing.map(
+      (well): FedEvent => ({ type: "wellbeing.integrated", payload: { ...well, integratedAt } }),
+    ),
+  ];
+}
 
 /** The eater's needs brought to now, then the food's relief, as an arrival at food records it. */
 function fed(
@@ -135,6 +160,14 @@ export function decideVisitorTending(
     return refuse("unusable", "Broken or consumed objects cannot be used.");
   const kind = bodyKind(target);
   const usedUp = { ...tool.useCondition, consumed: true as const };
+  // Food eaten and a bandage bound on are consumed, under whatever the pack asks of that.
+  const spent = () =>
+    visitorUseDenial(policy, state, senses, tool.useCondition, {
+      targetId: toolId,
+      spaceId,
+      use: "consume",
+      condition: usedUp,
+    });
   if (use === "feed") {
     const food = visitorFact(policy, toolId, "food");
     if (typeof food !== "string") return refuse("tool-unsupported", "That is not food.");
@@ -150,6 +183,8 @@ export function decideVisitorTending(
       typeof feeds === "number" ? feeds : PLAIN_FEEDS,
     );
     if (!events) return refuse("declined", `${who} is not hungry.`);
+    const kept = spent();
+    if (kept) return kept;
     return settled(was, usedUp, events);
   }
   const serves = visitorFact(policy, toolId, "serves");
@@ -167,7 +202,7 @@ export function decideVisitorTending(
   if (serves !== "bandage") return refuse("tool-unsupported", "That will not bind a wound.");
   if (!was?.mark) return refuse("no-wound", `${who} has no wound to bind.`);
   if (was.bound) return refuse("already-bound", `${who} has that wound bound already.`);
-  return settled({ ...was, bound: true }, usedUp);
+  return spent() ?? settled({ ...was, bound: true }, usedUp);
 }
 
 declare module "../family.js" {

@@ -1,5 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { taskBodies, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import { bodyKind, bodyOf, type CarryingMap, capital, thingName } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
@@ -34,11 +34,16 @@ export function heldByCharacter(possessions: MobilityState["possessions"], id: O
     .sort();
 }
 
-/** Why someone who has promised to go somewhere takes on nothing else until they have. */
+/** Why someone who has promised to go somewhere, or is led by them, takes on nothing else first. */
 export function promisedDenial(policy: VisitorMap, state: WorldState, id: ObjectId) {
-  return state.promises?.some(({ promisorId, task }) => task && promisorId === id)
-    ? `${personName(policy, id)} has promised to go somewhere, and will do nothing else first.`
-    : undefined;
+  for (const promise of state.promises ?? []) {
+    if (!promise.task) continue;
+    if (promise.promisorId === id)
+      return `${personName(policy, id)} has promised to go somewhere, and will do nothing else first.`;
+    if (taskBodies(promise, state.entities).includes(id))
+      return `${personName(policy, id)} is on the lead of someone about to go somewhere.`;
+  }
+  return undefined;
 }
 
 /** A character's own reason not to take `thing`, or undefined when it takes it. */
@@ -65,8 +70,15 @@ export function onLead(state: WorldState, spaceId: string, held: readonly string
   );
 }
 
-/** Whether the pack's mobility keeps someone's kind of body in its own room. */
+/** Whether the pack's mobility keeps someone in their room: a ceiling, or a denial naming them. */
 export function staysInRoom({ mobility }: VisitorMap, body: WorldEntity) {
+  const denied = mobility?.bindings.some(
+    ({ scopeType, scopeId, rules }) =>
+      rules.crossSpace === "deny" &&
+      ((scopeType === "object" && scopeId === body.objectId) ||
+        (scopeType === "archetype" && scopeId === bodyKind(body))),
+  );
+  if (denied) return true;
   const profile = mobility?.archetypes.find(({ id }) => id === bodyKind(body));
   return profile !== undefined && profile.mobility !== "world";
 }

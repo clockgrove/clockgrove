@@ -6,7 +6,12 @@ import type {
   SpatialFrameId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
-import { movementCompletionTime, relocated, type WorldEntity } from "@clockgrove/domain";
+import {
+  movementCompletionTime,
+  relocated,
+  type WorldEntity,
+  withContents,
+} from "@clockgrove/domain";
 import {
   climbDenial,
   giftDenial,
@@ -14,6 +19,7 @@ import {
   isCharacter,
   mannerOf,
   namesThing,
+  onLead,
   personName,
   promisedDenial,
   staysInRoom,
@@ -161,15 +167,16 @@ export function decideAskedAct(
     const climb = climbDenial(policy, character, exit);
     if (climb) return declined(climb);
     const action = { kind: "crossSpace", ...crossing, exit: exit.name } as const;
-    const taken = heldByCharacter(possessions, characterId).length
+    const carried = heldByCharacter(possessions, characterId);
+    const laden = withContents(state.entities, [characterId, ...carried]).size > 1;
+    const taken = laden
       ? decideVisitorMobility(policy, theirs, mover, action)
-      : { ok: true as const, objectIds: [], versions: [] };
+      : { ok: true as const, objectIds: [characterId], versions: [] };
     if (!taken.ok)
       return taken.code === "policy-denied"
         ? cannot(taken)
         : declined(`${who} cannot take that way with what they carry.`);
-    const objectIds: readonly ObjectId[] = [characterId, ...taken.objectIds];
-    const entities = relocated(state, objectIds, crossing);
+    const entities = relocated(state, taken.objectIds, crossing);
     if (!entities) return declined(`${who} cannot go there now.`);
     if (busy) {
       const { movement } = character;
@@ -182,14 +189,18 @@ export function decideAskedAct(
         outcome: "later",
         reason: `${who} is ${busy}, and will go after that.`,
         deadline: deadline as SimTimeMs,
-        carried: taken.objectIds,
+        carried,
+        led: onLead(state, spaceId, carried).map(({ objectId }) => ({
+          objectId,
+          carried: heldByCharacter(possessions, objectId),
+        })),
       } as const;
     }
     return {
       ok: true,
       outcome: "moved",
       action,
-      objectIds,
+      objectIds: taken.objectIds,
       versions: taken.versions,
       state: { ...state, entities },
       possessions,

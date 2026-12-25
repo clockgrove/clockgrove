@@ -76,45 +76,60 @@ function begin(
       moving.add(child);
     }
   }
-  const objects = state.entities.filter((entity) => moving.has(entity.objectId));
   const mobility = policy.mobility;
   const container = "containerId" in action ? entities.get(action.containerId) : undefined;
-  const { versions, denial } = resolve(
-    policy,
-    visitor,
-    action,
-    container ? [...objects, container] : objects,
-  );
-  const evidence = { versions, objectIds: [...moving] };
-  const refuse = <C extends string>(code: C, reason: string) =>
-    ({ ok: false, code, reason, ...evidence }) as const;
-  if (denial) return refuse("policy-denied", denial);
   const local = (entity: WorldEntity) =>
     entity.spaceId === spaceId &&
     (!entity.lifecycle || entity.lifecycle.status === "active") &&
     visitorItemById(policy, entity.objectId) !== undefined;
   const profile = (entity: WorldEntity) =>
     mobility?.archetypes.find(({ id }) => id === archetype(entity));
-  if (
-    cycle ||
-    objects.length !== moving.size ||
-    held.size !== possessions.length ||
-    objects.some(
-      (entity) =>
-        !local(entity) ||
-        entity.containment?.kind !== "object" ||
-        entity.needs ||
-        entity.conversationMode,
-    )
-  )
-    return refuse("unavailable", "That object is unavailable here.");
-  for (const entity of objects) {
-    const ceiling =
-      profile(entity)?.mobility ?? (isBroughtArchetype(entity.archetypeId) ? "world" : "anchored");
-    if (ceiling === "anchored") return refuse("anchored", "That object is fixed in place.");
-    if (action.kind === "crossSpace" && ceiling === "space")
-      return refuse("space-only", "That object must stay in this room.");
+  /** Everything in `ids` moving at once, against the bindings and ceilings on each of it. */
+  function examine(ids: ReadonlySet<ObjectId>) {
+    const objects = state.entities.filter((entity) => ids.has(entity.objectId));
+    const { versions, denial } = resolve(
+      policy,
+      visitor,
+      action,
+      container ? [...objects, container] : objects,
+    );
+    const evidence = { versions, objectIds: [...ids] };
+    const refuse = <C extends string>(code: C, reason: string) =>
+      ({ ok: false, code, reason, ...evidence }) as const;
+    const examined = { objects, evidence, refuse } as const;
+    const refusal = unmovable(ids, objects);
+    if (denial) return { ...examined, refusal: refuse("policy-denied", denial) };
+    return { ...examined, refusal: refusal && refuse(refusal[0], refusal[1]) };
   }
+  function unmovable(
+    ids: ReadonlySet<ObjectId>,
+    objects: readonly WorldEntity[],
+  ): readonly ["unavailable" | "anchored" | "space-only", string] | undefined {
+    if (
+      cycle ||
+      objects.length !== ids.size ||
+      held.size !== possessions.length ||
+      objects.some(
+        (entity) =>
+          !local(entity) ||
+          entity.containment?.kind !== "object" ||
+          entity.needs ||
+          entity.conversationMode,
+      )
+    )
+      return ["unavailable", "That object is unavailable here."];
+    for (const entity of objects) {
+      const ceiling =
+        profile(entity)?.mobility ??
+        (isBroughtArchetype(entity.archetypeId) ? "world" : "anchored");
+      if (ceiling === "anchored") return ["anchored", "That object is fixed in place."];
+      if (action.kind === "crossSpace" && ceiling === "space")
+        return ["space-only", "That object must stay in this room."];
+    }
+    return undefined;
+  }
+  const { objects, evidence, refuse, refusal } = examine(moving);
+  if (refusal) return refusal;
 
   const visitorBody = freeHands(
     bodyOf(policy, visitor.asked?.body ?? VISITOR_BODY_KIND),
@@ -277,6 +292,7 @@ function begin(
     objects,
     container,
     visitorBody,
+    examine,
     refuse,
     accept,
     settled,
@@ -313,7 +329,7 @@ export type PossessionAnswer =
   | Refused<"full">
   | Refused<"gift-refused">
   | Refused<"will-not-climb">
-  | Refused<"space-only">
+  | Refused<"policy-denied" | "unavailable" | "anchored" | "space-only">
   | Refused<"absent">;
 
 /** One rule per kind of act, given by the family the act belongs to. */

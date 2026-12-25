@@ -22,6 +22,7 @@ import {
   type MobilityPayload,
   mobilityWitnesses,
   publicVisitorInventory,
+  settlingWhoLeft,
 } from "../mobility.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
@@ -197,6 +198,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
           spaceId: way!.spaceId,
           frameId: frameOf(installed, way!.spaceId),
           carried: decided.carried,
+          led: decided.led,
         },
       };
       const next = createWorldState({
@@ -261,18 +263,19 @@ export const askingFamily: VisitorFamily<"asking"> = {
       spaceId,
       personaId,
     };
+    const settled = settlingWhoLeft(act, {
+      ok: true,
+      evidence,
+      next,
+      inventory: publicVisitorInventory(act.policy, { state: next, possessions }, spaceId, {
+        personaId,
+        senses,
+      }),
+      payload,
+    });
     return act.append(VISITOR_TRANSITION, null, {
-      movement: {
-        ok: true,
-        evidence,
-        next,
-        inventory: publicVisitorInventory(act.policy, { state: next, possessions }, spaceId, {
-          personaId,
-          senses,
-        }),
-        payload,
-      },
-      settlement: { ...settling(act), action: { kind: "ask", after: next } },
+      ...settled,
+      settlement: { ...settling(act), action: { kind: "ask", after: settled.movement.next } },
       receipt,
     });
   },

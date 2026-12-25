@@ -25,13 +25,17 @@ written for one creature.
 | `bind` | a thing that `serves` as `bandage`, a wound | Uses the thing up and binds the wound. A deeper one opens it. |
 
 A body with no needs can be fed, and only the food changes. Binding heals nothing by itself.
+A pack's condition on the food or bandage being `consumed` is asked first. A receipt leaves out which
+lead someone is on, since another visitor may not have found it.
 
 ## Leading
 
 Whoever holds the lead brings the animal through an exit, with all it holds. A body whose kind has no
 `hands` cannot take a way with `climb`: the visitor's move is refused (`will-not-climb`) and they may
 let go of the lead, stay, or go another way. A kind the mobility policy lists as `anchored` or
-`space` never leaves its room; one it does not list may.
+`space`, or a binding that denies them `crossSpace`, never leaves its room; one it does not list may.
+All that an animal holds or has inside it is asked of the policy as the visitor's own things are. In a
+carrying world the way must take each animal's load, and bear everyone's at once.
 
 ## Asking
 
@@ -56,5 +60,8 @@ A no is a refusal with code `declined` and the character's reason. It changes no
 visitor's authority decision stays an `allow`.
 
 "Later" is a [promise](tell.md#deadline-promises) with a `task`: `social.promised` at once and, at the deadline,
-`social.promise-kept`, which moves the character and what it carries. If it can no longer go, the
-promise expires. Until then it takes on nothing else.
+`social.promise-kept`, which moves the character, what it carries and whoever is still on its lead.
+If it can no longer go, or someone who stays shelters in or is on the way to what it would take, the
+promise expires. Until then it and those it leads take on nothing else, and nothing is put in them.
+
+Whoever crosses, now or later, has their needs settled under the shelter they leave.

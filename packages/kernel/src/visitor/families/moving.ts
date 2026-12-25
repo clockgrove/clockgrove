@@ -1,9 +1,9 @@
-import type { SpaceId } from "@clockgrove/contracts";
-import { goneTo, validateWorldState, withContents } from "@clockgrove/domain";
-import { climbDenial, heldByCharacter, onLead, staysInRoom } from "../characters.js";
+import type { ObjectId, SpaceId } from "@clockgrove/contracts";
+import { goneTo, validateWorldState, type WorldEntity, withContents } from "@clockgrove/domain";
+import { climbDenial, heldByCharacter, onLead, personName, staysInRoom } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import { placeAfter, placeBefore, type VisitorTransition } from "../knowledge.js";
-import { wayDenial } from "../loads.js";
+import { bodyKind, bodyOf, wayDenial } from "../loads.js";
 import type { PossessionAct } from "../possession-acts.js";
 import type { MobilityAction } from "../possessions.js";
 
@@ -19,7 +19,10 @@ export function replayVisitorTransition(
     : { ok: false, code: "discontinuous-history" };
 }
 
-/** What a visitor carries goes with them into the next room, as do the animals they lead. */
+/**
+ * What a visitor carries goes with them into the next room, as do the animals they lead and all
+ * those carry. A character asked to go is the visitor here, and one of those who walk.
+ */
 function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind: "crossSpace" }) {
   const {
     policy,
@@ -30,8 +33,10 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
     entities,
     inventory,
     moving,
+    children,
     objects,
     visitorBody,
+    examine,
     refuse,
     accept,
     permits,
@@ -47,6 +52,14 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
   const exit = policy.spaces
     .find(({ id }) => id === spaceId)
     ?.exits.find(({ name }) => name === action.exit);
+  const led = onLead(state, spaceId, inventory);
+  const self = visitor.asked && entities.get(visitor.personaId as string as ObjectId);
+  const walkers = self ? [self, ...led] : led;
+  const cargo = (walker: WorldEntity): readonly ObjectId[] => [
+    ...(children.get(walker.objectId) ?? []),
+    ...(walker === self ? inventory : heldByCharacter(possessions, walker.objectId)),
+  ];
+  const borne = walkers.flatMap(cargo);
   if (policy.carrying && exit) {
     const denied = wayDenial(
       policy,
@@ -57,11 +70,10 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
       { from: spaceId, to: action.spaceId },
       (id) => permits(id),
       shared,
-      visitor.alongside,
+      [...(visitor.alongside ?? []), ...borne],
     );
     if (denied) return refuse(denied.code, denied.reason);
   }
-  const led = onLead(state, spaceId, inventory);
   if (led.some((animal) => staysInRoom(policy, animal)))
     return refuse(
       "space-only",
@@ -76,13 +88,27 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
           `${denied} You could let go of the lead, stay here, or look for another way.`,
         );
     }
-  const going = new Set<string>([
-    ...moving,
-    ...withContents(
-      state.entities,
-      led.flatMap(({ objectId }) => [objectId, ...heldByCharacter(possessions, objectId)]),
-    ),
-  ]);
+  if (policy.carrying && exit)
+    for (const walker of walkers) {
+      // They bear it already, on their back if not in their hands, so only the way is judged.
+      const body = { ...bodyOf(policy, bodyKind(walker)), hands: Number.POSITIVE_INFINITY };
+      const ways = { from: spaceId, to: action.spaceId };
+      const denied = wayDenial(policy, state, body, cargo(walker), exit, ways, () => false);
+      if (denied)
+        return refuse(
+          denied.code,
+          `${personName(policy, walker.objectId)} cannot take ${exit.name} with what they carry. You could let go of the lead.`,
+        );
+    }
+  const things = new Set([...moving, ...(withContents(state.entities, borne) as Set<ObjectId>)]);
+  const { refusal, objects: carried, evidence } = examine(things);
+  if (refusal)
+    return self
+      ? refusal
+      : { ...refusal, reason: `${refusal.reason} You could let go of the lead.` };
+  if (carried.some((entity) => entity.movement?.status === "active"))
+    return refuse("invalid-crossing", "The carried objects cannot enter this room.");
+  const going = new Set<string>([...things, ...walkers.map(({ objectId }) => objectId)]);
   const pose = { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin };
   const result = accept(
     state.entities.map((entity) =>
@@ -96,7 +122,7 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
   } catch {
     return refuse("invalid-crossing", "The carried objects cannot enter this room.");
   }
-  return { ...result, objectIds: [...going] as typeof result.objectIds };
+  return { ...result, ...evidence, objectIds: [...going] as typeof result.objectIds };
 }
 
 declare module "../family.js" {

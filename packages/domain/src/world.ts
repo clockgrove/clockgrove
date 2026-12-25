@@ -1272,7 +1272,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       const { task } = promise;
       const gone =
         task && event.type === "social.promise-kept"
-          ? relocated(state, taskBodies(promise), task)
+          ? relocated(state, taskBodies(promise, state.entities), task)
           : state.entities;
       if (gone === undefined)
         throw new DomainValidationError("event.payload.task", "the promised act is not possible");
