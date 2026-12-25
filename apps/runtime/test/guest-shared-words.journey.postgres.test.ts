@@ -81,6 +81,12 @@ const lighthouse = {
     picks: { kind: "mark", grade: 1, ...pair },
     records: [{ type: "visitor.referee", payload: { outcome: { changed: true, mark: 1 } } }],
   },
+  examining: {
+    words: "What is that desk made of?",
+    picks: act("examine", {}, { first: "5" }),
+    became: { kind: "examine", target: "beacon.desk" },
+    records: [{ type: "visitor.examined", payload: { objectId: "beacon.desk" } }],
+  },
   using: {
     words: "Whack the glass with that hammer!",
     picks: act("use", { toolId: "beacon.hammer", targetId: "beacon.glass", use: "strike" }),
