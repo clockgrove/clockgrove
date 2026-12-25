@@ -1,5 +1,9 @@
+import "./feature-lists.mjs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { writeSourceLists } from "./source-lists.mjs";
+
+writeSourceLists();
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 

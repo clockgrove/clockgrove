@@ -2,6 +2,7 @@
 // reach the wall clock, entropy, the environment, timers or I/O. One TypeScript program resolves
 // every value reference with the type checker, so an alias or a lookalike resolves to the
 // declaration it reaches, and a local name that shadows a global does not.
+import "./feature-lists.mjs";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";

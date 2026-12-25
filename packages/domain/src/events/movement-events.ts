@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId } from "@clockgrove/contracts";
 import type { MovementRecord } from "../spatial/movement.js";
 import type { FixedPoint } from "../spatial.js";

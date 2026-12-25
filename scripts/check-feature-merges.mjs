@@ -1,0 +1,332 @@
+#!/usr/bin/env node
+// Two features that each add a section of world state and a declaration of a pack merge with no
+// conflict, and the merged tree is a world with both (packages/domain/docs/sections.md). This makes
+// two branches from one commit of a scratch clone, with this checkout's sources in it. Each adds
+// one feature, whose names are neighbours in the alphabet, so that any list they shared would
+// conflict. Git merges them with no merge driver, as GitHub's merge queue does.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { copyFile, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { build } from "esbuild";
+
+const run = promisify(execFile);
+const packages = ["contracts", "domain", "kernel", "world-pack-sdk"];
+const sources = [
+  ...packages.map((name) => `packages/${name}`),
+  ".gitignore",
+  "tsconfig.base.json",
+  "scripts/feature-lists.mjs",
+  "scripts/source-lists.mjs",
+];
+const [FIRST, SECOND] = ["tallies", "tallyho"];
+
+/** The files of one feature: all that it adds. */
+const feature = (id) => ({
+  [`packages/domain/src/sections/${id}.ts`]: `import { DomainValidationError } from "../actor-process.js";
+import { declare } from "../events/declaration.js";
+import type { SectionReducer, WorldSection } from "../section.js";
+
+declare module "../section.js" {
+  interface WorldSections {
+    ${id}: {
+      state: "${id}";
+      events: Readonly<{ type: "${id}.counted"; payload: Readonly<{ count: number }> }>;
+      command: "${id}";
+    };
+  }
+}
+declare module "../world.js" {
+  interface WorldState {
+    readonly ${id}?: number;
+  }
+}
+
+const reduce: SectionReducer<"${id}"> = (_state, event, advanced) => ({
+  ...advanced,
+  ${id}: (advanced.${id} ?? 0) + event.payload.count,
+});
+
+export const ${id}Section: WorldSection<"${id}"> = {
+  id: "${id}",
+  state: {
+    ${id}: {
+      check({ ${id} }) {
+        if (!Number.isSafeInteger(${id}))
+          throw new DomainValidationError("state.${id}", "expected a count");
+      },
+    },
+  },
+  events: { "${id}.counted": declare(1, null, null, null) },
+  reduce,
+};
+`,
+  [`packages/world-pack-sdk/src/declarations/${id}.ts`]: `import type { VisitorDeclaration } from "../declaration.js";
+import { nonNegativeInteger } from "../validation/shape.js";
+
+declare module "../declaration.js" {
+  interface VisitorDeclarations {
+    ${id}: { policy: "${id}" };
+  }
+}
+declare module "../visitor-policy.js" {
+  interface VisitorPolicy {
+    readonly ${id}?: number;
+  }
+}
+
+export const ${id}Declaration: VisitorDeclaration<"${id}"> = {
+  id: "${id}",
+  policy: { ${id}: { read: (value, at) => nonNegativeInteger(value, at, "INVALID_POLICY") } },
+};
+`,
+  [`packages/kernel/src/visitor/declarations/${id}.ts`]: `declare module "../map.js" {
+  interface VisitorMap {
+    readonly ${id}?: number;
+  }
+}
+
+export type {};
+`,
+});
+
+/** Reads both features' fields as a command and an act do, which compiles only with both in. */
+const typed = `import type { CommandWorld } from "@clockgrove/domain";
+import type { VisitorMap } from "./visitor/map.js";
+
+export const counted = (world: CommandWorld, map: VisitorMap): (number | undefined)[] => [
+  world.${FIRST},
+  world.${SECOND},
+  map.${FIRST},
+  map.${SECOND},
+];
+`;
+
+/** What the merged world does with both, by its public functions. */
+const probe = `import { readFileSync } from "node:fs";
+import * as domain from "@clockgrove/domain";
+import { parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
+const refusal = (call) => {
+  try {
+    call();
+  } catch (error) {
+    return error.path + " | " + error.message;
+  }
+};
+const [sample, policy] = process.argv.slice(2).map((file) => JSON.parse(readFileSync(file, "utf8")));
+const { initialState } = domain.decodeWorldScenario(sample, "a".repeat(64));
+const event = (type, count) => ({
+  schemaVersion: 1,
+  type,
+  payload: { count },
+  tenantId: initialState.tenantId,
+  worldId: initialState.worldId,
+  timelineId: initialState.timelineId,
+  partitionId: initialState.partitionId,
+  simulationTime: initialState.simulationTime,
+  attribution: {
+    effectiveActorId: "resident",
+    causalRootActionId: "action",
+    authorityDecisionId: "decision",
+  },
+  policyVersions: {},
+});
+const world = domain.createWorldState({ ...initialState, ${FIRST}: 1, ${SECOND}: 2 });
+const after = [event("${FIRST}.counted", 10), event("${SECOND}.counted", 20)].reduce(
+  domain.reduceWorldEvent,
+  world,
+);
+const read = parseVisitorPolicy({ ...policy, ${FIRST}: 3, ${SECOND}: 4 });
+console.log(
+  JSON.stringify({
+    state: [after.${FIRST}, after.${SECOND}],
+    policy: [read.${FIRST}, read.${SECOND}],
+    refused: [
+      refusal(() => domain.createWorldState({ ...world, ${FIRST}: "x" })),
+      refusal(() => domain.reduceWorldEvent(world, event("${SECOND}.counted", 0.5))),
+      refusal(() => parseVisitorPolicy({ ...policy, ${SECOND}: -1 })),
+      refusal(() => parseVisitorPolicy({ ...policy, tallyhos: 1 })),
+    ],
+  }),
+);
+`;
+
+/** Edits that leave a part of a feature out, each with what the compiler must name. */
+const leftOut = [
+  ["domain", "sections", "  reduce,\n", "", "'reduce'"],
+  ["domain", "sections", `state: "${FIRST}";`, "", `"${FIRST}"`],
+  ["domain", "sections", `export const ${FIRST}Section`, "const other", `${FIRST}Section`],
+  ["world-pack-sdk", "declarations", `policy: "${FIRST}"`, "", `"${FIRST}"`],
+  ["world-pack-sdk", "declarations", / {2}policy: .*\n/u, "", "'policy'"],
+];
+
+export async function checkFeatureMerges(root) {
+  const scratch = await mkdtemp(path.join(tmpdir(), "feature-merges-"));
+  const clone = path.join(scratch, "clone");
+  // A hook that calls this names its own repository in the environment.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+  );
+  const git = async (cwd, ...args) =>
+    (
+      await run(
+        "git",
+        [
+          ...[
+            "user.name=Check",
+            "user.email=check@example.org",
+            "core.hooksPath=/dev/null",
+          ].flatMap((setting) => ["-c", setting]),
+          ...args,
+        ],
+        { cwd, env: { ...env, GIT_LFS_SKIP_SMUDGE: "1" }, maxBuffer: 64 * 1024 * 1024 },
+      )
+    ).stdout;
+  const write = async (files) => {
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(clone, file)), { recursive: true });
+      await writeFile(path.join(clone, file), text);
+    }
+  };
+  /** What the compiler says of a package of the clone, empty when it compiles. */
+  const compile = async (name) => {
+    const project = path.join(clone, "packages", name, "merged.json");
+    await writeFile(
+      project,
+      JSON.stringify({
+        extends: "../../tsconfig.base.json",
+        compilerOptions: { noEmit: true, types: ["node"] },
+        include: ["src/**/*.ts"],
+      }),
+    );
+    return run(path.join(root, "node_modules/.bin/tsc"), ["--project", project], {
+      cwd: clone,
+      maxBuffer: 64 * 1024 * 1024,
+    }).then(
+      () => "",
+      (error) => error.stdout || error.message,
+    );
+  };
+  try {
+    await git(root, "clone", "--quiet", "--shared", "--no-checkout", root, clone);
+    await git(clone, "read-tree", "HEAD");
+    const listed = await git(
+      root,
+      ...["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ...sources],
+    );
+    await Promise.all(
+      [...new Set(listed.split("\0"))].filter(Boolean).map(async (file) => {
+        await mkdir(path.dirname(path.join(clone, file)), { recursive: true });
+        // A file deleted but not yet committed is listed too.
+        await copyFile(path.join(root, file), path.join(clone, file)).catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+      }),
+    );
+    await git(
+      clone,
+      ...["add", "--all", "--"],
+      ...sources.filter((source) => listed.includes(`${source}/`) || listed.includes(source)),
+    );
+    await git(clone, "commit", "--quiet", "--allow-empty", "-m", "Start");
+    const start = (await git(clone, "rev-parse", "HEAD")).trim();
+    for (const id of [FIRST, SECOND]) {
+      await git(clone, "checkout", "--quiet", "-b", id, start);
+      await write(feature(id));
+      await git(clone, "add", "--", ...Object.keys(feature(id)));
+      await git(clone, "commit", "--quiet", "-m", id);
+    }
+    await git(clone, "merge", "--quiet", "--no-edit", FIRST).catch((error) => {
+      assert.fail(
+        `two features that each add a section and a declaration conflict: ${error.stdout}`,
+      );
+    });
+
+    // The dependencies of this checkout, and the clone's own packages.
+    await symlink(path.join(root, "node_modules"), path.join(clone, "node_modules"));
+    for (const name of packages) {
+      const modules = path.join(clone, "packages", name, "node_modules");
+      await mkdir(path.join(modules, "@clockgrove"), { recursive: true });
+      for (const other of packages)
+        await symlink(
+          path.join(clone, "packages", other),
+          path.join(modules, "@clockgrove", other),
+        );
+      const own = path.join(root, "packages", name, "node_modules");
+      for (const entry of await readdir(own))
+        if (!entry.startsWith(".") && entry !== "@clockgrove")
+          await symlink(path.join(own, entry), path.join(modules, entry));
+    }
+    for (const lists of ["feature-lists.mjs", "source-lists.mjs"])
+      await run(process.execPath, [path.join(clone, "scripts", lists)]).catch((error) => {
+        assert.fail(
+          `nothing lists a feature's own files, so the world has neither: ${error.message.split("\n")[0]}`,
+        );
+      });
+    await write({ "packages/kernel/src/merged.ts": typed });
+    const compiled = await Promise.all(["kernel", "world-pack-sdk"].map(compile));
+    assert.deepEqual(
+      compiled,
+      ["", ""],
+      `the merged features do not compile:\n${compiled.join("")}`,
+    );
+
+    await write({ "packages/kernel/probe.mjs": probe });
+    const bundle = path.join(scratch, "probe.mjs");
+    await build({
+      absWorkingDir: clone,
+      entryPoints: ["packages/kernel/probe.mjs"],
+      alias: {
+        "@clockgrove/world-pack-sdk": path.join(clone, "packages/world-pack-sdk/src/index.ts"),
+      },
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      outfile: bundle,
+      logLevel: "silent",
+    });
+    const { stdout } = await run(process.execPath, [
+      bundle,
+      path.join(root, "examples/world-packs/weather-rain-shelter.json"),
+      path.join(root, "worlds/fixture/resources/policies/visitors.json"),
+    ]);
+    assert.deepEqual(JSON.parse(stdout), {
+      state: [11, 22],
+      policy: [3, 4],
+      refused: [
+        `state.${FIRST} | state.${FIRST}: expected a count`,
+        `state.${SECOND} | state.${SECOND}: expected a count`,
+        `visitorPolicy.${SECOND} | expected a nonnegative safe integer`,
+        "visitorPolicy.tallyhos | unknown field",
+      ],
+    });
+
+    const refuse = async (name) => {
+      for (const [, directory, before, after, naming] of leftOut.filter(([of]) => of === name)) {
+        const file = `packages/${name}/src/${directory}/${FIRST}.ts`;
+        const text = feature(FIRST)[file];
+        const cut = text.replace(before, after);
+        assert.notEqual(cut, text, `${file}: the planted defect needs ${before}`);
+        await write({ [file]: cut });
+        const said = await compile(name);
+        assert(
+          said.includes(naming),
+          `leaving ${before} out must be refused by name, not: ${said}`,
+        );
+        await write({ [file]: text });
+      }
+    };
+    await Promise.all(["domain", "world-pack-sdk"].map(refuse));
+    console.log(
+      `feature merges: ${FIRST} and ${SECOND} merge with no conflict and work together; ${leftOut.length} left-out parts refused by name`,
+    );
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  await checkFeatureMerges(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));

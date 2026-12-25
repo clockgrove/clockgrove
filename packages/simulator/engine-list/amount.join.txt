@@ -1,0 +1,1 @@
+command amount.join 1

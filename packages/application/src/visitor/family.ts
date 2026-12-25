@@ -1,5 +1,5 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import type { CommandWorld, WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import type {
   CarryingFact,
   decideVisitorAction,
@@ -82,10 +82,7 @@ export interface VisitorPlace {
   readonly policy: VisitorMap;
   readonly anchor: SpaceId | undefined;
   readonly personaId: string;
-  readonly world: Pick<
-    WorldState,
-    "commons" | "lifts" | "orders" | "plots" | "simulationTime" | "trades"
-  >;
+  readonly world: CommandWorld;
   readonly behavior: WorldBehaviorPolicy;
 }
 
@@ -122,7 +119,7 @@ export type PerceiveRecorded = (
 
 /**
  * One family of visitor act on the living path: what its commands say, its rules and refusals, and
- * what it records. Its file is `families/<id>.ts`, and `families.ts` lists it.
+ * what it records. Its file is `families/<id>.ts`.
  */
 export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
   readonly id: Id;
@@ -132,6 +129,8 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
   readonly commands: readonly string[];
   /** The journal event types it records beside the kernel's own. */
   readonly events: readonly string[];
+  /** Those of `events` whose content perception replay gives, for rules that answer what a character perceives. */
+  readonly perceivedEvents?: readonly string[];
   /** The grant a command of `type` needs, when it isn't `runtime:world-command`. */
   grant?(type: string): string;
   /** Residents perceive its acts, or those of these commands, which read the world's perception policy. */

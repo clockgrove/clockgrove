@@ -1,0 +1,2 @@
+event movement.portal-crossed 1
+reducer movement.portal-crossed 1

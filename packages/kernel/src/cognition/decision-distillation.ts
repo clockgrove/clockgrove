@@ -1,3 +1,5 @@
+// package-export: *
+
 import {
   CONSOLIDATION_MAX_MANIFEST_ITEMS,
   type ConsolidationPolicy,

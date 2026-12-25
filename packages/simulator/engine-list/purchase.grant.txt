@@ -1,0 +1,1 @@
+command purchase.grant 1

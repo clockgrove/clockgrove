@@ -29,6 +29,7 @@ export interface Taker {
  * The visitor map with whose things are whose, for a world more than one player has been in. In a
  * world of one player nothing is asked of anyone, so the map says nothing of it.
  */
+// package-export
 export function withOwners<Map extends VisitorMap>(
   policy: Map,
   ownership: OwnershipPolicy | undefined,
@@ -76,6 +77,7 @@ function hidden(
 }
 
 /** Whose it is, told only as far as the visitor could know them. */
+// package-export
 export function ownerInWords(
   policy: VisitorMap,
   state: WorldState,
@@ -96,6 +98,7 @@ export function ownerInWords(
  * one of them being the owner is one.
  * What goes to its own owner is no harm, and what the visitor cannot see is neither named nor placed.
  */
+// package-export
 export function consentDenial(
   policy: VisitorMap,
   state: WorldState,

@@ -3,6 +3,8 @@
 `@clockgrove/runtime` is the world runtime for Cloudflare Workers. The
 [runtime runbook](../../docs/runbooks/runtime.md) covers operation, provisioning and recovery.
 
+[word-budget]: # (19)
+
 ## Entries
 
 - `@clockgrove/runtime` exports the portable shells.
@@ -10,6 +12,8 @@
   `WorldDO`, `SpaceDO` and `ActorAgentDO` Durable Objects and nine Workflow adapter classes. Keeping it
   separate keeps the `cloudflare:workers` dependency out of portable consumers.
 - For account-free local play, use the [private game protocol](../../docs/protocols/private-games.md).
+
+[word-budget]: # (49)
 
 ## World commands
 
@@ -39,6 +43,8 @@ It returns the canonical-node `WorldCommandResult`:
 The [world-command protocol](../../docs/protocols/runtime-world-commands.md) covers retry identity,
 fencing and recovery.
 
+[word-budget]: # (177)
+
 ## Clock controls
 
 [World time](../../docs/world-and-play.md#time) is controlled here. The same endpoint accepts `PauseWorld`, `ResumeWorld` and `SetClockPolicy` and returns the committed
@@ -52,6 +58,8 @@ the cap in new earned horizon and starts at most four command attempts within 25
 (`OWNER_ACTIVATION_BUDGET`). Unused admissions and backlog stay in PostgreSQL. See
 [timeline clock operation](../../docs/runbooks/runtime.md#timeline-clock-operation).
 
+[word-budget]: # (109)
+
 ## Composition
 
 - Worker and owner isolates compose PostgreSQL services from scalar bindings, including
@@ -62,6 +70,8 @@ the cap in new earned horizon and starts at most four command attempts within 25
 - The Hyperdrive adapter uses the pinned `pg` driver with `nodejs_compat`. Each operation reserves one
   connection for its reads and journal transaction and always closes it, so transaction-local
   authorization never outlives the operation.
+
+[word-budget]: # (93)
 
 ## Bindings and queues
 
@@ -78,6 +88,8 @@ distinct.
 See the [Queue runbook](../../docs/runbooks/runtime.md#world-reactions-queue-lifecycle) for retry, DLQ,
 recovery and retention.
 
+[word-budget]: # (105)
+
 ## Routing
 
 - The Worker authenticates before routing and passes trusted context only through internal Durable
@@ -90,6 +102,8 @@ recovery and retention.
   authority. The portable Worker owns HTTP error mapping.
 - `scripts/check-boundaries.mjs` keeps provider types out of portable modules and every package.
   Provider declarations live only in the entry, the adapter implementation and its declaration companion.
+
+[word-budget]: # (112)
 
 ## Local authentication fixtures
 
@@ -111,6 +125,8 @@ grants operate, command, clock or no-op authority; only the operator can inspect
 identities and verifies sessions; the fixture supplies the `WorldAuthorization` records. Its clock reads
 100 and sessions expire at 200. These are test fixtures, never production identities.
 
+[word-budget]: # (149)
+
 ## Tests
 
 - The native journey in `test:runtime` runs the entry in workerd. Other local tests alias only the
@@ -119,4 +135,4 @@ identities and verifies sessions; the fixture supplies the `WorldAuthorization` 
   Unix socket. It checks duplicate command bytes, canonical counts, rollback, authority cleanup and
   connection cleanup after a failed operation.
 
-[word-budget]: # (940)
+[word-budget]: # (58)

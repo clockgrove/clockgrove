@@ -29,7 +29,12 @@ import { CLOCK_POLICY_CHANGED, transitionTimelineClockPolicy } from "../timeline
 import { refused } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
-import { VISITOR_JOIN, VISITOR_LEAVE, VISITOR_TRY, VISITOR_WITHDRAW } from "../visitor/families.js";
+import {
+  VISITOR_JOIN,
+  VISITOR_LEAVE,
+  VISITOR_TRY,
+  VISITOR_WITHDRAW,
+} from "../visitor/families.list.js";
 import { isRecord } from "../visitor/reading.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { isVisitorCommand } from "../visitor-command.js";

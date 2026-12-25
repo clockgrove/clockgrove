@@ -1,0 +1,45 @@
+{
+  "order": 20,
+  "description": ", or farm an open plot (`shared_plot` lists their ids while you hold none): claim it, give it up (`plot-release`), water it from its can, harvest into its basket (which also yields seed), clear it once its crop is spent, plant it again from its seed, fill its can from a well or barrel (`sourceObjectId`, listed by `shared_plot`), and allow a neighbour or a willing grower (`personaId`, either's id) to clear, harvest, plant or water it",
+  "kinds": [
+    "plot-claim",
+    "plot-release",
+    "plot-allow",
+    "plot-water",
+    "plot-harvest",
+    "plot-clear",
+    "plot-plant",
+    "plot-fill"
+  ],
+  "needed": {
+    "plotId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "personaId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "uses": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "clear",
+          "harvest",
+          "plant",
+          "water"
+        ]
+      }
+    },
+    "quantity": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "sourceObjectId": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "optional": {}
+}

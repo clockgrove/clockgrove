@@ -34,6 +34,7 @@ export function currentOption(commons: CommonsState, setting: Setting): string {
  * built from, so there that space stays closed to whoever it refuses, and the return exit leads
  * them to the entry space instead.
  */
+// package-export
 export function commonsVisitorMap<P extends VisitorMap>(
   policy: P,
   commons: CommonsState | undefined,

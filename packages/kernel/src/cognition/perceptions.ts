@@ -42,6 +42,7 @@ import {
 import { formDeedEpisode, formEpisode } from "./episodes.js";
 
 /** The pack policy resource that declares a world's cognitive actors and their perception policy. */
+// package-export
 export const PERCEPTION_POLICY_TYPE = "clockgrove.perception-policy";
 
 const PERCEIVABLE: ReadonlySet<string> = new Set(PERCEIVABLE_EVENT_TYPES);
@@ -71,6 +72,7 @@ function outermost(entities: WorldState["entities"], id: string): string {
 }
 
 /** A world's installed perception declaration. */
+// package-export
 export interface WorldPerceptionPolicy {
   /** `<resource id>@<version>` of the installed policy resource. */
   readonly policyVersion: string;
@@ -92,6 +94,7 @@ export interface WorldPerceptionPolicy {
  * The perception declaration among a world's installed policies, or undefined when it has none. The
  * world-pack SDK validated it at install; a malformed one here throws rather than perceives.
  */
+// package-export
 export function perceptionPolicyOf(
   installed: readonly { readonly id: string; readonly version: number; readonly value: unknown }[],
 ): WorldPerceptionPolicy | undefined {
@@ -176,6 +179,7 @@ export function roomAcoustics(policy: WorldPerceptionPolicy, spaceId: string) {
 }
 
 /** One committed kernel event, under its journal event ID and the command that wrote it. */
+// package-export
 export interface PerceptionSourceEvent {
   readonly eventId: string;
   readonly commandId: string;
@@ -186,6 +190,7 @@ export interface PerceptionSourceEvent {
  * A cognitive draft the perception pass records, a perception or the episode it formed, and the
  * command that wrote the perceived event.
  */
+// package-export
 export interface RecordedPerception {
   readonly commandId: string;
   readonly draft: CognitiveEventDraft;
@@ -197,6 +202,7 @@ export interface RecordedPerception {
  * gets one perception, followed by the episode it forms when it is salient (`formEpisode`). Pure; a
  * refused or unaddressable event yields none.
  */
+// package-export
 export function worldPerceptions(
   stateBefore: WorldState,
   events: readonly PerceptionSourceEvent[],
@@ -206,6 +212,7 @@ export function worldPerceptions(
 }
 
 /** `worldPerceptions` and the state after the last event. */
+// package-export
 export function foldWorldPerceptions(
   stateBefore: WorldState,
   events: readonly PerceptionSourceEvent[],
@@ -240,6 +247,7 @@ export function foldWorldPerceptions(
  * `recipientId` for confrontations and demonstrations and apply the observer's privacy
  * ceiling before exposing participants or content.
  */
+// package-export
 export function worldPerceptionInput(
   state: WorldState,
   source: PerceptionSourceEvent,
@@ -575,6 +583,7 @@ export function perceiveWorldEvent(
 }
 
 /** One observer of a visitor's words or sound, with how it took them in and why it was there. */
+// package-export
 export interface SpeechObserver {
   readonly observerId: string;
   readonly modality: "sound" | "sight";
@@ -583,6 +592,7 @@ export interface SpeechObserver {
   readonly faintlyIn?: string;
 }
 
+// package-export
 export interface SpeechSource {
   /** Defaults to the visitor's speech event; a sound and a game's ending have their own. */
   readonly type?: string;
@@ -685,11 +695,13 @@ function compareText(left: string, right: string): number {
 }
 
 /** Deterministic key of the actor-private perception of one journal event. */
+// package-export
 export function perceptionIdOf(sourceEventId: string, observerId: string): string {
   return `perception:${sha256Hex(canonicalBytes([sourceEventId, observerId]))}`;
 }
 
 /** Numeric cognition fields stop at the safe integer boundary. Draft envelopes retain exact time. */
+// package-export
 export function cognitionTime(time: bigint): number {
   return time > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : Number(time);
 }
@@ -774,6 +786,7 @@ function perceptionDraft(input: {
  * episodes and beliefs. Place relationship revisions last, ordered by event ID, because their
  * positions relative to other events depend on whether the fold runs by command or replay page.
  */
+// package-export
 export function cognitionHash(
   events: readonly {
     readonly eventId: string;

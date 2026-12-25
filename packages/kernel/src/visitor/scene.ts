@@ -1,3 +1,5 @@
+// package-export: *
+
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";

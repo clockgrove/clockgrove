@@ -34,6 +34,8 @@
 - If an install script not approved under `allowBuilds` runs, stop and report it to the maintainer ([Dependency install scripts](#dependency-install-scripts)).
 - Isolate installs: shared `node_modules`/`.bin` retain deleted scratch paths (`MODULE_NOT_FOUND`).
 
+[word-budget]: # (326)
+
 ## Acceptance commands
 
 Keep CI and local acceptance identical. Never edit root `package.json` scripts `check`, `test`, `test:db`, `test:runtime` or `verify:docs`.
@@ -53,6 +55,8 @@ pnpm run verify:supply-chain
 
 `test:runtime` runs nightly in Qualification; do not run it before pushing. `verify:supply-chain` needs the npm registry.
 
+[word-budget]: # (82)
+
 ### Adding a check
 
 Extend what the canonical scripts already run:
@@ -63,9 +67,13 @@ Extend what the canonical scripts already run:
 - A package's `check` and `test` scripts in its `package.json`; Turbo discovers them.
 - `vitest.workspace.ts` and `turbo.json`, for test discovery and task inputs. `pnpm check` names a missing `turbo.json` input ([Reused results](testing.md#reused-results)).
 
+[word-budget]: # (94)
+
 ### Determinism boundary
 
 `scripts/check-determinism.mjs` checks `packages/{domain,kernel,world-pack-sdk,simulator}/src`. TypeScript resolves aliases, destructuring and literal keys, ignoring types and shadowed globals. Forbidden references include clocks (`Date`, `performance`, `Temporal`), entropy (`crypto`, `Math.random`), environment (`process`, `Intl`, locale methods), timers, I/O (`fetch`, `console`, storage, workers), `globalThis`, `eval`, `Function`, `WeakRef`, `FinalizationRegistry`, dynamic `import()`, `import.meta` and Node built-in imports. No suppression comments. Exceptions require reviewed script entries with reasons. Fixtures live in `packages/kernel/test/negative-boundaries/`.
+
+[word-budget]: # (65)
 
 ### Other commands
 
@@ -84,6 +92,8 @@ Focused subsets of canonical suites:
 
 `test:db` runs the runtime `*.postgres.test.ts` files `scripts/database/test.mjs` names. A bare `test:runtime` excludes exactly those files. A run naming its files excludes nothing.
 
+[word-budget]: # (201)
+
 ### Qualification commands
 
 | Command | Writes |
@@ -100,6 +110,8 @@ Focused subsets of canonical suites:
 Downstream, `clockgrove/raccoon-world` owns `test:visual`, `test:e2e:demo` and `test:world-pack:green-lake`. Pin the manifest’s commit for demo qualification.
 
 Validation recomputes each exit disposition and rejects unsupported claims.
+
+[word-budget]: # (223)
 
 ### Wave 5 on staging
 
@@ -118,6 +130,8 @@ gh workflow run qualification.yml --ref main -f hosted=qualify:wave5:pilot:stagi
 
 The run keeps only `pilot/summary.json` (digests, and the `stored` folder under `clockgrove/internal/evidence/rubric-pilot/<commit>/`). To check the evidence, download the three `scored-<n>.json` files from that folder, then run `pnpm run qualify:wave5` on the deployed commit with one `--pilot-evidence` per file. Check digests against the summary, then delete the copies.
 
+[word-budget]: # (155)
+
 ### CI
 
 | Workflow | When | What |
@@ -135,9 +149,13 @@ The run keeps only `pilot/summary.json` (digests, and the `stored` folder under 
 - Nightly skips previously qualified main commits. Failures open or update one `qualification-red` P0 issue.
 - Release cuts build wave manifests from a dispatched run's retained receipts.
 
+[word-budget]: # (273)
+
 #### Hosted qualification
 
 After staging approval, [Qualification](../../scripts/ci/hosted-qualification.mjs) runs only the dispatched `hosted` script (`qualify:<name>:staging`) on staging’s last successful deploy (checked out from main). Manifests cite `hosted-evidence-<run>-<attempt>` (`out/`, receipt, `hosted-evidence.json`) by run ID and digest.
+
+[word-budget]: # (34)
 
 ### Repository checks
 
@@ -148,6 +166,8 @@ After staging approval, [Qualification](../../scripts/ci/hosted-qualification.mj
 - `provenance.json` lists every file or directory that is not original Clockgrove work, with source, SPDX licence expression and reason. Add an entry in the change that brings such content in. npm dependencies are not listed; the CycloneDX SBOM covers them. `pnpm check` refuses an entry whose path is missing or that lacks a source, licence or reason.
 - `REUSE.toml` gives every file its licence and copyright under [REUSE 3.3](https://reuse.software/spec-3.3/) by path glob; files carry no headers. Licence texts are in `LICENSES/`. Content with a `provenance.json` entry also gets its own `REUSE.toml` annotation, after the broader ones (the last match wins). Run `reuse lint` locally from the `reuse` Python package.
 - `pnpm test` runs offline. The `tests/infra/` task is uncached so the secret scan reads the current checkout; other results are cached ([Reused results](testing.md#reused-results)).
+
+[word-budget]: # (243)
 
 ### Infrastructure commands
 
@@ -160,16 +180,22 @@ After staging approval, [Qualification](../../scripts/ci/hosted-qualification.mj
 
 Details are in [infrastructure.md](infrastructure.md).
 
+[word-budget]: # (124)
+
 ## Workspace layout
 
 - List every new workspace package in `pnpm-workspace.yaml`. Unlisted packages are not installed or checked.
 - Give every new app its own `.gitignore` for `node_modules/`, `dist/` and `.turbo/`. The root `.gitignore` covers only `packages/*`.
+
+[word-budget]: # (37)
 
 ## Dependency install scripts
 
 - pnpm 12 refuses install scripts not approved under `allowBuilds` in `pnpm-workspace.yaml`; install fails with `ERR_PNPM_IGNORED_BUILDS`. `onlyBuiltDependencies` is ignored.
 - Approved: `esbuild`, `workerd`. `core-js-pure` is declared `false`.
 - Approving a build is a maintainer decision, made on `main` before the work that needs it.
+
+[word-budget]: # (48)
 
 ## Dependency policy
 
@@ -179,6 +205,8 @@ Details are in [infrastructure.md](infrastructure.md).
 - TypeScript is installed side by side: `@typescript/native` is `npm:typescript@7.0.2` and owns the sole `tsc`; `typescript` is `npm:@typescript/typescript6@6.0.2` and exposes only `tsc6`. Existing `typescript` imports get the 6.x compiler API. `pnpm check` verifies this layout before the boundary checks.
 - PDF text extraction (context ingestion, #545) uses `unpdf` (MIT; bundles Mozilla pdf.js, Apache-2.0), pinned exactly in `apps/runtime`: built for Workers, no native binary or install script. Its version is recorded on every chunk (`apps/runtime/src/ingestion-pdf.ts`); raise both together.
 - Node-side Vitest configurations of `apps/runtime` alias `agents` to `test/cloudflare-native-fake.ts`, because only workerd runs the owners.
+
+[word-budget]: # (168)
 
 ## Supply chain and contract drift
 
@@ -201,6 +229,8 @@ Contract drift: `node scripts/contract-drift.mjs`, part of `pnpm check`, compare
 - A changed scene protocol source or successor vocabulary is refused while `docs/protocols/scene-protocol.md` is unchanged.
 - Without a base commit the check fails: fetch `origin/main` or set `CONTRACT_BASE_COMMIT`.
 
+[word-budget]: # (237)
+
 ## Runtime composition
 
 - `apps/runtime/src/cloudflare-entry.ts` (`@clockgrove/runtime/cloudflare`) exports the default handler, Durable Object and Workflow classes and `runtimeBindingManifest`, declaring every binding and queue-name variable once.
@@ -212,6 +242,8 @@ Contract drift: `node scripts/contract-drift.mjs`, part of `pnpm check`, compare
 - [Scene admission and bounded delivery](../protocols/realtime-projection.md#bounded-native-delivery-and-recovery) work locally.
 - Logical request IDs default to decoded command IDs. Reuse `x-correlation-id` only for byte-identical retries. Otherwise assign a fresh ID.
 - Clients distinguish gateway refusals by status (401 authentication, 403 authorization, 409 other conflicts).
+
+[word-budget]: # (138)
 
 ## Local world
 
@@ -270,6 +302,8 @@ Built-in test issuer bearer tokens last `--hours`: owner/player cover every spac
 
 **Client tests.** Run `node <checkout>/scripts/dev-world.mjs --port 0` directly. `pnpm` adds a stdout header and may swallow SIGTERM. Set `--seed` for repeatability. Parse stdout’s first line with `JSON.parse`, connect with `@clockgrove/client`, then send SIGTERM and await exit 0. See `apps/runtime/test/dev-world.journey.postgres.test.ts` (`test:db`).
 
+[word-budget]: # (722)
+
 ## World evidence for debuggers and agents
 
 A world debugger is a client's view. The engine serves its evidence to the owner's credential:
@@ -293,6 +327,8 @@ A coding agent reads the same evidence through a deployed world's first-party MC
 
 Never commit a token. The read tools are `world_status`, `entity_inspect`, `world_journal`, `event_why`, `command_receipt`, `run_search`, `model_call_search` and `run_receipt`. Pack checks are not an MCP tool; the agent runs `clockgrove pack test`.
 
+[word-budget]: # (229)
+
 ## Trusted issuers
 
 - The runtime signs no one in. A world's deployment settings name the token issuers it trusts; every request and scene connection carries a token from one ([runtime runbook](runtime.md#trusted-token-issuers)).
@@ -304,6 +340,8 @@ Never commit a token. The read tools are `world_status`, `entity_inspect`, `worl
 - Tests and `pnpm dev:world` use the built-in test issuer (`apps/runtime/local/test-issuer.ts`): an in-process ES256 key pair, passed as a `test` entry in `TRUSTED_ISSUERS`, honoured only when `PROVIDER_ENVIRONMENT` is `local` or `ci`.
 - Scene upgrades at `/v1/projection` carry a connection ticket from `POST /v1/connection-tickets` (`apps/runtime/src/connection-tickets.ts`, [runtime runbook](runtime.md#trusted-token-issuers)). `RUNTIME_SIGNING_SECRET` (at least 32 characters) signs tickets and the internal scene join assertion; nothing else holds it.
 - The engine has no sign-in, session, cookie, OAuth authorization server or consent screen. The only OAuth callback is the outbound MCP installation's. `scripts/check-boundaries.mjs` refuses any `better-auth` import.
+
+[word-budget]: # (256)
 
 ## Local qualification
 
@@ -320,4 +358,4 @@ pnpm run qualify:wave0
 - In GitHub Actions it requires every canonical receipt, the run and candidate identities and the full build inventory; both clone builds must equal the CI build.
 - Local receipts cover the local checks. See [Freezing Wave 0](wave0-evidence.md) for the staging evidence and review that settle the exit checklist.
 
-[word-budget]: # (3826)
+[word-budget]: # (171)

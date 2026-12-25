@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import { entityIsActive } from "./ecology/ecology.js";

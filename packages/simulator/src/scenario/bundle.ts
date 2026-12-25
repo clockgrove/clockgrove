@@ -288,7 +288,7 @@ export function engineRegistry(): ScenarioBundle["kernel"] {
 /**
  * What a scenario's committed reference covers: the whole bundle without `kernel`, the engine's own
  * list, and without `bundleHash`, which covers that list. The list is committed once, in
- * `packages/simulator/engine-list.txt`.
+ * `packages/simulator/engine-list/`.
  */
 export function referencedBundle(
   bundle: ScenarioBundle,

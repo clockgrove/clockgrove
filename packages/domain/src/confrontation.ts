@@ -1,14 +1,12 @@
+// package-export: *
+
 import type { ObjectId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import { findEntity, withEntities } from "./entity-list.js";
 import { exactRecord, fail, literal, oneOf } from "./spatial/parse.js";
 import { sameCoordinates } from "./spatial/reduce.js";
-import {
-  shelterMatches,
-  type WorldBehaviorPolicy,
-  type WorldEntity,
-  type WorldState,
-} from "./world.js";
+import { shelterMatches } from "./state-checks.js";
+import type { WorldBehaviorPolicy, WorldEntity, WorldState } from "./world.js";
 
 export type ConfrontationOutcome = "win" | "lose";
 export interface ConfrontationConsequence {

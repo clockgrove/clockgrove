@@ -1,3 +1,5 @@
+// package-export: *
+
 import {
   type BeliefRelation,
   type BeliefRevisedPayload,

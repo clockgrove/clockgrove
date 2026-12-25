@@ -135,6 +135,7 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
       "scripts/ci/npm-release.mjs",
       "scripts/ci/deploy-digest.mjs",
       "scripts/contract-drift.mjs",
+      "scripts/feature-lists.mjs",
       "scripts/check-test-budget.mjs",
       "packages/world-toolchain/release/pack.mjs",
       "packages/world-toolchain/package.json",

@@ -128,12 +128,14 @@ const isDeedId = (type: string, field: string, payload: unknown): boolean =>
   type === "social.told" && field === "subjectId" && at(payload, ["deed"]).length > 0;
 
 /** Whether an event of this journaled type can refer to a thing. */
+// package-export
 export const eventRefersToThings = (type: string): boolean => fieldsOf(type).length > 0;
 
 /**
  * Whether the event's own payload (a world event's decoded) refers to `thing`: in the fields that do so
  * for its type, never in its words or in what wraps the payload, whose ids a caller may have chosen.
  */
+// package-export
 export const eventRefersTo = (type: string, payload: unknown, thing: string): boolean =>
   fieldsOf(type).some(
     (field) => !isDeedId(type, field, payload) && at(payload, field.split(".")).includes(thing),

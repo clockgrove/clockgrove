@@ -2,6 +2,7 @@
  * The listing's own work: `visited` counts each record a loop goes through, `lookups` each read
  * or write of a Map, Set or WeakMap. Both are counted where they happen.
  */
+// package-export
 export interface ListingSteps {
   visited: number;
   lookups: number;
@@ -18,6 +19,7 @@ export function op<T>(value: T): T {
 }
 
 /** Runs `run`, counting the listing steps it takes. Tests measure growth with it, not the clock. */
+// package-export
 export function countListingSteps<T>(run: () => T): { result: T; steps: ListingSteps } {
   const steps = { visited: 0, lookups: 0 };
   const outer = counting;

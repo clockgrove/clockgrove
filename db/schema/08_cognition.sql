@@ -357,7 +357,8 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
     LEFT JOIN clockgrove.events AS e
       ON e.tenant_id = c.tenant_id AND e.world_id = c.world_id AND e.timeline_id = c.timeline_id
      AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type = c.payload ->> 'sourceEventType'
-     AND e.privacy_class = 'public_scene' AND e.event_type IN ('order.told', 'visitor.commons', 'visitor.media', 'visitor.sound', 'visitor.examined', 'VisitorSpeech')
+     AND e.privacy_class = 'public_scene' AND e.event_type IN (
+       SELECT u.event_type FROM clockgrove.event_type_uses AS u WHERE u.use = 'recalled')
    WHERE item.source_kind = 'episode' AND item.source_id = ANY(requested_episode_ids)
      AND (historical OR NOT EXISTS (
        SELECT 1 FROM clockgrove.cognitive_events AS accessibility
@@ -601,8 +602,21 @@ CREATE FUNCTION clockgrove.actor_memory_scope(row_tenant_id text, row_session_id
     FROM ancestry CROSS JOIN turn
 $$;
 
+-- Each cognitive event type with the one version it is recorded at and the member of its payload that names
+-- its subject. The row of each type is in a file of its own, 08_cognition_event_<type>.sql, so that two
+-- features that each add one touch no common file; scripts/check-feature-lists.mjs holds them to the code.
+CREATE TABLE clockgrove.cognitive_event_types (
+    event_type text PRIMARY KEY,
+    schema_version integer NOT NULL CHECK (schema_version > 0),
+    subject text NOT NULL CHECK (subject <> '')
+);
+-- No policy: only the functions their owner runs read it.
+ALTER TABLE clockgrove.cognitive_event_types ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.cognitive_event_types FORCE ROW LEVEL SECURITY;
+
 CREATE FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_actor_id text, payload jsonb) RETURNS boolean
-    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    LANGUAGE sql STABLE SECURITY DEFINER PARALLEL SAFE
+    SET search_path TO 'pg_catalog'
     AS $_$
   -- CASE fixes the evaluation order, so no jsonb function ever sees a value of the wrong type.
   SELECT CASE
@@ -647,17 +661,8 @@ CREATE FUNCTION clockgrove.cognitive_event_payload_valid(event_type text, owner_
              )
            END
         )
-        FROM (SELECT CASE event_type
-                       WHEN 'BeliefRevised' THEN 'beliefId'
-                       WHEN 'ConsolidationRecorded' THEN 'consolidationId'
-                       WHEN 'EpisodeAccessibilityChanged' THEN 'episodeId'
-                       WHEN 'EpisodeRecorded' THEN 'episodeId'
-                       WHEN 'EvidenceReferenced' THEN 'evidenceId'
-                       WHEN 'PerceptionRecorded' THEN 'perceptionId'
-                       WHEN 'RelationshipRevised' THEN 'relationshipId'
-                       WHEN 'FieldGuideShared' THEN 'shareId'
-                       WHEN 'FieldGuideShareRevoked' THEN 'shareId'
-                     END AS subject,
+        FROM (SELECT (SELECT t.subject FROM clockgrove.cognitive_event_types AS t
+                       WHERE t.event_type = cognitive_event_payload_valid.event_type) AS subject,
                      payload -> 'provenance' AS provenance) AS parts
     ), false)
   END
@@ -1549,14 +1554,38 @@ CREATE TABLE clockgrove.cognitive_events (
     authority_decision_id text NOT NULL,
     CONSTRAINT cognitive_events_actor_id_check CHECK (((octet_length(actor_id) >= 1) AND (octet_length(actor_id) <= 1024))),
     CONSTRAINT cognitive_events_actor_sequence_check CHECK ((actor_sequence > 0)),
-    CONSTRAINT cognitive_events_event_type_check CHECK ((event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'EpisodeAccessibilityChanged'::text, 'EpisodeRecorded'::text, 'EvidenceReferenced'::text, 'PerceptionRecorded'::text, 'RelationshipRevised'::text, 'FieldGuideShared'::text, 'FieldGuideShareRevoked'::text]))),
     CONSTRAINT cognitive_events_principal_id_check CHECK (((octet_length(principal_id) >= 1) AND (octet_length(principal_id) <= 1024))),
-    CONSTRAINT cognitive_events_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text)),
-    CONSTRAINT cognitive_events_provenance CHECK (clockgrove.cognitive_event_payload_valid(event_type, actor_id, payload)),
-    CONSTRAINT cognitive_events_schema_version_check CHECK ((((event_type = ANY (ARRAY['BeliefRevised'::text, 'EpisodeRecorded'::text, 'PerceptionRecorded'::text])) AND (schema_version = 2)) OR ((event_type <> ALL (ARRAY['BeliefRevised'::text, 'EpisodeRecorded'::text, 'PerceptionRecorded'::text])) AND (schema_version = 1))))
+    CONSTRAINT cognitive_events_privacy_class_check CHECK ((privacy_class = 'private_cognition'::text))
 );
 
 ALTER TABLE ONLY clockgrove.cognitive_events FORCE ROW LEVEL SECURITY;
+
+-- What a cognitive event's type asks of its row. A CHECK may not read a table, so this refuses as the
+-- constraints it names would.
+CREATE FUNCTION clockgrove.check_cognitive_event_type() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  registered integer;
+  refused text;
+BEGIN
+  SELECT t.schema_version INTO registered FROM clockgrove.cognitive_event_types AS t WHERE t.event_type = NEW.event_type;
+  refused := CASE
+    WHEN registered IS NULL THEN 'cognitive_events_event_type_check'
+    WHEN NOT clockgrove.cognitive_event_payload_valid(NEW.event_type, NEW.actor_id, NEW.payload) THEN 'cognitive_events_provenance'
+    WHEN NEW.schema_version <> registered THEN 'cognitive_events_schema_version_check'
+  END;
+  IF refused IS NOT NULL THEN
+    RAISE EXCEPTION 'new row for relation "cognitive_events" violates check constraint "%"', refused
+      USING ERRCODE = 'check_violation', SCHEMA = 'clockgrove', TABLE = 'cognitive_events', CONSTRAINT = refused;
+  END IF;
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.check_cognitive_event_type() FROM PUBLIC;
+CREATE TRIGGER cognitive_events_type AFTER INSERT OR UPDATE ON clockgrove.cognitive_events
+    FOR EACH ROW EXECUTE FUNCTION clockgrove.check_cognitive_event_type();
 
 CREATE TABLE clockgrove.cognitive_search (
     tenant_id text NOT NULL,

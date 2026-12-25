@@ -1,0 +1,2 @@
+event plot.seeds-gathered 1
+reducer plot.seeds-gathered 1

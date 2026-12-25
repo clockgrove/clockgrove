@@ -1,7 +1,10 @@
 import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
+import { writeSourceLists } from "../../scripts/source-lists.mjs";
 import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 import { worldOwnerWorker } from "./test/world-owner/worker-bundle.js";
+
+writeSourceLists();
 
 // pnpm test:long-run: the Journal parity of every committed Wave 1 scenario, the 30-day long runs
 // and the reference-fixture one-year run against real PostgreSQL. The qualification workflow runs it, not

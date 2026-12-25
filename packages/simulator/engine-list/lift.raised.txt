@@ -1,0 +1,2 @@
+event lift.raised 1
+reducer lift.raised 1

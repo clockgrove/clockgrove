@@ -1,0 +1,1 @@
+command resource.transfer 1

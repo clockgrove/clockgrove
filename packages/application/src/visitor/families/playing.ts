@@ -85,6 +85,7 @@ export const playingFamily: VisitorFamily<"playing"> = {
   id: "playing",
   commands: [VISITOR_PLAY],
   events: [VISITOR_MEDIA],
+  perceivedEvents: [VISITOR_MEDIA],
   perceived: true,
   decode({ payload }) {
     const { target } = payload;

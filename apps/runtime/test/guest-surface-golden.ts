@@ -5,24 +5,60 @@ const GOLDEN = new URL("goldens/guest-mcp-surface/", import.meta.url);
 type Surface = Record<"current" | "legacy", Record<string, unknown> & { "tools/list": Listed }>;
 type Listed = Record<string, unknown> & { tools: unknown[] };
 
+type Fields = Record<string, unknown>;
+/** One family's part of what is said of a tool: the acts it takes and what they need. */
+type Part = {
+  order: number;
+  description: string;
+  kinds: string[];
+  needed: Fields;
+  optional: Fields;
+};
+
+/** `tool` with its families' parts: what they say after its colon, what they take before `ticket`. */
+function withParts(tool: any, parts: readonly Part[]) {
+  const { token, kind, ticket } = tool.inputSchema.properties;
+  const taken = [...parts.map(({ needed }) => needed), ...parts.map(({ optional }) => optional)];
+  const kinds = { ...kind, enum: parts.flatMap(({ kinds }) => kinds) };
+  const properties = Object.assign({ token, kind: kinds }, ...taken, { ticket });
+  return {
+    ...tool,
+    description: tool.description.replace(
+      ":.",
+      () => `:${parts.map(({ description }) => description).join("")}.`,
+    ),
+    inputSchema: { ...tool.inputSchema, properties },
+  };
+}
+
 /**
  * What a guest's client is told on both protocol versions, key order included. `surface.json` names
  * each tool in the order it is listed; `tools/<name>.json` holds what is said of it, so changes to
- * two tools meet in no file. A recorded tool that no version lists is refused.
+ * two tools meet in no file. A tool whose acts are several families' has a directory beside it,
+ * `tools/<name>/<family>.json`, for two changes to one tool. A recorded tool that no version lists
+ * is refused.
  */
 export async function guestSurfaceGolden(): Promise<Surface> {
   const read = async (name: string) => JSON.parse(await readFile(new URL(name, GOLDEN), "utf8"));
   const surface = (await read("surface.json")) as Surface;
-  const unlisted = new Set(await readdir(new URL("tools/", GOLDEN)));
+  const held = await readdir(new URL("tools/", GOLDEN));
+  const recorded = async (name: string) => {
+    const tool = await read(`tools/${name}.json`);
+    if (!held.includes(name)) return tool;
+    const families = (await readdir(new URL(`tools/${name}/`, GOLDEN))).sort();
+    const parts = await Promise.all(families.map((family) => read(`tools/${name}/${family}`)));
+    return withParts(
+      tool,
+      parts.sort((a: Part, b: Part) => a.order - b.order),
+    );
+  };
+  const listed = new Set<string>();
   for (const version of [surface.current, surface.legacy]) {
     const list = version["tools/list"];
-    list.tools = await Promise.all(
-      list.tools.map((name) => {
-        unlisted.delete(`${name}.json`);
-        return read(`tools/${name}.json`);
-      }),
-    );
+    for (const name of list.tools as string[]) listed.add(name).add(`${name}.json`);
+    list.tools = await Promise.all((list.tools as string[]).map(recorded));
   }
-  if (unlisted.size > 0) throw new Error(`recorded but not listed: ${[...unlisted].join(", ")}`);
+  const unlisted = held.filter((name) => !listed.has(name));
+  if (unlisted.length > 0) throw new Error(`recorded but not listed: ${unlisted.join(", ")}`);
   return surface;
 }

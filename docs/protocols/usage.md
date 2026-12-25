@@ -4,6 +4,8 @@ A developer bills their own players from the usage their world reports. Clockgro
 never handles money: no price, cost, currency, balance, payment provider or account is part of a
 usage event or the engine.
 
+[word-budget]: # (40)
+
 ## Where usage comes from
 
 Usage events derive only from durable engine records. Deferred triggers (`db/schema/13_usage.sql`)
@@ -21,6 +23,8 @@ write each when its source row commits. No role may insert, update or delete one
 | `model_call` | A turn's claimed `scene.reference` decision is recorded, or its turn ends | `scene_reference`  |
 | `offer_shown` | An offer is first shown in a session                             | `offer_presentation` |
 | `offer_chosen` | The session's player chooses it                                 | `offer_presentation` |
+
+[word-budget]: # (183)
 
 ## Shape
 
@@ -53,6 +57,8 @@ call and unknown tokens after dispatch.
 `cachedInputTokens` and `cacheWriteInputTokens` are parts of `inputTokens`; `reasoningTokens` is part
 of `outputTokens`. Never add a part to its total. A `null` quantity is unknown, never zero.
 
+[word-budget]: # (291)
+
 ## Identity and forwarding
 
 `eventId` is unique per tenant; use it as the meter's dedup key. `@clockgrove/contracts`
@@ -65,6 +71,8 @@ of `outputTokens`. Never add a part to its total. A `null` quantity is unknown, 
 | Lago | `toLagoEvent(event, { externalSubscriptionId, codes })` | Returns null (no event) when `codes` has no entry for the category. `transaction_id` = `eventId`, `external_subscription_id` from the option, `code` = the category's metric, `timestamp` = `occurredAt` in Unix seconds, `properties` = known quantities. |
 
 A meter that prices cached or reasoning tokens separately must meter the disjoint parts.
+
+[word-budget]: # (170)
 
 ## Query
 
@@ -87,10 +95,14 @@ answer is `{ "events": [...], "next": "<sequence>" | null }` in `sequence` order
 (100); pass `next` as `after`. It needs `runtime:world-inspect` and the `operator_evidence` ceiling,
 and is audited as `usage-events` under the inspector rate limit. Events hold no conversation content.
 
+[word-budget]: # (90)
+
 ## Feed
 
 Without a window the query is the feed. A later commit never takes a lower `sequence` within a
 timeline, so a reader that keeps its last `sequence` never skips an event.
+
+[word-budget]: # (33)
 
 ## Webhooks
 
@@ -137,6 +149,8 @@ Posts are signed per [Standard Webhooks](https://www.standardwebhooks.com/), e.g
 `<webhookId>:<first sequence>:<last sequence>`. A 2xx moves the cursor; anything else resends the
 identical body and `webhook-id`. Delivery is at least once and in order; dedupe on `eventId`.
 
+[word-budget]: # (324)
+
 ## Admission before spend
 
 The engine asks before a turn's every model call, fallback and tool execution, and before each shadow's and
@@ -156,6 +170,8 @@ with `usage_refused:<cause>`. Step summaries name the cause.
 | `usage_budget_unknown`         | The tally met an unknown quantity since the budget was last set.   |
 | `usage_admission_refused`      | The hook answered `admit: false`; its reason follows the cause.    |
 | `usage_admission_unavailable`  | No valid 2xx within 2 s, or the registrar lost the authority.      |
+
+[word-budget]: # (200)
 
 ### Budgets
 
@@ -186,6 +202,8 @@ Uncaptured reservations expire after 300 s. A `calls` budget counts held reserva
 preventing concurrent overruns. Token budgets admit below the limit, which the admitted
 call may exceed. Unknown quantities block their budget until reset.
 
+[word-budget]: # (211)
+
 ### Admission hook
 
 `POST /v1/runtime/usage/admission-hook` registers the space's one hook (`"url": null` disables):
@@ -197,11 +215,11 @@ call may exceed. Unknown quantities block their budget until reset.
 
 It answers `{ "hookId": "…", "url": "…", "signingSecret": "whsec_…" }`. Authority, URL rules,
 secret and the 503 are as for [webhooks](#webhooks); audit subject `usage-admission-hook`. While
-the registrar lacks authority, every call of the space is refused `usage_admission_unavailable`.
+the registrar lacks authority, the space's every call is refused `usage_admission_unavailable`.
 
-A preview registration also returns a null signing secret. The branch uses its own model call budget and recorded admission decision.
+A preview registration returns a null signing secret. The branch uses its own model call budget and recorded admission decision.
 
-Each live admission the budgets pass is posted, signed per Standard Webhooks:
+Each live admission the budgets pass is posted, signed like webhooks:
 
 ```json
 { "type": "usage.admission",
@@ -215,7 +233,9 @@ Each live admission the budgets pass is posted, signed per Standard Webhooks:
 `scene_reference` (a crowded turn's reference decision, reserved apart; unreserved
 usage refused), `reply_judge` (a reply's judge, settled with its step) or `personal_details`/`private_character`/`private_referee` (`actorId`, `sessionId`, `runId` `null`). The hook answers
 2xx `{ "admit": true }` or `{ "admit": false, "reason": "subscription_lapsed" }` (1 to 64 of
-`a-z0-9_`). Anything else, or no answer within 2 s, refuses.
+`a-z0-9_`). Anything else, or none within 2 s, refuses.
+
+[word-budget]: # (187)
 
 ## World modes
 
@@ -248,6 +268,8 @@ A mode writes no journal event and never moves the [clock](../world-and-play.md#
 `runtime:world-clock` ([world commands](runtime-world-commands.md#authority-and-readiness)).
 `POST /v1/runtime/world-status` carries `"mode": { "mode", "reason" }` while not `active`.
 
+[word-budget]: # (218)
+
 ## Purchase grants
 
 After checkout, the developer's server reports the purchase; the engine grants the item once per
@@ -275,6 +297,8 @@ It answers `200`
   Without a matching grant: `409 purchase_not_granted`. Why shows `"cause": "refund"`.
 - **Authority:** `runtime:world-purchase`, else `403` before anything is disclosed.
   `POST /v1/runtime/commands` refuses both types (`400 invalid_world_command`).
+
+[word-budget]: # (204)
 
 ## Offers
 
@@ -307,14 +331,18 @@ the query's grant and ceiling; audit subject `world-offer`.
   `409 offer_not_available`.
 - `offerCheckoutHref` adds `clockgrove_choice=<eventId>` to `checkoutUrl`. The engine never calls it.
 
+[word-budget]: # (204)
+
 ## Not telemetry
 
 Usage events are the billing record. OpenTelemetry data may be sampled or dropped, and the usage
 path never reads it.
+
+[word-budget]: # (23)
 
 ## Retention
 
 Event rows, webhook rows, budgets, tallies, hooks, offers and presentations are kept for the world's
 life (`db/retention.json`). Reservations go when captured. Modes are one row per space.
 
-[word-budget]: # (2407)
+[word-budget]: # (29)

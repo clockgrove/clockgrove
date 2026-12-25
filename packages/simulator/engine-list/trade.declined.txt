@@ -1,0 +1,2 @@
+event trade.declined 1
+reducer trade.declined 1

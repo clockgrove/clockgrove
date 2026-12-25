@@ -23,7 +23,7 @@ import {
   decodeTimelineClockPolicy,
   transitionTimelineClockPolicy,
 } from "../timeline-clock.js";
-import { RefereePrepared, withBrought } from "../visitor/families.js";
+import { RefereePrepared, withBrought } from "../visitor/families.list.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { actsAmongPeople } from "./changes.js";
 import {

@@ -1,0 +1,2 @@
+event amount.made 1
+reducer amount.made 1

@@ -6,6 +6,8 @@ Only releases and nightlies produce receipts and immutable candidates.
 **Actions → Quality → Run workflow** on `main` uploads `quality-evidence` without deploying.
 Manually dispatch **Guarded release** to [deploy the fixture world's pin](infrastructure.md#deploying-a-world).
 
+[word-budget]: # (36)
+
 ## npm packages
 
 ### How a release happens
@@ -27,6 +29,8 @@ the pinned archive from npm for generator-only releases to preserve
 PR **Quality** checks preview source versions with `npm publish --dry-run`.
 Reproduce with `node scripts/ci/npm-release.mjs dry-run "$(mktemp -d)"`.
 Recover via **Actions → Client release → Run workflow** on `main`.
+
+[word-budget]: # (127)
 
 ### One-time setup
 
@@ -51,6 +55,8 @@ npm logout
 Verify repository, workflow and environment in each package's **Settings → Trusted publishing**.
 Under **Publishing access**, select “Require two-factor authentication and disallow tokens”.
 
+[word-budget]: # (147)
+
 ## The `@clockgrove/client` package
 
 The [client](../../packages/client/README.md#published-package) bundles the protocol dependency-free.
@@ -60,11 +66,15 @@ compiled files, notices and an external typed consumer. Release checks reject
 other names, other public workspaces and published versions.
 See `packages/client/test/package.journey.contract.test.ts`. `prepublishOnly` blocks source publication.
 
+[word-budget]: # (53)
+
 ## World toolchain
 
 `pnpm --filter clockgrove release:pack -- <directory>` stages a
 [self-contained tarball](../../packages/world-toolchain/docs/distribution.md) and SHA-256 sidecar without publishing.
 World and engine workspaces stay private.
+
+[word-budget]: # (24)
 
 ### What counts as a deploy change
 
@@ -96,4 +106,4 @@ and a generator embedding that archive. The first comparison with an unstamped
 npm archive also stages both once. Unrelated docs, tests and workflows leave the digest
 unchanged, so otherwise identical packages skip publication.
 
-[word-budget]: # (610)
+[word-budget]: # (223)

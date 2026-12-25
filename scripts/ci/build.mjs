@@ -1,8 +1,12 @@
+import "../feature-lists.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { writeSourceLists } from "../source-lists.mjs";
 import { root, subprocessEvidence } from "./evidence.mjs";
+
+writeSourceLists(root);
 
 const directory = process.argv[2];
 if (!directory || !path.isAbsolute(directory)) throw new Error("explicit build directory required");

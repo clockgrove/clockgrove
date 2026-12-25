@@ -6,6 +6,8 @@ runs beside it in conformance, so different actors and capabilities are proven o
 See [pack conformance](../../../packages/simulator/docs/conformance.md) and
 [world inputs](../../../docs/protocols/world-presentation.md).
 
+[word-budget]: # (49)
+
 ## Actors and conversation
 
 Mobile actors are `fixture.companion`, `fixture.dependent` and `fixture.keeper`; their lexical order
@@ -13,6 +15,8 @@ fixes scheduling order. Their archetypes declare the `cognitive` Conversation mo
 `interpreted` and the fence gate's `canonical`. Those are the entities Talk addresses, each in its
 voice. Scenario assertions keep exact physical values; derived child, successor, command and
 planning identities follow from their input identities.
+
+[word-budget]: # (60)
 
 ## Shelter and decisions
 
@@ -32,6 +36,8 @@ planning identities follow from their input identities.
 - The belief policy declares `assumedFreshness: 7500`: a food holder out of view that an actor
   believes in is scored at that freshness, never its true one (`stale-snack-dish`).
 
+[word-budget]: # (170)
+
 ## Surfaces
 
 `policy.surfaces` declares scratchable cedar bark, a fence-line path worn by traffic, muddy prints on
@@ -39,6 +45,8 @@ the porch tracked in from the garden bed, and the diggable bed. Residents percei
 and smell, the dependent by smell. The keeper's `fixture.inspect` binding declares
 `surface.interact`. `surface-marks` covers a scratch, the passers-by who notice it, tracked mud,
 digging and healing.
+
+[word-budget]: # (59)
 
 ## Resources and rules
 
@@ -60,6 +68,8 @@ Each committed firing moves one unit of water from the household store into `fix
 rule-owned holder that nothing else reads. The tally counts firings without changing what residents
 see or do.
 
+[word-budget]: # (124)
+
 ## Other files
 
 - `scenarios/memory-answers.json` pins the keeper's disclosed meal episode and the companion's
@@ -71,4 +81,4 @@ see or do.
   [runtime runbook](../../../docs/runbooks/runtime.md#local-world-scenarios). They are not part of
   the pack's hashed content.
 
-[word-budget]: # (540)
+[word-budget]: # (78)

@@ -1,0 +1,2 @@
+event resource.purchase-granted 1
+reducer resource.purchase-granted 1

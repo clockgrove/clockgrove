@@ -4,6 +4,8 @@ Mark: **The Living Rings**. Tree rings stand for persistent history, a bare hour
 
 The Clockgrove name and this logo are the project's trademarks and are not covered by the repository's MIT license. Use them to refer to Clockgrove, not to brand a fork or derivative.
 
+[word-budget]: # (61)
+
 ## Files
 
 | File | Use |
@@ -35,6 +37,8 @@ Every file except the approved original is an ordinary Git blob.
 }
 ```
 
+[word-budget]: # (137)
+
 ## Usage notes
 
 - Cream is the primary browser, app and avatar treatment; slate is the alternate for dark backgrounds.
@@ -43,4 +47,4 @@ Every file except the approved original is an ordinary Git blob.
 - Keep the irregular ring spacing, organic bark, bare hour twig and leafy minute branch.
 - Do not auto-trace the raster into a vector; its printed texture is part of the identity.
 
-[word-budget]: # (310)
+[word-budget]: # (112)

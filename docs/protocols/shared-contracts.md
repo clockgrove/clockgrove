@@ -10,6 +10,8 @@ vocabulary.
 | Event schema | 2 |
 | Queue schema | 2 |
 
+[word-budget]: # (58)
+
 ## Purpose and boundary
 
 The package has no filesystem, network, database, queue, Cloudflare, browser, model or
@@ -29,6 +31,8 @@ their bytes.
   `ruleFiringId`). `decodeRuleFiringId` checks that form; event-envelope decoders accept any opaque
   `ruleFiringId`.
 
+[word-budget]: # (141)
+
 ### The client entry
 
 `@clockgrove/contracts/client` (`src/client.ts`) is the client-facing vocabulary: the browser and
@@ -45,12 +49,16 @@ IDs, spatial units and the decoding helpers (`ContractDecodeError` and the field
 - Dependency-cruiser keeps the client on this entry. `packages/client/release/verify.mjs` refuses
   a tarball that holds an engine contract.
 
+[word-budget]: # (123)
+
 ## Spatial units
 
 `SPATIAL_UNITS` (`src/spatial-units.ts`) lists the known units with metres per unit: `metre`,
 `meter`, `centimetre`, `centimeter`, `millimetre`, `millimeter`. `metresPerUnit(name)` returns
 undefined for any other name, so frame decoding, domain frame validation and pack decoding refuse
 it.
+
+[word-budget]: # (37)
 
 ## Contract version
 
@@ -65,6 +73,8 @@ syntax so formatting and comments never count. No digest is committed; nothing i
 
 The contract version is a build identity only. Wire compatibility is decided by the versions above.
 
+[word-budget]: # (99)
+
 ## Actor addresses and scope
 
 Actor addresses are version 1 with six variants: `world`, `space`, `subject`, `process`, `session`
@@ -72,6 +82,8 @@ and `presence`. Their common scope is tenant, world and timeline. Because IDs ar
 an address needs an `ActorTargetBinding` resolved by trusted application code. The decoder compares
 the variant ID and the tenant, world and timeline, and rejects any mismatch. A world actor's
 variant ID must equal its world ID. No provider routing ID counts as scope evidence.
+
+[word-budget]: # (77)
 
 ## Execution context trust boundary
 
@@ -113,6 +125,8 @@ is outside the rule, but `scripts/capability-boundaries.mjs` limits it to the ro
 `@clockgrove/*` entries. Clients, models, tools, queue messages and MCP servers are untrusted
 inputs and cannot reach that path.
 
+[word-budget]: # (319)
+
 ## Approved privacy concretization
 
 The version-1 privacy categories are exactly `public_scene`, `private_cognition`, `conversation`,
@@ -129,6 +143,8 @@ The version-1 privacy categories are exactly `public_scene`, `private_cognition`
   `private_cognition` fields for an audience the server allows
   ([audience and privacy](realtime-projection.md#audience-and-privacy)).
 - [Sensitive text](sensitive-text.md) never becomes a record.
+
+[word-budget]: # (120)
 
 ## Commands and attribution
 
@@ -147,6 +163,8 @@ The idempotency conformance helper models command receipts without storing them.
 means execute. The same command ID with identical bytes returns the stored result. The same ID with
 different bytes raises `CommandIdempotencyInvariantError`.
 
+[word-budget]: # (138)
+
 ## Events and ordering
 
 Event decoding keeps every envelope field: sealed attribution, optional causal and decision IDs,
@@ -160,6 +178,8 @@ comparator exists:
 - cross-partition causality uses explicit causal IDs;
 - a branch snapshot records a versioned vector of partition heads, not a global sequence.
 
+[word-budget]: # (94)
+
 ## Queue envelope and delivery
 
 The logical queue channels are exactly `world-reactions`, `cognitive-indexing` and
@@ -170,12 +190,15 @@ Delivery attempts are not actions. `queueSemanticDeduplicationKey` returns the a
 `ActionId` and ignores `messageId` and `attemptHint`. A provider receipt or retry ID never becomes
 domain identity.
 
+[word-budget]: # (62)
+
 ## Versions and goldens
 
 New physical events carry `envelopeVersion: 3`. Their `schemaVersion` still identifies the registered event payload. Stream and partition sequences and the recorded timestamp remain in the immutable event. PostgreSQL stores the ingestion cursor separately so an unrelated preview cannot alter another command's event or result bytes at the same recorded time.
 
 New journal results carry `receiptVersion: 2`, including refusals. Exact retries return the stored result in its original format. Historical untagged results and event envelopes retain their original fields, including the embedded event cursor. Whole-timeline replay reads the SQL cursor alongside each event and verifies strict ordering across partitions. Versioned event and receipt readers reject unknown formats.
 
+[word-budget]: # (110)
 
 ## Authority decisions, command receipts, and the event type registry
 
@@ -226,6 +249,8 @@ returns the entry or throws `EventTypeResolutionError` with `reason` `unknown-ty
 Goldens for an allow decision, a deny decision, a committed receipt and a rejected receipt are in
 `packages/contracts/test/fixtures/journal-records/`.
 
+[word-budget]: # (350)
+
 ## Living-yard observation vocabulary
 
 The HTTP `ObservationRequest` and `LivingScene` vocabulary, versioned separately, is in
@@ -243,12 +268,16 @@ Decision: public `/v1/runtime/why` and `/flashback` reuse the audited preview-co
 bounding unsuccessful input storage. Canonical returned/linked IDs remain unlimited. Operator
 `/causal-chain` retains independent 1024-byte scope, command and event limits; invalid requests are unaudited.
 
+[word-budget]: # (132)
+
 ## Successor realtime scene vocabulary
 
 The scene vocabulary (`scene-*.ts`) is specified for clients in the
 [scene protocol specification](scene-protocol.md), and its server design is in
 [realtime projection](realtime-projection.md). `SceneProjection` is distinct from the diagnostic
 projection and from `LivingScene`. Decoding a scene never grants viewing or operator authority.
+
+[word-budget]: # (45)
 
 ## Asset ids
 
@@ -258,4 +287,4 @@ no asset manifest, style profile, model, audio or material contract. What an ass
 files, style, licence and review belong to the client that draws it
 ([SDK source](../../packages/world-pack-sdk/docs/source-and-compatibility.md)).
 
-[word-budget]: # (1980)
+[word-budget]: # (75)

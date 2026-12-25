@@ -1,0 +1,26 @@
+{
+  "order": 50,
+  "description": "; or play a game (`shared_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), join one you were invited to, give it up, or agree to stop, which ends it once everyone playing has agreed",
+  "kinds": [
+    "game-start",
+    "game-invite",
+    "game-join",
+    "game-give-up",
+    "game-agree"
+  ],
+  "needed": {
+    "game": {
+      "type": "string",
+      "minLength": 1
+    },
+    "gameId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "personaId": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "optional": {}
+}

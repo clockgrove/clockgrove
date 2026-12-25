@@ -5,6 +5,8 @@ for joining them into a world, and what the made world must satisfy. A pack with
 no visitor policy and no `manifest.facts` of its own: the generator makes both. `clockgrove pack make`
 makes a world from the pack and a seed ([made worlds](../../simulator/docs/made-worlds.md)).
 
+[word-budget]: # (67)
+
 ## Declaration
 
 Add a `manifest.policies` entry whose resource has `type: "clockgrove.world-generator"`.
@@ -36,6 +38,8 @@ bad value, a position (`first`, then `last` when `places.max > 1`, then `middle`
 part. Unknown and missing fields refuse `UNKNOWN_FIELD` and `MISSING_FIELD`, and repeated part ids
 refuse `DUPLICATE_IDENTITY`.
 
+[word-budget]: # (351)
+
 ## Limits
 
 The limits are decisions, not measurements. Each attempt runs a full winnability search, so 64
@@ -43,9 +47,11 @@ attempts bound one make at 64 searches. The search grows with the number of plac
 keep a made tree well inside `WINNABILITY_POSITION_LIMIT`. Each made thing is one more fact subject
 to check, which is why a place holds at most 8.
 
+[word-budget]: # (61)
+
 ## Words written earlier
 
 Every name, description and fact of a made world comes from the parts. A made world never asks a
 model for words or facts.
 
-[word-budget]: # (520)
+[word-budget]: # (41)

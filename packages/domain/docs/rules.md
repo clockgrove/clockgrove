@@ -5,6 +5,8 @@ catalog (`{type, version}[]`) and returns a deeply frozen, normalized `RuleDefin
 and total. Every refusal throws `RuleValidationError`, a `DomainValidationError` with `code` and
 `path` (message `<path>: <message>`). `RULE_SCHEMA_VERSION` is `1`.
 
+[word-budget]: # (45)
+
 ## Fields
 
 | Field | Contract |
@@ -20,6 +22,8 @@ and total. Every refusal throws `RuleValidationError`, a `DomainValidationError`
 
 A rule has at most 256 expression nodes across bindings, condition and payloads. Expressions nest at
 most 16 levels; a root is level 1.
+
+[word-budget]: # (128)
 
 ## Triggers
 
@@ -42,6 +46,8 @@ modality). `eventType` is one of `PERCEPTION_RULE_EVENT_TYPES`. Its commands
 run as the character ([characters](../../kernel/docs/characters.md)).
 [`act`](../../kernel/docs/visitor-acts.md) waits for one act of a visitor alone.
 
+[word-budget]: # (177)
+
 ## Expressions
 
 Expressions are records with an `op`, typed integer (bigint), string or boolean. A binding has its
@@ -53,6 +59,8 @@ expression's type.
 - `add`, `sub`, `min`, `max`: integers to integer. `lt`, `le`, `gt`, `ge`: integers to boolean.
 - `eq`, `ne`: two operands of one type, to boolean.
 - `and`, `or` `{left, right}` and `not` `{operand}`: booleans to boolean.
+
+[word-budget]: # (89)
 
 ## Refusal paths
 
@@ -72,4 +80,4 @@ expression's type.
 - An uncatalogued command: `rule.intents[i].commandType`.
 - Too many nodes or too deep: the first node past the bound.
 
-[word-budget]: # (560)
+[word-budget]: # (121)

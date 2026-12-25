@@ -1,0 +1,2 @@
+event comfort.changed 1
+reducer comfort.changed 1

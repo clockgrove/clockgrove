@@ -15,10 +15,14 @@ All other checks cover every pack per PR. `pnpm run qualify:wave1:long-runs` ver
 
 Frozen-source processes share compiled JavaScript. Sessions retain isolated workerd instances and directories. Failed compilation remains retryable.
 
+[word-budget]: # (152)
+
 ## Installed conformance
 
 The [world toolchain](../../world-toolchain/README.md) runs these checks with `clockgrove pack check` without an engine checkout,
 all but `contract-coverage`, which only the engine's own packs need.
+
+[word-budget]: # (27)
 
 ## External worlds from a pinned checkout
 
@@ -55,6 +59,8 @@ mismatched references produce this file. Full outputs go under the OS temporary 
 directory. Committed references are never rewritten. Review mismatches as in
 [Reviewing a changed reference](#reviewing-a-changed-reference).
 
+[word-budget]: # (254)
+
 ## Pack directory layout
 
 ```text
@@ -90,8 +96,8 @@ A reference (`packages/simulator/cli/reference.ts`) is JSON with sorted keys and
 ```
 
 `kernel` lists the engine's commands, events and reducers, and `bundleHash` covers it, so both stay out: a
-new act changes no reference. `packages/simulator/engine-list.txt` holds that list, one sorted
-`<kind> <name> <version>` line each. `test/cli/diff.test.ts` names any changed entry;
+new act changes no reference. `packages/simulator/engine-list/` holds it, a file per name:
+`<kind> <name> <version>` lines. `test/cli/diff.test.ts` names any changed entry;
 `pnpm run goldens:regenerate --engine-list` accepts it in seconds.
 
 A part's hash is the SHA-256 of that field's canonical node as JSON text. A run matches only when the
@@ -120,6 +126,8 @@ run with, needing no kernel run:
 | `playground` | `clockgrove.playground@1.1.0` |
 | `tallowmere` | `clockgrove.tallowmere@1.0.0` |
 
+[word-budget]: # (478)
+
 ### Personality-free controls
 
 `packages/simulator/test/fixtures/neutral/fixture` freezes test-world 1.2.0 and fixture-hall 1.7.0
@@ -127,6 +135,8 @@ inputs byte-for-byte. Regeneration rewrites its goldens; review changes against 
 PRs check neutral-conformance.
 `node scripts/verify-neutral-fixtures.mjs` replays all 27 outputs in Node, including long runs
 stored alongside ordinary scenarios and references.
+
+[word-budget]: # (41)
 
 ## Discovery
 
@@ -137,6 +147,8 @@ registry. The suite loads the manifest, every file under `resources/`, the `medi
 pack, only the engine-neutrality check runs. Turbo's `test` inputs include `worlds/**` but exclude
 `goldens/*.actual.json`, and full outputs live outside `worlds/`, so a test run never invalidates its
 own cache.
+
+[word-budget]: # (90)
 
 ## Checks
 
@@ -159,6 +171,8 @@ Failures read `pack "<dir>": check "<check>": <detail>`, one line per problem.
 | `run-observations` | Every run has a runtime identifier, duration, peak memory (a number, or null with a reason) and bundle hash. |
 | `engine-neutrality` | No engine source under `contracts`, `domain`, `kernel`, `world-pack-sdk` or `simulator` `src` contains, outside comments, an identity a committed pack declares, or a name in `REFERENCE_WORLD_NAMES` (`test/conformance/neutrality.ts`, case-insensitive). |
 
+[word-budget]: # (328)
+
 ## Reviewing a changed reference
 
 The suite never writes, rewrites or deletes a committed file under `worlds/`. Every run keeps its full
@@ -178,6 +192,8 @@ The scenario journeys and CLI scenario tests report mismatches the same way. The
 parity names the scenario, run and failed check; it keeps the Journal run's output in the same directory
 and names the differing parts, or says the difference is in what the database holds.
 
+[word-budget]: # (199)
+
 ### Golden review workflow
 
 1. After the change, run `pnpm run goldens:regenerate`. It writes the engine's list, prints
@@ -191,6 +207,8 @@ and names the differing parts, or says the difference is in what the database ho
 
 Only branches changing the same scenario conflict (`merge.journey.test.ts`); take either side and
 regenerate.
+
+[word-budget]: # (121)
 
 ### What a regeneration replays
 
@@ -206,6 +224,8 @@ Replays run side by side, longest first, at most `os.availableParallelism()` or 
 1.5 GiB each (934 MiB, the largest Node budget in `qualify-wave1-long-runs.mjs`,
 plus headroom); `--jobs=<n>` lowers it.
 
+[word-budget]: # (136)
+
 ## Authoring values from failures
 
 1. Run `pnpm test` for the values to commit.
@@ -216,6 +236,8 @@ plus headroom); `--jobs=<n>` lowers it.
 3. A `golden-match` failure names `goldens/<scenario-name>.actual.json` and the full output. Review them,
    then copy the actual reference unchanged to `goldens/<scenario-name>.json`.
 4. Rerun `pnpm test` until it passes, then commit the pack.
+
+[word-budget]: # (86)
 
 ## Runtime observations
 
@@ -228,6 +250,8 @@ measures them; they are not in the bundle or the reference.
 - workerd: `runtime` is `Cloudflare-Workers (workerd)`; `durationMs` is the host-side round trip;
   `peakMemoryBytes` is `null`, and `peakMemoryNullReason` says workerd has no in-isolate memory API.
 
+[word-budget]: # (77)
+
 ## Negative controls
 
 `negative-controls.test.ts` runs the checks on temporary packs written from `fixture-pack.ts`. Each
@@ -235,4 +259,4 @@ planted defect must fail with a message naming the pack and the check: a mismatc
 run, the part and the kept output), a missing reference, and an engine source that uses a pack identity
 or a reference-world name.
 
-[word-budget]: # (2050)
+[word-budget]: # (61)

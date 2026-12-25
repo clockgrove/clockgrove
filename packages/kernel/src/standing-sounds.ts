@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { CommandId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 

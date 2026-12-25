@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { OpaqueId } from "@clockgrove/contracts";
 
 export type RandomStreamName = OpaqueId<"RandomStreamName">;

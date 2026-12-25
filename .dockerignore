@@ -7,8 +7,11 @@
 !package.json
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
+!.pnpmfile.mjs
+!scripts/source-lists.mjs
 !apps
 !packages
+!scripts/feature-lists.mjs
 !templates/game-target/package.json
 **/node_modules
 **/dist

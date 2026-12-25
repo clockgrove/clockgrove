@@ -12,6 +12,7 @@ import {
 } from "../component-world-adapter.js";
 import { compareUtf16 } from "../components/registry/index.js";
 import { findEntity } from "../entity-list.js";
+import { THING_FIELDS } from "../section-list.js";
 import { exactRecord, fail, literal, text } from "../spatial/parse.js";
 import type { WorldEntity, WorldState } from "../world.js";
 
@@ -199,13 +200,11 @@ function retypeEntity(previous: WorldEntity, next: WorldEntity): WorldEntity {
     ...(next.resource
       ? { resource: { ...next.resource, quantity: previous.resource?.quantity ?? 0 } }
       : {}),
-    ...(previous.made && next.resource ? { made: previous.made } : {}),
-    ...(previous.useCondition ? { useCondition: previous.useCondition } : {}),
-    ...(previous.heldBy ? { heldBy: previous.heldBy } : {}),
-    ...(previous.ownership ? { ownership: previous.ownership } : {}),
-    ...(previous.knowHow ? { knowHow: previous.knowHow } : {}),
-    ...(previous.tiredUntil !== undefined ? { tiredUntil: previous.tiredUntil } : {}),
-    ...(previous.burning ? { burning: previous.burning } : {}),
+    ...Object.fromEntries(
+      THING_FIELDS.flatMap(([key, { kept }]) =>
+        previous[key] !== undefined && kept?.(next) ? [[key, previous[key]]] : [],
+      ),
+    ),
     ...(previous.needs ? { needs: previous.needs } : {}),
     ...(previous.lifecycle ? { lifecycle: previous.lifecycle } : {}),
     ...(previous.selectedAction ? { selectedAction: previous.selectedAction } : {}),

@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { AttributionEnvelope } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
 import { type ContainmentPayload, settlementSchema } from "../commands/containment-commands.js";

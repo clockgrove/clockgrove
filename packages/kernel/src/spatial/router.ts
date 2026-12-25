@@ -1,3 +1,5 @@
+// package-export: *
+
 import { type AnchorGraph, distanceFloor, type PortalEdge } from "@clockgrove/domain";
 
 import { clearSegment, type Obstacle } from "./obstacles.js";

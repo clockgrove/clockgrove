@@ -2,6 +2,8 @@
 
 An [MCP App](https://github.com/modelcontextprotocol/ext-apps) is a small page that a chat app shows beside a tool's answer, for a moment where words are clumsy, such as picking a photo. A [world](../../world-and-play.md#world) can include apps made by others. The engine ships none: it lists the page, serves it and links it from the [guest tools](guest-play.md) the app names.
 
+[word-budget]: # (61)
+
 ## Make an app package
 
 An app is an npm package that holds one HTML file and says so in its `package.json`:
@@ -39,6 +41,8 @@ Write the page with the official SDK, `@modelcontextprotocol/ext-apps`, and bund
 - **Expect not to be shown.** Many chat apps show no apps. Every tool answers in words by itself, so an app only adds to it.
 
 [`apps/runtime/test/fixtures/mcp-app`](../../../apps/runtime/test/fixtures/mcp-app/app.ts) is a small working app. `apps/runtime/test/mcp-apps.journey.test.ts` bundles it, packs it, deploys it and plays through it.
+
+[word-budget]: # (394)
 
 ## Include an app in a world
 
@@ -83,6 +87,8 @@ The plan and the deploy refuse an app, by its package's name, when:
 
 The [local world](../../runbooks/development.md#local-world) reads no environment file, so it serves no apps.
 
+[word-budget]: # (255)
+
 ## What `/mcp` answers
 
 For a caller with no credential, a world that includes apps:
@@ -96,4 +102,4 @@ A world that names no app refuses the resource methods and lists its tools witho
 
 The deploy publishes each page to the assets bucket at `mcp-apps/<sha256>.html` and names it in the Worker's `MCP_APPS`, so a rollback serves the earlier version's page. `MCP_APPS` holds at most 5,000 bytes, enough for about ten apps.
 
-[word-budget]: # (852)
+[word-budget]: # (142)

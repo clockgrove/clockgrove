@@ -1,3 +1,5 @@
+// package-export: *
+
 import {
   type BoundPolicyEvaluation,
   COMPILED_POLICY_EVALUATOR_VERSION,
