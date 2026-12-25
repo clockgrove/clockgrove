@@ -519,6 +519,17 @@ it("trades only the goods an offer names", async () => {
   expect(await outcome).toBe("short");
 });
 
+it("lets a visitor decline what comes in amounts, and nothing moves", async () => {
+  const { change, state, hands } = theYard();
+  const before = [hands("ada"), hands("bob")];
+  await change("ada", offer);
+  const { tradeId } = state().trades![0]!;
+  expect(await change("ada", { kind: "trade-decline", tradeId })).toBe("not-yours");
+  await change("bob", { kind: "trade-decline", tradeId });
+  expect(state().trades).toEqual([]);
+  expect([hands("ada"), hands("bob")]).toEqual(before);
+});
+
 it("lets nobody trade away what they may not give, on either side", async () => {
   expect(await settle({ map: keeping("ada") })).toBe("policy-denied");
   expect(await settle({ map: keeping("bob") })).toBe("policy-denied");

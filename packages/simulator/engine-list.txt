@@ -47,6 +47,7 @@ command social.wait 1
 command surface.interact 1
 command surface.repair 1
 command trade.accept 1
+command trade.decline 1
 command trade.offer 1
 command trade.withdraw 1
 command water.draw 1
@@ -174,6 +175,7 @@ event surface.carried-drained 1
 event surface.interacted 1
 event surface.repaired 1
 event time.advanced 1
+event trade.declined 1
 event trade.offered 1
 event trade.settled 1
 event trade.withdrawn 1
@@ -273,6 +275,7 @@ reducer surface.carried-drained 1
 reducer surface.interacted 1
 reducer surface.repaired 1
 reducer time.advanced 1
+reducer trade.declined 1
 reducer trade.offered 1
 reducer trade.settled 1
 reducer trade.withdrawn 1

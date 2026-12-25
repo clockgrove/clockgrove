@@ -159,7 +159,27 @@ const ACTS: readonly Act[] = [
   answer("trade-decline", B),
   offer(2),
   answer("trade-accept", B),
+  // A grower is asked to help, is made an offer, and has the one it made accepted.
+  plot("plot-allow", { personaId: "wick.tamsin", uses: ["harvest"] }),
+  commons("trade-offer", {
+    to: "wick.corwin",
+    give: "food",
+    giveQuantity: 1,
+    want: "water",
+    wantQuantity: 1,
+  }),
+  answer("trade-withdraw"),
+  answer("trade-accept"),
 ];
+/** What Corwin has offered ada since before she came. */
+const GROWERS = {
+  tradeId: "a-growers-offer",
+  actorId: "wick.corwin",
+  give: { objectId: "wick.can-corwin", kind: "water", quantity: 1 },
+  receiveObjectId: "wick.basket-corwin",
+  toPersonaId: A,
+  want: { objectId: "wick.basket-green-1", kind: "food", quantity: 1 },
+};
 
 /** One act stepped as the owner's journal steps it, on the partition kept `live` or decoded. */
 async function step(
@@ -252,7 +272,7 @@ it("steps each visitor's act alike in a village of 128 things and of 12,800", as
   const counted: unknown[] = [];
   for (const size of [128, 12_800]) {
     let document: LivePartition["document"] = {
-      state: village(size),
+      state: village(size, undefined, { trades: [GROWERS] }),
       schedules: seeded.value.bundle.schedules as typeof base.schedules,
       randomState: serializeNamedRandomState(base.randomState),
     };

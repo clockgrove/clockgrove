@@ -139,6 +139,14 @@ export type VisitorPlotFact =
       uses: readonly PlotUse[];
     }>
   | Readonly<{
+      action: "plot-allow";
+      personaId: string;
+      plotId: string;
+      /** The grower asked to help, whose grant this sets; empty `uses` ends it. */
+      helperActorId: string;
+      uses: readonly PlotUse[];
+    }>
+  | Readonly<{
       action: "plot-water";
       personaId: string;
       plotId: string;
@@ -298,7 +306,11 @@ export function plotDisagreement(
     const cursor = state.plots[index]!;
     if (cursor.plotId !== plot.id) return `state.plots[${index}].plotId`;
     const open = plot.ownerActorId === undefined;
-    if (cursor.grants.some((value) => open || value.actorId === plot.ownerActorId))
+    // An open plot's grants are the growers its holder has asked to help.
+    if (
+      cursor.grants.some((value) => value.actorId === plot.ownerActorId) ||
+      (open && cursor.holderPersonaId === undefined && cursor.grants.length > 0)
+    )
       return `state.plots[${index}].grants`;
     if (!open && cursor.holderPersonaId !== undefined)
       return `state.plots[${index}].holderPersonaId`;
@@ -363,7 +375,10 @@ export function plotOwnerDisagreement(
     if (!holdsWater(vessel.objectId)) return `policy.plots.water.vessels[${index}].objectId`;
   return undefined;
 }
-/** Whether `actorId` may `use` the plot: its owner always may, anyone else only by grant. */
+/**
+ * Whether `actorId` may `use` the plot: its owner always may, anyone else only by a grant of its
+ * owner, or, on an open plot, of the visitor holding it.
+ */
 export function plotAllows(
   policy: WorldBehaviorPolicy,
   state: WorldState,
@@ -401,7 +416,11 @@ export function describePlotRefusal(
   );
   if (plot === undefined) return `There is no plot ${context.plotId ?? context.fromObjectId}.`;
   if (plot.ownerActorId === undefined)
-    return `Plot ${plot.name} is open to visitors; growers cannot tend it.`;
+    return refusal.check === "plot.holder@1"
+      ? `Plot ${plot.name} is open to visitors; a grower who helps uses its own can and basket.`
+      : refusal.check === "plot.permission@1"
+        ? `Plot ${plot.name} is open to visitors; no visitor holding it has asked you to ${refusal.path.split(".").at(-1)} it.`
+        : `Plot ${plot.name} is open to visitors; you cannot do that to it now.`;
   const owned = `Plot ${plot.name} belongs to ${plot.ownerActorId}`;
   switch (refusal.check) {
     case "plot.permission@1":

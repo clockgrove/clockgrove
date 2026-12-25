@@ -695,6 +695,23 @@ fixtureIt(
         expect(stable).toMatch(/^\d+\/\w+\/\d+\/true\/\d+$/u);
         expect(await projected()).toBe(latest);
 
+        // New perceptions, the first named twice by one reference, as overlapping slices of a retry
+        // give it: each is recorded once, and no sequence number is skipped.
+        const seen = batch.find(
+          ({ draft }) => draft.type === "PerceptionRecorded" && draft.actorId !== KEEPER,
+        )!;
+        const [one, two] = ["perception:one", "perception:two"].map((perceptionId) =>
+          variant(seen, (payload) => ({ ...payload, perceptionId })),
+        );
+        const top = `SELECT max(actor_sequence) FROM clockgrove.cognitive_events
+                      WHERE actor_id = '${seen.draft.actorId}'`;
+        const last = Number(await owner.sql(top));
+        expect(await store.record(authorization, scope, cursor, cursor, [one!, one!, two!])).toBe(
+          "recorded",
+        );
+        expect(Number(await owner.sql(top))).toBe(last + 2);
+        expect(await fingerprint(owner)).toMatch(/^\d+\/\w+\/\d+\/true\/\d+$/u);
+
         // A second proposal for the same experience, as stored or under another ID, links to the first.
         const [stored] = await storedDrafts(
           owner,

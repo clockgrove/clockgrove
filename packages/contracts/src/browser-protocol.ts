@@ -886,6 +886,13 @@ const SELECTION_ACTIONS = [
   "look-for",
   "take-thing",
   "put-thing",
+  "clear-plot",
+  "draw-water",
+  "harvest-plot",
+  "plant-plot",
+  "store-food",
+  "trade",
+  "water-plot",
 ] as const;
 export interface SelectionAction {
   readonly kind: (typeof SELECTION_ACTIONS)[number];

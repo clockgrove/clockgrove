@@ -807,6 +807,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "plot.seeds-gathered",
   "trade.offered",
   "trade.settled",
+  "trade.declined",
   "trade.withdrawn",
   "process.command-attempted",
   "confrontation.started",

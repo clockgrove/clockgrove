@@ -25,6 +25,7 @@ import {
   type WorldEntity,
   type WorldEvent,
   type WorldState,
+  workResident,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../../canonical.js";
 import { reduceOnce } from "../../reducers/world.js";
@@ -34,6 +35,7 @@ import { worldContinuousAt } from "../../world/continuous.js";
 import { executing } from "../../world/executing.js";
 import type { WorldSemanticEvent } from "../../world/input.js";
 import { clamp } from "../../world/limits.js";
+import { vesselCapacity } from "../../world/resources.js";
 import { heldBy, active as stillThere } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
 import type { VisitorFamily } from "../family.js";
@@ -56,14 +58,6 @@ function plotGrowthAt(state: WorldState, policy: WorldBehaviorPolicy, plantId: s
   const growth = worldContinuousAt(state, policy, state.simulationTime, new Set([plantId]))
     .plants[0];
   return growth === undefined ? undefined : { ...growth, integratedAt: state.simulationTime };
-}
-/** A vessel's draw capacity: its declared one, or less when it is also a smaller ecology water holder. */
-export function vesselCapacity(policy: WorldBehaviorPolicy, vesselObjectId: string): number {
-  const declared = policy.plots!.water!.vessels.find(
-    (vessel) => vessel.objectId === vesselObjectId,
-  )!.capacity;
-  const holder = policy.ecology?.waterHolders?.find((entry) => entry.objectId === vesselObjectId);
-  return holder === undefined ? declared : Math.min(declared, holder.capacity);
 }
 /** A draw fills the vessel as far as the source and the vessel's capacity allow. */
 function drawTransfer(state: WorldState, policy: WorldBehaviorPolicy, payload: WaterDrawPayload) {
@@ -138,6 +132,17 @@ function harvestTransfer(policy: WorldBehaviorPolicy, payload: PlotHarvestPayloa
     quantity: payload.quantity,
   };
 }
+/** The open plot's own can or basket when `objectId` names it and it is in place. */
+function openHolder(
+  state: WorldState,
+  plot: PlotDeclaration,
+  key: "waterObjectId" | "foodObjectId",
+  objectId: string,
+): WorldEntity | undefined {
+  return plot[key] === objectId && openPlotHolderInPlace(state, plot, key)
+    ? state.entities.find((entry) => entry.objectId === objectId && stillThere(entry))
+    : undefined;
+}
 /**
  * The first plot check a command fails ([plots](../../../../domain/docs/plots.md)): a `plot.*` command,
  * or a transfer out of a plot's plant by an actor that is neither its owner nor granted `harvest`.
@@ -158,9 +163,13 @@ function plotRefusal(
     if (policy.plots?.entries.some((entry) => entry.plantId === to) === true)
       return { path: "payload.toObjectId", check: "plot.crop@1" };
     const plot = policy.plots?.entries.find((entry) => entry.plantId === from);
-    return plot === undefined || plotAllows(policy, state, plot.id, effectiveActorId, "harvest")
-      ? undefined
-      : { path: "uses.harvest", check: "plot.permission@1" };
+    if (plot === undefined) return undefined;
+    if (!plotAllows(policy, state, plot.id, effectiveActorId, "harvest"))
+      return { path: "uses.harvest", check: "plot.permission@1" };
+    // What a helper picks on a visitor's plot is the visitor's.
+    return plot.ownerActorId === undefined && to !== plot.foodObjectId
+      ? { path: "payload.toObjectId", check: "plot.holder@1" }
+      : undefined;
   }
   if (
     type !== "plot.grant" &&
@@ -211,7 +220,11 @@ function plotRefusal(
     return (cursor.seeds ?? 0) < 1 ? { path: "payload.plotId", check: "plot.seed@1" } : undefined;
   }
   const key = type === "plot.water" ? "fromObjectId" : "toObjectId";
-  const holder = heldBy(state, p[key], actor.objectId);
+  // A helper on an open plot uses that plot's own can and basket, where they stand.
+  const holder =
+    plot.ownerActorId === undefined
+      ? openHolder(state, plot, use === "water" ? "waterObjectId" : "foodObjectId", p[key])
+      : heldBy(state, p[key], actor.objectId);
   if (holder?.resource?.kind !== (use === "water" ? "water" : "food"))
     return { path: `payload.${key}`, check: "plot.holder@1" };
   if (type === "plot.water")
@@ -299,6 +312,12 @@ function plotJournalDisagreement(
       if (plantPlot(event.payload.toObjectId) !== undefined) problem = "payload.toObjectId";
       else if (plot !== undefined && !plotAllows(policy, state, plot.id, actor, "harvest"))
         problem = "attribution.effectiveActorId";
+      else if (
+        plot !== undefined &&
+        plot.ownerActorId === undefined &&
+        event.payload.toObjectId !== plot.foodObjectId
+      )
+        problem = "payload.toObjectId";
     }
     if (problem !== undefined) return `events[${index}].${problem}`;
     state = reduceOnce(state, event);
@@ -314,6 +333,7 @@ export type VisitorPlotAction =
   | {
       readonly kind: "plot-allow";
       readonly plotId: string;
+      /** The helper: another visitor's persona id or a grower's actor id. */
       readonly personaId: string;
       readonly uses: readonly string[];
     }
@@ -331,6 +351,11 @@ export interface PlotVisitor {
    * Without it, a `sourceObjectId` is canonical.
    */
   readonly sourceOf?: (operand: string) => string | undefined;
+  /**
+   * Whom this visitor names to help, undefined when they know no one by it. Without it, the helper's
+   * id is canonical.
+   */
+  readonly partyOf?: (operand: string) => string | undefined;
 }
 
 export type VisitorPlotRefusalCode =
@@ -343,6 +368,7 @@ export type VisitorPlotRefusalCode =
   | "invalid-helper"
   | "invalid-uses"
   | "helpers-full"
+  | "unwilling"
   | "not-allowed"
   | "invalid-quantity"
   | "short"
@@ -418,12 +444,29 @@ function decide(
           "invalid-uses",
           "A helper may clear, harvest, plant or water, and nothing else.",
         );
-      const helpers = cursor.helpers ?? [];
-      if (
-        uses.length > 0 &&
-        helpers.length >= PLOT_MAX_HELPERS &&
-        !helpers.some((entry) => entry.personaId === action.personaId)
-      )
+      const helperId =
+        visitor.partyOf === undefined ? action.personaId : visitor.partyOf(action.personaId);
+      if (helperId === undefined)
+        return refuse("invalid-helper", `No such grower lives where ${plot.name} grows.`);
+      const asked = entityOf(state, helperId);
+      if (asked?.needs !== undefined) {
+        const helps: readonly string[] = workResident(policy, helperId)?.helps ?? [];
+        // A grower helps only where it lives and only as it is willing to.
+        if (uses.length > 0 && (!active(asked) || asked.spaceId !== crop.spaceId))
+          return refuse("invalid-helper", `No such grower lives where ${plot.name} grows.`);
+        if (!uses.every((use) => helps.includes(use)))
+          return refuse(
+            "unwilling",
+            helps.length === 0
+              ? "They have enough to do on their own plot."
+              : `They will help you only to ${helps.join(", ")}.`,
+          );
+      }
+      const helpers = [
+        ...(cursor.helpers ?? []).map((entry) => entry.personaId),
+        ...cursor.grants.map((entry) => entry.actorId),
+      ];
+      if (uses.length > 0 && helpers.length >= PLOT_MAX_HELPERS && !helpers.includes(helperId))
         return refuse(
           "helpers-full",
           `${plot.name} already has ${PLOT_MAX_HELPERS} helpers, the most a plot may have.`,
@@ -432,7 +475,9 @@ function decide(
         action: "plot-allow",
         personaId,
         plotId: plot.id,
-        helperPersonaId: action.personaId,
+        ...(asked?.needs === undefined
+          ? { helperPersonaId: helperId }
+          : { helperActorId: helperId }),
         uses: uses as PlotUse[],
       };
     }
@@ -727,6 +772,19 @@ export function applyVisitorPlotFact(state: WorldState, fact: VisitorPlotFact): 
       return withPlot({ ...cursor, holderPersonaId: fact.personaId });
     case "plot-allow": {
       if (cursor.holderPersonaId !== fact.personaId) fail("personaId", "not the holder");
+      if ("helperActorId" in fact) {
+        if (entityOf(state, fact.helperActorId)?.needs === undefined)
+          fail("helperActorId", "not a grower");
+        const actorId = fact.helperActorId as ObjectId;
+        const grants = cursor.grants.filter((entry) => entry.actorId !== actorId);
+        if (fact.uses.length > 0) grants.push({ actorId, uses: fact.uses });
+        grants.sort((left, right) => (left.actorId < right.actorId ? -1 : 1));
+        try {
+          return withPlot({ ...cursor, grants });
+        } catch {
+          return fail("uses", "invalid uses");
+        }
+      }
       const helpers: PlotHelper[] = (cursor.helpers ?? []).filter(
         (entry) => entry.personaId !== fact.helperPersonaId,
       );
@@ -846,6 +904,7 @@ function restartPlot({ state, input, type, payload, emit }: ActRun): void {
 }
 
 const plotActs: WorldActs = {
+  refuses: (...asked) => (plotRefusal(...asked) ?? waterRefusal(...asked))?.path,
   acts: {
     "plot.grant": {
       scope: plotScope,

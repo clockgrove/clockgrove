@@ -1,5 +1,10 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import { taskThings, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
+import {
+  taskThings,
+  type WorldBehaviorPolicy,
+  type WorldState,
+  workResident,
+} from "@clockgrove/domain";
 import type { PlaceSeeds } from "./live-world/world-rows.js";
 import { compareSchedules, type ScheduledItem } from "./scheduler.js";
 import type { WorldKernelInput } from "./world/input.js";
@@ -139,23 +144,44 @@ export const goingScope: Scope = (_payload, input) => ({
 /** What time alone changes, wherever it is, for a command that settles it now and passes no time. */
 export const timedScope: Scope = () => ({ timed: true });
 
-/** A choice an actor makes now: their room, what they could choose, and what time has changed. */
-export const choiceScope: Scope = (payload, input) => ({
-  things: [...sender(input), ...strings([payload.objectId])],
+/**
+ * Whether one of those who decide has a trace that lists the world's food, water and shelters. That
+ * of a resident with a working day lists only what it perceives or has evidence of, and its work is
+ * done where it stands: its plots, sources, vessels and store and the goods of whoever it trades with
+ * are of use to it only in its own room, so one elsewhere is as good as none.
+ */
+const soughtBy = (input: WorldKernelInput, deciders: readonly unknown[]): PlaceSeeds =>
+  strings(deciders).some((id) => workResident(input.pack.pack.policy, id) === undefined)
+    ? { sought: true }
+    : {};
+
+/** A choice made now: the room of whoever makes it, what they could choose, and what time has changed. */
+const choiceOf = (
+  payload: Payload,
+  input: WorldKernelInput,
+  deciders: readonly string[],
+): PlaceSeeds => ({
+  things: [...deciders, ...strings([payload.objectId])],
   referenced: strings([
     (payload.proposal as { targetObjectId?: unknown } | null | undefined)?.targetObjectId,
   ]),
   timed: true,
-  sought: true,
+  ...soughtBy(input, deciders),
 });
+
+/** A choice proposed for whoever sends it. */
+export const choiceScope: Scope = (payload, input) => choiceOf(payload, input, sender(input));
 
 /** A scheduled decision: the choice, and what time brings on the way to when it falls due. */
 export const dueChoiceScope: Scope = (payload, input) => {
   const { scheduleId } = (input.input as { scheduled?: { scheduleId?: unknown } }).scheduled ?? {};
-  const item = (input.schedules as readonly ScheduledItem<unknown>[]).find(
-    ({ id }) => id === scheduleId,
-  );
-  return { ...choiceScope(payload, input), named: goingBy(input, item?.dueAt) };
+  const item = (
+    input.schedules as readonly ScheduledItem<{ readonly objectId?: unknown } | undefined>[]
+  ).find(({ id }) => id === scheduleId);
+  return {
+    ...choiceOf(payload, input, strings([item?.payload?.objectId])),
+    named: goingBy(input, item?.dueAt),
+  };
 };
 
 /**
@@ -186,7 +212,7 @@ export const passingScope: Scope = (payload, input) => {
     things: due,
     named: goingBy(input, target, maxEvents),
     timed: true,
-    ...(due.length === 0 ? {} : { sought: true }),
+    ...soughtBy(input, due),
   };
 };
 
@@ -276,19 +302,33 @@ const offered = (offer: unknown): readonly string[] => {
   return strings([held(give), held(want), receiveObjectId]);
 };
 
+/** The plant and the holder of `kind` on the open plot a visitor holds, where their goods are. */
+const visitorGood = (input: WorldKernelInput, personaId: unknown, kind: unknown) => {
+  if (typeof personaId !== "string") return [];
+  const held = headerOf(input).plots?.find((plot) => plot.holderPersonaId === personaId)?.plotId;
+  const plot = input.pack.pack.policy.plots?.entries.find(({ id }) => id === held);
+  return strings([plot?.plantId, kind === "water" ? plot?.waterObjectId : plot?.foodObjectId]);
+};
+
 /**
- * An offer made or taken back: who does it and, for a new one, the holders they name. No goods move,
- * so whom it is made to and the holder it asks goods of are only asked about.
+ * An offer made, taken back or turned down: who does it and, for a new one, the holders they name.
+ * No goods move, so whom it is made to, the holder it asks goods of and, for a visitor's goods, the
+ * plot they belong to are only asked about.
  */
-export const offerScope: Scope = (payload) => {
-  const { give, want, receiveObjectId } = payload;
+export const offerScope: Scope = (payload, input) => {
+  const { give, want, receiveObjectId, toPersonaId } = payload;
+  const { kind } = (want ?? {}) as { readonly kind?: unknown };
   return {
     things: [...strings([payload.actorId]), ...offered({ give, receiveObjectId })],
-    referenced: [...strings([payload.toActorId]), ...offered({ want })],
+    referenced: [
+      ...strings([payload.toActorId]),
+      ...offered({ want }),
+      ...visitorGood(input, toPersonaId, kind),
+    ],
   };
 };
 
-/** An offer answered: the holders and people it names, and the holder its goods go into. */
+/** An offer accepted: the holders and people it names, and the holder its goods go into. */
 export const acceptScope: Scope = (payload, input) => {
   const open = headerOf(input).trades?.find((offer) => offer.tradeId === payload.tradeId);
   return {
