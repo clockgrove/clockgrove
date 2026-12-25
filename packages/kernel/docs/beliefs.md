@@ -69,7 +69,8 @@ emits `resource.consumed` without `needs.relieved` and without requiring the eat
 `episodeEvidence` reads neither, so it trusts that a named eater ate. `resource.consumer@1` lets an
 actor's own command name only itself.
 
-[Tell](tell.md) forms hearsay beliefs weighted by directed trust.
+[Tell](tell.md) forms hearsay beliefs weighted by directed trust. Beliefs about what someone did follow
+[their own rules](deeds.md).
 
 ## Revisions
 
@@ -118,7 +119,8 @@ uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
 - Only version-2 `BeliefRevised` bodies are read.
 - With `learning` `on`, the record also carries the policy's `assumedFreshness` and
   `contradicted`: each `contradicted` latest revision as a `belief` entry, bounded the same way,
-  never in `entries` ([utility decisions](utility-decisions.md)). With learning off, neither.
+  never in `entries` ([utility decisions](utility-decisions.md)), and so is a thing believed
+  [taken or broken](deeds.md#answers-and-choices). With learning off, neither.
 
 ## The fold
 
@@ -140,4 +142,4 @@ uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
   post-commit perception pass
   ([cognitive events](../../../docs/protocols/cognitive-events.md#recording-revisions)).
 
-[word-budget]: # (1190)
+[word-budget]: # (1200)

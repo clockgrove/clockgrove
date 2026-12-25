@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 0.4
+// test-seconds: 2.7
 // test-claim: The database searches a belief about a deed by the same words the engine discloses and
 //   answers with
 

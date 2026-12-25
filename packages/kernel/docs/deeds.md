@@ -1,0 +1,118 @@
+# Deeds and regard
+
+What a character believes someone did, how sure it is, who told it, and what it makes of them are
+held one way in every world: as [beliefs](beliefs.md) in its private `BeliefRevised` records. There
+is no other store. No model is called.
+
+## What a deed is
+
+`deedOfEvent` reads each committed event against the state it met. A doer and an owner are
+characters: they have needs or a conversation mode. A visitor is a person too, named by persona ID.
+
+| Kind | What was done |
+| --- | --- |
+| `took` | ate, drained, carried off or handed on what is another's |
+| `forced` | opened with a tool what is another's |
+| `broke` | broke or did away with what is another's |
+| `shoved` | laid hands on a person |
+| `gave` | gave another something |
+| `returned` | put another's thing back with that other |
+
+A thing is whose the pack says, else the character's that has it on it. A loose thing nobody owns
+makes no deed, nor does an act on one's own thing or either half of an accepted trade. `part` marks
+some of a thing, with the rest still there. The doer forms no belief about its own deed.
+
+## The belief
+
+The proposition is `{subject: deed ID, relation: kind, object: holder}`. The ID, `deed:` and a hash of
+the world and the event that did it (`deedIdOf`), lets everyone mean the same deed. The `deed`
+member holds what the holder knows, and leaves out what it does not:
+
+- `at`, `placeId`, `thingId`, `part`, `ownerId`;
+- `heard`: where the hearer stood, how many exits off it was, and which way it came from;
+- `source` (`seen`, `heard`, `told`, `trace`), `tellerId` exactly when told, and `since`;
+- `doer`: a `personId`, a `height` or both, with a confidence, source, teller and time of its own.
+
+The belief's own `confidence` is how sure the holder is that it happened. So a crash surely heard and a
+name doubtfully told stay apart. Nothing yet makes a `trace` or a `height`: they are held for marks
+left on things.
+
+| Perceived | Believed |
+| --- | --- |
+| seen in full | everything, and who |
+| seen in reduced detail | the kind, the place and the time |
+| heard in the same room | the kind and place of a `forced`, `broke` or `shoved`; one shoved knows it was itself |
+| heard from the next room | that something was forced or broken, and which way |
+
+A sound never tells who. In an unlit room a visitor's act is only heard.
+
+What is learned later joins what is held. Surer evidence replaces the confidence and source; an unknown
+place, thing or owner is filled in; a person replaces a height, and a height nobody. Of two people,
+the surer wins. A deed believed is never undone by a doubt. What repairs it is another deed.
+
+## Telling
+
+[`social.tell`](tell.md) carries a deed: `subjectId` is its ID, `relation` its kind, and `deed` what is
+said of it. `tellOfDeed` builds that from a belief. It may be false. The listener holds both the
+deed and its doer no surer than `floor(min(testimonyConfidence, the teller's own confidence) × trust /
+10000)`, under the teller's name. A teller that holds no such belief is as convincing as an honest one:
+the listener cannot tell.
+
+## Regard
+
+`regardFor` works out trust, affection, familiarity and fear toward a person at a moment: the stored
+[relationships](relationships.md), decayed to then, moved by each deed the holder believes that person
+did. Nothing is stored, so a corrected belief corrects the regard.
+
+A deed moves regard by `weight × min(confidence, doer confidence) / 10000`, and that fades evenly to
+nothing over `fadesOverMs` of world time since the holder came to believe it of them. `null` holds
+for good. How often anyone asks changes nothing.
+
+`distrust` is how far deeds have lowered trust. `response` is the first that applies, and
+`welcome` for one who has done the holder no wrong it knows of:
+
+| Response | When |
+| --- | --- |
+| `avoid` | fear is at least `avoidAtFear` |
+| `refuse` | distrust is at least `refuseAtDistrust` |
+| `question` | distrust is at least `questionAtDistrust` |
+
+An actor that keeps no relationships welcomes everyone.
+
+## Answers and choices
+
+- An `ask` or in-page `talk` that says who speaks (`from`) is met by `response`, and the character
+  says what it believes they did, less what its disclosure policy withholds.
+- Hosted talk gives the model the recalled beliefs, and says who is speaking when one is about them.
+- `learnedCognition` treats a thing its actor believes taken or broken whole as `contradicted`, so a
+  hungry character looks elsewhere, until it learns better.
+
+## The policy resource
+
+A pack may install one `clockgrove.deed-policy` (`schemaVersion` 1). Every other member is optional:
+
+| Member | Meaning | Default |
+| --- | --- | --- |
+| `belongings` | `{objectId, ownerId}` for each thing that is someone's | none |
+| `confidence` | `{seen, heard}`, a witness's confidence | 9000, 9000 |
+| `regard` | by kind: `trust`, `affection`, `familiarity`, `fear` (−10000 to 10000) and `fadesOverMs` | below |
+| `responses` | `questionAtDistrust`, `refuseAtDistrust`, `avoidAtFear` | 1, 5000, 5000 |
+
+| Kind | Trust | Affection | Fear |
+| --- | --- | --- | --- |
+| `took`, `forced`, `broke` | −6667 | 0 | 0 |
+| `shoved` | −6667 | 0 | 6667 |
+| `gave` | 2500 | 2500 | −2500 |
+| `returned` | 2500 | 0 | −2500 |
+
+The defaults are the private game's rules for word of deeds (`packages/simulator/src/word.ts`):
+
+- 9000: its certainty of what is seen or heard.
+- 6667: its two thirds of a harm's certainty. One theft seen (6000) refuses, and one told by a
+  stranger (2500) questions.
+- 2500: what one good turn gives back there.
+- 5000: the fear or distrust at which its characters act. Any distrust above 0 questions.
+- A week, 604800000 ms: that game eased 100 a turn, and a world has no turns. The default
+  relationship policy also decays by the week.
+
+[word-budget]: # (1050)

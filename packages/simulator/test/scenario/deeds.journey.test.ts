@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 3
+// test-seconds: 4.3
 // test-claim: What a character saw or was told someone did, true or not, changes how it answers them
 //   and what it chooses, fades by world time, needs no model and replays exactly
 
