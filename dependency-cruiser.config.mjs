@@ -1,4 +1,5 @@
 import { builtinModules } from "node:module";
+import "./scripts/feature-lists.mjs";
 
 const productionSource =
   "^(?:apps|packages/(?!testkit(?:/|$))[^/]+/src(?:/|$)|tests/dependency-boundaries(?:/|$)|packages/(?:domain|kernel|world-pack-sdk)/test/negative-boundaries(?:/|$)|packages/simulator/test/negative-boundaries(?:/|$))";
@@ -160,6 +161,8 @@ export const forbidden = [
         worldPackSdkSource,
         simulatorSource,
         "^packages/simulator/cli(?:/|$)",
+        // Its TypeScript hook writes the lists of feature modules before anything loads them.
+        "^scripts/feature-lists\\.mjs$",
         "^packages/simulator/schemas/world-brief\\.schema\\.json$",
         "node_modules/(?:\\.pnpm/(?:ajv@8\\.20\\.0|file-type@22\\.4\\.0|music-metadata@13\\.3\\.0|yaml@2\\.9\\.1)/node_modules/)?(?:ajv|file-type|music-metadata|yaml)(?:/|$)",
         "node_modules/wrangler(?:/|$)",

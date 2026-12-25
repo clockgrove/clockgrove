@@ -9,6 +9,7 @@
 !pnpm-workspace.yaml
 !apps
 !packages
+!scripts/feature-lists.mjs
 !templates/game-target/package.json
 **/node_modules
 **/dist

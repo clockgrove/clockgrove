@@ -1,7 +1,8 @@
 // Teaches Node's module loader the repository's `./x.js` -> `./x.ts` import convention and compiles
 // its TypeScript, including syntax Node's strip-only mode does not support. Importing this module
 // registers the hooks; the clockgrove executable and the Wave 1 long-run qualifier run the sources
-// this way.
+// this way. The lists of feature modules, which no checkout holds, are written first.
+import "../../../scripts/feature-lists.mjs";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
