@@ -58,6 +58,7 @@ import {
   type PostgreSqlWorldOwnerReader,
   scenePossessions,
   sceneVisitorAnchor,
+  tornThings,
 } from "@clockgrove/persistence";
 import {
   decodeResource,
@@ -794,6 +795,7 @@ export async function readScenePerceptions(
       });
     }
   };
+  let torn: ReadonlySet<string> | undefined;
   for await (const entry of sceneHistory(
     client,
     authorization,
@@ -906,6 +908,11 @@ export async function readScenePerceptions(
           ? undefined
           : await broughtMediaWords(client, authorization, scope, event.eventId);
       if (mediaId !== undefined && brought === undefined) continue;
+      // The author's words stay in the pack, but nobody is told them once the thing was torn up.
+      if (mediaId === undefined) {
+        torn ??= await tornThings(client, authorization, scope);
+        if (torn.has(objectId)) continue;
+      }
       const text = brought === undefined ? played.text! : perceivedWords(brought);
       const map = visitors ?? visitor?.policy;
       const item = map?.entities.find(({ id }) => id === objectId);
@@ -1030,6 +1037,26 @@ export async function readScenePerceptions(
       }
       continue;
     }
+    if (kernelEvent?.type === "exchange.ended") {
+      const { payload } = kernelEvent;
+      if (payload.by !== "character" || payload.personaId !== personaId) continue;
+      // Whoever it was talking with is told why, whatever their senses would show of its going.
+      const name = visitors?.entities.find(({ id }) => id === payload.actorId)?.name;
+      emit(event.partitionSequence, event, "exchange", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "exchange@1",
+        reasonCode: "direct-target",
+        modality: "social",
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description: `${name ?? "Someone here"} breaks off your talk: ${quotation(payload.reason)}`,
+        actorId: payload.actorId,
+      });
+      continue;
+    }
     if (kernelEvent?.type === "claim.lapsed") {
       // Seen by whoever is there: at the plot, or in the room itself, as a visitor would be.
       const { payload } = kernelEvent;
@@ -1148,8 +1175,13 @@ export async function readScenePerceptions(
       });
       continue;
     }
-    if (effects.length) {
-      const suffix = ` ${effects.join(" ")}`;
+    const added = [
+      ...(kernelEvent.type === "character.called" ? [quotation(kernelEvent.payload.text)] : []),
+      ...effects,
+    ];
+    if (added.length) {
+      // The caption gives way to the words said and to what came of the event.
+      const suffix = ` ${added.join(" ")}`;
       const available = 4096 - suffix.length;
       if (description.length > available)
         description = `${description

@@ -2,13 +2,13 @@
 
 The pure `resolveAudience(event, sourceState, policy, options?)` uses
 `clockgrove-audience-resolver@3`. It returns `{ok: true, value}` or `{ok: false, error}`.
-A mismatched event `sourceRevision` yields `revision-conflict`. Hashes exclude injected `spatialIndexFactory`.
+A mismatched event `sourceRevision` yields `revision-conflict`. Hashes exclude `spatialIndexFactory`.
 
 ## Inputs
 
 | Input | Exact keys |
 |---|---|
-| `event` | `version` (1), `type` (a perceivable movement, containment, object or resource event), `eventId`, `modality`, `sourceRevision` (bigint), `spaceId`, `actorId`, `targetId` (actor or target required), `regionIds` |
+| `event` | `version` (1), `type` (a perceivable movement, containment, object or resource event), `eventId`, `modality`, `sourceRevision` (bigint), `spaceId`, `actorId`, `targetId` (actor or target required), `regionIds`, optional `subjectId` |
 | `policy` | `version` (3), `modalities` (declared integer ranges), `occlusions`, `attention`, `access` (`deny` or `reduce` per observer), `subscribers`, `viewers` |
 
 Modalities: `sight`, `sound`, `smell`, `touch`, `social`, `system`, `interpreted`. Policy version 2, without `attention`, is also accepted.
@@ -36,7 +36,8 @@ Sources double as inclusion codes. Dead and retired entities never qualify.
 | `ancestor-space` | Occupants of ancestor places |
 | `explicit-subscriber` | Declared subscribers |
 
-The subject (actor, otherwise target) occupies `placeOf` its pose. `regionAncestors` follows
+A thing made, retired, divided or joined is `subjectId`, or whatever holds it, wherever its actor is.
+The subject (`subjectId`, else actor, else target) occupies `placeOf` its pose. `regionAncestors` follows
 [region parents](../../domain/docs/spatial.md#semantic-hierarchy-and-dwell).
 Unknown parents and cycles yield `invalid-input` at `sourceState.spatialRegions[i].parent...`.
 
@@ -66,7 +67,7 @@ Anchors use the strongest cover at their pose. Ordinary exceptions apply.
 
 ## Refusals
 
-Frozen `{code, path, check?}`, never thrown.
+Frozen `{code, path, check?}`, not thrown.
 
 | Code | Path | Check |
 |---|---|
@@ -77,13 +78,11 @@ Frozen `{code, path, check?}`, never thrown.
 | `precondition-failed` | `event.actorId`, `event.targetId`, `policy.subscribers[i].observerId`, `policy.occlusions`, `policy.attention`, `policy.access` (names an unknown observer) | `perception.observer@1` |
 | `precondition-failed` | `event.spaceId` (no entity is in that space) | `perception.space@1` |
 | `precondition-failed` | `event.regionIds[i]` | `perception.region@1` |
-| `handler-failed` | `resolver` (any non-refusal exception) | `perception.resolver@1` |
+| `handler-failed` | `resolver` (any other exception) | `perception.resolver@1` |
 
 The `perception` section of [evidence reports](evidence.md#evidence-report-files) uses stream `perception` (seed `perception-audience-v1`).
 
-Perceived deeds form [beliefs](deeds.md#the-belief).
-
-Local [confrontation outcomes](../../simulator/docs/in-page-host.md#local-confrontations) form resident-only episodes.
+[Deeds](deeds.md#the-belief) form beliefs, local [confrontation outcomes](../../simulator/docs/in-page-host.md#local-confrontations) resident-only episodes.
 
 ## Anchored observers and sound through exits
 
@@ -91,15 +90,15 @@ Local [confrontation outcomes](../../simulator/docs/in-page-host.md#local-confro
 space, non-entity observer id and combined source/reader ceiling. `none` suppresses perception,
 `reduced` omits participants. Bystanders cannot receive directed events. An anchor may supply its own pose. Otherwise it stands at
 the origin in the first occupant's frame, using the subject's frame for empty rooms. Anchors share character
-resolution without writing drafts.
+resolution, writing no drafts.
 
 `perceptionPolicyOf` derives `soundNeighbors` from visitor rooms. Physical sound and sight-based
-`containment.removed` impacts travel one outgoing exit between open rooms. Room frames may differ, so the exit itself costs
+`containment.removed` impacts travel one outgoing exit between open rooms. Each exit costs
 one range unit. The effective sound range must be declared and positive after weather adjustments. Occlusion, attention and access apply.
-Remote listeners hear only reduced sound with reason `nearby-peer`. `heardIn` identifies their room even when
-inattentive. Local modality and worlds without visitor policies remain unchanged.
+Remote listeners hear reduced sound with reason `nearby-peer`. `heardIn` identifies their room even when
+inattentive. Worlds without visitor policies are unchanged.
 
 A map of rooms to ways out lets a [visitor's sound](../../../docs/protocols/visitor-anchors.md#sounds) carry
-further. Each way costs one range unit. Subscribing brings none.
+further. Subscribing brings none.
 
 [word-budget]: # (660)

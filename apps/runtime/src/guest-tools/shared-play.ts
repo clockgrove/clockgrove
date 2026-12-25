@@ -127,7 +127,13 @@ function commandRefusal(body: unknown): Fields | undefined {
   const value = message(canonical(body)?.value);
   const refusal = message(value?.refusal);
   if (value?.status === "refused" && refusal)
-    return { status: "refused", code: refusal.code, reason: plain(refusal.code, refusal.reason) };
+    return {
+      status: "refused",
+      code: refusal.code,
+      reason: plain(refusal.code, refusal.reason),
+      // What the player agrees to by naming the warned command.
+      ...(refusal.code === "confirmation-required" && { confirm: canonical(body)?.commandId }),
+    };
   if (value?.status !== "denied") return undefined;
   return {
     status: "refused",
@@ -434,8 +440,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (claim === undefined) return submit(token, bytes, listener, ticket);
     const claimed = await claim.keep(bytes, listener);
     const outcome = await submit(token, claimed.bytes, claimed.listener, ticket);
-    // Committed, its text was cleared: a lost holder's successor may now resubmit it unchanged.
-    if (outcome.status === "committed" && claimed.bytes === bytes && withheldBytes(bytes))
+    // Committed, its text was cleared: a lost holder's successor may now resubmit it unchanged. Words
+    // that can be erased are never kept, so after those the marker stays.
+    if (
+      outcome.status === "committed" &&
+      claimed.bytes === bytes &&
+      withheldBytes(bytes) &&
+      !guestCommands.get(type)?.erasable?.(outcome)
+    )
       await claim.keep(bytes, listener, true);
     return outcome;
   }

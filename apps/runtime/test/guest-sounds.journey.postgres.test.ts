@@ -86,7 +86,7 @@ it("makes a guest's sound heard as far as it carries, and nothing more", {
       told: `clap your hands toward ${visitor(near.personaId).name}`,
       doing: "clapping",
     },
-    // The keeper has no model here to answer with: the sound is made all the same.
+    // The keeper has no model here to answer with: the sound is made all the same, and holds them.
     { words: KEEPER, told: "sing aloud toward Keeper", doing: "singing", at: " toward Keeper" },
   ];
   const aims: Record<string, string> = {
@@ -98,7 +98,11 @@ it("makes a guest's sound heard as far as it carries, and nothing more", {
     const count = (await events()).length;
     const { outcome } = (await call("shared_attempt", { token: maker.token, text: words })).value;
     expect(outcome, words).toMatchObject({ status: "committed", text: `You ${told}.` });
-    expect((await events()).slice(count).map(({ type }) => type)).toEqual(["visitor.sound"]);
+    expect((await events()).slice(count).map(({ type }) => type)).toEqual(
+      words === KEEPER ? ["visitor.sound", "exchange.opened"] : ["visitor.sound"],
+    );
+    // Only a talk begun changes the world's own state.
+    if (words !== KEEPER) expect(await context(), words).toMatchObject({ partitionRevision });
     expect(await heard(near), words).toEqual(seen(`${doing}${at ?? aims[words] ?? ""}`));
     expect(await heard(next), words).toEqual(gallery ? by(doing, "south") : []);
     expect(await heard(far), words).toEqual(tower ? by(doing, "down") : []);
@@ -114,9 +118,8 @@ it("makes a guest's sound heard as far as it carries, and nothing more", {
     saw: expect.arrayContaining(["beacon.master"]),
     faint: expect.any(Array),
   });
-  // Singing it open opened nothing, and none of it changed the world's own state.
+  // Singing it open opened nothing.
   expect((await go(maker.token, "east")).value.outcome).toMatchObject({ code: "entry-denied" });
-  expect(await context()).toMatchObject({ partitionRevision });
 
   // The same act is a named command over HTTP, whose answer keeps who heard it.
   const named = async (action: object) => {

@@ -1236,7 +1236,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
   id: "plots",
   lengths: {
     "plot-claim": 60_000,
-    "plot-release": 60_000,
+    "plot-release": 0,
     "plot-allow": 60_000,
     "plot-water": 180_000,
     "plot-harvest": 300_000,

@@ -178,8 +178,10 @@ export function indexVisitorBindings({ mobility }: Pick<InstalledMap, "mobility"
 
 export function resolve(
   policy: InstalledMap,
-  visitor: Visitor,
-  action: MobilityAction,
+  visitor: Pick<Visitor, "spaceId" | "personaId" | "roles" | "asked">,
+  action:
+    | Exclude<MobilityAction, { readonly kind: "crossSpace" }>
+    | { readonly kind: "crossSpace"; readonly spaceId: SpaceId },
   objects: readonly WorldEntity[],
 ) {
   const bindings = bindingsOf(policy.mobility?.bindings ?? []);

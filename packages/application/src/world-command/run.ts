@@ -70,6 +70,9 @@ export async function runWorldCommand(
           timelineId: command.target.timelineId,
         })
       : undefined;
+  const goes = behavior !== undefined && command.type === "character.go";
+  const spaces = goes ? await ports.behavior.spacesFor?.() : undefined;
+  const facts = goes ? await ports.behavior.visitorFactsFor?.() : undefined;
   const worldScope = {
     tenantId: command.target.tenantId,
     worldId: command.target.worldId,
@@ -214,7 +217,12 @@ export async function runWorldCommand(
                 ...(relationships === undefined ? {} : { relationships }),
               },
           folded.cognition,
-          request.ruleFiringId,
+          request.ruleFiringId && {
+            id: request.ruleFiringId,
+            perceivedEventId: request.perceivedEventId,
+            spaces,
+            facts,
+          },
           ports.branchAuthoringDefinitions,
           request.previewStep !== undefined || request.previewAccounting === true,
           request.previewPrefix,

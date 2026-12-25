@@ -25,13 +25,16 @@ describe("an act's length", () => {
   it("is nothing for talk and close looks, and the pack's where it says so", () => {
     const free = VISITOR_ACT_KINDS.filter((kind) => visitorActLength({}, kind) === 0);
     expect(free).toEqual(
-      "answer ask emote join leave listen say show sound touch whisper withdraw".split(" ").sort(),
+      "answer ask emote join keep leave listen plot-release release reply say show sound touch whisper withdraw"
+        .split(" ")
+        .sort(),
     );
     expect(visitorActLength({}, "plot-water")).toBe(180_000);
+    for (const kind of ["tear", "write"]) expect(visitorActLength({}, kind)).toBe(10_000);
     expect(visitorActLength({ actLengths: { "plot-water": 0 } }, "plot-water")).toBe(0);
     expect(visitorActLength({ actLengths: { join: 5 } }, "join")).toBe(5);
     const always = VISITOR_ACT_KINDS.filter((kind) => !TIMED_ACT_KINDS.includes(kind));
-    expect(always).toEqual("answer ask emote listen say show sound touch whisper".split(" "));
+    expect(always).toEqual("answer ask emote listen reply say show sound touch whisper".split(" "));
     for (const kind of always)
       expect(visitorActLength({ actLengths: { [kind]: 5 } }, kind)).toBe(0);
     expect(() => visitorActLength({}, "juggle")).toThrow("no length for the visitor act juggle");

@@ -6,6 +6,7 @@ import {
   decodePrivacyCategory,
   type EpisodeRecordedPayload,
   type EventEnvelope,
+  type EventId,
   type ObjectId,
   type PartitionId,
   type RuleFiringId,
@@ -48,6 +49,7 @@ import type { ClockCommand, TimelineClockPolicy } from "../timeline-clock.js";
 import type {
   BringingItem,
   BroughtThing,
+  MediaMarks,
   PreparedReferee,
   RefereeAnswer,
   RefereeEvidence,
@@ -102,6 +104,8 @@ export interface LockedPartitionState {
   readonly brought?: readonly BroughtThing[];
   /** A bring's desk item, when the caller holds it: its kind and words' fingerprint only. */
   readonly bringing?: BringingItem;
+  /** What is written on the brought things and answers them, for an act that adds to it. */
+  readonly marks?: MediaMarks;
   /** As whom the caller may delete the thing a withdrawal names; absent, they may not. */
   readonly withdrawal?: Withdrawal;
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */
@@ -259,6 +263,10 @@ export interface WorldCommandJournal {
 export interface WorldBehaviorSource {
   /** Read from the same installed resources as behaviorFor. */
   visitorPolicyFor?(): Promise<InstalledVisitorPolicy["policy"] | undefined>;
+  /** The pack's rooms, which a character's own rule may send it between, from the same resources. */
+  spacesFor?(): Promise<InstalledVisitorPolicy["spaceDefinitions"]>;
+  /** The pack's plain facts, which say what a body can climb and what it bears. */
+  visitorFactsFor?(): Promise<InstalledVisitorPolicy["facts"]>;
   behaviorFor(scope: {
     readonly tenantId: TenantId;
     readonly worldId: WorldId;
@@ -332,7 +340,12 @@ export interface WorldCommandPorts {
   readonly referee?: {
     readonly alias: string;
     /** For words that name no thing: who is asked, and what the sender's look names around them. */
-    readonly words?: { readonly alias: string; readonly around: VisitorSurroundings };
+    readonly words?: {
+      readonly alias: string;
+      readonly around: VisitorSurroundings;
+      /** The words, when the command names them by an id: nothing recorded of it may hold them. */
+      readonly held?: string;
+    };
     dispatch(prepared: PreparedReferee, anchor: SpaceId): Promise<RefereeAnswer>;
   };
   readonly visitors?: InstalledVisitorPolicy;
@@ -388,6 +401,8 @@ export interface WorldCommandRequest {
   readonly runAt?: bigint;
   /** The rule firing whose command this is (`executeRuleCommand`); its events carry the firing's ID. */
   readonly ruleFiringId?: RuleFiringId;
+  /** The event whose perception fired the rule: the cause of the command's events. */
+  readonly perceivedEventId?: EventId;
 }
 
 export type WorldCommandValue =

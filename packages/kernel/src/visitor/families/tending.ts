@@ -2,6 +2,7 @@ import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   amountKind,
   deriveComfort,
+  isCharacter,
   type UseCondition,
   type WorldBehaviorPolicy,
   type WorldEntity,
@@ -10,7 +11,7 @@ import {
 } from "@clockgrove/domain";
 import { worldContinuousAt } from "../../world/continuous.js";
 import { takesLast, useTakes } from "../amounts.js";
-import { isCharacter, personName, promisedDenial } from "../characters.js";
+import { personName, promisedDenial } from "../characters.js";
 import {
   type RecordedUse,
   replayVisitorUse,
@@ -36,31 +37,6 @@ export type FedEvent = {
 
 /** Decision: food whose `feeds` the pack leaves out takes a fifth of the longest hunger away. */
 export const PLAIN_FEEDS = 2_000;
-
-/**
- * What has been done until now to those of `ids` who have needs, by the cover each is under. An act
- * that takes them from it settles this, so time spent there is not counted under what comes next.
- */
-export function neededUntilNow(
-  state: WorldState,
-  behavior: WorldBehaviorPolicy,
-  ids: ReadonlySet<string>,
-): FedEvent[] {
-  if (!state.entities.some(({ objectId, needs }) => needs && ids.has(objectId))) return [];
-  const integratedAt = state.simulationTime;
-  const now = worldContinuousAt(state, behavior, integratedAt, ids);
-  return [
-    ...now.needs.map(
-      ({ objectId, needs }): FedEvent => ({
-        type: "needs.changed",
-        payload: { objectId, ...needs },
-      }),
-    ),
-    ...now.wellbeing.map(
-      (well): FedEvent => ({ type: "wellbeing.integrated", payload: { ...well, integratedAt } }),
-    ),
-  ];
-}
 
 /** The eater's needs brought to now, then the food's relief, as an arrival at food records it. */
 function fed(

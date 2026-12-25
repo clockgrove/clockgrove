@@ -372,7 +372,16 @@ async function answerWords(
   });
   if ("ok" in found) return found;
   if (found.status === "failed")
-    return { ok: true, reply: { ...found, record, operandsRecord: found.record } };
+    return {
+      ok: true,
+      reply: {
+        ...found,
+        record,
+        operandsRecord: found.record,
+        // Which act it was: the evidence of a writing leaves the words out.
+        rejectedProposal: { kind: "act", offer: index },
+      },
+    };
   const operands = operandsOf(offer, action, found.labels);
   return completed({ kind: "act", offer: index, operands }, found.record);
 }

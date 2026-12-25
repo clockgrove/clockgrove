@@ -375,8 +375,8 @@ export const commonsFamily: VisitorFamily<"commons"> = {
   id: "commons",
   lengths: {
     claim: 60_000,
-    keep: 60_000,
-    release: 60_000,
+    keep: 0,
+    release: 0,
     build: 3_600_000,
     describe: 60_000,
     share: 60_000,

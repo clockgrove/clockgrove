@@ -179,6 +179,7 @@ doesn't link here.
 - [packages/domain/docs/utility.md](../packages/domain/docs/utility.md): evidence that counts only from its time on
 - [packages/kernel/docs/beliefs.md](../packages/kernel/docs/beliefs.md): how long an adopted policy lasts
 - [packages/kernel/docs/carrying.md](../packages/kernel/docs/carrying.md): what a visitor can carry, private games included
+- [packages/kernel/docs/characters.md](../packages/kernel/docs/characters.md): how long a talk holds a character
 - [packages/kernel/docs/commons.md](../packages/kernel/docs/commons.md): guests' plots, rooms and votes
 - [packages/kernel/docs/containment.md](../packages/kernel/docs/containment.md): needs and growth settled up to a change of shelter
 - [packages/kernel/docs/ecology.md](../packages/kernel/docs/ecology.md): the order of growth, spoilage and weather at one time

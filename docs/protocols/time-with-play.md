@@ -35,7 +35,7 @@ changes them, except for talk, sounds, showing, listening and touching, which ne
 | What | Takes |
 | --- | --- |
 | Looking around, `why`, a recap, a notebook, a hint | Nothing, and leaves nothing on the record |
-| Saying, asking, whispering, making a sound, showing, listening, touching, joining, leaving | Nothing. Whoever could perceive it does; what a close look finds stays the visitor's own |
+| Saying, asking, whispering, answering, making a sound, showing, listening, touching, joining, leaving, keeping or giving up a claim | Nothing. Whoever could perceive it does; what a close look finds stays the visitor's own |
 | Any other accepted act | Its length: by default 10 s for handling a thing or an amount, 1 min for most, 3 min for watering, 1 h for building |
 | A try that was ruled on and changed nothing | Its length |
 | Words that became another act | That act's length only |

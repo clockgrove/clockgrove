@@ -1,21 +1,33 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
-import { decideVisitorUse, type RecordedUse, replayVisitorUse } from "@clockgrove/kernel";
+import {
+  decideVisitorUse,
+  type RecordedUse,
+  replayVisitorUse,
+  tearThing,
+  validSpeechText,
+} from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
-import { heldBy, refused, settling } from "../act.js";
+import type { WorldCommandAppend } from "../../world-command/types.js";
+import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import { deedOfUse, perceiveUse, perceivingUse, type RecordedDeed } from "../deeds.js";
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { offer } from "../offers.js";
-import { joined, textsIn } from "../reading.js";
+import { holdsOnly, joined, textsIn } from "../reading.js";
+
+/** Tears up or breaks a photo, recording or film in hand: recorded as a use, `tear`, that no tool made. */
+export const VISITOR_TEAR = "visitor.tear";
 
 type ObjectUse = Parameters<typeof decideVisitorUse>[3];
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    using: { readonly objectUse: ObjectUse; readonly confirmCommandId?: string };
+    using:
+      | { readonly objectUse: ObjectUse; readonly confirmCommandId?: string }
+      | { readonly tear: { readonly target: string }; readonly confirmCommandId?: string };
   }
 }
 
@@ -42,12 +54,61 @@ export function replayRecordedUse(state: WorldState, payload: unknown): WorldSta
   });
 }
 
+/** Commits a use that left `after`, with the deed it did and what residents perceived of it. */
+function recordUse(
+  act: VisitorAct,
+  after: WorldState,
+  facts: Omit<VisitorUsePayload, "deed" | "revision" | "simulationTime">,
+): WorldCommandAppend {
+  const next = createWorldState({ ...after, revision: act.state.revision + 1n });
+  const deed = deedOfUse(act, facts);
+  const payload: VisitorUsePayload = {
+    ...(deed && { deed }),
+    ...facts,
+    revision: next.revision.toString(),
+    simulationTime: next.simulationTime.toString(),
+  };
+  const append = act.append(VISITOR_USE, payload, {
+    simulationTime: next.simulationTime,
+    settlement: { ...settling(act), action: { kind: "use", after: next } },
+    changed: next,
+    ...(facts.lost && { receipt: { lost: facts.lost } }),
+  });
+  return perceivingUse(act, append, next);
+}
+
+/** Warned of first, whether named or found in a player's own words: nothing brings the file back. */
+function tear(act: VisitorAct, target: string, confirmCommandId?: string): WorldCommandAppend {
+  // What it holds is the live world's too, and can't be put back there.
+  if (act.locked.physicalBranch)
+    return refused({
+      code: "policy-denied",
+      reason: "Nothing can be torn up in a preview: what it holds belongs to the live world.",
+    });
+  const torn = tearThing(act.eventId, act.policy, act.current, act, target);
+  if (!torn.ok) return refused(torn);
+  const { targetId, condition, use } = torn.transition;
+  const confirm = confirming(act, { targetId }, confirmCommandId !== undefined, { anyScene: true });
+  if (!confirm.matches()) return confirm.mismatch();
+  const warned = confirm.warning(targetId, condition, {
+    use,
+    torn: torn.mediaId === undefined ? "authored" : "brought",
+  });
+  return warned ?? recordUse(act, torn.state, { confirmed: true, ...torn.transition });
+}
+
 export const usingFamily: VisitorFamily<"using"> = {
   id: "using",
-  commands: [VISITOR_USE],
+  commands: [VISITOR_USE, VISITOR_TEAR],
   events: [VISITOR_USE],
   perceived: true,
-  decode({ payload }) {
+  decode({ type, payload }) {
+    if (type === VISITOR_TEAR) {
+      const { target, confirmCommandId: _, ...rest } = payload;
+      return holdsOnly({ ...rest, target }, "target") && validSpeechText(target)
+        ? joined({ tear: { target }, ...confirmationOf(payload) })
+        : undefined;
+    }
     const confirmation = confirmationOf(payload);
     const { use } = payload;
     if (
@@ -64,8 +125,8 @@ export const usingFamily: VisitorFamily<"using"> = {
     };
     return joined({ objectUse, ...confirmation });
   },
-  offers: ({ things }) =>
-    things.flatMap((tool) =>
+  offers: ({ act, things }) => [
+    ...things.flatMap((tool) =>
       (tool.item.toolUses ?? []).flatMap((use) =>
         things.flatMap((target) =>
           target === tool || !target.item.targetUses?.includes(use)
@@ -81,9 +142,20 @@ export const usingFamily: VisitorFamily<"using"> = {
         ),
       ),
     ),
+    ...things.flatMap(({ id, name, held }) => {
+      if (!held || act.locked.physicalBranch) return [];
+      const torn = tearThing(act.eventId, act.policy, act.current, act, id);
+      // One the pack's conditions stop now is still named: the refusal says why, in the author's words.
+      if (!torn.ok && torn.code !== "state-condition") return [];
+      const words = `tear up ${name} for good`;
+      return [offer({ kind: "tear", target: id }, words, VISITOR_TEAR, { target: id })];
+    }),
+  ],
   reads: ({ payload }) => ({ named: textsIn(payload) }),
-  run(act, { objectUse, confirmCommandId }) {
-    const { policy, current, state } = act;
+  run(act, decided) {
+    if ("tear" in decided) return tear(act, decided.tear.target, decided.confirmCommandId);
+    const { objectUse, confirmCommandId } = decided;
+    const { policy, current } = act;
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
     const found = findOperands(act, objectUse.toolId, objectUse.targetId);
@@ -96,22 +168,10 @@ export const usingFamily: VisitorFamily<"using"> = {
     const { personaId: _persona, ...facts } = settled.transition;
     const warned = confirm.warning(facts.targetId, facts.condition, { use: objectUse.use });
     if (warned) return warned;
-    const next = createWorldState({ ...settled.state, revision: state.revision + 1n });
-    const deed = deedOfUse(act, facts);
-    const payload: VisitorUsePayload = {
-      ...(deed && { deed }),
+    return recordUse(act, settled.state, {
       ...(confirmCommandId !== undefined && { confirmed: true }),
       ...facts,
-      revision: next.revision.toString(),
-      simulationTime: next.simulationTime.toString(),
-    };
-    const append = act.append(VISITOR_USE, payload, {
-      simulationTime: next.simulationTime,
-      settlement: { ...settling(act), action: { kind: "use", after: next } },
-      changed: next,
-      ...(facts.lost && { receipt: { lost: facts.lost } }),
     });
-    return perceivingUse(act, append, next);
   },
   replay: { [VISITOR_USE]: replayRecordedUse },
   // For every family that records a use.

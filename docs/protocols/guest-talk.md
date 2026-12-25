@@ -4,7 +4,8 @@
 talk with a resident aloud. Its words are an ordinary `visitor.say`, under the same moderation and
 personal-details checks. The resident then takes one Talk turn in a session it shares with that
 guest alone. Its answer is journaled as `VisitorSpeech` with `speakerActorId`, so whoever could hear
-either line perceives it, and residents remember it. Only this route submits that `visitor.answer`.
+either line perceives it, and residents remember it. The resident
+[stays](../../packages/kernel/docs/characters.md#exchanges) until the talk is done. Only this route submits that `visitor.answer`.
 
 The resident is told that anyone near can hear. An `x-correlation-id` not in the
 [generated form](personal-details.md#the-doors) is replaced.

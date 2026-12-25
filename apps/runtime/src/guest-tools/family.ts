@@ -46,6 +46,8 @@ export interface GuestCommand {
   readonly refuse?: (payload: Fields) => Fields | undefined;
   /** The refusal of a recipient the current look does not list. */
   readonly unlisted?: string;
+  /** Whether what the committed command said can be erased later, so that its bytes are never kept. */
+  readonly erasable?: (outcome: Fields) => boolean;
   /** The committed outcome's `text`, told even when the look after it fails. */
   readonly told?: (sent: SentCommand) => string;
   /** The committed outcome's `text`, told only with the look and perceptions after it. */

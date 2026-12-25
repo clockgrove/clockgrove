@@ -542,6 +542,18 @@ const cases: Case[] = [
   ],
   [
     "INVALID_RULE",
+    "manifest.rules[0]#rule.trigger.characterId",
+    (c) =>
+      (doc(c, "rules/chime.json").trigger = {
+        kind: "perception",
+        characterId: "hall.nobody",
+        sense: "sound",
+        eventType: "visitor.use",
+        aboutId: null,
+      }),
+  ],
+  [
+    "INVALID_RULE",
     "manifest.rules[0]#rule.intents[0].commandType",
     (c) => (doc(c, "rules/chime.json").intents[0].commandVersion = 7),
   ],

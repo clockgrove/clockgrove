@@ -510,7 +510,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         let visitor:
           | Pick<
               LockedPartitionState,
-              "holdings" | "visitorAnchor" | "brought" | "bringing" | "withdrawal"
+              "holdings" | "visitorAnchor" | "brought" | "bringing" | "marks" | "withdrawal"
             >
           | undefined;
         if (isVisitorCommand(request.command.type)) {
@@ -694,6 +694,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const fields = request.command.payload;
           if (
             (request.command.type === "visitor.use" ||
+              request.command.type === "visitor.tear" ||
               request.command.type === "visitor.referee") &&
             fields &&
             typeof fields === "object" &&
@@ -812,7 +813,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               JSON.stringify({
                 route: request.route,
                 principalId: request.authorization.principalId,
-                prepared: encodeCanonicalNode(append.prepared),
+                prepared: encodeCanonicalNode(append.recorded),
               }),
             ],
           );
