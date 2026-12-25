@@ -2,7 +2,7 @@
 
 What a character believes someone did, how sure it is, who told it, and what it makes of them are
 held one way in every world: as [beliefs](beliefs.md) in its private `BeliefRevised` records. There
-is no other store and no model.
+is no other store or model.
 
 ## What a deed is
 
@@ -17,7 +17,7 @@ asked is its own deed.
 | `forced` | opened with a tool what is another's |
 | `broke` | broke or did away with what is another's |
 | `shoved` | laid hands on a person |
-| `gave` | gave something to, fed or bandaged another |
+| `gave` | gave something to, fed or bandaged another, even with theirs |
 | `returned` | put another's thing back with that other |
 
 A thing is whose the pack says, else the character's that has it on it. A loose thing nobody owns
@@ -25,7 +25,7 @@ makes no deed, nor does an act on one's own thing, either transfer of a settled 
 setting down what the doer already had on it. Putting a thing in what the doer carries is taking it.
 What goes along inside a moved thing is taken or returned too, each a deed of its own whose ID also
 hashes the thing's; one sees it only clearly, and not in a visitor's shut container.
-`part` marks some of a thing, with the rest still there. The doer forms no belief about its own
+`part` marks some of a thing, the rest still there. The doer forms no belief about its own
 deed.
 
 ## The belief
@@ -43,7 +43,7 @@ member holds only what the holder knows:
 
 The belief's own `confidence` is how sure the holder is that it happened. So a crash surely heard
 and a name doubtfully told stay apart. `deedWords` says a part's source, teller and confidence when
-any of them is not the deed's. Nothing yet makes a `trace` or a `height`: they are for marks on things.
+any of them is not the deed's. Nothing yet makes a `trace` or a `height`: they await marks on things.
 
 | Perceived | Believed |
 | --- | --- |

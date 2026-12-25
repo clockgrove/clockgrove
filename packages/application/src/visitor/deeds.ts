@@ -81,14 +81,16 @@ export function deedOfUse(
     : recorded(act, { kind, ownerId, thingId: targetId });
 }
 
-/** What tending someone did: food or a bandage is given to them; to show or lead gives nothing. */
+/**
+ * What tending someone did: food or a bandage is given to them, their own too, for it is used up
+ * and so never given back; to show or lead gives nothing.
+ */
 export function deedOfTending(
   act: VisitorAct,
   { toolId, targetId, use }: { readonly [Key in "toolId" | "targetId" | "use"]: string },
 ): RecordedDeed | undefined {
   if (!act.perception || (use !== "feed" && use !== "bind")) return undefined;
-  const kind = ownerIn(act, toolId) === targetId ? "returned" : "gave";
-  return recorded(act, { kind, ownerId: targetId, thingId: toolId });
+  return recorded(act, { kind: "gave", ownerId: targetId, thingId: toolId });
 }
 
 /**

@@ -3,7 +3,7 @@
 // test-claim: A resident believes what it saw or heard a visitor do to what is another's: who took it
 //   in the light, into a hand or a bag, only that something broke in the dark; a replay of the journal
 //   believes the same, wherever in a trade it stops; what a character does when asked is its own deed,
-//   and food or a bandage given to someone is a kindness
+//   and food or a bandage given to someone is a kindness, and no return when it was theirs
 
 import type { PrincipalId, SpaceId, StreamId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
@@ -92,7 +92,10 @@ const senses = (dark: boolean) =>
       value: {
         type: "clockgrove.deed-policy",
         schemaVersion: 1,
-        belongings: [{ objectId: "jar", ownerId: "keeper" }],
+        belongings: [
+          { objectId: "jar", ownerId: "keeper" },
+          { objectId: "mallet", ownerId: "smith" },
+        ],
       },
     },
   ])!;
@@ -367,7 +370,7 @@ it("knows a character by the deeds a visitor asks of it, in the light and in the
   expect(await acts(true, breaking)).toEqual(know(noise, next));
 });
 
-it("knows a visitor who feeds or bandages someone by the kindness", async () => {
+it("knows a visitor who feeds or bandages someone by the kindness, even with what it took from them", async () => {
   const zero = { wetness: 0, hungerRemainder: 0n, wetnessRemainder: 0n };
   const needs = { ...zero, hunger: 5000, integratedAt: 100n };
   const entities = birth.entities.map((entity) =>
@@ -380,11 +383,14 @@ it("knows a visitor who feeds or bandages someone by the kindness", async () => 
     { subject: "mallet", fact: "serves", value: "bandage" },
     { subject: "thing", fact: "eats", value: ["meat"] },
   ];
-  const gave = [["gave", { ...what, thingId: "mallet", ownerId: "smith" }]];
-  for (const [use, known] of Object.entries({ feed: gave, bind: gave, show: [] })) {
+  const theirs = { ...what, thingId: "mallet", ownerId: "smith" };
+  const taken = ["took", theirs];
+  const gave = [taken, ["gave", { ...theirs, atRevision: 9 }]];
+  const pickup = move({ kind: "pickup", objectId: "mallet" }, []);
+  for (const [use, known] of Object.entries({ feed: gave, bind: gave, show: [taken] })) {
     const tend: Act = ["visitor.use", { toolId: "mallet", targetId: "smith", use }, ["mallet"]];
     const all = { keeper: known, porter: [], smith: known };
-    expect(await acts(false, [tend], start, { facts })).toEqual(all);
+    expect(await acts(false, [pickup, tend], start, { facts })).toEqual(all);
   }
 });
 
