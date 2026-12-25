@@ -90,7 +90,9 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
         ({ personaId, spaceId }) => personaId === player.personaId && spaceId === condition.space,
       );
     case "player-holds":
-      return world.holds(player.personaId, condition.thing);
+      return (
+        present(condition.thing) !== undefined && world.holds(player.personaId, condition.thing)
+      );
     case "score":
       return player.score >= condition.atLeast;
     case "elapsed":

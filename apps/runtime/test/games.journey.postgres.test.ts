@@ -198,7 +198,8 @@ it.concurrent(
   {
     timeout: 300_000,
   },
-  ({ onTestFinished }) =>
+  // Its own `expect`: the shared one cannot poll once the other test has ended.
+  ({ expect, onTestFinished }) =>
     town(onTestFinished, async (guests) => {
       const { world, sql, post, call, join, act, games, go, perceived, played } = guests;
       const [a, b, c, d] = [await join(), await join(), await join(), await join()];
@@ -320,7 +321,7 @@ it.concurrent(
   {
     timeout: 300_000,
   },
-  ({ onTestFinished }) =>
+  ({ expect, onTestFinished }) =>
     town(onTestFinished, async ({ world, post, call, join, played }) => {
       const scope = await guestScope(world.origin, (await join()).token);
       // Its owner starts the town's clock, which a private world then follows.
