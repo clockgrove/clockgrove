@@ -180,9 +180,12 @@ runs. Refusals are never remembered; a check that cannot be made refuses, as bef
 
 Before its place, an act asks PostgreSQL once (`clockgrove.prepare_world_act`), then is settled in
 order: non-member, stored answer, not ready, authorization, mode. A stored answer is read without the
-questions after it. A refund's call also reads its grant's receipt. Only a place not found, or a
-branch's, is looked up again. A call that fails refuses the act; only a
-database not yet upgraded to have the function is asked question by question.
+questions after it. A refund's call also reads its grant's receipt. A visitor's text adds what its
+screening needs, used only once the caller is authorized: the pack's own values for a sensitive-looking
+detail, and the [judge's](personal-details.md) world and admission, released if the act is refused first.
+What the judge records waits until the act is answered. Only a place not found, or a branch's before its
+first write, is looked up again. A call that fails refuses the act; only a database not yet upgraded to
+have the function is asked question by question.
 
 ## Result and retry identity
 
@@ -291,4 +294,4 @@ Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
 [Promises](../../packages/kernel/docs/tell.md#deadline-promises).
 
-[word-budget]: # (2450)
+[word-budget]: # (2500)

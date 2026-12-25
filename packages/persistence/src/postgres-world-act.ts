@@ -31,6 +31,24 @@ export interface WorldActQuestion {
   readonly commandBytes?: Uint8Array;
   /** A command this one needs committed first (a refund's grant): its receipt is answered too. */
   readonly neededCommandId?: CommandId;
+  /** The personal-details judge's call for the act's text: its admission is asked for too. */
+  readonly judgeCall?: string;
+  /** The kinds of installed resource to read too, `[]` for all; absent, none. */
+  readonly resourceKinds?: readonly string[];
+}
+
+/** One of the installed pack's resources, as its author wrote it. */
+export interface WorldActResource {
+  readonly kind: string;
+  readonly path: string;
+  readonly content: Uint8Array;
+}
+
+/** Who a branch's fork lets the caller be there, while the live world still does. */
+export interface BranchMember {
+  readonly membership: string;
+  readonly persona: string;
+  readonly grants: readonly string[];
 }
 
 /** A command ID's receipt: the bytes first accepted, and the answer once it is decided. */
@@ -53,6 +71,14 @@ export type WorldActAnswer<TResult> =
       readonly mode: WorldModeState;
       /** Where the act goes; absent, the space has no one stored place: `route` says what to answer. */
       readonly place?: WorldOwnerRoute & { readonly revision: bigint };
+      /** The timeline's stored kind. */
+      readonly timelineKind?: string;
+      /** On a branch, the caller as `physical_branch_member` has it; absent, no member. */
+      readonly branchMember?: BranchMember;
+      /** `admit_space_usage`'s row for `judgeCall`; absent, it was not asked or did not answer. */
+      readonly admission?: Readonly<Record<string, unknown>>;
+      /** The resources asked for; absent, none were or the pack has none. */
+      readonly resources?: readonly WorldActResource[];
     };
 
 /**
@@ -68,7 +94,7 @@ export async function askForWorldAct<TResult>(
   const { scope, principalId, commandId } = question;
   const asked = withClientStatement(
     client,
-    "SELECT * FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10)",
+    "SELECT * FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10, $11, $12::text[])",
     [
       scope.tenantId,
       scope.worldId,
@@ -80,6 +106,8 @@ export async function askForWorldAct<TResult>(
       question.commandBytes ?? null,
       question.neededCommandId ?? null,
       question.correlationId ?? null,
+      question.judgeCall ?? null,
+      question.resourceKinds ?? null,
     ],
   );
   let rows: readonly unknown[];
@@ -108,9 +136,13 @@ export async function askForWorldAct<TResult>(
       mode: (row.mode ?? "active") as WorldModeState["mode"],
       reason: typeof row.reason === "string" ? row.reason : null,
     },
-    ...(row.partition_id === null || rows.length !== 1
+    ...(row.partition_id === null
       ? {}
       : { place: { ...routeOf(row), revision: BigInt(text(row, "revision")) } }),
+    ...(typeof row.timeline_kind === "string" ? { timelineKind: row.timeline_kind } : {}),
+    ...(row.branch_member === null ? {} : { branchMember: row.branch_member as BranchMember }),
+    ...(row.admission === null ? {} : { admission: record(row.admission, "usage admission") }),
+    ...(row.resource_paths === null ? {} : { resources: resourcesOf(row) }),
   };
 }
 
@@ -121,6 +153,17 @@ function receiptOf<TResult>(row: Readonly<Record<string, unknown>>): WorldActRec
       ? { outcome: decodeStoredOutcome<TResult>(row) }
       : {}),
   };
+}
+
+function resourcesOf(row: Readonly<Record<string, unknown>>): readonly WorldActResource[] {
+  const { resource_kinds: kinds, resource_paths: paths, resource_contents: contents } = row;
+  if (!Array.isArray(kinds) || !Array.isArray(paths) || !Array.isArray(contents))
+    throw new TypeError("PostgreSQL returned malformed installed resources");
+  return paths.map((path, at) => ({
+    kind: String(kinds[at]),
+    path: String(path),
+    content: bytesOf(contents[at]),
+  }));
 }
 
 function bytesOf(value: unknown): Uint8Array {
@@ -144,7 +187,8 @@ async function beforeUpgrade(client: PostgreSqlClient, error: unknown): Promise<
   return record(rows[0], "world act upgrade").before === true;
 }
 
-/** The same questions one by one, without the place: whoever needs it then asks for it. */
+/** The same questions one by one, without the place and what is read or admitted for the act's text:
+ * whoever needs those then asks for them. */
 async function askApart<TResult>(
   client: PostgreSqlClient,
   question: WorldActQuestion,

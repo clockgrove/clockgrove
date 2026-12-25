@@ -190,6 +190,8 @@ import { SpaceDO } from "./owners.js";
 import {
   PERSONAL_DETAILS_HEADER,
   type PersonalDetailsPort,
+  type PreparedJudgement,
+  personalDetailsCall,
   personalDetailsDoor,
   personalDetailsJudged,
   personalDetailsSeen,
@@ -236,10 +238,12 @@ import type { RuntimeInstanceId, RuntimeScope } from "./types.js";
 import type { ClientViewInput } from "./view-trace.js";
 import { VISITOR_DENIED } from "./visitors.js";
 import {
+  type ActScreening,
   authorizeVisitorReceipt,
   decodeWorldCommandInput,
   generatedId,
   isBranchPhysicalCommand,
+  mayWriteBranch,
   type PrepareBuiltOptions,
   type PreparedBuiltCommand,
   type PreparedCommandFields,
@@ -378,17 +382,20 @@ export interface RuntimeOwnerBindings extends RouteBindings {
       principalId: import("@clockgrove/contracts").PrincipalId,
       /** The caller's external identity: with it, `standing` is read (issue 1970). */
       externalIdentityId?: string,
-    ): Promise<{
-      readonly ready: boolean;
-      readonly tenantMember: boolean;
-      readonly stored?: WorldCommandResult;
-      /** The space's mode, read for a command not yet decided (0085). */
-      readonly mode?: WorldModeState;
-      /** The caller's membership stamp, read with its tenant membership (issue 1970). */
-      readonly standing?: string;
-      /** Its live place was found with the rest, so `submit` need not ask for it (issue 2051). */
-      readonly placed?: true;
-    }>;
+      screening?: ActScreening,
+    ): Promise<
+      {
+        readonly ready: boolean;
+        readonly tenantMember: boolean;
+        readonly stored?: WorldCommandResult;
+        /** The space's mode, read for a command not yet decided (0085). */
+        readonly mode?: WorldModeState;
+        /** The caller's membership stamp, read with its tenant membership (issue 1970). */
+        readonly standing?: string;
+        /** Its live place was found with the rest, so `submit` need not ask for it (issue 2051). */
+        readonly placed?: true;
+      } & Pick<PreparedBuiltCommand, "authored" | "branchMember" | "judgement">
+    >;
     submit(
       input: WorldCommandInput,
       context: TrustedContext,
@@ -969,6 +976,9 @@ export class RuntimeWorker {
     } = {},
   ): Promise<Response> {
     let input: WorldCommandInput | undefined;
+    // What waits until the act has an answer, so that nothing but its question asks PostgreSQL
+    // before its place does (issue 2051).
+    const afterwards: (() => void)[] = [];
     try {
       const identified = await this.authenticator.identifyAct(request.clone());
       const decoded = await decode(identified);
@@ -1020,7 +1030,17 @@ export class RuntimeWorker {
           input,
           identified.principalId,
           identified.identity.externalIdentityId,
+          await this.screening(request, input.scope, identified.principalId, decoded),
         ));
+      const { personalDetails } = this.bindings;
+      const { judgement } = prepared;
+      if (judgement?.admission?.decision === "admitted") {
+        const { scope } = input;
+        afterwards.push(() => {
+          if (judgement.taken !== true)
+            personalDetails?.release?.(scope, identified.principalId, judgement.call);
+        });
+      }
       if (!prepared.tenantMember) throw new AuthorizationRefusedError("tenant membership required");
       const physicalBranch =
         options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
@@ -1092,7 +1112,13 @@ export class RuntimeWorker {
         throw new AuthorizationRefusedError("an actor or system identity never grants a purchase");
       note.authorization = "authorized";
       if (decoded.sensitive !== undefined) {
-        const refused = await this.sensitiveText(decoded.sensitive, input.scope, context, note);
+        const refused = await this.sensitiveText(
+          decoded.sensitive,
+          input.scope,
+          context,
+          note,
+          prepared.authored,
+        );
         if (refused !== undefined) return refused;
       }
       if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
@@ -1117,24 +1143,33 @@ export class RuntimeWorker {
       }
       // A stored command was judged when it was first sent; its replay answers without a new call.
       if (decoded.heard !== undefined) {
-        const held = await this.personalDetails(decoded.heard, input.scope, context, note, request);
+        const resume = personalDetails?.defer?.();
+        if (resume !== undefined) afterwards.unshift(resume);
+        const held = await this.personalDetails(
+          decoded.heard,
+          input.scope,
+          context,
+          note,
+          request,
+          judgement,
+        );
         if (held !== undefined) return held;
       }
-      if (decoded.seen !== undefined)
-        personalDetailsSeen({
-          port: this.bindings.personalDetails,
-          texts: decoded.seen,
-          scope: input.scope,
-          context,
-        });
+      if (decoded.seen !== undefined) {
+        const seen = { texts: decoded.seen, scope: input.scope, context };
+        afterwards.push(() => personalDetailsSeen({ port: personalDetails, ...seen }));
+      }
       const held = decoded.writing ?? decoded.attempt;
       const submission = held === undefined ? input : { ...input, held };
+      const placed =
+        prepared.placed ??
+        (prepared.branchMember && mayWriteBranch(input, context, prepared.branchMember));
       const result = await withTrace(
         {
           ...(currentTrace() ?? { traceId: freshTraceId() }),
           commandId: submission.command.commandId,
         },
-        () => bindings.submit(submission, context, prepared.placed),
+        () => bindings.submit(submission, context, placed),
       );
       if (submission.command.type === VISITOR_TEAR && result.outcome === "committed")
         await this.eraseTorn(result);
@@ -1146,7 +1181,31 @@ export class RuntimeWorker {
         input === undefined,
         input !== undefined && isVisitorCommand(input.command.type),
       );
+    } finally {
+      for (const run of afterwards) run();
     }
+  }
+
+  /** What the act's one question asks for its text, whose screening waits for authorization. */
+  private async screening(
+    request: Request,
+    scope: RuntimeScope,
+    principalId: PrincipalId,
+    texts: { readonly heard?: readonly string[]; readonly sensitive?: readonly string[] },
+  ): Promise<ActScreening> {
+    const judgeCall =
+      texts.heard &&
+      (await personalDetailsCall({
+        port: this.bindings.personalDetails,
+        texts: texts.heard,
+        scope,
+        principalId,
+        ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
+      }));
+    return {
+      ...(judgeCall === undefined ? {} : { judgeCall }),
+      ...(texts.sensitive === undefined ? {} : { sensitive: true }),
+    };
   }
 
   /** Words as a command names them: their id stands for them, so changed words are another command. */
@@ -1508,6 +1567,7 @@ export class RuntimeWorker {
     }: BuiltVisitorCommand,
     principalId: PrincipalId,
     externalIdentityId?: string,
+    screening?: ActScreening,
   ): Promise<PreparedBuiltCommand> {
     const prepareBuilt = this.bindings.worldCommands?.prepareBuilt;
     if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();
@@ -1552,6 +1612,7 @@ export class RuntimeWorker {
         ...(revision && { revision }),
         correlationId,
         ...(externalIdentityId !== undefined && { externalIdentityId }),
+        ...(screening !== undefined && { screening }),
       },
     );
   }
@@ -1568,19 +1629,23 @@ export class RuntimeWorker {
       request,
       note,
       async (identified) => {
+        const texts = {
+          ...(heard !== undefined && { heard }),
+          ...(heard?.some((text) => findSensitiveText(text).length > 0) && { sensitive: heard }),
+        };
         const prepared = await this.prepareVisitorCommand(
           built,
           identified.principalId,
           identified.identity.externalIdentityId,
+          await this.screening(request, built.scope, identified.principalId, texts),
         );
         if (prepared.input === undefined)
           throw new AuthorizationRefusedError("tenant membership required");
         return {
           input: prepared.input,
           prepared,
-          ...(heard !== undefined && { heard }),
+          ...texts,
           ...(built.writing && { writing: built.writing }),
-          ...(heard?.some((text) => findSensitiveText(text).length > 0) && { sensitive: heard }),
         };
       },
       (result, replayed) => {
@@ -1605,11 +1670,15 @@ export class RuntimeWorker {
     scope: RuntimeScope,
     context: TrustedContext,
     note: RequestNote,
+    /** The values the pack wrote, when the act's one question read them. */
+    authored?: () => ReadonlySet<string>,
   ): Promise<Response | undefined> {
     const category = await screenSensitiveText(
       texts,
       () =>
-        this.bindings.worldCommands?.authoredSensitiveValues?.(scope, context) ?? new Set<string>(),
+        authored?.() ??
+        this.bindings.worldCommands?.authoredSensitiveValues?.(scope, context) ??
+        new Set<string>(),
     );
     if (category === undefined) return undefined;
     note.outcome = "refused";
@@ -1626,6 +1695,7 @@ export class RuntimeWorker {
     context: TrustedContext,
     note: RequestNote,
     request: Request,
+    prepared?: PreparedJudgement,
   ): Promise<Response | undefined> {
     const answer = await personalDetailsDoor({
       port: this.bindings.personalDetails,
@@ -1633,6 +1703,7 @@ export class RuntimeWorker {
       scope,
       context,
       ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
+      ...(prepared === undefined ? {} : { prepared }),
     });
     if (answer === undefined) return undefined;
     note.outcome = answer.status === 503 ? "unavailable" : "refused";
