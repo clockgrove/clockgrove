@@ -16,7 +16,8 @@ the kernel and the application, so features merge side by side.
 
 `act.ts` in the application is the locked state of one act and the ways to answer it. The kernel's
 `things.ts` finds a thing by name, `knowledge.ts` holds what a visitor knows, and `scene.ts` reads out
-a scene. `world.ts`, `world-command.ts` and `visitor-command.ts` keep entry points and wiring.
+a scene. `world.ts`, `world-command.ts`, `visitor-command.ts` and
+`shared-play.ts` keep entry points and wiring.
 
 ## Adding a family
 
