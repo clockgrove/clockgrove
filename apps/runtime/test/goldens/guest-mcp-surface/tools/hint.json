@@ -1,0 +1,33 @@
+{
+  "name": "hint",
+  "description": "Ask for the game's own hint. Start with nudge (default), then request pointer and finally answer if the player wants more help.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "gameId": {
+        "type": "string",
+        "pattern": "^[a-f0-9-]{36}$"
+      },
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "level": {
+        "type": "string",
+        "enum": [
+          "nudge",
+          "pointer",
+          "answer"
+        ]
+      }
+    },
+    "required": [
+      "gameId",
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": true
+  }
+}
