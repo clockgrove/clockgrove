@@ -1,0 +1,23 @@
+{
+  "order": 70,
+  "description": "; teach someone here (`to`) a `knowHow` your look lists, or read a thing for what it teaches",
+  "kinds": [
+    "teach",
+    "read"
+  ],
+  "needed": {
+    "knowHow": {
+      "type": "string",
+      "minLength": 1
+    },
+    "to": {
+      "type": "string",
+      "minLength": 1
+    },
+    "objectId": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "optional": {}
+}

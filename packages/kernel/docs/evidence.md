@@ -18,6 +18,8 @@ Review must read the complete report bodies of the current candidate; a command 
 output is not evidence. Wave 1 exit evidence is the manifest `pnpm run qualify:wave1` writes (see
 the [development runbook](../../../docs/runbooks/development.md)).
 
+[word-budget]: # (167)
+
 ## Evidence report files
 
 The test writes exactly twelve files into one fresh `mkdtemp` directory under `TMPDIR`:
@@ -40,4 +42,4 @@ hashes.
 - A new section gets its own `<section>.json`, or per-runtime files when both bodies exceed
   768 KiB.
 
-[word-budget]: # (400)
+[word-budget]: # (233)

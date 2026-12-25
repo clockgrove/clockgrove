@@ -1,0 +1,22 @@
+{
+  "order": 60,
+  "description": "; or say whose a thing is (`objectId`): claim one in your hands that is nobody's, tend that claim, give it up, or let someone here (`to`) do as they like with a thing of yours, or no longer let them. Harm to what `owners` says is another's needs their yes",
+  "kinds": [
+    "own-claim",
+    "own-keep",
+    "own-release",
+    "own-allow",
+    "own-disallow"
+  ],
+  "needed": {
+    "objectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "to": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "optional": {}
+}

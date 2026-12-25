@@ -5,6 +5,8 @@ Pure domain code: no I/O, no ambient clock, no mutation of a physical world. Ent
 `createComponentRegistry`, `createCanonicalCodec`, `createDefinitionRegistry`,
 `resolveEffectiveObject` and `serializeEffectiveObject`.
 
+[word-budget]: # (34)
+
 ## Registration
 
 - `ComponentSnapshot<T>` is readonly `{ type, version, state }`. `ComponentMap` is a record keyed by
@@ -47,6 +49,8 @@ path, code and message is reported.
 `register` refuses a second registration of a type with `DUPLICATE_REGISTRATION`. No component state
 is converted from one version to another.
 
+[word-budget]: # (266)
+
 ## Canonical representation and ownership
 
 The envelope is `{ "version": 1, "value": <tagged node> }`:
@@ -69,6 +73,8 @@ same way. The object holds tenant, simulation time, the normalized definition, e
 pin and the timeline state with its final component map. Output is copied, sorted and frozen;
 inputs are never modified. Definition registration copies its input, so later edits to a source
 definition cannot change an existing pin.
+
+[word-budget]: # (178)
 
 ## Composition and conflict resolution
 
@@ -110,6 +116,8 @@ Refusal codes: `DUPLICATE_REGISTRATION`, `UNKNOWN_COMPONENT_TYPE`, `UNKNOWN_COMP
 `DEFINITION_CYCLE`, `TRAIT_CONFLICT`, `INVALID_OVERRIDE` (also for invalid replacements, with the
 state path) and `IDENTITY_SCOPE_MISMATCH`. Paths name pinned traits and quoted component keys.
 
+[word-budget]: # (283)
+
 ## Tests
 
 Pack conformance composes every object of the committed packs. `test/archetypes/` and
@@ -117,4 +125,4 @@ Pack conformance composes every object of the committed packs. `test/archetypes/
 and cycles, prototype-named keys, UTF-16 ordering, and codec bytes and refusals. Containment,
 capacity and conservation are the kernel's [containment](../../kernel/docs/containment.md) checks.
 
-[word-budget]: # (910)
+[word-budget]: # (149)

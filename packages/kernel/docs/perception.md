@@ -4,6 +4,8 @@ The pure `resolveAudience(event, sourceState, policy, options?)` uses
 `clockgrove-audience-resolver@3`. It returns `{ok: true, value}` or `{ok: false, error}`.
 A mismatched event `sourceRevision` yields `revision-conflict`. Hashes exclude `spatialIndexFactory`.
 
+[word-budget]: # (30)
+
 ## Inputs
 
 | Input | Exact keys |
@@ -13,6 +15,8 @@ A mismatched event `sourceRevision` yields `revision-conflict`. Hashes exclude `
 
 Modalities: `sight`, `sound`, `smell`, `touch`, `social`, `system`, `interpreted`. Policy version 2, without `attention`, is also accepted.
 
+[word-budget]: # (74)
+
 ## Output
 
 Deep-frozen deterministic lists sorted by observer id:
@@ -21,6 +25,8 @@ Deep-frozen deterministic lists sorted by observer id:
   version, event identity, observer, modality, detail and reason.
 - `reasons` per candidate supply outcome, code, all sources, detail and reduction.
 - `clientInterest` contains subscribed viewer inputs and hash.
+
+[word-budget]: # (49)
 
 ## Candidates
 
@@ -41,6 +47,8 @@ The subject (`subjectId`, else actor, else target) occupies `placeOf` its pose. 
 [region parents](../../domain/docs/spatial.md#semantic-hierarchy-and-dwell).
 Unknown parents and cycles yield `invalid-input` at `sourceState.spatialRegions[i].parent...`.
 
+[word-budget]: # (104)
+
 ## Exclusions
 
 Record the first match:
@@ -55,6 +63,8 @@ Access `reduce` retains `reduced` detail with `privacy-reduced`.
 Viewers never receive perceptions. Their client-interest inputs determine
 [per-socket audiences](../../../docs/protocols/realtime-projection.md#server-decided-audiences).
 
+[word-budget]: # (72)
+
 ## Rain and declared ranges
 
 Optional `weatherRanges` entries are `{modality, rainIntensity, range}`, one per sight,
@@ -64,6 +74,8 @@ safe integers capped by the declared base range.
 Matches require canonical `WorldState`. Range shortens if either endpoint meets the
 threshold after protection. Characters use their covering `locationId` shelter.
 Anchors use the strongest cover at their pose. Ordinary exceptions apply.
+
+[word-budget]: # (66)
 
 ## Refusals
 
@@ -84,6 +96,8 @@ The `perception` section of [evidence reports](evidence.md#evidence-report-files
 
 [Deeds](deeds.md#the-belief) form beliefs, local [confrontation outcomes](../../simulator/docs/in-page-host.md#local-confrontations) resident-only episodes.
 
+[word-budget]: # (120)
+
 ## Anchored observers and sound through exits
 
 `resolveAnchoredPerception(state, source, policy, anchor)` uses post-event state, authorized
@@ -101,4 +115,4 @@ inattentive. Worlds without visitor policies are unchanged.
 A map of rooms to ways out lets a [visitor's sound](../../../docs/protocols/visitor-anchors.md#sounds) carry
 further. Subscribing brings none.
 
-[word-budget]: # (660)
+[word-budget]: # (145)

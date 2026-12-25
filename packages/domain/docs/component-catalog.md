@@ -24,6 +24,8 @@ Each descriptor has `type`, `version`, `schema`, `canonicalCodec`, `validateStat
 
 Only `clockgrove.shelter` declares shelter. Clients own [presentation](../../../docs/protocols/world-presentation.md).
 
+[word-budget]: # (343)
+
 ## State rules
 
 - Schemas are closed, including nested references and poses. Missing or extra fields, explicit
@@ -47,6 +49,8 @@ Only `clockgrove.shelter` declares shelter. Clients own [presentation](../../../
   for immovable objects. Material requires 1–512 UTF-16 code units without outer whitespace. Shape
   specifies a collision primitive. Breakability alone causes no damage.
 - The kernel checks references, containment, movement and shelter existence.
+
+[word-budget]: # (263)
 
 ## Physics surface
 
@@ -72,6 +76,8 @@ class name, then `generic`. The pack build classifies other materials
 ([world-pack SDK](../../world-pack-sdk/docs/source-and-compatibility.md#physics-materials)).
 `livingPhysics(state)` gives the scene's `friction` and `restitution` as decimals.
 
+[word-budget]: # (158)
+
 ## Canonical codec
 
 `CanonicalCodec<T>` has `encode(value: T): string` and `decode(canonical: string): T`. Compact JSON
@@ -88,6 +94,8 @@ Quantities and versions use JSON integers. Decoding requires byte-identical re-e
 ```
 
 `test/canonical-codecs.test.ts` pins these bytes and the refusal of other encodings.
+
+[word-budget]: # (76)
 
 ## Validation context and refusals
 
@@ -111,6 +119,8 @@ Codec and schema parsing throw on failure. All descriptors declare `privacyClass
 `redact` returns a frozen copy if `allowedCategories` includes `public_scene`, otherwise `null`.
 Each component supports one version without conversion.
 
+[word-budget]: # (164)
+
 ## Containment and lifecycle
 
 Containment's `containerId` is the immediate parent, independent of SpatialTransform's
@@ -119,6 +129,8 @@ kernel checks cycles, space, capacity, referential integrity and lifecycle. An o
 Lifecycle component counts as active. The world adapter requires Lifecycle status and Containment
 parent to agree with the effective object's timeline state. Lifecycle stages, birth and death live
 in `state.lifecycle` ([lifecycle](lifecycle.md)); `object.retire` is the kernel's retirement command.
+
+[word-budget]: # (78)
 
 ## Portal component (RW-0104)
 
@@ -138,6 +150,8 @@ must name the enclosing world and partition: a portal never crosses worlds or pa
 at a path under `state.entities[i].portal.endpoints[j]`. The adapter projects the component to
 `entity.portal`. Open, close, use and the portal graph are in the kernel's
 [spatial movement](../../kernel/docs/spatial-movement.md#portals-graph-3).
+
+[word-budget]: # (119)
 
 ## Conversation mode component (RW-0501)
 
@@ -160,6 +174,8 @@ The adapter projects it to `WorldEntity.conversationMode`. A child takes its ges
 mode with its archetype. An entity is talkable only when it declares a mode, and a session with it
 opens in that voice ([conversations](../../../docs/protocols/conversations.md)).
 
+[word-budget]: # (130)
+
 ## Personality component (RW-0803)
 
 When present, all four fields are required. Preferences and aversions identify places by ObjectId.
@@ -167,4 +183,4 @@ Text and collections follow the name and alias bounds above, including uniquenes
 ordering for authored lists. Descriptors leave place existence to consumers. The shared
 `public_scene` registration applies. The effective object retains the component.
 
-[word-budget]: # (1400)
+[word-budget]: # (69)

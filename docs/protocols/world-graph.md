@@ -8,9 +8,13 @@
 
 The world graph projects relationships from canonical journal events. Each edge records its validity, evidence and access class.
 
+[word-budget]: # (52)
+
 ## Extraction proposals
 
 Decode up to 512 claims or identity links per source. Half-open byte spans are page-relative for PDFs. Proposal IDs hash the source, span and extractor version. Claim and edge IDs also bind tenant, world, timeline and source ID. Private proposal text, decisions and graph projections require the source space’s current membership ceiling. A private assertion can cite a public world fact.
+
+[word-budget]: # (64)
 
 ## Tables
 
@@ -35,6 +39,8 @@ Decode up to 512 claims or identity links per source. Half-open byte spans are p
   events project, so every row is `public_scene`. Perceptions stay private cognition, and
   subjective edges (`trusts`, `likes`, `avoids`) live in relationships.
 
+[word-budget]: # (214)
+
 ## The projection table
 
 `GRAPH_PROJECTION` is the closed list of events that project; any other event projects nothing.
@@ -55,6 +61,8 @@ come from world entities: the command path reads the state its kernel step start
 rebuild reads the birth state plus the entities earlier events created. Both agree, since an
 entity's kind and space never change.
 
+[word-budget]: # (197)
+
 ## Temporal validity
 
 `located-in` is functional: a subject has at most one open `located-in`. A new one closes the open
@@ -62,6 +70,8 @@ one: the old edge's `valid_to` becomes the new `valid_from`, its `recorded_to` t
 recorded time, and its `superseded_by` the new edge. An `end` effect closes the open edge with no
 successor. The fact at [simulation time](../world-and-play.md#time) `t` is the edge with `valid_from <= t` and `valid_to` null
 or `> t`. An event closes only an edge whose source event the journal holds before it.
+
+[word-budget]: # (85)
 
 ## Writers
 
@@ -97,10 +107,14 @@ access class. An edge's recorded time must equal that event's. An edge only clos
   empty tables. Every value comes from the journal, none from the clock, so those rows are
   byte-identical.
 
+[word-budget]: # (315)
+
 ## Readers
 
 A row is visible only when `runtime_can_access(tenant_id, access_class)` holds: the reader is a
 tenant member and its ceiling admits the row's class.
+
+[word-budget]: # (24)
 
 ## Traversal
 
@@ -155,6 +169,8 @@ typed refusal, never a partial answer:
 The database attack suite (`tests/database/authorization.sql`) calls the walk as principals of
 other tenants and worlds and under ceilings lacking an edge's class.
 
+[word-budget]: # (466)
+
 ## Household read
 
 `POST /v1/runtime/actors/household` requires `runtime:world-inspect`. Send `version: 1`, four
@@ -167,8 +183,10 @@ appear and `subjective` is `withheld`. The inspector audits actor and disclosure
 
 Proposals: attribution; decisions require `runtime:world-operate`.
 
+[word-budget]: # (87)
+
 ### Text extraction
 
 `GraphExtractionRecorded` stores proposals, accepted claim IDs and contradictions; replay ignores live policy. Batches fit gateway limits. PostgreSQL commits claims atomically; world facts persist.
 
-[word-budget]: # (1530)
+[word-budget]: # (26)

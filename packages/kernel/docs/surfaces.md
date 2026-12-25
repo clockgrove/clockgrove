@@ -4,6 +4,8 @@ The kernel executes the pack-declared surface model of
 [domain surfaces](../../domain/docs/surfaces.md): actors mark zones, zones heal in closed form, and
 the owner's repair is journaled. A world whose policy declares no `surfaces` is unaffected.
 
+[word-budget]: # (37)
+
 ## Commands
 
 | Command | Payload | Journals |
@@ -33,6 +35,8 @@ refused before any command: `invalid-input` at `pack.pack.policy.surfaces.zones`
 `budgets.marksPerZone`), with `check: "surface.budget@1"`. A malformed declaration at the same path
 has no check.
 
+[word-budget]: # (235)
+
 ## Healing under the catch-up contract
 
 - State stores, per zone channel, only the value, the remainder and when it last settled.
@@ -51,11 +55,15 @@ until the next weather boundary. The `weather.changed` and the `weather.transiti
 hold carry the settled rain channels in an optional `surfaces` field. A crossing due exactly as a
 hold ends is journaled under the held rain just before that `weather.transitioned`.
 
+[word-budget]: # (198)
+
 ## Wear by movement
 
 Every `movement.region-entered` the kernel journals passes one funnel. `planSurfaceTraffic` gives
 what the entry does to the region's `traffic` zones at that instant, attached as the event's
 `surfaces` field. A walk wears a path, or tracks mud into the next region, with no event per step.
+
+[word-budget]: # (49)
 
 ## Notices
 
@@ -65,12 +73,16 @@ modalities the band and the observer's archetype share: a scratched post by sigh
 smell. A zone on an object is noticed only while that object stands in the region, in the
 observer's space and not inside a container. Below the signalling band, no notice is attached.
 
+[word-budget]: # (81)
+
 ## Carried matter on death
 
 When an actor dies holding carried matter, one `surface.carried-drained` with `cause: "died"`
 follows its `lifecycle.died` at the same instant and removes all its rows. A retired actor keeps
 its rows. The drain counts in the death's lifecycle group under `maxEvents`, including rows the
 actor picks up through traffic just before dying.
+
+[word-budget]: # (56)
 
 ## Invariants
 
@@ -89,6 +101,8 @@ actor picks up through traffic just before dying.
 
 Replaying the journal through `reduceWorldEvent` reproduces surface state exactly
 (`packages/kernel/test/surface.journey.test.ts`).
+
+[word-budget]: # (127)
 
 ## Owner repair and the why walk
 
@@ -112,4 +126,4 @@ flashback tells a surface moment in a fixed sentence:
 
 `apps/runtime/test/surface-remembers.journey.postgres.test.ts` covers this path end to end.
 
-[word-budget]: # (1050)
+[word-budget]: # (267)

@@ -5,6 +5,8 @@ phase changes, authored weather transitions and moisture exposure crossings thro
 engine ([scheduler](scheduler.md)). A movement or portal command that moves [world time](../../../docs/world-and-play.md#time) emits the
 ones it passes ([spatial movement](spatial-movement.md#world-time-a-move-passes)).
 
+[word-budget]: # (49)
+
 ## Policy
 
 `policy.environment`, validated by the domain's `validateEnvironmentPolicy`. No other field is
@@ -21,6 +23,8 @@ accepted.
 
 Phase, light band and temperature band names are pack data (non-empty, at most 512 characters, no
 outer whitespace). Both cycles start at simulation time 0.
+
+[word-budget]: # (143)
 
 ## State and boundaries
 
@@ -39,6 +43,8 @@ checks it against the policy.
 A boundary event fires at every phase start of every day (including the day wrap, even with one
 phase) and every segment start, at exactly the derived time.
 
+[word-budget]: # (115)
+
 ## Events
 
 Version 1, one reducer each, owner `clockgrove.world`:
@@ -51,6 +57,8 @@ Version 1, one reducer each, owner `clockgrove.world`:
 
 `resource.event-authority.<world command>@1` allows these events for the world commands.
 
+[word-budget]: # (103)
+
 ## Exposure crossings
 
 - `entered` fires at the first millisecond wetness is at or above the threshold; `left` at the
@@ -61,6 +69,8 @@ Version 1, one reducer each, owner `clockgrove.world`:
   millisecond that holds.
 - The `wetness` payload is the integrator's value at the crossing.
 - Before a weather boundary changes rain, every needs actor is integrated to it (`needs.changed`).
+
+[word-budget]: # (93)
 
 ## Engine call
 
@@ -76,6 +86,8 @@ calls `catchUpSchedules` for each leg between decision due times.
   continuation. A group that cannot fit an empty budget is `invalid-input` at `payload.maxEvents`.
   `maxInputs` counts decisions only.
 
+[word-budget]: # (112)
+
 ## `world.weather.set` override
 
 The command emits `weather.changed`. Its intensity holds until the next weather boundary, where the
@@ -86,6 +98,8 @@ authored segment takes over. Exposure systems and rain collectors model the held
 The post-state invariant has no pack access. `executeWorldKernel` and `checkWorldInvariants` (via
 its optional policy argument) hold the running call's policy in a module slot for that synchronous
 call only.
+
+[word-budget]: # (76)
 
 ## Refusals
 
@@ -107,4 +121,4 @@ Related: water holders ([resources and growth](ecology.md)); needs, comfort and 
 [evidence reports](evidence.md#evidence-report-files) uses stream `behavior`, seed
 `environment-thresholds-v1`.
 
-[word-budget]: # (970)
+[word-budget]: # (279)

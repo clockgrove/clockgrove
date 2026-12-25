@@ -6,6 +6,8 @@ Tests: `pnpm test:authoring`. [Workflow](authoring-workflow.md) [Promotion](prom
 `validateWorldChangeset(value, input)` normalizes and hashes changesets or returns
 typed refusals at offending paths. Admission and application use that plan.
 
+[word-budget]: # (31)
+
 ## Schema (v1)
 
 `CHANGESET_SCHEMA_VERSION` is `1`. A changeset has these fields; others are refused at
@@ -27,6 +29,8 @@ its path (`changeset.<field>`, code `unknown_field`), a missing one with `missin
 
 IDs are unique within each list. Other text is limited to 1,000 characters. Owner limits allow
 256 KiB of UTF-8 `canonicalSerialize` input.
+
+[word-budget]: # (174)
 
 ### Operations
 
@@ -56,6 +60,8 @@ A reference is `{id}`, an object in the base or created by this changeset, or `{
 this changeset of the expected kind. Schedule references also resolve recorded branch-created
 identities; their latest signed declaration is rechecked at execution.
 
+[word-budget]: # (280)
+
 ### Never in a changeset
 
 A component value must match its registered schema exactly, refused once at its first issue
@@ -70,6 +76,8 @@ Other keys are lowercased and stripped of `_-.` and spaces at every depth. `sql`
 Before validation, canonical data checks accept records, dense arrays, strings, booleans, bigints
 and safe integers. Nesting beyond 64 returns `out_of_range`; other types return `invalid_type`.
 Paths use `.field` and `[i]`.
+
+[word-budget]: # (114)
 
 ## Validation against a base
 
@@ -122,11 +130,15 @@ head vector missing the world's partition and revision throws.
 Refusals: one per top-level field and operation (its first problem),
 then the cross-operation checks. Codes are `CHANGESET_REFUSAL_CODES`.
 
+[word-budget]: # (468)
+
 ## Result
 
 `{status: "refused", refusals: [{code, path, message}]}`, or the normalized changeset with
 `status: "needs_answers"` (some question has `answer: null`; `unanswered` lists their IDs) or
 `"applicable"`. Results are deeply frozen.
+
+[word-budget]: # (30)
 
 ## Normalization and hash
 
@@ -139,11 +151,15 @@ retain authored order.
 `canonicalSerialize({schemaVersion: 1, changeset})` over the normalized changeset (pure SHA-256 in
 `packages/domain/src/sha256.ts`).
 
+[word-budget]: # (68)
+
 ## Fixtures
 
 `packages/domain/test/changesets/fixtures.ts` covers ponds, street geofences, occupied-den refusal
 and carry, unanswered and answered succession, and cyclic rules. Regenerate and review
 `packages/domain/test/goldens/changesets/` with `env UPDATE_GOLDENS=1 pnpm test:authoring`.
+
+[word-budget]: # (27)
 
 ## Preview application records
 
@@ -161,6 +177,8 @@ An application is `applying` until every command commits, then `ready`. Empty pl
 Any rejected or failed command makes it `apply_failed`. A fresh [advance](../world-and-play.md#time) on a branch with any
 failed or pending application returns `branch_apply_failed` or `branch_apply_pending`. An exact
 retry of an earlier command returns its original receipt.
+
+[word-budget]: # (146)
 
 ### Preview operations
 
@@ -194,4 +212,4 @@ The `lifecycle.successor` slot accepts installed `clockgrove.lifecycle-successor
 with a named `rule`. Creating a reference enables succession when the pack has none. Removing
 it disables future intents. Deaths retain the rule or disabled status in force at death.
 
-[word-budget]: # (1670)
+[word-budget]: # (332)

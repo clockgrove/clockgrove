@@ -6,12 +6,16 @@ All of it runs in towns and private worlds, with no model. It turns on
 [plain facts](../../world-pack-sdk/docs/facts.md) of a thing or a kind of body, or the character's
 [`manner`](../../world-pack-sdk/docs/visitors.md#manner) in the visitor policy, never on one creature.
 
+[word-budget]: # (77)
+
 ## Giving
 
 `give` in a `visitor.mobility` command reaches the characters `acceptsGifts` lists. One whose
 `manner` has `wants` takes only those things (else `gift-refused`). It holds what it takes, and takes
 it along when it leaves. A no to part of an [amount](../../domain/docs/amounts.md) divides nothing;
 `wants` admits the part by its archetype.
+
+[word-budget]: # (51)
 
 ## Tending
 
@@ -33,6 +37,8 @@ Feeding a body with no needs changes only the food. Binding heals nothing by its
 A pack's condition on the food or bandage being `consumed` is asked first. A receipt never says which
 lead someone is on.
 
+[word-budget]: # (203)
+
 ## Leading
 
 Whoever holds the lead brings the animal through an exit, with all it holds. A kind without `hands`
@@ -42,6 +48,8 @@ What an animal holds or has inside it is judged as the visitor's own things are.
 carrying world the way must take each animal's load, and bear everyone's at once. An animal inside
 something that stays cannot be led out. Of an animal they have not found, a visitor is told only
 "what you lead".
+
+[word-budget]: # (111)
 
 ## Asking
 
@@ -77,6 +85,8 @@ nothing else, no rule sends them away, and visitors put nothing in them.
 
 Whoever crosses has their needs settled under the shelter they leave.
 
+[word-budget]: # (288)
+
 ## Rules
 
 A pack gives a character ordinary [rules](../../domain/docs/rules.md) with a `perception` trigger:
@@ -104,6 +114,8 @@ A pack gives a character ordinary [rules](../../domain/docs/rules.md) with a `pe
 
 The character must be in the pack's [perception](perception.md) policy.
 
+[word-budget]: # (77)
+
 ### When a rule runs
 
 `perceivedRuleEvents` (`src/rules/perceived.ts`) turns a command's perceptions into events rules
@@ -119,6 +131,8 @@ read. A character never answers what it missed.
 - What privacy or another room hides never matches a named thing.
 - A character may perceive its own act. `maxDepth` ends a chain.
 
+[word-budget]: # (135)
+
 ### What a rule can have it do
 
 | Command | Payload | Refused when |
@@ -132,6 +146,8 @@ read. A character never answers what it missed.
 A rule may name any catalogued command. Each runs as the character; a gone, dead or carried one is refused. `character.go` crosses one room by the visitor policy's ways, without closed rooms and ways that take two people. It ends its walk and records `character.left` and `character.arrived`. What it holds and whoever it leads go too
 (`along`); whoever was heading there stops. Others perceive all four `character` events.
 Clients cannot submit `character` commands.
+
+[word-budget]: # (200)
 
 ## Exchanges
 
@@ -149,4 +165,4 @@ A character stays while a [player](../../../docs/world-and-play.md#player) talks
 
 Whispers, emotes and members' private Talk open none.
 
-[word-budget]: # (1270)
+[word-budget]: # (124)

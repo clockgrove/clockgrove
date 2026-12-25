@@ -24,6 +24,8 @@ the policy has ecology.
 `growth.integrated` and `resource.weather-integrated`, all version 1. Transfer, consume and retire
 keep perishable arrival times.
 
+[word-budget]: # (172)
+
 ## Finite plant yield
 
 A noninitial stage may declare `yield: { quantity }`: a positive safe integer of food, added once to
@@ -40,6 +42,8 @@ food to a perishable holder.
 A noninitial stage may instead declare `spoils: true` (never with `yield`). Entering it removes all
 the plant's food atomically: the event carries `spoiled: {quantity}`, absent when the plant held
 none.
+
+[word-budget]: # (148)
 
 ## Weather water holders
 
@@ -62,6 +66,8 @@ intensity and by `10000 - protection`, both basis points.
 `resource.weather-integrated@1` carries `{objectId, collected, evaporated, collectionRemainder,
 evaporationRemainder, integratedAt}` and applies them atomically.
 
+[word-budget]: # (162)
+
 ## Declared process inventory causes
 
 Optional `policy.processes` declares scheduled off-screen principals, at most 64. Each has a unique
@@ -73,6 +79,8 @@ nextAt}` in policy order. Genesis picks the first cadence instant at or after it
 or refusal. Success journals the ordinary transfer from existing inventory; failure changes no
 quantity. The kernel validates the command on the ordinary path and attributes it to the declared
 principal ([kernel ecology](../../kernel/docs/ecology.md)).
+
+[word-budget]: # (101)
 
 ## Closed-world resource causes
 
@@ -91,6 +99,8 @@ same transfer validation. The ecology policy has no `sources` field; pack valida
 even empty. An unbacked `resource.offer`, an `object.create` with positive resource quantity, and a
 rule that would do either cannot create material. Create an empty holder and transfer into it. The
 journal names the physical cause; command attribution names the actor or process.
+
+[word-budget]: # (137)
 
 ## Declared boundary exchanges
 
@@ -120,4 +130,4 @@ A paying boundary's export names `paymentObjectId`, another holder of the actor'
 `resource.boundary-paid@1` crediting quantity times `perUnit` from the purse
 ([finite boundary trips](../../kernel/docs/containment.md#finite-boundary-trips)).
 
-[word-budget]: # (940)
+[word-budget]: # (220)

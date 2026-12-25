@@ -4,6 +4,8 @@ What a feature adds to a world is one file, `packages/domain/src/sections/<id>.t
 that each add some merge with no conflict. What a pack's visitor policy says for a feature is
 declared the same way ([visitor declarations](../../world-pack-sdk/docs/visitor-declarations.md)).
 
+[word-budget]: # (43)
+
 ## Where things are
 
 | File | What it holds |
@@ -13,6 +15,8 @@ declared the same way ([visitor declarations](../../world-pack-sdk/docs/visitor-
 | `src/section-list.ts` | Every section's parts, each in one order |
 | `src/state-checks.ts`, `src/decode.ts` | What sections check and read with |
 | `src/world.ts` | What every world has, and the checks and reducer that ask the sections |
+
+[word-budget]: # (79)
 
 ## Adding a section
 
@@ -31,12 +35,16 @@ Write its file. Two `declare module` blocks give the types: the section's id and
 The world's header row holds a new field of the state with no change to storage. A module that a
 section imports must not import `world.ts` as it loads, only its types.
 
+[word-budget]: # (170)
+
 ## The list
 
 `sections.generated.ts` exports each file. It is never committed, because two branches that each add
 a line to one place conflict. `scripts/feature-lists.mjs` writes it, and whatever checks, tests, runs
 or bundles the sources runs that first. An editor that misses a new file needs
 `node scripts/feature-lists.mjs`.
+
+[word-budget]: # (48)
 
 ## What is refused
 
@@ -45,4 +53,4 @@ The compiler names a field, event or reducer that a section adds and leaves out.
 that names a feature's field or event. `scripts/check-feature-merges.mjs` adds two made-up features
 on two branches of a scratch clone, merges them and runs the result. `pnpm check` runs all three.
 
-[word-budget]: # (410)
+[word-budget]: # (64)

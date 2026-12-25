@@ -1,8 +1,9 @@
 // test-tier: 0
 // test-seconds: 1.5
-// test-claim: Each document carries its own word budget: two branches that each change a different
-//   document's budget merge without a conflict, and the check names a document over its budget and
-//   one that lost the budget it had on the base commit
+// test-claim: Each section of a document carries its own word budget: two branches that each add a
+//   sentence to a different section, or change a different document's budget, merge without a
+//   conflict, and the check names a section over its budget or without one, and a document that lost
+//   the budget it had on the base commit
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -75,6 +76,32 @@ it("merges two branches that each change a different document's budget", async (
   expect(check(base)).toEqual({ status: 0, problems: [] });
 });
 
+it("merges two branches that each add a sentence to a different section of one document", async () => {
+  const sections = (first, second) => `${first}\n## Next\n\n${second}`;
+  const text = (words) => `${"word ".repeat(words).trim()}\n\n[word-budget]: # (${words + 2})\n`;
+  await commit({ "a.md": sections(doc(10, 10), text(5)) });
+  const base = git("rev-parse", "HEAD");
+  for (const [branch, words] of Object.entries({ one: [13, 5], two: [10, 9] })) {
+    git("checkout", "-qb", branch, base);
+    await commit({ "a.md": sections(doc(words[0], words[0]), text(words[1])) });
+  }
+  git("merge", "--no-ff", "-qm", "merge", "one");
+  expect(check(base)).toEqual({ status: 0, problems: [] });
+  // Room in one section is none in another, and a section has its own line.
+  await write("a.md", sections(doc(9, 13), text(9).replace("11", "10")));
+  await write(
+    "b.md",
+    `${doc(12).trimEnd()}\n\n## Next\n\n\`\`\`\n# code\n\`\`\`\n\n[word-budget]: # (20)\n`,
+  );
+  expect(check(base)).toEqual({
+    status: 1,
+    problems: [
+      "a.md:11: 11 words, budget 10",
+      "b.md:1: this section needs its own last line, [word-budget]: # (12)",
+    ],
+  });
+});
+
 it("names a document over its budget, one that lost it and one whose line is malformed", async () => {
   const base = git("rev-parse", "HEAD");
   await write("a.md", doc(11, 10));
@@ -85,8 +112,8 @@ it("names a document over its budget, one that lost it and one whose line is mal
   expect(check(base)).toEqual({
     status: 1,
     problems: [
-      "a.md: 11 words, budget 10",
-      "free.md: needs exactly one budget line, [word-budget]: # (<words>)",
+      "a.md:5: 11 words, budget 10",
+      "free.md:5: a budget line reads [word-budget]: # (<words>)",
       `b.md: ${lost}`,
     ],
   });
