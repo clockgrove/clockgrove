@@ -72,7 +72,7 @@ CREATE INDEX expired_objects_oldest_idx ON clockgrove_birth.expired_objects (exp
 -- Expiry finds a world's receipts and decisions by these; the other tables lead with the world or
 -- hang from one that does.
 CREATE INDEX command_receipts_world_idx ON clockgrove.command_receipts (tenant_id, (target_address ->> 'worldId'));
-CREATE INDEX authority_decisions_world_idx ON clockgrove.authority_decisions (tenant_id, world_id);
+CREATE INDEX authority_decisions_world_idx ON clockgrove.authority_decisions (tenant_id, world_id, decided_at);
 -- An object's key is its content's, so worlds may share one: which artifacts still name it.
 CREATE INDEX artifact_references_stored_idx ON clockgrove.artifact_references (tenant_id, storage_key)
   WHERE storage_key IS NOT NULL;
@@ -352,7 +352,8 @@ BEGIN
   d144 AS (DELETE FROM clockgrove_birth.pack_installations WHERE tenant_id = t AND world_id = ANY (doomed)),
   d145 AS (DELETE FROM clockgrove_birth.provisioning_cases WHERE tenant_id = t AND world_id = ANY (doomed)),
   d146 AS (DELETE FROM clockgrove_birth.world_birth_states WHERE tenant_id = t AND world_id = ANY (doomed)),
-  d147 AS (DELETE FROM clockgrove_mcp.credentials WHERE tenant_id = t AND world_id = ANY (doomed))
+  d147 AS (DELETE FROM clockgrove_mcp.credentials WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d148 AS (DELETE FROM clockgrove_birth.world_invitations WHERE tenant_id = t AND world_id = ANY (doomed))
   DELETE FROM clockgrove.worlds WHERE tenant_id = t AND world_id = ANY (doomed);
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.delete_kept_worlds(text,text[]) FROM PUBLIC;

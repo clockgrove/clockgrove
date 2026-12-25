@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 7.4
+// test-claim: A shared guest rejoining after 76 background moves, words and joins gets each as an
+//   item citing its journal event, opens only the whisper meant for it, and each guest's acts are
+//   attributed to it
+
 import { expect, it } from "vitest";
 import { decodeWorldPerceptions } from "../../../packages/client/src/index.js";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../src/guest-shared.js";
@@ -43,7 +49,7 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
     `Guest ${personaId.slice("persona-guest-".length, "persona-guest-".length + 6)}`;
   const expected: (
     | { category: string; text: string; personId: string; placeId: string }
-    | { category: string; speech: ReturnType<typeof line> }
+    | { category: string; private?: true; speech: ReturnType<typeof line> & { private?: true } }
   )[] = [];
   for (let step = 0; step < 40; step++) {
     const north = step % 2 === 0;
@@ -129,7 +135,8 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
     if (index === 15)
       expected.push({
         category: "whisper",
-        speech: line(speaker.personaId, whisperText, "whisper"),
+        private: true,
+        speech: { ...line(speaker.personaId, whisperText, "whisper"), private: true },
       });
     const id = sources[expected.length]!.commandId;
     const text = lines.get(id);
@@ -148,11 +155,9 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
   );
   // The client SDK reads them for a radio play of the turn.
   expect(decodeWorldPerceptions(returned)).toEqual(
-    returned.items.map(({ category, text, speech, eventIds }: Record<string, unknown>) => ({
-      category,
-      ...(text === undefined ? { speech } : { text }),
-      eventIds,
-    })),
+    returned.items.map(
+      ({ personId: _person, placeId: _place, ...item }: Record<string, unknown>) => item,
+    ),
   );
   const index = expected.findIndex((item) => item.category === "whisper");
   const eventId = sources[index]!.eventId;

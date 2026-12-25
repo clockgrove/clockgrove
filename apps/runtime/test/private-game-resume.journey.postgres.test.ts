@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 6
+// test-claim: Over /mcp, a trusted program starts a guest's private game and keeps only its id;
+//   after the process ends, a new one resumes it as the same guest and wins, and resume refuses an
+//   ended game, another program's game, a guest token and an untrusted credential with fixed
+//   reasons; the separate HTTP routes are gone.
+
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";

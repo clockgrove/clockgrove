@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: Owner metrics record queued commands, late alarms continued by catch-up, catch-up
+//   steps and rehydration, and a running place's due work from its acts and alarm steps on its
+//   memory, read once, with an act that arrives during an alarm's or catch-up's write in the next
+//   batch
+
 import type { RuntimeMetricPoint } from "@clockgrove/application";
 import { describe, expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
@@ -125,7 +132,8 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
           // Each advance completes one decision schedule and puts its next: one input dispatched.
           ...journal("autonomous", alarm!, 2, 1, 1),
           ["alarm_batch_ms", "catch-up", any, 1],
-          ...settled("alarm", 1, 1, alarm!, [12, 71]),
+          // Two of them ask, once for a town, whether this is a private world whose clock may rest.
+          ...settled("alarm", 1, 1, alarm!, [14, 78]),
           ["projection_lag_ms", "partition-state", 1_040_000, 1_040_000],
           ...journal("autonomous", step!, 2, 1, 1),
           ["catch_up_step_ms", "continue", any, 1],

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: A row store's running fingerprint matches one computed from scratch after random acts
+//   and undos, is order-free, changes with any one value, and an act hashes only the rows it writes
+
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { canonicalBytes, fingerprintOfRows, RowStore } from "../src/index.js";

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1.3
+// test-claim: Judges each human turn's crisis referral once, never commits one unjudged and keeps a
+//   recorded referral
+
 import type { ConversationParticipant, TurnFiber } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import {

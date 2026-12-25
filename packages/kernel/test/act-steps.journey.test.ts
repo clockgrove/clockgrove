@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 9
+// test-claim: One act, a put into a container among them, its undo, a look for due work, a replayed
+//   event and a look take the same counted steps at 128, 1,280, 12,800 and 50,000 things, acts on a
+//   place agree with the whole world, and each reports all it read, a refused one and one on the
+//   whole state too
+
 import { decodeAttributionEnvelope, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import {
   createWorldState,
@@ -322,6 +329,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
       updates: 0,
       materialized: 0,
       noted: 2,
+      sorted: 3,
     },
     undo: {
       reads: 4,
@@ -332,6 +340,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
       updates: 0,
       materialized: 0,
       noted: 4,
+      sorted: 3,
     },
     due: {
       reads: 2,
@@ -342,6 +351,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
       updates: 0,
       materialized: 0,
       noted: 1,
+      sorted: 1,
     },
     replay: {
       reads: 4,
@@ -352,6 +362,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
       updates: 0,
       materialized: 0,
       noted: 2,
+      sorted: 3,
     },
     look: {
       reads: 4,
@@ -362,6 +373,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
       updates: 0,
       materialized: 0,
       noted: 0,
+      sorted: 3,
       listing: { visited: 6, lookups: 24 },
     },
   };

@@ -67,6 +67,8 @@ interface Change {
   readonly far?: (thing: WorldEntity, index: number) => WorldEntity;
   readonly state?: object;
   readonly policy?: object;
+  /** Hands the schedules over in the reverse of the order they are dispatched in. */
+  readonly reversed?: boolean;
 }
 
 /** The village with food in every bed and basket, some loose things and, in lanes nobody visits, the rest. */
@@ -103,7 +105,9 @@ type World = Pick<WorldKernelInput, "schedules" | "randomState"> & {
 const opened = (size: number, change?: Change): World => ({
   live: LiveWorld.from(village(size, change)),
   policy: { ...pack.policy, ...change?.policy },
-  schedules: seeded.value.bundle.schedules as WorldKernelInput["schedules"],
+  schedules: (change?.reversed
+    ? seeded.value.bundle.schedules.toReversed()
+    : seeded.value.bundle.schedules) as WorldKernelInput["schedules"],
   randomState: base.randomState,
 });
 
@@ -404,8 +408,11 @@ it("reads the room of no one a step stops before", () => {
   const things = (near: Things) =>
     near.map((made) => (/zeb/u.test(made.objectId) ? sent(made, "far-0") : made));
   const step = { targetTime: born.simulationTime + 1n, maxInputs: 1, maxEvents: 4_096 };
-  const { access } = kept({ things }, "world.advance", step);
-  expect(access!.reads).not.toContainEqual(["thing", "zz-00000"]);
+  const [given, reversed] = [false, true].map((order) =>
+    kept({ things, reversed: order }, "world.advance", step),
+  );
+  expect(given!.access!.reads).not.toContainEqual(["thing", "zz-00000"]);
+  expect(reversed).toEqual(given);
 });
 
 it("settles an encounter under the shelter that covers where it sends someone", () => {
@@ -448,12 +455,19 @@ it("settles an encounter under the shelter that covers where it sends someone", 
 it("records every food, water and shelter in the world with a decision", () => {
   const far = (made: WorldEntity) =>
     ({ ...made, resource: { kind: "food", quantity: 1 } }) as WorldEntity;
+  const step = { targetTime: born.simulationTime + 1n, maxInputs: 1, maxEvents: 4_096 };
+  // Their ids are kept in order, so a decision sorts only the others, however many are sought.
+  const sorted = [256, 512].map((size) => {
+    const { outcome, steps } = run(opened(size, { far }), "one", "world.advance", 1, step);
+    expect(outcome.ok).toBe(true);
+    return new Map(steps).get("sorted");
+  });
+  expect(sorted[1]).toBe(sorted[0]);
   const world = opened(256, { far });
   const sought = world.live.state.entities
     .filter(({ resource, shelter }) => resource !== undefined || shelter !== undefined)
     .map(({ objectId }) => objectId);
   expect(sought.length).toBeGreaterThan(128);
-  const step = { targetTime: born.simulationTime + 1n, maxInputs: 1, maxEvents: 4_096 };
   const { outcome } = run(world, "one", "world.advance", 1, step, true);
   if (!outcome.ok) throw new Error(outcome.error.path);
   const [first] = outcome.result.decisionDrafts as unknown as readonly {

@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 30
+// test-claim: The untaught kit independently discovers the porch on the matched physical course
+// test-reason: The native owner and PostgreSQL supply the committed physical and cognition records
+//   for the independent control.
+
 import { it } from "vitest";
 import { recordMatchedPorchLesson } from "./world-owner/matched-porch-lesson.js";
 import {

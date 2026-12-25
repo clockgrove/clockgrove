@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: Ten fixture actions through the recorded referee gateway have exact local effects and
+//   receipt costs.
+
 import { decodeCanonicalNode, type VisitorRefereePayload } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { recordedResponse, scenarios } from "./referee-scenarios.js";
@@ -26,10 +31,24 @@ it(
         ];
     async function modelTransport(request: Request) {
       const scenario = attempts[prompts.length];
-      if (!scenario || request.url !== "https://ai-gateway.vercel.sh/v4/ai/language-model")
+      // Words that name no thing are a choice from the list; a named pair is ruled on as before.
+      const chooses = prompts.length >= scenarios.length;
+      const route = chooses ? "decision-model" : "language-model";
+      if (!scenario || request.url !== `https://ai-gateway.vercel.sh/v4/ai/${route}`)
         throw new Error("Unexpected referee request");
       const body = await request.text();
       prompts.push(body);
+      if (chooses) {
+        const { criteria } = JSON.parse(body).questions.q as { criteria: Record<string, string> };
+        const choice = Object.keys(criteria).find((label) =>
+          criteria[label]!.startsWith(`Grade 2 mark with ${pair.toolId} on ${pair.targetId}`),
+        );
+        return Response.json({
+          answers: { q: { type: "choice", choice } },
+          usage: { inputTokens: 100, outputTokens: 2 },
+          providerMetadata: { gateway: { cost: "0.0014" } },
+        });
+      }
       if (!key) return recordedResponse(scenario.reply);
       const headers = new Headers(request.headers);
       headers.set("authorization", `Bearer ${key}`);
@@ -54,10 +73,13 @@ it(
         await owner.sql(
           `INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd) VALUES ('${owner.scope.tenantId}','${owner.scope.worldId}',true,1000000)`,
         );
+        const reserved = async () =>
+          Number(await owner.sql("SELECT spent_microusd FROM clockgrove.referee_budgets"));
         let revision = 0n;
         for (const [index, { action, expected }] of attempts.entries()) {
           const id = `attempt-${index}`;
           const eventId = `${id}:event:0`;
+          const before = await reserved();
           const result = await owner.submit({
             ...advanceCommand(owner.world, id, 0n, revision),
             type: "visitor.referee",
@@ -79,8 +101,15 @@ it(
             ),
           );
           expect(chosen).toEqual(pair);
-          expect(receipt).toMatchObject({ callId: eventId, attempts: [{ outcome: "completed" }] });
+          expect(receipt).toMatchObject({
+            callId: eventId,
+            ...(index < scenarios.length
+              ? { attempts: [{ outcome: "completed" }] }
+              : { alias: "shared.referee", outcome: "completed" }),
+          });
           expect(receipt.costMicrousd).toBeGreaterThan(0);
+          // The world's allowance was charged no less than the call came to.
+          expect((await reserved()) - before).toBeGreaterThanOrEqual(receipt.costMicrousd);
           if (outcome.changed) {
             expect([1, 2, 3]).toContain(outcome.mark);
             expect(effect.transition).toEqual({

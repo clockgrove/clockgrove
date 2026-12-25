@@ -1,3 +1,9 @@
+// test-tier: 1
+// test-seconds: 5.1
+// test-claim: Keeps proactive activation pending through human approval and tool completion
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { decodeConversationSession } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {

@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 1.3
+// test-claim: Changes the viewed space and follows a selected actor with one of five dispositions,
+//   without changing any world fact
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { executeWorldCommand } from "@clockgrove/application";
 import { decodeFollowDisposition } from "@clockgrove/contracts";
 import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";

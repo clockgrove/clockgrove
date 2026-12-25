@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 5
+// test-claim: Each stateless MCP exchange is authenticated and held to native read and inspector
+//   authority
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeConversationSession, type RunWalk } from "@clockgrove/contracts";
 import { expect } from "vitest";
@@ -44,6 +49,9 @@ fixtureIt(
           "runtime_action",
           "changeset_prepare",
           "changeset_apply",
+          "world_start",
+          "world_enter",
+          "world_invite",
           "command_submit",
         ]);
         expect(tools.tools.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(

@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 3.5
+// test-claim: A deployed world's Worker lets a guest join a started game by invitation, each
+//   visitor acting and reading only their own perceptions; words others hear wait for the world's
+//   personal-details door.
+
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";

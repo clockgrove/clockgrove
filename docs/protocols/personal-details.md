@@ -71,7 +71,8 @@ plain refusal, so unjudged text is never kept. A retry of a Talk message its ses
 accepted is not judged again: it joins or resumes its turn.
 
 Text only its sender sees does not wait: a conversation title, a `visitor.referee` attempt and a
-`visitor.sense` are judged in the background, kept alive past the response. Their caller-made IDs
+`visitor.sense` are judged in the background, kept alive past the response. An attempt whose words
+become speech is then judged as that speech, before anyone hears it. Their caller-made IDs
 not in the generated form still wait: the command ID names what others are delivered. A hit logs one line,
 `personal-details-seen`, with the world, the principal and the kinds, never the text.
 

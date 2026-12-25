@@ -1,6 +1,12 @@
+// test-tier: 0
+// test-seconds: 14.2
+// test-claim: A guest's keyed act and shared say and attempt repeated, concurrently or after a
+//   restart, answer as the first did with the world acting and the referee consulted once, and the
+//   key with another action is refused as reused; one shared keyed call runs at a time, a forced
+//   overlapping repeat waiting for its answer, a paused refusal kept, and a lost holder taken over
+
 import { expect, it } from "vitest";
 import {
-  disclosure,
   gold,
   guestWorlds,
   line,
@@ -17,7 +23,6 @@ const reused = {
   error: "key-reused",
   reason: "This key was already used for a different action; send a new key for a new action.",
 };
-const none = { changed: false, reason: "That action has no supported effect here.", disclosure };
 // In a private game, no act fits: a plain answer, and no turn spent.
 const noAct = {
   code: "no-effect",
@@ -127,7 +132,8 @@ it("answers a shared guest's keyed say and attempt once, heard once, and refuses
   expect(one.value.outcome).toMatchObject({ status: "committed", ruling: mark });
   expect(two.value.outcome).toEqual(one.value.outcome);
   const unkeyed = await call("shared_attempt", { token: a.token, text: sharedOnce });
-  expect(unkeyed.value.outcome).toMatchObject({ status: "committed", ruling: none });
+  // Asked again without its key, the script fits the words to nothing.
+  expect(unkeyed.value.outcome).toMatchObject({ status: "refused", code: "no-effect" });
 });
 
 it("runs one shared keyed call at a time: an overlapping repeat waits for its answer, a paused world's refusal is kept, and a lost holder's key is taken over", {

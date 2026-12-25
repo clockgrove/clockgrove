@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 3
+// test-claim: Alternating tenants and privacy ceilings stay isolated on one reused connection
+//   despite hostile input
+
 import { JournalPreviewEffectRefusedError } from "@clockgrove/application";
 import {
   ConcurrentClientTransactionError,

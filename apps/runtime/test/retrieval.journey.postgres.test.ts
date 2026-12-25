@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 14.3
+// test-claim: A keeper turn about food retrieves its belief and episode, scoped, budgeted and
+//   reproducibly
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { createHash } from "node:crypto";
 import {
   type ContextInspection,

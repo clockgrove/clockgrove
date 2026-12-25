@@ -1,0 +1,81 @@
+import type { SpaceId } from "@clockgrove/contracts";
+import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import type { ThingLookup } from "../live-world/world-rows.js";
+import { emptyVisitorSenses, type VisitorSenses } from "./knowledge.js";
+import type { VisitorMap } from "./map.js";
+import { indexedSpaces } from "./rooms.js";
+import { op, visit } from "./steps.js";
+
+function exposed(entity: WorldEntity) {
+  return (
+    !entity.containment?.containerId && (!entity.lifecycle || entity.lifecycle.status === "active")
+  );
+}
+
+/** The spaces lit by what burns. Given a lookup, reads only the things that burn. */
+export function burningSpaces(state: WorldState | ThingLookup, senses: VisitorSenses) {
+  if (typeof state === "function")
+    return senses.burning.flatMap((id) => {
+      const entity = state(id);
+      return entity !== undefined && exposed(entity) ? [entity.spaceId] : [];
+    });
+  const burning = new Set<string>();
+  for (const id of senses.burning) {
+    visit();
+    op(burning.add(id));
+  }
+  const spaces: SpaceId[] = [];
+  for (const entity of state.entities) {
+    visit();
+    if (op(burning.has(entity.objectId)) && exposed(entity)) spaces.push(entity.spaceId);
+  }
+  return spaces;
+}
+
+/** Rooms whose darkness each call judges against the flames burning at that moment. */
+export function lighting(policy: VisitorMap, state: WorldState, senses: VisitorSenses) {
+  let flames: Set<string> | undefined;
+  let lit: Set<string> | undefined;
+  const burning = () => {
+    if (flames) return flames;
+    flames = new Set();
+    for (const id of burningSpaces(state, senses)) {
+      visit();
+      op(flames.add(id));
+    }
+    return flames;
+  };
+  return {
+    burning,
+    dark(spaceId: string) {
+      if (!op(indexedSpaces(policy).get(spaceId))?.dark) return false;
+      if (!lit) {
+        const flaming = burning();
+        lit = new Set();
+        for (const id of flaming) {
+          visit();
+          op(lit.add(id));
+        }
+        for (const space of policy.spaces) {
+          visit();
+          if (!op(flaming.has(space.id))) continue;
+          for (const id of space.lights ?? []) {
+            visit();
+            op(lit.add(id));
+          }
+        }
+      }
+      return !op(lit.has(spaceId));
+    },
+  };
+}
+
+export function visitorDark(
+  policy: VisitorMap,
+  spaceId: string,
+  state: WorldState | undefined,
+  senses: VisitorSenses = emptyVisitorSenses,
+) {
+  if (!state) return !!op(indexedSpaces(policy).get(spaceId))?.dark;
+  return lighting(policy, state, senses).dark(spaceId);
+}

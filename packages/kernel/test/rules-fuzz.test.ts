@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1.1
+// test-claim: Fuzzed rule ASTs replay from their seed, refuse invalid forms with exact codes and
+//   evaluate valid ones identically
+
 import { RuleValidationError, validateRuleDefinition } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { canonicalSerialize } from "../src/canonical.js";

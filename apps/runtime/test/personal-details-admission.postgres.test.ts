@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 1.9
+// test-claim: The personal-details judge's call outside any turn is admitted, refused by a spent
+//   budget, refused by an unanswering hook, and refused to a non-member; a private game's guest is
+//   admitted as the world's system principal
+
 import { decodeBrowserScope, decodeOpaqueId, type UsageBudget } from "@clockgrove/contracts";
 import { PostgreSqlUsageAdmission } from "@clockgrove/persistence";
 import { expect, it } from "vitest";

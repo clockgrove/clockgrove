@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 24
+// test-claim: Forks the fixture world: derives the same manifest and hash from the same live state,
+//   and leaves live unchanged
+// test-reason: Nightly: a stack claim over tier 1 room; tier 1 (10 min serial) cannot hold it
+//   beside the real-stack journeys.
+
 import { branchTimelineId } from "@clockgrove/application";
 import {
   decodeEntitySelection,

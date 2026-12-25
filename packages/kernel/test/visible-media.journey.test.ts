@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: Lists the media a visitor could see in a room or the whole world, and looking,
+//   reaching and viewing agree with it
+
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";

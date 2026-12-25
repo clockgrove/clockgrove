@@ -1,3 +1,13 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: Before a player's first photo the world shows who will see it, which services check
+//   it and how to delete it, and gives no ticket until they say yes, which they can take back;
+//   refuses a ticket for a kind its rules don't allow, a muted player, or a full player's or
+//   world's limit, each by name; binds a ticket to one player, kind and world, answers it once and
+//   lets it run out; shows only that player, over HTTP and /mcp, that it is being checked, passed,
+//   refused with the desk's reason or couldn't be checked, while play goes on; and never lets the
+//   file into a world route, /mcp, its database or its log.
+
 // Issue 1929: before a player's first photo the world shows them who will see it, which services
 // check it and how to delete it, and gives no ticket until they say yes, which they can take back.
 // A ticket is given only for a kind the world's rules allow, to a player no moderator muted, with
@@ -202,7 +212,7 @@ it("shows the notice and takes a yes before any ticket, refuses each missing con
       notice: {
         version: expect.stringMatching(/^[0-9a-f]{64}$/u),
         seenBy:
-          "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else in this world can open it. If you bring it into the world, those in the room when it is shown or played, characters too, learn its words.",
+          "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else can open it unless you bring it into the world: then whoever finds it can show or play it, and open the file while signed in to the world. Those in the room, characters too, learn its words.",
         checkedBy: [
           {
             service: "Amazon Rekognition (AWS)",
@@ -215,7 +225,7 @@ it("shows the notice and takes a yes before any ticket, refuses each missing con
           },
         ],
         deleting:
-          "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads; erase what you brought to remove that too.",
+          "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads, and others opening your files from then on; erase what you brought to remove that too.",
       },
       agreed: false,
       tickets: [],

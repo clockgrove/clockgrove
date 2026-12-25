@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Limits each activation to four attempts and admits horizon once under its captured
+//   policy
+
 import {
   decodeClockCommand,
   InMemoryRuntimeMetrics,
@@ -9,7 +14,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { type DurableObjectState, SpaceDO } from "../src/cloudflare-adapters.js";
 import type { RuntimeEnvironment } from "../src/cloudflare-entry.js";
 import { stableRuntimeRouteName } from "../src/routing.js";
-import type { PostgreSqlCommandOwner, WorldCommandInput } from "../src/world-commands.js";
+import {
+  type PostgreSqlCommandOwner,
+  WorldCatchingUpError,
+  type WorldCommandInput,
+} from "../src/world-commands.js";
 import { trustedTestContext } from "./trusted-context.js";
 
 const clock = vi.hoisted(() => ({
@@ -19,6 +28,9 @@ const clock = vi.hoisted(() => ({
   claim: vi.fn<PostgreSqlCommandOwner["claimClockOwner"]>(),
   observe: vi.fn<PostgreSqlCommandOwner["clockOwnerGeneration"]>(),
   resume: vi.fn<PostgreSqlCommandOwner["resume"]>(),
+  unattended: vi.fn<PostgreSqlCommandOwner["unattended"]>(async () => null),
+  catchUp: vi.fn<PostgreSqlCommandOwner["catchUpToEarned"]>(),
+  look: vi.fn<PostgreSqlCommandOwner["look"]>(),
 }));
 vi.mock("../src/cloudflare-entry.js", () => ({
   withCommandOwner: async (
@@ -30,6 +42,9 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       claimClockOwner: typeof clock.claim;
       clockOwnerGeneration: typeof clock.observe;
       resume: typeof clock.resume;
+      unattended: typeof clock.unattended;
+      catchUpToEarned: typeof clock.catchUp;
+      look: typeof clock.look;
     }) => Promise<unknown>,
   ) =>
     operation({
@@ -39,6 +54,9 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       claimClockOwner: clock.claim,
       clockOwnerGeneration: clock.observe,
       resume: clock.resume,
+      unattended: clock.unattended,
+      catchUpToEarned: clock.catchUp,
+      look: clock.look,
     }),
   composeRuntime: vi.fn(),
   runtimeLogger: () => ({ log: vi.fn() }),
@@ -198,6 +216,55 @@ it("removes the alarm without attempts when the durable plan is paused or exhaus
   expect(storage.deleteAlarm.mock.calls).toEqual([[]]);
   expect(storage.setAlarm.mock.calls).toHaveLength(1);
 });
+it("sets no next alarm for a private world nobody is in, and one again when someone comes", async () => {
+  const { owner, storage } = await alarmFixture();
+  clock.unattended.mockResolvedValueOnce(true);
+  await owner.alarm();
+  expect(clock.advance).not.toHaveBeenCalled();
+  expect(storage.deleteAlarm).toHaveBeenCalledOnce();
+  storage.setAlarm.mockClear();
+  await owner.attend(scope);
+  expect(storage.setAlarm).toHaveBeenCalledOnce();
+  // Attended just now, it works on without asking again.
+  clock.unattended.mockClear();
+  await owner.alarm();
+  expect(clock.unattended).not.toHaveBeenCalled();
+  expect(clock.advance).toHaveBeenCalled();
+});
+
+it("says a look may show a rested world's old state until its due time is lived through", async () => {
+  const { owner, storage } = await alarmFixture();
+  const rested = async () => {
+    const reply = await owner.lookAround(scope, context);
+    if (!reply.ok) throw new Error(JSON.stringify(reply.failure));
+    return reply.value.rested;
+  };
+  clock.unattended.mockResolvedValue(false);
+  expect(await rested()).toBe(true);
+  // Too much is due for one call: the visitor is told to ask again, and the alarm works on.
+  clock.catchUp.mockRejectedValueOnce(new WorldCatchingUpError());
+  expect(await owner.liveThrough(scope, context)).toEqual({
+    ok: false,
+    failure: { code: "world_catching_up" },
+  });
+  expect(storage.setAlarm).toHaveBeenCalled();
+  expect(await rested()).toBe(true);
+  await owner.liveThrough(scope, context);
+  expect(await rested()).toBe(false);
+  expect(await owner.mayRest(scope)).toBe(false);
+  // It rests again once nobody has been in it for an hour, however soon after.
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
+  clock.unattended.mockResolvedValue(true);
+  await owner.alarm();
+  expect(await rested()).toBe(true);
+  // A town never rests: once known for one, its looks ask nothing more.
+  clock.unattended.mockResolvedValue(null);
+  expect(await rested()).toBe(false);
+  clock.unattended.mockClear();
+  expect(await rested()).toBe(false);
+  expect(clock.unattended).not.toHaveBeenCalled();
+});
+
 it("retains recovery alarm and activation identity when processing fails", async () => {
   const { owner, storage } = await alarmFixture();
   const failure = new Error("database unavailable");

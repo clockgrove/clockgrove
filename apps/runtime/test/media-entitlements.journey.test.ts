@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: A visitor's Settings read reports each media kind as allowed only when the installed
+//   pack allows it and their trusted token grants it, with the reason when not
+
 // Issue 1482: a world pack declares the media kinds it allows, a game grants kinds to a visitor
 // through a trusted issuer's token claim, and the visitor's Settings read reports each kind as
 // allowed or refused with its reason, from an app that presents both pictures and sound. A real

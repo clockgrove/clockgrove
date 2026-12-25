@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: A character learns found media only by perceiving its recorded play, live and rebuilt
+//   alike with no model call
+
 import type { PrincipalId, SpaceId, StreamId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
 import { emptyVisitorSenses, type VisitorMap } from "@clockgrove/kernel";

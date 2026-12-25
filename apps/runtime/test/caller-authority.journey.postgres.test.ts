@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 9.4
+// test-claim: A repeated world act from one token opens no reader connection, yet a revoke, ban,
+//   unconfirmable change, 30 s or token expiry resolves or refuses it afresh
+
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";

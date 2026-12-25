@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: The first changed pond decision uses both recorded choices and both private-cognition
+//   ceilings
+
 import type { PrivacyCeiling } from "@clockgrove/contracts";
 import { firstPreviewDecisionChange } from "@clockgrove/domain";
 import { expect, it } from "vitest";

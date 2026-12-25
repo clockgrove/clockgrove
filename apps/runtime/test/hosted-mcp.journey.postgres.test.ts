@@ -1,3 +1,9 @@
+// test-tier: 1
+// test-seconds: 9
+// test-claim: The Wave 5 MCP qualifier records a successful read and completed research without
+//   certifying local egress.
+// test-reason: A real-stack journey through the local Worker, queue, MCP fixture and PostgreSQL.
+
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

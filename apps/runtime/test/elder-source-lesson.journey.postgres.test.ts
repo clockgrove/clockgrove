@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 34
+// test-claim: Joins the elder's direct shelter and food evidence to the kit's attributed teaching,
+//   firsthand visit and both actors' later food revisions
+// test-reason: The aged PostgreSQL fixture runs the full sequence of public physical and Talk
+//   commands with the native owner and post-commit cognition.
+
 import { it } from "vitest";
 import { recordMatchedPorchLesson } from "./world-owner/matched-porch-lesson.js";
 import {

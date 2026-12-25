@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 1.2
+// test-claim: Reports per-cut agreement, statuses, latency and cost from logged shadow records,
+//   moving a cut only on enough evidence and listing recurring signatures; the committed fixture
+//   shadow data recommends the runtime's configured cuts
+
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

@@ -1,9 +1,8 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import type { PlaceSeeds } from "./live-world/world-rows.js";
-import type { VisitorPlotAction } from "./visitor-plots.js";
-import type { VisitorTradeAction } from "./visitor-trades.js";
-import type { WorldKernelInput } from "./world.js";
+import { compareSchedules, type ScheduledItem } from "./scheduler.js";
+import type { WorldKernelInput } from "./world/input.js";
 
 /**
  * What each kind of world command reads, for its registration's `scope`
@@ -11,7 +10,7 @@ import type { WorldKernelInput } from "./world.js";
  * validated, and an id that names nothing costs one lookup and adds nothing.
  */
 type Payload = Readonly<Record<string, unknown>>;
-type Scope = (payload: Payload, input: WorldKernelInput) => PlaceSeeds;
+export type Scope = (payload: Payload, input: WorldKernelInput) => PlaceSeeds;
 
 const strings = (values: readonly unknown[]): readonly string[] =>
   values.filter((value): value is string => typeof value === "string");
@@ -48,6 +47,7 @@ export const presentScope: Scope = (payload, input) => ({
     payload.guideId,
     payload.objectId,
     payload.subjectId,
+    payload.placeId,
     payload.destinationId,
   ]),
 });
@@ -86,7 +86,7 @@ export const choiceScope: Scope = (payload, input) => ({
 
 /**
  * Time passing to `targetTime`: what time alone changes, and the room of each actor whose decision
- * falls due on the way, no more of them than the step may decide. A room only an event on the way
+ * falls due on the way, in the order they are dispatched and no more than the step may decide. A room only an event on the way
  * leads to is read when it does.
  */
 export const passingScope: Scope = (payload, input) => {
@@ -97,17 +97,16 @@ export const passingScope: Scope = (payload, input) => {
     ),
   );
   const due = (Array.isArray(input.schedules) ? (input.schedules as readonly unknown[]) : [])
-    .filter(
-      (item): item is { readonly dueAt: bigint; readonly payload: { objectId: ObjectId } } => {
-        const { dueAt, kind } = (item ?? {}) as { dueAt?: unknown; kind?: unknown };
-        return (
-          kind === "world.decision" &&
-          typeof dueAt === "bigint" &&
-          typeof target === "bigint" &&
-          dueAt <= target
-        );
-      },
-    )
+    .filter((item): item is ScheduledItem<{ readonly objectId: ObjectId }> => {
+      const { dueAt, kind } = (item ?? {}) as { dueAt?: unknown; kind?: unknown };
+      return (
+        kind === "world.decision" &&
+        typeof dueAt === "bigint" &&
+        typeof target === "bigint" &&
+        dueAt <= target
+      );
+    })
+    .sort(compareSchedules)
     .slice(0, most)
     .map((item) => item.payload?.objectId);
   return { things: due, timed: true, ...(due.length === 0 ? {} : { sought: true }) };
@@ -219,9 +218,8 @@ export function visitorGoods(
   policy: WorldBehaviorPolicy,
   world: Pick<WorldState, "plots" | "trades">,
   personaId: string,
-  action: VisitorPlotAction | VisitorTradeAction,
+  asked: Readonly<Record<string, unknown>>,
 ): { readonly things: readonly string[]; readonly named: readonly string[] } {
-  const asked = action as Readonly<Record<string, unknown>>;
   const open = world.trades?.find((offer) => offer.tradeId === asked.tradeId);
   const offer = (open ?? {}) as Readonly<Record<string, unknown>>;
   const parties = new Set(
@@ -289,6 +287,13 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
     for (const entry of Array.isArray(list) ? list : [])
       if (typeof entry?.targetObjectId === "string") referenced.push(entry.targetObjectId);
   if (seeds.timed !== true) return { ...seeds, referenced };
+  // Where a due actor believes a thing to be, and where it is to have it, are places it may choose.
+  const whereabouts: unknown = input.learnedCognition?.whereabouts;
+  for (const { placeId } of [
+    ...(Array.isArray(whereabouts) ? whereabouts : []),
+    ...(policy.utility?.wants ?? []),
+  ])
+    if (typeof placeId === "string") referenced.push(placeId);
   // While time passes, declared processes fall due and a family may need its refuge.
   for (const process of policy.processes ?? []) {
     const { fromObjectId, toObjectId } = process.command.payload;

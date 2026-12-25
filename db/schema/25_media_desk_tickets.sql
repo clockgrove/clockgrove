@@ -1,12 +1,14 @@
 -- A player's yes to the media desk's notice, and the tickets the world gave them (issue 1929). Each
 -- row is its player's alone: the world shows them their own and nobody else learns a ticket exists.
 -- `notice` is the version of the notice the player said yes to; a changed notice asks again.
+-- `finders_open`: that notice says whoever finds what they bring can open its file.
 CREATE TABLE clockgrove.media_desk_consents (
   tenant_id text NOT NULL,
   world_id text NOT NULL,
   principal_id text NOT NULL,
   notice text NOT NULL CHECK (notice ~ '^[0-9a-f]{64}$'),
   agreed_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  finders_open boolean NOT NULL DEFAULT false,
   PRIMARY KEY (tenant_id, world_id, principal_id),
   FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds(tenant_id, world_id) ON DELETE CASCADE
 );
@@ -74,3 +76,19 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog
 $$;
 REVOKE ALL ON FUNCTION clockgrove.media_desk_room(text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.media_desk_room(text, text, text) TO clockgrove_runtime;
+
+-- Whether the caller may open a kept item's file: their own, or one whose sender's yes stands to a
+-- notice that says finders can open it (issue 1931). NULL without the tenant's runtime context.
+CREATE FUNCTION clockgrove.media_file_opens(t text, w text, item text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT EXISTS (
+    SELECT FROM clockgrove.media_desk_items AS kept
+     WHERE (kept.tenant_id, kept.world_id, kept.item_id, kept.state) = (t, w, item, 'kept')
+       AND (kept.principal_id = clockgrove.runtime_principal_id() OR EXISTS (
+         SELECT FROM clockgrove.media_desk_consents AS yes
+          WHERE (yes.tenant_id, yes.world_id, yes.principal_id) = (t, w, kept.principal_id)
+            AND yes.finders_open)))
+  WHERE clockgrove.has_runtime_context(t)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.media_file_opens(text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.media_file_opens(text, text, text) TO clockgrove_runtime;

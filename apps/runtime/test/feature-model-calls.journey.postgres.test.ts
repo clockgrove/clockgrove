@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 11.1
+// test-claim: Audited search shows every background feature call with trace, cost and outcome,
+//   including an autonomous consolidation refusal.
+
 import type { ShadowDecider, TurnFiber } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";

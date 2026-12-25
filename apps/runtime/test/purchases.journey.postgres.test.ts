@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 2
+// test-claim: A purchase reported by the developer's server is granted once, explained by Why, and
+//   refunds as a recorded removal
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { decodePurchaseReceipt, decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";

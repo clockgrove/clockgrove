@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 0.5
+// test-claim: The world's bringing rules decide what a member may send to the media desk and what
+//   stays: the file under full, only the words under words, and no ticket and nothing kept for a
+//   kind they don't allow
+
 // Issue 1926: the world's bringing rules, as the deployment's cap lowers them, decide what a member
 // may send to the media desk and what stays: the ticket says `file` under `full` and `words` under
 // `words`, where the desk keeps no file and the world keeps the words; rules lowered after the
@@ -19,6 +25,7 @@ import {
   type MediaTickets,
   mediaDeskSigner,
   mediaNotice,
+  ownMedia,
   worldIssuer,
 } from "../src/media-desk.js";
 
@@ -93,6 +100,14 @@ async function world(policy: BringingPolicy | undefined) {
       { principalId: SENDER, roles: [] as readonly string[] } as TrustedExecutionContext,
       { principalId: SENDER } as unknown as RuntimeAuthorizationContext,
     );
+  /** What the sender may open of an item as their own. */
+  const own = (item: string) =>
+    ownMedia(
+      port,
+      { principalId: SENDER } as unknown as RuntimeAuthorizationContext,
+      SCOPE as unknown as Parameters<typeof ownMedia>[2],
+      item,
+    );
   const receipt = async (item: string, keep: "file" | "words" = "file") =>
     new SignJWT({ item, kind: "photo", keep, words: "A lamp on a wet sill." })
       .setProtectedHeader({ alg: "EdDSA", typ: "media-receipt+jwt" })
@@ -102,7 +117,7 @@ async function world(policy: BringingPolicy | undefined) {
       .setIssuedAt()
       .setExpirationTime("7d")
       .sign(deskKey.privateKey);
-  return { state, rows, ask, receipt };
+  return { state, rows, ask, own, receipt };
 }
 
 it("gives no ticket for a kind the world's bringing rules don't name, or when they are off", async () => {
@@ -137,8 +152,8 @@ const rules = (level: "full" | "words"): BringingPolicy =>
     filters: { violence: false, hate: false, badLanguage: null },
   }) as BringingPolicy;
 
-it("under words, the ticket says so and the world keeps the desk's words with no erase call and no link", async () => {
-  const { state, rows, ask, receipt } = await world(rules("words"));
+it("under words, the ticket says so and the world keeps the desk's words with no erase call and no file", async () => {
+  const { state, rows, ask, own, receipt } = await world(rules("words"));
   const ticket = await ask("ticket", { kind: "photo" });
   expect(decodeJwt(String(ticket.body.ticket))).toMatchObject({ kind: "photo", keep: "words" });
   const item = crypto.randomUUID();
@@ -150,14 +165,14 @@ it("under words, the ticket says so and the world keeps the desk's words with no
   });
   expect(state.erased).toEqual([]);
   expect(rows.get(item)?.state).toBe("words");
-  expect((await ask("link", { item })).status).toBe(404);
+  expect(await own(item)).toBeUndefined();
   state.deskUp = true;
   expect(await ask("erase", { item })).toEqual({ status: 200, body: { erased: true } });
   expect(rows.get(item)).toMatchObject({ state: "erased", words: "" });
 });
 
-it("rules lowered to words after a file ticket: the desk erases the file before the world records anything, so a desk that is down leaves nothing to link", async () => {
-  const { state, rows, ask, receipt } = await world(rules("full"));
+it("rules lowered to words after a file ticket: the desk erases the file before the world records anything, so a desk that is down leaves nothing to open", async () => {
+  const { state, rows, ask, own, receipt } = await world(rules("full"));
   const ticket = await ask("ticket", { kind: "photo" });
   expect(decodeJwt(String(ticket.body.ticket))).toMatchObject({ keep: "file" });
   state.policy = rules("words");
@@ -168,18 +183,18 @@ it("rules lowered to words after a file ticket: the desk erases the file before 
     status: 502,
     body: { error: "media_desk_unreachable" },
   });
-  // Nothing recorded, so nothing can be linked while the desk still holds the file.
+  // Nothing recorded, so nothing can be opened while the desk still holds the file.
   expect(rows.get(item)).toBeUndefined();
-  expect((await ask("link", { item })).status).toBe(404);
+  expect(await own(item)).toBeUndefined();
   state.deskUp = true;
-  expect((await ask("link", { item })).status).toBe(404);
+  expect(await own(item)).toBeUndefined();
   expect(await ask("receipt", { receipt: token })).toEqual({
     status: 200,
     body: { item, kind: "photo", words: "A lamp on a wet sill.", kept: "words" },
   });
   expect(state.erased).toEqual([item]);
   expect(rows.get(item)?.state).toBe("words");
-  expect((await ask("link", { item })).status).toBe(404);
+  expect(await own(item)).toBeUndefined();
 });
 
 it("rules removed after an item was kept as words: a resubmitted receipt forgets the words", async () => {
@@ -198,13 +213,13 @@ it("rules removed after an item was kept as words: a resubmitted receipt forgets
 });
 
 it("keeps the file under full, and nothing once the rules no longer allow the kind", async () => {
-  const { state, rows, ask, receipt } = await world(rules("full"));
+  const { state, rows, ask, own, receipt } = await world(rules("full"));
   const kept = crypto.randomUUID();
   expect((await ask("receipt", { receipt: await receipt(kept) })).body).toMatchObject({
     kept: "file",
   });
   expect(state.erased).toEqual([]);
-  expect((await ask("link", { item: kept })).status).toBe(200);
+  expect(await own(kept)).toMatchObject({ mediaId: kept });
 
   state.policy = undefined;
   const late = crypto.randomUUID();
@@ -214,6 +229,6 @@ it("keeps the file under full, and nothing once the rules no longer allow the ki
   });
   expect(state.erased).toEqual([late]);
   expect(rows.get(late)?.state).toBe("erased");
-  // An item kept before the change stays the sender's to link or erase.
-  expect((await ask("link", { item: kept })).status).toBe(200);
+  // An item kept before the change stays the sender's to open or erase.
+  expect(await own(kept)).toMatchObject({ mediaId: kept });
 });

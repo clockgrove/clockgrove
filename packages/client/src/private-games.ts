@@ -10,7 +10,7 @@ import {
   record,
   string,
 } from "@clockgrove/contracts/client";
-import { choice, coded, type Decode, fieldsAt, list } from "./decode.js";
+import { choice, coded, type Decode, fieldsAt, list, yes } from "./decode.js";
 import { type Traced, type TraceOptions, traced } from "./trace.js";
 import { refusalFrom } from "./world-client.js";
 
@@ -515,9 +515,12 @@ export type PrivateGamePerson = ReturnType<typeof decodePrivateGamePerson>;
 export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson, text: string });
 export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
-const medium = choice("photograph", "recording");
-/** A brought photo or recording: the desk's random id, and its words while the world keeps them. */
-const broughtMedia = { mediaId: string, words: string };
+const medium = choice("photograph", "recording", "film");
+/**
+ * A brought photo's or recording's random id at the desk, and its words while the world keeps them;
+ * or the words and asset the pack's author gave their own.
+ */
+const shownMedia = { mediaId: string, words: string, assetId: string };
 
 export function decodePrivateGamePerception(value: unknown, path = "perception") {
   const kinds = [
@@ -563,11 +566,11 @@ export function decodePrivateGamePerception(value: unknown, path = "perception")
         value,
         path,
       );
-    // Someone here showed a photograph or played a recording a visitor brought.
+    // Someone here showed a photograph or film, or played a recording.
     case "media":
       return fields(
         { kind: choice(kind), person: decodePrivateGamePerson, text: string, medium },
-        broughtMedia,
+        shownMedia,
       )(value, path);
   }
 }
@@ -681,8 +684,8 @@ export const decodePrivateGameAnswer = fields(
     }),
     /** Only after an act a test of skill covers: its result, whose word it is, and what it did. */
     skill: fields({ ...skill, happens: boolean, words: string }),
-    /** Only after an act that showed or played a brought photo or recording. */
-    media: fields({ objectId: string, medium, mediaId: string }, { words: string }),
+    /** Only after an act that showed or played a photo, recording or film; `pass` opens its file. */
+    media: fields({ objectId: string, medium }, { ...shownMedia, pass: string }),
     /** In a shared game: asks waiting on this visitor or theirs, and help in force. */
     together: list(
       fields(
@@ -957,10 +960,6 @@ export type PrivateGameWhyChain = ReturnType<typeof decodePrivateGameWhyChain>;
 
 export const decodePrivateGameInvitation = fields({ invitation: string, expiresAt: string });
 export type PrivateGameInvitation = ReturnType<typeof decodePrivateGameInvitation>;
-function yes(value: unknown, path: string): true {
-  if (value !== true) throw new ContractDecodeError(path, "expected true");
-  return true;
-}
 export const decodePrivateGameWithdrawal = fields({ withdrawn: yes });
 export type PrivateGameWithdrawal = ReturnType<typeof decodePrivateGameWithdrawal>;
 export const decodePrivateGamePass = fields({ pass: string, expiresAt: string });

@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 20
+// test-claim: A fork after canonical death and before perception recovery freezes the dead owner's
+//   outgoing ties with attributed death provenance; later branch advances preserve them and exact
+//   cognition rebuild reproduces their terminal revisions.
+
 import {
   decodeForkRequest,
   executeWorldCommand,

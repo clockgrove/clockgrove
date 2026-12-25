@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 13.1
+// test-claim: Turns that crash at any phase boundary recover without a duplicate message, run
+//   commit or turn
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import {
   decodeConversationSession,
   decodeConversationTranscript,

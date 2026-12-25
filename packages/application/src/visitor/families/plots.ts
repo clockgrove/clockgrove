@@ -1,0 +1,249 @@
+import {
+  type CommonsFact,
+  PLOT_USES,
+  type VisitorPlotFact,
+  type VisitorTradeFact,
+} from "@clockgrove/domain";
+import {
+  applyVisitorPlotFact,
+  decideVisitorPlot,
+  resolveVisitorSource,
+  type VisitorPlotAction,
+  visitorGoods,
+} from "@clockgrove/kernel";
+import type { VisitorAct } from "../act.js";
+import { VISITOR_COMMONS } from "../events.js";
+import { recordFact, replayFact } from "../facts.js";
+import type { VisitorFamily } from "../family.js";
+import { mostOf, offer, type VisitorOffer } from "../offers.js";
+import { decodeAction, fieldsOf, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    plots: { readonly commons: VisitorPlotAction };
+  }
+}
+
+const PLOT_ACTION_FIELDS: Readonly<Record<VisitorPlotAction["kind"], readonly string[]>> = {
+  "plot-claim": ["plotId"],
+  "plot-allow": ["plotId", "personaId", "uses"],
+  "plot-water": ["plotId", "quantity"],
+  "plot-harvest": ["plotId", "quantity"],
+  "plot-clear": ["plotId"],
+  "plot-plant": ["plotId"],
+  "plot-fill": ["plotId", "sourceObjectId"],
+};
+
+function plotField(field: string, value: unknown): boolean {
+  if (field === "uses") return isStringArray(value);
+  if (field === "quantity") return Number.isSafeInteger(value);
+  return typeof value === "string";
+}
+
+/** Plot actions share `visitor.commons` with the commons actions; their kinds start `plot-`. */
+export function isVisitorPlotAction(action: {
+  readonly kind: string;
+}): action is VisitorPlotAction {
+  return Object.hasOwn(PLOT_ACTION_FIELDS, action.kind);
+}
+
+const PLOT_FACT_FIELDS: Readonly<Record<VisitorPlotFact["action"], readonly string[]>> = {
+  "plot-claim": ["plotId"],
+  "plot-allow": ["plotId", "helperPersonaId", "uses"],
+  "plot-water": ["plotId", "plantId", "fromObjectId", "quantity", "wetness", "growth"],
+  "plot-harvest": ["plotId", "plantId", "toObjectId", "quantity"],
+  "plot-clear": ["plotId", "plantId", "growth"],
+  "plot-plant": ["plotId", "plantId", "growth"],
+  "plot-fill": ["plotId", "fromObjectId", "toObjectId", "quantity"],
+};
+
+/** The bigint fields of a plot fact's `growth.integrated` payload. */
+const GROWTH_BIGINTS = ["growingMs", "wetnessRemainder", "integratedAt"] as const;
+
+/**
+ * A visitor fact as its `visitor.commons` payload records it: journal payloads hold no bigint, so a
+ * watering's, clearing's or planting's `growth` carries its bigint fields as decimal strings. `replayCommons`
+ * restores them.
+ */
+export function recordedVisitorFact(
+  fact: CommonsFact | VisitorPlotFact | VisitorTradeFact,
+): CommonsFact | VisitorPlotFact | VisitorTradeFact | Record<string, unknown> {
+  if (!("growth" in fact) || fact.growth === null) return fact;
+  const growth: Record<string, unknown> = { ...fact.growth };
+  for (const field of GROWTH_BIGINTS) growth[field] = String(growth[field]);
+  return { ...fact, growth };
+}
+
+function restoredGrowth(growth: Record<string, unknown>): Record<string, unknown> | undefined {
+  const restored: Record<string, unknown> = { ...growth };
+  for (const field of GROWTH_BIGINTS) {
+    const value = growth[field];
+    if (typeof value !== "string" || !/^(0|[1-9][0-9]*)$/.test(value)) return undefined;
+    restored[field] = BigInt(value);
+  }
+  return restored;
+}
+
+function plotFact(record: unknown): VisitorPlotFact | undefined {
+  if (!isRecord(record)) return undefined;
+  const { action } = record;
+  const fields = fieldsOf(PLOT_FACT_FIELDS, action);
+  // A harvest names the seed it yielded only when it yielded some.
+  const seeds = action === "plot-harvest" && "seeds" in record;
+  if (
+    fields &&
+    typeof record.personaId === "string" &&
+    Object.keys(record).length === fields.length + (seeds ? 3 : 2) &&
+    (!seeds || Number.isSafeInteger(record.seeds)) &&
+    fields.every((field) =>
+      field === "growth"
+        ? record.growth === null ||
+          (typeof record.growth === "object" &&
+            !Array.isArray(record.growth) &&
+            Object.getPrototypeOf(record.growth) === Object.prototype)
+        : field === "wetness"
+          ? Number.isSafeInteger(record.wetness)
+          : plotField(field, record[field]),
+    )
+  ) {
+    if (!fields.includes("growth") || record.growth === null)
+      return record as unknown as VisitorPlotFact;
+    const growth = restoredGrowth(record.growth as Record<string, unknown>);
+    return growth && ({ ...record, growth } as unknown as VisitorPlotFact);
+  }
+  return undefined;
+}
+
+/** The visitor as the plot rules read them, naming a water source by the handle they know it by. */
+function visitorOnPlots(act: VisitorAct) {
+  const { policy, current, personaId, spaceId } = act;
+  return {
+    personaId,
+    spaceId,
+    sourceOf: (operand: string) => resolveVisitorSource(policy, current, act, operand),
+  };
+}
+
+export const plotsFamily: VisitorFamily<"plots"> = {
+  id: "plots",
+  commands: [VISITOR_COMMONS],
+  events: [VISITOR_COMMONS],
+  decode({ payload }) {
+    if (!holdsOnly(payload, "action")) return undefined;
+    const commons = decodeAction<VisitorPlotAction>(PLOT_ACTION_FIELDS, payload.action, plotField);
+    return commons && joined({ commons });
+  },
+  offers(scene) {
+    const { act, behavior, state, people, things, personaId } = scene;
+    const visitor = visitorOnPlots(act);
+    const allowed = (action: VisitorPlotAction) =>
+      decideVisitorPlot(behavior, state, visitor, action).ok;
+    const open = (action: VisitorPlotAction, says: string, told: VisitorOffer["act"]) =>
+      allowed(action) ? [offer(told, says, VISITOR_COMMONS, { action })] : [];
+    const quantityOf = (objectId: string | undefined) =>
+      state.entities.find((entry) => entry.objectId === objectId)?.resource?.quantity ?? 0;
+    return (behavior.plots?.entries ?? []).flatMap((plot) => {
+      const { id: plotId, name } = plot;
+      const some = (
+        kind: "plot-water" | "plot-harvest",
+        available: number,
+        says: string,
+        amount: string,
+      ) => {
+        const most = mostOf(available, (quantity) => allowed({ kind, plotId, quantity }));
+        const act = { kind, plotId };
+        return most === 0
+          ? []
+          : [
+              offer(
+                act,
+                says,
+                VISITOR_COMMONS,
+                { action: act },
+                { quantity: { kind: "amount", says: amount, most } },
+              ),
+            ];
+      };
+      const simple = (kind: "plot-claim" | "plot-clear" | "plot-plant", says: string) =>
+        open({ kind, plotId }, `${says} ${name}`, { kind, plotId });
+      const helpers = state.plots?.find((entry) => entry.plotId === plotId)?.helpers ?? [];
+      return [
+        ...simple("plot-claim", "claim"),
+        ...some(
+          "plot-water",
+          quantityOf(plot.waterObjectId),
+          `water ${name} from its can`,
+          "how much water they pour",
+        ),
+        ...some(
+          "plot-harvest",
+          quantityOf(plot.plantId),
+          `harvest ${name}`,
+          "how much they harvest",
+        ),
+        ...simple("plot-clear", "clear the spent crop from"),
+        ...simple("plot-plant", "plant"),
+        ...(behavior.plots?.water?.sources ?? []).flatMap((objectId) => {
+          const source = things.find((thing) => thing.objectId === objectId);
+          return source
+            ? open(
+                { kind: "plot-fill", plotId, sourceObjectId: source.id },
+                `fill the can of ${name} from ${source.name}`,
+                { kind: "plot-fill", plotId, sourceObjectId: source.id },
+              )
+            : [];
+        }),
+        ...people
+          .filter(({ id }) => id !== personaId)
+          .flatMap(({ id, name: person }) => [
+            ...(allowed({ kind: "plot-allow", plotId, personaId: id, uses: PLOT_USES })
+              ? [
+                  offer(
+                    { kind: "plot-allow", plotId, personaId: id },
+                    `let ${person} do some things on ${name}, and nothing else there`,
+                    VISITOR_COMMONS,
+                    { action: { kind: "plot-allow", plotId, personaId: id } },
+                    {
+                      uses: {
+                        kind: "some",
+                        says: `which of ${PLOT_USES.join(", ")} they may do`,
+                        of: PLOT_USES.map((use) => ({
+                          value: use,
+                          asks: `By the action, may ${person} ${use} there?`,
+                        })),
+                      },
+                    },
+                  ),
+                ]
+              : []),
+            ...(helpers.some((helper) => helper.personaId === id)
+              ? open(
+                  { kind: "plot-allow", plotId, personaId: id, uses: [] },
+                  `stop letting ${person} help with ${name}`,
+                  { kind: "plot-allow", plotId, personaId: id, uses: "" },
+                )
+              : []),
+          ]),
+      ];
+    });
+  },
+  reads: ({ payload }, { behavior, world, personaId }) =>
+    visitorGoods(behavior, world, personaId, payload.action as VisitorPlotAction),
+  // Plot actions need no commons policy or role: any joined visitor may farm an open plot.
+  run(act, { commons }) {
+    const decision = decideVisitorPlot(
+      act.behavior.policy,
+      act.state,
+      visitorOnPlots(act),
+      commons,
+    );
+    return recordFact(
+      act,
+      decision.ok ? { ...decision, fact: recordedVisitorFact(decision.fact) } : decision,
+    );
+  },
+  replay: {
+    [VISITOR_COMMONS]: (state, payload) =>
+      replayFact(state, payload, plotFact, applyVisitorPlotFact),
+  },
+};

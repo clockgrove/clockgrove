@@ -28,9 +28,11 @@ Import from `@clockgrove/kernel` (`src/index.ts`):
 - [Spatial frames and movement](docs/spatial-movement.md): regions, routing, portals, movement.
 - [Perception and audiences](docs/perception.md): audience resolution for events.
 - [Visitor senses](docs/visitor-senses.md): darkness, discovery and standing sounds.
+- [Families of visitor act](docs/visitor-families.md): a file for each kind of act.
 - [Commons](docs/commons.md): building, making, votes.
 - [Salience](docs/salience.md): model-scored episodes.
 - [Belief update policy](docs/beliefs.md): beliefs learned from episodes.
+- [Belief acts](docs/belief-acts.md): seeking, taking, putting.
 - [Compiled skill policies](../../docs/protocols/learning.md): governed skills without a model call.
 - [Relationship update policy](docs/relationships.md): one-way relationships revised from perception.
 - [Scheduler and offline aggregation](docs/scheduler.md): bounded catch-up of schedules.
@@ -43,6 +45,4 @@ Import from `@clockgrove/kernel` (`src/index.ts`):
 - [Graded surface state](docs/surfaces.md): surface marks, closed-form healing and repair.
 - [Live rows](docs/live-world.md): rows and running fingerprint.
 
-New subsystem contracts go in `docs/`, linked here.
-
-[word-budget]: # (312)
+[word-budget]: # (324)

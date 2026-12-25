@@ -1,0 +1,398 @@
+import {
+  type AuthorityDecisionInputs,
+  type BeliefRevisedPayload,
+  type CommandEnvelope,
+  type CommandId,
+  decodePrivacyCategory,
+  type EpisodeRecordedPayload,
+  type EventEnvelope,
+  type ObjectId,
+  type PartitionId,
+  type RuleFiringId,
+  type SpaceId,
+  type StreamId,
+  type TenantId,
+  type TimelineId,
+  type WorldId,
+} from "@clockgrove/contracts";
+import { MAX_SCRIPTED_ENTRIES, type WorldBehaviorPack, type WorldEntity } from "@clockgrove/domain";
+import type {
+  BeliefPolicy,
+  RelationshipPolicy,
+  UtilityDecisionResolution,
+  WorldKernelInput,
+  WorldKernelOutcome,
+} from "@clockgrove/kernel";
+import type {
+  EncodedDecisionCognitionReads,
+  EncodedUtilityInput,
+} from "../decision-cognition-reads.js";
+import type {
+  JournalAuthorityDecision,
+  JournalDispatchIntent,
+  JournalEventDraft,
+  JournalExecuteRequest,
+  JournalExecuteResult,
+} from "../journal.js";
+import type { LivePartition } from "../live-partition.js";
+import type {
+  EncodedPartitionState,
+  EncodedScheduleItem,
+  PartitionStateDocument,
+  ScheduleChanges,
+  StateRowChanges,
+} from "../partition-state.js";
+import type { RuntimeAuthorizationContext } from "../persistence.js";
+import { encodeUtilityDecisions } from "../replay.js";
+import type { ClockCommand, TimelineClockPolicy } from "../timeline-clock.js";
+import type {
+  BringingItem,
+  BroughtThing,
+  PreparedReferee,
+  RefereeAnswer,
+  RefereeEvidence,
+  Withdrawal,
+} from "../visitor/families.js";
+import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import type { VisitorHoldings } from "../visitor/mobility.js";
+import type { ListedInvitations, VisitorOffer, VisitorSurroundings } from "../visitor/offers.js";
+import type { settleVisitorSenses } from "../visitor/senses.js";
+import type { EncodedWorldContinuation, WorldContinuationRecord } from "../world-continuation.js";
+import type { WorldGraphBatch } from "../world-graph.js";
+import type { WorldCommandPerceptions, WorldPerceptionPolicy } from "../world-perception.js";
+import type { Settlement } from "./record.js";
+
+/**
+ * The deterministic-ID stream of a world command's kernel call. It is the Wave 1 simulator's scenario
+ * stream, so a command through the Journal derives the same IDs as the same pure kernel call.
+ */
+export const WORLD_COMMAND_ID_STREAM = "scenario";
+
+/** Every Wave 1 kernel event is journaled with this privacy class. */
+export const KERNEL_EVENT_PRIVACY_CLASS = decodePrivacyCategory("public_scene");
+
+/**
+ * The kernel budget of one trusted `world.advance` call. It bounds how long one kernel call (and so
+ * one transaction holding the partition lock) runs; a call that reaches it stops with a continuation
+ * and the rest runs as further chunks, each in its own transaction. `maxEvents` is the kernel's
+ * per-call maximum (`@clockgrove/kernel` `world.advance` validation); `maxInputs` 16 is issue 931's
+ * decision (the kernel admits up to 1024). The Wave 3 load curves saw at most 646
+ * events per due-work advance. On the recorded host an advance of 64 inputs took a median of about
+ * 2.0 s, 8 times `OWNER_ACTIVATION_BUDGET.startWithinMs`, which is checked only between commands;
+ * one of 16 took about 0.36 s, but only in a world of 16 keepers. The time per input grows with
+ * the keepers in the world, so 16 inputs of 96 keepers should take about 1 s by issue 900's figures.
+ * 16 shortens each lock hold at the cost of more continuation chunks
+ * (docs/runbooks/runtime.md#runtime-budgets-and-load-curves).
+ */
+export const DUE_WORK_ADVANCE_BUDGET = Object.freeze({ maxInputs: 16, maxEvents: 4096 });
+
+/** Trusted commands derive every byte from their identity, so a retry sends identical bytes. */
+export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
+
+/** The partition state `begin` locked for this command, decoded and verified. */
+export interface LockedPartitionState {
+  readonly warningActHash?: string;
+  readonly visitorSenses?: Settlement["senses"];
+  readonly visitorListeners?: Settlement["listeners"];
+  readonly utilityAnswer?: unknown;
+  readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
+  readonly holdings?: VisitorHoldings;
+  readonly visitorAnchor?: SpaceId | null;
+  /** The things brought into this partition, which a visitor sees and carries like any other. */
+  readonly brought?: readonly BroughtThing[];
+  /** A bring's desk item, when the caller holds it: its kind and words' fingerprint only. */
+  readonly bringing?: BringingItem;
+  /** As whom the caller may delete the thing a withdrawal names; absent, they may not. */
+  readonly withdrawal?: Withdrawal;
+  /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */
+  readonly physicalBranch?: true;
+  /** The journal verified the registered authoring operation in this transaction. */
+  readonly branchAuthoringAuthorized?: true;
+  readonly livePromotionAuthorized?: true;
+  readonly branchPriorRule?: WorldKernelInput["branchPriorRule"];
+  readonly policyProposalAuthorized?: boolean;
+  readonly clockPolicy?: TimelineClockPolicy;
+  readonly revision: bigint;
+  /** The journal head the stored state covers. */
+  readonly coveredHeadSequence: bigint;
+  /** The content hash of the world's installed pack, when the world has an installation. */
+  readonly packContentHash: string | undefined;
+  /** The installed pack's id and version, when the read joins its installation. */
+  readonly packId?: string;
+  readonly packVersion?: string;
+  readonly document: PartitionStateDocument;
+  /**
+   * The partition as its owner keeps it between acts, when one does: the act then runs on its live
+   * world, and `document.state` is put together only if something reads it. A visitor's act that runs
+   * alone has one too, opened for that act.
+   */
+  readonly live?: LivePartition;
+  /** The pending schedule rows the document was rebuilt from, in queue order. */
+  readonly schedules: readonly EncodedScheduleItem[];
+  /** The open continuation of an incomplete kernel result, and the ID of its next chunk. */
+  readonly continuation?: Readonly<{ commandId: CommandId; record: WorldContinuationRecord }>;
+  /**
+   * The learning actors' current beliefs and `direct` episodes as recorded when the command started
+   * (issue 498); present only when the command asked for them (`WorldLearningRead`).
+   */
+  readonly learned?: StoredLearnedCognition;
+  readonly witnessedLead?: WorldKernelInput["witnessedLead"];
+}
+
+/**
+ * The actors whose learned cognition a command reads at its start: the world's declared actors that
+ * learn under its belief policy. The journal reads only those holding a pending decision schedule.
+ * A Lead acceptance separately asks for one original perception of the acting recipient.
+ */
+export interface WorldLearningRead {
+  readonly actorIds: readonly string[];
+  /** Present when a decision may take a thing: the step then reads what visitors carry. */
+  readonly possessions?: true;
+  readonly lead?: Omit<NonNullable<WorldKernelInput["witnessedLead"]>, "movementId"> & {
+    readonly perceptionId: string;
+  };
+}
+
+/** The most beliefs, and the most episodes, a command reads of one actor: the per-decision bound. */
+export const LEARNED_READ_LIMIT = MAX_SCRIPTED_ENTRIES;
+
+/**
+ * What the journal read of the learning actors' private cognition, under the world owner's ceiling, in
+ * the command's transaction: each actor's held beliefs (its current-belief rows, `active` or
+ * `weakened`, most confident first) and its `direct` episodes (by episode ID), at most
+ * `LEARNED_READ_LIMIT` of each per actor, the most a decision can read. A world with no rows reads
+ * none.
+ */
+export interface StoredLearnedCognition {
+  readonly beliefs: readonly BeliefRevisedPayload[];
+  readonly episodes: readonly EpisodeRecordedPayload[];
+}
+
+/** What the one kernel call decided: append its events and new state, or commit a rejected receipt. */
+export interface WorldCommandAppend {
+  readonly clockPolicy?: TimelineClockPolicy;
+  readonly outcome: "committed" | "rejected";
+  readonly visitorDenial?: string;
+  readonly referee?: RefereeEvidence;
+  readonly mobility?: AuthorityDecisionInputs["mobility"];
+  readonly events: readonly JournalEventDraft[];
+  /** Outbox intent written with the events; absent means none. A rejected outcome carries none. */
+  readonly dispatches?: readonly JournalDispatchIntent[];
+  readonly stableResult: unknown;
+  readonly projectionDelta: unknown;
+  /** The new partition state; present exactly when the outcome is `committed`. */
+  readonly state?: EncodedPartitionState;
+  /**
+   * The rows the act changed, when it ran on its owner's live world; otherwise they are the
+   * difference between the rows it was given and those of `state`.
+   */
+  readonly rowChanges?: StateRowChanges;
+  /** Where each declared perceiver stands after the act, when it ran on a live world. */
+  readonly perceiverSpaces?: ReadonlyMap<string, SpaceId>;
+  /** The schedule mutations; present exactly when `state` is. */
+  readonly schedules?: ScheduleChanges;
+  /** The continuation the new state carries (`null` when the kernel call completed). */
+  readonly continuation?: EncodedWorldContinuation | null;
+  /** The kernel inputs (scheduled decisions) a committed kernel call dispatched; absent without one. */
+  readonly inputs?: number;
+  /**
+   * The private cognition each committed routine decision read (`private_cognition`, written beside
+   * the receipt); absent or empty when none read any.
+   */
+  readonly cognitionReads?: readonly EncodedDecisionCognitionReads[];
+  readonly utilityInputs?: readonly EncodedUtilityInput[];
+  /**
+   * The perceptions the committed events give the world's declared actors; present only for a world
+   * that declares perception. Nothing is written with the command: they are recorded after commit.
+   */
+  readonly perceptions?: WorldCommandPerceptions;
+  /**
+   * Why the command's decisions read no learned cognition although it asked for some: a learned row
+   * that did not decode, or a fold that refused what was read. The command commits as if its actors
+   * had learned nothing (issue 498: physical commands commit whatever the cognition path does), and
+   * the journal counts it as `learned_read_failures`. Absent when the read held.
+   */
+  readonly learnedReadFailure?: LearnedReadFailure;
+  /**
+   * The world graph rows the committed events project (issue 543), written in this transaction as
+   * the world's system principal; absent when they project none.
+   */
+  readonly graph?: WorldGraphBatch;
+  /** The things the committed events are about (`eventSubject`), as they stood before the act. */
+  readonly startingThings?: ReadonlyMap<string, WorldEntity>;
+}
+
+/** Why a command that asked for learned cognition read none (`learned_read_failures`). */
+export type LearnedReadFailure = "malformed-row" | "fold-refused";
+
+/** Runs while the command's locks are held. It must be synchronous and pure: no I/O, no awaiting. */
+export type WorldCommandStep = (locked: LockedPartitionState) => WorldCommandAppend;
+
+/**
+ * Canonical journal transaction for a world command: begin (receipt, decision, sorted head locks,
+ * expected revisions, the locked partition state and schedules), `step`, append, commit. A command
+ * that is already decided, or denied, returns its stored outcome and `step` is not called.
+ */
+export interface WorldCommandJournal {
+  recordUtilityAnswer?(
+    request: JournalExecuteRequest,
+    answer: ReturnType<typeof encodeUtilityDecisions>,
+  ): Promise<void>;
+  recordRefereeAnswer?(request: JournalExecuteRequest, answer: RefereeAnswer): Promise<void>;
+  executeWorldCommand(
+    request: JournalExecuteRequest,
+    step: WorldCommandStep,
+    learning?: WorldLearningRead,
+    changesetId?: string,
+    previewStep?: PreviewRunFence,
+    visitorPolicy?: InstalledVisitorPolicy["policy"],
+  ): Promise<JournalExecuteResult>;
+}
+
+export interface WorldBehaviorSource {
+  /** Read from the same installed resources as behaviorFor. */
+  visitorPolicyFor?(): Promise<InstalledVisitorPolicy["policy"] | undefined>;
+  behaviorFor(scope: {
+    readonly tenantId: TenantId;
+    readonly worldId: WorldId;
+    readonly timelineId: TimelineId;
+  }): Promise<WorldBehaviorPack>;
+}
+
+export type WorldKernel = (input: WorldKernelInput) => WorldKernelOutcome;
+
+/** The installed pack's perception declaration for a world. Read before the transaction begins. */
+export interface WorldPerceptionSource {
+  policyFor(scope: {
+    readonly tenantId: TenantId;
+    readonly worldId: WorldId;
+    readonly timelineId: TimelineId;
+  }): Promise<WorldPerceptionPolicy | undefined>;
+  /**
+   * The belief policy the world's declared actors learn under, asked only when the world declares
+   * perception, and resolved as the scenario engine resolves it (`beliefPolicyOf`): the world's
+   * `clockgrove.belief-policy`, else `DEFAULT_BELIEF_POLICY` (learning on); a policy that opts out
+   * turns learning off (`worldBeliefPolicy`, apps/runtime). Absent: the pass revises no belief and no
+   * command reads one.
+   */
+  beliefPolicyFor?(scope: {
+    readonly tenantId: TenantId;
+    readonly worldId: WorldId;
+    readonly timelineId: TimelineId;
+  }): Promise<BeliefPolicy | undefined>;
+  /**
+   * The relationship policy the world's declared actors relate under, asked only when the world
+   * declares perception, and resolved as the scenario engine resolves it (`relationshipPolicyOf`):
+   * the world's `clockgrove.relationship-policy`, else the default (on); a policy that opts out turns
+   * relationships off (`worldRelationshipPolicy`, apps/runtime). Absent: the pass revises no
+   * relationship.
+   */
+  relationshipPolicyFor?(scope: {
+    readonly tenantId: TenantId;
+    readonly worldId: WorldId;
+    readonly timelineId: TimelineId;
+  }): Promise<RelationshipPolicy | undefined>;
+}
+
+export type UtilityPick = (
+  subject: UtilityDecisionResolution,
+) => Promise<string | null | undefined>;
+
+export interface WorldCommandPorts {
+  readonly utilityRun?: (
+    policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,
+  ) => UtilityPick | undefined;
+  readonly referee?: {
+    readonly alias: string;
+    /** For words that name no thing: who is asked, and what the sender's look names around them. */
+    readonly words?: { readonly alias: string; readonly around: VisitorSurroundings };
+    dispatch(prepared: PreparedReferee, anchor: SpaceId): Promise<RefereeAnswer>;
+  };
+  readonly visitors?: InstalledVisitorPolicy;
+  readonly branchAuthoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"];
+  readonly journal: WorldCommandJournal;
+  readonly behavior: WorldBehaviorSource;
+  /** When present and the world declares perception, a committed command computes its perceptions. */
+  readonly perception?: WorldPerceptionSource;
+  /** The pure kernel; `executeWorldKernel` unless a test supplies a counting double. */
+  readonly kernel?: WorldKernel;
+}
+
+export type WorldRoute = Readonly<{
+  partitionId: PartitionId;
+  spaceId: SpaceId;
+  streamId: StreamId;
+}>;
+
+/** Identifies an immutable pair declaration and the current journaled lifecycle of its owner. */
+export interface PreviewRunFence {
+  readonly runKey: string;
+  readonly declarationHash: string;
+}
+
+export interface WorldCommandRequest {
+  /** Internal atomic preview prefix accounting; never accepted from the transport. */
+  readonly previewAccounting?: true;
+  readonly previewStartRevision?: string;
+  readonly previewRoots?: readonly CommandId[];
+  readonly previewPrefix?: readonly unknown[];
+  /** Internal paired authoring step. No incomplete kernel prefix may escape its declared budgets. */
+  readonly previewStep?: PreviewRunFence;
+  readonly clockCommand?: ClockCommand;
+  /** Trusted server time sampled once after command locks are acquired. */
+  readonly trustedWallTime?: () => bigint;
+  readonly authorization: RuntimeAuthorizationContext;
+  /** A Wave 1 kernel command (`world.*`, containment or movement), targeted at the world. */
+  readonly command: CommandEnvelope<string, unknown>;
+  /** Exact accepted bytes. Their SHA-256 and bytes form the receipt identity. */
+  readonly commandBytes: Uint8Array;
+  /** The partition and stream that hold the world's kernel state. */
+  readonly route: WorldRoute;
+  readonly authorityDecision: JournalAuthorityDecision;
+  /** The room a visitor's act belongs to: refused under the lock when they stand in another. */
+  readonly visitorSpaceId?: SpaceId;
+  /** The invitations a visitor's act rewrites: refused under the lock when they have changed. */
+  readonly visitorInvited?: ListedInvitations;
+  /**
+   * The time a client command runs at (earned time), when ahead of the stored state. Canonical time
+   * moves there with the command's own events; no integration of actors or plants is written.
+   * Unprocessed environment boundaries up to `runAt` refuse with `WorldTimeWorkPendingError`.
+   */
+  readonly runAt?: bigint;
+  /** The rule firing whose command this is (`executeRuleCommand`); its events carry the firing's ID. */
+  readonly ruleFiringId?: RuleFiringId;
+}
+
+export type WorldCommandValue =
+  | Readonly<{
+      status: "committed";
+      /** The kernel revision after the command: the partition revision the client sees. */
+      revision: string;
+      simulationTime: string;
+      complete: boolean;
+      eventCount: number;
+      stateHash: string;
+      visitorSpaceId?: SpaceId;
+      refereeTargetId?: ObjectId;
+      /** The act a player's own words became, which the owner's caller submits next. */
+      chosen?: VisitorOffer;
+      inventory?: readonly string[];
+      found?: SenseResult["found"];
+      sounds?: readonly string[];
+      soundChanges?: SenseResult["changes"];
+      clockPolicy?: TimelineClockPolicy;
+    }>
+  | Readonly<{
+      status: "refused";
+      refusal: Readonly<{ code: string; path: string; check?: string; reason?: string }>;
+    }>
+  | Readonly<{ status: "denied"; reasonCode: string }>;
+
+export interface WorldCommandResult {
+  readonly commandId: CommandId;
+  readonly outcome: "committed" | "rejected";
+  readonly value: WorldCommandValue;
+  readonly events: readonly EventEnvelope<string, unknown>[];
+}
+
+type SenseResult = Extract<ReturnType<typeof settleVisitorSenses>, { ok: true }>;

@@ -17,7 +17,7 @@ export const EXPOSURE_HORIZON = "horizon";
 
 /**
  * The needs integrator the exposure system consumes. It is the world's single wetness
- * arithmetic (`integrateNeedsWith` in `world.ts`); the system never re-states the formula.
+ * arithmetic (`integrateNeedsWith` in `world/continuous.ts`); the system never re-states the formula.
  */
 export type NeedsIntegrator = (
   needs: WorldNeeds,

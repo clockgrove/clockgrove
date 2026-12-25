@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: A consolidation job's proposals follow byte-stably from its frozen manifest and
+//   recorded decisions; an uncited source is refused
+
 import {
   type BeliefRevisedPayload,
   type ConsolidationDecision,

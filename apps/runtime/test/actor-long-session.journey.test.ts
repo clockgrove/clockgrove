@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: A long session with a full summary and history keeps getting answers on the default
+//   alias
+
 import {
   actorCommandPolicyOf,
   assembleContext,

@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: The kernel's own SHA-256 matches WebCrypto at every padding boundary
+
 import { describe, expect, it } from "vitest";
 import { sha256Hex } from "../src/index.js";
 

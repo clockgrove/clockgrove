@@ -429,6 +429,8 @@ export interface LiveRows<TState> {
 export interface LiveWorldSteps extends RowSteps, IndexSteps {
   /** Items put together into a whole `WorldState` from rows, each time someone asked for one. */
   readonly materialized: number;
+  /** Row keys sorted to put a place's items in order. */
+  readonly sorted: number;
   /** Rows noted so that an earlier version can still be read, as acts were staged or undone. */
   readonly noted: number;
 }
@@ -775,6 +777,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "containment.put",
   "containment.removed",
   "containment.transferred",
+  "belief.acted",
   "resource.consumed",
   "resource.transferred",
   "resource.spoiled",
@@ -826,6 +829,7 @@ const REPLAYED_THINGS = [
   "objectId",
   "locationId",
   "containerId",
+  "placeId",
   "fromContainerId",
   "toContainerId",
   "fromObjectId",
@@ -900,6 +904,7 @@ export class LiveWorld implements LiveRows<WorldState> {
   #version: StateVersion;
   #materialized = 0;
   #noted = 0;
+  #sorted = 0;
   readonly #count = (items: number): void => {
     this.#materialized += items;
   };
@@ -957,6 +962,7 @@ export class LiveWorld implements LiveRows<WorldState> {
       ...this.#indexes.steps(),
       materialized: this.#materialized,
       noted: this.#noted,
+      sorted: this.#sorted,
     });
   }
 
@@ -1277,6 +1283,31 @@ export class LiveWorld implements LiveRows<WorldState> {
     });
   }
 
+  /** `keys` in ascending order, each counted. */
+  #inOrder(keys: Iterable<string>): string[] {
+    const sorted = [...keys].sort(compare);
+    this.#sorted += sorted.length;
+    return sorted;
+  }
+
+  /**
+   * The ids of a place's things in ascending order. The index keeps what is sought in order, so with
+   * `sought` only the other ids are sorted, and merged into it.
+   */
+  #thingsInOrder(ids: Iterable<string>, sought: boolean): string[] {
+    if (!sought) return this.#inOrder(ids);
+    const kept = this.#indexes.sought();
+    const others = this.#inOrder([...ids].filter((id) => !this.#indexes.isSought(id)));
+    const merged: string[] = [];
+    let at = 0;
+    for (const id of others) {
+      while (at < kept.length && kept[at]! < id) merged.push(kept[at++]!);
+      merged.push(id);
+    }
+    while (at < kept.length) merged.push(kept[at++]!);
+    return merged;
+  }
+
   #read(transaction: RowTransaction, seeds: PlaceSeeds): PlaceView | undefined {
     const header = decodeHeader(transaction.read(WORLD_HEADER_TABLE, WORLD_HEADER_KEY));
     if (!header.rowed.includes("thing")) return undefined;
@@ -1350,16 +1381,17 @@ export class LiveWorld implements LiveRows<WorldState> {
       for (const other of this.#indexes.keys("location", id)) want(other, true);
       for (const other of this.#indexes.keys("container", id)) want(other, true);
     }
+    const ids = this.#thingsInOrder(things.keys(), seeds.sought === true);
     const state: Record<string, unknown> = { ...header.state };
     for (const collection of WORLD_ROW_COLLECTIONS) {
       if (!header.rowed.includes(collection.table)) continue;
       const rows = new Map<string, unknown>();
-      if (collection.of === "thing") for (const [id, thing] of things) rows.set(id, thing);
+      if (collection.of === "thing") for (const id of ids) rows.set(id, things.get(id));
       else if (collection.of === "dead")
         for (const key of this.#indexes.keys("dead", "dead"))
           rows.set(key, transaction.read(collection.table, key));
       else
-        for (const id of things.keys())
+        for (const id of ids)
           for (const key of collection.of === "self"
             ? [id]
             : this.#indexes.keys(collection.of, id)) {
@@ -1377,7 +1409,10 @@ export class LiveWorld implements LiveRows<WorldState> {
           ranks.set(key, rank as number);
         }
         keys = [...rows.keys()].sort((left, right) => ranks.get(left)! - ranks.get(right)!);
-      } else keys = [...rows.keys()].sort(compare);
+        this.#sorted += keys.length;
+        // Rows keyed by the thing's own id were read in the order of the things.
+      } else if (collection.of === "thing" || collection.of === "self") keys = [...rows.keys()];
+      else keys = this.#inOrder(rows.keys());
       put(
         state,
         collection,

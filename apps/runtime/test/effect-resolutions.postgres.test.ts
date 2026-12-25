@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.6
+// test-claim: Records one immutable attributed uncertainty resolution without rewriting or
+//   resending the effect
+
 import { expect, it } from "vitest";
 import { PostgreSqlEffectResolutions } from "../../../packages/persistence/src/postgres-effect-resolutions.js";
 import { PostgreSqlEffects } from "../../../packages/persistence/src/postgres-effects.js";

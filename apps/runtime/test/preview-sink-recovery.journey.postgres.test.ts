@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: Native preview sink failure rolls back and retries the genuine response without real
+//   delivery or duplicates.
+
 import { decodeBrowserScope, decodeConversationSession } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { FakeConversationAdapter } from "../src/channel-adapters.js";

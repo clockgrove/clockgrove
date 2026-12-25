@@ -1,3 +1,9 @@
+// test-tier: 1
+// test-seconds: 4.8
+// test-claim: Two private Keeper sessions stay separate across browser restart and owner eviction
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { readFile } from "node:fs/promises";
 import {
   type BrowserScope,

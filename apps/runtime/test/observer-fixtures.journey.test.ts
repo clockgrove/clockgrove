@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Resolves explicit local roles with independent scoped observation and inspection
+//   authority
+
 import { AuthenticationRefusedError, AuthorizationRefusedError } from "@clockgrove/application";
 import { expect, it } from "vitest";
 

@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0.6
+// test-claim: The events a run emits do not depend on how often the simulation steps
+
 import { createWorldState, decodeWorldScenario, deriveEnvironmentState } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { canonicalSerialize } from "../src/canonical.js";

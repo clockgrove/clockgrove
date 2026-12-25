@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 9
+// test-claim: The Wave 5 qualifier reaches the fixture scene and private conversation over the
+//   runtime without certifying hosted eviction.
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface) runs after each merge
+//   to main.
+
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

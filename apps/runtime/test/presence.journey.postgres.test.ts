@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 4
+// test-claim: Connected visitors see only local actors and observe arrival, idle, return and
+//   departure on authenticated scene sockets.
+
 import {
   CONNECTION_TICKET_ROUTE,
   decodeConnectionTicket,

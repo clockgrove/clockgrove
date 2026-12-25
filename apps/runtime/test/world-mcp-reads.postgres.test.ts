@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 4.3
+// test-claim: MCP reads use only current member authority through bounded tools and leave inspector
+//   receipts
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt, type RunWalk } from "@clockgrove/contracts";
 import { expect } from "vitest";

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1.9
+// test-claim: Recovers declared process deadlines from PostgreSQL without actors and ahead of actor
+//   decisions
+
 import { advanceDueWork, decodeCanonicalNode, executeWorldCommand } from "@clockgrove/application";
 import {
   PostgreSqlDueWorkReader,

@@ -228,7 +228,7 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
 - A step of time (`world.advance`) runs on the place of what time alone changes (`timed` seeds): every
   actor, plant, perishable and water holder, whatever a scheduled item or a declared process names,
   the covers in a space where an actor is walking, and the room of each actor whose decision falls due
-  on the way, up to as many as the step may decide, with what they could seek. A plain thing has no time of its own, so none is read. Work
+  on the way, in the order they are dispatched and up to as many as the step may decide, with what they could seek. A plain thing has no time of its own, so none is read. Work
   that falls due costs by its events. The look for due work an owner makes before an act at a later
   time is the same step, `lazy`.
 - `live.replay(event)` applies one journaled event. `time.advanced` reads and writes the header alone.
@@ -268,10 +268,12 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
 `src/scopes.ts` holds the scopes, one for each kind of command, from a payload nobody has checked yet:
 the things in the fields that name them (never a kind, a reason or what someone says), a plot's goods, an open offer's, the edit of a region.
 `commonSeeds` adds what every act's checks ask about: whatever the queue, a confrontation or a learned
-belief names.
+belief names, and while time passes each place an actor [believes a thing to be](belief-acts.md) or
+wants it put. A command of the world itself declares its scope in its `WorldAct`, a visitor's act what
+it `reads` in its [family](visitor-families.md).
 
 - A step of time may lead someone to a room its place does not hold. The act then stops there
-  (`needRoom`), its rows are put back, and it runs again with that room and those of whoever is
+  (`needRoom` in `src/world/executing.ts`), its rows are put back, and it runs again with that room and those of whoever is
   walking, then with every actor's. After three tries, or when the place cannot take the change, it
   runs on the whole state, with the same result. A refusal that names a thing by its position in the
   state also runs there, since only the whole state knows the position. `access` reports every try.
@@ -280,7 +282,8 @@ belief names.
   of the dead (`elsewhere`).
 - A decision's trace names every food, water and shelter in the world
   ([utility](utility-decisions.md#candidates-features-and-score)), so a step with a decision due reads
-  each one's row. The index keeps their ids in order as each joins or leaves.
+  each one's row. The index keeps their ids in order as each joins or leaves, so only the place's other
+  ids are sorted (`steps().sorted`) and merged into them.
 - One event is reduced once per act, on the place. The reducer then checks the records the event
   changed, their neighbours in an ordered list, and the things that name one of them
   (`nextWorldState` in the domain). A changed list of things carries what changed (`withEntities`), and

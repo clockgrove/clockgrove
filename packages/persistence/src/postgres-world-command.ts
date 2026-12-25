@@ -514,7 +514,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             },
             request.authorization,
             request.authorityDecision.inputs.roles,
-            request.command.payload,
+            request.command,
             visitorPolicy,
           );
         }
@@ -664,7 +664,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.command.type === "object.create" ||
             request.command.type === "world.space.move" ||
             request.command.type.startsWith("world.component.") ||
-            request.command.type.startsWith("world.entity.")
+            request.command.type.startsWith("world.entity.") ||
+            learning?.possessions
           ) {
             visitor = {
               holdings: {

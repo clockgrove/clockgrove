@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 34.9
+// test-claim: Shadow triage records labels, fallbacks and budget without changing what full turns
+//   do
+// test-reason: Nightly (question 1): decision evidence for an evaluated model judgement, not a
+//   regression gate on merge.
+
 import { execFileSync } from "node:child_process";
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

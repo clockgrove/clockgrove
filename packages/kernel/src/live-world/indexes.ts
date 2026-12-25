@@ -179,6 +179,11 @@ export class PlaceIndexes {
     return this.#sought;
   }
 
+  /** Whether `key` is among the keys of everything sought. */
+  isSought(key: string): boolean {
+    return this.#entries.get("sought")!.get("sought")?.has(key) === true;
+  }
+
   /** Whether any row's indexed field is `value`. */
   has(name: PlaceIndexName, value: string): boolean {
     this.#lookups += 1;

@@ -1,3 +1,11 @@
+// test-tier: 2
+// test-seconds: 9
+// test-claim: Captured rain preserves provenance and pack-clock mapping through the native world
+//   owner, with model-off routine Why, replay and declared abstentions. Two SDK clients converge
+//   after client context loss in the same prepared world.
+// test-reason: Nightly two-client recovery qualification shares the existing prepared north-star
+//   world; the shared journey measured 7.170 seconds.
+
 import { expect, it } from "vitest";
 import { recordModelOff } from "../../../tests/e2e/north-star/model-off.js";
 import { northStarObservers } from "../../../tests/e2e/north-star/owner-recovery.js";

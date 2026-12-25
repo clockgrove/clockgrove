@@ -20,6 +20,30 @@ denial records a rejected receipt with a reason and leaves the anchor untouched.
 `replayVisitorAnchor` folds that same scoped history through an inclusive partition sequence.
 It checks payload hashes and continuity without consulting today's exit map.
 
+## Leaving
+
+A joined visitor sends `visitor.leave` with `{schemaVersion: 1}` to leave the world from any place.
+Without a place it is refused as `not-joined`. Nothing the visitor holds can make it refused, and it
+needs no `expected.partitionRevision`.
+
+Everything the visitor holds is first put down where they stand, whatever the pack's mobility
+bindings say about dropping: one ordinary `drop` in a `visitor.mobility` event for each thing held,
+with no policy versions. What a thing contains stays in it. Then one `VisitorTransition` records
+`{kind: "left", spaceId, arrivals: [], departures}`, where `spaceId` is the place they left. The
+receipt has no `visitorSpaceId`.
+
+After it the visitor is nowhere: no look, roster, whisper or hearing reaches them, and a shared
+guest perceives nothing. Those in the place perceive the leaving as they do a move away. A later
+`visitor.join` starts at the entry again. What the visitor discovered and which doors they used stay
+known to them.
+
+## A full world
+
+When the visitor policy sets [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), a
+`visitor.join` that would place one more visitor is refused with code `world-full` while that many
+other personas have a place. The decision records `policy-denied`. The count is taken under the
+partition lock, of visitors who may still visit. Resuming is never refused for it.
+
 ## Room speech
 
 After joining, send `visitor.say` or `visitor.emote` with `{schemaVersion: 1, text: string}`.
@@ -324,14 +348,40 @@ strike and subsequent events in order without inference or force calculation.
 Keep the action, canonical pair and gateway receipt private, with unknown costs
 as null. Show the interpreted AI disclosure, explanation and any new mark grade.
 
-For a free-text action that the client cannot map to a declared use, send
-`visitor.referee` over the authenticated world command route. Include
-`expected.partitionRevision` and a payload such as
-`{"schemaVersion":1,"action":"Pry the lid off with the knife."}`. The client
-accepts `{ kind: "referee", action }`. Either `toolId` or `targetId` can narrow
-the choices by public name or handle. Supplying both fixes the pair. Otherwise
-the referee can select an offered pair from things the visitor perceives or
-carries, propose a permitted discovery, or decline. The owner checks the exact
+A player's own words reach any act through `visitor.referee` over the authenticated
+world command route. Include `expected.partitionRevision` and a payload such as
+`{"schemaVersion":1,"action":"I'll take the lantern."}`. The client accepts
+`{ kind: "referee", action }`.
+
+Under lock, each [family of act](../../packages/kernel/docs/visitor-families.md) lists the
+acts open to the player where they stand. The model picks one of that list, or none, by
+the closed choice a private game uses. No word is matched in code. The pick becomes
+the player's own named command, with the ID `<attempt>:act`, authorized, screened and
+refused as if they had named it. The answer is that command's, with the act in
+`value.ruling`. Words said to a resident take their Talk turn. The attempt records the
+choice in its authority decision and receipt, with no event and no time spent, so replay
+sees only the named act and asks no model. An act the world asks to confirm answers
+with its warning, to be confirmed by naming it.
+
+An act that needs a name, a description, an amount or a set, such as building or a trade, asks a
+second closed question about the same words. A text is a run of the player's own words, picked by
+its first and last word. An amount is picked digit by digit, and each member of a set by yes or
+no. The act's ordinary rules then judge the result. Words that leave a part out are refused with
+`no-effect` and a reason asking for it, as is an amount with more digits than the act could take.
+
+Words that fit nothing are refused with `no-effect` and up to four acts open now.
+Joining and withdrawing media are not on the list; [leaving](#leaving) is. A list too long for
+one question refuses as unavailable. An act picked in one room is refused with `scene-changed`
+if the player has moved to another before it runs, as is a new invitation list once the room's
+invitations have changed.
+
+Vercel AI Gateway answers these questions as decisions. A direct Anthropic key or OpenRouter
+answers them on the referee's own route. Each call first reserves the most it can cost, from an
+input and output limit it enforces.
+
+Strikes and discoveries are on the same list and are settled by the attempt itself. Either
+`toolId` or `targetId` narrows an attempt to those alone, by public name or handle.
+Supplying both fixes the pair. The owner checks the exact
 effect and IDs against the original menu and current world before applying it.
 The selected canonical pair stays in private evidence. Irreversible effects
 still require confirmation of the same action and hints.
@@ -339,7 +389,10 @@ still require confirmation of the same action and hints.
 For local [private games](private-games/referee.md), `world dev --referee-script <file>`
 or `runLocalWorld({ refereeScript })` can supply a JSON object keyed by the exact
 action text. A recorded mark includes `kind`, `grade` and, for an unfixed pair,
-the selected public `toolId` and `targetId`. Missing entries refuse with
+the selected public `toolId` and `targetId`. A recorded act is
+`{"kind":"act","act":{"kind":"move","exit":"north"}}`, where the operand `"*"` is the first one
+listed. An optional `answers` object holds the answers to the second question by name, the first
+of them under `first`. Missing entries refuse with
 `referee-unavailable`. No model key is needed.
 
 The shared world owner resolves hints under lock and commits the prepared

@@ -1,3 +1,4 @@
+import { guestCommands } from "./listed-families.js";
 import { text, ticket } from "./schema.js";
 import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
 
@@ -17,7 +18,7 @@ defineSharedTool({
         ok: false,
         status: 422,
         error: "unknown-id",
-        reason: "That is not someone the current look lists. Look again and use one of its ids.",
+        reason: guestCommands.get("visitor.whisper")?.unlisted,
       });
     const payload = {
       text: args.text,

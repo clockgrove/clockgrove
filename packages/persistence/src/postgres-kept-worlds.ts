@@ -1,9 +1,12 @@
 import type {
+  EnteredWorld,
   JournalExecuteRequest,
   KeptWorldStore,
+  OverseenWorld,
   PackBirth,
   ProvisionedWorld,
   RuntimeAuthorizationContext,
+  StoredPackBirth,
   WorldStart,
   WorldStartRule,
 } from "@clockgrove/application";
@@ -12,14 +15,21 @@ import {
   BIRTH_VERSION,
   PackVersionConflictError,
   ProvisioningCaseConflictError,
+  WORLD_GENESIS_CREATED,
+  WORLD_SEED_COMMAND_APPLIED,
   WorldStartRefusedError,
 } from "@clockgrove/application";
 
 import { executeJournalStatement, mapDatabaseError } from "./postgres-journal.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
-import { insertLivePartition, readProvisionedWorld } from "./postgres-world-provisioning.js";
+import {
+  insertLivePartition,
+  PostgreSqlWorldProvisioningStore,
+  readProvisionedWorld,
+} from "./postgres-world-provisioning.js";
 import type { R2ObjectEraser } from "./r2-bucket.js";
+import { sha256Hex } from "./r2-bucket.js";
 
 /**
  * The worlds people keep (issue 2164). A birth is one transaction with a fixed number of statements:
@@ -53,6 +63,17 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       await this.insertWorld(input);
       await this.journal(journal);
       await insertLivePartition(this.client, journal, input.live);
+      if (input.from) {
+        const { townWorldId, entry } = input.from;
+        const opened = await this.client.query(
+          "SELECT clockgrove.open_world($1, $2, $3, $4) AS opened",
+          [tenantId, world.worldId, townWorldId, entry],
+        );
+        if (!(opened.rows[0] as { opened: boolean }).opened)
+          throw new AuthorizationRefusedError(
+            "Only someone who may act in the town may start a world from it.",
+          );
+      }
       const { packId, version, contentHash } = input.pack.genesis.artifact;
       return {
         tenantId,
@@ -87,6 +108,127 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
         throw new AuthorizationRefusedError("Only an owner of the town may set its world rule.");
       throw error;
     }
+  }
+
+  async readTown(
+    authorization: RuntimeAuthorizationContext,
+    town: { readonly worldId: string; readonly timelineId: string },
+  ): Promise<StoredPackBirth> {
+    const { tenantId } = authorization;
+    const birth = await new PostgreSqlWorldProvisioningStore(this.client).readBirth({
+      authorization,
+      ...town,
+    } as Parameters<PostgreSqlWorldProvisioningStore["readBirth"]>[0]);
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const scope = [tenantId, town.worldId, town.timelineId];
+      const born = `clockgrove_birth.world_birth_states AS born
+          JOIN clockgrove_birth.pack_artifacts AS artifact USING (tenant_id, pack_id, pack_version)`;
+      const where = "born.tenant_id = $1 AND born.world_id = $2 AND born.timeline_id = $3";
+      const artifact = await this.client.query(
+        `SELECT artifact.* FROM ${born} WHERE ${where}`,
+        scope,
+      );
+      const resources = await this.client.query(
+        `SELECT resource.resource_kind AS kind, resource.resource_id AS id,
+                resource.resource_version AS version, resource.path, resource.sha256, resource.content AS bytes
+           FROM ${born}
+           JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
+          WHERE ${where} ORDER BY kind, id, version`,
+        scope,
+      );
+      const events = await this.client.query(
+        `SELECT event_type, correlation_id, payload FROM clockgrove.events
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND event_type = ANY ($4)
+          ORDER BY journal_position`,
+        [...scope, [WORLD_GENESIS_CREATED, WORLD_SEED_COMMAND_APPLIED]],
+      );
+      const [pack] = artifact.rows as Record<string, string>[];
+      const journal = events.rows as {
+        event_type: string;
+        correlation_id: string;
+        payload: unknown;
+      }[];
+      const genesis = journal.find(({ event_type }) => event_type === WORLD_GENESIS_CREATED);
+      if (pack === undefined || genesis === undefined)
+        throw new TypeError("the town's stored birth is not readable");
+      return {
+        birth,
+        artifact: {
+          packId: pack.pack_id!,
+          version: pack.pack_version!,
+          contentHash: pack.content_hash!,
+          engineCompatibility: pack.engine_compatibility!,
+          resourceManifestHash: pack.resource_manifest_hash!,
+          assetManifestHash: pack.asset_manifest_hash!,
+          migrationSetHash: pack.migration_set_hash!,
+          buildToolVersion: pack.build_tool_version!,
+        },
+        resources: (resources.rows as StoredPackBirth["resources"]).map((resource) => ({
+          ...resource,
+          bytes: new Uint8Array(resource.bytes),
+        })),
+        ...(pack.authoring_declarations && {
+          authoringDeclarations:
+            pack.authoring_declarations as unknown as StoredPackBirth["authoringDeclarations"],
+        }),
+        timeline: { tenantId, ...town },
+        genesisCommandId: genesis.correlation_id,
+        created: genesis.payload as StoredPackBirth["created"],
+        seeded: journal
+          .filter(({ event_type }) => event_type === WORLD_SEED_COMMAND_APPLIED)
+          .map(({ payload }) => payload as StoredPackBirth["seeded"][number]),
+      } as StoredPackBirth;
+    });
+  }
+
+  async enter(
+    authorization: RuntimeAuthorizationContext,
+    way: { readonly invitation: string } | { readonly worldId: string },
+  ): Promise<EnteredWorld | OverseenWorld | undefined> {
+    const words = "invitation" in way ? await digest(way.invitation) : null;
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT entered_world_id AS "worldId", entered_timeline_id AS "timelineId",
+                entered_space_id AS "spaceId", entered_as AS "as", world_entry AS entry
+           FROM clockgrove.enter_world($1, $2, $3)`,
+        "invitation" in way
+          ? [authorization.tenantId, null, words]
+          : [authorization.tenantId, way.worldId, null],
+      ),
+    );
+    return rows[0] as EnteredWorld | OverseenWorld | undefined;
+  }
+
+  async invite(
+    authorization: RuntimeAuthorizationContext,
+    worldId: string,
+    kind: EnteredWorld["as"],
+    invitation: string,
+  ): Promise<"invited" | "refused" | "one"> {
+    const words = await digest(invitation);
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query("SELECT clockgrove.invite_to_world($1, $2, $3, $4) AS answer", [
+        authorization.tenantId,
+        worldId,
+        kind,
+        words,
+      ]),
+    );
+    return (rows[0] as { answer: "invited" | "refused" | "one" }).answer;
+  }
+
+  /** Whether a private world's clock may rest until someone comes; null for a town, which never rests. */
+  async unattended(
+    authorization: RuntimeAuthorizationContext,
+    worldId: string,
+  ): Promise<boolean | null> {
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query("SELECT clockgrove.world_unattended($1, $2) AS unattended", [
+        authorization.tenantId,
+        worldId,
+      ]),
+    );
+    return (rows[0] as { unattended: boolean | null }).unattended;
   }
 
   async markPlayed(
@@ -272,3 +414,6 @@ export async function deleteExpiredObjects(
 
 const base64 = (bytes: Uint8Array) =>
   Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+
+/** An invitation is stored only as this digest of its words. */
+const digest = (invitation: string) => sha256Hex(new TextEncoder().encode(invitation));

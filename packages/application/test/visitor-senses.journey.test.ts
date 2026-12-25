@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Replays private discoveries and passages and attributes each listener’s hearing to
+//   the act moving a flame; what visitors brought is indexed without the rest of the pack
+
 import {
   type CommandId,
   type EventId,

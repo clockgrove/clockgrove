@@ -1,0 +1,286 @@
+import type {
+  AttributionEnvelope,
+  AuthoringCommandType,
+  BeliefRelation,
+  CommandEnvelope,
+  CommandId,
+  CompiledPolicyProposal,
+  ObjectId,
+  ScheduleId,
+  SimTimeMs,
+  SpaceId,
+} from "@clockgrove/contracts";
+import type {
+  AuthoredRuleChange,
+  AuthoringDefinitions,
+  CompiledAuthoringCommand,
+  ContainmentCommand,
+  DecisionTrace,
+  LearnedCognition,
+  MovementCommand,
+  MovementCommandType,
+  NamedRandomState,
+  PortalCommand,
+  PortalCommandType,
+  WorldBehaviorPack,
+  WorldBehaviorPolicy,
+  WorldCommandType,
+  WorldEvent,
+  WorldState,
+} from "@clockgrove/domain";
+import type { Refusal } from "../execute/refusal.js";
+import type { CommandRegistry, HandlerContext } from "../execute/registry.js";
+import type { RowAccessReport } from "../live-world/rows.js";
+import type { ScheduledItem, ScheduleQueue } from "../scheduler.js";
+import type { DwellPayload } from "../spatial/dwell.js";
+import type { SpatialIndexFactory } from "../spatial/index-port.js";
+import type { MovementRuntime } from "../spatial/movement.js";
+import type { CapturedUtilityDecision } from "../systems/utility/index.js";
+import type { UtilityAnswer, UtilityDecisionResolution } from "../systems/utility/live.js";
+import type {
+  DecisionDraft,
+  KernelStimulus,
+  KernelTransitionInput,
+  KernelTransitionResult,
+  ProjectionDelta,
+  ScheduleMutation,
+  SemanticEventDraft,
+} from "../transition.js";
+
+export interface WorldCommandPayload {
+  readonly schemaVersion: 1 | 2;
+  readonly targetTime: SimTimeMs;
+  readonly maxInputs: number;
+  readonly maxEvents: number;
+  readonly rainIntensity?: number;
+  /** `world.advance` only: move time without integrating every actor and plant at the target. */
+  readonly lazy?: true;
+}
+export type WorldCommand = CommandEnvelope<WorldCommandType, WorldCommandPayload>;
+export interface WorldDecisionPayload {
+  readonly schemaVersion: 1;
+  readonly objectId: ObjectId;
+}
+/** A `world.decision` payload, or the payload of a keyed remain-in-region schedule. */
+export type WorldScheduledPayload = WorldDecisionPayload | DwellPayload;
+export interface WorldContinuation {
+  readonly schemaVersion: 1;
+  readonly tenantId: WorldState["tenantId"];
+  readonly worldId: WorldState["worldId"];
+  readonly timelineId: WorldState["timelineId"];
+  readonly partitionId: WorldState["partitionId"];
+  /** Exact canonical bindings, not claimed cryptographic hashes. */
+  readonly inputIdentity: string;
+  readonly stateIdentity: string;
+  readonly commandId: CommandId;
+  readonly targetTime: SimTimeMs;
+  readonly packHash: string;
+  readonly policyVersion: string;
+  readonly expectedRevision: bigint;
+  readonly stage: "scheduled" | "finalize";
+}
+export interface WorldKernelInput
+  extends KernelTransitionInput<
+    WorldState,
+    KernelStimulus<WorldCommand>,
+    WorldBehaviorPolicy,
+    WorldBehaviorPack
+  > {
+  /** The participant’s authorized space, supplied by the command owner for settlement. */
+  readonly authorizedSpaceId?: SpaceId;
+  /** Set by the authoring application only for a locked child timeline. */
+  readonly branchAuthoringAuthorized?: true;
+  /** Set only after the ordinary journal validates a fresh live weather promotion. */
+  readonly livePromotionAuthorized?: true;
+  readonly branchAuthoringDefinitions?: AuthoringDefinitions;
+  readonly branchPriorRule?: AuthoredRuleChange;
+  readonly attribution: AttributionEnvelope;
+  readonly schedules: ScheduleQueue<WorldScheduledPayload>;
+  readonly continuation?: WorldContinuation;
+  /**
+   * Non-canonical, rebuildable index adapter used to narrow movement region candidates. It is never
+   * hashed, persisted or part of canonical data; the default is the loose quadtree.
+   */
+  readonly spatialIndexFactory?: SpatialIndexFactory;
+  /**
+   * The actor-private learned beliefs and episodes the caller settled before this call, fixed for
+   * the call and given to routine decisions beside the scripted ones. Never part of state or
+   * hashes; absent means none.
+   */
+  readonly learnedCognition?: LearnedCognition;
+  /** Ask for the private inputs of committed utility drafts, in the same routine-draft order. */
+  readonly retainUtilityInputs?: true;
+  /** Host answers in matching point order for this call. Null means unavailable. */
+  readonly utilityAnswers?: readonly UtilityAnswer[];
+  /** Verified against the durable run evaluation by the command transaction. */
+  readonly policyProposalAuthorized?: boolean;
+  /** An original full perception read by the owner for this recipient and invitation. */
+  readonly witnessedLead?: WitnessedLead;
+  /** What the kernel's containment does not say about things; absent means nothing to say. */
+  readonly outOfReach?: OutOfReach;
+}
+
+/** Things no character can take, by a ledger the caller keeps beside the world's containment. */
+export interface OutOfReach {
+  /** Carried by a visitor, or given to a character by one: not where they seem to stand. */
+  readonly carried: readonly string[];
+  /** Fixed where they stand. */
+  readonly fixed: readonly string[];
+}
+export type WorldSemanticEvent = WorldEvent & SemanticEventDraft;
+export type WorldScheduleMutation = ScheduleMutation<WorldScheduledPayload> &
+  Readonly<{ item?: ScheduledItem<WorldScheduledPayload> }>;
+export interface WorldKernelResult
+  extends KernelTransitionResult<
+    WorldSemanticEvent,
+    WorldScheduleMutation,
+    ProjectionDelta<WorldState>,
+    DecisionDraft<DecisionTrace>
+  > {
+  readonly state: WorldState;
+  readonly schedules: ScheduleQueue<WorldScheduledPayload>;
+  readonly complete: boolean;
+  readonly utilityInputs?: readonly CapturedUtilityDecision[];
+  readonly utilityDecisions?: readonly UtilityDecisionResolution[];
+  readonly continuation?: WorldContinuation;
+  /** The rows the act read and changed, on an act over a `LiveWorld`; recorded, decides nothing. */
+  readonly access?: RowAccessReport;
+  /**
+   * The place an act on part of a `LiveWorld` ran on, as it stood before the act; absent when it ran
+   * on the whole state. What follows from the act's events can be read from it, without the rest.
+   * It is no part of the act's result: no spread or comparison of results holds it.
+   */
+  readonly place?: WorldState;
+}
+/** Refusals are stable `{ code, path, check? }` envelopes; they never carry exception text. */
+export type WorldKernelOutcome =
+  | Readonly<{ ok: true; result: WorldKernelResult }>
+  | Readonly<{ ok: false; error: Refusal; access?: RowAccessReport }>;
+
+export function policyOf(input: unknown): WorldBehaviorPolicy | undefined {
+  try {
+    const policy = (input as WorldKernelInput).pack.pack.policy;
+    return typeof policy === "object" && policy !== null ? policy : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface WorldHandlerExtra {
+  readonly utilityInputs?: readonly CapturedUtilityDecision[];
+  readonly utilityDecisions?: readonly UtilityDecisionResolution[];
+  readonly schedules: ScheduleQueue<WorldScheduledPayload>;
+  readonly complete: boolean;
+  readonly stage: WorldContinuation["stage"];
+  readonly inputIdentity: string;
+}
+
+export type AuthoringKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<
+    CommandEnvelope<AuthoringCommandType, CompiledAuthoringCommand["payload"]>
+  >;
+};
+
+export type ContainmentKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<ContainmentCommand>;
+};
+
+export type MovementKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<MovementCommand>;
+};
+
+export type PortalKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<PortalCommand>;
+};
+
+export interface WitnessedLead {
+  readonly movementId: string;
+  readonly recipientId: string;
+  readonly guideId: string;
+  readonly invitationId: string;
+}
+
+export interface InvitePayload {
+  readonly schemaVersion: 1;
+  readonly recipientId: string;
+  readonly destinationId: string;
+}
+export interface FollowPayload {
+  readonly schemaVersion: 1;
+  readonly guideId: string;
+  readonly invitationId: string;
+}
+export interface RefusePayload extends FollowPayload {
+  readonly reason: string;
+}
+export interface WaitPayload {
+  readonly schemaVersion: 1;
+}
+export type LeadPayload = InvitePayload | FollowPayload;
+
+export type LeadKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<CommandEnvelope<"social.lead", LeadPayload>>;
+};
+
+export type DemonstrateKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<CommandEnvelope<"social.demonstrate", DemonstratePayload>>;
+};
+
+export type TeachKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<CommandEnvelope<"social.teach", TeachPayload>>;
+};
+
+export type TellKernelInput = Omit<WorldKernelInput, "input"> & {
+  readonly input: KernelStimulus<CommandEnvelope<"social.tell", TellPayload>>;
+};
+
+export type WorldContext = HandlerContext<WorldState, WorldKernelInput, WorldEvent>;
+
+export interface WorldRunSpec {
+  readonly type:
+    | WorldCommandType
+    | MovementCommandType
+    | PortalCommandType
+    | "actor.policy-propose";
+  readonly policyProposal?: CompiledPolicyProposal;
+  readonly payload: WorldCommandPayload;
+  readonly inputIdentity: (keptRandom: NamedRandomState) => string;
+  readonly scheduled?: { readonly scheduleId: ScheduleId; readonly dueAt: SimTimeMs };
+  /** A movement or portal command: its handler, run on the runtime the world time passes through. */
+  readonly move?: (rt: MovementRuntime) => void;
+}
+
+export interface PolicyProposalPayload {
+  readonly schemaVersion: 1;
+  readonly evaluationId: string;
+  readonly proposal: CompiledPolicyProposal;
+}
+
+export interface TellPayload {
+  readonly schemaVersion: 1;
+  readonly recipientId: string;
+  readonly subjectId: string;
+  readonly relation: BeliefRelation;
+  /** Exactly with `is-at`: where the subject is said to be, a place or whoever holds it. */
+  readonly placeId?: string;
+}
+
+export interface DemonstratePayload {
+  readonly schemaVersion: 1;
+  readonly recipientId: string;
+  readonly objectId: string;
+  readonly kind: "food" | "water";
+}
+
+export interface TeachPayload extends TellPayload {
+  readonly topic: string;
+  readonly learningGoal: string;
+  readonly evidence: readonly string[];
+}
+
+export type WorldCommandRegistry = CommandRegistry<
+  WorldState,
+  WorldKernelInput,
+  WorldEvent,
+  WorldHandlerExtra
+>;

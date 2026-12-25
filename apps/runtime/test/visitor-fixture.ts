@@ -3,7 +3,7 @@ import {
   executeWorldCommand,
   type WorldCommandPorts,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import {
@@ -36,7 +36,8 @@ type VisitorVariant =
   | "media"
   | "pebble-day"
   | "pebble-dark"
-  | "bringing";
+  | "bringing"
+  | "two-players";
 
 /** The dark variant's carrying world: a hammer too heavy to lift, an axe too big for the chest and the way north. */
 const CARRYING_FACTS = [
@@ -52,7 +53,14 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
   const source = await buildVisitorWorldSource(variant === "sight" || variant === "sound");
   const pebble = variant === "pebble-day" || variant === "pebble-dark";
   const dark = variant === "dark" || variant === "media";
-  if (variant === "bringing") {
+  if (variant === "two-players") {
+    const path = "policies/visitors.json";
+    const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+    const bytes = encodeResource({ ...visitors, maximumPlayers: 2 });
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  } else if (variant === "bringing") {
     // Members may bring a photo that becomes a print and a recording that becomes a cassette.
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
@@ -258,6 +266,7 @@ export async function visitorFixture(
     ordinary?: string,
     timelineId = target.timelineId,
     journal?: WorldCommandPorts["journal"],
+    visitorSpaceId?: SpaceId,
   ) => {
     const exit = typeof input === "string" ? input : undefined;
     const base = advanceCommand(world, key, 0n, expected);
@@ -287,6 +296,7 @@ export async function visitorFixture(
       executeWorldCommand(
         {
           ...commandRequest(provisioned, command),
+          ...(visitorSpaceId && { visitorSpaceId }),
           authorization: { ...authorization, principalId: actor.principalId },
           authorityDecision: allowDecision({
             ...target,

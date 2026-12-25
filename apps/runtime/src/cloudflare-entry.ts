@@ -90,6 +90,7 @@ import {
   forgetGoneMedia,
   freshTraceId,
   ingestionArtifactStore,
+  openedMedia,
   PostgreSqlActivations,
   PostgreSqlActorMutes,
   PostgreSqlActorProcesses,
@@ -211,6 +212,7 @@ import {
 } from "./inspector.js";
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
+import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import {
   type MediaDeskPort,
@@ -218,6 +220,7 @@ import {
   mediaDeskConfig,
   mediaDeskFetch,
   mediaDeskSigner,
+  OPEN_WITHIN_S,
   PostgreSqlMediaItems,
   PostgreSqlMediaTickets,
 } from "./media-desk.js";
@@ -264,6 +267,7 @@ import { fastForwardPreviewPair } from "./preview-fast-forward.js";
 import { gameSender } from "./private-game-media-store.js";
 import { hostedReferee } from "./private-game-referee.js";
 import { privateGamePersonalDetailsWorld } from "./private-games.js";
+import { privateWorldsPort } from "./private-worlds.js";
 import {
   type ProbeBinding,
   qualificationFailure,
@@ -347,9 +351,12 @@ import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
   callWorldOwner,
+  clockDue,
   HINT_PASS_DEADLINE_MS,
+  isWorldOnlooker,
   PostgreSqlCommandOwner,
   unwrapWorldCommandRpc,
+  WorldCatchingUpError,
   type WorldCommandInput,
   WorldOwnerUnavailableError,
   worldAuthorization,
@@ -2166,6 +2173,8 @@ export interface RuntimeEnvironment {
   readonly SAFETY_RULES?: string;
   /** The deployment's cap on what visitors may bring: "" or a JSON object; it only lowers the pack's. */
   readonly BRING_MEDIA?: string;
+  /** The MCP Apps the world includes: "" or the JSON list the deploy writes (mcp-apps.ts). */
+  readonly MCP_APPS?: string;
   /** The optional media desk: "" or `{ url, publicKey }` (docs/protocols/media-desk.md). */
   readonly MEDIA_DESK?: string;
   /** The desk's own Worker, bound by the deploy that runs it; without it the desk is fetched by URL. */
@@ -2243,6 +2252,9 @@ export interface RuntimeEnvironment {
           | "runtimeState"
           | "fetch"
           | "advanceLocalClock"
+          | "attend"
+          | "liveThrough"
+          | "mayRest"
           | "lookAround"
           | "withdrawGoneMedia"
         >
@@ -3622,12 +3634,54 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         ),
       ),
     );
+  const privateWorlds = privateWorldsPort(
+    (operation) => withHyperdrivePostgreSqlClient(connection, operation),
+    async (scope) => {
+      const stub = durableObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
+      if (stub.attend === undefined) throw new Error("the world's clock is unavailable");
+      await stub.attend(scope);
+    },
+    async (scope, context) => {
+      const route = await runtimeRouteName("space", scope);
+      unwrapWorldCommandRpc(
+        await callWorldOwner(() =>
+          durableObject(env, env.SPACE_DO, route).liveThrough!(
+            scope,
+            context,
+            currentTrace()?.traceId,
+            currentTrace()?.spanId,
+          ),
+        ),
+      );
+    },
+  );
+  /**
+   * Before a visitor's read: a private world that may have rested lives through that time first. With
+   * its owner out of reach (`ownerAway`) a world is read as it stands, unless a private one has work due.
+   */
+  const livedThrough = async (scope: RuntimeScope, context: TrustedContext, ownerAway = false) => {
+    if (scope.timelineId.startsWith("branch:")) return;
+    if (!ownerAway)
+      try {
+        const route = await runtimeRouteName("space", scope);
+        const rested = await callWorldOwner(() =>
+          durableObject(env, env.SPACE_DO, route).mayRest!(scope),
+        );
+        if (rested) await privateWorlds.arrive(scope, context);
+        return;
+      } catch (error) {
+        if (!(error instanceof WorldOwnerUnavailableError)) throw error;
+      }
+    const clock = await withCommandOwner(connection, (owner) => owner.reader.clockOwner(scope));
+    if (clock !== undefined && clockDue(clock)) await privateWorlds.arrive(scope, context);
+  };
   const worker = new RuntimeWorker(
     new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
     {
       mcp: dependencies.mcp,
       mcpStrictlyPublic,
       identityLinking: dependencies.identityLinking,
+      privateWorlds,
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       personalDetails: sharedPersonalDetailsPort(env),
       safetyRules: rules,
@@ -3638,6 +3692,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       guestMedia: async (scope, context) => guestMediaOf(await installedPolicies(scope, context)),
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
+      openedMedia: (scope, context, event) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          openedMedia(client, worldAuthorization(context), scope, event, OPEN_WITHIN_S),
+        ),
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
         // An unreadable cap lowers the level to off, as the Settings read reports it.
@@ -3645,6 +3703,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         return bringing && capBringing(bringing, cap);
       }),
       sceneConnection: async (scope, context, interest) => {
+        // The scene shows each change as it comes, so a world still catching up is no reason to wait.
+        await privateWorlds.arrive(scope, context).catch((error: unknown) => {
+          if (!(error instanceof WorldCatchingUpError)) throw error;
+        });
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {
           principalId: context.principalId,
@@ -3654,7 +3716,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           callerKind: context.callerKind,
           authentication: context.authentication,
           // The card's Talk reports what Talk will answer; the facts themselves stay at the edge.
-          ...(freeTextRefusal(context, rules) === undefined ? {} : { talkRefused: true }),
+          ...(isWorldOnlooker(context) || freeTextRefusal(context, rules) !== undefined
+            ? { talkRefused: true }
+            : {}),
         });
         const route = await runtimeRouteName("space", scope);
         const stub = durableObject(env, env.SPACE_DO, route);
@@ -4037,14 +4101,19 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         look: async (scope, context) => {
           if (!scope.timelineId.startsWith("branch:"))
             try {
-              return await lookFromOwner(env, scope, context);
+              const { look, rested } = await lookFromOwner(env, scope, context);
+              if (!rested) return look;
+              await privateWorlds.arrive(scope, context);
+              return (await lookFromOwner(env, scope, context)).look;
             } catch (error) {
               // A look only reads, so with its owner out of reach it reads PostgreSQL itself.
               if (!(error instanceof WorldOwnerUnavailableError)) throw error;
             }
           else await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.look(scope, context),
+          await livedThrough(scope, context, true);
+          return withCommandOwner(
+            env.HYPERDRIVE?.connectionString ?? "",
+            async (owner) => (await owner.lookWithState(scope, context)).look,
           );
         },
         visitorContext: async (scope, context) => {
@@ -4057,6 +4126,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         visitorMap: async (scope, context) => {
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.visitorMap(scope, context),
           );
@@ -4064,6 +4134,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         visitorEvents: async (scope, context, query) => {
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
           return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readVisitorPage(
               client,
@@ -4079,8 +4150,16 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         visitorPlot: async (scope, context, query) => {
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.visitorPlot(scope, context, query),
+          );
+        },
+        visitorLeft: async (scope, context, target) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorLeft(scope, context, target),
           );
         },
         // A shared guest plays only the live timeline it was admitted to.
@@ -4295,6 +4374,7 @@ export default {
             charge: guestMcpCharge(env),
             gazette: guestGazette(env),
             citations: guestCitations(env),
+            apps: mcpApps(env.MCP_APPS, env.ASSETS_BUCKET),
             ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
             clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
           });

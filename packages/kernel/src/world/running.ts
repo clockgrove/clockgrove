@@ -1,0 +1,2664 @@
+import {
+  decodeAttributionEnvelope,
+  decodeOpaqueId,
+  type ObjectId,
+  type SimTimeMs,
+} from "@clockgrove/contracts";
+import {
+  type CrossingRecord,
+  classifyRainChange,
+  createWorldState,
+  currentInside,
+  type DecisionTrace,
+  deriveComfort,
+  deriveEnvironmentState,
+  dueSurfaceCrossings,
+  expectedCrossings,
+  isBeliefAct,
+  isRegionCrossing,
+  lifecycleForKind,
+  type MovementRecord,
+  movementCompletionTime,
+  type NamedRandomState,
+  nextProcessTime,
+  planSurfaceCrossing,
+  planSurfaceNotices,
+  planSurfaceRainSettlement,
+  planSurfaceTraffic,
+  plantStageIndex,
+  positionAt,
+  ROUTINE_REPERTOIRE_KINDS,
+  reduceSurfaceTraffic,
+  regionsContaining,
+  removableLifecycleDead,
+  type SurfaceRainHold,
+  type SurfaceRainSettlement,
+  sameCoordinates,
+  shelterMatches,
+  surfaceRainHold,
+  type WorldEntity,
+  type WorldEvent,
+  type WorldNeeds,
+  type WorldState,
+  worldEventVersion,
+} from "@clockgrove/domain";
+import { canonicalSerialize } from "../canonical.js";
+import { createDeterministicIdSource } from "../deterministic-id.js";
+import { invalid, RefusalSignal, refusal } from "../execute/refusal.js";
+import type { HandlerOutput } from "../execute/registry.js";
+import { lifecycleScheduleId, lifecycleSuccessorId } from "../lifecycle/ids.js";
+import {
+  CONCEPTION_DECISION_KIND,
+  type ConceptionDecision,
+  type LifecyclePlan,
+  nextLifecycleTime,
+  planLifecycleAt,
+} from "../lifecycle/plan.js";
+import type { ContinuousSystem } from "../scheduler/catch-up.js";
+import {
+  cancelSchedule,
+  createScheduleQueue,
+  type ScheduledItem,
+  type ScheduleQueue,
+  upsertSchedule,
+} from "../scheduler.js";
+import { impossibleSelections } from "../selection.js";
+import {
+  type DwellPayload,
+  dwellChanges,
+  dwellHolds,
+  isDwellItem,
+  remainedPayload,
+} from "../spatial/dwell.js";
+import { crossingEvent, movementIdFor } from "../spatial/movement.js";
+import { createQuadtreeSpatialIndex } from "../spatial/quadtree.js";
+import { createGrowthSystem } from "../systems/ecology/index.js";
+import {
+  createEnvironmentRun,
+  type EnvironmentGroup,
+  type EnvironmentRun,
+} from "../systems/environment/index.js";
+import {
+  actorPosition,
+  type CapturedUtilityDecision,
+  createMovementSystem,
+  PLANNING_REQUEST_KIND,
+  type PlanningRequest,
+  planFor,
+  reachedInPlace,
+  UTILITY_SCORER,
+  UTILITY_SCORER_VERSION,
+} from "../systems/utility/index.js";
+import {
+  type RoutineSelection,
+  selectUtility,
+  type UtilityAnswer,
+  type UtilityDecisionResolution,
+  utilityAnswerAt,
+} from "../systems/utility/live.js";
+import { isProtectiveFamilyRefuge, rainProtectionOf } from "../systems/utility/score.js";
+import { createWellbeingSystem } from "../systems/wellbeing/index.js";
+import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
+import { beliefActAt } from "./belief-acts.js";
+import { FIRST_DUE_CHECK, PASSED_TIME_CHECK, PASSED_TIME_VERSION } from "./checks.js";
+import {
+  ecologyHolders,
+  ecologyRunOptions,
+  ecologyWaters,
+  integrateNeeds,
+  integrateNeedsWith,
+  plantAt,
+  waterAt,
+  wellbeingAt,
+} from "./continuous.js";
+import { handlerTypes } from "./events.js";
+import { executing, needRoom, thingsInWorld } from "./executing.js";
+import type {
+  ContainmentKernelInput,
+  WorldContext,
+  WorldContinuation,
+  WorldHandlerExtra,
+  WorldRunSpec,
+  WorldScheduledPayload,
+  WorldScheduleMutation,
+} from "./input.js";
+import { MAX_TIME } from "./limits.js";
+import { executeWorldKernel } from "./nested.js";
+import { processCommandId, processWorldIdentity } from "./processes.js";
+import { chooseRoutine, sameAction } from "./routine.js";
+import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
+import { coverChanges, leavesStart, shelterAt, startLocation, walkLocationAt } from "./shelter.js";
+import { surfaceChecked } from "./surfaces.js";
+import { active, livingActorsOf } from "./things.js";
+
+export function runWorld(
+  context: WorldContext,
+  spec: WorldRunSpec,
+): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { input } = context;
+  const startState = context.state;
+  const startRevision = startState.revision;
+  const pack = input.pack.pack;
+  const policy = pack.policy;
+  const attribution = decodeAttributionEnvelope(input.attribution);
+  const payload = spec.payload;
+  /**
+   * The object a movement or portal command moves. Its movement events come only from the command,
+   * never from the routine-movement systems, and its decision waits for the command's end.
+   */
+  const mover =
+    spec.move === undefined
+      ? undefined
+      : (context.payload as { readonly objectId?: string }).objectId;
+  const actors = livingActorsOf(startState);
+  let schedules = createScheduleQueue(input.schedules);
+  const scheduleMutations: WorldScheduleMutation[] = [];
+  const decisionDrafts: DecisionDraft<DecisionTrace | ConceptionDecision | PlanningRequest>[] = [];
+  const utilityInputs: CapturedUtilityDecision[] = [];
+  const utilityDecisions: UtilityDecisionResolution[] = [];
+  /** Simulation time each lifecycle draft/draw belongs to, for rollback to the final time. */
+  const draftTimes: bigint[] = [];
+  const lifecyclePolicy = policy.lifecycle;
+  const archetypesNow = (): Map<string, string> =>
+    new Map(current().entities.map((entity) => [entity.objectId, entity.archetypeId]));
+  const kindOfActor = (objectId: string) => {
+    const archetypeId = current().entities.find(
+      (entity) => entity.objectId === objectId,
+    )?.archetypeId;
+    const kind =
+      lifecyclePolicy === undefined || archetypeId === undefined
+        ? undefined
+        : lifecycleForKind(lifecyclePolicy, archetypeId);
+    const override = startState.successorPolicy;
+    return kind && override !== undefined
+      ? { ...kind, successorRule: override?.rule ?? null }
+      : kind;
+  };
+  /** The `lifecycle` stream state after each emitted lifecycle group (rolled back to the final time). */
+  let lifecycleRandom: NamedRandomState = input.randomState;
+  const randomLog: { time: bigint; random: NamedRandomState; dispatched?: boolean }[] = [];
+  let shelterChanged = false;
+  function shelterChanges(changing: WorldEvent, before = current()) {
+    if (
+      ![
+        "movement.started",
+        "movement.replanned",
+        "movement.completed",
+        "movement.interrupted",
+      ].includes(changing.type)
+    )
+      return undefined;
+    const data = changing.payload as unknown as {
+      objectId: ObjectId;
+      movementId?: string;
+      movement?: MovementRecord;
+    };
+    const shelter = objectsOf(before, data.objectId);
+    if (shelter?.shelter === undefined) return undefined;
+    const departing = data.movement !== undefined && leavesStart(data.movement);
+    if (data.movement !== undefined && !departing) return undefined;
+    needRoom(shelter.spaceId);
+    const after = departing
+      ? {
+          ...before,
+          entities: before.entities.filter((entity) => entity.objectId !== shelter.objectId),
+        }
+      : {
+          ...before,
+          // Budget planning runs before pending crossings are journaled; only the stopped pose
+          // matters here. The emitted movement event still goes through the validating reducer.
+          entities: before.entities.map((entity) =>
+            entity.objectId !== shelter.objectId
+              ? entity
+              : {
+                  ...entity,
+                  pose: {
+                    ...entity.pose,
+                    coordinates: positionAt(
+                      entity.movement!.segment,
+                      changing.simulationTime,
+                    ) as WorldEntity["pose"]["coordinates"],
+                  },
+                  movement: {
+                    ...entity.movement!,
+                    status: "completed" as const,
+                    endedAt: changing.simulationTime,
+                  },
+                },
+          ),
+        };
+    // A walker is placed by the cover rule at this millisecond (`walkLocationAt`): one the world
+    // time follows may come under the stopped shelter's cover, and any walker in a departing one
+    // leaves it.
+    const changes = before.entities
+      .filter(
+        (entity) =>
+          active(entity) &&
+          entity.objectId !== shelter.objectId &&
+          (entity.movement?.status === "active"
+            ? follows(entity) || entity.locationId === shelter.objectId
+            : entity.locationId === shelter.objectId ||
+              (!departing && shelterMatches(entity, objectsOf(after, shelter.objectId)!))),
+      )
+      .map((entity) => ({
+        entity,
+        locationId:
+          entity.movement?.status === "active"
+            ? walkLocationAt(
+                after,
+                entity,
+                entity.movement,
+                changing.simulationTime,
+                follows(entity),
+              )
+            : shelterAt(after, entity, entity.pose.coordinates),
+      }))
+      .filter(({ entity, locationId }) => (entity.locationId ?? null) !== locationId);
+    return { after, departing, changes, planId: data.movement?.movementId ?? data.movementId! };
+  }
+  function shelterEventCount(changing: WorldEvent, before = current()): number {
+    const plan = shelterChanges(changing, before);
+    return (
+      plan?.changes.reduce(
+        (total, { entity }) =>
+          total +
+          1 +
+          integrationEvents(entity, changing.simulationTime) +
+          (pendingPlants(changing.simulationTime).includes(entity.objectId) ? 1 : 0),
+        0,
+      ) ?? 0
+    );
+  }
+  function shelterTransition(
+    changing: WorldEvent,
+  ): { objectId: ObjectId; locationId: ObjectId | null; planId: string }[] {
+    const plan = shelterChanges(changing);
+    if (plan === undefined) return [];
+    const { changes, departing, planId } = plan;
+    for (const { entity } of changes) {
+      integrateActor(entity, changing.simulationTime);
+      if (pendingPlants(changing.simulationTime).includes(entity.objectId))
+        integratePlant(entity.objectId, changing.simulationTime);
+    }
+    if (changes.length > 0) shelterChanged = true;
+    if (departing) {
+      for (const { entity, locationId } of changes)
+        emit(
+          event("location.changed", changing.simulationTime, {
+            objectId: entity.objectId,
+            locationId: locationId as ObjectId | null,
+            planId,
+          }),
+        );
+      return [];
+    }
+    return changes.map(({ entity, locationId }) => ({
+      objectId: entity.objectId,
+      locationId: locationId as ObjectId | null,
+      planId,
+    }));
+  }
+  function current(): WorldState {
+    return context.workingState();
+  }
+  /** The rain the world holds over its schedule, which rain-driven surfaces heal under. */
+  function hold(): SurfaceRainHold | undefined {
+    return surfaceRainHold(current(), policy.environment);
+  }
+  /** Rain-driven surfaces settled where the rain in force changes; nothing when none are. */
+  function rainSettlement(
+    at: SimTimeMs,
+    changes: boolean,
+  ): { surfaces?: readonly SurfaceRainSettlement[] } {
+    if (!changes || policy.surfaces === undefined) return {};
+    const surfaces = planSurfaceRainSettlement(policy.surfaces, current(), at, policy.environment);
+    return surfaces.length === 0 ? {} : { surfaces };
+  }
+  function withTraffic(event: WorldEvent): WorldEvent {
+    if (event.type !== "movement.region-entered" || policy.surfaces === undefined) return event;
+    const notices = planSurfaceNotices(
+      policy.surfaces,
+      current(),
+      event.payload.objectId,
+      event.payload.regionId,
+      event.simulationTime,
+      policy.environment,
+    );
+    const surfaces = planSurfaceTraffic(
+      policy.surfaces,
+      current(),
+      event.payload.objectId,
+      event.payload.regionId,
+      event.simulationTime,
+      policy.environment,
+    );
+    if (surfaces.length === 0 && notices.length === 0) return event;
+    return {
+      ...event,
+      payload: {
+        ...event.payload,
+        ...(surfaces.length === 0 ? {} : { surfaces }),
+        ...(notices.length === 0 ? {} : { notices }),
+      },
+    };
+  }
+  function emit(planned: WorldEvent, reconcileShelter = true): void {
+    const event = withTraffic(planned);
+    if (
+      context.eventCount() >= payload.maxEvents ||
+      current().revision > BigInt(Number.MAX_SAFE_INTEGER)
+    )
+      throw new RangeError("event adoption budget or deterministic index exhausted");
+    const affected = reconcileShelter ? shelterTransition(event) : [];
+    if (executing.surfaceStates !== undefined && surfaceChecked(event.type)) {
+      const before = current();
+      executing.surfaceStates.set(before.revision, before);
+    }
+    context.emit(event);
+    for (const change of affected) {
+      emit({ ...event, type: "location.changed", payload: change } as WorldEvent);
+    }
+    // Entries, exits, remains, deaths and retirements keep the keyed dwell schedules current.
+    for (const change of dwellChanges(schedules, current(), event)) {
+      scheduleMutations.push(change as WorldScheduleMutation);
+      if (change.kind === "cancel") schedules = cancelSchedule(schedules, change.scheduleId);
+      else {
+        schedules = upsertSchedule(schedules, change.item);
+        if (armedDue === undefined || change.dueAt < armedDue) armedDue = change.dueAt;
+      }
+    }
+  }
+  /** The earliest dwell armed since the last engine drain; a drain past it must restart there. */
+  let armedDue: SimTimeMs | undefined;
+  /**
+   * Emits the dwells due at or before `at` (after every other event at their time): a
+   * `movement.region-remained` when the object is still inside, else just the cancellation.
+   * Returns false, leaving the rest queued, when the event budget is spent.
+   */
+  function fireDwells(at: SimTimeMs): boolean {
+    for (const item of schedules.filter((entry) => isDwellItem(entry) && entry.dueAt <= at)) {
+      const dwell = item.payload as DwellPayload;
+      if (dwellHolds(current(), dwell, item.dueAt)) {
+        if (context.eventCount() >= payload.maxEvents) return false;
+        emit(event("movement.region-remained", item.dueAt, remainedPayload(dwell)));
+      } else {
+        schedules = cancelSchedule(schedules, item.id);
+        scheduleMutations.push(Object.freeze({ kind: "cancel", scheduleId: item.id }));
+      }
+    }
+    return true;
+  }
+  const processesAt = (at: SimTimeMs) =>
+    (policy.processes ?? [])
+      .filter(
+        (process) =>
+          current().processes?.find((entry) => entry.processId === process.id)?.nextAt === at,
+      )
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  function firePromises(at: SimTimeMs): boolean {
+    for (const promise of current().promises ?? []) {
+      if (promise.deadline > at) continue;
+      if (context.eventCount() >= payload.maxEvents) return false;
+      emit(event("social.promise-expired", promise.deadline, promise));
+    }
+    return true;
+  }
+  function fireProcesses(at: SimTimeMs): boolean {
+    const due = processesAt(at);
+    if (due.length === 0) return true;
+    // Reserve the whole instant, including a possible transfer per occurrence and settled weather.
+    const size = due.length * 2 + pendingWater(at).length;
+    if (context.eventCount() + size > payload.maxEvents) {
+      if (context.eventCount() === 0) invalid("payload.maxEvents");
+      return false;
+    }
+    integrateWaters(at);
+    const { continuation: _continuation, ...baseInput } = input;
+    for (const process of due) {
+      const trial = createWorldState({ ...current(), simulationTime: at });
+      const commandId = processCommandId(trial, process.id, at);
+      const processAttribution = {
+        principalId: process.principalId,
+        effectiveActorId: `process:${process.id}`,
+        causalRootActionId: attribution.causalRootActionId,
+        immediateCauseId: commandId,
+        authorityDecisionId: attribution.authorityDecisionId,
+      };
+      const { authorityDecisionId: _authority, ...intent } = processAttribution;
+      const nested = executeWorldKernel({
+        ...baseInput,
+        simulationTime: at,
+        partition: { ...input.partition, revision: trial.revision, state: trial },
+        schedules,
+        attribution: processAttribution,
+        input: {
+          kind: "command",
+          command: {
+            ...context.command,
+            commandId,
+            expected: { partitionRevision: trial.revision },
+            simulationTime: at,
+            attribution: intent,
+            type: process.command.type,
+            payload: process.command.payload,
+          },
+        },
+        ids: createDeterministicIdSource({ commandId, eventIndex: 0, randomStream: "process" }),
+      } as ContainmentKernelInput);
+      executing.processVerdicts?.set(commandId, {
+        scope: processWorldIdentity(trial),
+        revision: trial.revision,
+        at,
+        payload: canonicalSerialize(process.command.payload),
+        refusal: nested.ok ? undefined : nested.error,
+      });
+      emit({
+        ...event("process.command-attempted", at, {
+          processId: process.id,
+          commandId,
+          nextAt: nextProcessTime(process, at),
+          refusal: nested.ok ? null : nested.error,
+        }),
+        attribution: processAttribution,
+      });
+      if (nested.ok) for (const inner of nested.result.events) emit(inner);
+    }
+    return true;
+  }
+  function fireSurface(at: SimTimeMs): boolean {
+    const surfaces = policy.surfaces;
+    const state = current().surfaces;
+    const due =
+      surfaces === undefined || state === undefined
+        ? null
+        : dueSurfaceCrossings(surfaces, state, policy.environment, hold());
+    if (surfaces === undefined || state === undefined || due === null || due.time !== at)
+      return true;
+    if (context.eventCount() + due.crossings.length > payload.maxEvents) {
+      if (context.eventCount() === 0) invalid("payload.maxEvents");
+      return false;
+    }
+    const planned = due.crossings.map((c) =>
+      planSurfaceCrossing(surfaces, state, c.zoneId, c.channel, at, policy.environment, hold()),
+    );
+    for (const crossing of planned) emit(event("surface.band-crossed", at, crossing));
+    return true;
+  }
+  function event<T extends WorldEvent["type"]>(
+    type: T,
+    time: SimTimeMs,
+    data: Extract<WorldEvent, { type: T }>["payload"],
+  ): WorldEvent {
+    const state = current();
+    return {
+      schemaVersion: worldEventVersion(type),
+      tenantId: state.tenantId,
+      worldId: state.worldId,
+      timelineId: state.timelineId,
+      partitionId: state.partitionId,
+      simulationTime: time,
+      attribution,
+      policyVersions: input.policies.policyVersions,
+      type,
+      payload: data,
+    } as WorldEvent;
+  }
+  function integrate(actor: WorldEntity, through: SimTimeMs): void {
+    const needs = integrateNeeds(current(), actor, through, policy);
+    if (needs !== undefined && canonicalSerialize(needs) !== canonicalSerialize(actor.needs))
+      emit(event("needs.changed", through, { objectId: actor.objectId, ...needs }));
+  }
+  /**
+   * Wellbeing (RW-0108a) is integrated wherever needs are: one wellbeing system per needs actor,
+   * the same arithmetic the engine integrates, journaled as `wellbeing.integrated`.
+   */
+  const wellbeingPolicy = policy.wellbeing;
+  const perActor = wellbeingPolicy === undefined ? 1 : 2;
+  const wellbeingSystems = new Map<string, ContinuousSystem>();
+  function wellbeingSystemFor(objectId: ObjectId): ContinuousSystem | undefined {
+    if (policy.environment === undefined || wellbeingPolicy === undefined) return undefined;
+    let system = wellbeingSystems.get(objectId);
+    if (system === undefined) {
+      system = createWellbeingSystem({
+        objectId,
+        environment: policy.environment,
+        wellbeing: wellbeingPolicy,
+        decisionIntervalMs: policy.decisionIntervalMs,
+        integrate: (needs, protection, rain, through) =>
+          integrateNeedsWith(needs, protection, rain, through, policy),
+      });
+      wellbeingSystems.set(objectId, system);
+    }
+    return system;
+  }
+  /** An actor's thirst and health integrated through `through`; no events. */
+  function wellbeingThrough(actor: WorldEntity, through: SimTimeMs) {
+    return wellbeingAt(current(), actor, through, wellbeingSystemFor(actor.objectId));
+  }
+  /** Needs, then wellbeing, integrated through `through` (each only when it changes). */
+  function integrateActor(actor: WorldEntity, through: SimTimeMs): void {
+    const entity =
+      current().entities.find((candidate) => candidate.objectId === actor.objectId) ?? actor;
+    const next = wellbeingThrough(entity, through);
+    integrate(entity, through);
+    const entry = current().wellbeing?.entries.find(
+      (candidate) => candidate.objectId === actor.objectId,
+    );
+    if (next !== undefined && entry !== undefined && entry.integratedAt !== through)
+      emit(
+        event("wellbeing.integrated", through, {
+          objectId: actor.objectId,
+          ...next,
+          integratedAt: through,
+        }),
+      );
+  }
+  /** Events one integration of this actor through `through` would journal. */
+  function integrationEvents(actor: WorldEntity, through: SimTimeMs): number {
+    const needs = integrateNeeds(current(), actor, through, policy);
+    const needsEvent =
+      needs !== undefined && canonicalSerialize(needs) !== canonicalSerialize(actor.needs) ? 1 : 0;
+    const entry = current().wellbeing?.entries.find(
+      (candidate) => candidate.objectId === actor.objectId,
+    );
+    return needsEvent + (entry !== undefined && entry.integratedAt !== through ? 1 : 0);
+  }
+  /**
+   * Plants (RW-0107b) are integrated wherever the needs actors are. Their growth system calls the
+   * same `integrateNeedsWith` through the injected integrator; there is no second wetness formula.
+   */
+  const ecologyPolicy = policy.ecology;
+  const waterTotal = ecologyPolicy?.waterHolders?.length ?? 0;
+  const plantTotal = (ecologyPolicy?.plants.length ?? 0) + waterTotal;
+  const growthSystems = new Map<string, ContinuousSystem>();
+  if (ecologyPolicy !== undefined && policy.environment !== undefined)
+    for (const plant of ecologyPolicy.plants)
+      growthSystems.set(
+        plant.objectId,
+        createGrowthSystem({
+          plant,
+          environment: policy.environment,
+          integrate: (needs, protection, rain, through) =>
+            integrateNeedsWith(needs, protection, rain, through, policy),
+        }),
+      );
+  /** The plants that a journaled integration through `through` would change. */
+  function pendingPlants(through: SimTimeMs): readonly string[] {
+    const state = current();
+    return (state.ecology?.plants ?? [])
+      .filter((entry) => {
+        const entity = state.entities.find((candidate) => candidate.objectId === entry.objectId);
+        return entity !== undefined && active(entity) && entry.integratedAt < through;
+      })
+      .map((entry) => entry.objectId);
+  }
+  function integratePlant(objectId: string, through: SimTimeMs): void {
+    const next = plantAt(current(), objectId, through, growthSystems.get(objectId));
+    if (next === undefined) return;
+    emit(
+      event("growth.integrated", through, {
+        objectId: objectId as ObjectId,
+        ...next,
+        integratedAt: through,
+      }),
+    );
+  }
+  function integratePlants(through: SimTimeMs, includeWater = true): void {
+    if (includeWater) integrateWaters(through);
+    for (const objectId of pendingPlants(through)) integratePlant(objectId, through);
+  }
+  function pendingWater(through: SimTimeMs): readonly string[] {
+    return (current().ecology?.waterHolders ?? [])
+      .filter((entry) => entry.integratedAt < through)
+      .map((entry) => entry.objectId)
+      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  }
+  function integrateWater(objectId: string, through: SimTimeMs): void {
+    const next = waterAt(current(), objectId, through, policy);
+    if (next !== undefined) emit(event("resource.weather-integrated", through, next));
+  }
+  function integrateWaters(through: SimTimeMs): void {
+    for (const id of pendingWater(through)) integrateWater(id, through);
+  }
+  function currentActorOf(objectId: ObjectId): WorldEntity {
+    const found = current().entities.find((entity) => entity.objectId === objectId);
+    if (found === undefined) throw new RangeError("scheduled actor disappeared");
+    return found;
+  }
+  /** Whether the moving command's mover has died in the time it passed. */
+  function moverDied(): boolean {
+    if (mover === undefined) return false;
+    const entity = current().entities.find((candidate) => candidate.objectId === mover);
+    return entity?.lifecycle?.status === "dead";
+  }
+  function reschedule(item: ScheduledItem<WorldScheduledPayload>, dueAt: SimTimeMs): void {
+    const next = Object.freeze({
+      ...item,
+      dueAt,
+      payload: Object.freeze({ ...item.payload }),
+      idempotencyKey: `${item.id}:${dueAt}`,
+    });
+    schedules = upsertSchedule(schedules, next);
+    scheduleMutations.push(
+      Object.freeze({
+        kind: "upsert",
+        scheduleId: next.id,
+        dueAt: next.dueAt,
+        payload: next.payload,
+        item: next,
+      }),
+    );
+  }
+  /**
+   * Utility decisions (RW-0108b): scoring, routine movement plans, arrivals. Everything below is
+   * inert without a `utility` policy, so outputs without it are unchanged.
+   */
+  const utilityPolicy = policy.utility;
+  const objectsOf = (state: WorldState, objectId: string): WorldEntity | undefined =>
+    state.entities.find((candidate) => candidate.objectId === objectId);
+  type Derived = ReturnType<typeof deriveComfort>;
+  interface ArrivalPlan {
+    readonly consume?: {
+      readonly holder: string;
+      readonly kind: "food" | "water";
+      readonly quantity: number;
+    };
+    readonly relieve?: { readonly need: "hunger" | "thirst"; readonly value: number };
+    readonly location?: string | null;
+    readonly comfort?: Derived;
+    /** The act on a belief the actor came to do (`beliefActAt`): one event, whatever comes of it. */
+    readonly acts?: true;
+  }
+  const arrivalEventCount = (plan: ArrivalPlan): number =>
+    (plan.location === undefined ? 0 : 1) +
+    (plan.acts === undefined ? 0 : 1) +
+    (plan.consume === undefined ? 0 : 2) +
+    (plan.comfort === undefined ? 0 : 1);
+  /**
+   * The arrival effects at a target for an actor whose needs are integrated in `state`. A move
+   * (`moved`: completed, or a walk stopped at the target) ends in the shelter standing at the
+   * target, if any; an actor that was already standing there enters only the shelter it sought.
+   */
+  function arrivalPlan(
+    state: WorldState,
+    actor: WorldEntity,
+    targetId: string | undefined,
+    baseline: Derived["comfort"] | undefined,
+    held: ReadonlyMap<string, number>,
+    moved: boolean,
+    selectedKind: string | undefined = actor.selectedAction?.kind,
+    allocation?: number,
+  ): ArrivalPlan {
+    const target = targetId === undefined ? undefined : objectsOf(state, targetId);
+    const entry = state.wellbeing?.entries.find(
+      (candidate) => candidate.objectId === actor.objectId,
+    );
+    const needs = actor.needs;
+    const environmentPolicy = policy.environment;
+    if (
+      utilityPolicy === undefined ||
+      target === undefined ||
+      !active(target) ||
+      needs === undefined ||
+      entry === undefined ||
+      environmentPolicy === undefined ||
+      wellbeingPolicy === undefined
+    )
+      return {};
+    const was = actor.locationId ?? null;
+    const location =
+      selectedKind === "return-den" &&
+      isProtectiveFamilyRefuge(policy, actor, target, target.pose.coordinates)
+        ? target.objectId
+        : moved
+          ? shelterAt(state, actor, target.pose.coordinates, target.objectId)
+          : shelterMatches(actor, target)
+            ? target.objectId
+            : was;
+    const located = location === was ? {} : { location };
+    if (isBeliefAct(selectedKind)) return { ...located, acts: true };
+    const resource = target.resource;
+    if (
+      !ROUTINE_REPERTOIRE_KINDS.some((kind) => kind === selectedKind) &&
+      resource !== undefined &&
+      (resource.kind === "food" || resource.kind === "water")
+    ) {
+      const available = held.get(target.objectId) ?? resource.quantity;
+      const quantity = Math.min(utilityPolicy.biteQuantity, available, allocation ?? available);
+      if (quantity <= 0) return located;
+      const food = resource.kind === "food";
+      const current = food ? needs.hunger : entry.thirst;
+      const drop =
+        BigInt(quantity) *
+        BigInt(food ? utilityPolicy.hungerReliefPerUnit : utilityPolicy.thirstReliefPerUnit);
+      const value = drop >= BigInt(current) ? 0 : current - Number(drop);
+      const derived = deriveComfort(environmentPolicy, wellbeingPolicy, {
+        hunger: food ? value : needs.hunger,
+        thirst: food ? entry.thirst : value,
+        wetness: needs.wetness,
+      });
+      return {
+        ...located,
+        consume: { holder: target.objectId, kind: resource.kind, quantity },
+        relieve: { need: food ? "hunger" : "thirst", value },
+        ...(derived.comfort === (baseline ?? entry.comfort) ? {} : { comfort: derived }),
+      };
+    }
+    return located;
+  }
+  /** A copy of the state with one actor's needs and wellbeing integrated through `through`. */
+  function viewAt(objectId: string, through: SimTimeMs): WorldState {
+    const state = current();
+    const actor = objectsOf(state, objectId);
+    if (actor === undefined) throw new RangeError("view of an unknown actor");
+    const needs = integrateNeeds(state, actor, through, policy) ?? actor.needs;
+    const extra = wellbeingThrough(actor, through);
+    return {
+      ...state,
+      entities: state.entities.map((entity) =>
+        entity.objectId === objectId ? { ...entity, needs } : entity,
+      ),
+      ...(state.wellbeing === undefined || extra === undefined
+        ? {}
+        : {
+            wellbeing: {
+              ...state.wellbeing,
+              entries: state.wellbeing.entries.map((entry) =>
+                entry.objectId === objectId ? { ...entry, ...extra, integratedAt: through } : entry,
+              ),
+            },
+          }),
+    } as unknown as WorldState;
+  }
+  /**
+   * Whether the world time follows an object's walk past its command's events (its cover changes,
+   * arrival and crossings): a needs actor under a utility policy.
+   */
+  const follows = (actor: WorldEntity): boolean =>
+    utilityPolicy !== undefined && actor.needs !== undefined;
+  /** Where a walking actor's location changes under declared covers at exactly `at`, if it does. */
+  function coverChangeAt(
+    state: WorldState,
+    objectId: string,
+    at: bigint,
+  ): string | null | undefined {
+    const actor = objectsOf(state, objectId);
+    const movement = actor?.movement;
+    if (actor === undefined || movement === undefined || movement.status !== "active")
+      return undefined;
+    const change = coverChanges(state, actor, movement, at - 1n, follows(actor))[0];
+    return change?.time === at ? change.locationId : undefined;
+  }
+  function pendingCrossings(movement: MovementRecord, upTo: bigint) {
+    return expectedCrossings(movement, startState.spatialRegions ?? [])
+      .slice(movement.emitted.length)
+      .filter((crossing) => crossing.time <= upTo);
+  }
+  function emitCrossings(
+    objectId: string,
+    movementId: string,
+    crossings: readonly CrossingRecord[],
+  ): void {
+    for (const crossing of crossings) {
+      const [type, payload] = crossingEvent(objectId, movementId, crossing);
+      emit(event(type as never, crossing.time as SimTimeMs, payload as never));
+    }
+  }
+  /**
+   * The plan a movement `world.advance` completes belongs to: the decision plan that started or
+   * replanned it when its id is the one that decision's dispatch derives (`movementIdFor` of the
+   * actor's decision command at the movement's start), else the movement itself, which a moving
+   * command started and the world time finished.
+   */
+  function completedPlanId(objectId: string, movement: MovementRecord): string {
+    const start = movement.segment.startTime as SimTimeMs;
+    const item = decisionsOf(schedules).find((entry) => entry.payload.objectId === objectId);
+    if (item !== undefined) {
+      const decision = dispatchWorldDecision({
+        ...item,
+        dueAt: start,
+        idempotencyKey: `${item.id}:${start}`,
+      });
+      if (movementIdFor(decision.commandId) === movement.movementId)
+        return `plan:${objectId}@${start}`;
+    }
+    return movement.movementId;
+  }
+  /** The inventory arrivals and decisions observe after this time's water integration. */
+  function waterViewAt(state: WorldState, through: SimTimeMs): WorldState {
+    const pending = pendingWater(through);
+    if (pending.length === 0) return state;
+    const changes = new Map(pending.map((id) => [id, waterAt(current(), id, through, policy)!]));
+    return {
+      ...state,
+      entities: state.entities.map((entity) => {
+        const change = changes.get(entity.objectId);
+        return change === undefined || entity.resource === undefined
+          ? entity
+          : {
+              ...entity,
+              resource: {
+                ...entity.resource,
+                quantity: entity.resource.quantity + change.collected - change.evaporated,
+              },
+            };
+      }),
+    };
+  }
+  /** Actors that arrived in the current group and consumed nothing. */
+  const unserved = new Set<string>();
+  /**
+   * Brings forward the queued decision of each actor whose selected action stopped being possible
+   * (`impossibleSelections`). True when a decision other than the mover's moved: the drain over the
+   * old queue must then run again.
+   */
+  function redecideImpossible(
+    at: SimTimeMs,
+    justDecided: ReadonlySet<string> = new Set(),
+  ): boolean {
+    let again = false;
+    for (const objectId of impossibleSelections(current(), unserved, {
+      policy,
+      time: at,
+      learned: input.learnedCognition,
+    })) {
+      const queued = decisionsOf(schedules).find(
+        (candidate) => candidate.payload.objectId === objectId,
+      );
+      // A decision that has just been dispatched at `at` is never brought back to `at`: it decided
+      // from this very state, so deciding again would only repeat it.
+      if (queued === undefined || queued.dueAt <= at || justDecided.has(objectId)) continue;
+      reschedule(queued, at);
+      if (objectId !== mover) again = true;
+    }
+    return again;
+  }
+  /** The immediate-or-completed (`moved`) arrival effects, journaled from the live state. */
+  function emitArrival(
+    objectId: string,
+    planId: string,
+    at: SimTimeMs,
+    moved: boolean,
+    allocation?: number,
+  ): void {
+    const actor = objectsOf(current(), objectId);
+    if (actor === undefined) throw new RangeError("arriving actor disappeared");
+    const plan = arrivalPlan(
+      current(),
+      actor,
+      actor.selectedAction?.targetObjectId,
+      undefined,
+      new Map(),
+      moved,
+      undefined,
+      allocation,
+    );
+    if (moved && plan.consume === undefined) unserved.add(objectId);
+    if (plan.location !== undefined)
+      emit(
+        event("location.changed", at, {
+          objectId: objectId as ObjectId,
+          locationId: plan.location as ObjectId | null,
+          planId,
+        }),
+      );
+    if (plan.acts)
+      emit(
+        event(
+          "belief.acted",
+          at,
+          beliefActAt(current(), currentActorOf(objectId as ObjectId), planId, input.outOfReach),
+        ),
+      );
+    if (plan.consume !== undefined && plan.relieve !== undefined) {
+      emit(
+        event("resource.consumed", at, {
+          objectId: plan.consume.holder as ObjectId,
+          kind: plan.consume.kind,
+          quantity: plan.consume.quantity,
+          consumerId: objectId as ObjectId,
+        } as never),
+      );
+      emit(
+        event("needs.relieved", at, {
+          objectId: objectId as ObjectId,
+          need: plan.relieve.need,
+          sourceObjectId: plan.consume.holder as ObjectId,
+          quantity: plan.consume.quantity,
+          value: plan.relieve.value,
+          planId,
+        }),
+      );
+    }
+    if (plan.comfort !== undefined)
+      emit(
+        event("comfort.changed", at, {
+          objectId: objectId as ObjectId,
+          comfort: plan.comfort.comfort,
+          causes: plan.comfort.causes,
+        }),
+      );
+  }
+  type DecisionStep =
+    | {
+        readonly kind: "crossings";
+        readonly movementId: string;
+        readonly crossings: readonly CrossingRecord[];
+      }
+    | {
+        readonly kind: "interrupt";
+        readonly movementId: string;
+        readonly position: readonly bigint[];
+      }
+    | {
+        readonly kind: "replan";
+        readonly priorMovementId: string;
+        readonly position: readonly bigint[];
+        readonly record: MovementRecord;
+      }
+    | { readonly kind: "unlocate" }
+    | { readonly kind: "locate"; readonly locationId: string | null }
+    | { readonly kind: "start"; readonly record: MovementRecord }
+    | { readonly kind: "arrive"; readonly events: number; readonly walked: boolean };
+  interface DecisionPlan {
+    readonly steps: readonly DecisionStep[];
+    readonly links: readonly string[];
+  }
+  /** What a selected action does to the actor's routine movement at `t` (pure). */
+  function planDecision(
+    state: WorldState,
+    actor: WorldEntity,
+    selected: { readonly kind: string; readonly targetObjectId?: string },
+    target: WorldEntity | undefined,
+    priorAction: { readonly kind: string; readonly targetObjectId?: string } | undefined,
+    t: SimTimeMs,
+    commandId: string,
+  ): DecisionPlan {
+    if (utilityPolicy === undefined) throw new RangeError("decision plan without a utility policy");
+    const steps: DecisionStep[] = [];
+    const links: string[] = [];
+    const prior = actor.movement?.status === "active" ? actor.movement : undefined;
+    let stopped: MovementRecord | undefined = prior;
+    const stopPrior = (): void => {
+      if (prior === undefined) return;
+      const crossings = pendingCrossings(prior, t);
+      if (crossings.length > 0)
+        steps.push({ kind: "crossings", movementId: prior.movementId, crossings });
+      stopped = { ...prior, emitted: [...prior.emitted, ...crossings] };
+    };
+    if (target === undefined) {
+      if (prior !== undefined) {
+        stopPrior();
+        const position = positionAt(prior.segment, t);
+        steps.push({ kind: "interrupt", movementId: prior.movementId, position });
+        // Where a stopped walk stands, the actor is in the shelter standing there, or on open ground.
+        const locationId = shelterAt(state, actor, position);
+        if (locationId !== (actor.locationId ?? null)) steps.push({ kind: "locate", locationId });
+      }
+      return { steps, links };
+    }
+    if (
+      prior !== undefined &&
+      priorAction?.kind === selected.kind &&
+      priorAction.targetObjectId === selected.targetObjectId
+    )
+      return { steps, links };
+    const planId = `plan:${actor.objectId}@${t}`;
+    const position = actorPosition(actor, t);
+    // An act on a belief is done once where it is done: done again on the same belief revision, it
+    // could only come out the same way.
+    if (
+      isBeliefAct(selected.kind) &&
+      prior === undefined &&
+      sameAction(selected, priorAction) &&
+      sameCoordinates(position, target.pose.coordinates)
+    )
+      return { steps, links };
+    if (
+      reachedInPlace(
+        actor,
+        selected.kind,
+        target,
+        position,
+        selected.kind === "return-den" && isProtectiveFamilyRefuge(policy, actor, target, position),
+      )
+    ) {
+      if (prior !== undefined) {
+        stopPrior();
+        steps.push({
+          kind: "interrupt",
+          movementId: prior.movementId,
+          position: positionAt(prior.segment, t),
+        });
+      }
+      // A walk stopped at the target ends there as a completed one would.
+      const walked = prior !== undefined;
+      const live = arrivalPlan(
+        state,
+        actor,
+        target.objectId,
+        undefined,
+        new Map(),
+        walked,
+        selected.kind,
+      );
+      steps.push({ kind: "arrive", events: arrivalEventCount(live), walked });
+      links.push(planId);
+      return { steps, links };
+    }
+    links.push(planId);
+    if (prior !== undefined) {
+      stopPrior();
+      const flushed = stopped as MovementRecord;
+      const exitedAtStart = [
+        ...new Set(
+          flushed.emitted
+            .filter(isRegionCrossing)
+            .filter((crossing) => crossing.kind === "exited" && crossing.time === t)
+            .map((crossing) => crossing.regionId),
+        ),
+      ].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+      const record = planFor(
+        state,
+        actor,
+        target,
+        position,
+        utilityPolicy.unitsPerSecond,
+        t,
+        commandId,
+        {
+          priorMovementId: prior.movementId,
+          initialInside: currentInside(flushed),
+          exitedAtStart,
+        },
+      );
+      if (record === undefined) throw new RangeError("selected seek is not plannable");
+      // The actor is where the walk's first millisecond puts it: under a declared cover it stays in
+      // (or enters) that shelter, and the world time moves it where the walk crosses a cover's
+      // boundary; otherwise it leaves its shelter as it sets out.
+      const setOut = startLocation(state, actor, record, true);
+      if (setOut !== undefined) steps.push({ kind: "locate", locationId: setOut });
+      steps.push({ kind: "replan", priorMovementId: prior.movementId, position, record });
+      links.push(record.movementId);
+      const first = pendingCrossings(record, t);
+      if (first.length > 0)
+        steps.push({ kind: "crossings", movementId: record.movementId, crossings: first });
+      return { steps, links };
+    }
+    const record = planFor(
+      state,
+      actor,
+      target,
+      actor.pose.coordinates,
+      utilityPolicy.unitsPerSecond,
+      t,
+      commandId,
+      {
+        initialInside: regionsContaining(
+          startState.spatialRegions ?? [],
+          actor.pose.frameId,
+          actor.pose.frameVersion,
+          actor.pose.coordinates,
+        ),
+        exitedAtStart: [],
+      },
+    );
+    if (record === undefined) throw new RangeError("selected seek is not plannable");
+    // A move off the spot leaves the shelter it is in as it sets out; under a declared cover it
+    // stays in (or enters) that shelter, and leaves where the walk crosses the cover's boundary.
+    const setOut = startLocation(state, actor, record, true);
+    if (setOut !== undefined) steps.push({ kind: "locate", locationId: setOut });
+    steps.push({ kind: "start", record });
+    links.push(record.movementId);
+    const first = pendingCrossings(record, t);
+    if (first.length > 0)
+      steps.push({ kind: "crossings", movementId: record.movementId, crossings: first });
+    return { steps, links };
+  }
+  const stepEvents = (steps: readonly DecisionStep[]): number =>
+    steps.reduce(
+      (total, step) =>
+        total +
+        (step.kind === "crossings"
+          ? step.crossings.length
+          : step.kind === "arrive"
+            ? step.events
+            : 1),
+      0,
+    );
+  function executePlan(objectId: string, plan: DecisionPlan, t: SimTimeMs): void {
+    const planId = `plan:${objectId}@${t}`;
+    for (const step of plan.steps) {
+      if (step.kind === "crossings") emitCrossings(objectId, step.movementId, step.crossings);
+      else if (step.kind === "interrupt")
+        emit(
+          event("movement.interrupted", t, {
+            objectId: objectId as ObjectId,
+            movementId: step.movementId,
+            position: step.position,
+          } as never),
+        );
+      else if (step.kind === "replan")
+        emit(
+          event("movement.replanned", t, {
+            objectId: objectId as ObjectId,
+            priorMovementId: step.priorMovementId,
+            position: step.position,
+            movement: step.record,
+          } as never),
+        );
+      else if (step.kind === "unlocate" || step.kind === "locate")
+        emit(
+          event("location.changed", t, {
+            objectId: objectId as ObjectId,
+            locationId: (step.kind === "locate" ? step.locationId : null) as ObjectId | null,
+            planId,
+          }),
+        );
+      else if (step.kind === "start")
+        emit(
+          event("movement.started", t, {
+            objectId: objectId as ObjectId,
+            movement: step.record,
+          } as never),
+        );
+      else emitArrival(objectId, planId, t, step.walked);
+    }
+  }
+  /** Re-seeds the engine states of the given (journaled) actors and re-registers the movers. */
+  function refreshRun(target: EnvironmentRun, ids: readonly string[]): void {
+    const state = current();
+    target.reseed({
+      actors: ids.map((objectId) => {
+        const actor = objectsOf(state, objectId) as WorldEntity;
+        const extra = wellbeingThrough(actor, state.simulationTime);
+        return {
+          objectId,
+          needs: integrateNeeds(state, actor, state.simulationTime, policy) as WorldNeeds,
+          protection: rainProtectionOf(state, actor),
+          ...(extra === undefined ? {} : { wellbeing: extra }),
+        };
+      }),
+      rainIntensity: state.weather.rainIntensity,
+      nextWeatherBoundary: state.environment?.nextWeatherBoundary ?? (MAX_TIME as SimTimeMs),
+      // A decision or arrival may change the next spoilage or collection threshold.
+      ...(ecologyPolicy === undefined
+        ? {}
+        : { holders: ecologyHolders(state, ecologyPolicy), waterHolders: ecologyWaters(state) }),
+    });
+    target.setMovers(
+      state.entities
+        .filter(
+          (entity) =>
+            entity.needs !== undefined &&
+            entity.movement?.status === "active" &&
+            entity.objectId !== mover,
+        )
+        .map((entity) => ({
+          objectId: entity.objectId,
+          system: createMovementSystem(
+            entity.objectId,
+            entity.movement as MovementRecord,
+            state.spatialRegions ?? [],
+            coverChanges(
+              state,
+              entity,
+              entity.movement as MovementRecord,
+              state.simulationTime,
+              follows(entity),
+            ).map((change) => change.time),
+          ),
+        })),
+    );
+  }
+  /** Actors that completed a movement in the group just emitted. */
+  let arrivedActors: readonly string[] = [];
+  /** Whether a spoiling stage emptied a crop in the current group. */
+  let cropSpoiled = false;
+  let complete = true;
+  let stage: WorldContinuation["stage"] = "scheduled";
+  const environment = policy.environment;
+  /**
+   * Environment boundaries and exposure crossings come from the RW-0106 engine, one leg between
+   * decision due times at a time. A time group is emitted whole or not at all, so every stopping
+   * point leaves the environment record agreeing with the policy at the simulation time.
+   */
+  let timeline: EnvironmentRun | undefined;
+  /**
+   * A run built from the working state at its simulation time. Building from any state at any
+   * position equals resuming, so the run is rebuilt after a lifecycle change (death or birth).
+   */
+  function buildRun(): EnvironmentRun {
+    const begin = current();
+    const position = begin.simulationTime;
+    const record = begin.environment;
+    if (environment !== undefined && record === undefined)
+      throw new RangeError("environment policy without a state record");
+    const built = createEnvironmentRun({
+      ...(environment === undefined ? {} : { policy: environment }),
+      ...(wellbeingPolicy === undefined
+        ? {}
+        : {
+            wellbeing: {
+              policy: wellbeingPolicy,
+              decisionIntervalMs: policy.decisionIntervalMs,
+              ...(lifecyclePolicy === undefined
+                ? {}
+                : { deathHealth: (objectId: string) => kindOfActor(objectId)?.deathHealth }),
+            },
+          }),
+      actors:
+        environment === undefined
+          ? []
+          : livingActorsOf(begin).map((actor) => {
+              const needs = integrateNeeds(begin, actor, position, policy) as WorldNeeds;
+              const extra = wellbeingThrough(actor, position);
+              return {
+                objectId: actor.objectId,
+                needs,
+                protection: rainProtectionOf(begin, actor),
+                ...(extra === undefined ? {} : { wellbeing: extra }),
+              };
+            }),
+      position,
+      rainIntensity: begin.weather.rainIntensity,
+      nextWeatherBoundary: record?.nextWeatherBoundary ?? (MAX_TIME as SimTimeMs),
+      integrate: (needs, protection, rain, through) =>
+        integrateNeedsWith(needs, protection, rain, through, policy),
+      ...(ecologyPolicy === undefined ? {} : { ecology: ecologyRunOptions(begin, ecologyPolicy) }),
+    });
+    if (utilityPolicy !== undefined) refreshRun(built, []);
+    return built;
+  }
+  if (spec.type === "world.advance") timeline = buildRun();
+  /** Records one decision draft with the simulation time it belongs to. */
+  function pushDraft(
+    draft: DecisionDraft<DecisionTrace | ConceptionDecision | PlanningRequest>,
+    time: bigint,
+  ): void {
+    decisionDrafts.push(draft);
+    draftTimes.push(time);
+  }
+  /** The lifecycle actions of a group, planned once per group (pure; commits nothing). */
+  const sizeOfLifecycle = (plan: LifecyclePlan, at: bigint): number => {
+    let total = 0;
+    for (const action of plan.actions) {
+      total += 1;
+      if (action.kind !== "died") continue;
+      if (kindOfActor(action.objectId)?.successorRule != null) total += 1;
+      const movement = objectsOf(current(), action.objectId)?.movement;
+      const crossings =
+        movement !== undefined && movement.status === "active"
+          ? pendingCrossings(movement, at)
+          : [];
+      // Terminal interruptions do not reconcile shelter arrivals before the following death.
+      if (movement !== undefined && movement.status === "active") total += crossings.length + 1;
+      if (carriesAtDeath(action.objectId, crossings)) total += 1;
+    }
+    return total;
+  };
+  /** Whether a dying actor still carries matter once its pending crossings' traffic applies. */
+  function carriesAtDeath(objectId: string, crossings: readonly CrossingRecord[]): boolean {
+    let state = current();
+    if (policy.surfaces !== undefined)
+      for (const crossing of crossings) {
+        if (crossing.kind !== "entered") continue;
+        const surfaces = planSurfaceTraffic(
+          policy.surfaces,
+          state,
+          objectId as ObjectId,
+          crossing.regionId,
+          crossing.time as SimTimeMs,
+          policy.environment,
+        );
+        if (surfaces.length > 0)
+          state = {
+            ...state,
+            surfaces: reduceSurfaceTraffic(state, {
+              simulationTime: crossing.time as SimTimeMs,
+              payload: { objectId: objectId as ObjectId, surfaces },
+            }),
+          };
+      }
+    return (state.surfaces?.carried ?? []).some((row) => row.objectId === objectId);
+  }
+  let lifecycleChanged = false;
+  /** Emits one environment time group; returns false, emitting nothing, when it does not fit. */
+  function emitGroup(group: EnvironmentGroup): boolean {
+    if (environment === undefined) return true;
+    const at = group.time;
+    const derived = deriveEnvironmentState(environment, at);
+    // Lifecycle (RW-0109): everything due at exactly this time, planned before anything is emitted.
+    const lifecycleNow = current().lifecycle;
+    const plan: LifecyclePlan | undefined =
+      lifecyclePolicy === undefined || lifecycleNow === undefined
+        ? undefined
+        : planLifecycleAt(
+            lifecyclePolicy,
+            lifecycleNow,
+            archetypesNow(),
+            at,
+            new Set(group.deaths),
+            lifecycleRandom,
+            {
+              entities: thingsInWorld(current()),
+              removable: () => removableLifecycleDead(current(), executing.place?.elsewhere).length,
+            },
+          );
+    const dying = new Set<string>(plan?.dying ?? []);
+    const involved = new Set<string>([
+      ...group.needs.map((entry) => entry.objectId),
+      ...group.comforts.map((entry) => entry.objectId),
+      ...group.health.map((entry) => entry.objectId),
+      ...dying,
+    ]);
+    // Weather integrates every actor; a wellbeing crossing integrates the actors it concerns.
+    const pending = livingActorsOf(current())
+      .filter((actor) => group.weather || involved.has(actor.objectId))
+      .reduce((total, actor) => total + integrationEvents(actor, at), 0);
+    // Plants integrated at the weather boundary, or just before their stage change, add one event each.
+    const plantsToIntegrate = new Set(group.weather ? pendingPlants(at) : []);
+    for (const change of group.stages)
+      if (pendingPlants(at).includes(change.objectId)) plantsToIntegrate.add(change.objectId);
+    // Routine movement (utility): region crossings, then arrivals in object id order.
+    const moverCrossings: {
+      objectId: string;
+      movement: MovementRecord;
+      crossings: readonly CrossingRecord[];
+    }[] = [];
+    const arrivalIds: string[] = [];
+    const arrivalAllocations = new Map<string, number>();
+    const coverMoves: {
+      objectId: string;
+      movement: MovementRecord;
+      locationId: string | null;
+    }[] = [];
+    let movementSize = 0;
+    if (utilityPolicy !== undefined && group.movers.length > 0) {
+      const before = current();
+      const integratedHere = new Set<string>(
+        group.weather ? livingActorsOf(before).map((entity) => entity.objectId) : [...involved],
+      );
+      const held = new Map<string, number>();
+      const comforts = new Map(group.comforts.map((entry) => [entry.objectId, entry.comfort]));
+      for (const objectId of group.movers) {
+        if (dying.has(objectId)) continue;
+        const movement = objectsOf(before, objectId)?.movement;
+        if (movement === undefined || movement.status !== "active")
+          throw new RangeError("movement system without an active movement");
+        const crossings = pendingCrossings(movement, at);
+        moverCrossings.push({ objectId, movement, crossings });
+        movementSize += crossings.length;
+        // A walk crossing a declared cover's boundary here changes its location (`coverChanges`;
+        // its arrival, which never coincides with one, relocates it by the stopping rule).
+        const change = coverChangeAt(before, objectId, at);
+        if (change !== undefined) {
+          coverMoves.push({ objectId, movement, locationId: change });
+          movementSize +=
+            1 +
+            (integratedHere.has(objectId)
+              ? 0
+              : integrationEvents(objectsOf(before, objectId) as WorldEntity, at));
+        }
+      }
+      const sharing = new Set(
+        policy.resourceAccess
+          ?.filter(({ mode }) => mode === "share")
+          .map(({ objectId }) => objectId),
+      );
+      const arrivalFood = new Map<string, number>();
+      for (const { objectId, movement } of moverCrossings) {
+        if (movementCompletionTime(movement.segment) !== at) continue;
+        const targetId = objectsOf(before, objectId)?.selectedAction?.targetObjectId;
+        if (targetId === undefined || arrivalFood.has(targetId)) continue;
+        const holder = objectsOf(before, targetId);
+        if (holder?.resource?.kind === "food") arrivalFood.set(targetId, holder.resource.quantity);
+      }
+      for (const objectId of group.spoiled)
+        if (arrivalFood.has(objectId)) arrivalFood.set(objectId, 0);
+      for (const change of group.stages) {
+        const quantity = arrivalFood.get(change.objectId);
+        if (quantity === undefined) continue;
+        const plant = ecologyPolicy?.plants.find((entry) => entry.objectId === change.objectId);
+        const stage = plant?.stages[change.stageIndex];
+        arrivalFood.set(
+          change.objectId,
+          stage?.spoils === true ? 0 : quantity + (stage?.yield?.quantity ?? 0),
+        );
+      }
+      const arrivalViewAt = (objectId: string): WorldState => {
+        const view = waterViewAt(viewAt(objectId, at), at);
+        if (arrivalFood.size === 0) return view;
+        return {
+          ...view,
+          entities: view.entities.map((entity) => {
+            const quantity = arrivalFood.get(entity.objectId);
+            return quantity === undefined
+              ? entity
+              : { ...entity, resource: { ...entity.resource!, quantity } };
+          }),
+        };
+      };
+      const contenders = new Map<string, { available: number; actors: string[] }>();
+      for (const { objectId, movement } of moverCrossings) {
+        if (movementCompletionTime(movement.segment) !== at) continue;
+        const targetId = objectsOf(before, objectId)?.selectedAction?.targetObjectId;
+        if (targetId === undefined || !sharing.has(targetId)) continue;
+        arrivalAllocations.set(objectId, 0);
+        const view = arrivalViewAt(objectId);
+        const actor = objectsOf(view, objectId) as WorldEntity;
+        if (!active(actor)) continue;
+        const plan = arrivalPlan(view, actor, targetId, comforts.get(objectId), new Map(), true);
+        if (plan.consume === undefined) continue;
+        const group = contenders.get(targetId) ?? {
+          available: objectsOf(view, targetId)!.resource!.quantity,
+          actors: [],
+        };
+        group.actors.push(objectId);
+        contenders.set(targetId, group);
+      }
+      // Freeze one allocation for both event reservation and emission; recomputing after each
+      // consumer would divide a shrinking stock and give later arrivals a different share.
+      for (const { available, actors } of contenders.values()) {
+        actors.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+        const equal = Math.min(utilityPolicy.biteQuantity, Math.floor(available / actors.length));
+        const remainder = equal < utilityPolicy.biteQuantity ? available % actors.length : 0;
+        actors.forEach((objectId, index) =>
+          arrivalAllocations.set(objectId, equal + (index < remainder ? 1 : 0)),
+        );
+      }
+      let arrivalState = before;
+      for (const { objectId, movement } of moverCrossings) {
+        if (movementCompletionTime(movement.segment) !== at) continue;
+        arrivalIds.push(objectId);
+        const view = arrivalViewAt(objectId);
+        const actor = objectsOf(view, objectId) as WorldEntity;
+        const plan = arrivalPlan(
+          view,
+          actor,
+          actor.selectedAction?.targetObjectId,
+          comforts.get(objectId),
+          held,
+          true,
+          undefined,
+          arrivalAllocations.get(objectId),
+        );
+        if (plan.consume !== undefined) {
+          const holder = objectsOf(view, plan.consume.holder);
+          held.set(
+            plan.consume.holder,
+            (held.get(plan.consume.holder) ?? holder?.resource?.quantity ?? 0) -
+              plan.consume.quantity,
+          );
+        }
+        if (
+          plan.location === undefined &&
+          shelterAt(arrivalState, actor, positionAt(movement.segment, at)) !==
+            (actor.locationId ?? null)
+        )
+          movementSize += 1;
+        const completion = event("movement.completed", at, {
+          objectId: objectId as ObjectId,
+          movementId: movement.movementId,
+        });
+        movementSize += shelterEventCount(completion, arrivalState);
+        const shelterPlan = shelterChanges(completion, arrivalState);
+        const stopped = {
+          ...objectsOf(arrivalState, objectId)!,
+          pose: {
+            ...actor.pose,
+            coordinates: positionAt(movement.segment, at) as WorldEntity["pose"]["coordinates"],
+          },
+          movement: { ...movement, status: "completed" as const, endedAt: at },
+        };
+        const projected = {
+          ...arrivalState,
+          entities: arrivalState.entities.map((entity) =>
+            entity.objectId === objectId ? stopped : entity,
+          ),
+        };
+        const locations = new Map(
+          shelterPlan?.changes.map(({ entity, locationId }) => [entity.objectId, locationId]),
+        );
+        locations.set(stopped.objectId, shelterAt(projected, stopped, stopped.pose.coordinates));
+        arrivalState = {
+          ...projected,
+          entities: projected.entities.map((entity) => {
+            if (!locations.has(entity.objectId)) return entity;
+            const { locationId: _old, ...rest } = entity;
+            const locationId = locations.get(entity.objectId);
+            return locationId == null ? rest : { ...rest, locationId: locationId as ObjectId };
+          }),
+        };
+        movementSize +=
+          (integratedHere.has(objectId)
+            ? 0
+            : integrationEvents(objectsOf(before, objectId) as WorldEntity, at)) +
+          1 +
+          arrivalEventCount(plan);
+      }
+    }
+    // A crossing due as a held rain ends is journaled under that rain, before the weather settles it.
+    const heldDue =
+      group.weather &&
+      hold() !== undefined &&
+      policy.surfaces !== undefined &&
+      current().surfaces !== undefined
+        ? dueSurfaceCrossings(policy.surfaces, current().surfaces!, policy.environment, hold())
+        : null;
+    const heldCrossings = heldDue?.time === at ? heldDue.crossings : [];
+    const size =
+      processesAt(at).length * 2 +
+      heldCrossings.length +
+      movementSize +
+      (group.phase ? 1 : 0) +
+      (group.weather ? 1 : 0) +
+      pending +
+      group.needs.length +
+      group.comforts.length +
+      group.health.length +
+      group.crossings.length +
+      plantsToIntegrate.size +
+      group.spoiled.length +
+      group.stages.length +
+      pendingWater(at).length +
+      (plan === undefined ? 0 : sizeOfLifecycle(plan, at));
+    if (context.eventCount() + size > payload.maxEvents) {
+      if (context.eventCount() === 0) invalid("payload.maxEvents");
+      return false;
+    }
+    const waterBeforeWeather = group.weather
+      ? pendingWater(at).map((id) => waterAt(current(), id, at, policy)!)
+      : [];
+    if (group.phase)
+      emit(
+        event("environment.phase-changed", at, {
+          phase: derived.phase,
+          lightBand: derived.lightBand,
+          nextPhaseBoundary: derived.nextPhaseBoundary,
+        }),
+      );
+    if (group.weather) {
+      for (const actor of livingActorsOf(current())) integrateActor(actor, at);
+      integratePlants(at, false);
+      const segment = environment.weatherSegments[derived.segmentIndex] as NonNullable<
+        (typeof environment.weatherSegments)[number]
+      >;
+      const surfacesNow = current().surfaces;
+      const planned = heldCrossings.map((c) =>
+        planSurfaceCrossing(
+          policy.surfaces!,
+          surfacesNow!,
+          c.zoneId,
+          c.channel,
+          at,
+          policy.environment,
+          hold(),
+        ),
+      );
+      for (const crossing of planned) emit(event("surface.band-crossed", at, crossing));
+      emit(
+        event("weather.transitioned", at, {
+          segmentIndex: derived.segmentIndex,
+          rainIntensity: segment.rainIntensity,
+          temperatureBand: derived.temperatureBand,
+          nextWeatherBoundary: derived.nextWeatherBoundary,
+          rainChange: classifyRainChange(current().weather.rainIntensity, segment.rainIntensity),
+          ...rainSettlement(at, hold() !== undefined),
+        }),
+      );
+    }
+    for (const crossing of group.crossings) {
+      const actor = current().entities.find((entity) => entity.objectId === crossing.objectId);
+      const wetness =
+        actor === undefined ? undefined : integrateNeeds(current(), actor, at, policy)?.wetness;
+      const level =
+        crossing.threshold === "wet" ? environment.wetThreshold : environment.discomfortThreshold;
+      if (wetness === undefined || (crossing.direction === "entered") !== wetness >= level)
+        throw new RangeError("exposure crossing disagrees with the needs integrator");
+      emit(
+        event("exposure.threshold-crossed", at, {
+          objectId: crossing.objectId as ObjectId,
+          threshold: crossing.threshold,
+          direction: crossing.direction,
+          wetness,
+        }),
+      );
+    }
+    for (const objectId of group.spoiled) {
+      const entity = current().entities.find((candidate) => candidate.objectId === objectId);
+      const holder = ecologyPolicy?.perishables.find(
+        (candidate) => candidate.objectId === objectId,
+      );
+      const entry = current().ecology?.perishables.find(
+        (candidate) => candidate.objectId === objectId,
+      );
+      if (
+        entity?.resource?.kind !== "food" ||
+        entity.resource.quantity <= 0 ||
+        holder === undefined ||
+        entry?.arrivedAt == null ||
+        entry.arrivedAt + holder.shelfLifeMs !== at
+      )
+        throw new RangeError("spoilage disagrees with the perishable holder");
+      emit(
+        event("resource.spoiled", at, {
+          objectId: entity.objectId,
+          kind: "food",
+          quantity: entity.resource.quantity,
+        }),
+      );
+    }
+    for (const next of waterBeforeWeather) emit(event("resource.weather-integrated", at, next));
+    integrateWaters(at);
+    for (const change of group.stages) {
+      integratePlant(change.objectId, at);
+      const entry = current().ecology?.plants.find(
+        (candidate) => candidate.objectId === change.objectId,
+      );
+      const plant = ecologyPolicy?.plants.find(
+        (candidate) => candidate.objectId === change.objectId,
+      );
+      const stage = plant?.stages[change.stageIndex];
+      if (
+        entry === undefined ||
+        plant === undefined ||
+        stage === undefined ||
+        plantStageIndex(plant, entry.growingMs) !== change.stageIndex ||
+        entry.stage + 1 !== change.stageIndex
+      )
+        throw new RangeError("stage change disagrees with the growth integrator");
+      const held = current().entities.find((candidate) => candidate.objectId === entry.objectId);
+      const spoiled =
+        stage.spoils === true && held?.resource?.kind === "food" && held.resource.quantity > 0
+          ? held.resource.quantity
+          : 0;
+      emit(
+        event("growth.stage-changed", at, {
+          objectId: entry.objectId,
+          stageIndex: change.stageIndex,
+          stageName: stage.name,
+          ...(stage.yield === undefined ? {} : { yield: stage.yield }),
+          ...(spoiled === 0 ? {} : { spoiled: { quantity: spoiled } }),
+        }),
+      );
+      if (spoiled > 0) cropSpoiled = true;
+    }
+    if (wellbeingPolicy !== undefined) {
+      // Integrate the concerned actors in object id order, then emit need crossings (hunger before
+      // thirst), comfort changes and health crossings, each in object id order.
+      for (const objectId of [...involved].sort((left, right) =>
+        left === right ? 0 : left < right ? -1 : 1,
+      )) {
+        const actor = current().entities.find((candidate) => candidate.objectId === objectId);
+        if (actor === undefined) throw new RangeError("wellbeing crossing for an unknown actor");
+        integrateActor(actor, at);
+      }
+      const entryOf = (objectId: string) => {
+        const entry = current().wellbeing?.entries.find(
+          (candidate) => candidate.objectId === objectId,
+        );
+        const actor = current().entities.find((candidate) => candidate.objectId === objectId);
+        if (entry === undefined || actor?.needs === undefined)
+          throw new RangeError("wellbeing crossing for an unknown actor");
+        return { entry, needs: actor.needs };
+      };
+      for (const crossing of group.needs) {
+        const { entry, needs } = entryOf(crossing.objectId);
+        const value = crossing.need === "hunger" ? needs.hunger : entry.thirst;
+        const urgent =
+          crossing.need === "hunger" ? wellbeingPolicy.urgentHunger : wellbeingPolicy.urgentThirst;
+        if (value < urgent) throw new RangeError("need crossing disagrees with the integrator");
+        emit(
+          event("needs.threshold-crossed", at, {
+            objectId: crossing.objectId as ObjectId,
+            need: crossing.need,
+            value,
+          }),
+        );
+      }
+      for (const change of group.comforts) {
+        const { entry, needs } = entryOf(change.objectId);
+        const derived = deriveComfort(environment, wellbeingPolicy, {
+          hunger: needs.hunger,
+          thirst: entry.thirst,
+          wetness: needs.wetness,
+        });
+        if (derived.comfort !== change.comfort || entry.comfort === derived.comfort)
+          throw new RangeError("comfort change disagrees with the integrator");
+        emit(
+          event("comfort.changed", at, {
+            objectId: change.objectId as ObjectId,
+            comfort: derived.comfort,
+            causes: derived.causes,
+          }),
+        );
+      }
+      for (const crossing of group.health) {
+        const { entry } = entryOf(crossing.objectId);
+        if ((crossing.direction === "entered") !== entry.health < wellbeingPolicy.criticalHealth)
+          throw new RangeError("health crossing disagrees with the integrator");
+        emit(
+          event("health.threshold-crossed", at, {
+            objectId: crossing.objectId as ObjectId,
+            threshold: "critical",
+            direction: crossing.direction,
+            health: entry.health,
+          }),
+        );
+      }
+    }
+    if (plan !== undefined && lifecyclePolicy !== undefined) {
+      for (const action of plan.actions) {
+        if (action.kind === "died") {
+          const movement = objectsOf(current(), action.objectId)?.movement;
+          if (movement !== undefined && movement.status === "active") {
+            emitCrossings(action.objectId, movement.movementId, pendingCrossings(movement, at));
+            emit(
+              event("movement.interrupted", at, {
+                objectId: action.objectId,
+                movementId: movement.movementId,
+                position: positionAt(movement.segment, at),
+              } as never),
+              false,
+            );
+          }
+          const entry = current().wellbeing?.entries.find(
+            (candidate) => candidate.objectId === action.objectId,
+          );
+          if (entry === undefined) throw new RangeError("dying actor has no wellbeing entry");
+          const kind = kindOfActor(action.objectId);
+          if (kind === undefined) throw new RangeError("dying actor has no lifecycle kind");
+          if (action.cause === "health" && entry.health > kind.deathHealth)
+            throw new RangeError("health death disagrees with the integrator");
+          // What the dead held is put down, so all of it must be on the place.
+          if (executing.place?.elsewhere.names(action.objectId))
+            needRoom(currentActorOf(action.objectId as ObjectId).spaceId);
+          emit(
+            event("lifecycle.died", at, {
+              objectId: action.objectId,
+              cause: action.cause,
+              health: entry.health,
+            }),
+          );
+          const carried = (current().surfaces?.carried ?? []).filter(
+            (row) => row.objectId === action.objectId,
+          );
+          if (carried.length > 0)
+            emit(
+              event("surface.carried-drained", at, {
+                actorId: action.objectId,
+                removed: carried.map(({ channel, amount }) => ({ channel, amount })),
+                cause: "died",
+              }),
+            );
+          const queued = decisionsOf(schedules).find(
+            (candidate) => candidate.payload.objectId === action.objectId,
+          );
+          if (queued !== undefined) {
+            schedules = cancelSchedule(schedules, queued.id);
+            scheduleMutations.push(Object.freeze({ kind: "cancel", scheduleId: queued.id }));
+          }
+          if (kind.successorRule !== null)
+            emit(
+              event("lifecycle.successor-intended", at, {
+                objectId: action.objectId,
+                successorId: lifecycleSuccessorId(action.objectId, kind.successorRule),
+                rule: kind.successorRule,
+              }),
+            );
+        } else if (action.kind === "stage") {
+          emit(
+            event("lifecycle.stage-changed", at, {
+              objectId: action.objectId,
+              stageIndex: action.stageIndex,
+              stageName: action.stageName,
+            }),
+          );
+        } else if (action.kind === "milestone") {
+          emit(
+            event("lifecycle.gestation-milestone", at, {
+              objectId: action.objectId,
+              childId: action.childId,
+              milestoneIndex: action.milestoneIndex,
+              milestoneName: action.milestoneName,
+            }),
+          );
+        } else if (action.kind === "born") {
+          emit(
+            event("lifecycle.born", at, {
+              childId: action.childId,
+              gestatingParentId: action.gestatingParentId,
+              coParentId: action.coParentId,
+            }),
+          );
+          const item = decisionSchedule(
+            current(),
+            action.childId,
+            lifecycleScheduleId(action.childId),
+            (at + policy.decisionIntervalMs) as SimTimeMs,
+          );
+          schedules = upsertSchedule(schedules, item);
+          scheduleMutations.push(
+            Object.freeze({
+              kind: "upsert",
+              scheduleId: item.id,
+              dueAt: item.dueAt,
+              payload: item.payload,
+              item,
+            }),
+          );
+        } else {
+          emit({
+            ...event("lifecycle.conceived", at, {
+              objectId: action.objectId,
+              coParentId: action.coParentId,
+              childId: action.childId,
+              dueAt: action.dueAt as SimTimeMs,
+            }),
+            randomDraws: Object.freeze([action.draw]),
+          } as unknown as WorldEvent);
+        }
+      }
+      for (const { decision, draws } of plan.decisions)
+        pushDraft(
+          Object.freeze({ kind: CONCEPTION_DECISION_KIND, decision, randomDraws: draws }),
+          at,
+        );
+      lifecycleRandom = plan.random;
+      randomLog.push({ time: at, random: plan.random });
+      if (plan.dying.length > 0 || plan.births.length > 0) lifecycleChanged = true;
+    }
+    for (const { objectId, movement, crossings } of moverCrossings)
+      emitCrossings(objectId, movement.movementId, crossings);
+    for (const { objectId, movement, locationId } of coverMoves) {
+      integrateActor(objectsOf(current(), objectId) as WorldEntity, at);
+      emit(
+        event("location.changed", at, {
+          objectId: objectId as ObjectId,
+          locationId: locationId as ObjectId | null,
+          planId: completedPlanId(objectId, movement),
+        }),
+      );
+      // Its protection changed: the run is rebuilt from here.
+      shelterChanged = true;
+    }
+    for (const objectId of arrivalIds) {
+      const actor = objectsOf(current(), objectId) as WorldEntity;
+      integrateActor(actor, at);
+      const movement = objectsOf(current(), objectId)?.movement as MovementRecord;
+      emit(
+        event("movement.completed", at, {
+          objectId: objectId as ObjectId,
+          movementId: movement.movementId,
+        } as never),
+      );
+      emitArrival(
+        objectId,
+        completedPlanId(objectId, movement),
+        at,
+        true,
+        arrivalAllocations.get(objectId),
+      );
+    }
+    arrivedActors = arrivalIds;
+    return true;
+  }
+  let dispatched = 0;
+  let finished = false;
+  let run: EnvironmentRun | undefined = timeline;
+  /** Lifecycle times at or before this have been planned (and emitted, if they had events). */
+  let cursor = current().simulationTime;
+  const quiet = (time: SimTimeMs): EnvironmentGroup => ({
+    time,
+    phase: false,
+    weather: false,
+    crossings: [],
+    spoiled: [],
+    water: [],
+    stages: [],
+    needs: [],
+    comforts: [],
+    health: [],
+    deaths: [],
+    movers: [],
+  });
+  /** Actors with a wellbeing event that brings their queued decision forward, by group. */
+  const broughtForward = (group: EnvironmentGroup): ObjectId[] => [
+    ...new Set<ObjectId>([
+      ...group.needs.map((entry) => entry.objectId as ObjectId),
+      ...group.comforts
+        .filter((entry) => entry.comfort === "uncomfortable")
+        .map((entry) => entry.objectId as ObjectId),
+      ...group.health
+        .filter((entry) => entry.direction === "entered")
+        .map((entry) => entry.objectId as ObjectId),
+    ]),
+  ];
+  /**
+   * The decisions a drain may dispatch. A move drains neither its mover's decision nor one already
+   * due when it starts: those fall due at its end instead.
+   */
+  const dispatchable = (): ScheduleQueue<WorldScheduledPayload> =>
+    spec.move === undefined
+      ? decisionsOf(schedules)
+      : decisionsOf(schedules).filter(
+          (item) => item.payload.objectId !== mover && item.dueAt > startState.simulationTime,
+        );
+  /**
+   * Passes the world time to `target` as `world.advance` does: environment, ecology, wellbeing and
+   * lifecycle groups, routine movers and due decisions, in time order, and the dwells due by
+   * `dwellsThrough`. Returns false, with `complete` false, when the budget stops it first.
+   */
+  function advanceTo(target: SimTimeMs, dwellsThrough: SimTimeMs): boolean {
+    if (run === undefined || shelterChanged) run = buildRun();
+    shelterChanged = false;
+    let engine = run;
+    while (true) {
+      // One engine call over the real queue; decisions a threshold brings forward are single
+      // upserts, after which the same saved system states are drained again.
+      const lifeTime =
+        lifecyclePolicy === undefined
+          ? undefined
+          : nextLifecycleTime(
+              lifecyclePolicy,
+              current().lifecycle as never,
+              archetypesNow(),
+              cursor,
+            );
+      const processTime = current().processes?.reduce<SimTimeMs | undefined>(
+        (earliest, entry) =>
+          entry.nextAt !== null &&
+          entry.nextAt <= target &&
+          (earliest === undefined || entry.nextAt < earliest)
+            ? entry.nextAt
+            : earliest,
+        undefined,
+      );
+      const promiseTime = current().promises?.reduce<SimTimeMs | undefined>(
+        (earliest, promise) =>
+          promise.deadline <= target && (earliest === undefined || promise.deadline < earliest)
+            ? promise.deadline
+            : earliest,
+        undefined,
+      );
+      const surfaceDue =
+        policy.surfaces === undefined || current().surfaces === undefined
+          ? null
+          : dueSurfaceCrossings(policy.surfaces, current().surfaces!, policy.environment, hold());
+      const surfaceTime =
+        surfaceDue !== null && surfaceDue.time <= target ? surfaceDue.time : undefined;
+      // Surface crossings run after the instant's physical causes and before its processes.
+      const physicalHeldTime =
+        surfaceTime !== undefined && (processTime === undefined || surfaceTime <= processTime)
+          ? surfaceTime
+          : processTime;
+      const heldTime =
+        promiseTime !== undefined &&
+        (physicalHeldTime === undefined || promiseTime < physicalHeldTime)
+          ? promiseTime
+          : physicalHeldTime;
+      const nextBarrier =
+        heldTime !== undefined && (lifeTime === undefined || heldTime < lifeTime)
+          ? heldTime
+          : lifeTime;
+      const barrier =
+        nextBarrier !== undefined && nextBarrier <= target ? (nextBarrier as SimTimeMs) : undefined;
+      // Processes run after the instant's physical causes and before its actor decisions.
+      const processQueue = () =>
+        dispatchable().filter((item) => heldTime === undefined || item.dueAt < heldTime);
+      // A queued dwell is a barrier like a lifecycle time: the drain stops there to fire it.
+      const dwellAt = schedules.find(isDwellItem)?.dueAt;
+      const dwellBarrier = dwellAt !== undefined && dwellAt <= dwellsThrough ? dwellAt : undefined;
+      const limit =
+        dwellBarrier !== undefined && dwellBarrier < (barrier ?? target)
+          ? dwellBarrier
+          : (barrier ?? target);
+      armedDue = undefined;
+      let drain = engine.drain(
+        processQueue(),
+        limit,
+        Math.max(1, payload.maxEvents - context.eventCount()),
+      );
+      let pulled = true;
+      while (pulled) {
+        pulled = false;
+        for (const group of drain.groups) {
+          let again = false;
+          for (const objectId of broughtForward(group)) {
+            const queued = decisionsOf(schedules).find(
+              (candidate) => candidate.payload.objectId === objectId,
+            );
+            if (queued !== undefined && queued.dueAt > group.time) {
+              reschedule(queued, group.time);
+              // A move never drains its mover's decision: it falls due at the move's end.
+              if (objectId !== mover) again = true;
+            }
+          }
+          if (again) {
+            drain = engine.drain(
+              processQueue(),
+              limit,
+              Math.max(1, payload.maxEvents - context.eventCount()),
+            );
+            pulled = true;
+            break;
+          }
+          // Arrival, or crossing a declared cover's boundary, re-seeds physiology; thresholds
+          // beyond it are speculative and may disappear.
+          if (
+            group.movers.some((objectId) => {
+              const movement = objectsOf(current(), objectId)?.movement;
+              return (
+                movement?.status === "active" &&
+                (movementCompletionTime(movement.segment) === group.time ||
+                  coverChangeAt(current(), objectId, group.time) !== undefined)
+              );
+            })
+          )
+            break;
+        }
+      }
+      const groups =
+        barrier !== undefined &&
+        drain.time === barrier &&
+        !drain.groups.some((group) => group.time === barrier)
+          ? [...drain.groups, quiet(barrier)]
+          : drain.groups;
+      let fits = true;
+      let restartAt: SimTimeMs | undefined;
+      lifecycleChanged = false;
+      let rebuildAt: SimTimeMs | undefined;
+      for (const group of groups) {
+        arrivedActors = [];
+        cropSpoiled = false;
+        unserved.clear();
+        if (!emitGroup(group)) {
+          fits = false;
+          break;
+        }
+        // Food that an arrival ate, spoiled (held or on the plant) or evaporated leaves other actors'
+        // selections impossible. This runs before a lifecycle rebuild, which would otherwise skip it
+        // when a death or birth falls in the same group.
+        const redecided =
+          (arrivedActors.length > 0 ||
+            group.spoiled.length > 0 ||
+            cropSpoiled ||
+            group.water.length > 0) &&
+          redecideImpossible(group.time);
+        if (lifecycleChanged || shelterChanged) {
+          rebuildAt = group.time;
+          break;
+        }
+        if (redecided) {
+          restartAt = group.time;
+          break;
+        }
+        // An arrival, or an entry whose dwell falls due within this drain, restarts the drain here.
+        if (arrivedActors.length > 0 || (armedDue !== undefined && armedDue <= drain.time)) {
+          restartAt = group.time;
+          break;
+        }
+      }
+      if (!fits) {
+        complete = false;
+        break;
+      }
+      if (rebuildAt !== undefined) {
+        cursor = rebuildAt;
+        // A move ends where its mover dies.
+        if (moverDied()) break;
+        // A death or birth changed the set of living actors: rebuild the engine run from the state.
+        engine = run = buildRun();
+        shelterChanged = false;
+        continue;
+      }
+      if (restartAt !== undefined) {
+        cursor = restartAt;
+        // An arrival changed the actor's needs, location or movement: the engine states beyond this
+        // time were computed from the old ones, so advance to it, re-seed and drain again. A newly
+        // armed dwell only needs the drain to stop at its due time, which the next limit does.
+        engine.step(restartAt);
+        refreshRun(engine, arrivedActors);
+        continue;
+      }
+      drain.commit();
+      if (drain.time > cursor) cursor = drain.time;
+      const item =
+        drain.dispatched === undefined
+          ? undefined
+          : schedules.find((candidate) => candidate.id === drain.dispatched?.scheduleId);
+      if (item === undefined) {
+        if (promiseTime !== undefined && drain.time === promiseTime) {
+          if (!firePromises(promiseTime)) {
+            complete = false;
+            break;
+          }
+          continue;
+        }
+        if (surfaceTime !== undefined && drain.time === surfaceTime) {
+          if (!fireSurface(surfaceTime)) {
+            complete = false;
+            break;
+          }
+          continue;
+        }
+        if (processTime !== undefined && drain.time === processTime) {
+          if (!fireProcesses(processTime)) {
+            complete = false;
+            break;
+          }
+          redecideImpossible(processTime);
+          engine = run = buildRun();
+          continue;
+        }
+        // Stopped at a dwell barrier: fire what is due, then continue from it.
+        if (dwellBarrier !== undefined && drain.time === dwellBarrier) {
+          if (!fireDwells(drain.time)) {
+            complete = false;
+            break;
+          }
+          continue;
+        }
+        // Stopped at a threshold or lifecycle barrier short of the target: continue from it.
+        if (drain.time < target) continue;
+        break;
+      }
+      if (dispatched === payload.maxInputs) {
+        complete = false;
+        break;
+      }
+      // A decision is decided on the due actor's integrated view first. It is material when it
+      // selects a different action or its plan journals an event (a movement, location change or
+      // arrival effect). An unchanged re-selection journals nothing: no integration and no
+      // `routine.selected`, only its decision trace and the next schedule.
+      const dueActor = current().entities.find(
+        (entity) => entity.objectId === item.payload.objectId,
+      );
+      if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
+      needRoom(dueActor.spaceId, true);
+      const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
+      const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
+      let scoringState = view;
+      let selection: RoutineSelection | undefined;
+      let answer: UtilityAnswer;
+      let unchanged: DecisionTrace | undefined;
+      const decisionRandom = lifecycleRandom;
+      let routineRandom: NamedRandomState | undefined;
+      let nextDecisionDelay = policy.decisionIntervalMs;
+      let decisionSize: number;
+      if (utilityPolicy === undefined) {
+        const trial = chooseRoutine(view, viewActor, item.dueAt, policy);
+        if (sameAction(trial.selectedAction, viewActor.selectedAction)) unchanged = trial;
+        decisionSize = 2 + (wellbeingPolicy === undefined ? 0 : 1) + plantTotal;
+      } else {
+        // The decision is indivisible: its integrations, selection and plan fit whole or not at all.
+        const commandId = (drain.dispatched as ScheduledKernelInput).commandId;
+        answer = utilityAnswerAt(input, utilityDecisions.length);
+        const trial = selectUtility(
+          view,
+          viewActor,
+          item.dueAt,
+          policy,
+          commandId,
+          input.learnedCognition,
+          decisionRandom,
+          answer,
+        );
+        selection = trial;
+        routineRandom = trial.randomState;
+        nextDecisionDelay = trial.nextDecisionDelay ?? policy.decisionIntervalMs;
+        const trialPlan = planDecision(
+          view,
+          viewActor,
+          trial.trace.selectedAction,
+          trial.target,
+          viewActor.selectedAction,
+          item.dueAt,
+          commandId,
+        );
+        if (
+          stepEvents(trialPlan.steps) === 0 &&
+          sameAction(trial.trace.selectedAction, viewActor.selectedAction)
+        )
+          unchanged = Object.freeze({
+            ...trial.trace,
+            outcomeLinks: Object.freeze([...trialPlan.links]),
+          });
+        decisionSize =
+          integrationEvents(dueActor, item.dueAt) +
+          pendingPlants(item.dueAt).length +
+          pendingWater(item.dueAt).length +
+          1 +
+          stepEvents(trialPlan.steps);
+        for (const step of trialPlan.steps) {
+          if (step.kind === "start" || step.kind === "replan")
+            decisionSize += shelterEventCount(
+              event(step.kind === "start" ? "movement.started" : "movement.replanned", item.dueAt, {
+                objectId: dueActor.objectId,
+                movement: step.record,
+              } as never),
+            );
+          else if (step.kind === "interrupt")
+            decisionSize += shelterEventCount(
+              event("movement.interrupted", item.dueAt, {
+                objectId: dueActor.objectId,
+                movementId: step.movementId,
+                position: step.position,
+              } as never),
+            );
+        }
+      }
+      const commitDecisionTime =
+        unchanged !== undefined &&
+        spec.move === undefined &&
+        lifecyclePolicy !== undefined &&
+        utilityPolicy?.repertoire !== undefined &&
+        item.dueAt > current().simulationTime;
+      const checkpointWater = commitDecisionTime ? pendingWater(item.dueAt).length : 0;
+      const requiredEvents =
+        unchanged === undefined
+          ? decisionSize
+          : commitDecisionTime
+            ? Math.max(1, checkpointWater)
+            : 0;
+      if (context.eventCount() + requiredEvents > payload.maxEvents) {
+        if (utilityPolicy !== undefined && context.eventCount() === 0) invalid("payload.maxEvents");
+        // Replay must size this same plan even though the action remains due.
+        if (selection?.live) utilityDecisions.push({ ...selection.live, deferred: true });
+        complete = false;
+        break;
+      }
+      if (
+        spec.scheduled !== undefined &&
+        (item.id !== spec.scheduled.scheduleId || item.dueAt !== spec.scheduled.dueAt)
+      )
+        throw new RefusalSignal(
+          refusal("precondition-failed", "input.scheduled.scheduleId", `${FIRST_DUE_CHECK}@1`),
+        );
+      const actor = current().entities.find((entity) => entity.objectId === item.payload.objectId);
+      if (actor === undefined || item.dueAt < current().simulationTime)
+        throw new RangeError("scheduled actor or deadline no longer matches physical state");
+      let decision: DecisionTrace;
+      if (unchanged !== undefined) {
+        // Commit the lifecycle horizon observed by this dispatched draw, including shared streams.
+        // Otherwise a continuation would replay its speculative lifecycle draws before the routine.
+        if (commitDecisionTime) {
+          integrateWaters(item.dueAt);
+          if (current().simulationTime < item.dueAt) emit(event("time.advanced", item.dueAt, {}));
+        }
+        decision = unchanged;
+      } else if (utilityPolicy === undefined) {
+        integrateActor(actor, item.dueAt);
+        integratePlants(item.dueAt);
+        const currentActor = currentActorOf(actor.objectId);
+        decision = chooseRoutine(current(), currentActor, item.dueAt, policy);
+        emit(
+          event("routine.selected", item.dueAt, {
+            objectId: actor.objectId,
+            action: decision.selectedAction,
+          }),
+        );
+      } else {
+        integrateActor(actor, item.dueAt);
+        integratePlants(item.dueAt);
+        const currentActor = currentActorOf(actor.objectId);
+        const commandId = (drain.dispatched as ScheduledKernelInput).commandId;
+        scoringState = current();
+        const scoring = selectUtility(
+          scoringState,
+          currentActor,
+          item.dueAt,
+          policy,
+          commandId,
+          input.learnedCognition,
+          decisionRandom,
+          answer,
+        );
+        selection = scoring;
+        routineRandom = scoring.randomState;
+        nextDecisionDelay = scoring.nextDecisionDelay ?? policy.decisionIntervalMs;
+        emit(
+          event("routine.selected", item.dueAt, {
+            objectId: actor.objectId,
+            action: scoring.trace.selectedAction,
+          }),
+        );
+        const plan = planDecision(
+          current(),
+          currentActor,
+          scoring.trace.selectedAction,
+          scoring.target,
+          currentActor.selectedAction,
+          item.dueAt,
+          commandId,
+        );
+        executePlan(actor.objectId, plan, item.dueAt);
+        decision = Object.freeze({
+          ...scoring.trace,
+          outcomeLinks: Object.freeze([...plan.links]),
+        });
+        if (shelterChanged) {
+          engine = run = buildRun();
+          shelterChanged = false;
+        } else refreshRun(engine, [actor.objectId]);
+      }
+      if (selection?.live) utilityDecisions.push(selection.live);
+      if (input.retainUtilityInputs && utilityPolicy !== undefined) {
+        utilityInputs.push({
+          schemaVersion: 1,
+          evaluator: { name: UTILITY_SCORER, version: UTILITY_SCORER_VERSION },
+          manifest: pack,
+          state: scoringState,
+          actorId: actor.objectId,
+          commandId: decodeOpaqueId(
+            (drain.dispatched as ScheduledKernelInput).commandId,
+            "CommandId",
+          ),
+          simulationTime: item.dueAt,
+          randomState: decisionRandom,
+          ...(selection?.live?.record.status === "picked"
+            ? { utilityAnswer: selection.live.record.choice }
+            : {}),
+          ...(input.learnedCognition ? { learnedCognition: input.learnedCognition } : {}),
+        });
+      }
+      if (routineRandom !== undefined) {
+        lifecycleRandom = routineRandom;
+        randomLog.push({ time: item.dueAt, random: routineRandom, dispatched: true });
+      }
+      pushDraft(Object.freeze({ kind: "routine", decision }), item.dueAt);
+      if (selection?.request)
+        pushDraft(
+          Object.freeze({ kind: PLANNING_REQUEST_KIND, decision: selection.request }),
+          item.dueAt,
+        );
+      const nextDueAt = item.dueAt + nextDecisionDelay;
+      if (utilityPolicy?.repertoire !== undefined && nextDueAt > MAX_TIME)
+        throw new RefusalSignal(
+          refusal(
+            "precondition-failed",
+            `schedules[${input.schedules.findIndex((scheduled) => scheduled.id === item.id)}].dueAt`,
+          ),
+        );
+      reschedule(item, nextDueAt as SimTimeMs);
+      unserved.clear();
+      redecideImpossible(item.dueAt, new Set([actor.objectId]));
+      dispatched += 1;
+      if (spec.scheduled !== undefined) {
+        // A scheduled decision stops once it has been dispatched; it never advances time further.
+        finished = true;
+        break;
+      }
+    }
+    return complete;
+  }
+  if (spec.policyProposal !== undefined) {
+    if (input.policyProposalAuthorized !== true) invalid("payload.evaluationId");
+    const actor = currentActorOf(attribution.effectiveActorId as ObjectId);
+    if (actor.needs === undefined || !active(actor) || utilityPolicy === undefined)
+      invalid("input.attribution.effectiveActorId");
+    const at = current().simulationTime;
+    integrateActor(actor, at);
+    integratePlants(at);
+    const before = currentActorOf(actor.objectId);
+    const selected = spec.policyProposal;
+    const target =
+      selected.kind === "stay" ? undefined : objectsOf(current(), selected.targetObjectId);
+    if (
+      selected.kind !== "stay" &&
+      (target === undefined ||
+        !active(target) ||
+        target.spaceId !== before.spaceId ||
+        target.pose.frameId !== before.pose.frameId ||
+        target.pose.frameVersion !== before.pose.frameVersion ||
+        (selected.kind === "seek-shelter"
+          ? target.shelter === undefined
+          : target.resource?.kind !== (selected.kind === "seek-food" ? "food" : "water")))
+    )
+      invalid("payload.proposal.targetObjectId");
+    emit(event("routine.selected", at, { objectId: actor.objectId, action: selected }));
+    const plan = planDecision(
+      current(),
+      before,
+      selected,
+      target,
+      before.selectedAction,
+      at,
+      context.command.commandId,
+    );
+    executePlan(actor.objectId, plan, at);
+    pushDraft(
+      {
+        kind: "routine",
+        decision: {
+          schemaVersion: 1,
+          objectId: actor.objectId,
+          inputRevision: startRevision,
+          simulationTime: at,
+          policyVersion: policy.version,
+          selectionTier: "policy",
+          candidates: [{ action: selected, features: {}, score: 0n }],
+          selectedAction: selected,
+          perceptionRefs: [],
+          beliefRefs: [],
+          memoryRefs: [],
+          randomDraws: [],
+          outcomeLinks: plan.links,
+        },
+      },
+      at,
+    );
+    const scheduled = decisionsOf(schedules).find(
+      (item) => item.payload.objectId === actor.objectId,
+    );
+    if (scheduled !== undefined)
+      reschedule(scheduled, (at + policy.decisionIntervalMs) as SimTimeMs);
+    redecideImpossible(at, new Set([actor.objectId]));
+  } else if (spec.move !== undefined) {
+    // A movement or portal command moves the world time to its last event. Up to each of its
+    // events, the world time it passes runs as in `world.advance`, through the same systems and in
+    // the same order: environment and ecology boundaries, every actor's exposure and wellbeing
+    // crossings, lifecycle (drawing from the `lifecycle` stream in the same order), routine movers,
+    // dwells and other actors' decisions. Each lands at its own time, before the command's events at
+    // that time. Three things differ:
+    // - the mover's movement events come only from the command, never from the routine movers;
+    // - its decision, and any decision already due when the command starts, falls due at the
+    //   command's end instead;
+    // - when the mover dies, its movement is interrupted there (`movement.interrupted`, then
+    //   `lifecycle.died`) and the move ends at that time.
+    //
+    // The time a move may pass is bounded (`movement.passed-time@2`, `precondition-failed`): at most
+    // one `decisionIntervalMs` of the policy, and at most `world.advance`'s per-call event and
+    // decision budgets.
+    const start = current().simulationTime;
+    const passedTime = (path: string): never => {
+      throw new RefusalSignal(
+        refusal("precondition-failed", path, `${PASSED_TIME_CHECK}@${PASSED_TIME_VERSION}`),
+      );
+    };
+    let ended = false;
+    /**
+     * Journals the mover's location at `at` as a decision's move does. Whatever shelter protects is
+     * integrated first under the shelter it was in (a needs actor's needs and wellbeing, a plant's
+     * growth) and continues under the new one: an actor's exposure is re-seeded, and a plant's
+     * growth is rebuilt with the run. `reserve` events must still fit after it.
+     */
+    const relocate = (
+      at: SimTimeMs,
+      locationId: string | null,
+      planId: string,
+      reserve: number,
+    ): void => {
+      const actor = objectsOf(current(), mover as string);
+      if (actor === undefined || !active(actor)) return;
+      if ((actor.locationId ?? null) === locationId) return;
+      const plant = pendingPlants(at).includes(actor.objectId);
+      const integration = integrationEvents(actor, at) + (plant ? 1 : 0);
+      if (context.eventCount() + integration + 1 + reserve > payload.maxEvents)
+        passedTime("events");
+      integrateActor(actor, at);
+      if (plant) integratePlant(actor.objectId, at);
+      emit(
+        event("location.changed", at, {
+          objectId: actor.objectId,
+          locationId: locationId as ObjectId | null,
+          planId,
+        }),
+      );
+      if (run === undefined) return;
+      if (current().ecology?.plants.some((entry) => entry.objectId === actor.objectId))
+        run = buildRun();
+      else if (actor.needs !== undefined) refreshRun(run, [actor.objectId]);
+    };
+    spec.move({
+      state: startState,
+      command: { type: context.command.type, commandId: context.command.commandId },
+      payload: context.payload,
+      indexFactory: input.spatialIndexFactory ?? createQuadtreeSpatialIndex,
+      emit: (type, data, time) => {
+        // The world time's events come only from its systems, never from the movement handler.
+        if (!handlerTypes(context.command.type).includes(type))
+          throw new RangeError("a movement handler emitted an event its command does not own");
+        if (ended) return;
+        if (time - start > policy.decisionIntervalMs) passedTime("state.simulationTime");
+        // Where the walk enters or leaves a shelter's declared cover by this event's time, its
+        // location changes there, after the world time up to that millisecond.
+        for (;;) {
+          const walking = objectsOf(current(), mover as string);
+          const walk = walking?.movement?.status === "active" ? walking.movement : undefined;
+          const change =
+            walk === undefined
+              ? undefined
+              : coverChanges(
+                  current(),
+                  walking!,
+                  walk,
+                  current().simulationTime,
+                  follows(walking!),
+                )[0];
+          if (walk === undefined || change === undefined || change.time > time) break;
+          const changeAt = change.time as SimTimeMs;
+          if (!advanceTo(changeAt, (changeAt - 1n) as SimTimeMs)) passedTime("events");
+          ended = moverDied();
+          if (ended) return;
+          relocate(changeAt, change.locationId, walk.movementId, 1);
+        }
+        // Dwells due at `time` fall due after the command's events at that time.
+        if (!advanceTo(time as SimTimeMs, (time - 1n) as SimTimeMs)) passedTime("events");
+        ended = moverDied();
+        if (ended) return;
+        if (context.eventCount() + pendingWater(time as SimTimeMs).length >= payload.maxEvents)
+          passedTime("events");
+        integrateWaters(time as SimTimeMs);
+        const at = time as SimTimeMs;
+        // A move off the spot leaves the mover's location as it sets out, unless a mover the world
+        // time follows starts under a declared cover: then it is in that shelter, and leaves where
+        // the walk crosses the cover's boundary (above), if it ever does (`startLocation`).
+        if (type === "movement.started" || type === "movement.replanned") {
+          const movement = (data as { readonly movement: MovementRecord }).movement;
+          const moving = objectsOf(current(), mover as string);
+          const setOut =
+            moving === undefined
+              ? undefined
+              : startLocation(current(), moving, movement, follows(moving));
+          if (setOut !== undefined) relocate(at, setOut, movement.movementId, 1);
+        }
+        const changing = event(type as WorldEvent["type"], at, data as never);
+        if (context.eventCount() + 1 + shelterEventCount(changing) > payload.maxEvents)
+          passedTime("events");
+        emit(changing);
+        // Where it stops, it is in the shelter standing there, or on open ground.
+        if (type === "movement.completed" || type === "movement.interrupted") {
+          const actor = objectsOf(current(), mover as string) as WorldEntity;
+          const movementId = (data as { readonly movementId: string }).movementId;
+          relocate(at, shelterAt(current(), actor, actor.pose.coordinates), movementId, 0);
+        }
+      },
+    });
+    const through = current().simulationTime;
+    integrateWaters(through);
+    if (through > start) {
+      if (!fireDwells(through)) passedTime("events");
+      // The mover's decision, and any already due at the start, is due at the final time, so the
+      // next `world.advance` runs it first, never in the past.
+      for (const item of decisionsOf(schedules))
+        if (item.dueAt < through) reschedule(item, through);
+    }
+  } else if (spec.type === "world.weather.set") {
+    for (const actor of actors) integrateActor(actor, current().simulationTime);
+    // Plants are integrated first, under the rain still in force.
+    integratePlants(current().simulationTime);
+    emit(
+      event("weather.changed", current().simulationTime, {
+        rainIntensity: payload.rainIntensity as number,
+        ...rainSettlement(
+          current().simulationTime,
+          payload.rainIntensity !== current().weather.rainIntensity,
+        ),
+      }),
+    );
+    for (const item of decisionsOf(schedules)) reschedule(item, current().simulationTime);
+  } else {
+    advanceTo(payload.targetTime, payload.targetTime);
+    if (spec.scheduled !== undefined && !finished)
+      throw new RefusalSignal(
+        refusal("precondition-failed", "input.scheduled.scheduleId", `${FIRST_DUE_CHECK}@1`),
+      );
+    if (complete && !finished) {
+      if (
+        context.eventCount() + perActor * livingActorsOf(current()).length + plantTotal + 1 >
+        payload.maxEvents
+      ) {
+        complete = false;
+        stage = "finalize";
+      } else {
+        integrateWaters(payload.targetTime);
+        // A lazy advance leaves needs, wellbeing and plants stored with their `integratedAt`.
+        if (payload.lazy !== true) {
+          for (const actor of livingActorsOf(current())) integrateActor(actor, payload.targetTime);
+          integratePlants(payload.targetTime);
+        }
+        if (current().simulationTime < payload.targetTime)
+          emit(event("time.advanced", payload.targetTime, {}));
+      }
+    }
+  }
+  const declared = createWorldState(current());
+  // Lifecycle groups planned beyond the state's final time (a stopped call) are rolled back whole.
+  // A routine draft (and its planning request) is recorded only for a dispatched decision and is
+  // always kept: an unchanged decision journals nothing, so it may lie beyond the state's final time.
+  const finalTime = declared.simulationTime;
+  const keptDrafts = decisionDrafts.filter(
+    (draft, index) =>
+      draft.kind === "routine" ||
+      draft.kind === PLANNING_REQUEST_KIND ||
+      (draftTimes[index] as bigint) <= finalTime,
+  );
+  let keptRandom: NamedRandomState = input.randomState;
+  for (const entry of randomLog)
+    if (entry.dispatched || entry.time <= finalTime) keptRandom = entry.random;
+  const inputIdentity = spec.inputIdentity(keptRandom);
+  return Object.freeze({
+    scheduleMutations: Object.freeze(scheduleMutations),
+    decisionDrafts: Object.freeze(keptDrafts),
+    ...(lifecyclePolicy === undefined && utilityPolicy?.repertoire === undefined
+      ? {}
+      : { randomState: keptRandom }),
+    projectionDelta: Object.freeze({
+      schemaVersion: 1,
+      partitionId: declared.partitionId,
+      fromRevision: startRevision,
+      toRevision: declared.revision,
+      delta: declared,
+    }),
+    extra: Object.freeze({
+      schedules,
+      complete,
+      stage,
+      inputIdentity,
+      ...(utilityDecisions.length ? { utilityDecisions: Object.freeze(utilityDecisions) } : {}),
+      ...(utilityInputs.length ? { utilityInputs: Object.freeze(utilityInputs) } : {}),
+    }),
+  });
+}

@@ -19,6 +19,7 @@ import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import {
   isWorldGuest,
+  isWorldWatcher,
   PostgreSqlCommandOwner,
   publicVisitor,
   worldAuthorization,
@@ -30,9 +31,13 @@ interface GuestSpeech {
     | { readonly id: string; readonly name: string; readonly kind: "inhabitant" };
   readonly kind: "say" | "emote" | "whisper";
   readonly text: string;
+  readonly private?: true;
 }
 
-type Perception = { category: string } & (
+/** The mark on a part of an answer that nobody else here could perceive. */
+const forOnePlayer = (kind: string) => (kind === "whisper" ? { private: true as const } : {});
+
+type Perception = { category: string; private?: true } & (
   | { text: string; personId?: string; placeId?: string }
   | { speech: GuestSpeech }
 );
@@ -81,14 +86,21 @@ export async function readGuestPerceptions(
   const stored = await reader.hydrate(authorization, scope);
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const head = stored.coveredHeadSequence;
-  const consumed = await guestScenePosition(client, authorization, place);
-  const after = eventIds ? 0n : consumed;
+  let { consumed, watchedFrom } = await guestScenePosition(client, authorization, place);
+  // A watcher never joins: they perceive from their first look on.
+  if (consumed === null && isWorldWatcher(context)) {
+    await advanceGuestScenePosition(client, authorization, place, head, true);
+    consumed = head;
+    watchedFrom = head;
+  }
+  // What a guest perceived begins at their join, or where they began to watch.
+  const after = eventIds ? (watchedFrom ?? 0n) : consumed;
   const items: (Perception & { eventIds: string[] })[] = [];
   const evidence = new Map<string, Evidence>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
   if (consumed !== null && after !== null && after < head) {
-    let admitted = !eventIds;
+    let admitted = !eventIds || watchedFrom !== null;
     const { frames } = await readScenePerceptions(
       client,
       reader,
@@ -124,10 +136,12 @@ export async function readGuestPerceptions(
               : speech
                 ? {
                     category,
+                    ...forOnePlayer(speech.kind),
                     speech: {
                       speaker: publicVisitor(speech.speakerPersonaId),
                       kind: speech.kind,
                       text: speech.text,
+                      ...forOnePlayer(speech.kind),
                     },
                   }
                 : { category, text: frame.description, ...subject };
@@ -280,7 +294,12 @@ export async function readVisitorPage(
         frame.cursor,
         resident
           ? { kind: "say", ...resident }
-          : { kind: speech!.kind, text: speech!.text, speakerId: speech!.speakerPersonaId },
+          : {
+              kind: speech!.kind,
+              text: speech!.text,
+              speakerId: speech!.speakerPersonaId,
+              ...forOnePlayer(speech!.kind),
+            },
       );
       position.scene = frame.cursor;
     }

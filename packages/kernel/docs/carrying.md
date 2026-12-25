@@ -1,7 +1,7 @@
 # Carrying
 
 What a body can carry depends on its hands, its strength and the thing. The rule is in
-`src/carrying.ts`. A world opts in with the visitor policy's `carrying: true`
+`src/visitor/loads.ts`. A world opts in with the visitor policy's `carrying: true`
 ([visitor policy](../../world-pack-sdk/docs/visitors.md#carrying)). A world without it plays
 exactly as before.
 

@@ -1,0 +1,148 @@
+import type {
+  AttributionEnvelope,
+  CommandId,
+  EventId,
+  PrincipalId,
+  SpaceId,
+  WorldMembershipId,
+  WorldPersonaId,
+} from "@clockgrove/contracts";
+import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
+import {
+  cognitionTime,
+  type MobilityState,
+  type PerceivedCognition,
+  type VisitorMap,
+  type VisitorSenses,
+  type WorldPerceptionPolicy,
+} from "@clockgrove/kernel";
+import type { JournalExecuteRequest } from "../journal.js";
+import type { ControlRecord } from "../world-command/record.js";
+import type {
+  LockedPartitionState,
+  WorldCommandAppend,
+  WorldCommandPorts,
+} from "../world-command/types.js";
+import type { WorldCommandPerceptions } from "../world-perception.js";
+import type { InstalledVisitorPolicy } from "./family.js";
+import type { VisitorOffer, VisitorScene } from "./offers.js";
+
+/** What a committed act's perceptions are worked out with, when the world declares perception. */
+export type ActPerception = Omit<WorldCommandPerceptions, "perceptions" | "end">;
+
+/**
+ * One admitted act on the locked state: who acts, where, on what, and the ways to answer. `run` of
+ * every family is passed one, so a family file imports nothing that builds it.
+ */
+export interface VisitorAct {
+  readonly request: JournalExecuteRequest;
+  readonly locked: LockedPartitionState;
+  readonly behavior: WorldBehaviorPack;
+  readonly installed: InstalledVisitorPolicy;
+  readonly policy: VisitorMap;
+  readonly state: WorldState;
+  readonly current: MobilityState;
+  readonly senses: VisitorSenses;
+  readonly spaceId: SpaceId;
+  readonly principalId: PrincipalId;
+  readonly personaId: WorldPersonaId;
+  readonly worldMembershipId: WorldMembershipId;
+  readonly commandId: CommandId;
+  /** The journal attribution of the act's events, sealed with its own decision. */
+  readonly attribution: AttributionEnvelope;
+  /** The id of the act's first event. */
+  readonly eventId: EventId;
+  readonly referee: WorldCommandPorts["referee"];
+  readonly perception: ActPerception | undefined;
+  /** The acts every family offers in a scene. */
+  offers(scene: VisitorScene): readonly VisitorOffer[];
+  /** Commits the act: its own event, and what `record` says went with it. */
+  append(type: string, payload: object | null, record?: ControlRecord): WorldCommandAppend;
+  /** What residents perceived of world events the act caused, such as a death. */
+  perceiveEvents(after: WorldState, append: WorldCommandAppend): WorldCommandAppend;
+}
+
+/** An act that changed nothing, with the visitor's own reason. */
+export function refused({
+  code,
+  reason,
+}: {
+  readonly code: string;
+  readonly reason: string;
+}): WorldCommandAppend {
+  return refusedAt("payload", code, reason);
+}
+
+/** A refusal that names the part of the command it is about. */
+export function refusedAt(path: string, code: string, reason?: string): WorldCommandAppend {
+  return {
+    outcome: "rejected",
+    visitorDenial: code,
+    events: [],
+    projectionDelta: null,
+    stableResult: {
+      status: "refused",
+      refusal: { code, path, ...(reason === undefined ? {} : { reason }) },
+    },
+  };
+}
+
+/** The committed act with what the world's residents perceived of it, at `state`'s time. */
+export function withPerceptions(
+  { perception, commandId }: Pick<VisitorAct, "perception" | "commandId">,
+  append: WorldCommandAppend,
+  state: WorldState,
+  perceive: (
+    policy: WorldPerceptionPolicy,
+    options: { readonly seekingFood: boolean },
+  ) => readonly PerceivedCognition[],
+): WorldCommandAppend {
+  if (!perception) return append;
+  try {
+    return {
+      ...append,
+      perceptions: {
+        ...perception,
+        perceptions: perceive(perception.policy, {
+          seekingFood: perception.relationships?.relationships === true,
+        }),
+        end: { commandId, simulationTime: cognitionTime(state.simulationTime) },
+      },
+    };
+  } catch {
+    // Leave drafts absent for recovery, as for kernel commands.
+    return { ...append, perceptions: perception };
+  }
+}
+
+/** The senses an act is settled with: its visitor, and everyone who might hear a change. */
+export function settling(act: VisitorAct) {
+  const { policy, current, senses, principalId, personaId, worldMembershipId, spaceId, commandId } =
+    act;
+  return {
+    policy,
+    current,
+    senses,
+    principalId,
+    personaId,
+    worldMembershipId,
+    spaceId,
+    commandId,
+    listeners: act.locked.visitorListeners ?? [],
+  };
+}
+
+/** What the visitor's hands hold, for an act on things: one that names no revision is refused. */
+export function heldBy(act: VisitorAct) {
+  const { holdings, visitorAnchor } = act.locked;
+  if (!holdings || !visitorAnchor) throw new TypeError("visitor inventory unavailable");
+  if (act.request.command.expected.partitionRevision === undefined)
+    return {
+      ok: false,
+      refusal: refusedAt("command.expected.partitionRevision", "invalid-input"),
+    } as const;
+  return { ok: true, holdings, anchor: visitorAnchor } as const;
+}
+
+/** The hands of the visitor whose act it is, and the space they stand in. */
+export type Held = Extract<ReturnType<typeof heldBy>, { ok: true }>;

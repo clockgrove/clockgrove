@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 35.6
+// test-claim: Resolves an uncertain write and approves and denies pending calls through the local
+//   world's public protocol.
+// test-reason: Nightly developer tooling journey with a disposable world.
+
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { KEEPER, read, withScenario } from "./dev-world-scenario-fixture.js";

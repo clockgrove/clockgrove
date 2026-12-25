@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 7.5
+// test-claim: Adoption retains exact source citations and immutable deduplicated artifacts; HTTP
+//   derives validity and governs operator retirement
+
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {

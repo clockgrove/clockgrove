@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 3.3
+// test-claim: An MCP client with no token plays a world's cave through start_game, look and act on
+//   both protocol versions to a win at 3 of 3, never challenged, guests kept apart, owner tools
+//   still refused; a shared guest's unanswered command keeps its identity for shared_retry and its
+//   outcome survives a failed observation
+
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -250,6 +257,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
         .sort(),
     ).toEqual([
       "act",
+      "enter_world",
       "game_media",
       "game_media_bring",
       "game_media_delete",
@@ -257,6 +265,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       "gazette",
       "hint",
       "invite",
+      "invite_to_world",
       "join_game",
       "leave_game",
       "look",
@@ -271,6 +280,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
         "emote",
         "go",
         "join",
+        "leave",
         "look",
         "media",
         "media_bring",
@@ -284,8 +294,10 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
         "talk",
         "wait",
         "whisper",
+        "who_left",
       ].map((tool) => `shared_${tool}`),
       "start_game",
+      "start_world",
       "use_pass",
       "wait_for_perceptions",
       "why",

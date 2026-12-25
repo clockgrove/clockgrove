@@ -1,0 +1,103 @@
+import type { CommandId, SimTimeMs } from "@clockgrove/contracts";
+import type { Elsewhere, WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import type { Refusal } from "../execute/refusal.js";
+import type { RowAccessReport } from "../live-world/rows.js";
+
+export interface ValidatedProcessVerdict {
+  readonly scope: string;
+  readonly revision: bigint;
+  readonly at: SimTimeMs;
+  readonly payload: string;
+  readonly refusal: Refusal | undefined;
+}
+
+/** The report of an act refused before it read any row. */
+export const NOTHING_READ: RowAccessReport = Object.freeze({
+  reads: Object.freeze([]),
+  writes: Object.freeze([]),
+});
+
+/** The part of the live world an act runs on. */
+export interface ActivePlace {
+  /** The spaces the place holds all of. */
+  readonly rooms: ReadonlySet<string>;
+  /** Whether it holds what a decision's trace lists. */
+  readonly sought: boolean;
+  readonly elsewhere: Elsewhere;
+  /** A space the act turned out to need, which it is run again with. */
+  needed?: string;
+}
+
+/** What the checks and handlers of the call being executed read of it. */
+export const executing: {
+  /**
+   * Invariant subjects carry no pack, so the policy of the call being executed is held here for the
+   * synchronous duration of that call only (set and restored by `withActivePolicy`).
+   */
+  policy: WorldBehaviorPolicy | undefined;
+  processVerdicts: Map<CommandId, ValidatedProcessVerdict> | undefined;
+  /**
+   * The working state before each surface-checked event the call being executed emitted, by its
+   * revision, so `surface.journaled` need not replay the command's events again (each replayed
+   * event validates the whole state twice). Like the process verdicts it lives for one
+   * `executeWorldKernel` call only; standalone verification has none and replays every event.
+   */
+  surfaceStates: Map<bigint, WorldState> | undefined;
+  /**
+   * The place the act being executed runs on, part of the live world, or `undefined` on the whole
+   * state. On a place, a check that would compare a whole declared list with the state compares only what the
+   * place holds; the whole comparison runs when a world is born or restarted (`checkWholeWorld`).
+   */
+  place: ActivePlace | undefined;
+  /**
+   * Whether the state checks are running over a world with no behaviour policy (`checkWholeWorld` with
+   * a `PolicyFreePack`). Such a world runs no acts, so nothing will integrate its actors' needs later:
+   * they must already be integrated through its clock. An act's checks keep lazy integration.
+   */
+  actless: boolean;
+} = {
+  policy: undefined,
+  processVerdicts: undefined,
+  surfaceStates: undefined,
+  place: undefined,
+  actless: false,
+};
+
+/**
+ * Says the act is about to read everything in a space, such as which shelter stands at a point. On
+ * a place that does not hold the space, the act stops here and runs again on one that does.
+ */
+export function needRoom(spaceId: string, deciding = false): void {
+  const { place } = executing;
+  if (place === undefined) return;
+  if (place.rooms.has(spaceId) && (!deciding || place.sought)) return;
+  place.needed ??= spaceId;
+  throw new RangeError("the place does not hold a room the act reads");
+}
+
+/** How many things the world holds, those outside the act's place too. */
+export const thingsInWorld = (state: WorldState): number =>
+  state.entities.length + (executing.place?.elsewhere.things ?? 0);
+
+export function withProcessVerdicts<T>(
+  verdicts: Map<CommandId, ValidatedProcessVerdict> | undefined,
+  run: () => T,
+): T {
+  const previous = executing.processVerdicts;
+  executing.processVerdicts = verdicts;
+  try {
+    return run();
+  } finally {
+    executing.processVerdicts = previous;
+  }
+}
+
+export function withActivePolicy<T>(policy: WorldBehaviorPolicy | undefined, run: () => T): T {
+  const previous = executing.policy;
+  executing.policy = policy;
+  try {
+    return run();
+  } finally {
+    executing.policy = previous;
+  }
+}

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: A world round-trips through rows, and an act on the live world writes only the rows
+//   it changed, reports its access and is undone when refused
+
 import type { SimTimeMs } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";

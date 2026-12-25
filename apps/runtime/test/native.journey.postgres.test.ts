@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 0
+// test-claim: Lost native storage rehydrates through production authentication without any
+//   canonical mutation
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { execFileSync } from "node:child_process";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";

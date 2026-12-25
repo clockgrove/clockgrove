@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1.1
+// test-claim: Each committed event dispatches exactly once despite lost hints, duplicate sweeps and
+//   crashes before settle
+
 import { DispatchHintNotifier, type DispatchStore, sweepDispatches } from "@clockgrove/application";
 import type { QueueEnvelope } from "@clockgrove/contracts";
 import { PostgreSqlDispatchStore, PostgreSqlJournal } from "@clockgrove/persistence";

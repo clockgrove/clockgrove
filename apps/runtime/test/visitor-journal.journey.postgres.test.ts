@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: Journal authorized lighthouse visitor transitions and reconstruct an anchor by
+//   persona and partition sequence
+
 import {
   createPartitionSnapshot,
   decodeForkRequest,
@@ -216,6 +221,25 @@ it("records only authorized visitor transitions and resumes the replayed lightho
       },
     });
     const north = await submit("walk", "north");
+    // An act chosen in the hall is refused, under the lock, to a visitor who has left it.
+    const chosenIn = (key: string, room: string) =>
+      submit(
+        key,
+        "north",
+        null,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        decodeOpaqueId(room, "SpaceId"),
+      );
+    expect((await chosenIn("chosen-hall", "beacon.hall")).value).toEqual({
+      status: "refused",
+      refusal: { code: "scene-changed", reason: expect.any(String), path: "payload" },
+    });
+    expect((await chosenIn("chosen-gallery", "beacon.gallery")).value).toMatchObject({
+      refusal: { code: "no-exit" },
+    });
     expect(north.events).toMatchObject([
       {
         type: "VisitorTransition",
