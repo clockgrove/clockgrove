@@ -624,6 +624,8 @@ export class WorldDO extends OwnerAdapter {
     proposingActorId?: string,
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
+    /** The act's own question found its live place, under this caller (issue 2051). */
+    placed = false,
   ) {
     return tracedCommand(
       traceId,
@@ -645,18 +647,21 @@ export class WorldDO extends OwnerAdapter {
           await this.assertCommandRoute("world", input.scope, context, worldCommandGrant(input));
           this.seat.watch(input.scope, null);
           at("placement");
-          const canonical = await physicalCommandRoute(
-            this.environment,
-            context,
-            input.scope,
-            worldCommandGrant(input),
-            input.mcpClientId === undefined &&
-              (isBranchPhysicalCommand(input.command.type) ||
-                (proposingActorId !== undefined &&
-                  proposingActorId === input.command.attribution.effectiveActorId &&
-                  (input.command.type === "social.tell" || input.command.type === "social.teach"))),
-          );
-          const scope = { ...input.scope, spaceId: canonical.spaceId };
+          const { spaceId } = placed
+            ? input.scope
+            : await physicalCommandRoute(
+                this.environment,
+                context,
+                input.scope,
+                worldCommandGrant(input),
+                input.mcpClientId === undefined &&
+                  (isBranchPhysicalCommand(input.command.type) ||
+                    (proposingActorId !== undefined &&
+                      proposingActorId === input.command.attribution.effectiveActorId &&
+                      (input.command.type === "social.tell" ||
+                        input.command.type === "social.teach"))),
+              );
+          const scope = { ...input.scope, spaceId };
           at("space_owner");
           const route = await runtimeRouteName("space", scope);
           const result = await callWorldOwner(() =>

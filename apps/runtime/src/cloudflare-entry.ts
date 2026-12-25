@@ -39,6 +39,7 @@ import {
   runtimeLogRecord,
   type SafetyRuleName,
   SELF_CAPABILITIES,
+  SHADOW_NO_CALL,
   safeMcpNetworkRefusal,
   sweepDispatches,
   WorldMcpAdmission,
@@ -83,14 +84,12 @@ import {
   currentTrace,
   deletableMedia,
   deleteExpiredObjects,
-  dropMediaWriting,
   type EffectIntentMetadata,
   erasedObjectsDeleted,
   expireIdleWorlds,
   forgetBroughtMedia,
   forgetGoneMedia,
   freshTraceId,
-  holdMediaWriting,
   ingestionArtifactStore,
   type OwnerMeasurement,
   openedMedia,
@@ -469,13 +468,34 @@ function personalDetailsPort<
   const policy = moderationShadowPolicy(env.MODERATION_SHADOW_CONFIG);
   // The accounting row is written beside the call, so a slow insert never holds a player's text;
   // the Worker keeps the write past the response, and a write that fails after its retry is logged.
-  const connect = shadowAccountingConnection(runtimeConnection(env), (write) => {
+  // Either write waits while an act is on its way to its place (`defer`).
+  let beside = Promise.resolve();
+  const account = runtimeConnection(env);
+  const connect = shadowAccountingConnection(
+    (operation) => beside.then(() => account(operation)),
+    (write) => {
+      waitUntil(
+        write.catch(() => {
+          console.error(JSON.stringify({ event: "personal-details-accounting-failed" }));
+        }),
+      );
+    },
+  );
+  const settle = (
+    asker: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    call: string,
+    usage: Parameters<PostgreSqlCommandOwner["settlePersonalDetailsUsage"]>[3],
+  ) =>
     waitUntil(
-      write.catch(() => {
-        console.error(JSON.stringify({ event: "personal-details-accounting-failed" }));
-      }),
+      beside
+        .then(() =>
+          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.settlePersonalDetailsUsage(asker, scope, call, usage),
+          ),
+        )
+        .catch(() => undefined),
     );
-  });
   return {
     policy,
     optOut: env.PERSONAL_DETAILS === "opt-out",
@@ -498,21 +518,30 @@ function personalDetailsPort<
             connect,
           ),
     world,
-    admit: async (scope, context, call) =>
+    admit: async (scope, context, call, granted) =>
       admitSpaceSpend(
-        await withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-          owner.personalDetailsAdmission(authorization(scope, context), scope, call),
-        ),
+        granted ??
+          (await withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.personalDetailsAdmission(authorization(scope, context), scope, call),
+          )),
         globalThis.fetch,
         () => env.USAGE_WEBHOOK_SECRET,
       ),
     // An unsettled hold expires with its reservation; the budget then misses this call's usage.
     settle: (scope, context, call, usage) =>
-      waitUntil(
-        withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-          owner.settlePersonalDetailsUsage(authorization(scope, context), scope, call, usage),
-        ).catch(() => undefined),
+      settle(authorization(scope, context), scope, call, usage),
+    release: (scope, principalId, call) =>
+      settle(
+        { tenantId: scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+        scope,
+        call,
+        SHADOW_NO_CALL,
       ),
+    defer: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      beside = promise;
+      return resolve;
+    },
     count: (scope, label) =>
       waitUntil(
         Promise.resolve().then(() =>
@@ -1831,6 +1860,7 @@ export async function submitOwnedWorldCommand(
   >,
   input: WorldCommandInput,
   context: TrustedContext,
+  placed?: boolean,
 ) {
   await createOwnersHere(env, input.scope);
   const route = await runtimeRouteName("world", input.scope);
@@ -1842,6 +1872,7 @@ export async function submitOwnedWorldCommand(
         undefined,
         currentTrace()?.traceId,
         currentTrace()?.spanId,
+        placed,
       ),
     ),
   );
@@ -4070,17 +4101,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       },
       // Without the secret that names them no words are held apart, so none can be written.
       ...(env.RUNTIME_SIGNING_SECRET && {
-        writings: {
-          id: heldWordsId(env.RUNTIME_SIGNING_SECRET),
-          hold: (scope, context, writing, words) =>
-            withHyperdrivePostgreSqlClient(connection, (client) =>
-              holdMediaWriting(client, worldAuthorization(context), scope, writing, words),
-            ),
-          drop: (scope, context, writing) =>
-            withHyperdrivePostgreSqlClient(connection, (client) =>
-              dropMediaWriting(client, worldAuthorization(context), scope, writing),
-            ),
-        },
+        writings: { id: heldWordsId(env.RUNTIME_SIGNING_SECRET) },
       }),
       eraseTorn: async (thing) => {
         const ports = mediaGonePorts(env);
@@ -4572,30 +4593,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               eventIds,
             ),
           ),
-        prepare: (input, principalId, externalIdentityId) =>
-          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => {
-            const authorization = {
-              tenantId: input.scope.tenantId,
-              principalId,
-              correlationId: input.command.context.correlationId,
-              privacyCeiling: NO_PRIVACY_CEILING,
-            };
-            const { tenantMember, standing } = await owner.reader.callerStanding(
-              authorization,
-              input.scope,
-              externalIdentityId,
-            );
-            if (!tenantMember) return { tenantMember: false, ready: false };
-            const stamp = standing === undefined ? {} : { standing };
-            const stored = await owner.stored(input, principalId);
-            if (stored !== undefined) return { tenantMember: true, ready: true, stored, ...stamp };
-            return {
-              tenantMember: true,
-              ready: await owner.reader.isReady(authorization, input.scope),
-              mode: await owner.mode(input.scope, authorization),
-              ...stamp,
-            };
-          }),
+        prepare: (input, principalId, externalIdentityId, screening) =>
+          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.prepare(input, principalId, externalIdentityId, screening),
+          ),
         deny: (input, principalId, denial) =>
           withCommandOwner(
             env.HYPERDRIVE?.connectionString ?? "",
@@ -4606,7 +4607,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.prepareBuilt(scope, principalId, commandId, build, options),
           ),
-        submit: (input, context) => submitOwnedWorldCommand(env, input, context),
+        submit: (input, context, placed) => submitOwnedWorldCommand(env, input, context, placed),
         plainLine: (scope, context, actorId) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readPlainLine(client, worldAuthorization(context), scope, actorId),

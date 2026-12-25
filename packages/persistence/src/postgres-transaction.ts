@@ -160,6 +160,26 @@ export async function withClientTransaction<T>(
 }
 
 /**
+ * One statement that is its own transaction and installs its own authority, such as a function that
+ * sets it: refused, as a second transaction is, while the client has one open whose authority the
+ * statement would replace.
+ */
+export async function withClientStatement(
+  client: PostgreSqlClient,
+  statement: string,
+  values: readonly unknown[],
+): Promise<{ readonly rows: readonly unknown[] }> {
+  if (inFlight.has(client) || commandGroups.has(client))
+    throw new ConcurrentClientTransactionError();
+  inFlight.add(client);
+  try {
+    return await client.query(statement, values);
+  } finally {
+    inFlight.delete(client);
+  }
+}
+
+/**
  * Installs the authority in one statement: every transaction pays its round trips on the request's
  * path. A reinstalled authorization never carries an owner step (`asWorldOwner`, issue 1236) over.
  */

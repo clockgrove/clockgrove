@@ -101,11 +101,8 @@ export {
   broughtMediaWords,
   type DeletableMedia,
   deletableMedia,
-  dropMediaWriting,
   erasedObjectsDeleted,
   forgetBroughtMedia,
-  heldWords,
-  holdMediaWriting,
   MEDIA_ITEM_LOCK,
   type MediaDeletionScope,
   passedAtDesk,
@@ -121,6 +118,7 @@ export {
   withdrawnThings,
 } from "./postgres-visitors.js";
 export * from "./postgres-wake-triage.js";
+export * from "./postgres-world-act.js";
 export * from "./postgres-world-command.js";
 export * from "./postgres-world-graph.js";
 export * from "./postgres-world-mcp-admission.js";
