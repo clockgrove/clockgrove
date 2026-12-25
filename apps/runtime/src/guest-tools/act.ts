@@ -179,6 +179,16 @@ function actionId(key: string) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
+/** `body` without the words of `mediaId` wherever it names it: the item was deleted. */
+function withoutWords(body: Fields, mediaId: unknown): Fields {
+  return JSON.parse(JSON.stringify(body), (_key, value: unknown) => {
+    const named = Array.isArray(value) ? undefined : message(value);
+    if (named === undefined || named.mediaId !== mediaId) return value;
+    const { words: _words, ...rest } = named;
+    return rest;
+  });
+}
+
 /**
  * Asks what the player's app may open of the photo or recording an act just showed or played; the
  * file it can show goes to `shown`.
@@ -193,21 +203,26 @@ function opener(
   return async (body: Fields): Promise<Fields> => {
     const media = message(body.media);
     if (media === undefined) return body;
+    // A brought one is named by its item, so a repeat finds its own play after later acts too.
+    const thing = media.mediaId ?? media.objectId;
     const play = {
       method: "POST",
-      body: JSON.stringify({ version: 1, thing: media.objectId, presents, pass: media.pass }),
+      body: JSON.stringify({ version: 1, thing, presents, pass: media.pass }),
     };
     const response = await call(`/${gameId}/media/open`, token, play).catch(() => undefined);
     const opened = message(await response?.json().catch(() => undefined));
     // The act stands and its words are here, whatever became of the file.
     const { kind: _kind, error: _error, ...may } = opened ?? { reason: NO_FILE };
-    const { media: file, shown: one } = await withFile(may, () =>
-      call(`/${gameId}/media/file`, token, play),
-    );
+    const {
+      media: file,
+      shown: one,
+      gone = response?.status === 404,
+    } = await withFile(may, () => call(`/${gameId}/media/file`, token, play));
     if (one) shown.push(one);
     // Only that answer says whether this app may have the world's own asset.
     const { assetId: _assetId, pass: _pass, ...played } = media;
-    return { ...body, media: { ...played, ...file } };
+    const answered = { ...body, media: { ...played, ...file } };
+    return gone && media.mediaId !== undefined ? withoutWords(answered, media.mediaId) : answered;
   };
 }
 

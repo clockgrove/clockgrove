@@ -25,11 +25,13 @@ game. The answer has `media: {objectId, medium, mediaId?, words?, assetId?}` and
 
 **Open it.** `POST …/media/open` with `thing`, `presents?` and `pass?` answers as the shared world's
 [`open`](../media-desk.md#opening-it), all the words included, while the caller's own last act is the
-play of that thing, else 404 `media_not_opened`; with `file` only with the `pass` the
+play of that thing, else 404 `media_not_opened`. A brought thing's `mediaId` as `thing`
+gets the words of any play of the caller's own. It gives `file` only for that last act, with the `pass` the
 play's `media` gave, which lasts five minutes. Another's file opens only while its bringer's yes is
 to the notice as it stands. `POST …/media/file` gives the file itself to the same request, or to one
 with the caller's own `item` in place of `thing` and `pass`, each time decided anew.
-`act` over `/mcp` asks both and adds the answer to `media`, with the picture or sound in its own answer.
+`act` over `/mcp` asks both and adds the answer to `media`, with the picture or sound in its own answer;
+a repeated `key` gets all the words still, or none once the item is deleted.
 
 **Who left it.** `GET /why?left=ID`, or `why` with `thing` over `/mcp`, `ID` being the thing's id in
 the caller's look: `{thing, by, turn, text, causes}` from the journal's acts still in play, `by` null
@@ -70,4 +72,4 @@ which item the ticket gave. The Durable Object's alarm does this hosted; the run
 An item has one owner, so the world owner's copy of a game something was brought into answers 409
 `media-brought`.
 
-[word-budget]: # (802)
+[word-budget]: # (840)

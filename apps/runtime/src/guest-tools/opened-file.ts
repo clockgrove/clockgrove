@@ -38,12 +38,12 @@ async function readCapped(response: Response, limit: number): Promise<Uint8Array
 /**
  * An opened thing's `media` as the tool answers it: where it has a file, `ask` gets it as the player
  * and it goes in the answer itself, or `media` says why there are only words. Deleted meanwhile, it
- * holds nothing more.
+ * holds nothing more and is `gone`: the caller takes its words out of the rest of the answer too.
  */
 export async function withFile(
   media: Fields,
   ask: () => Promise<Response>,
-): Promise<{ readonly media: Fields; readonly shown?: ShownFile }> {
+): Promise<{ readonly media: Fields; readonly shown?: ShownFile; readonly gone?: true }> {
   const { file, ...words } = media;
   if (file !== true) return { media };
   try {
@@ -51,7 +51,8 @@ export async function withFile(
     if (!response.ok) {
       const refusal = message(await response.json());
       const reason = refusal?.reason ?? NO_FILE;
-      return { media: response.status === 404 ? { reason } : { ...words, reason } };
+      if (response.status === 404) return { media: { reason }, gone: true };
+      return { media: { ...words, reason } };
     }
     const mimeType = response.headers.get("content-type") ?? "";
     const bytes = await readCapped(response, MAX_SHOWN_BYTES);

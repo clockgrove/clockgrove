@@ -88,8 +88,10 @@ export function gameMediaRoute(path: string) {
 
 /**
  * All the words of `thing`, which the player's own last act showed or played, and what they may open
- * of it: the shared world's rule, with that act in place of its event. `file` answers the file
- * itself, also of the caller's own `item`. An item deleted since opens for nobody.
+ * of it: the shared world's rule, with that act in place of its event. A brought one named by its
+ * `mediaId` gives its words for any play of the player's own, and its file only for the last act.
+ * `file` answers the file itself, also of the caller's own `item`. An item deleted since opens for
+ * nobody.
  */
 export async function openGameMedia(
   route: "open" | "file",
@@ -149,24 +151,33 @@ export async function openGameMedia(
   }
   const thing = string(body.thing, "media.thing");
   const pass = body.pass === undefined ? undefined : string(body.pass, "media.pass");
-  const last = ownJournal(store.peek(gameId, viewer) ?? [], viewer).entries.findLast(
-    ({ entry }) => entry.kind === "action" || entry.kind === "undo",
-  )?.entry;
-  if (last?.kind !== "action" || last.event.kind !== "played" || !("objectId" in last.event))
+  const { entries } = ownJournal(store.peek(gameId, viewer) ?? [], viewer);
+  const last = entries.findLast(({ entry }) => entry.kind === "action" || entry.kind === "undo");
+  // The last act by any of its names; an earlier play only by the item, which is no other thing.
+  const played = entries.findLast(
+    (one) =>
+      one.entry.kind === "action" &&
+      one.entry.event.kind === "played" &&
+      "objectId" in one.entry.event &&
+      (one.entry.event.mediaId === thing ||
+        (one === last &&
+          (one.entry.event.objectId === thing ||
+            ("objectId" in one.entry.action && one.entry.action.objectId === thing)))),
+  );
+  const entry = played?.entry;
+  if (entry?.kind !== "action" || entry.event.kind !== "played" || !("objectId" in entry.event))
     return refused;
-  const { objectId, medium, mediaId } = last.event;
-  if (thing !== objectId && !("objectId" in last.action && last.action.objectId === thing))
-    return refused;
-  const named = "objectId" in last.action ? String(last.action.objectId) : objectId;
-  const late = pass === undefined || !(await fresh(pass, named));
+  const { objectId, medium, mediaId } = entry.event;
+  const named = "objectId" in entry.action ? String(entry.action.objectId) : objectId;
+  const late = played !== last || pass === undefined || !(await fresh(pass, named));
   const notice = desk && (await findersNotice(bringing && capBringing(bringing, desk.cap), true));
   const words = mediaId === undefined ? undefined : store.media.words(gameId, mediaId);
   if (mediaId !== undefined && words === undefined) return refused;
-  const played =
+  const opened =
     mediaId === undefined || words === undefined
       ? authored(objectId)
       : { words, ...(store.media.opens(gameId, viewer, mediaId, notice) && { mediaId }) };
-  return answer({ kind: medium, late, ...played });
+  return answer({ kind: medium, late, ...opened });
 }
 
 /** One caller of one game's media routes. */

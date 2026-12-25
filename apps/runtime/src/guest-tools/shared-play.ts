@@ -1,14 +1,15 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
-import { sha256Hex } from "@clockgrove/kernel";
+import { perceivedWords, sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE, GUEST_TALK_ROUTE } from "../guest-shared.js";
-import { NO_FILE } from "../media-desk.js";
+import { NO_FILE, NOT_OPENED } from "../media-desk.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { refereeWord } from "../private-game-view.js";
+import { quotation } from "../scene-perceptions.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import type { GuestLook } from "./family.js";
@@ -96,6 +97,23 @@ function broughtWords(result: Fields, words: (item: Fields) => string): Fields {
       given.has(item) ? { ...item, text: given.get(item) } : item,
     ),
   };
+}
+
+/**
+ * `result` without the words of the item the play `eventId` showed, which was deleted: in that
+ * play's own line and in any other that quotes the same words. `words` is what was known of them.
+ */
+function withoutPlayed(result: Fields, eventId: unknown, words: unknown): Fields {
+  const own = erasable(result).filter(
+    ({ eventIds }) => Array.isArray(eventIds) && eventIds.includes(eventId),
+  );
+  const said = new Set(own.map(({ text }) => text));
+  const quoted = typeof words === "string" ? quotation(perceivedWords(words)) : undefined;
+  return broughtWords(result, (item) => {
+    const text = String(item.text);
+    const same = said.has(item.text) || (quoted !== undefined && text.includes(quoted));
+    return same ? String(withheldWords(item)) : text;
+  });
 }
 
 /** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
@@ -785,14 +803,18 @@ async function withOpened(
       scope,
       play,
     );
-    const { media, ...file } = await withFile(opened, () =>
+    const { media, shown, gone } = await withFile(opened, () =>
       shared.send("runtime", "/v1/runtime/media/file", token, { version: 1, ...scope, ...play }),
     );
-    return { result: { ...result, media }, ...file };
+    const kept = gone ? withoutPlayed(result, outcome.eventId, opened.words) : result;
+    return { result: { ...kept, media }, ...(shown && { shown }) };
   } catch (error) {
     // The play stands, whatever became of the file; its words are in the feed or a repeat.
-    const reason = error instanceof SharedRefusal ? error.body.reason : undefined;
-    return { result: { ...result, media: { reason: reason ?? NO_FILE } } };
+    const refusal = error instanceof SharedRefusal ? error.body : undefined;
+    // Deleted since the play: nothing in the answer may still hold its words.
+    const gone = refusal?.error === NOT_OPENED.error;
+    const kept = gone ? withoutPlayed(result, outcome.eventId, undefined) : result;
+    return { result: { ...kept, media: { reason: refusal?.reason ?? NO_FILE } } };
   }
 }
 

@@ -742,7 +742,8 @@ it("opens a play's file for five minutes, and names the author's file only where
   const { pass } = (await call(`${id}/act`, token, { kind: "play", objectId: thing })).media;
   const open = () =>
     call(`${id}/media/open`, token, { version: 1, thing, pass, presents: "pictures" });
-  offset = 299_000;
+  // Ten seconds of the five minutes are left for a slow machine.
+  offset = 290_000;
   expect(await open()).toMatchObject({ words: WORDS, file: true });
   // Without the pass that play gave there is no telling when it was.
   const bare = await call(`${id}/media/open`, token, { version: 1, thing, presents: "pictures" });

@@ -124,7 +124,16 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const live = await Promise.race([ready.promise, running]);
     if (!live) throw new Error("dev:world stopped before ready");
     const { client } = eventClient("media-open-guest");
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${live.origin}/mcp`)));
+    let caching: string | null = null;
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${live.origin}/mcp`), {
+        fetch: async (url, init) => {
+          const response = await fetch(url, init);
+          caching = response.headers.get("cache-control");
+          return response;
+        },
+      }),
+    );
     onTestFinished(() => client.close());
     /** The picture or sound the last answer carried beside its text. */
     let carried: Body | undefined;
@@ -182,6 +191,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(shown.perceived).toEqual([expect.stringContaining(DOOR)]);
     expect(shown.media).toEqual({ kind: "picture", words: WORDS, file: "attached" });
     expect(carried).toEqual(PHOTO);
+    expect(caching).toBe("private, no-store");
     // The world asked the desk for that one item, for Bo, in a request that dies in five minutes.
     const [asked] = desk.asked as Body[];
     expect(asked).toMatchObject({ item, exp: asked!.iat + 300 });
@@ -238,6 +248,17 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
       reason: expect.stringContaining("too large"),
     });
     expect(carried).toBeUndefined();
+    // Deleted at the desk before the world hears of it: no line of the answer has its words, in a
+    // repeat or in a new play whose answer also tells of Ada's.
+    desk.files.delete(item);
+    const unheard = await tool("shared_play", { ...play, presents: "pictures" });
+    expect(unheard.media).toEqual({ reason: NOTHING.reason });
+    expect(unheard.perceived).toHaveLength(1);
+    expect(JSON.stringify(unheard)).not.toContain(DOOR);
+    await tool("shared_play", { token: ada.token, target: thingId });
+    const both = await tool("shared_play", { ...play, key: "open-2", presents: "pictures" });
+    expect(both.items.filter(({ category }: Body) => category === "brought")).toHaveLength(2);
+    expect(JSON.stringify(both)).not.toContain(DOOR);
     desk.files.set(item, small);
     // Bo's own play gives its words though the feed has long given it to them.
     const opened = async () =>
@@ -340,6 +361,25 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const file = "attached";
     expect(seen.media).toMatchObject({ words: WORDS, file });
     expect(carried).toEqual(PHOTO);
+    expect(caching).toBe("private, no-store");
+    // Asked again after another act, as when the first answer was lost: all the words, no file.
+    await act(di, view, { key: "lost" });
+    expect((await act(di, { kind: "move", exit: "north" })).refusal).toBeUndefined();
+    for (const presents of ["text", "both"]) {
+      const again = await act(di, view, { key: "lost", presents });
+      expect(again.media).toMatchObject({ words: WORDS, reason: expect.any(String) });
+      expect(again.media).not.toHaveProperty("file");
+      expect(carried).toBeUndefined();
+    }
+    await act(di, { kind: "move", exit: "south" });
+    // Deleted at the desk before the game hears of it, a repeat holds none of its words.
+    await act(di, view, { key: "unheard" });
+    const kept = desk.files.get(mine)!;
+    desk.files.delete(mine);
+    const missing = await act(di, view, { key: "unheard", presents: "both" });
+    expect(missing.media.reason).toContain("nothing to open here now");
+    expect(JSON.stringify(missing)).not.toContain(DOOR);
+    desk.files.set(mine, kept);
     // Cy's own by its item; Di has no such item, and nobody opens it without a credential.
     const game = async (who: Body | undefined, body: Body) => {
       const response = await fetch(`${live.origin}/v1/private-games/${cy.gameId}/media/file`, {

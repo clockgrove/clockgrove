@@ -51,7 +51,7 @@ Whoever views or plays a thing may open it (issue 1931). `/v1/runtime/media/open
 
 For another's play or item, one of another world, or after the item is deleted, both answer `404 { error: "media_not_opened", reason }`, the same for all of them.
 
-`shared_play` and `shared_retry` ask both themselves and answer with `media`. Where the app `presents` that kind, the file is in the tool's own answer as the protocol's image or audio content, and `media.file` is `attached`; one over 3,750,000 bytes (decision: 5 MB in base64) comes in words with the `reason`. The answer kept for a repeat never holds it: a repeat asks again.
+`shared_play` and `shared_retry` ask both themselves and answer with `media`. Where the app `presents` that kind, the file is in the tool's own answer as the protocol's image or audio content, and `media.file` is `attached`; one over 3,750,000 bytes (decision: 5 MB in base64) comes in words with the `reason`. The answer kept for a repeat never holds it: a repeat asks again. When either route answers `media_not_opened`, the desk's own deletion included, the item's words are left out of the whole tool answer. Every guest `/mcp` answer is `private, no-store`.
 
 `/v1/runtime/visitors/left`, `{ scope, target }` (`shared_who_left`), says who left a photo, recording or film in reach: `{ thing, by, at, text, causes }`, from the last recorded drop, putting away or giving, and the bring; `by` is null where the author put it. It never says what the thing holds.
 
