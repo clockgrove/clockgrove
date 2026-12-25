@@ -144,6 +144,21 @@ it("makes a guest's sound heard as far as it carries, and nothing more", {
     expect.stringContaining("absent"),
   ]);
 
+  // The same attempt sent again finds the sound it made at the keeper, and makes no second one.
+  const { body: once } = visitorRequest(scope as never, (await context()) as never, {
+    kind: "referee",
+    action: KEEPER,
+  });
+  const count = (await events()).length;
+  for (const _ of ["first", "again"])
+    expect((await post("/v1/runtime/commands", once, maker.token)).status).toBe(200);
+  expect(
+    (await events())
+      .slice(count)
+      .map(({ type }) => type)
+      .filter((type) => type === "visitor.sound"),
+  ).toHaveLength(1);
+
   // In the dark, one who stands beside the maker hears the sound but not whose it is.
   await go(maker.token, "north");
   await go(maker.token, "up");

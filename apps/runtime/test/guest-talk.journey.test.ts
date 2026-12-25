@@ -4,7 +4,8 @@
 //  spent budget left unjudged get the author's line and are kept nowhere; a caller's own correlation
 //  ID reaches no log or command; a talk that was answered is answered the same once its resident is
 //  dead; an act chosen from a guest's words is bound to the room they were said in, and to the
-//  invitations it rewrites.
+//  invitations it rewrites; a sound made at a resident who could not answer is made once, however
+//  often it is asked for.
 
 import type { ConversationRefusalCode } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -15,6 +16,7 @@ import { encodeTalkFrame } from "../src/conversations.js";
 import { moderationShadowPolicy } from "../src/moderation-shadow.js";
 import type { SpendAdmission } from "../src/usage-admission.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
+import { type WorldCommandInput, worldCommandBytes } from "../src/world-commands.js";
 import { authenticationFixture } from "./auth-fixture.js";
 import { trustedTestContext } from "./trusted-context.js";
 
@@ -31,7 +33,14 @@ const WORDS = "Good evening, Keeper.";
 interface Submitted {
   readonly visitorSpaceId?: string;
   readonly visitorInvited?: object;
-  readonly command: { commandId: string; type: string; payload: Record<string, unknown> };
+  readonly command: {
+    commandId: string;
+    type: string;
+    payload: Record<string, unknown>;
+    issuedAt: string;
+    context: object;
+    expected: { partitionRevision?: bigint };
+  };
 }
 
 /** One guest: a turn is refused as `turn`, and moderation, asked apart, answers `moderation`. */
@@ -69,7 +78,10 @@ function guest({
   const kept: unknown[] = [];
   const submitted: Submitted[] = [];
   const receipts = new Map<string, unknown>();
-  const resident = { lifecycle: "alive", conversationMode: "cognitive" };
+  const resident: { lifecycle: string; conversationMode?: string } = {
+    lifecycle: "alive",
+    conversationMode: "cognitive",
+  };
   const keep = async (value: unknown) => void kept.push(value);
   const store = {
     open: async (_participant: unknown, input: unknown) => {
@@ -108,15 +120,33 @@ function guest({
         prepare: async () => ({ tenantMember: true, ready: true }),
         prepareBuilt: async (
           _scope: unknown,
-          _principal: unknown,
+          principal: string,
           id: string,
-          build: (fields: object) => unknown,
-        ) => ({
-          tenantMember: true,
-          ready: true,
-          input: build({ epochs: { routingEpoch: 1n, authorityEpoch: 1n } }),
-          ...(receipts.has(id) && { stored: receipts.get(id) }),
-        }),
+          build: (fields: object) => WorldCommandInput,
+          options: { revision?: true } = {},
+        ) => {
+          // As the owner does: a retry is rebuilt from the first attempt's fields, byte for byte.
+          const prior = submitted.find(({ command }) => command.commandId === id);
+          const input = build({
+            epochs: { routingEpoch: 1n, authorityEpoch: 1n },
+            ...(options.revision && { expectedRevision: 1n }),
+            ...(prior && {
+              issuedAt: prior.command.issuedAt,
+              context: prior.command.context,
+              expectedRevision: prior.command.expected.partitionRevision,
+            }),
+          });
+          if (prior)
+            expect(worldCommandBytes(input, principal)).toEqual(
+              worldCommandBytes(prior as never, principal),
+            );
+          return {
+            tenantMember: true,
+            ready: true,
+            input,
+            ...(receipts.has(id) && { stored: receipts.get(id) }),
+          };
+        },
         submit: async (input: Submitted) => {
           await keep(input);
           submitted.push(input);
@@ -267,6 +297,45 @@ it("answers a finished talk again after its resident dies, and starts no other",
   expect(submitted).toHaveLength(2);
 });
 
+/** One attempt in the guest's own words, as the client sends it. */
+const attempt = () =>
+  visitorRequest(
+    SCOPE as never,
+    {
+      version: 1,
+      ...SCOPE,
+      worldMembershipId: "membership-one",
+      personaId: "persona-one",
+      routingEpoch: "1",
+      authorityEpoch: "1",
+      partitionRevision: "1",
+    } as never,
+    { kind: "referee", action: WORDS },
+  ).body;
+
+it("makes a sound at a resident once, whether or not they can take a turn when it is asked again", async () => {
+  const action = { kind: "sing", at: { kind: "character", characterId: KEEPER } };
+  const { post, submitted, resident } = guest({
+    chosen: {
+      act: { kind: "sing", at: KEEPER },
+      says: "sing aloud toward Keeper",
+      type: "visitor.sound",
+      payload: { schemaVersion: 1, action },
+      resident: { id: KEEPER, name: "Keeper" },
+    },
+  });
+  const body = attempt();
+  const sounds = () => submitted.filter(({ command }) => command.type === "visitor.sound").length;
+  for (const mode of [undefined, undefined, "cognitive", undefined]) {
+    if (mode === undefined) delete resident.conversationMode;
+    else resident.conversationMode = mode;
+    const answered = await post("/v1/runtime/commands", body);
+    expect(answered.status).toBe(200);
+    expect(JSON.stringify(answered.body).includes(PLAIN)).toBe(mode !== undefined);
+    expect(sounds()).toBe(1);
+  }
+});
+
 it("binds an act chosen from a guest's words to the room they were said in and the invitations it rewrites", async () => {
   const text = { schemaVersion: 1, text: WORDS };
   const invited = { spaceId: "room-built", personaIds: ["persona-two"] };
@@ -286,20 +355,7 @@ it("binds an act chosen from a guest's words to the room they were said in and t
     const { post, submitted } = guest({
       chosen: { act: { kind: "chosen" }, says: "do", ...offer },
     });
-    const { body } = visitorRequest(
-      SCOPE as never,
-      {
-        version: 1,
-        ...SCOPE,
-        worldMembershipId: "membership-one",
-        personaId: "persona-one",
-        routingEpoch: "1",
-        authorityEpoch: "1",
-        partitionRevision: "1",
-      } as never,
-      { kind: "referee", action: WORDS },
-    );
-    expect(await post("/v1/runtime/commands", body)).toMatchObject({ status: 200 });
+    expect(await post("/v1/runtime/commands", attempt())).toMatchObject({ status: 200 });
     expect(submitted.slice(0, 2)).toMatchObject([
       { command: { type: "visitor.referee" } },
       { command: { type }, visitorSpaceId: "room-said-in" },

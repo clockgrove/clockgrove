@@ -277,6 +277,7 @@ import {
 import {
   DECLINED_LINE,
   decodeGuestTalkRequest,
+  guestSaidId,
   guestTalkId,
   guestThread,
   guestTurnContext,
@@ -2040,10 +2041,23 @@ export class RuntimeWorker {
     }
     const speech = typeof payload.text === "string" ? [payload.text] : undefined;
     const heard = speech ?? composed;
-    const id = `${attemptId}:act`;
     const { correlationId } = context;
     const who = { ...context, personaId, worldMembershipId };
-    const command = { scope, who, correlationId, id, type, payload, mcpClientId, spaceId, invited };
+    const own =
+      resident && sound
+        ? // The first line of the talk it would have begun, byte for byte: whichever route made the
+          // sound, asking again finds that receipt.
+          {
+            id: guestSaidId(
+              guestTalkId(context.principalId, {
+                scope,
+                actorId: decodeOpaqueId(resident.id, "ObjectId"),
+                messageId: attemptId,
+              }),
+            ),
+          }
+        : { id: `${attemptId}:act`, mcpClientId };
+    const command = { scope, who, correlationId, type, payload, spaceId, invited, ...own };
     for (let attempt = 1; ; attempt++) {
       let result: WorldCommandResult | undefined;
       const response = await this.visitorCommand(
@@ -3311,7 +3325,10 @@ export class RuntimeWorker {
    * guest is told. Words a spent budget left unjudged are not kept: they get the plain line alone.
    */
   private guestTalk(request: Request, note: RequestNote): Promise<Response>;
-  /** With a sound in place of a line, undefined when no turn could begin and nothing was done. */
+  /**
+   * With a sound in place of a line, undefined when no turn can begin. This call then made no sound,
+   * but an earlier one may have, under the same `guestSaidId`.
+   */
   private guestTalk(
     request: Request,
     note: RequestNote,
@@ -3358,7 +3375,7 @@ export class RuntimeWorker {
             scope,
             who,
             correlationId: metadata.correlationId,
-            id: `${talkId}:said`,
+            id: guestSaidId(talkId),
             type: first.type,
             payload: { schemaVersion: 1, ...first.fields },
           },
@@ -3371,12 +3388,11 @@ export class RuntimeWorker {
         if (sound === undefined || !(error instanceof EntitySelectionUnavailableError)) throw error;
         return this.observationRefusal(note, error);
       });
-      // A sound already made at them is never made again.
-      if (voice instanceof Response) return sound && !(await begun()) ? undefined : voice;
+      if (voice instanceof Response) return sound ? undefined : voice;
       const { conversations: stores, turns: owners } = this.bindings;
       const plainLine = this.bindings.worldCommands?.plainLine;
       if (stores === undefined || owners === undefined || plainLine === undefined) {
-        if (sound && !(await begun())) return undefined;
+        if (sound) return undefined;
         note.outcome = "unavailable";
         return jsonResponse({ error: "conversation_unavailable" }, 503);
       }

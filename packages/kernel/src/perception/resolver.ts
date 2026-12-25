@@ -204,6 +204,8 @@ export interface ResolveAudienceOptions {
     readonly spaceId: string;
     readonly pose?: Pose;
   };
+  /** Another visitor, listening to the sound the `anchor` makes from its own room's origin. */
+  readonly listener?: { readonly observerId: string; readonly spaceId: string };
 }
 
 type Rec = Record<string, unknown>;
@@ -618,19 +620,23 @@ function resolve(
   const anchor = options.anchor;
   // A visitor's sound is made where the anchor stands, and may be heard only from other rooms.
   const visitorSound = event.type === "visitor.sound";
-  if (anchor !== undefined) {
-    const id = text(anchor.observerId, "anchor.observerId");
+  const anchors: readonly NonNullable<ResolveAudienceOptions["anchor"]>[] = [
+    ...(anchor ? [anchor] : []),
+    ...(options.listener ? [options.listener] : []),
+  ];
+  for (const placed of anchors) {
+    const id = text(placed.observerId, "anchor.observerId");
     if (byId.has(id)) return stop("invalid-input", "anchor.observerId");
-    const spaceId = text(anchor.spaceId, "anchor.spaceId");
+    const spaceId = text(placed.spaceId, "anchor.spaceId");
     const reference =
       state.observers.find((entry) => entry.spaceId === spaceId) ??
       byId.get(event.actorId ?? event.targetId ?? "") ??
       (visitorSound ? state.observers[0] : undefined);
     if (!reference) return stop("invalid-input", "anchor.spaceId");
     const pose =
-      anchor.pose === undefined
+      placed.pose === undefined
         ? { ...reference.pose, coordinates: reference.pose.coordinates.map(() => 0n) }
-        : parsePose(anchor.pose, "anchor.pose");
+        : parsePose(placed.pose, "anchor.pose");
     const observer = { id, spaceId, pose, active: true, containerId: undefined };
     byId.set(id, observer);
   }
@@ -768,8 +774,8 @@ function resolve(
         return stop("invalid-input", "sourceState.entities.shelter");
     }
     const effectiveRain = (protection = 0) => Math.floor((rain * (10000 - protection)) / 10000);
-    if (anchor !== undefined) {
-      const observer = byId.get(anchor.observerId)!;
+    for (const { observerId } of anchors) {
+      const observer = byId.get(observerId)!;
       const location = { ...observer, objectId: observer.id };
       let protection = 0;
       for (const entity of weatherState.entities) {
@@ -998,11 +1004,14 @@ export function resolveVisitorSoundAudience(
   personaId: string,
   reach: ReadonlyMap<string, number>,
   policy: Readonly<Record<string, unknown>>,
+  /** Another visitor who may hear it too, by the same rules. */
+  listener?: ResolveAudienceOptions["listener"],
 ): readonly AudiencePerception[] {
   const observerId = `scene:${personaId}`;
   return visitorAudience("visitor.sound", state, spaceId, observerId, "sound", policy, {
     anchor: { observerId, spaceId },
     soundNeighbors: reach,
+    ...(listener && { listener }),
   });
 }
 

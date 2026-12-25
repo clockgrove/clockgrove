@@ -40,6 +40,7 @@ import {
   placeBefore,
   resolveAnchoredPerception,
   resolveAudience,
+  resolveVisitorSoundAudience,
   sha256Hex,
   usesVisitorSenses,
   VISITOR_SOUNDS,
@@ -173,13 +174,8 @@ function senseSubject(
   eventId: string,
   modality: "sound" | "sight",
   type: "object.created" | typeof VISITOR_USE = "object.created",
-  /** A visitor's sound from another room, and the rooms it reaches by how far each is. */
-  from?: { readonly spaceId: SpaceId; readonly reach: ReadonlyMap<string, number> },
 ) {
-  const target = subject ?? {
-    ...visitorAtOrigin(state, anchor),
-    ...(from && { spaceId: from.spaceId }),
-  };
+  const target = subject ?? visitorAtOrigin(state, anchor);
   const source = subject ? state : { ...state, entities: [...state.entities, target] };
   return resolveAudience(
     {
@@ -197,17 +193,15 @@ function senseSubject(
     policy.policy,
     {
       anchor,
-      ...(from
-        ? { soundNeighbors: from.reach }
-        : policy.soundExits === undefined
-          ? {}
-          : {
-              soundNeighbors: new Set(
-                Object.hasOwn(policy.soundExits, target.spaceId)
-                  ? policy.soundExits[target.spaceId]
-                  : [],
-              ),
-            }),
+      ...(policy.soundExits === undefined
+        ? {}
+        : {
+            soundNeighbors: new Set(
+              Object.hasOwn(policy.soundExits, target.spaceId)
+                ? policy.soundExits[target.spaceId]
+                : [],
+            ),
+          }),
     },
   );
 }
@@ -302,24 +296,16 @@ function describeSound(
     if (!visitors) return undefined;
     const reach = visitorSoundReach(visitors, state.commons, sound.spaceId, sound.carries);
     if (!reach.has(spaceId)) return undefined;
-    if (policy) {
-      const from = { spaceId: sound.spaceId, reach };
-      const heard = senseSubject(
-        state,
-        policy,
-        anchor,
-        undefined,
-        eventId,
-        "sound",
-        undefined,
-        from,
-      );
-      if (
-        !heard.ok ||
-        !heard.value.perceptions.some((item) => item.observerId === anchor.observerId)
-      )
-        return undefined;
-    }
+    // Heard by the rules the residents' own hearing was settled by, from the room it was made in.
+    const { observerId } = anchor;
+    if (
+      policy &&
+      !resolveVisitorSoundAudience(state, sound.spaceId, makerId, reach, policy.policy, {
+        observerId,
+        spaceId,
+      }).some((item) => item.observerId === observerId)
+    )
+      return undefined;
     const way = visitorSoundComesBy(visitors, state.commons, spaceId, sound.spaceId);
     return {
       far: true,
