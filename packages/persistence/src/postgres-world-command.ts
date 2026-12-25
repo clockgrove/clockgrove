@@ -306,6 +306,19 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     });
   }
 
+  async recordedUtilityDecisions(request: JournalExecuteRequest, commandId: string) {
+    const { authorization } = request;
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT result#>'{projectionDelta,utilityDecisions}' AS decisions
+           FROM clockgrove.command_receipts
+          WHERE tenant_id=$1 AND command_id=$2 AND status='committed'`,
+        [authorization.tenantId, commandId],
+      ),
+    );
+    return (rows[0] as { decisions: unknown } | undefined)?.decisions ?? undefined;
+  }
+
   async recordRefereeAnswer(
     request: JournalExecuteRequest,
     answer: NonNullable<LockedPartitionState["refereeDecision"]>["answer"],

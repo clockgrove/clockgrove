@@ -16,6 +16,7 @@ import {
   decodeGenesisClockPolicy,
   decodeTimelineClockPolicy,
   forkedClockPolicy,
+  type HeldChoice,
   LateChoices,
   playedClockPolicy,
   rousedClockPolicy,
@@ -217,8 +218,8 @@ describe("a wait's steps", () => {
 });
 
 describe("late choices", () => {
-  it("are asked for one at a time, and kept until a step has recorded them", async () => {
-    const kept = new Map<string, string | null>();
+  it("are asked for one at a time, kept until a step has recorded them, and used by no other", async () => {
+    const kept = new Map<string, HeldChoice | null>();
     const asked: Promise<void>[] = [];
     const calls: string[] = [];
     let left = 1;
@@ -230,12 +231,13 @@ describe("late choices", () => {
       calls.push(record.actorId);
       return "stay";
     };
+    const receipts = new Map<string, readonly { record: object }[]>();
     // Each step has a new owner, as after a restart.
-    const step = () => {
+    const step = (commandId = "first") => {
       const pick = new LateChoices((work) => void asked.push(work), {
         get: async (actorId) => kept.get(actorId),
-        put: async (actorId, choice) => void kept.set(actorId, choice),
-      }).pick(ask);
+        put: async (actorId, held) => void kept.set(actorId, held),
+      }).pick(ask, { commandId, recordedBy: async (taker) => receipts.get(taker) as never });
       const of = (actorId: string) =>
         pick({ record: { actorId, options: [{ key: "stay" }] } } as never);
       return { pick, of };
@@ -248,18 +250,31 @@ describe("late choices", () => {
 
     // A step that never commits leaves the answer for the one that does.
     left = 2;
-    expect(await step().of("ada")).toBe("stay");
-    const next = step();
+    expect(await step("lost").of("ada")).toBe("stay");
+    const next = step("next");
     expect(await next.of("ada")).toBe("stay");
     // Nobody asks again before that: a newer answer would replace the one a retry has to find.
     await Promise.all(asked);
     expect(calls).toEqual(["ada"]);
-    await next.pick.recorded?.([{ actorId: "ada", status: "picked" } as never]);
+    await next.pick.recorded?.([{ record: { actorId: "ada", status: "picked" } } as never]);
     expect([...kept.values()]).toEqual([null]);
     await Promise.all(asked);
     expect(calls).toEqual(["ada", "ada"]);
     // An answer another owner's step recorded is only forgotten, and the next step asks.
-    await step().pick.recorded?.([{ actorId: "ada", status: "invalid" } as never]);
+    await step().pick.recorded?.([{ record: { actorId: "ada", status: "invalid" } } as never]);
+    left = 1;
     expect(await step().of("ada")).toBeNull();
+    await Promise.all(asked);
+
+    // The owner is lost once this step committed: its receipt says whose answers it used up.
+    expect(await step("done").of("ada")).toBe("stay");
+    receipts.set("done", [{ record: { actorId: "ada", status: "unavailable" } }]);
+    expect(await step("later").of("ada")).toBe("stay");
+    receipts.set("later", [{ record: { actorId: "ada", status: "picked" } }]);
+    const calledBefore = calls.length;
+    left = 1;
+    expect(await step("last").of("ada")).toBeNull();
+    await Promise.all(asked);
+    expect(calls).toHaveLength(calledBefore + 1);
   });
 });

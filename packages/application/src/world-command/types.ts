@@ -43,7 +43,7 @@ import type {
   StateRowChanges,
 } from "../partition-state.js";
 import type { RuntimeAuthorizationContext } from "../persistence.js";
-import { encodeUtilityDecisions } from "../replay.js";
+import type { decodeUtilityDecisions, encodeUtilityDecisions } from "../replay.js";
 import type { ClockCommand, TimelineClockPolicy } from "../timeline-clock.js";
 import type {
   BringingItem,
@@ -243,6 +243,8 @@ export interface WorldCommandJournal {
     request: JournalExecuteRequest,
     answer: ReturnType<typeof encodeUtilityDecisions>,
   ): Promise<void>;
+  /** The encoded decisions a committed command recorded; nothing for one that has not committed. */
+  recordedUtilityDecisions?(request: JournalExecuteRequest, commandId: string): Promise<unknown>;
   recordRefereeAnswer?(request: JournalExecuteRequest, answer: RefereeAnswer): Promise<void>;
   executeWorldCommand(
     request: JournalExecuteRequest,
@@ -299,13 +301,23 @@ export interface WorldPerceptionSource {
   }): Promise<RelationshipPolicy | undefined>;
 }
 
+/** The decisions a command's receipt keeps. */
+export type RecordedUtilityDecisions = ReturnType<typeof decodeUtilityDecisions>;
+
 export interface UtilityPick {
   (subject: UtilityDecisionResolution): Promise<string | null | undefined>;
   /**
    * The step is on the record, with these decisions as its input. Only a pick that answers with what
    * was held before the step, and so spends nothing in it, has this.
    */
-  recorded?(decisions: readonly UtilityDecisionResolution["record"][]): Promise<void>;
+  recorded?(decisions: RecordedUtilityDecisions): Promise<void>;
+}
+
+/** The step a late choice is for. */
+export interface LateChoiceStep {
+  readonly commandId: string;
+  /** What a command recorded, or nothing while it has not committed. */
+  recordedBy(commandId: string): Promise<RecordedUtilityDecisions | undefined>;
 }
 
 export interface WorldCommandPorts {
@@ -313,7 +325,10 @@ export interface WorldCommandPorts {
     policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,
   ) => UtilityPick | undefined;
   /** As `utilityRun`, never waiting for the model (`LateChoices`): where time moves with play. */
-  readonly lateUtilityRun?: WorldCommandPorts["utilityRun"];
+  readonly lateUtilityRun?: (
+    policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,
+    step: LateChoiceStep,
+  ) => UtilityPick | undefined;
   readonly referee?: {
     readonly alias: string;
     /** For words that name no thing: who is asked, and what the sender's look names around them. */

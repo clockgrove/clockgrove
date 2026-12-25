@@ -1,7 +1,12 @@
 // test-tier: 0
 // test-seconds: 10
-// test-claim: Where time moves with play a step commits while a character's model is still answering, the next step records the late answer as its input even after a restart and a failed try, that step replays exactly with no model, and nobody outside can take a step.
-import { LateChoices, replayUtilityCommand, worldStateHash } from "@clockgrove/application";
+// test-claim: Where time moves with play a step commits while a character's model is still answering, the next step records the late answer as its input even after a restart and a failed try, a crash after that step never uses the answer twice, the step replays exactly with no model, and nobody outside can take a step.
+import {
+  type HeldChoice,
+  LateChoices,
+  replayUtilityCommand,
+  worldStateHash,
+} from "@clockgrove/application";
 import {
   decodeBrowserScope,
   decodeCanonicalNode,
@@ -59,11 +64,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
         [`vercel-ai-gateway/${model}`]: Array(8).fill(answer),
       });
       const asking: Promise<void>[] = [];
-      const kept = new Map<string, string | null>();
+      const kept = new Map<string, HeldChoice | null>();
+      let dying = false;
       const choices = () =>
         new LateChoices((work) => void asking.push(work), {
           get: async (actorId) => kept.get(actorId),
-          put: async (actorId, choice) => void kept.set(actorId, choice),
+          put: async (actorId, held) => {
+            // The step has committed, and its owner is gone before it lets go of the answer.
+            if (dying && held === null) throw new Error("the owner is gone");
+            kept.set(actorId, held);
+          },
         });
       const policy = declaredFromPack(world.behavior.policy);
       const utility = {
@@ -140,11 +150,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
           const taken = await commands["dueWorkStep"](clockOwner, place, undefined, time, true);
           const [{ commandId, outcome, value }] = taken.commands as [(typeof taken.commands)[0]];
           expect(outcome).toBe("committed");
-          const recorded: unknown = JSON.parse(
-            await sql(
-              `SELECT result#>'{projectionDelta,utilityDecisions}' FROM clockgrove.command_receipts WHERE command_id='${commandId}'`,
-            ),
+          const receipt = await sql(
+            `SELECT result#>'{projectionDelta,utilityDecisions}' FROM clockgrove.command_receipts WHERE command_id='${commandId}'`,
           );
+          // Nobody had a close call to settle.
+          if (!receipt) return [];
+          const recorded: unknown = JSON.parse(receipt);
           const calls = scripted.calls.length;
           const replay = replayUtilityCommand(initial!, recorded).result;
           expect(value).toMatchObject({ stateHash: worldStateHash(replay.state) });
@@ -170,18 +181,38 @@ it.skipIf(!isNativeWorldOwnerChild())(
         // A step that took an answer fails. Nobody asks for a newer one, and the next owner's try
         // records the same.
         const calls = scripted.calls.length;
-        const answers = new Map(kept);
         for (failing of ["taken", "kept"] as const) {
           await expect(step(480_000n)).rejects.toThrow("the owner is gone");
           await Promise.all(asking);
           expect(scripted.calls).toHaveLength(calls);
-          expect(kept).toEqual(answers);
         }
         failing = undefined;
         const [again] = await step(480_000n);
         expect(again).toMatchObject({ status: "picked", modelChoice: "stay:" });
-        expect(answers.get(again!.actorId as string)).toBe("stay:");
-        expect(kept.get(again!.actorId as string)).toBeNull();
+        const actorId = again!.actorId as string;
+        expect(kept.get(actorId)).toBeNull();
+        let time = 480_000n;
+        /** The character's next decision, however many steps away. */
+        const next = async () => {
+          for (;;) {
+            time += 160_000n;
+            const decided = (await step(time)).find((record) => record.actorId === actorId);
+            if (decided) return decided;
+          }
+        };
+        // That try's answers were on its receipt, so it is the next decision that asks.
+        expect(await next()).toMatchObject({ modelChoice: null });
+        await Promise.all(asking);
+
+        // The owner dies once a step that used an answer has committed. The next owner finds that on
+        // the record and asks again, and the decision after takes the new answer.
+        dying = true;
+        await expect(next()).rejects.toThrow("the owner is gone");
+        expect(kept.get(actorId)).toBeTruthy();
+        dying = false;
+        expect(await next()).toMatchObject({ modelChoice: null });
+        await Promise.all(asking);
+        expect(await next()).toMatchObject({ status: "picked", modelChoice: "stay:" });
       });
     });
   },

@@ -74,9 +74,10 @@ step that takes it records it as its input, so a replay needs no model. An answe
 doesn't offer is dropped. The world's owner stores an answer until the step that took it is on the
 record, and asks the model again only then, so a step that failed finds the same answer when it is
 tried again: its claim spent nothing (`held` in the receipt's `utility_dispatch`), so the next try
-takes it over. A restart loses only a call still under way, as if the model had not answered. A crash
-just after that step may offer the same answer once more. One step's calls are made one after another,
-so together they stay within its budget.
+takes it over. The owner marks an answer with the command of the step that takes it before that step can
+commit. After a crash it looks up that command's receipt, so an answer already on the record is not used
+again. A restart loses only a call still under way, as if the model had not answered. One step's calls
+are made one after another, so together they stay within its budget.
 
 ## The record
 

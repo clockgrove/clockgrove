@@ -451,6 +451,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             this.#lone(client, act).recordUtilityAnswer(request, answer),
           ),
         ),
+      recordedUtilityDecisions: (request, commandId) =>
+        this.#serialized(() =>
+          this.#connect(act, (client) =>
+            this.#lone(client, act).recordedUtilityDecisions(request, commandId),
+          ),
+        ),
       recordRefereeAnswer: (request, answer) =>
         this.#serialized(() =>
           this.#connect(act, (client) =>
@@ -852,6 +858,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         this.#lone(client, this.options).recordUtilityAnswer(request, answer),
       ),
     );
+  }
+
+  /** Reads what a command recorded, after every act before this is written. */
+  recordedUtilityDecisions(request: JournalExecuteRequest, commandId: string): Promise<unknown> {
+    return this.forAct(this.options).recordedUtilityDecisions!(request, commandId);
   }
 
   /** Records a referee answer as today's journal does, alone, after every act before it is written. */

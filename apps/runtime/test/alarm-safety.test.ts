@@ -121,6 +121,7 @@ async function alarmFixture(
     getAlarm: async () => null,
     setAlarm: async () => undefined,
     deleteAlarm: async () => undefined,
+    sync: async () => undefined,
     transaction: async (operation) => operation(stateStorage),
   };
   const storage = {

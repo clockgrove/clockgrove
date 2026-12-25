@@ -108,14 +108,22 @@ it("passes each night as a town passes it", { timeout: 300_000 }, async ({ onTes
         (await call("start_world", { time: "play", entry: "one" })).value.token,
       );
       type Player = typeof own;
-      /** The world's record and state, with every minted ID named by its first appearance. */
+      /**
+       * The world's record and state, its rows and pending schedules with it, with every minted ID
+       * named by its first appearance.
+       */
       const kept = async ({ scope: { worldId } }: Player) => {
         const rows = await truthOf(fixture)(
           `SELECT (SELECT string_agg(e.event_id || E'\\t' || jsonb_build_array(e.event_type, e.simulation_time, e.payload)::text, E'\\n'
                      ORDER BY e.partition_sequence)
                      FROM clockgrove.events e WHERE e.world_id = '${worldId}'
                       AND e.event_type <> 'ClockPolicyChanged')
-                  || E'\\n' || s.document
+                  || E'\\n' || s.document || E'\\n' || s.simulation_time || E'\\n'
+                  || (SELECT string_agg(jsonb_build_array(r.collection, r.row_key, r.value)::text, E'\\n')
+                        FROM clockgrove.partition_state_rows r WHERE r.partition_id = s.partition_id)
+                  || E'\\n' || (SELECT string_agg(p.item::text, E'\\n')
+                        FROM clockgrove.partition_schedules p
+                       WHERE p.partition_id = s.partition_id AND p.status = 'pending')
              FROM clockgrove.partition_states s WHERE s.world_id = '${worldId}'`,
         );
         const events = new Map(
@@ -123,19 +131,28 @@ it("passes each night as a town passes it", { timeout: 300_000 }, async ({ onTes
         );
         const [, caseId] = /"caseId": "([^"]+)"/u.exec(rows)!;
         const names = new Map<string, string>();
-        return (
-          rows
-            .replace(/^[^\t\n]*\t/gmu, "")
-            .replaceAll(caseId!, "the case")
-            // A wait takes a busy hour in more steps, since each may end it; what happens is the same.
-            .replace(/trusted:advance:[^"]+/gu, (id) => events.get(id) ?? "a step")
-            // How long a model took to answer is the test machine's time, not the world's.
-            .replace(/"latencyMs": \d+/gu, "")
-            .replace(MINTED, (id) => {
-              if (!names.has(id)) names.set(id, `#${names.size}`);
-              return names.get(id)!;
-            })
-            .split("\n")
+        const lines = rows
+          .replaceAll(caseId!, "the case")
+          // How long a model took to answer is the test machine's time, not the world's.
+          .replace(/"latencyMs": \d+/gu, "")
+          .split("\n")
+          .map((line) =>
+            line
+              .replace(/^[^\t]*\t/u, "")
+              // A wait takes a busy hour in more steps, since each may end it; what happens is the same.
+              .replace(/trusted:advance:[^"]+/gu, (id) => events.get(id) ?? "a step"),
+          );
+        // The events in their order, then the state's rows in one that no minted ID decides.
+        const happened = rows.split("\n").filter((row) => row.includes("\t")).length;
+        const unnamed = (line: string) => line.replace(MINTED, "");
+        const state = lines
+          .slice(happened)
+          .sort((one, other) => unnamed(one).localeCompare(unnamed(other)));
+        return [...lines.slice(0, happened), ...state].map((line) =>
+          line.replace(MINTED, (id) => {
+            if (!names.has(id)) names.set(id, `#${names.size}`);
+            return names.get(id)!;
+          }),
         );
       };
       const act = async ({ token }: Player, [tool, args]: readonly [string, object]) => {

@@ -32,6 +32,7 @@ import {
   type EventlessContinuationCommit,
   emitModerationJudgement,
   ForkRefusedError,
+  type HeldChoice,
   INGESTION_STEP_RETRIES,
   type IngestionWorkflowEnvelope,
   type InternalGrantView,
@@ -364,6 +365,8 @@ export interface DurableObjectState {
     getAlarm(): Promise<number | null>;
     setAlarm(scheduledTime: number): Promise<void>;
     deleteAlarm(): Promise<void>;
+    /** Resolves once every write so far is on disk. */
+    sync(): Promise<void>;
     transaction<T>(operation: (transaction: ObjectStorageTransaction) => Promise<T>): Promise<T>;
   };
   blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
@@ -1987,8 +1990,12 @@ export class SpaceDO extends OwnerAdapter {
   }
   /** Where time moves with play, what models answered after the step that asked went on. */
   private readonly lateChoices = new LateChoices((work) => this.state.waitUntil(work), {
-    get: (actorId) => this.state.storage.get<string | null>(`late-choice:${actorId}`),
-    put: (actorId, choice) => this.state.storage.put(`late-choice:${actorId}`, choice),
+    get: (actorId) => this.state.storage.get<HeldChoice | null>(`late-choice:${actorId}`),
+    put: async (actorId, held) => {
+      await this.state.storage.put(`late-choice:${actorId}`, held);
+      // The mark of the step that took it must be on disk before that step can commit.
+      await this.state.storage.sync();
+    },
   });
   /** Uses the configured provider in production. Native tests supply a scripted decision adapter. */
   protected utilityAdapter(): DecisionAdapter | undefined {

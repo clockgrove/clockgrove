@@ -139,7 +139,7 @@ export interface UtilityDriver {
   late?(
     scope: UtilityScope,
     admit: (client: PostgreSqlClient) => Promise<AdmissionAnswer>,
-  ): NonNullable<WorldCommandPorts["utilityRun"]>;
+  ): NonNullable<WorldCommandPorts["lateUtilityRun"]>;
 }
 
 /** A pack may name a configured Decisions route, never a provider or a credential. */
@@ -200,7 +200,7 @@ export function utilityDriver(
   };
   if (choices)
     // The step's own connection is gone, or in another transaction, by the time a late call asks.
-    driver.late = (scope, admit) => (policy) => {
+    driver.late = (scope, admit) => (policy, step) => {
       const ask = driver(scope, async () => {
         let answer: AdmissionAnswer = { admitted: false, cause: "admission_unavailable" };
         await connect(async (client) => {
@@ -208,7 +208,7 @@ export function utilityDriver(
         });
         return answer;
       })(policy);
-      return ask && choices.pick(ask);
+      return ask && choices.pick(ask, step);
     };
   return driver;
 }

@@ -139,9 +139,18 @@ export async function runWorldCommand(
       : undefined;
   let pick: UtilityPick | undefined;
   const pickFor = ({ clockPolicy }: LockedPartitionState) => {
-    const run = clockPolicy?.time === "play" ? ports.lateUtilityRun : ports.utilityRun;
-    if (run && ports.journal.recordUtilityAnswer && behavior?.policy.utility)
-      pick ??= run(behavior.policy.utility);
+    const { journal } = ports;
+    const utility = behavior?.policy.utility;
+    if (!utility || !journal.recordUtilityAnswer) return pick;
+    if (clockPolicy?.time !== "play") pick ??= ports.utilityRun?.(utility);
+    else if (journal.recordedUtilityDecisions)
+      pick ??= ports.lateUtilityRun?.(utility, {
+        commandId: command.commandId,
+        recordedBy: async (commandId) => {
+          const recorded = await journal.recordedUtilityDecisions?.(journalRequest, commandId);
+          return recorded ? decodeUtilityDecisions(recorded) : undefined;
+        },
+      });
     return pick;
   };
   let decided: unknown;
@@ -269,7 +278,7 @@ export async function runWorldCommand(
     return execute();
   });
   if (decided !== undefined && result.outcome !== "rejected")
-    await pick?.recorded?.(decodeUtilityDecisions(decided).map(({ record }) => record));
+    await pick?.recorded?.(decodeUtilityDecisions(decided));
   return {
     commandId: command.commandId,
     outcome: result.outcome === "rejected" ? "rejected" : "committed",
