@@ -1,0 +1,187 @@
+// test-tier: 0
+// test-seconds: 25
+// test-claim: A chunk of a long advance sends each decision's captured input as what changed since
+//   the last one, in statements of a bounded size, and every decision replays exactly from the record
+
+import {
+  continueWorldCommand,
+  type DueWorkPorts,
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+  executeWorldCommand,
+  retainedTraces,
+} from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import type { DecisionTrace } from "@clockgrove/domain";
+import {
+  type CapturedUtilityDecision,
+  executeWorldKernel,
+  replayUtilityCounterfactual,
+} from "@clockgrove/kernel";
+import {
+  asWorldOwner,
+  MAX_STATEMENT_BYTES,
+  type PostgreSqlClient,
+  PostgreSqlDueWorkReader,
+  PostgreSqlPlaceJournal,
+  PostgreSqlWorldCommandJournal,
+  readUtilityInput,
+  withClientTransaction,
+} from "@clockgrove/persistence";
+import { expect, it } from "vitest";
+import {
+  applyMigrations,
+  withDisposableDatabase,
+  // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+} from "../../../scripts/database/lib.mjs";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import {
+  advanceCommand,
+  commandRequest,
+  type DatabaseFixture,
+  provisionTestWorld,
+  testWorld,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
+
+type Journal = "alone" | "place";
+
+/** Advances Wickerfold towards two days on, one chunk through each of `journals` in turn. */
+async function advanced(fixture: DatabaseFixture, maxInputs: number, journals: readonly Journal[]) {
+  await applyMigrations(fixture.tools, fixture.environment);
+  const world = await testWorld("wickerfold");
+  const provisioned = await provisionTestWorld(fixture, world, "principal-long");
+  const { target, route } = provisioned.partition;
+  const scope = { ...target, spaceId: route.spaceId };
+  /** By chunk: what the kernel says each decision was scored on, and the bytes of each statement. */
+  const captured: (readonly CapturedUtilityDecision[])[] = [];
+  const statements: number[][] = [];
+  await withClient(fixture.environment, async (raw) => {
+    const commands = new PostgreSqlCommandOwner(raw);
+    const unowned = await commands.clockOwnerGeneration(scope);
+    const ownerGeneration = await commands.claimClockOwner(scope, "owner-long", unowned);
+    const client: PostgreSqlClient = {
+      query: (text, values = []) => {
+        const texts = values.filter((value) => typeof value === "string");
+        statements.at(-1)!.push(Buffer.byteLength(texts.join("")));
+        return raw.query(text, values);
+      },
+    };
+    const through = BigInt(world.birth.state.simulationTime) + 172_800_000n;
+    const command = advanceCommand(world, "long", through, null, { maxInputs, maxEvents: 4096 });
+    for (const journal of journals) {
+      let inputs: readonly CapturedUtilityDecision[] = [];
+      const ports: DueWorkPorts = {
+        journal:
+          journal === "place"
+            ? new PostgreSqlPlaceJournal(client, { ownerGeneration })
+            : new PostgreSqlWorldCommandJournal(client),
+        behavior: provisioned.behavior,
+        dueWork: new PostgreSqlDueWorkReader(raw),
+        kernel: (input) => {
+          const outcome = executeWorldKernel(input);
+          if (outcome.ok) inputs = outcome.result.utilityInputs ?? [];
+          return outcome;
+        },
+      };
+      statements.push([]);
+      if (statements.length === 1)
+        await executeWorldCommand(commandRequest(provisioned, command), ports);
+      else await continueWorldCommand(provisioned.partition, ports);
+      captured.push(inputs);
+    }
+  });
+  return { captured, statements, provisioned, key: { ...target, partitionId: route.partitionId } };
+}
+
+/** Each chunk in the record: its captures, their documents' bytes, and how many are whole. */
+async function recorded(fixture: DatabaseFixture) {
+  const rows = await truthOf(fixture)(`SELECT json_agg(chunk ORDER BY n) FROM (
+    SELECT CASE command_id WHEN 'long' THEN 0 ELSE split_part(command_id, ':', 4)::integer END AS n,
+           command_id AS id, count(*) AS rows, sum(octet_length(document::text)) AS bytes,
+           count(*) FILTER (WHERE prior_command_id IS NULL) AS whole,
+           bool_or(draft_index = 0 AND prior_command_id IS NULL) AS starts
+      FROM clockgrove.decision_utility_inputs GROUP BY command_id) chunk`);
+  return JSON.parse(rows) as {
+    id: string;
+    rows: number;
+    bytes: number;
+    whole: number;
+    starts: boolean;
+  }[];
+}
+
+const wholeText = (input: unknown) => JSON.stringify(encodeCanonicalNode(input));
+
+it("sends what changed since the last capture, and replays every decision from it", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const run = await advanced(fixture, 32, ["alone", "alone", "place", "place"]);
+    const { captured, provisioned, key } = run;
+    const chunks = await recorded(fixture);
+    expect(chunks.map(({ rows }) => rows)).toEqual([32, 32, 32, 32]);
+    // Only the first chunk starts with a whole capture: each other follows the chunk before it.
+    expect(chunks.map(({ starts }) => starts)).toEqual([true, false, false, false]);
+    for (const [index, { bytes, whole }] of chunks.entries()) {
+      // Written whole, the 32 decisions would be 32 captures.
+      expect(whole).toBeLessThanOrEqual(1);
+      expect(bytes).toBeLessThan(2 * Buffer.byteLength(wholeText(captured[index]![0])));
+    }
+
+    const truth = truthOf(fixture);
+    // A row as they were recorded before: the whole capture, naming no other.
+    const old = wholeText(captured[1]![7]);
+    await truth(`INSERT INTO clockgrove.decision_utility_inputs
+      (tenant_id,timeline_id,partition_id,command_id,draft_index,principal_id,authority_decision_id,document,input_hash)
+      SELECT tenant_id,timeline_id,partition_id,command_id,1000,principal_id,authority_decision_id,
+             '${old.replaceAll("'", "''")}',input_hash
+        FROM clockgrove.decision_utility_inputs WHERE command_id='${chunks[1]!.id}' AND draft_index=7`);
+    const traces: DecisionTrace[][] = [];
+    for (const { id } of chunks) {
+      const result = await truth(
+        `SELECT result FROM clockgrove.command_receipts WHERE command_id='${id}'`,
+      );
+      const retained = retainedTraces(decodeOpaqueId(id, "CommandId"), JSON.parse(result));
+      if (retained.status !== "available") throw new Error(`no traces for ${id}`);
+      const drafts = decodeCanonicalNode(retained.drafts) as { decision: DecisionTrace }[];
+      traces.push(drafts.map(({ decision }) => decision));
+    }
+    const { authorization } = provisioned;
+    await withClient(fixture.environment, (client) =>
+      withClientTransaction(client, { authorization }, () =>
+        asWorldOwner(client, authorization, key, async () => {
+          const read = (commandId: string, draftIndex: number) =>
+            readUtilityInput(client, { ...key, commandId, draftIndex });
+          expect(JSON.stringify(await read(chunks[1]!.id, 1000))).toBe(old);
+          for (const [index, { id }] of chunks.entries())
+            for (const [draftIndex, expected] of captured[index]!.entries()) {
+              const node = await read(id, draftIndex);
+              expect(JSON.stringify(node) === wholeText(expected)).toBe(true);
+              const replayed = replayUtilityCounterfactual(
+                decodeCanonicalNode(node) as CapturedUtilityDecision,
+                traces[index]![draftIndex],
+                [{ kind: "need", need: "hunger", value: 3500 }],
+              );
+              expect(replayed.status).toBe("compared");
+            }
+        }),
+      ),
+    );
+  });
+});
+
+it.each<Journal>(["alone", "place"])(
+  "sends 256 decisions in bounded statements, from a whole capture when the last is not here (%s)",
+  async (journal) => {
+    // The same world in two databases: what this process remembers of the first is not in the second.
+    await withDisposableDatabase((fixture: DatabaseFixture) => advanced(fixture, 1, ["alone"]));
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      const { statements } = await advanced(fixture, 256, [journal]);
+      expect(await recorded(fixture)).toMatchObject([{ rows: 256, starts: true }]);
+      // The chunk is more than one statement may carry, and no statement carries more.
+      const sent = statements.flat();
+      expect(sent.reduce((sum, bytes) => sum + bytes, 0)).toBeGreaterThan(MAX_STATEMENT_BYTES);
+      expect(Math.max(...sent)).toBeLessThanOrEqual(MAX_STATEMENT_BYTES);
+    });
+  },
+);

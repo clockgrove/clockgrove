@@ -180,6 +180,8 @@ Actors' scripted cognition stays out of `public_scene` partition state (`db/sche
 - A snapshot's record goes with its snapshot through a cascading foreign key.
 - A partition state that still embeds cognition is moved out at its next command and is not snapshotted (the sweep counts it `legacyHeads`; a direct call throws `SnapshotLegacyStateError`).
 - `clockgrove.decision_cognition_reads` holds one `private_cognition` row per committed routine decision that read a belief or memory, with the same RLS, grants and immutability. Replay reads none of it.
+- `clockgrove.decision_utility_inputs` holds each decision's captured input: whole, or as its difference from the row `prior_command_id`, `prior_draft_index` name. `readUtilityInput` rebuilds it. Retire such rows only with their whole timeline.
+- A world command's statement over 1 MiB (`MAX_STATEMENT_BYTES`) sends its text first in parts, as transaction-local `clockgrove.part_<n>` settings.
 
 `inspector_accesses` subject `decision-cognition` records each `POST /v1/runtime/decision-cognition` access; an access without `private_cognition` is answered and recorded with reason `withheld`.
 
@@ -365,4 +367,4 @@ Fixture staging alone enables LOGIN with a dedicated generated password. Elsewhe
 
 Hold an exclusive session lock. Reconnect after loss/restart. Successors fence prior references, including pending OAuth connections. Prohibit transaction pooling, transparent reconnects and per-request adapters. Retain revocation tombstones for the installation’s lifetime.
 
-[word-budget]: # (4793)
+[word-budget]: # (4841)
