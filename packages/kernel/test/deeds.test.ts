@@ -342,6 +342,22 @@ describe("perceiving", () => {
     expect((await tries("done", "guest", own)).believed).toEqual([]);
   });
 
+  it("knows who took a thing up with others, and gave it back, but not when its owner was one", async () => {
+    const ada = { kind: "character", objectId: "ada" };
+    const guest = { kind: "persona", personaId: "guest" };
+    const act = async (type: string, ...bearers: object[]) => {
+      const lift = { objectId: "jar", people: bearers.length, bearers, asked: [], up: true };
+      const payload = { objectId: "jar", bearers, ...(type === "lift.set-down" && { by: ada }) };
+      const saw = await watching([[type, payload]], { more: { lifts: [lift] } });
+      return [...saw.believed, ...saw.doers];
+    };
+    expect([
+      await act("lift.raised", ada, guest),
+      await act("lift.raised", ada, { kind: "character", objectId: "keeper" }),
+      await act("lift.set-down", ada, guest),
+    ]).toEqual([["took jar", "ada"], [], ["returned jar", "ada"]]);
+  });
+
   it("learns of a deed told only from the whole of what was said", async () => {
     const deed = { at: 0, thingId: "jar", doer: { personId: "ada" } };
     const told = { recipientId: "smith", subjectId: deedId, relation: "took", deed };

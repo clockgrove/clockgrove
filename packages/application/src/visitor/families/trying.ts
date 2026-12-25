@@ -31,8 +31,10 @@ const TRIED: ReadonlySet<unknown> = new Set([
 /** The act as a pack's tests name one, by the world's own ids. */
 function doneBy({ type, payload, record }: JudgedAct): TestedAct | undefined {
   const facts = payload as Readonly<Record<string, string>> | null;
-  if (type === VISITOR_TRANSITION && facts?.kind === "moved")
-    return { kind: "moved", spaceId: facts.spaceId! };
+  const did = record.settlement?.action;
+  // Whoever goes with what they bear with others is recorded by that alone.
+  if (type === VISITOR_TRANSITION && did?.kind === "move")
+    return { kind: "moved", spaceId: did.transition.spaceId };
   if (type === VISITOR_USE) return { kind: "use", use: facts!.use!, targetId: facts!.targetId! };
   if (type === VISITOR_SENSE) return { kind: "sensed", sense: record.settlement!.action.kind };
   const moved = record.movement?.payload.action;

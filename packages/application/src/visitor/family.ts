@@ -82,7 +82,10 @@ export interface VisitorPlace {
   readonly policy: VisitorMap;
   readonly anchor: SpaceId | undefined;
   readonly personaId: string;
-  readonly world: Pick<WorldState, "commons" | "orders" | "plots" | "simulationTime" | "trades">;
+  readonly world: Pick<
+    WorldState,
+    "commons" | "lifts" | "orders" | "plots" | "simulationTime" | "trades"
+  >;
   readonly behavior: WorldBehaviorPolicy;
 }
 
@@ -133,6 +136,8 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
   grant?(type: string): string;
   /** Residents perceive its acts, or those of these commands, which read the world's perception policy. */
   readonly perceived?: true | readonly string[];
+  /** The perceived commands that read nothing characters have learned, so they do not load it. */
+  readonly unlearned?: readonly string[];
   /** The refusals of `decode`'s decision that the journal names as denials; all, unless given. */
   readonly recordedDenials?: readonly string[];
   /** Reads a command, or `undefined` when it isn't one of this family's. */
@@ -151,6 +156,8 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
         readonly named?: Iterable<string>;
         readonly things?: readonly string[];
         readonly spaces?: readonly SpaceId[];
+        /** The visitors it is about, by their personas, wherever they stand. */
+        readonly personas?: readonly string[];
         /** Whether it may stop someone's walk in the visitor's space (`visitorStops`). */
         readonly stops?: boolean;
       }

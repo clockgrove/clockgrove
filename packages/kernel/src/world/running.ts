@@ -138,7 +138,7 @@ import type {
 } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { executeWorldKernel } from "./nested.js";
-import { hearsWord, nextOrder, orderStep, orderWords } from "./orders.js";
+import { hearsWord, nextOrder, orderStep, orderWords, orderWork } from "./orders.js";
 import { withheldFromCharacter } from "./ownership.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
 import { chooseRoutine, sameAction } from "./routine.js";
@@ -481,7 +481,8 @@ export function runWorld(
   /** Every step of an order due at `at`, one that follows another at once too. */
   function fireOrders(at: SimTimeMs): boolean {
     for (let due = nextOrder(current(), at); due !== undefined; due = nextOrder(current(), at)) {
-      const next = orderStep(current(), due, input.orderFacts, policy, mover);
+      const now = { ...current(), simulationTime: at };
+      const next = orderStep(now, due, input.orderFacts, policy, mover);
       const { type, payload: step } = next;
       const words = orderWords(due, next);
       const leaving =
@@ -512,6 +513,8 @@ export function runWorld(
       for (const { type, payload } of brokenOff) emit(event(type, at, payload));
       if (words) emit(event(words.type, at, words.payload));
       emit(event(type, at, step));
+      for (const work of orderWork(now, next, input.orderFacts))
+        emit(event(work.type, at, work.payload));
       shelterChanged = true;
       const { orderId, objectId, spaceId } = step;
       const order = current().orders?.find((one) => one.orderId === orderId);
@@ -981,8 +984,17 @@ export function runWorld(
       }),
     };
   }
-  /** Until when `objectId` is held at `at` by an exchange with a player; undefined when by none. */
+  /**
+   * Until when `objectId` is held at `at` by an exchange with a player, or by what it bears with
+   * others, which it stays with; undefined when by neither.
+   */
   function exchangeUntil(objectId: string, at: SimTimeMs): SimTimeMs | undefined {
+    // As the header says it: who else bears it may stand where this work reads nothing.
+    const bears = current().lifts?.some(
+      ({ up, bearers }) =>
+        up && bearers.some((one) => one.kind === "character" && one.objectId === objectId),
+    );
+    if (bears) return (at + policy.decisionIntervalMs) as SimTimeMs;
     let until: SimTimeMs | undefined;
     for (const exchange of openExchanges(current(), at))
       if (exchange.actorId === objectId && (until === undefined || exchange.until > until))

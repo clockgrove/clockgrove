@@ -75,6 +75,7 @@ export * from "./games.js";
 export * from "./lifecycle/index.js";
 export * from "./orders.js";
 export * from "./ownership.js";
+export * from "./people.js";
 export * from "./plots.js";
 export * from "./promises.js";
 export * from "./purchase.js";

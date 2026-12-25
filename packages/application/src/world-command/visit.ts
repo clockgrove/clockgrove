@@ -1,6 +1,7 @@
 import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
+  liftingPersonas,
   type PlaceSeeds,
   type VisitorSenses,
   visitorDark,
@@ -59,7 +60,7 @@ export function visitorPlace(
   request: JournalExecuteRequest,
   behavior: WorldBehaviorPack["policy"],
   locked: LockedPartitionState,
-  world: Pick<WorldState, "commons" | "orders" | "plots" | "simulationTime" | "trades">,
+  world: Pick<WorldState, "commons" | "lifts" | "orders" | "plots" | "simulationTime" | "trades">,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
   const personaId = request.authorityDecision.inputs.personaId!;
@@ -81,6 +82,11 @@ export function visitorPlace(
   const named = new Set<string>(reads.named);
   const referenced = new Set<string>();
   const receivers = new Set(named).add(personaId);
+  // Whoever lifts with others bears a share of it beside what they hold.
+  const lifting = liftingPersonas(world);
+  for (const persona of lifting) receivers.add(persona);
+  // Where each thing being lifted is says whether who goes away lets go of it.
+  for (const { objectId } of world.lifts ?? []) referenced.add(objectId);
   for (const { objectId, holder } of locked.holdings?.possessions ?? [])
     if (receivers.has(holder.kind === "persona" ? holder.personaId : holder.objectId))
       named.add(objectId);
@@ -96,7 +102,7 @@ export function visitorPlace(
     things: reads.things ?? [],
     named: [...named],
     referenced: [...referenced],
-    personas: [personaId],
+    personas: [personaId, ...(reads.personas ?? []), ...lifting],
   };
 }
 

@@ -25,6 +25,35 @@ export const mannerOf = (policy: VisitorMap, id: string) => visitorItemById(poli
 export const namesThing = (ids: readonly string[], thing: WorldEntity) =>
   ids.includes(thing.objectId) || ids.includes(bodyKind(thing));
 
+/** What a character is about that it finishes before it does anything else. */
+export function busyWith({ movement, selectedAction }: WorldEntity): string | undefined {
+  if (movement?.status === "active") return "walking somewhere";
+  switch (selectedAction?.kind) {
+    case "rest":
+      return "resting";
+    case "seek-food":
+      return "looking for food";
+    case "seek-water":
+      return "looking for water";
+    default:
+      return undefined;
+  }
+}
+
+/** A character as a persona of its own that holds what it holds, for the rules of visitors' hands. */
+export function actingAs({ state, possessions }: MobilityState, characterId: ObjectId) {
+  const self = characterId as string as WorldPersonaId;
+  const theirs: MobilityState = {
+    state,
+    possessions: possessions.map((held) =>
+      held.holder.kind === "character" && held.holder.objectId === characterId
+        ? { ...held, holder: { kind: "persona", personaId: self } }
+        : held,
+    ),
+  };
+  return { self, theirs };
+}
+
 /** What a character holds, in stable identity order. */
 export function heldByCharacter(possessions: MobilityState["possessions"], id: ObjectId) {
   return possessions
@@ -101,21 +130,6 @@ export function climbDenial(
 
 /** Decision: who rests, or looks for food or water, goes five world minutes later. */
 export const LATER_MS = 300_000n;
-
-/** What a character is about that it finishes before it goes anywhere. */
-export function busyWith({ movement, selectedAction }: WorldEntity): string | undefined {
-  if (movement?.status === "active") return "walking somewhere";
-  switch (selectedAction?.kind) {
-    case "rest":
-      return "resting";
-    case "seek-food":
-      return "looking for food";
-    case "seek-water":
-      return "looking for water";
-    default:
-      return undefined;
-  }
-}
 
 /** The character or animal `characterId` names, where the visitor stands and can tell them. */
 export function characterHere(

@@ -48,6 +48,9 @@ import type {
   ScheduleMutation,
   SemanticEventDraft,
 } from "../transition.js";
+import type { VisitorRoles } from "../visitor/lifts.js";
+import type { VisitorMap } from "../visitor/map.js";
+import type { InstalledMap, MobilityState } from "../visitor/possessions.js";
 import type { CharacterRoom } from "./character.js";
 
 export interface WorldCommandPayload {
@@ -130,6 +133,13 @@ export interface WorldKernelInput
   readonly rooms?: readonly CharacterRoom[];
   /** Who and what goes along with a `character.go` beside what is inside them (`goingAlong`). */
   readonly along?: readonly ObjectId[];
+  /** What the acts of people read of the installed visitor policy, given to a character's that need it. */
+  readonly people?: {
+    readonly policy: InstalledMap;
+    readonly possessions: MobilityState["possessions"];
+    /** The roles of the visitors who lift with a character, or whom it takes along with what they bear. */
+    readonly roles?: VisitorRoles;
+  };
   /** What the kernel's containment does not say about things; absent means nothing to say. */
   readonly outOfReach?: OutOfReach;
   /** What the step reads beside the world for the orders under way; absent, there is nothing to say. */
@@ -148,6 +158,8 @@ export interface OrderFacts {
   readonly burning: readonly string[];
   /** Where each visitor is. */
   readonly present: readonly { readonly personaId: string; readonly spaceId: string }[];
+  /** How work tires those who do it, where the visitor policy says: to fetch a thing is work. */
+  readonly tiredness?: NonNullable<VisitorMap["tiredness"]>;
 }
 
 /** Things no character can take, by a ledger the caller keeps beside the world's containment. */

@@ -351,7 +351,7 @@ An entity that is a character may have a `manner`: how it answers visitors
 
 - `wants`: the only things it takes as gifts. Without it, a character in `acceptsGifts` takes any.
 - `keeps`: things it never gives up when asked.
-- `heeds`: the acts it does when asked, of `go`, `take`, `drop`, `give` and `use`. Without it, it
+- `heeds`: the acts it does when asked, of `go`, `take`, `drop`, `give`, `use`, `teach` and `lift`. Without it, it
   declines them all.
 
 `wants` and `keeps` name listed entities or mobility archetypes.
@@ -747,7 +747,7 @@ Faults refuse the pack with `INVALID_POLICY` at the field.
 
 ### Know-how
 
-People grow by what they learn, never by levels. An ordinary game can list 1
+People grow by what they learn, never by levels. A world or an ordinary game can list 1
 to 16 kinds of `knowHow`. Each has a distinct `id`, a `name` of at most 500
 characters, and `opens`: one or more `{ "use", "targetId" }` pairs naming a
 use of a thing that only someone with this know-how can perform. The pack's
@@ -755,7 +755,8 @@ use of a thing that only someone with this know-how can perform. The pack's
 at all. A use two kinds open takes both, and a referee's mark takes what a
 strike on its target takes. Optional `readIn` lists the things a visitor can read it in, here or held, and
 optional `workedOutBy` is an event, written like a point's `when`, that teaches
-it to whoever does it.
+it to whoever does it; in a living world it is a use. Optional `knownBy` lists the characters who
+know it when a living world begins. [People](../../domain/docs/people.md) says how it is taught there.
 
 ```json
 {
@@ -773,6 +774,10 @@ attribute or know-how can be bought: a purchase grants only a thing
 ([usage events](../../../docs/protocols/usage.md#purchase-grants)).
 
 ### Tiredness
+
+A living world takes `"tiredness": { "limit": 3, "restMs": 3600000 }`. Each act of work needs
+`restMs` more [world milliseconds](../../../docs/world-and-play.md#time) of rest, at most a week, and
+none may bring anyone past `limit` acts ([people](../../domain/docs/people.md#tiredness)).
 
 An ordinary game can turn on tiredness with `"tiredness": { "limit": 3 }`, a
 limit from 1 to 8, and optional `warm`, a list of places of this policy where

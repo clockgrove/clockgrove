@@ -46,7 +46,7 @@ export * from "./reducers/world.js";
 export * from "./rules/index.js";
 export * from "./scheduler/index.js";
 export * from "./scheduler.js";
-export { visitorGoods, visitorStops } from "./scopes.js";
+export { liftingPersonas, visitorGoods, visitorStops } from "./scopes.js";
 export * from "./spatial/boundary.js";
 export {
   DWELL_PRIORITY,
@@ -82,11 +82,18 @@ export {
   withoutVisitorFacts,
 } from "./visitor/bodies.js";
 export { canCount, visitorBodySenses } from "./visitor/body-senses.js";
-export { goingAlong, heldByCharacter, LATER_MS } from "./visitor/characters.js";
+export {
+  goingAlong,
+  heldByCharacter,
+  LATER_MS,
+  mannerOf,
+  personName,
+} from "./visitor/characters.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";
 export * from "./visitor/effects.js";
 export * from "./visitor/families.js";
 export * from "./visitor/indexes.js";
+export * from "./visitor/know-how.js";
 export {
   type Discovery,
   emptyVisitorSenses,
@@ -98,6 +105,7 @@ export {
   type VisitorSenses,
   type VisitorTransition,
 } from "./visitor/knowledge.js";
+export * from "./visitor/lifts.js";
 export { burningSpaces, litFrom, visitorDark } from "./visitor/light.js";
 export * from "./visitor/loads.js";
 export type { AskedActKind, ObjectUse, VisitorMap } from "./visitor/map.js";

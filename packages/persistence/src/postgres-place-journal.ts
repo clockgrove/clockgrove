@@ -41,6 +41,7 @@ import {
   VISITOR_REPLY,
   VISITOR_WITHDRAW,
   VISITOR_WRITE,
+  visitorsJudged,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId, EventEnvelope } from "@clockgrove/contracts";
@@ -611,6 +612,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       )
         return alone();
       if (memory.embeddedCognition) return alone();
+      // Whether everyone in a lift may raise the thing, or go where one leads, reads their roles,
+      // which no place keeps in memory: they are read, and their memberships locked, with the lone act.
+      if (visitorsJudged(request.command, memory.live.head.lifts, memory.live.visitors).length > 0)
+        return alone();
       const passes = passesOrder(nextStepAt(memory.live.head.orders), request.command);
       const asked = PlaceVisitors.asked(request, caller, visitorPolicy, passes);
       const learners = learning === undefined ? [] : dueLearners(memory.locked, learning.actorIds);

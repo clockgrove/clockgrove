@@ -19,6 +19,7 @@ import {
   type VisitorBody,
   type VisitorIdentity,
   visitorCommandGrant,
+  visitorKey,
   visitorSoundChanges,
   type WorldPartitionScope,
 } from "@clockgrove/application";
@@ -473,6 +474,39 @@ export async function visitRights(
 }
 
 /**
+ * The membership roles of each of `bodies` who may still visit, by `visitorKey`, read by the event
+ * that placed each. Their memberships stay locked until the transaction ends, as `visitRights` has it.
+ */
+export async function visitorRoles(
+  client: PostgreSqlClient,
+  scope: Route,
+  bodies: readonly VisitorBody[],
+): Promise<Readonly<Record<string, readonly string[]>>> {
+  if (bodies.length === 0) return {};
+  const { rows } = await client.query(
+    `SELECT placed AS id, clockgrove.placed_visitor_roles($1,$2,$3,$4,$5,placed) AS roles
+       FROM unnest($6::text[]) AS placed`,
+    [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.partitionId,
+      scope.spaceId,
+      bodies.map(({ placedBy }) => placedBy),
+    ],
+  );
+  const read = new Map(
+    (rows as { id: string; roles: string[] | null }[]).map(({ id, roles }) => [id, roles]),
+  );
+  return Object.fromEntries(
+    bodies.flatMap((body) => {
+      const roles = read.get(body.placedBy);
+      return roles ? [[visitorKey(body), roles]] : [];
+    }),
+  );
+}
+
+/**
  * The carried table of a game with this key, as the latest ending of a game between its players left
  * it: for one the world's state no longer keeps. `null` when nobody has added to it.
  */
@@ -767,8 +801,17 @@ export function visitorWitnessed(
       [...values, through.toString(), actorId],
     );
     const speech = remarks.length ? decodeVisitorSpeech(remarks[0]) : undefined;
+    const placing = decodeVisitorTransition(placed.rows[0]);
     return {
-      ...decodeVisitorTransition(placed.rows[0]),
+      // Whoever was borne along since came here with a load, which is no way of their own.
+      ...(placing.kind !== "left" && placing.spaceId === body.spaceId
+        ? placing
+        : {
+            kind: "joined" as const,
+            spaceId: body.spaceId!,
+            arrivals: [],
+            departures: [],
+          }),
       ...(event && { witnessed: event.payload.kind }),
       ...(speech &&
         speech.kind !== "whisper" && {

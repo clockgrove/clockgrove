@@ -21,28 +21,34 @@ export interface Taker {
   readonly spaceId: SpaceId;
   readonly senses?: VisitorSenses;
   readonly asked?: { readonly by: WorldPersonaId };
+  /** All who do it together, when it is one act of several. */
+  readonly together?: readonly Holder[];
 }
 
 /**
  * The visitor map with whose things are whose, for a world more than one player has been in. In a
  * world of one player nothing is asked of anyone, so the map says nothing of it.
  */
-export function withOwners(
-  policy: VisitorMap,
+export function withOwners<Map extends VisitorMap>(
+  policy: Map,
   ownership: OwnershipPolicy | undefined,
   shared: boolean,
-): VisitorMap {
+): Map {
   return shared ? { ...policy, ...(ownership && { ownership }), consent: true } : policy;
 }
 
-/** Whoever does an act: the visitor, or, when they asked a character, it and the visitor both. */
-const doers = ({ personaId, asked }: Taker): readonly Holder[] =>
-  asked === undefined
+/**
+ * Whoever does an act: all who do it together, else the visitor, or, when they asked a character, it
+ * and the visitor both.
+ */
+const doers = ({ personaId, asked, together }: Taker): readonly Holder[] =>
+  together ??
+  (asked === undefined
     ? [{ kind: "persona", personaId }]
     : [
         { kind: "character", objectId: personaId as string as ObjectId },
         { kind: "persona", personaId: asked.by },
-      ];
+      ]);
 
 /** Whether the visitor cannot tell `id` is there: it is unfound, or something shut holds it. */
 function hidden(
@@ -86,7 +92,8 @@ export function ownerInWords(
 /**
  * Refuses to harm any of `ids` that is another's without their yes: what every act that takes, locks
  * away, breaks, forces or uses up a thing asks first ([ownership](../../../domain/docs/ownership.md)).
- * When a character does it for a visitor both need that yes, and either's being the owner is one.
+ * When a character does it for a visitor both need that yes, as all do who lift a thing together, and
+ * one of them being the owner is one.
  * What goes to its own owner is no harm, and what the visitor cannot see is neither named nor placed.
  */
 export function consentDenial(

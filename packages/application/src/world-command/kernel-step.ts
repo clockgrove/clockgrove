@@ -9,6 +9,7 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import {
+  borneBy,
   createWorldState,
   describeOwnershipRefusal,
   describeTendingRefusal,
@@ -25,6 +26,7 @@ import {
   executeWorldKernel,
   goingAlong,
   type LiveWorld,
+  liftingPersonas,
   type PlaceSeeds,
   type RelationshipPolicy,
   resolveLiveDecision,
@@ -57,6 +59,7 @@ import { settlePhysicalSounds } from "../visitor/senses.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import {
+  actsAmongPeople,
   changedThings,
   changesPossessions,
   everyThing,
@@ -296,6 +299,7 @@ export function runKernel(
             : world.thing(id),
         locked.holdings,
         placementPolicy,
+        state.lifts,
       ),
       ...orderFacts(state, locked, placementPolicy),
     }) as unknown as WorldKernelInput;
@@ -355,20 +359,34 @@ export function runKernel(
     );
   }
   const readPlace = (seeds: PlaceSeeds) => live?.glance(seeds) ?? basis.state();
+  const possessions = locked.holdings?.possessions ?? [];
+  const map = placementPolicy && {
+    ...placementPolicy,
+    ...(firing?.facts && { facts: firing.facts }),
+    spaceDefinitions: firing?.spaces ?? [],
+  };
+  const actor = attribution.effectiveActorId;
+  const among = map && actor !== undefined && actsAmongPeople(command.type);
+  const personas = liftingPersonas(state);
+  const people = among && {
+    policy: {
+      ...map,
+      ...withAmounts(map, behavior.policy.amounts, readPlace({ things: [actor], personas })),
+    },
+    possessions,
+    ...(locked.visitorRoles && { roles: locked.visitorRoles }),
+  };
+  // What bears a thing with others takes only that and its own along, which the kernel works out.
+  const bears =
+    among &&
+    state.lifts !== undefined &&
+    borneBy(readPlace({ things: [actor], personas }), {
+      kind: "character",
+      objectId: decodeOpaqueId(actor, "ObjectId"),
+    }) !== undefined;
   const going =
-    command.type === "character.go" && placementPolicy
-      ? alongWith(
-          command,
-          thingsOf(basis),
-          readPlace,
-          locked.holdings?.possessions ?? [],
-          {
-            ...placementPolicy,
-            ...(firing?.facts && { facts: firing.facts }),
-            spaceDefinitions: firing?.spaces ?? [],
-          },
-          behavior.policy.amounts,
-        )
+    command.type === "character.go" && map && !bears
+      ? alongWith(command, thingsOf(basis), readPlace, possessions, map, behavior.policy.amounts)
       : [];
   if (going === undefined)
     return {
@@ -383,6 +401,7 @@ export function runKernel(
   const input = {
     ...inputOf(kernelCommand, state),
     ...(going.length > 0 && { along: going }),
+    ...(people && { people }),
   };
   // The lazy time probe above never commits its drafts. Only the real command retains inputs.
   const committedInput = locked.physicalBranch

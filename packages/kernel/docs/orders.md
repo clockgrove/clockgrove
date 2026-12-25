@@ -20,7 +20,7 @@ comes back, and `task` is one of:
 mere words, which nothing at the place is ever matched with.
 
 The character's `manner.heeds` must list `go`, and `take` for a `take`. One who has promised to go
-somewhere, is on another order, is on a lead or leads someone sets out on nothing. The way is the
+somewhere, is on another order, is on a lead, leads someone or lifts something with others sets out on nothing. The way is the
 quickest that their body and load can take, there and back, through no `denyEntry` room and no `high`
 or `steady` exit. A `take` also has to be one the giver's own rules allow: the pickup, and every exit of
 the way back with the thing in hand. What is another's needs that owner's yes, for the character and
@@ -38,7 +38,7 @@ cause is the event that gave the order:
 
 - `order.moved`: the carrier is in the next room, with what they hold.
 - `order.told`: they say the words of a `tell`. Only the person they are for hears them.
-- `order.tried`: they tried the task. Taking a thing up is [seen](deeds.md) by whoever is there. The result is `done`, `missing`, `too-dark`, `refused` (it
+- `order.tried`: they tried the task. Taking a thing up is [seen](deeds.md) by whoever is there, and is [work](../../domain/docs/people.md#tiredness). The result is `done`, `missing`, `too-dark`, `refused` (it
   cannot be taken) or `hands-full`. In a dark room they see by whatever burns there at that moment.
 - `order.held`: something keeps them (`cause`). They try again after five minutes, then ever less often,
   hourly at most.

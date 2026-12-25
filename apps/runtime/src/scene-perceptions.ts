@@ -92,6 +92,7 @@ import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
 import { sceneHistory } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
+import { describeTogether, isTogether } from "./scene-together.js";
 import { behaviorPolicyOf } from "./visitors.js";
 import {
   assertWorldCommandContext,
@@ -1146,6 +1147,61 @@ export async function readScenePerceptions(
         detailLevel: "full",
         description: `${name ?? "Someone here"} breaks off your talk: ${quotation(payload.reason)}`,
         actorId: payload.actorId,
+      });
+      continue;
+    }
+    if (isTogether(kernelEvent)) {
+      // A guest's answer to its own act already tells it what came of it.
+      if (
+        request.after !== undefined &&
+        event.principalId === principalId &&
+        event.attribution.personaId === personaId &&
+        event.attribution.worldMembershipId === worldMembershipId
+      )
+        continue;
+      const map = visitors ?? visitor?.policy;
+      const shown = (id: string) => {
+        const item = map?.entities.find((one) => one.id === id);
+        return item && visitorItem(map!, visitor, item, !dark);
+      };
+      const line = describeTogether(kernelEvent, {
+        personaId,
+        spaceId,
+        nameOf(id) {
+          const item = shown(id);
+          return item && ("article" in item ? `${item.article} ${item.name}` : item.name);
+        },
+        knowHow: (id) => map?.knowHow?.find((one) => one.id === id)?.name,
+        here: (id) => at.entities.some((one) => one.objectId === id && one.spaceId === spaceId),
+      });
+      if (!line) continue;
+      const { text, modality } = line;
+      const bears =
+        "bearers" in kernelEvent.payload &&
+        kernelEvent.payload.bearers.some(
+          (one) => one.kind === "persona" && one.personaId === personaId,
+        );
+      // Whoever has a hand on it knows of it in the dark too.
+      if (
+        modality === "sight" &&
+        !bears &&
+        (dark || (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sight")))
+      )
+        continue;
+      const objectId = "objectId" in kernelEvent.payload ? kernelEvent.payload.objectId : undefined;
+      const targetId = objectId && (map ? shown(objectId)?.id : objectId);
+      emit(event.partitionSequence, event, "together", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "together@1",
+        reasonCode: modality === "social" ? "direct-target" : "space-contents",
+        modality,
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description: text,
+        ...(targetId && { targetId }),
       });
       continue;
     }

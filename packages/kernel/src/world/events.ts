@@ -15,6 +15,8 @@ const ORDER_STEP_TYPES: readonly string[] = Object.freeze([
   "order.stopped",
   "order.arrived",
   "order.reported",
+  // To fetch a thing is work.
+  "person.worked",
 ]);
 /**
  * The events of the world time a movement or portal command passes (see `runWorld`): the events

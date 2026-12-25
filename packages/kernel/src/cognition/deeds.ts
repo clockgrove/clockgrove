@@ -214,6 +214,8 @@ function deedOfEvent(
   policy: OwnershipPolicy | undefined,
   alongId?: string,
 ): DoneDeed | undefined {
+  if (event.type === "lift.raised" || event.type === "lift.set-down")
+    return deedOfLift(before, event, policy, alongId ?? event.payload.objectId);
   let doerId: string | undefined = event.attribution.effectiveActorId;
   let thingId: string;
   let into: string | undefined;
@@ -324,12 +326,34 @@ function deedOfEvent(
   return { kind, doerId, ownerId, thingId, ...share, ...(allowed && { allowed }) };
 }
 
+/**
+ * What several did who took a thing up between them, or set it down before whoever it belongs to. It
+ * is told of the one who asked the others, and is no deed when any of them owns it.
+ */
+function deedOfLift(
+  before: WorldState,
+  { type, payload }: Extract<WorldEvent, { type: "lift.raised" | "lift.set-down" }>,
+  policy: OwnershipPolicy | undefined,
+  thingId: string,
+): DoneDeed | undefined {
+  const { bearers, objectId } = payload;
+  const doerId = idOfOwner(bearers[0]!);
+  const { ownerId, ...leave } = ownerToDoers(before, policy, thingId, doerId, bearers);
+  if (ownerId === undefined || ownerId === doerId) return undefined;
+  if (type === "lift.raised") return { kind: "took", doerId, ownerId, thingId, ...leave };
+  return entityOf(before, ownerId)?.spaceId === entityOf(before, objectId)?.spaceId
+    ? { kind: "returned", doerId, ownerId, thingId }
+    : undefined;
+}
+
 /** The events that move a thing with all that is inside it, and those that move a thing at all. */
 const CARRIES: ReadonlySet<string> = new Set([
   "belief.acted",
   "containment.put",
   "containment.removed",
   "containment.transferred",
+  "lift.raised",
+  "lift.set-down",
 ]);
 const MOVES: ReadonlySet<string> = new Set([...CARRIES, "amount.joined", "resource.transferred"]);
 

@@ -1,4 +1,5 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
+import { personaHolder } from "@clockgrove/domain";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
@@ -9,6 +10,7 @@ import { findOperands } from "../finding.js";
 import { actorHolding, moveThing, replayMobility } from "../mobility.js";
 import { giftTakers, movableKinds, offer } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
+import { tooTired, worked } from "../working.js";
 
 type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>;
 
@@ -91,7 +93,11 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
         : undefined;
     const found = findOperands(act, action.objectId, character);
     if (!found.ok) return refused(found);
-    return moveThing(act, held, {
+    const person = personaHolder(act.personaId);
+    const lifts = action.kind === "pickup";
+    const tired = lifts && tooTired(act, person);
+    if (tired) return tired;
+    return moveThing(lifts ? worked(act, person) : act, held, {
       ...action,
       objectId: found.first,
       ...(found.other && { recipient: { kind: "character", objectId: found.other } }),

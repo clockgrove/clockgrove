@@ -365,6 +365,20 @@ export interface PerceivedEpisode extends RecordedPerception {
   readonly deeds?: readonly ObservedDeed[];
 }
 
+/** Everyone who lifts, carries or sets a thing down together, each as an observer knows them. */
+function bearersOf(event: WorldEvent): readonly string[] | undefined {
+  switch (event.type) {
+    case "lift.raised":
+    case "lift.carried":
+    case "lift.set-down":
+      return event.payload.bearers.map((one) =>
+        one.kind === "persona" ? one.personaId : one.objectId,
+      );
+    default:
+      return undefined;
+  }
+}
+
 /** What the resolver is asked of `source`: a kernel event, or a visitor's recorded act. */
 export function perceptionInputOf(
   state: WorldState,
@@ -409,6 +423,35 @@ export function perceiveWorldEvent(
   const perceptions: RecordedPerception[] = [];
   const formed: PerceivedEpisode[] = [];
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
+  if (lapsed?.type === "lift.carried" && before !== undefined) {
+    // What several carry out is seen from the room it leaves too, as the same act: where all stood
+    // before it, at the revision it produced.
+    const sides = [state, { ...before, revision: state.revision }].map((at) =>
+      perceiveWorldEvent(at, source, policy, declared),
+    );
+    // Whoever could tell it from both rooms knows it as the one they told it better from.
+    const fuller = new Map<string, (typeof sides)[number]>();
+    const clarity = (side: (typeof sides)[number] | undefined, observerId: string) =>
+      ["none", "reduced", "full"].indexOf(
+        side?.perceptions
+          .filter(({ draft }) => draft.actorId === observerId)
+          .map(({ draft }) => decodePerceptionRecorded(draft.payload).detailLevel)[0] ?? "",
+      );
+    for (const side of sides)
+      for (const { draft } of side.perceptions)
+        if (clarity(side, draft.actorId) > clarity(fuller.get(draft.actorId), draft.actorId))
+          fuller.set(draft.actorId, side);
+    const kept = <Record extends RecordedPerception>(
+      of: (side: (typeof sides)[number]) => readonly Record[],
+    ) =>
+      sides
+        .flatMap((side) => of(side).filter(({ draft }) => fuller.get(draft.actorId) === side))
+        .sort((a, b) => compareText(a.draft.actorId, b.draft.actorId));
+    return {
+      perceptions: kept(({ perceptions }) => perceptions),
+      episodes: kept(({ episodes }) => episodes),
+    };
+  }
   if (lapsed?.type === "claim.lapsed" && lapsed.payload.place === "space") {
     // A lapsed room is no object: whoever is in it with full sight of its origin perceives it.
     const { spaceId } = lapsed.payload;
@@ -432,6 +475,7 @@ export function perceiveWorldEvent(
     );
   }
   const input = perceptionInputOf(state, source, policy);
+  const bearers = "kernelEvent" in source ? bearersOf(source.kernelEvent) : undefined;
   const [first] = done;
   const { shelterVisit } = input;
   const result = {
@@ -471,7 +515,12 @@ export function perceiveWorldEvent(
     policy.knownSounds[observerId]!.includes(sounded);
   for (const reason of reasons) {
     const sense = reason.heardIn === undefined ? modality : "sound";
-    const whole = { spaceId, regionIds, ...partiesKnownTo(state, event, reason.observerId) };
+    const whole = {
+      spaceId,
+      regionIds,
+      ...partiesKnownTo(state, event, reason.observerId),
+      ...(bearers && { actorIds: bearers }),
+    };
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
@@ -660,6 +709,7 @@ function perceptionDraft(input: {
     readonly spaceId: string;
     readonly regionIds: readonly string[];
     readonly actorId: string | null;
+    readonly actorIds?: readonly string[];
     readonly targetId: string | null;
     readonly recognizedId?: string;
   };
@@ -677,6 +727,9 @@ function perceptionDraft(input: {
           regionIds: perceived.regionIds,
           ...(reason.detailLevel === "full" && perceived.actorId !== null
             ? { actorId: perceived.actorId }
+            : {}),
+          ...(reason.detailLevel === "full" && perceived.actorIds !== undefined
+            ? { actorIds: perceived.actorIds }
             : {}),
           ...(reason.detailLevel === "full" && perceived.targetId !== null
             ? { targetId: perceived.targetId }

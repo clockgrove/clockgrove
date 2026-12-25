@@ -56,6 +56,7 @@ import {
   recordMetric,
   stateRowChanges,
   UtilityPrepared,
+  visitorsJudged,
   visitorsOf,
 } from "@clockgrove/application";
 import {
@@ -95,6 +96,7 @@ import {
   lockedGoneThing,
   placeBrought,
   readGameTable,
+  visitorRoles,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
@@ -673,6 +675,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               admitted.brought ?? (await placeBrought(this.client, place, physicalBranch)),
             );
             await visitors.readRights(this.client, place, asked);
+            const { state } = locked.document;
+            const led = visitorsJudged(request.command, state.lifts, visitorsOf(state));
             visiting = {
               ...(caller !== undefined
                 ? visitors.visitorFacts({ ...asked, caller }, request.command.payload).locked
@@ -681,6 +685,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   : {}),
               ...(holds && {
                 holdings: { possessions: visitors.possessions, presentPersonas: [] },
+              }),
+              ...(led.length > 0 && {
+                visitorRoles: await visitorRoles(this.client, place, led),
               }),
             };
           }

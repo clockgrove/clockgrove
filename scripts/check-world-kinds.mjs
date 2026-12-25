@@ -71,6 +71,7 @@ export const WORLD_KINDS = [
       "db/schema/03_journal.sql:caller_membership_stamp",
       "db/schema/03_journal.sql:physical_branch_member",
       "db/schema/03_journal.sql:physical_membership_scope_is_addressable",
+      "db/schema/03_journal.sql:placed_visitor_roles",
       "db/schema/03_journal.sql:visitor_authorized",
       "db/schema/10_conversations.sql:conversation_membership_scope_is_active",
       "db/schema/10_conversations.sql:runtime_personality_scene_authorized",

@@ -427,14 +427,52 @@ it("lets a character fetch only what the giver's own hands could take up and car
     },
   };
   const heavy = [...facts, { subject: "axe", fact: "mass", value: 4_000 }];
+  const forThree = [...facts, { subject: "axe", fact: "people", value: 3 }];
   expect(
     await Promise.all([
       fetching({ pack: denied }),
       // They could go there and back with empty hands, and not come back with it.
       fetching({ pack: packWith({ west: { bears: 3_000 } }), facts: heavy }),
+      fetching({ facts: forThree }),
       fetching({ pack: packWith({ west: { bears: 5_000 } }), facts: heavy }),
     ]),
-  ).toEqual([refused, refused, ["hall", "The keeper says: they brought the axe from the mill."]]);
+  ).toEqual([
+    refused,
+    refused,
+    refused,
+    ["hall", "The keeper says: they brought the axe from the mill."],
+  ]);
+});
+
+it("counts fetching as the work it is, and sends nobody who is lifting something with others", async () => {
+  const pack = { ...policy, tiredness: { limit: 1, restMs: 7_200_000 } };
+  const fetch = (play: Play) => play.send("keeper", "mill", { kind: "take", objectId: "axe" });
+  const keeper = (play: Play) => play.state.entities.find(({ objectId }) => objectId === "keeper")!;
+  const play = Object.assign(new Play(), { pack });
+  await fetch(play);
+  await play.until(130);
+  // They took it up at minute 65, and rest for two hours from then.
+  expect([play.where("axe"), keeper(play).tiredUntil]).toEqual(["hall", 185n * MINUTE]);
+
+  const tired = Object.assign(new Play(), { pack });
+  tired.state = createWorldState({
+    ...world,
+    entities: world.entities.map((entity) =>
+      entity.objectId === "keeper" ? { ...entity, tiredUntil: 100n * MINUTE } : entity,
+    ),
+  } as never);
+  await fetch(tired);
+  await tired.until(130);
+  expect(tired.words()).toEqual(["The keeper says: the axe could not be brought from the mill."]);
+
+  const lifting = new Play();
+  const bearers = ["cook", "keeper"].map((objectId) => ({ kind: "character", objectId }));
+  const lift = { objectId: "lamp", people: 2, bearers, asked: [], up: true };
+  lifting.state = createWorldState({ ...world, lifts: [lift] } as never);
+  expect(await fetch(lifting)).toEqual([
+    "declined",
+    "The keeper is lifting something with others.",
+  ]);
 });
 
 it("sends no runner through an exit their body cannot take", async () => {

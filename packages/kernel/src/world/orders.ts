@@ -1,5 +1,6 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import {
+  characterHolder,
   ORDER_LIFE_MS,
   type OrderEnd,
   type OrderEventData,
@@ -18,6 +19,7 @@ import {
   withContents,
   withinLife,
 } from "@clockgrove/domain";
+import { tiredDenial, workDone } from "../visitor/know-how.js";
 import { movable } from "./belief-acts.js";
 import { needRoom } from "./executing.js";
 import type { OrderFacts } from "./input.js";
@@ -131,6 +133,16 @@ export function orderStep(
 const after = (order: WorldOrder, at: bigint, stop: OrderStop | undefined) =>
   withinLife(order, at + (stop?.takesMs ?? 0n));
 
+/** What fetching a thing cost its carrier, as the act of work it is, once the step is done. */
+export const orderWork = (
+  state: WorldState,
+  { type, payload }: OrderEventData,
+  facts: OrderFacts | undefined,
+) =>
+  type === "order.tried" && payload.fetched !== undefined
+    ? workDone(facts ?? {}, state, characterHolder(payload.objectId))
+    : [];
+
 /** What a carrier says to whom a `tell` is for, as the step that did it. */
 export function orderWords(
   { task }: WorldOrder,
@@ -190,6 +202,7 @@ function tried(
     return "missing";
   if (task.kind !== "take") return "done";
   if (task.barred || isSomeone(target) || !movable(state, target)) return "refused";
+  if (tiredDenial(facts ?? {}, state, characterHolder(character.objectId))) return "refused";
   // Whose it is, and who has their yes, is as it is now, whatever it was when the order was given.
   if (keptFromErrand(state, policy, target.objectId, character.objectId, personaId))
     return "refused";

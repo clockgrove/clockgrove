@@ -1,0 +1,156 @@
+import { ContractDecodeError, decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
+import { openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
+import {
+  decideLetGo,
+  decideLiftAccept,
+  decideLiftAsk,
+  decideLiftDecline,
+  type Lifter,
+  mannerOf,
+  peopleToLift,
+} from "@clockgrove/kernel";
+import { refused, type VisitorAct } from "../act.js";
+import { recordTold } from "../bearing.js";
+import { VISITOR_COMMONS } from "../events.js";
+import type { VisitorFamily } from "../family.js";
+import { findOperands, findPerson, othersIn } from "../finding.js";
+import { installedMap } from "../mobility.js";
+import { movableKinds, offer } from "../offers.js";
+import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
+
+type LiftingAction =
+  | { readonly kind: "lift"; readonly objectId: ObjectId; readonly personId: string }
+  | {
+      readonly kind: "accept" | "decline";
+      readonly personId: string;
+      readonly help: "lift";
+      readonly objectId: ObjectId;
+    }
+  | { readonly kind: "let-go" };
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    lifting: { readonly lifting: LiftingAction };
+  }
+}
+
+const ANSWER = ["personId", "help", "objectId"] as const;
+const FIELDS = {
+  lift: ["objectId", "personId"],
+  accept: ANSWER,
+  decline: ANSWER,
+  "let-go": [],
+} as const;
+
+const lifterOf = (act: VisitorAct): Lifter => ({
+  person: personaHolder(act.personaId),
+  spaceId: act.spaceId,
+  roles: act.request.authorityDecision.inputs.roles,
+  senses: act.senses,
+});
+
+export const liftingFamily: VisitorFamily<"lifting"> = {
+  id: "lifting",
+  commands: [VISITOR_COMMONS],
+  events: [],
+  perceived: true,
+  decode({ payload, installed }) {
+    const { action } = payload;
+    if (!installed.spaceDefinitions || !holdsOnly(payload, "action") || !isRecord(action))
+      return undefined;
+    if (typeof action.kind !== "string" || !Object.hasOwn(FIELDS, action.kind)) return undefined;
+    const lifting = decodeAction<LiftingAction>(FIELDS, action, (field, value) =>
+      field === "help"
+        ? value === "lift"
+        : typeof value === "string" && value.length > 0 && value.length <= 512,
+    );
+    if (!lifting) throw new ContractDecodeError("command.payload.action", "expected a lift");
+    return joined({
+      lifting:
+        "objectId" in lifting
+          ? { ...lifting, objectId: decodeOpaqueId(lifting.objectId, "ObjectId") }
+          : lifting,
+    });
+  },
+  offers(scene) {
+    const { act, policy, state, things } = scene;
+    if (!policy.mobility || !act.installed.spaceDefinitions) return [];
+    const map = { ...installedMap(act.installed), spaces: policy.spaces };
+    const lifter = lifterOf(act);
+    const others = othersIn(scene);
+    const movable = movableKinds(policy);
+    const lifts = openLifts(state);
+    const mine = lifts.find(({ bearers }) => bearers.some((one) => sameHolder(one, lifter.person)));
+    return [
+      ...things.flatMap(({ id, name, objectId, loose, held, entity }) =>
+        !loose ||
+        held ||
+        !movable.has(entity.archetypeId.split("@")[0]!) ||
+        peopleToLift(map, objectId) < 2
+          ? []
+          : others.flatMap(({ id: personId, name: who, person }) => {
+              // Of characters only those who do such things when asked are listed.
+              if (
+                person.kind === "character" &&
+                !mannerOf(map, person.objectId)?.heeds?.includes("lift")
+              )
+                return [];
+              if (!decideLiftAsk(map, act.current, lifter, objectId, person, undefined).ok)
+                return [];
+              const action = { kind: "lift", objectId: id, personId } as const;
+              const says = `ask ${who} to lift ${name} with you`;
+              return [offer(action, says, VISITOR_COMMONS, { action })];
+            }),
+      ),
+      ...lifts
+        .filter(({ asked }) => asked.some((one) => sameHolder(one, lifter.person)))
+        .flatMap(({ objectId, bearers }) => {
+          const thing = things.find((one) => one.objectId === objectId);
+          const by = others.find(({ person }) => bearers.some((one) => sameHolder(one, person)));
+          if (!thing || !by) return [];
+          return (["accept", "decline"] as const).map((kind) => {
+            const action = { kind, personId: by.id, help: "lift", objectId: thing.id } as const;
+            const says = `${kind === "accept" ? "agree" : "say no"} to lifting ${thing.name} with ${by.name}`;
+            return offer(action, says, VISITOR_COMMONS, { action });
+          });
+        }),
+      ...(mine
+        ? [
+            offer(
+              { kind: "let-go" },
+              mine.up
+                ? "let go of what you carry with others"
+                : "say you will not lift it after all",
+              VISITOR_COMMONS,
+              { action: { kind: "let-go" } },
+            ),
+          ]
+        : []),
+    ];
+  },
+  reads({ payload }) {
+    const named = [...textsIn(payload)];
+    return { named, personas: named };
+  },
+  run(act, { lifting }) {
+    const { state, current } = act;
+    const lifter = lifterOf(act);
+    if (lifting.kind === "let-go") {
+      const free = decideLetGo(state, lifter);
+      return free.ok ? recordTold(act, free.events) : refused(free);
+    }
+    const found = findOperands(act, lifting.objectId);
+    if (!found.ok) return refused(found);
+    const other = findPerson(act, lifting.personId);
+    if (!other) return refused({ code: "not-present", reason: "That person is not here." });
+    const map = installedMap(act.installed);
+    const rolesOf = act.locked.visitorRoles ?? {};
+    const decided =
+      lifting.kind === "lift"
+        ? decideLiftAsk(map, current, lifter, found.first, other, rolesOf)
+        : lifting.kind === "accept"
+          ? decideLiftAccept(map, current, lifter, found.first, other, rolesOf)
+          : decideLiftDecline(state, lifter.person, found.first, other);
+    return decided.ok ? recordTold(act, decided.events) : refused(decided);
+  },
+};

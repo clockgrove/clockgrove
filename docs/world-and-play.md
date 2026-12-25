@@ -171,6 +171,7 @@ doesn't link here.
 - [packages/domain/docs/environment.md](../packages/domain/docs/environment.md): the length of a day and its phases
 - [packages/domain/docs/games.md](../packages/domain/docs/games.md): games in a living world, their players, endings and scores
 - [packages/domain/docs/lifecycle.md](../packages/domain/docs/lifecycle.md): ages, seasons and lifespans
+- [packages/domain/docs/people.md](../packages/domain/docs/people.md): when someone who worked is rested
 - [packages/domain/docs/plots.md](../packages/domain/docs/plots.md): growth settled up to now
 - [packages/domain/docs/rules.md](../packages/domain/docs/rules.md): a trigger that fires on a schedule
 - [packages/domain/docs/spatial.md](../packages/domain/docs/spatial.md): staying in a place for a set time

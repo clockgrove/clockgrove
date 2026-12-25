@@ -2,7 +2,7 @@
 // test-seconds: 2
 // test-claim: A pack's game of invited players takes a client's claim of a test of skill within the
 //  results it declares, records it as that client's, and plays an old playtest's recorded inputs.
-import { createWorldState } from "@clockgrove/domain";
+import { createWorldState, type OwnershipPolicy } from "@clockgrove/domain";
 import { serializeNamedRandomState, visitorsOf } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
@@ -53,7 +53,7 @@ const game = (more: object = {}) => ({
 });
 
 /** The lighthouse with `declared`, played on its owner's live world. */
-async function lighthouse(declared: object, mayStop = false) {
+async function lighthouse(declared: object, mayStop = false, ownership?: OwnershipPolicy) {
   const source = await lighthouseSource((policy) => ({ ...policy, games: [declared].flat() }));
   const ports = { sha256: sha256Hex };
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
@@ -64,7 +64,8 @@ async function lighthouse(declared: object, mayStop = false) {
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
   const { bundle } = seeded.value;
-  const behavior = behaviorPackOf(validated.value, bundle.artifact)!;
+  const pack = behaviorPackOf(validated.value, bundle.artifact)!;
+  const behavior = { ...pack, policy: { ...pack.policy, ...(ownership && { ownership }) } };
   const live = new LivePartition({
     state: bundle.state,
     schedules: bundle.schedules,
@@ -74,7 +75,11 @@ async function lighthouse(declared: object, mayStop = false) {
   const send = async (type: string, payload: object = {}, name = "ada") => {
     const { head } = live;
     const { tenantId, worldId, timelineId, partitionId } = head;
-    const scope = { ...FIXTURE_SCOPE, tenantId, worldId, timelineId, partitionId };
+    const principalId = name === "ada" ? FIXTURE_SCOPE.principalId : `${name}-player`;
+    const scope = {
+      ...{ ...FIXTURE_SCOPE, tenantId, worldId, timelineId, partitionId },
+      principalId: principalId as typeof FIXTURE_SCOPE.principalId,
+    };
     const request = fixtureRequest(scope, `act-${journal.length}-${type}-${name}`, []);
     const person = { callerKind: "person", authentication: { method: "issuer-token" } };
     const who = {
@@ -221,6 +226,21 @@ it("plays the recorded inputs of the old engine's playtest, and records each cla
   // The journal alone gives the same world.
   const replayed = journal.reduce(replayVisitorEvent, createWorldState(born));
   expect(replayed).toEqual(live.document.state);
+});
+
+it("covers no harm to another's thing without their yes, however the test is said to go", async () => {
+  const owner = { kind: "character", objectId: "beacon.master" } as never;
+  const { send, commons, journal } = await lighthouse(game(), false, {
+    schemaVersion: 1,
+    belongings: [{ objectId: "beacon.desk", owner }],
+  });
+  await send("visitor.join");
+  await send("visitor.join", {}, "bo");
+  await commons({ kind: "game-start", game: "climb" });
+  const before = journal.length;
+  for (const recorded of RECORDED_TRIES.slice(0, 2))
+    expect(refusal(await send(...commandOf(recorded)))).toBe("not-yours");
+  expect(journal).toHaveLength(before);
 });
 
 it("settles a claim the same whether or not another game's ending stops the world", async () => {
