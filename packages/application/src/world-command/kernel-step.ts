@@ -3,6 +3,7 @@ import {
   type CommandId,
   decodeAttributionEnvelope,
   decodeOpaqueId,
+  type EventId,
   type RuleFiringId,
   type SimTimeMs,
 } from "@clockgrove/contracts";
@@ -15,6 +16,7 @@ import {
 } from "@clockgrove/domain";
 import {
   type BeliefPolicy,
+  type CharacterRoom,
   canonicalBytes,
   createDeterministicIdSource,
   emptyVisitorSenses,
@@ -102,7 +104,11 @@ export function runKernel(
     readonly relationships?: RelationshipPolicy;
   },
   learned?: LearnedCognition,
-  ruleFiringId?: RuleFiringId,
+  firing?: {
+    readonly id: RuleFiringId;
+    readonly perceivedEventId: EventId | undefined;
+    readonly rooms: readonly CharacterRoom[] | undefined;
+  },
   authoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"],
   previewAccounting = false,
   previewPrefix: readonly unknown[] = [],
@@ -170,8 +176,7 @@ export function runKernel(
             throw new TypeError("the live world refused its own state");
           return outcome;
         };
-  const isRuleCommand =
-    ruleFiringId !== undefined && command.commandId === ruleCommandId(ruleFiringId);
+  const isRuleCommand = firing !== undefined && command.commandId === ruleCommandId(firing.id);
   const bindLockedRevision = isRuleCommand || locked.branchAuthoringAuthorized === true;
   const kernelCommand =
     open?.record.originCommand ??
@@ -232,6 +237,7 @@ export function runKernel(
       // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
       ...(learned === undefined ? {} : { learnedCognition: learned }),
       ...(locked.witnessedLead === undefined ? {} : { witnessedLead: locked.witnessedLead }),
+      ...(firing?.rooms && { rooms: firing.rooms }),
     }) as unknown as WorldKernelInput;
   // On a live world, `state` names its version and holds only its own fields until read whole.
   let state = world?.current ?? locked.document.state;
@@ -390,7 +396,7 @@ export function runKernel(
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
   const events = result.events.map((event, index) =>
-    draftOf(request, attribution, event, index, result.events, ruleFiringId),
+    draftOf(request, attribution, event, index, result.events, firing),
   );
   const dispatches = worldReactionDispatches(request, events);
   const prefixes = previewPrefix as readonly {

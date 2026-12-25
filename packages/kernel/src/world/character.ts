@@ -13,6 +13,7 @@ import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
 import { cancelSchedule } from "../scheduler.js";
 import { dwellChanges } from "../spatial/dwell.js";
+import type { VisitorMap } from "../visitor/map.js";
 import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
 import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./input.js";
 import { executeWorldKernel } from "./nested.js";
@@ -23,6 +24,26 @@ export interface CharacterRoom {
   readonly id: string;
   readonly frameId: string;
   readonly exits: readonly string[];
+}
+
+/**
+ * The rooms of a visitor policy as characters walk between them: a visitor's own ways, without the
+ * rooms closed to everyone and the ways that take two (a leg up, someone to steady them).
+ */
+export function characterRooms(
+  { spaces }: Pick<VisitorMap, "spaces">,
+  installed: readonly { readonly id: string; readonly frame: { readonly frameId: string } }[],
+): readonly CharacterRoom[] {
+  const frames = new Map(installed.map(({ id, frame }) => [id, frame.frameId]));
+  const open = spaces.filter(({ id, denyEntry }) => denyEntry === undefined && frames.has(id));
+  const ids = new Set(open.map(({ id }) => id));
+  return open.map(({ id, exits }) => ({
+    id,
+    frameId: frames.get(id)!,
+    exits: exits
+      .filter(({ to, way }) => ids.has(to) && !way?.high && !way?.steady)
+      .map(({ to }) => to),
+  }));
 }
 
 /** Each act and its payload fields: what a rule may have a character do ([characters](../../docs/characters.md)). */

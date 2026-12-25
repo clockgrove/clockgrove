@@ -8,6 +8,7 @@ import {
 } from "@clockgrove/kernel";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
+import { endExchanges } from "../exchanges.js";
 import type { InstalledVisitorPolicy, VisitorFamily } from "../family.js";
 import {
   type Movement,
@@ -117,6 +118,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       return act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
         visitorSpaceId: undefined,
         ...(putDown && { putDown, changed: putDown.next }),
+        ...endExchanges(act, putDown?.next ?? state),
       });
     }
     const moved = transition?.kind === "moved" ? transition : undefined;
@@ -135,6 +137,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
         witnessedVisit(movement?.laden && moved ? { ...moved, laden: true } : transition, state),
       {
         ...(movement && { movement }),
+        ...(moved && endExchanges(act, movement?.next ?? state)),
         ...(moved && {
           settlement: {
             ...settlement,

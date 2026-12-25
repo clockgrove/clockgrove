@@ -38,6 +38,14 @@ const reduced = {
   interpreted: "You sense something happening.",
 } satisfies Record<PerceptionModality, string>;
 
+/** What a character does of its own accord, in a world whose policy has no phrase of its own for it. */
+const characterPhrases: Readonly<Record<string, string>> = {
+  "character.arrived": "{actor} comes in.",
+  "character.called": "{actor} calls out.",
+  "character.left": "{actor} leaves.",
+  "character.turned": "{actor} turns to {target}.",
+};
+
 /** Supply the final detail level after applying the reader's privacy ceiling. */
 export function describePerception(
   policy: PerceptionDescriptionPolicy | undefined,
@@ -47,7 +55,9 @@ export function describePerception(
   const actor = policy?.entities.find(({ id }) => id === event.actorId);
   const target = policy?.entities.find(({ id }) => id === event.targetId);
   const space = policy?.spaces.find(({ id }) => id === event.spaceId);
-  const phrase = policy?.eventPhrasing?.find(({ type }) => type === event.type);
+  const phrase =
+    policy?.eventPhrasing?.find(({ type }) => type === event.type)?.text ??
+    (Object.hasOwn(characterPhrases, event.type) ? characterPhrases[event.type] : undefined);
   const fields: Record<string, string> = {
     actor: actor?.name ?? "Someone",
     target: target?.name ?? "something",
@@ -56,16 +66,16 @@ export function describePerception(
     targetDescription: target?.description ?? "something",
     spaceDescription: space?.description ?? "somewhere",
   };
-  if (phrase) {
+  if (phrase !== undefined) {
     let size = 0;
     let end = 0;
-    for (const match of phrase.text.matchAll(token)) {
+    for (const match of phrase.matchAll(token)) {
       size += match.index - end + fields[match[1]!]!.length;
       if (size > MAX_DESCRIPTION) break;
       end = match.index + match[0].length;
     }
-    if (size + phrase.text.length - end <= MAX_DESCRIPTION)
-      return phrase.text.replace(token, (_, key: string) => fields[key]!);
+    if (size + phrase.length - end <= MAX_DESCRIPTION)
+      return phrase.replace(token, (_, key: string) => fields[key]!);
   }
   const type = event.type.length < MAX_DESCRIPTION ? event.type.trim() || "An event" : "An event";
   const actorName = event.actorId ? fields.actor! : "";

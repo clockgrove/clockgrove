@@ -96,6 +96,7 @@ export type { UtilityAnswer, UtilityDecisionResolution } from "./systems/utility
 export {
   CHARACTER_COMMAND_TYPES,
   type CharacterRoom,
+  characterRooms,
   isCharacterCommand,
 } from "./world/character.js";
 export {

@@ -94,6 +94,8 @@ import {
 } from "@clockgrove/domain";
 import {
   burningSpaces,
+  type CharacterRoom,
+  characterRooms,
   commonsVisitorMap,
   decideVisitorAction,
   emptyVisitorSenses,
@@ -101,6 +103,7 @@ import {
   type HeardSound,
   heardStandingSounds,
   indexVisitorMap,
+  isCharacterCommand,
   lookAsVisitor,
   sha256Hex,
   standingSoundHeard,
@@ -167,7 +170,13 @@ import {
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
 import { readVisitorPlot, type VisitorPlotQuery } from "./visitor-plot.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
-import { installedVisitors, VISITOR_DENIED, visitorPlaces, visitorPolicyOf } from "./visitors.js";
+import {
+  installedSpaces,
+  installedVisitors,
+  VISITOR_DENIED,
+  visitorPlaces,
+  visitorPolicyOf,
+} from "./visitors.js";
 
 export type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   readonly inventory?: readonly string[];
@@ -290,6 +299,8 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     throw new ContractDecodeError("command.type", "reserved for a resident's own answer");
   if (isAuthoringCommandType(command.type))
     throw new ContractDecodeError("command.type", "reserved for branch changeset applications");
+  if (isCharacterCommand(command.type))
+    throw new ContractDecodeError("command.type", "reserved for characters' own rules");
   if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);
   // These proposals derive actor identity and authority through their own admission paths.
   if (
@@ -3015,6 +3026,7 @@ export class PostgreSqlCommandOwner {
       | Promise<{
           pack: WorldBehaviorPack;
           visitorPolicy: ReturnType<typeof visitorPolicyOf>;
+          rooms: readonly CharacterRoom[] | undefined;
           perception: WorldPerceptionPolicy | undefined;
           beliefs: BeliefPolicy | undefined;
           relationships: RelationshipPolicy | undefined;
@@ -3043,6 +3055,7 @@ export class PostgreSqlCommandOwner {
       behavior: {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,
+        roomsFor: async () => (await read()).rooms,
       },
       perception: {
         policyFor: async () => (await read()).perception,
@@ -3189,9 +3202,11 @@ export class PostgreSqlCommandOwner {
       value: policies[index],
     }));
     const perception = perceptionPolicyOf(resources);
+    const visitorPolicy = visitorPolicyOf(policies);
     return {
       pack,
-      visitorPolicy: visitorPolicyOf(policies),
+      visitorPolicy,
+      rooms: visitorPolicy && characterRooms(visitorPolicy, installedSpaces(installed)),
       perception,
       beliefs: worldBeliefPolicy(perception, resources),
       relationships: worldRelationshipPolicy(perception, resources),

@@ -1177,11 +1177,21 @@ export async function validateWorldPackSource(
     .map((item) => ({
       rule: parseRule(decode(item), item.entry, item.loc, ports.commandCatalog),
       entry: item.entry,
+      loc: item.loc,
     }))
     .sort(
       (left, right) =>
         compareText(left.rule.id, right.rule.id) || left.rule.version - right.rule.version,
     );
+  // A character perceives only as the perception policy's actor, so another's rule would never fire.
+  const perceivers = (perceptionPolicy?.actors ?? []) as readonly unknown[];
+  for (const { rule, loc } of ruleList)
+    if (rule.trigger.kind === "perception" && !perceivers.includes(rule.trigger.characterId))
+      fail(
+        "INVALID_RULE",
+        `${loc}#rule.trigger.characterId`,
+        "expected an actor of the pack's perception policy",
+      );
 
   const migrations = checkMigrationChains(
     migrationRefs.map((item) =>

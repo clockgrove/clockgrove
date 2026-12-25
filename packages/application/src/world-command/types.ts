@@ -6,6 +6,7 @@ import {
   decodePrivacyCategory,
   type EpisodeRecordedPayload,
   type EventEnvelope,
+  type EventId,
   type ObjectId,
   type PartitionId,
   type RuleFiringId,
@@ -18,6 +19,7 @@ import {
 import { MAX_SCRIPTED_ENTRIES, type WorldBehaviorPack, type WorldEntity } from "@clockgrove/domain";
 import type {
   BeliefPolicy,
+  CharacterRoom,
   RelationshipPolicy,
   UtilityDecisionResolution,
   WorldKernelInput,
@@ -249,6 +251,8 @@ export interface WorldCommandJournal {
 export interface WorldBehaviorSource {
   /** Read from the same installed resources as behaviorFor. */
   visitorPolicyFor?(): Promise<InstalledVisitorPolicy["policy"] | undefined>;
+  /** The rooms a character's own rule may send it between, from the same resources. */
+  roomsFor?(): Promise<readonly CharacterRoom[] | undefined>;
   behaviorFor(scope: {
     readonly tenantId: TenantId;
     readonly worldId: WorldId;
@@ -352,6 +356,8 @@ export interface WorldCommandRequest {
   readonly runAt?: bigint;
   /** The rule firing whose command this is (`executeRuleCommand`); its events carry the firing's ID. */
   readonly ruleFiringId?: RuleFiringId;
+  /** The event whose perception fired the rule: the cause of the command's events. */
+  readonly perceivedEventId?: EventId;
 }
 
 export type WorldCommandValue =

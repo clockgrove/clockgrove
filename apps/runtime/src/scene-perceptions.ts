@@ -351,7 +351,7 @@ function senseCue(
   source: PerceptionSourceEvent | undefined,
   policy: WorldPerceptionPolicy,
   anchor: PerceptionAnchor,
-  cue: SceneCueHint,
+  cue: Pick<SceneCueHint, "objectId" | "pose" | "sourceEventId">,
   modality: "sound" | "sight",
   visitor: SceneVisitor | undefined,
 ): ReturnType<typeof resolveAnchoredPerception> {
@@ -922,11 +922,43 @@ export async function readScenePerceptions(
       }
       continue;
     }
+    if (kernelEvent?.type === "exchange.ended") {
+      const { payload } = kernelEvent;
+      if (payload.by !== "character" || payload.personaId !== personaId) continue;
+      // Whoever it was talking with is told why, whatever their senses would show of its going.
+      const name = visitors?.entities.find(({ id }) => id === payload.actorId)?.name;
+      emit(event.partitionSequence, event, "exchange", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "exchange@1",
+        reasonCode: "direct-target",
+        modality: "social",
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description: `${name ?? "Someone here"} breaks off your talk: ${quotation(payload.reason)}`,
+        actorId: payload.actorId,
+      });
+      continue;
+    }
     if (!policy) continue;
     const source = kernelEvent
       ? { eventId: event.eventId, commandId: event.commandId, kernelEvent }
       : undefined;
     let sensed = source && resolveAnchoredPerception(at, source, policy, anchor, visitor);
+    const struck = request.after === undefined ? undefined : visitorSoundTarget(event);
+    // A guest's read brings no cues, so it asks here for the sound another visitor's act made.
+    if (struck !== undefined && event.principalId !== principalId)
+      sensed = senseCue(
+        at,
+        undefined,
+        policy,
+        anchor,
+        { objectId: struck, sourceEventId: event.eventId },
+        "sound",
+        visitor,
+      );
     const effects: string[] = [];
     for (const cue of request.cues) {
       if (cue.sourceEventId !== event.eventId || Date.parse(cue.expiresAt) <= now()) continue;
@@ -973,6 +1005,8 @@ export async function readScenePerceptions(
       });
       continue;
     }
+    if (kernelEvent?.type === "character.called")
+      description += ` ${quotation(kernelEvent.payload.text)}`;
     if (kernelEvent && effects.length) {
       const suffix = ` ${effects.join(" ")}`;
       const available = 4096 - suffix.length;

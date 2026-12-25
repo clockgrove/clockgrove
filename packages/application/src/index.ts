@@ -87,6 +87,7 @@ export {
   type VisitorHoldings,
 } from "./visitor/mobility.js";
 export { MEDIA_ITEM_ID } from "./visitor/reading.js";
+export { changesWorld, replayVisitorEvent } from "./visitor/registered.js";
 export * from "./visitor/senses.js";
 export {
   characterPresent,

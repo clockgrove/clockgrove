@@ -7,7 +7,6 @@ import {
 } from "@clockgrove/contracts";
 import { createWorldState, type LifecyclePolicy, type WorldState } from "@clockgrove/domain";
 import {
-  createDeterministicIdSource,
   decideVisitorReferee,
   decideVisitorRefereeFound,
   lookAsVisitor,
@@ -27,12 +26,11 @@ import {
   visitorItemById,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
-  type WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
-import { WORLD_COMMAND_ID_STREAM } from "../../world-command/types.js";
 import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
+import { causedEvents } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import { joined } from "../reading.js";
 
@@ -451,48 +449,19 @@ export class RefereePrepared extends Error {
 }
 
 /** The kernel's own events of a death the referee settled, and of the successor it names. */
-function refereeDeathEvents(
-  { commandId, attribution, behavior }: VisitorAct,
-  state: WorldState,
-  objectId: ObjectId,
-): WorldSemanticEvent[] {
-  const { tenantId, worldId, timelineId, partitionId, simulationTime } = state;
-  function scope(offset: number) {
-    const eventIndex = Number(state.revision) + offset;
-    if (!Number.isSafeInteger(eventIndex)) throw new RangeError("Event index exhausted");
-    return {
-      schemaVersion: 1 as const,
-      tenantId,
-      worldId,
-      timelineId,
-      partitionId,
-      simulationTime,
-      attribution,
-      commandId,
-      eventIndex,
-      eventId: createDeterministicIdSource({
-        commandId,
-        eventIndex,
-        randomStream: WORLD_COMMAND_ID_STREAM,
-      }).next("EventId"),
-      policyVersions: { routine: behavior.policy.version },
-    };
-  }
-  const events: WorldSemanticEvent[] = [
-    {
-      ...scope(0),
-      type: "lifecycle.died",
-      payload: { objectId, cause: "health", health: 0 },
-    },
-  ];
-  const intent = requestSuccessorIntent(state, behavior.policy, objectId);
-  if ("successorId" in intent)
-    events.push({
-      ...scope(1),
-      type: "lifecycle.successor-intended",
-      payload: { objectId, successorId: intent.successorId, rule: intent.rule },
-    });
-  return events;
+function refereeDeathEvents(act: VisitorAct, state: WorldState, objectId: ObjectId) {
+  const intent = requestSuccessorIntent(state, act.behavior.policy, objectId);
+  return causedEvents(act, state, [
+    { type: "lifecycle.died", payload: { objectId, cause: "health", health: 0 } },
+    ...("successorId" in intent
+      ? [
+          {
+            type: "lifecycle.successor-intended" as const,
+            payload: { objectId, successorId: intent.successorId, rule: intent.rule },
+          },
+        ]
+      : []),
+  ]);
 }
 
 /** Finds what the visitor names and leaves the attempt to the referee, or says why it can't. */

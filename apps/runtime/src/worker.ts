@@ -3160,7 +3160,13 @@ export class RuntimeWorker {
           lineNote,
         );
       const sayNote: RequestNote = { ids: {}, authorization: "not_evaluated" };
-      const say = await line("said", "visitor.say", { text: talk.text }, [talk.text], sayNote);
+      const say = await line(
+        "said",
+        "visitor.say",
+        { text: talk.text, actorId },
+        [talk.text],
+        sayNote,
+      );
       if (say instanceof Response && sayNote.spent !== true) return say;
       const said = say instanceof Response ? undefined : say;
       note.outcome = "committed";
