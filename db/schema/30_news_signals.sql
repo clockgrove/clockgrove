@@ -41,6 +41,8 @@ GRANT EXECUTE ON FUNCTION clockgrove.member_news_decisions(text,text,text) TO cl
 -- Keeps a decision for the caller. One approved now is owed to each of their addresses in its place, instead
 -- of any signal still owed: a signal says only that there is news, so the newest says it all. A refusal is
 -- let go `stale_hours` after it was made: the news is stale by then, and asked again it is refused for that.
+-- Nothing is kept once nothing is registered in the place: it would use up a signal that nobody is sent. The
+-- lock holds off whoever ends the last registration, whose trigger then finds what was kept.
 CREATE FUNCTION clockgrove.keep_member_news_signal(t text, w text, tl text, s text, event text, asked integer, decided jsonb,
   news jsonb, at timestamptz, stale_hours integer)
 RETURNS void
@@ -49,6 +51,9 @@ DECLARE
   person text := clockgrove.runtime_principal_id();
 BEGIN
   IF clockgrove.has_runtime_context(t) IS NOT TRUE THEN RETURN; END IF;
+  PERFORM 1 FROM clockgrove.member_news_places p WHERE p.tenant_id = t AND p.world_id = w AND p.timeline_id = tl
+    AND p.principal_id = person AND p.space_id = s FOR KEY SHARE;
+  IF NOT FOUND THEN RETURN; END IF;
   INSERT INTO clockgrove.member_news_signals (tenant_id, world_id, timeline_id, principal_id, event_id, version, decision, space_id, told)
     VALUES (t, w, tl, person, event, asked, decided, s, news)
     ON CONFLICT ON CONSTRAINT member_news_signals_pkey DO UPDATE
@@ -174,18 +179,20 @@ REVOKE ALL ON FUNCTION clockgrove.reseal_member_news_address(text,text,text,text
 GRANT EXECUTE ON FUNCTION clockgrove.reseal_member_news_address(text,text,text,text,text) TO clockgrove_runtime;
 
 -- The caller's news of a place was looked at through its event `through`, `news` of it still waits to be told
--- (none, if they turned it off meanwhile), and the sweep is done with it.
-CREATE FUNCTION clockgrove.member_news_looked(t text, w text, tl text, s text, through bigint, news jsonb) RETURNS void
+-- (none, if they turned it off meanwhile), `claims` of theirs are due (NULL: not looked at), and the sweep is
+-- done with it.
+CREATE FUNCTION clockgrove.member_news_looked(t text, w text, tl text, s text, through bigint, news jsonb, claims jsonb) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
   UPDATE clockgrove.member_news_places p SET looked_through = greatest(p.looked_through, through), leased_until = NULL,
-         waiting = CASE WHEN n.agreement ->> 'on' = 'true' THEN news ELSE '{}' END
+         waiting = CASE WHEN n.agreement ->> 'on' = 'true' THEN news ELSE '{}' END,
+         warned = coalesce(claims, p.warned)
     FROM clockgrove.member_news n
    WHERE clockgrove.has_runtime_context(t) AND p.tenant_id = t AND p.world_id = w AND p.timeline_id = tl
      AND p.principal_id = clockgrove.runtime_principal_id() AND p.space_id = s
      AND (n.tenant_id, n.world_id, n.timeline_id, n.principal_id) = (p.tenant_id, p.world_id, p.timeline_id, p.principal_id)
 $$;
-REVOKE ALL ON FUNCTION clockgrove.member_news_looked(text,text,text,text,bigint,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.member_news_looked(text,text,text,text,bigint,jsonb) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.member_news_looked(text,text,text,text,bigint,jsonb,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.member_news_looked(text,text,text,text,bigint,jsonb,jsonb) TO clockgrove_runtime;
 
 -- Hands the cron up to `lim` places of members to look at, longest unlooked-at first, and none this sweep
 -- (`since`) already had: they agreed, have done nothing since `away`, and either something happened there,
@@ -193,7 +200,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.member_news_looked(text,text,text,text,bigi
 -- left, or a signal waits or is owed by `at`. The lease outlasts a sweep's 75 seconds.
 CREATE FUNCTION clockgrove.due_member_news(since timestamptz, at timestamptz, away timestamptz, lim integer)
 RETURNS TABLE(tenant_id text, principal_id text, world_id text, timeline_id text, space_id text, looked_through text,
-  acted_at timestamptz, waiting jsonb)
+  acted_at timestamptz, waiting jsonb, warned jsonb)
 LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH due AS (
     SELECT p.tenant_id, p.world_id, p.timeline_id, p.principal_id, p.space_id FROM clockgrove.member_news_places p
@@ -223,7 +230,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
              AND d.outcome = 'allow' AND d.inputs ->> 'principalId' = p.principal_id))
     FROM due WHERE (p.tenant_id, p.world_id, p.timeline_id, p.principal_id, p.space_id)
       = (due.tenant_id, due.world_id, due.timeline_id, due.principal_id, due.space_id)
-  RETURNING p.tenant_id, p.principal_id, p.world_id, p.timeline_id, p.space_id, p.looked_through::text, p.acted_at, p.waiting
+  RETURNING p.tenant_id, p.principal_id, p.world_id, p.timeline_id, p.space_id, p.looked_through::text, p.acted_at, p.waiting, p.warned
 $$;
 REVOKE ALL ON FUNCTION clockgrove.due_member_news(timestamptz,timestamptz,timestamptz,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.due_member_news(timestamptz,timestamptz,timestamptz,integer) TO clockgrove_runtime;

@@ -85,6 +85,22 @@ it("keeps one agreement for each member and world beside the world, and decides 
     );
     return [told.status, told.reason, told.disposition, told.handle];
   };
+  // With nothing registered for her in the place, nothing would be sent, so nothing is used up.
+  at("2027-01-10T08:15:00Z");
+  expect((await signal(adaId, "nowhere"))[0]).toBe("delayed");
+  expect(await news(ada)).toEqual(kept);
+  const { tenantId, worldId, timelineId, spaceId } = world.scope;
+  await sql(
+    `INSERT INTO clockgrove.member_news_places (tenant_id, world_id, timeline_id, principal_id, space_id, looked_through)
+       VALUES ('${tenantId}', '${worldId}', '${timelineId}', '${adaId}', '${spaceId}', 0)`,
+  );
+  // Turning news off lets go of what waits, so she may then allow less.
+  for (const event of ["let go", "this too"])
+    expect((await signal(adaId, event))[0]).toBe("delayed");
+  expect(await news(ada)).toMatchObject({ used: 2 });
+  expect(await news(ada, { on: false })).toMatchObject({ used: 0 });
+  expect(await news(ada, { limit: 1 })).toMatchObject({ limit: 1 });
+  expect(await news(ada, agreed)).toEqual(kept);
   at("2027-01-10T08:14:00Z");
   expect(await signal(adaId, "one")).toEqual(["approved", "allowed", "recorded", HANDLE]);
   expect(await signal(adaId, "one")).toEqual(["approved", "allowed", "deduplicated", HANDLE]);

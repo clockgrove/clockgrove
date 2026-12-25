@@ -21,7 +21,8 @@ ALTER TABLE clockgrove.member_news FORCE ROW LEVEL SECURITY;
 
 -- Each place of the world a storyteller registered for them in (30_news_signals.sql), looked at on its own:
 -- `looked_through`, that place's last event looked at for news; `acted_at`, their last act known;
--- `waiting`, the latest news of each kind they were not told of yet; `leased_until`, a sweep has it.
+-- `waiting`, the latest news of each kind they were not told of yet; `warned`, when each claim of theirs now due
+-- was first found so; `leased_until`, a sweep has it.
 CREATE TABLE clockgrove.member_news_places (
   tenant_id text NOT NULL,
   world_id text NOT NULL,
@@ -32,6 +33,7 @@ CREATE TABLE clockgrove.member_news_places (
   looked_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   acted_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   waiting jsonb NOT NULL DEFAULT '{}',
+  warned jsonb NOT NULL DEFAULT '{}',
   leased_until timestamptz,
   PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id, space_id),
   FOREIGN KEY (tenant_id, world_id, timeline_id, principal_id) REFERENCES clockgrove.member_news ON DELETE CASCADE
@@ -93,7 +95,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.hold_member_news(text,text,text,boolean) TO
 
 -- Replaces the caller's held agreement; the same choices again are no change. While it was off, or its
 -- signals used up with none waiting, nothing was looked at: news starts again at the place's present, not
--- where that began. Turning it off lets go of the news that waits.
+-- where that began. Turning it off lets go of the news that waits, and of the signals that do, which then use up nothing.
 CREATE FUNCTION clockgrove.keep_member_news(t text, w text, tl text, changed jsonb) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH was AS (
@@ -113,6 +115,10 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
              ELSE coalesce((SELECT c.covered_head_sequence FROM clockgrove.partition_states c WHERE c.tenant_id = t
                AND c.world_id = w AND c.timeline_id = tl AND c.space_id = p.space_id), p.looked_through) END
       FROM was WHERE p.tenant_id = t AND p.world_id = w AND p.timeline_id = tl AND p.principal_id = was.principal_id
+  ), dropped AS (
+    DELETE FROM clockgrove.member_news_signals s USING was
+     WHERE (changed ->> 'on' = 'true') IS NOT TRUE AND s.tenant_id = t AND s.world_id = w AND s.timeline_id = tl
+       AND s.principal_id = was.principal_id AND s.decision ->> 'status' = 'delayed'
   )
   UPDATE clockgrove.member_news n SET version = n.version + 1, agreement = changed
     FROM was WHERE n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl AND n.principal_id = was.principal_id

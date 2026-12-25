@@ -194,7 +194,8 @@ export function worldNews(
         withClientTransaction(client, { authorization }, async () => {
           const held = await holdNews(client, at, change !== undefined);
           if (held === undefined) return undefined;
-          const { used, forOne } = held;
+          const { forOne } = held;
+          let { used } = held;
           const offered = offeredWorldNews(worldNewsRules(policies, forOne));
           let { agreement } = held;
           if (change) {
@@ -205,6 +206,8 @@ export function worldNews(
               ...at,
               JSON.stringify(agreement),
             ]);
+            // Turning it off lets go of the signals that waited.
+            used = (await holdNews(client, at, false))?.used ?? used;
           }
           return {
             ...agreement,

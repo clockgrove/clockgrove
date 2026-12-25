@@ -73,6 +73,8 @@ interface DueMember extends RuntimeScope {
   readonly actedAt: Date;
   /** What was found before and not told yet. */
   readonly waiting: NewsByKind;
+  /** When each claim of theirs was first found due, by its event. */
+  readonly warned: Readonly<Record<string, string>>;
 }
 
 interface News {
@@ -111,7 +113,7 @@ export async function sweepNewsSignals(client: PostgreSqlClient, sweep: NewsSwee
     const at = nowDate();
     const { rows } = await client.query(
       `SELECT tenant_id, principal_id, world_id, timeline_id, space_id, looked_through, acted_at,
-              waiting
+              waiting, warned
          FROM clockgrove.due_member_news($1, $2, $3, $4)`,
       [since, at, new Date(at.getTime() - AWAY_MS), BATCH],
     );
@@ -157,7 +159,10 @@ async function reseal(client: PostgreSqlClient, keys: WebCryptoKeyring) {
   }
 }
 
-type DueRow = Record<string, string> & { readonly waiting: never };
+type DueRow = Record<string, string> & {
+  readonly waiting: never;
+  readonly warned: never;
+};
 
 const dueMember = (row: DueRow): DueMember => ({
   tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
@@ -168,12 +173,13 @@ const dueMember = (row: DueRow): DueMember => ({
   lookedThrough: BigInt(row.looked_through!),
   actedAt: new Date(row.acted_at!),
   waiting: row.waiting,
+  warned: row.warned,
 });
 
 async function tellMember(
   client: PostgreSqlClient,
   sweep: NewsSweep,
-  { principalId, lookedThrough, actedAt, waiting: before, ...scope }: DueMember,
+  { principalId, lookedThrough, actedAt, waiting: before, warned, ...scope }: DueMember,
   told: { sent: number; failed: number },
 ) {
   const context = await memberContext(sweep, principalId, scope);
@@ -185,18 +191,26 @@ async function tellMember(
   if (news === undefined) return;
   const delayed = signals.find(({ status }) => status === "delayed");
   let through: bigint | null = null;
+  // Read whatever is left of the limit: a signal still owed may tell of a claim.
+  const stored = news.agreement.on ? await sweep.reader.hydrate(authorization, scope) : undefined;
+  const claims =
+    stored && context.personaId
+      ? claimsDue(stored.document.state, stored.clockPolicy, context.personaId, warned)
+      : [];
   // A claim's warning is read afresh below: tended since, it is no news.
   const found = listNews(before).filter(({ kind }) => kind !== "claim");
-  if (news.agreement.on && (delayed || news.used < news.agreement.limit)) {
-    const seen = await newsSince(client, sweep, scope, context, lookedThrough, actedAt);
-    through = seen.through;
+  if (stored && (delayed || news.used < news.agreement.limit)) {
+    through = stored.coveredHeadSequence;
     // It is told once, however often it is looked at.
-    const warned = new Set(
+    const toldOf = new Set(
       signals.flatMap(({ status, told }) =>
         status === "approved" ? (told.claim?.eventId ?? []) : [],
       ),
     );
-    found.push(...seen.found.filter(({ eventId }) => !warned.has(eventId)));
+    found.push(
+      ...claims.filter(({ eventId }) => !toldOf.has(eventId)),
+      ...(await newsSince(client, sweep, scope, context, stored, lookedThrough, actedAt)),
+    );
   }
   const present = now();
   const latest = new Map<WorldNewsKind, News>();
@@ -257,12 +271,17 @@ async function tellMember(
     const past = new Date(0);
     await signalWorldNews(client, authorization, scope, "friend", delayed.eventId, past);
   }
-  await post(client, sweep, authorization, at, actedAt, told);
+  await post(client, sweep, authorization, at, actedAt, claims, told);
   await withClientTransaction(client, { authorization }, () =>
-    client.query("SELECT clockgrove.member_news_looked($1, $2, $3, $4, $5, $6::jsonb)", [
+    client.query("SELECT clockgrove.member_news_looked($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)", [
       ...at,
       through?.toString() ?? null,
       JSON.stringify(approved ? {} : waiting),
+      stored
+        ? JSON.stringify(
+            Object.fromEntries(claims.map(({ eventId, happenedAt }) => [eventId, happenedAt])),
+          )
+        : null,
     ]),
   );
 }
@@ -274,6 +293,7 @@ async function post(
   authorization: RuntimeAuthorizationContext,
   at: readonly string[],
   actedAt: Date,
+  claims: readonly News[],
   told: { sent: number; failed: number },
 ) {
   const { news, signals, addresses } = await keptNews(client, authorization, at);
@@ -284,8 +304,14 @@ async function post(
       if (signalId === null || attemptAt === null || attemptAt > time) return undefined;
       const done = { address, sealed, signalId, again: null, id: undefined };
       const signal = signals.find(({ eventId }) => eventId === signalId);
-      // Any kind it stands for that they still agree to is enough to send it.
+      // Any kind it stands for that they still agree to is enough to send it. A claim tended or lapsed
+      // since is no news, but another of theirs now due is.
       const fresh = listNews(signal?.told ?? {})
+        .flatMap((one) =>
+          one.kind === "claim"
+            ? (claims.find(({ eventId }) => eventId === one.eventId) ?? claims[0] ?? [])
+            : one,
+        )
         .filter(({ happenedAt }) => happenedAt > actedAt)
         .map(({ kind, happenedAt }) => ({
           may: mayStillSend(news, kind, happenedAt, time),
@@ -369,13 +395,15 @@ function keptNews(
 }
 
 /**
- * The claims of `personaId` their own account warns of now, each from when its warning began. Time alone
- * brings it, so no event tells of it; tended and due again, it is another.
+ * The claims of `personaId` their own account warns of now, latest first, each from when its warning
+ * began: `warned` when it was found before, since the clock's speed may have changed. Time alone brings
+ * it, so no event tells of it; tended and due again, it is another.
  */
 function claimsDue(
   state: WorldState,
   clock: TimelineClockPolicy | undefined,
   personaId: string,
+  warned: DueMember["warned"],
 ): News[] {
   if (clock === undefined) return [];
   const present = now();
@@ -386,15 +414,19 @@ function claimsDue(
     .flatMap(({ plotId }) => claimOn(state, "plot", plotId) ?? []);
   return [...commonsClaimsOf(state, personaId), ...plots]
     .filter(({ warnAt, deadline }) => warnAt <= time && time < deadline)
-    .map(({ place, id, warnAt, deadline }) => ({
-      kind: "claim",
-      eventId: sha256Hex(
+    .map(({ place, id, warnAt, deadline }): News => {
+      const eventId = sha256Hex(
         new TextEncoder().encode(JSON.stringify(["claim", place, id, deadline.toString()])),
-      ),
-      happenedAt: new Date(
-        present - Number((time - warnAt) / BigInt(clock.simulationMillisecondsPerWallMillisecond)),
-      ),
-    }));
+      );
+      // Before the clock last changed, its speed is not known: the change is the latest it can have begun.
+      const began =
+        clock.version > 0n && warnAt < clock.simulationAnchor
+          ? Number(clock.wallAnchor)
+          : present -
+            Number((time - warnAt) / BigInt(clock.simulationMillisecondsPerWallMillisecond));
+      return { kind: "claim", eventId, happenedAt: new Date(warned[eventId] ?? began) };
+    })
+    .sort((a, b) => b.happenedAt.getTime() - a.happenedAt.getTime());
 }
 
 /** What the member would perceive since `lookedThrough`, or since a guest last read, as kinds of news. */
@@ -403,20 +435,19 @@ async function newsSince(
   { reader, artifacts }: NewsSweep,
   scope: RuntimeScope,
   context: TrustedExecutionContext,
+  stored: Awaited<ReturnType<PostgreSqlWorldOwnerReader["hydrate"]>>,
   lookedThrough: bigint,
   actedAt: Date,
-): Promise<{ through: bigint; found: News[] }> {
+): Promise<News[]> {
   const authorization = worldAuthorization(context);
   const { principalId, personaId, worldMembershipId } = context;
-  const stored = await reader.hydrate(authorization, scope);
   const through = stored.coveredHeadSequence;
   const found: News[] = [];
-  if (!personaId || !worldMembershipId) return { through, found };
-  found.push(...claimsDue(stored.document.state, stored.clockPolicy, personaId));
+  if (!personaId || !worldMembershipId) return found;
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const { consumed } = await guestScenePosition(client, authorization, place);
   const after = consumed !== null && consumed > lookedThrough ? consumed : lookedThrough;
-  if (after >= through) return { through, found };
+  if (after >= through) return found;
   const residents = new Set<string>(stored.document.state.entities.map(({ objectId }) => objectId));
   await readScenePerceptions(
     client,
@@ -462,7 +493,7 @@ async function newsSince(
       },
     },
   );
-  return { through, found };
+  return found;
 }
 
 /** The member as they may act now: their membership is read afresh, and only to observe. */
