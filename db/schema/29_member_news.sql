@@ -76,27 +76,6 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.keep_member_news(text,text,text,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.keep_member_news(text,text,text,jsonb) TO clockgrove_runtime;
 
--- What was decided for the caller about one event, if anything was kept.
-CREATE FUNCTION clockgrove.member_news_signal(t text, w text, tl text, event text)
-RETURNS TABLE(version integer, decision jsonb)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT s.version, s.decision FROM clockgrove.member_news_signals s
-   WHERE clockgrove.has_runtime_context(t) AND s.tenant_id = t AND s.world_id = w AND s.timeline_id = tl
-     AND s.principal_id = clockgrove.runtime_principal_id() AND s.event_id = event
-$$;
-REVOKE ALL ON FUNCTION clockgrove.member_news_signal(text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.member_news_signal(text,text,text,text) TO clockgrove_runtime;
-
-CREATE FUNCTION clockgrove.keep_member_news_signal(t text, w text, tl text, event text, asked integer, decided jsonb)
-RETURNS void
-LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  INSERT INTO clockgrove.member_news_signals (tenant_id, world_id, timeline_id, principal_id, event_id, version, decision)
-    SELECT t, w, tl, clockgrove.runtime_principal_id(), event, asked, decided WHERE clockgrove.has_runtime_context(t)
-    ON CONFLICT ON CONSTRAINT member_news_signals_pkey DO UPDATE SET decision = excluded.decision
-$$;
-REVOKE ALL ON FUNCTION clockgrove.keep_member_news_signal(text,text,text,text,integer,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.keep_member_news_signal(text,text,text,text,integer,jsonb) TO clockgrove_runtime;
-
 -- A member whose last membership of the world ends takes their agreement along. It runs at commit:
 -- an invitation to play replaces a watcher's membership in one transaction, which ends nothing.
 CREATE FUNCTION clockgrove.forget_member_news() RETURNS trigger

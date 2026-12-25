@@ -120,7 +120,11 @@ export interface LocalWorldOptions {
     runtime: HyperdrivePostgreSqlClient;
     management: PostgreSqlManagementReaders;
     world: PostgreSqlWorldAuthorizationReader;
+    /** The run's `RUNTIME_SIGNING_SECRET`. */
+    signing: string;
   }) => void;
+  /** Test journeys: answers every request the world's Worker makes to the internet. */
+  readonly outbound?: (request: Request) => Promise<Response>;
   /** Test journeys may reuse clean, reset PostgreSQL sessions on this world’s fixture bridge. */
   readonly reuseSessions?: boolean;
   /** The pack directory. */
@@ -662,6 +666,7 @@ export async function runLocalWorld(
           );
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;
+          const signing = randomBytes(32).toString("hex");
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
               name: "clockgrove-world",
@@ -675,6 +680,7 @@ export async function runLocalWorld(
               compatibilityFlags: COMPATIBILITY_FLAGS,
               resourcePersistencePath: path.join(owner, "storage"),
               cf: false,
+              ...(options.outbound && { outboundService: options.outbound }),
               ...(options.onRuntimeLog === undefined
                 ? {}
                 : {
@@ -797,7 +803,7 @@ export async function runLocalWorld(
                 // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
                 // signs scene joins and connection tickets.
                 MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
-                RUNTIME_SIGNING_SECRET: randomBytes(32).toString("hex"),
+                RUNTIME_SIGNING_SECRET: signing,
                 USAGE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
                 ARTIFACT_KEYRING: JSON.stringify({
                   version: 1,
@@ -824,6 +830,7 @@ export async function runLocalWorld(
                 runtime: open(adminConnection(fixture.environment)),
                 management: new PostgreSqlManagementReaders(open(managementUrl)),
                 world: new PostgreSqlWorldAuthorizationReader(open(worldUrl)),
+                signing,
               });
             }
             origin = new URL((await runtime.ready) as URL).origin;
@@ -897,7 +904,8 @@ export async function runLocalWorld(
                   }),
               mcp: mcpFixtureEndpoints(),
             });
-            // A running local world looks once a minute, as its private games do.
+            // A running local world looks once a minute, as its private games do: for its media desk, and
+            // for news to signal to a client it lists.
             let syncing = Promise.resolve();
             const catchUp = setInterval(() => {
               syncing = syncing
@@ -906,7 +914,7 @@ export async function runLocalWorld(
                 })
                 .catch(() => undefined);
             }, 60_000);
-            if (!options.mediaDesk) clearInterval(catchUp);
+            if (!options.mediaDesk && !options.clientOrigins?.length) clearInterval(catchUp);
             let bound: NodeJS.Timeout | undefined;
             await Promise.race([
               stop,

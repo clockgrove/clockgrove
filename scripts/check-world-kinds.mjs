@@ -102,6 +102,7 @@ export const WORLD_KINDS = [
       "db/schema/11_effects.sql:guard_effect_intent",
       "db/schema/11_effects.sql:guard_preview_effect_dispatch",
       "db/schema/12_mcp.sql:authorize_installation_credential",
+      "db/schema/30_news_signals.sql:register_member_news_address",
       "packages/persistence/src/postgres-approved-effects.ts",
       "packages/persistence/src/postgres-deliveries.ts",
       "packages/persistence/src/postgres-effects.ts",

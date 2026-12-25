@@ -6,6 +6,7 @@ import {
   decodeVisitorTransition,
   installedWorldBehaviorPack,
   perceivedWords,
+  type StoredEvent,
   VISITOR_MEDIA,
   VISITOR_TRANSITION,
 } from "@clockgrove/application";
@@ -318,6 +319,11 @@ export interface TransitionSubject {
   readonly placeId: string;
 }
 
+/** The event a perception is of; what a listener alone heard names no more of its own. */
+export type PerceivedSource = { readonly eventId: string } & Partial<
+  Pick<StoredEvent, "causationId" | "principalId" | "recordedAt" | "attribution">
+>;
+
 /** What a resident said aloud, and its name. */
 export interface ResidentLine {
   readonly id: string;
@@ -428,7 +434,7 @@ export async function readScenePerceptions(
       perceived(
         frame: ScenePerception,
         sequence: bigint,
-        source: { eventId: string; causationId?: string },
+        source: PerceivedSource,
         category: string,
         subject?: TransitionSubject,
         said?: ResidentLine,
@@ -631,7 +637,7 @@ export async function readScenePerceptions(
   // Only the guest read needs journal references. Keep them out of the scene wire format.
   function emit(
     sequence: bigint,
-    source: { eventId: string; causationId?: string },
+    source: PerceivedSource,
     category: string,
     frame: ScenePerception,
     subject?: TransitionSubject,

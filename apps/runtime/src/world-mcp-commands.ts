@@ -15,6 +15,8 @@ export interface WorldMcpApplication extends WorldMcpReadApplication {
   readonly visitorLeaseOwner?: (id: string) => VisitorLeaseOwner;
   readonly retainWebhookLease?: (work: Promise<unknown>) => void;
   readonly games?: WorldMcpReadApplication;
+  /** Seals the address a visitor's storyteller registers for news; absent, none can. */
+  readonly signingSecret?: string | undefined;
   /** Bound by the endpoint to this request's verified credential client, never MCP client metadata. */
   submitCommand?(request: Request): Promise<Response>;
 }

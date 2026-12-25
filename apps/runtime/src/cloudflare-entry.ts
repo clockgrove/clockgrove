@@ -237,6 +237,7 @@ import { featureAccounting, shadowAccountingConnection } from "./model-accountin
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import { moderationShadowPolicy } from "./moderation-shadow.js";
+import { sweepNewsSignals } from "./news-signals.js";
 import {
   embeddingSentence,
   PostgreSqlAwaySummaryReader,
@@ -348,6 +349,7 @@ import { admitSpaceSpend } from "./usage-admission.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
 import type { refereeModel } from "./visitor-referee.js";
+import { clientSender } from "./visitor-webhooks.js";
 import { allowedMediaOf, bringingOf, guestMediaOf, visitorPolicyOf } from "./visitors.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
@@ -365,7 +367,7 @@ import {
 } from "./world-commands.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
-import { answerStatelessMcp, worldWebhookSender } from "./world-mcp-server.js";
+import { answerStatelessMcp, boundedWorldMcpBody, worldWebhookSender } from "./world-mcp-server.js";
 import { webhookCredential, webhookCredentials } from "./world-mcp-subscriptions.js";
 import { worldNews } from "./world-news.js";
 
@@ -1798,6 +1800,26 @@ export async function deliverUsageWebhooks(env: RuntimeEnvironment) {
   const secret = () => env.USAGE_WEBHOOK_SECRET;
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
     sweepUsageWebhooks(client, { secret, fetch, previewOnly: !("USAGE_WEBHOOK_SECRET" in env) }),
+  );
+}
+
+/** Tells storytellers registered for players who are away that there is news, as a scheduled recovery. */
+export async function signalNews(env: RuntimeEnvironment) {
+  const signing = env.RUNTIME_SIGNING_SECRET;
+  const origins = clientOrigins(env.CLIENT_ORIGINS);
+  // With no address an operator listed there is nobody to tell.
+  if (!env.HYPERDRIVE?.connectionString || !signing || origins.size === 0) return undefined;
+  const { world, codeVersion } = composeRuntime(env).authentication;
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, (client) =>
+    sweepNewsSignals(client, {
+      reader: composeWorldOwnerReader(env, client),
+      artifacts: composeArtifactStore(env, client),
+      world,
+      codeVersion,
+      signing,
+      clientOrigins: origins,
+      sender: clientSender({ clientOrigins: origins, readBody: boundedWorldMcpBody }),
+    }),
   );
 }
 
@@ -3693,6 +3715,11 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       worldNews: worldNews(
         (operation) => withHyperdrivePostgreSqlClient(connection, operation),
         installedPolicies,
+        {
+          signing: env.RUNTIME_SIGNING_SECRET,
+          clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
+          arrive: privateWorlds.arrive,
+        },
       ),
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       personalDetails: sharedPersonalDetailsPort(env),
@@ -4287,6 +4314,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           }),
         visitorLeaseOwner: (id) => durableObject(env, env.WORLD_DO, `visitor-webhook:${id}`),
         retainWebhookLease: waitUntil,
+        signingSecret: env.RUNTIME_SIGNING_SECRET,
         fetch: (input: Request) => worker.fetch(input),
         ...(dependencies.worldMcpOwner && { owner: dependencies.worldMcpOwner }),
         ...(dependencies.worldMcpGames && { games: dependencies.worldMcpGames }),
@@ -4510,6 +4538,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     deletedMedia,
     expiredWorlds,
     mediaDesk,
+    newsSignals,
   ] = await Promise.allSettled([
     processWorldReactionDispatches(env),
     reconcileOpenWorldProvisioning(env),
@@ -4522,6 +4551,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     sweepDeletedMedia(env),
     expireKeptWorlds(env),
     syncMediaDesk(env),
+    signalNews(env),
   ]);
   if (reactions.status === "rejected") throw reactions.reason;
   if (provisioning.status === "rejected") throw provisioning.reason;
@@ -4534,6 +4564,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (deletedMedia.status === "rejected") throw deletedMedia.reason;
   if (expiredWorlds.status === "rejected") throw expiredWorlds.reason;
   if (mediaDesk.status === "rejected") throw mediaDesk.reason;
+  if (newsSignals.status === "rejected") throw newsSignals.reason;
   return {
     reactions: reactions.value,
     provisioning: provisioning.value,
@@ -4546,6 +4577,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     deletedMedia: deletedMedia.value,
     expiredWorlds: expiredWorlds.value,
     mediaDesk: mediaDesk.value,
+    newsSignals: newsSignals.value,
   };
 }
 
