@@ -12,7 +12,7 @@
 // (.pnpmfile.mjs), each Vitest config whose tests load them, the TypeScript hook that runs the sources
 // (packages/simulator/cli/typescript-hooks.mjs) and the Worker build (ci/build.mjs).
 // Imports nothing outside Node, as the first of them runs before the install.
-import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 /** The directories with a `families/` of visitor act. */
@@ -82,15 +82,16 @@ const modules = (directory) =>
     .map((name) => name.split(path.sep).join("/"))
     .filter((name) => name.endsWith(".ts") && !LIST.test(name));
 
-/** Every list of the checkout at `root`, by its path. */
+/** Every list of the checkout at `root`, by its path: of a copy without the apps, the packages' lists. */
 export function sourceLists(root) {
   const lists = new Map();
-  for (const directory of FAMILY_ROOTS)
+  const held = (directory) => existsSync(path.join(root, directory));
+  for (const directory of FAMILY_ROOTS.filter(held))
     lists.set(
       `${directory}/families.list.ts`,
       familyList(readdirSync(path.join(root, directory, "families"))),
     );
-  for (const directory of EXPORT_ROOTS) {
+  for (const directory of EXPORT_ROOTS.filter(held)) {
     const source = path.join(root, directory);
     const files = modules(source).map((file) => [
       file,
