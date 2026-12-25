@@ -26,7 +26,6 @@ import { resourceSenses } from "../../perception/resolver.js";
 import { drawNamedRandomStream } from "../../random.js";
 import { planMovement } from "../../spatial/movement.js";
 import { utilityPolicyVersion } from "./registry.js";
-import { listedFor } from "./sought.js";
 
 /**
  * Whether an actor at `position` has already reached a seek's target: at its coordinates, or, for
@@ -472,11 +471,9 @@ export function scoreUtility(
       score: 0n,
     }),
   ];
-  const listed = listedFor(actor, state.entities);
   const targets = state.entities.filter(
     (entity) =>
       entity.objectId !== actor.objectId &&
-      (listed(entity) || targetEvidence(entity).length > 0) &&
       (isActiveFood(entity) ||
         isActiveWater(entity) ||
         (entityIsActive(entity) && entity.shelter !== undefined)),

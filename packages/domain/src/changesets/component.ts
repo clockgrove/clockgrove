@@ -8,6 +8,7 @@ import {
   shelterSchema,
   weatherExposureSchema,
 } from "../components/catalog/index.js";
+import { entitiesWithComponent, findEntity, withEntities } from "../entity-list.js";
 import { exactRecord, fail, literal, oneOf, text } from "../spatial/parse.js";
 import type { WorldEntity, WorldState } from "../world.js";
 
@@ -44,6 +45,20 @@ export function componentInstances(entity: WorldEntity): readonly ComponentInsta
     }));
 }
 
+/** The id of the thing that holds a component whose id was derived, not authored. */
+export function derivedComponentHost(componentId: string): string | undefined {
+  return /^(.+)\/clockgrove\.[a-z-]+@1$/u.exec(componentId)?.[1];
+}
+
+/** Whether a thing other than `objectId` holds the component id. */
+function heldBeside(entities: readonly WorldEntity[], componentId: string, objectId: string) {
+  for (const id of entitiesWithComponent(entities, componentId)) if (id !== objectId) return true;
+  const hostId = derivedComponentHost(componentId);
+  const host =
+    hostId === undefined || hostId === objectId ? undefined : findEntity(entities, hostId);
+  return host !== undefined && componentInstances(host).some(({ id }) => id === componentId);
+}
+
 /**
  * Component ids are unique in the state. With `changed`, the rest was checked before: only a
  * changed entity can miss a declared component or hold an id another entity holds.
@@ -52,7 +67,7 @@ export function validateComponentIdentities(
   state: WorldState,
   changed?: ReadonlySet<WorldEntity>,
 ): void {
-  if (!state.entities.some((e) => e.authoredComponentIds)) return;
+  if (changed === undefined && !state.entities.some((e) => e.authoredComponentIds)) return;
   const ids = new Set<string>();
   const claim = (entity: WorldEntity) => {
     for (const instance of componentInstances(entity)) {
@@ -69,9 +84,10 @@ export function validateComponentIdentities(
     }
     claim(entity);
   }
-  if (changed === undefined) return;
-  for (const entity of state.entities)
-    if (!changed.has(entity) && componentInstances(entity).some(({ id }) => ids.has(id)))
+  for (const entity of changed ?? [])
+    if (
+      componentInstances(entity).some(({ id }) => heldBeside(state.entities, id, entity.objectId))
+    )
       return fail("entity.authoredComponentIds", "duplicate component identity");
 }
 
@@ -188,7 +204,7 @@ export function applyAuthoredComponent(
     ids[type] = change.id;
   }
   if (Object.keys(ids).length) entity = { ...entity, authoredComponentIds: ids };
-  return state.entities.map((e) => (e === host ? entity : e));
+  return withEntities(state.entities, [[host.objectId, entity]]);
 }
 
 export function authoredComponent(

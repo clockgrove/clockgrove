@@ -1,5 +1,6 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 
+import { withEntities } from "../entity-list.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
 import type { WellbeingPolicy, WellbeingState } from "../wellbeing/wellbeing.js";
 import type { WorldEntity } from "../world.js";
@@ -716,10 +717,18 @@ type CompactableState = Readonly<{
 /** What a world holds outside the part of it a state is; nothing, for a whole state. */
 export interface Elsewhere {
   readonly things: number;
+  readonly assetBindings: number;
+  /** Whether a thing outside the part has this id. */
+  readonly holds: (objectId: string) => boolean;
   /** Whether a record outside the part names this id anywhere in it. */
   readonly names: (objectId: string) => boolean;
 }
-export const NOTHING_ELSEWHERE: Elsewhere = Object.freeze({ things: 0, names: () => false });
+export const NOTHING_ELSEWHERE: Elsewhere = Object.freeze({
+  things: 0,
+  assetBindings: 0,
+  holds: () => false,
+  names: () => false,
+});
 
 function collectStrings(value: unknown, into: Set<string>): void {
   if (typeof value === "string") into.add(value);
@@ -815,7 +824,10 @@ export function moveDeadToLineage<S extends CompactableState>(
   lineage.sort((left, right) => (left.objectId < right.objectId ? -1 : 1));
   return {
     ...state,
-    entities: state.entities.filter((entity) => !removable.has(entity.objectId)),
+    entities: withEntities(
+      state.entities,
+      [...removable].map((id) => [id, undefined]),
+    ),
     ...(state.wellbeing === undefined
       ? {}
       : {

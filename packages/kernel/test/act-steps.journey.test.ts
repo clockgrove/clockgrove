@@ -1112,3 +1112,30 @@ it("a live world gives an earlier version, puts acts back, moves its clock and f
   move(live, 1);
   expect(worldStateFingerprint(live.state)).toBe(live.stateHash);
 });
+
+it("refuses a conception whose child's id is a distant thing's, as the whole world does", async () => {
+  const life = await lifeWorld(SURE_SPEC);
+  const opened = (childId?: string) => {
+    const { archetypeId, pose } = life.state.entities[0]!;
+    const far = { objectId: childId ?? "far-thing", archetypeId, pose, spaceId: "far-0" };
+    const live = LiveWorld.from(
+      createWorldState({
+        ...life.state,
+        entities: [...life.state.entities, far],
+      } as unknown as WorldState),
+    );
+    const template = { ...life.template, randomState: life.random };
+    const world = { template, state: live.current, schedules: life.schedules };
+    return (mode: "production" | "test") =>
+      executeWorldKernel(lookForDueWork(world, "conceives", 1_000n), { mode, live });
+  };
+  const born = opened()("production");
+  if (!born.ok) throw new Error(born.error.path);
+  const conceived = born.result.events.find(({ type }) => type === "lifecycle.conceived");
+  const { childId } = conceived!.payload as unknown as { childId: string };
+  const taken = opened(childId);
+  // Test mode runs the act on the whole world too, and says so if the two differ.
+  const refused = taken("test");
+  expect(refused.ok || refused.error.path).not.toBe("options.live.place");
+  expect([refused.ok, taken("production").ok]).toEqual([false, false]);
+});

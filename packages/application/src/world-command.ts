@@ -1457,8 +1457,11 @@ function visitorPlace(
   switch (command.type) {
     case VISITOR_COMMONS: {
       const action = payload.action as VisitorCommonsAction;
-      if (isVisitorPlotAction(action) || isVisitorTradeAction(action))
-        things = visitorGoods(behavior, world, personaId, action);
+      if (isVisitorPlotAction(action) || isVisitorTradeAction(action)) {
+        const goods = visitorGoods(behavior, world, personaId, action);
+        things = goods.things;
+        for (const id of goods.named) named.add(id);
+      }
       break;
     }
     case VISITOR_MOBILITY:

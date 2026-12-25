@@ -1,5 +1,6 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 
+import { findEntity } from "../entity-list.js";
 import { type EnvironmentPolicy, EnvironmentValidationError } from "../environment/environment.js";
 import type { WorldEntity } from "../world.js";
 
@@ -467,7 +468,7 @@ export function settleArrivals(
 ): EcologyState | undefined {
   if (ecology === undefined) return undefined;
   const quantity = (entities: readonly WorldEntity[], id: string): number =>
-    entities.find((entity) => entity.objectId === id)?.resource?.quantity ?? 0;
+    findEntity(entities, id)?.resource?.quantity ?? 0;
   return {
     ...ecology,
     perishables: ecology.perishables.map((entry) => {

@@ -8,7 +8,6 @@ import {
   type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
-import { SOUGHT_LISTED } from "../systems/utility/sought.js";
 import { fingerprintOfRows } from "./fingerprint.js";
 import {
   componentIdsOf,
@@ -1315,8 +1314,7 @@ export class LiveWorld implements LiveRows<WorldState> {
       const binding = transaction.read("asset-binding", id);
       if (isRecord(binding)) want(binding.subjectId);
     }
-    if (seeds.sought === true)
-      for (const id of this.#indexes.first("sought", "sought", SOUGHT_LISTED)) want(id);
+    if (seeds.sought === true) for (const id of this.#indexes.sought()) want(id);
     if (seeds.regions === true) for (const id of this.#indexes.keys("region", "region")) want(id);
     // Rules an act runs read every actor (its decision queue, wellbeing and lifecycle) and every
     // portal (the sides of a guarded anchor graph), wherever they are.
@@ -1393,6 +1391,12 @@ export class LiveWorld implements LiveRows<WorldState> {
       sought: seeds.sought === true,
       elsewhere: Object.freeze({
         things: this.#rows.count("thing") - things.size,
+        assetBindings:
+          this.#rows.count("asset-binding") -
+          itemsAt(state, WORLD_ROW_COLLECTIONS.find(({ table }) => table === "asset-binding")!)
+            .length,
+        holds: (id: string): boolean =>
+          !things.has(id) && this.#rows.value("thing", id) !== undefined,
         names: (id: string): boolean =>
           this.#indexes.some("mention", id, (key) => !things.has(key)) ||
           this.#namedBeside("asset-binding", "binding", "subjectId", id, things) ||

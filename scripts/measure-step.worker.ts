@@ -134,7 +134,8 @@ export default {
       const done = name === "open" ? open((await request.json()) as never) : operations[name]!();
       return Response.json(await done);
     } catch (error) {
-      return new Response(String((error as Error).stack), { status: 500 });
+      console.error(error);
+      return new Response("the operation failed; the worker's log says why", { status: 500 });
     }
   },
 };

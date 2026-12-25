@@ -13,14 +13,6 @@ import type { WorldKernelInput } from "./world.js";
 type Payload = Readonly<Record<string, unknown>>;
 type Scope = (payload: Payload, input: WorldKernelInput) => PlaceSeeds;
 
-/** Every name in a payload, at any depth: the ids of what a command touches are among them. */
-export function namesIn(value: unknown, into: string[] = []): readonly string[] {
-  if (typeof value === "string") into.push(value);
-  else if (value !== null && typeof value === "object")
-    for (const item of Object.values(value)) namesIn(item, into);
-  return into;
-}
-
 const strings = (values: readonly unknown[]): readonly string[] =>
   values.filter((value): value is string => typeof value === "string");
 
@@ -45,10 +37,33 @@ export const consumeScope: Scope = (payload, input) => ({
   referenced: sender(input),
 });
 
-/** What someone does where they stand: their room, and the things and people named. */
+/**
+ * What someone does where they stand: their room, and whether the people and things named are there.
+ * What they say, promise or give as a reason is no name of a thing.
+ */
 export const presentScope: Scope = (payload, input) => ({
-  things: [...sender(input), ...namesIn(payload)],
+  things: sender(input),
+  referenced: strings([
+    payload.recipientId,
+    payload.guideId,
+    payload.objectId,
+    payload.subjectId,
+    payload.destinationId,
+  ]),
 });
+
+/**
+ * An encounter's step: the header, and when it settles the encounter the rooms its outcome sends
+ * both parties to, where each stands under whatever shelter covers the spot.
+ */
+export const confrontationScope: Scope = (payload, input) => {
+  const phase = headerOf(input).confrontations?.find(({ id }) => id === payload.id)?.phase;
+  if (payload.action === undefined || (phase === "tell" && payload.action === "wait")) return {};
+  const outcome = phase === "opening" && payload.action === "act" ? "win" : "lose";
+  const declared = input.pack.pack.policy.confrontations?.find(({ id }) => id === payload.id);
+  const consequence = declared?.outcomes[outcome];
+  return { things: strings([consequence?.playerTo, consequence?.residentTo]) };
+};
 
 /** A walk or a passage: the mover's room, and what time changes while they are on their way. */
 export const movingScope: Scope = (payload, input) => ({
@@ -61,17 +76,26 @@ export const timedScope: Scope = () => ({ timed: true });
 
 /** A choice an actor makes now: their room, what they could choose, and what time has changed. */
 export const choiceScope: Scope = (payload, input) => ({
-  ...presentScope(payload, input),
+  things: [...sender(input), ...strings([payload.objectId])],
+  referenced: strings([
+    (payload.proposal as { targetObjectId?: unknown } | null | undefined)?.targetObjectId,
+  ]),
   timed: true,
   sought: true,
 });
 
 /**
  * Time passing to `targetTime`: what time alone changes, and the room of each actor whose decision
- * falls due on the way. A room only an event on the way leads to is read when it does.
+ * falls due on the way, no more of them than the step may decide. A room only an event on the way
+ * leads to is read when it does.
  */
 export const passingScope: Scope = (payload, input) => {
   const target = payload.targetTime;
+  const most = Math.min(
+    ...[payload.maxInputs, payload.maxEvents].map((bound) =>
+      typeof bound === "number" && bound >= 0 ? bound : 0,
+    ),
+  );
   const due = (Array.isArray(input.schedules) ? (input.schedules as readonly unknown[]) : [])
     .filter(
       (item): item is { readonly dueAt: bigint; readonly payload: { objectId: ObjectId } } => {
@@ -84,6 +108,7 @@ export const passingScope: Scope = (payload, input) => {
         );
       },
     )
+    .slice(0, most)
     .map((item) => item.payload?.objectId);
   return { things: due, timed: true, ...(due.length === 0 ? {} : { sought: true }) };
 };
@@ -101,31 +126,50 @@ export const createScope: Scope = (payload) => {
   };
 };
 
-/** An edit an author makes: the things, spaces, components and bindings it names. */
+/** The id a payload gives as itself or, for something that already exists, as `{ id }`. */
+const named = (value: unknown): unknown =>
+  value !== null && typeof value === "object" ? (value as { readonly id?: unknown }).id : value;
+
+/** An edit an author makes to a thing, or to one of its components: what it is and goes into. */
 export const authoredScope: Scope = (payload) => {
-  const names = namesIn(payload);
-  return { things: names, spaces: names, components: names, bindings: names };
+  const id = named(payload.id);
+  return {
+    things: strings([
+      payload.target === "component" ? undefined : id,
+      named(payload.entityId),
+      named(payload.locationId),
+      named(payload.toLocationId),
+    ]),
+    spaces: strings(
+      [payload.spaceId, payload.toSpaceId, payload.fromSpaceId].map((space) => named(space)),
+    ),
+    components: strings([payload.target === "component" ? id : undefined]),
+  };
 };
 
-/** An edit to a region, and so to whatever walks, dwells or opens onto one. */
-export const regionScope: Scope = (payload, input) => ({
-  ...authoredScope(payload, input),
+/** An edit to an asset binding, and the thing it binds, which it only names. */
+export const bindingScope: Scope = (payload) => ({
+  bindings: strings([named(payload.id)]),
+  referenced: strings([named(payload.subjectId)]),
+});
+
+/** An edit to a region, and so to whatever is in it, and whatever walks, dwells or opens onto one. */
+export const regionScope: Scope = (payload) => ({
+  spaces: strings([named(payload.id)]),
   regions: true,
 });
 
 /** An edit to a relationship, whose ends must both stand in the author's space. */
-export const relationshipScope: Scope = (payload, input) => {
-  const spaceId = input.branchAuthoringDefinitions?.relationshipSpaceId;
-  return {
-    things: namesIn(payload),
-    spaces: spaceId === undefined ? [] : [spaceId],
-  };
-};
+export const relationshipScope: Scope = (payload, input) => ({
+  referenced: strings([named(payload.fromId), named(payload.toId)]),
+  spaces: strings([input.branchAuthoringDefinitions?.relationshipSpaceId]),
+});
 
 /** A gift from the pack's seed stock. */
-export const seedScope: Scope = (payload, input) => ({
-  things: [...namesIn(payload), ...namesIn(input.pack.pack.policy.previewSeedStock)],
-});
+export const seedScope: Scope = (payload, input) => {
+  const stock = input.pack.pack.policy.previewSeedStock;
+  return { things: strings([named(payload.entityId), stock?.food, stock?.water]) };
+};
 
 /** Work on a plot: its plant and, on an open plot, its holders. */
 export const plotScope: Scope = (payload, input) => {
@@ -143,43 +187,70 @@ export const plotScope: Scope = (payload, input) => {
   };
 };
 
-/** A trade: what the payload names, and what the open offer it answers does. */
-export const tradeScope: Scope = (payload, input) => ({
-  things: [
-    ...namesIn(payload),
-    ...namesIn(headerOf(input).trades?.find((offer) => offer.tradeId === payload.tradeId)),
-  ],
-});
+/** The holders an offer moves goods between. */
+const offered = (offer: unknown): readonly string[] => {
+  const { give, want, receiveObjectId } = (offer ?? {}) as Readonly<
+    Record<"give" | "want" | "receiveObjectId", unknown>
+  >;
+  const held = (side: unknown) => (side as { readonly objectId?: unknown } | undefined)?.objectId;
+  return strings([held(give), held(want), receiveObjectId]);
+};
+
+/** A trade: the holders and people the payload names, and those of the open offer it answers. */
+export const tradeScope: Scope = (payload, input) => {
+  const open = headerOf(input).trades?.find((offer) => offer.tradeId === payload.tradeId);
+  return {
+    things: [
+      ...strings([payload.actorId, payload.toActorId]),
+      ...offered(payload),
+      ...offered(open),
+      ...strings([open !== undefined && "actorId" in open ? open.actorId : undefined]),
+      ...strings([open !== undefined && "toActorId" in open ? open.toActorId : undefined]),
+    ],
+  };
+};
 
 /**
  * What a visitor's act on an open plot or an offer touches: the plant, can and basket of the plot it
- * names and of each plot its parties hold, and everything the act and the offer it answers name.
+ * names and of each plot its parties hold, and the holders of the offer it answers. A party, and the
+ * source a can is filled at, is read with what it carries.
  */
 export function visitorGoods(
   policy: WorldBehaviorPolicy,
   world: Pick<WorldState, "plots" | "trades">,
   personaId: string,
   action: VisitorPlotAction | VisitorTradeAction,
-): readonly string[] {
-  const names = [personaId, ...namesIn(action)];
-  if ("tradeId" in action)
-    namesIn(
-      world.trades?.find((offer) => offer.tradeId === action.tradeId),
-      names,
-    );
-  const parties = new Set(names);
+): { readonly things: readonly string[]; readonly named: readonly string[] } {
+  const asked = action as Readonly<Record<string, unknown>>;
+  const open = world.trades?.find((offer) => offer.tradeId === asked.tradeId);
+  const offer = (open ?? {}) as Readonly<Record<string, unknown>>;
+  const parties = new Set(
+    strings([
+      personaId,
+      asked.personaId,
+      asked.to,
+      offer.personaId,
+      offer.toPersonaId,
+      offer.actorId,
+      offer.toActorId,
+    ]),
+  );
   const plots = new Set(
     (world.plots ?? [])
       .filter(
         ({ plotId, holderPersonaId }) =>
-          parties.has(plotId) || (holderPersonaId !== undefined && parties.has(holderPersonaId)),
+          plotId === asked.plotId ||
+          (holderPersonaId !== undefined && parties.has(holderPersonaId)),
       )
       .map(({ plotId }) => plotId),
   );
-  for (const plot of policy.plots?.entries ?? [])
-    if (plots.has(plot.id))
-      names.push(...strings([plot.plantId, plot.waterObjectId, plot.foodObjectId]));
-  return names;
+  const goods = (policy.plots?.entries ?? [])
+    .filter(({ id }) => plots.has(id))
+    .flatMap((plot) => strings([plot.plantId, plot.waterObjectId, plot.foodObjectId]));
+  return {
+    things: [...goods, ...offered(open)],
+    named: [...parties, ...strings([asked.sourceObjectId])],
+  };
 }
 
 /** Work on a surface: whoever does it, and the thing the surface is on. */

@@ -1,5 +1,6 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import type { PortalState } from "../components/catalog/index.js";
+import { withEntities } from "../entity-list.js";
 import { exactRecord, fail, literal, text } from "../spatial/parse.js";
 import { portalInTransit } from "../spatial/portal.js";
 import { createWorldState, type WorldEntity, type WorldState } from "../world.js";
@@ -28,9 +29,9 @@ export function applyPortalComponent(
   if ((change.action === "remove") !== (change.portal === null))
     return fail("payload.portal", "portal state must match the declared action");
   const { portal: _old, ...physical } = host;
-  return state.entities.map((entity) =>
-    entity === host ? { ...physical, ...(change.portal ? { portal: change.portal } : {}) } : entity,
-  );
+  return withEntities(state.entities, [
+    [host.objectId, { ...physical, ...(change.portal ? { portal: change.portal } : {}) }],
+  ]);
 }
 
 export function authoredPortal(

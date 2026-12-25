@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 8
-// test-claim: every command in the kernel's registry says what it reads, and in a village with weather, plants, plots and trades each one runs on that place, as the whole world runs it, in the same counted steps with 128 things as with 12,800; so does a step of time with nothing due, one with work due costs by its events, and one event reduced checks only what it changed
+// test-claim: every command in the kernel's registry says what it reads, and in a village with weather, plants, plots and trades each one runs on that place, as the whole world runs it, in the same counted steps with 128 things as with 12,800; so does a step of time with nothing due, one with work due costs by its events, and one event reduced checks only what it changed; a word that is also some distant thing's id brings in no room, and what is elsewhere still decides what the whole world would
 
 import { join } from "node:path";
 import type { CommandId } from "@clockgrove/contracts";
@@ -60,9 +60,18 @@ const thing = (objectId: string, spaceId = "wick.village", more: object = {}) =>
     ...more,
   }) as WorldEntity;
 
+type Things = readonly WorldEntity[];
+/** What a test changes of the village: its things, and its state's own fields. */
+interface Change {
+  readonly things?: (near: Things) => Things;
+  readonly far?: (thing: WorldEntity, index: number) => WorldEntity;
+  readonly state?: object;
+  readonly policy?: object;
+}
+
 /** The village with food in every bed and basket, some loose things and, in lanes nobody visits, the rest. */
-function village(size: number): WorldState {
-  const near = [
+function village(size: number, change: Change = {}): WorldState {
+  const own = [
     ...born.entities.map((entity) =>
       /^wick\.(?:crop|basket)-/u.test(entity.objectId)
         ? { ...entity, resource: { kind: "food", quantity: 6 } }
@@ -79,15 +88,21 @@ function village(size: number): WorldState {
       containment: { kind: "object", capacity: 1, containerId: "purse" },
     }),
   ];
-  const far = Array.from({ length: size - near.length }, (_, index) =>
-    thing(`zz-${String(index).padStart(5, "0")}`, `far-${index % 40}`),
-  );
-  return createWorldState({ ...born, entities: [...near, ...far] } as never);
+  const near = change.things?.(own) ?? own;
+  const far = Array.from({ length: size - near.length }, (_, index) => {
+    const made = thing(`zz-${String(index).padStart(5, "0")}`, `far-${index % 40}`);
+    return change.far?.(made, index) ?? made;
+  });
+  return createWorldState({ ...born, ...change.state, entities: [...near, ...far] } as never);
 }
 
-type World = Pick<WorldKernelInput, "schedules" | "randomState"> & { readonly live: LiveWorld };
-const opened = (size: number): World => ({
-  live: LiveWorld.from(village(size)),
+type World = Pick<WorldKernelInput, "schedules" | "randomState"> & {
+  readonly live: LiveWorld;
+  readonly policy: typeof pack.policy;
+};
+const opened = (size: number, change?: Change): World => ({
+  live: LiveWorld.from(village(size, change)),
+  policy: { ...pack.policy, ...change?.policy },
   schedules: seeded.value.bundle.schedules as WorldKernelInput["schedules"],
   randomState: base.randomState,
 });
@@ -118,11 +133,16 @@ function run(
     partition: { schemaVersion: 1, partitionId, revision, state },
     simulationTime,
     attribution,
-    pack: { schemaVersion: 1, packId: pack.packId, packVersion: pack.packVersion, pack },
+    pack: {
+      schemaVersion: 1,
+      packId: pack.packId,
+      packVersion: pack.packVersion,
+      pack: { ...pack, policy: world.policy },
+    },
     policies: {
       schemaVersion: 1,
       policyVersions: { routine: pack.policy.version },
-      policy: pack.policy,
+      policy: world.policy,
     },
     schedules: world.schedules,
     randomState: world.randomState,
@@ -343,4 +363,111 @@ it("checks of one event only what it changed", () => {
   expect(counted[1]).toEqual(counted[0]);
   // The changed records, and the neighbours their order is checked against.
   expect(Math.max(...counted[0]!.map(([, checked]) => checked))).toBeLessThanOrEqual(5);
+});
+
+/** The one act's counted steps in a village changed alike at both sizes, which it must keep. */
+function kept(change: Change, type: string, payload: object) {
+  const [near, far] = SIZES.map((size) => {
+    const { outcome, steps } = run(opened(size, change), "one", type, 1, payload);
+    if (!outcome.ok) throw new Error(`${type} ${outcome.error.path}`);
+    return { events: outcome.result.events, access: outcome.result.access, steps };
+  });
+  expect(far).toEqual(near);
+  return near!;
+}
+
+const sent = (made: WorldEntity, spaceId: string): WorldEntity => {
+  const { locationId: _locationId, ...rest } = made;
+  return { ...rest, spaceId } as WorldEntity;
+};
+
+it("waters a plot whatever room another declared plant is in", () => {
+  const things = (near: Things) =>
+    near.map((made) => (made.objectId === "wick.crop-green-4" ? sent(made, "far-0") : made));
+  const { events } = kept({ things }, "plot.water", PAYLOADS["plot.water"]!);
+  expect(events.at(-1)!.type).toBe("plot.watered");
+});
+
+it("reads no room for a word that is also a distant thing's id", () => {
+  const far = (made: WorldEntity, index: number) =>
+    index === 0 ? ({ ...made, objectId: "water" } as WorldEntity) : made;
+  kept({ far }, "social.promise", { ...PAYLOADS["social.promise"]!, text: "water" });
+  kept({ far }, "trade.offer", PAYLOADS["trade.offer"]!);
+  kept({ far }, "world.asset-binding.create", {
+    ...PAYLOADS["world.asset-binding.create"]!,
+    opId: "water",
+    symbol: "water",
+  });
+});
+
+it("reads the room of no one a step stops before", () => {
+  const things = (near: Things) =>
+    near.map((made) => (/zeb/u.test(made.objectId) ? sent(made, "far-0") : made));
+  const step = { targetTime: born.simulationTime + 1n, maxInputs: 1, maxEvents: 4_096 };
+  const { access } = kept({ things }, "world.advance", step);
+  expect(access!.reads).not.toContainEqual(["thing", "zz-00000"]);
+});
+
+it("settles an encounter under the shelter that covers where it sends someone", () => {
+  const [playerId, residentId] = ["wick.corwin", "wick.bettany"];
+  const sends = { playerTo: "gate", residentTo: "loaf", memory: "They left." };
+  const party = { id: "standoff", playerId, residentId };
+  const world = opened(SIZES[0], {
+    things: (near) => [
+      ...near.map((made) =>
+        made.objectId === playerId || made.objectId === residentId
+          ? { ...sent(made, home), pose: beside }
+          : made,
+      ),
+      thing("gate", home),
+      thing("roof", home, { shelter: { rainProtection: 10_000, coverRadius: 1n } }),
+    ],
+    state: { confrontations: [{ ...party, phase: "ready" }], confrontationMemories: [] },
+    policy: {
+      confrontations: [
+        {
+          ...party,
+          kind: "standoff",
+          at: "loaf",
+          tell: "A look.",
+          outcomes: { win: sends, lose: sends },
+        },
+      ],
+    },
+  });
+  for (const [type, more] of [
+    ["confrontation.start", {}],
+    ["confrontation.act", { action: "act" }],
+  ] as const) {
+    const { outcome } = run(world, type, type, 1, { id: "standoff", ...more }, true);
+    expect([type, outcome.ok || outcome.error]).toEqual([type, true]);
+  }
+  expect(world.live.thing(playerId!)).toMatchObject({ pose, locationId: "roof" });
+});
+
+it("records every food, water and shelter in the world with a decision", () => {
+  const far = (made: WorldEntity) =>
+    ({ ...made, resource: { kind: "food", quantity: 1 } }) as WorldEntity;
+  const world = opened(256, { far });
+  const sought = world.live.state.entities
+    .filter(({ resource, shelter }) => resource !== undefined || shelter !== undefined)
+    .map(({ objectId }) => objectId);
+  expect(sought.length).toBeGreaterThan(128);
+  const step = { targetTime: born.simulationTime + 1n, maxInputs: 1, maxEvents: 4_096 };
+  const { outcome } = run(world, "one", "world.advance", 1, step, true);
+  if (!outcome.ok) throw new Error(outcome.error.path);
+  const [first] = outcome.result.decisionDrafts as unknown as readonly {
+    readonly decision: { readonly candidates: readonly { action: { targetObjectId?: string } }[] };
+  }[];
+  const targets = first!.decision.candidates.map(({ action }) => action.targetObjectId);
+  expect(targets).toEqual(expect.arrayContaining(sought));
+});
+
+it("refuses a new thing while anything in the world has an asset bound to it", () => {
+  const binding = { bindingId: "picture", subjectId: "zz-00000", assetId: "portrait" };
+  const world = opened(SIZES[0], { state: { assetBindings: [binding] } });
+  for (const test of [true, false]) {
+    const { outcome } = run(world, "new", "object.create", 1, PAYLOADS["object.create"]!, test);
+    expect(outcome).toMatchObject({ ok: false, error: { path: "payload.object.spatial.pose" } });
+  }
 });

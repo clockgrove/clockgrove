@@ -4,6 +4,7 @@ import {
   portalScopeIssues,
 } from "../components/catalog/index.js";
 import { CompositionError, type DomainIssue } from "../components/registry/index.js";
+import { findEntity, withEntities } from "../entity-list.js";
 import type { PortalEventData } from "../events/portal-events.js";
 import type { WorldEntity, WorldState } from "../world.js";
 import { type Anchor, type AnchorGraph, distanceFloor, findAnchor } from "./anchors.js";
@@ -319,7 +320,7 @@ export function reducePortalEvent(
   state: WorldState,
   event: PortalEventData,
 ): readonly WorldEntity[] {
-  const entity = state.entities.find((candidate) => candidate.objectId === event.payload.portalId);
+  const entity = findEntity(state.entities, event.payload.portalId);
   if (entity?.portal === undefined)
     fail("event.portalId", "does not reference an object with a Portal component");
   if (!isActive(entity)) fail("event.portalId", "the portal object is not active");
@@ -327,9 +328,9 @@ export function reducePortalEvent(
   if (entity.portal.status === status) fail("event.portalId", `the portal is already ${status}`);
   if (status === "closed" && portalInTransit(state, entity.objectId) !== undefined)
     fail("event.portalId", "an active movement still has to cross the portal");
-  return state.entities.map((candidate) =>
-    candidate === entity ? { ...entity, portal: { ...entity.portal!, status } } : candidate,
-  );
+  return withEntities(state.entities, [
+    [entity.objectId, { ...entity, portal: { ...entity.portal, status } }],
+  ]);
 }
 
 /** The portal steps of an active movement that it has not crossed yet. */
@@ -352,6 +353,6 @@ export function portalInTransit(state: WorldState, portalId: string): number | u
 
 /** Whether `portalId` names an active object whose Portal is open in `state`. */
 export function portalIsOpen(state: WorldState, portalId: string): boolean {
-  const entity = state.entities.find((candidate) => candidate.objectId === portalId);
+  const entity = findEntity(state.entities, portalId);
   return entity?.portal?.status === "open" && isActive(entity);
 }

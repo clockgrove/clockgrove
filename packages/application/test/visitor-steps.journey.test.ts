@@ -64,7 +64,8 @@ function village(size: number): WorldState {
     thing(id, GREEN, id === "bag" ? { containment: { kind: "object", capacity: 4 } } : {}),
   );
   const far = Array.from({ length: size - near.length - hand.length }, (_, index) =>
-    thing(`zz-${String(index).padStart(5, "0")}`, `far-${index % 40}`),
+    // Some have for an id a word that visitors' acts use of something else.
+    thing(["water", "food"][index] ?? `zz-${String(index).padStart(5, "0")}`, `far-${index % 40}`),
   );
   return createWorldState({ ...born, entities: [...near, ...hand, ...far] } as never);
 }

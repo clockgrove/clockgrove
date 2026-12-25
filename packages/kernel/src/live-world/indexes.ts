@@ -1,4 +1,4 @@
-import { componentInstances, type WorldEntity } from "@clockgrove/domain";
+import { componentInstances, derivedComponentHost, type WorldEntity } from "@clockgrove/domain";
 import { isSought } from "../systems/utility/sought.js";
 
 /** What a place index finds things by, and the table and field it reads. */
@@ -98,10 +98,7 @@ function namesIn(value: unknown, into: string[] = []): string[] {
   return into;
 }
 
-/** The id of the thing that holds a component whose id was derived, not authored. */
-export function derivedComponentHost(componentId: string): string | undefined {
-  return /^(.+)\/clockgrove\.[a-z-]+@1$/u.exec(componentId)?.[1];
-}
+export { derivedComponentHost };
 
 /** The component ids a thing row holds. */
 export const componentIdsOf = (item: unknown): readonly string[] =>
@@ -138,8 +135,8 @@ export class PlaceIndexes {
   readonly #entries = new Map<PlaceIndexName, Map<string, Set<string>>>(
     NAMES.map((name) => [name, new Map()]),
   );
-  /** The keys under a value in order, kept until one joins or leaves them. */
-  readonly #sorted = new Map<PlaceIndexName, Map<string, readonly string[]>>();
+  /** The keys of everything sought in ascending order, kept so as each one joins or leaves. */
+  readonly #sought: string[] = [];
   #lookups = 0;
   #updates = 0;
 
@@ -155,7 +152,7 @@ export class PlaceIndexes {
         if (now.has(value)) continue;
         this.#updates += 1;
         const keys = entries.get(value);
-        this.#sorted.get(name)?.delete(value);
+        if (name === "sought") this.#sought.splice(placeIn(this.#sought, key), 1);
         keys?.delete(key);
         if (keys?.size === 0) entries.delete(value);
       }
@@ -163,7 +160,7 @@ export class PlaceIndexes {
         if (old.has(value)) continue;
         this.#updates += 1;
         let keys = entries.get(value);
-        this.#sorted.get(name)?.delete(value);
+        if (name === "sought") this.#sought.splice(placeIn(this.#sought, key), 0, key);
         if (keys === undefined) entries.set(value, (keys = new Set()));
         keys.add(key);
       }
@@ -176,15 +173,10 @@ export class PlaceIndexes {
     return [...(this.#entries.get(name)!.get(value) ?? [])];
   }
 
-  /** The first `limit` keys of the rows whose indexed field is `value`, in ascending order. */
-  first(name: PlaceIndexName, value: string, limit: number): readonly string[] {
+  /** The keys of everything sought, in ascending order. */
+  sought(): readonly string[] {
     this.#lookups += 1;
-    let values = this.#sorted.get(name);
-    if (values === undefined) this.#sorted.set(name, (values = new Map()));
-    let keys = values.get(value);
-    if (keys === undefined)
-      values.set(value, (keys = [...(this.#entries.get(name)!.get(value) ?? [])].sort()));
-    return keys.slice(0, limit);
+    return this.#sought;
   }
 
   /** Whether any row's indexed field is `value`. */
@@ -203,6 +195,17 @@ export class PlaceIndexes {
   steps(): IndexSteps {
     return Object.freeze({ lookups: this.#lookups, updates: this.#updates });
   }
+}
+
+/** Where `key` stands in ascending `keys`, or where it would. */
+function placeIn(keys: readonly string[], key: string): number {
+  let low = 0;
+  for (let high = keys.length; low < high; ) {
+    const middle = (low + high) >> 1;
+    if (keys[middle]! < key) low = middle + 1;
+    else high = middle;
+  }
+  return low;
 }
 
 const NO_VALUES: ReadonlySet<string> = new Set();

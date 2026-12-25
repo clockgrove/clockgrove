@@ -1,6 +1,7 @@
 import { decodeOpaqueId, type ObjectId, type SimTimeMs } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import type { ContainmentPayload } from "./commands/containment-commands.js";
+import { findEntity } from "./entity-list.js";
 import { type EnvironmentPolicy, EnvironmentValidationError } from "./environment/environment.js";
 import { regionContains } from "./spatial/region.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
@@ -732,11 +733,11 @@ export function planSurfaceInteraction(
     interaction.effects.some((e) => !zone.channels.some((c) => c.channel === e.channel))
   )
     return refuse("payload.interactionId", "surface.interaction@1");
-  const actor = state.entities.find((entity) => entity.objectId === payload.actorId);
+  const actor = findEntity(state.entities, payload.actorId);
   if (actor === undefined) return refuse("payload.actorId", "surface.actor@1");
   if (zone.host.kind === "object") {
     const hostId = zone.host.objectId;
-    const host = state.entities.find((entity) => entity.objectId === hostId);
+    const host = findEntity(state.entities, hostId);
     // A retired host stays in `entities`; its zone is gone for interactions all the same.
     if (host === undefined || (host.lifecycle !== undefined && host.lifecycle.status !== "active"))
       return refuse("payload.zoneId", "surface.zone@1");

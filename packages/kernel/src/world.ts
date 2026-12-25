@@ -229,8 +229,10 @@ import {
 } from "./scheduler.js";
 import {
   authoredScope,
+  bindingScope,
   choiceScope,
   commonSeeds,
+  confrontationScope,
   consumeScope,
   createScope,
   headerScope,
@@ -311,7 +313,6 @@ import {
   utilityAnswerAt,
 } from "./systems/utility/live.js";
 import { coversWalk, isProtectiveFamilyRefuge, rainProtectionOf } from "./systems/utility/score.js";
-import { listedFor } from "./systems/utility/sought.js";
 import {
   createWellbeingSystem,
   wellbeingSnapshotOf,
@@ -4188,6 +4189,7 @@ function registerWorldChecks(
           (event) =>
             event.type === "lifecycle.successor-intended" &&
             (event.payload.successorId === event.payload.objectId ||
+              activePlace?.elsewhere.holds(event.payload.successorId) === true ||
               state.entities.some((entity) => entity.objectId === event.payload.successorId)),
         );
         return index < 0 ? undefined : `events[${index}].payload.successorId`;
@@ -5041,7 +5043,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version,
       owner: WORLD_OWNER,
       expectedRevision: "required",
-      scope: headerScope,
+      scope: confrontationScope,
       validatePayload: (value) => {
         decodeConfrontationPayload(type, value);
       },
@@ -5387,7 +5389,7 @@ function buildWorldKernel(): WorldKernelCreation {
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
-      scope: authoredScope,
+      scope: type.startsWith("world.entity.") ? authoredScope : bindingScope,
       validatePayload: (payload, { state, input }) => {
         change(state, payload, input);
       },
@@ -6226,6 +6228,7 @@ export function executeWorldKernel(
     const result = outcome.result;
     const extra = result.extra;
     if (extra === undefined) throw new RefusalSignal(refusal("handler-failed", "handler"));
+    const from = input.partition.state;
     // Fields are read one by one, never spread, so an act on a place leaves its whole state to be
     // put together when someone reads it.
     const fields = {
@@ -6248,10 +6251,10 @@ export function executeWorldKernel(
         : {
             continuation: Object.freeze({
               schemaVersion: 1 as const,
-              tenantId: result.state.tenantId,
-              worldId: result.state.worldId,
-              timelineId: result.state.timelineId,
-              partitionId: result.state.partitionId,
+              tenantId: from.tenantId,
+              worldId: from.worldId,
+              timelineId: from.timelineId,
+              partitionId: from.partitionId,
               inputIdentity: extra.inputIdentity,
               stateIdentity: continuationIdentity(
                 live?.fingerprint ?? worldFingerprint(result.state),
@@ -6261,7 +6264,8 @@ export function executeWorldKernel(
               targetTime: (input.input as { command: WorldCommand }).command.payload.targetTime,
               packHash: input.pack.pack.contentHash,
               policyVersion: input.pack.pack.policy.version,
-              expectedRevision: result.state.revision,
+              // Each event moves the revision on by one.
+              expectedRevision: from.revision + BigInt(result.events.length),
               stage: extra.stage,
             }),
           }),
@@ -6678,11 +6682,10 @@ function chooseRoutine(
       score: hunger * BigInt(policy.hungerWeight),
     }),
   ];
-  const listed = listedFor(actor, state.entities);
   // A retired shelter is no candidate, as in `scoreUtility`: `impossibleSelections` calls it gone,
   // so selecting it again would bring the decision straight back.
   for (const shelter of state.entities.filter(
-    (entity) => entity.shelter !== undefined && entityIsActive(entity) && listed(entity),
+    (entity) => entity.shelter !== undefined && entityIsActive(entity),
   )) {
     const compatible =
       shelter.spaceId === actor.spaceId &&
@@ -8162,9 +8165,13 @@ export function wateredWetness(
 }
 /** The plant's `growth.integrated` payload at the command instant, or undefined when settled. */
 function plotGrowthAt(state: WorldState, policy: WorldBehaviorPolicy, plantId: string) {
-  const growth = worldContinuousAt(state, policy, state.simulationTime).plants.find(
-    (entry) => entry.objectId === plantId,
-  );
+  // Only the plant named: a declared plant in another room is not on the act's place.
+  const [growth] = worldContinuousAt(
+    state,
+    policy,
+    state.simulationTime,
+    new Set([plantId]),
+  ).plants;
   return growth === undefined ? undefined : { ...growth, integratedAt: state.simulationTime };
 }
 /** A vessel's draw capacity: its declared one, or less when it is also a smaller ecology water holder. */
@@ -9132,6 +9139,9 @@ function registerContainmentChecks(
         if (!input.pack.pack.archetypes.includes(value.archetypeId))
           return "payload.object.archetypeId";
         if (value.spatial.locationId !== undefined) return "payload.object.spatial.locationId";
+        // The new thing is checked in a state of its own, where a binding would name nothing.
+        if ((state.assetBindings?.length ?? 0) + (activePlace?.elsewhere.assetBindings ?? 0) > 0)
+          return "payload.object.spatial.pose";
         try {
           createWorldState({
             ...withoutThings(state),
