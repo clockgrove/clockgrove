@@ -104,6 +104,8 @@ The decision point follows the [actor decision ladder](../adr/clockgrove-adr-act
 §6 "evidence against a belief". A candidate pairs a current belief with a newer `direct` episode of
 the manifest that has the belief's subject among its participants.
 
+A [guess](../../packages/kernel/docs/guesses.md) is never a candidate.
+
 For each candidate, at most `maxDecisions` per job, the bounded decision model picks `supports`,
 `contradicts` or `unrelated`. Each decision is journaled on the job: alias, model, status, answer,
 applied label, confidence, threshold, cause, latency and cost, as wake triage does. The applied label

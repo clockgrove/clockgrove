@@ -7,6 +7,7 @@ export * from "./cognition/decision-distillation.js";
 export * from "./cognition/deeds.js";
 export * from "./cognition/episodes.js";
 export * from "./cognition/fold.js";
+export { guessRulesOf } from "./cognition/guesses.js";
 export * from "./cognition/maintenance.js";
 export {
   cognitionHash,
