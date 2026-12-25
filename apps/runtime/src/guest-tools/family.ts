@@ -1,4 +1,5 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
+import type { ShownFile } from "./opened-file.js";
 import type { Fields } from "./schema.js";
 
 /**
@@ -74,16 +75,82 @@ export interface GuestCommitted {
   readonly plain: (code: unknown, reason: unknown) => unknown;
 }
 
+/** What shared play lends a family that asks the world for more than a command's outcome. */
+export interface GuestPlay {
+  /** The guest's shared-space scope, its exchange charged; refused unless the world lets guests in. */
+  readonly scopeOf: (token: string) => Promise<Fields>;
+  /** One read of the world, asked again while it catches up. */
+  readonly observe: (path: string, token: string, scope: Fields, extra?: Fields) => Promise<Fields>;
+  /** One request, answered as it came. */
+  readonly send: (
+    serve: "games" | "runtime",
+    path: string,
+    token?: string,
+    body?: unknown,
+  ) => Promise<Response>;
+  /** Asks a route that answers the same body again as it did the first time, again on a 5xx. */
+  readonly ask: (
+    path: string,
+    token: string,
+    body: Fields,
+    ticket?: string,
+  ) => Promise<{
+    readonly status: number;
+    readonly body: unknown;
+    /** It may have been done all the same. */
+    readonly unanswered: boolean;
+    /** Any other answer, as a refused outcome. */
+    readonly refusal: () => Fields;
+  }>;
+  /** `outcome` with what the guest observes after it; `type` and `payload` are the act it tells of. */
+  readonly observed: (
+    token: string,
+    scope: Fields,
+    outcome: Fields,
+    type?: string,
+    payload?: Fields,
+  ) => Promise<Fields>;
+  /** The body of a refusal, or undefined for any other failure. */
+  readonly refusalOf: (error: unknown) => Fields | undefined;
+}
+
 /** What `shared_talk` answers; one family gives it. */
 export interface GuestTalk {
   /** The refusal of a resident the current look does not list. */
   readonly unlisted: string;
   /** The refused outcome of words the runtime would not take; undefined says them. */
   readonly refuse: (payload: Fields) => Fields | undefined;
-  /** The outcome of a talk the runtime answered. */
-  readonly answered: (talkId: string, resident: Fields, answer: Fields) => Fields;
-  /** The outcome of a talk still without an answer. */
-  readonly unanswered: (talkId: string) => Fields;
+  /**
+   * Says `text` aloud to a resident and answers what they said and did. One `talkId` is one talk:
+   * asked again with it, the world answers the same talk and neither line is said twice, so an
+   * unanswered one is `pending` with its `talkId`.
+   */
+  readonly say: (
+    play: GuestPlay,
+    token: string,
+    scope: Fields,
+    resident: Fields,
+    text: string,
+    talkId?: string,
+    ticket?: string,
+  ) => Promise<Fields>;
+}
+
+/** What a tool that `opens` answers beside a committed play; one family gives it. */
+export interface GuestOpening {
+  /** What the player's app may open of the play `eventId`, or why it has only words. */
+  readonly open: (
+    play: GuestPlay,
+    token: string,
+    eventId: unknown,
+    presents: unknown,
+  ) => Promise<{
+    readonly media: Fields;
+    /** The file the app can show. */
+    readonly shown?: ShownFile;
+    /** It was deleted since: the rest of the answer loses its words, these where they are known. */
+    readonly gone?: { readonly words?: unknown };
+  }>;
 }
 
 /** What the shared tools show and say for one family of visitor act. */
@@ -97,6 +164,7 @@ export interface GuestFamily<K extends keyof GuestFamilies = keyof GuestFamilies
   readonly commands?: Readonly<Record<`visitor.${string}`, GuestCommand>>;
   readonly commons?: GuestCommons;
   readonly talk?: GuestTalk;
+  readonly opening?: GuestOpening;
   /** By item category: what stands in for an item's words once they are erased. */
   readonly erased?: Readonly<Record<string, string>>;
   /** What a committed outcome says of its act; one whose `status` is refused is the whole answer. */

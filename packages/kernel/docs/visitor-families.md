@@ -12,7 +12,7 @@ the kernel and the application, so features merge side by side.
 | `families.ts` beside each | One line per family, sorted by the formatter |
 | `family.ts` beside each | What a family is |
 | The other files beside them | What families share |
-| `apps/runtime/src/guest-tools/families/<id>.ts` | What the guest tools show and say of it, if anything |
+| `apps/runtime/src/guest-tools/families/<id>.ts` | What the guest tools show, say and ask of it, if anything |
 
 `act.ts` in the application is the locked state of one act and the ways to answer it. The kernel's
 `things.ts` finds a thing by name, `knowledge.ts` holds what a visitor knows, and `scene.ts` reads out

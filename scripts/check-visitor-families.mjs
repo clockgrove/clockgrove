@@ -81,6 +81,76 @@ const entryPoints = {
     "visitorCommandGrant",
     "visitorPossession",
   ],
+  [`${guest}/shared-play.ts`]: [
+    "CATCH_UP_WAIT_MS",
+    "COMMAND_ATTEMPTS",
+    "Claim",
+    "GUEST_ACTIONS",
+    "NOT_SHARED",
+    "RETRY_SECONDS",
+    "RETRY_TYPE",
+    "RUNNING",
+    "SharedGuest",
+    "SharedLook",
+    "SharedPlay",
+    "SharedRefusal",
+    "Superseded",
+    "WITHHELD",
+    "after",
+    "canonical",
+    "commandRefusal",
+    "defineSharedTool",
+    "encoder",
+    "holdsSensitiveText",
+    "lookActions",
+    "lookFields",
+    "parsed",
+    "personalDetailsHold",
+    "plain",
+    "refusalOf",
+    "request",
+    "retrySubject",
+    "retryable",
+    "retryableCommands",
+    "sharedPlay",
+    "sharedScope",
+    "stringValues",
+    "withOpened",
+    "withheldBytes",
+  ],
+};
+
+/** The one long function every shared-play tool uses, and everything it may declare or answer. */
+const sharedPlay = {
+  file: `${guest}/shared-play.ts`,
+  name: "sharedPlay",
+  holds: [
+    "act",
+    "admission",
+    "ask",
+    "authorizedScope",
+    "call",
+    "charge",
+    "command",
+    "eventScope",
+    "keyed",
+    "lookAt",
+    "observe",
+    "observed",
+    "perceptions",
+    "perform",
+    "placeActions",
+    "refusalOf",
+    "refused",
+    "replay",
+    "required",
+    "retrySecret",
+    "scopeOf",
+    "send",
+    "submit",
+  ],
+  /** All it reads of the runtime's look itself; the rest are the families' look fields. */
+  look: ["spaceId", "watching"],
 };
 
 /** The packages a family's file may name, by the index each name opens. */
@@ -189,8 +259,10 @@ function readMembers(ast, name) {
   return members;
 }
 
-function topLevelNames(ast, exportedOnly = false) {
-  return ast.statements.flatMap((statement) => {
+const topLevelNames = (ast, exportedOnly = false) => namesIn(ast.statements, exportedOnly);
+
+function namesIn(statements, exportedOnly = false) {
+  return statements.flatMap((statement) => {
     if (
       exportedOnly &&
       !statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)
@@ -296,6 +368,38 @@ function placeProblems(place, files, asts) {
   return problems;
 }
 
+/** What the shared-play function holds that is one family's: a step, or a field of the look. */
+function sharedPlayProblems(asts) {
+  const { file, name, holds, look } = sharedPlay;
+  const shared = asts
+    .get(file)
+    .statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name);
+  if (!shared) return [`${file}: must declare ${name}`];
+  const answered = shared.body.statements
+    .filter((node) => ts.isReturnStatement(node) && ts.isObjectLiteralExpression(node.expression))
+    .flatMap(({ expression }) => expression.properties.map((item) => item.name?.getText() ?? "…"));
+  const problems = [...new Set([...namesIn(shared.body.statements), ...answered])]
+    .filter((held) => !holds.includes(held))
+    .map(
+      (held) =>
+        `${file}: ${name} holds ${held}; it keeps what every shared tool uses, and what one family's tools need goes in ${guest}/families/`,
+    );
+  walk(shared, (node) => {
+    const read =
+      ts.isPropertyAccessExpression(node) && node.expression.getText() === "seen"
+        ? [node.name.text]
+        : ts.isVariableDeclaration(node) &&
+            ts.isObjectBindingPattern(node.name) &&
+            node.initializer?.getText() === "seen"
+          ? node.name.elements.map((item) => (item.propertyName ?? item.name).getText())
+          : [];
+    for (const field of read)
+      if (!look.includes(field))
+        problems.push(`${file}: reads ${field} of a look; a family's look field shows it`);
+  });
+  return problems;
+}
+
 /** Every departure from the layout in `files`, a map of repository path to text. */
 export function visitorFamilyProblems(files) {
   const problems = [];
@@ -317,6 +421,7 @@ export function visitorFamilyProblems(files) {
     if (taken.length && !lists.includes(file) && !file.includes("/families/"))
       problems.push(`${file}: imports ${taken[0]}; only the list names a family's file`);
   }
+  problems.push(...sharedPlayProblems(asts));
   for (const [file, names] of Object.entries(entryPoints)) {
     const ast = asts.get(file);
     for (const name of topLevelNames(ast))
@@ -330,11 +435,7 @@ export function visitorFamilyProblems(files) {
         /^(?:visitor\.[a-z]|(?:plot|trade)-)/u.test(node.text)
       )
         problems.push(`${file}: names ${JSON.stringify(node.text)}, which is a family's own`);
-      if (
-        ts.isIdentifier(node) &&
-        /^[a-z]+Family$/u.test(node.text) &&
-        all.has(node.text.slice(0, -6))
-      )
+      if (ts.isIdentifier(node) && all.has(/^([a-z]+)(?:Guest)?Family$/u.exec(node.text)?.[1]))
         problems.push(`${file}: names ${node.text}; it asks the list, never one family`);
     });
   }
@@ -443,6 +544,42 @@ function assertFixturesAreRejected(files) {
       );
 }
 
+function assertSharedPlayFixturesAreRejected(files) {
+  const { file, name } = sharedPlay;
+  const step = "async function sing() {}";
+  for (const [why, before, after, problem] of [
+    ["one family's step", "  return {\n    retrySecret", `  ${step}\n$&`, "holds sing"],
+    [
+      "one family's answer",
+      "    retrySecret: guest.retrySecret,",
+      "$&\n    sing: 1,",
+      "holds sing",
+    ],
+    ["a look field", "    const shown = lookFields", "    list(seen.claims);\n$&", "reads claims"],
+    [
+      "a look field",
+      "    const shown = lookFields",
+      "    const { claims } = seen;\n$&",
+      "reads claims",
+    ],
+    [
+      "one family by name",
+      "guestOpening.open(",
+      "bringingGuestFamily.open(",
+      "names bringingGuest",
+    ],
+  ]) {
+    const text = files.get(file);
+    assert(text.includes(before), `${file}: the planted defect needs ${JSON.stringify(before)}`);
+    assert(
+      visitorFamilyProblems(new Map(files).set(file, text.replace(before, after))).some(
+        (found) => found.startsWith(file) && found.includes(problem),
+      ),
+      `the visitor family check must refuse ${why} in ${name}`,
+    );
+  }
+}
+
 export async function checkVisitorFamilies(root) {
   const files = new Map();
   for (const source of [kernel, application, guest])
@@ -458,6 +595,7 @@ export async function checkVisitorFamilies(root) {
   const problems = visitorFamilyProblems(files);
   assert.deepEqual(problems, [], problems.join("\n"));
   assertFixturesAreRejected(files);
+  assertSharedPlayFixturesAreRejected(files);
   const counts = places.map(
     ({ root: place }) =>
       `${[...files.keys()].filter((file) => file.startsWith(`${place}/families/`)).length} in ${place}`,
