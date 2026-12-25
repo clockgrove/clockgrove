@@ -122,6 +122,8 @@ it("tells the one registered storyteller once, in its player's morning", async (
   expect(await sweep(HOUR)).toEqual([]);
   expect(await decided()).toBe("delayed:quiet_hours");
 
+  // What waits outlasts a change of her choices, and goes under the new ones.
+  await call("news", { token: ada.token, timeZone: "Etc/UTC" });
   // Morning: one signal, signed with the storyteller's secret, that says only that there is news.
   const [signal, ...more] = await sweep(2 * HOUR + 5 * MINUTE);
   expect(more).toEqual([]);
