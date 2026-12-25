@@ -34,7 +34,8 @@ needs no `expected.partitionRevision`.
 
 Everything the visitor holds is first put down where they stand, whatever the pack's mobility
 bindings say about dropping: one ordinary `drop` in a `visitor.mobility` event for each thing held,
-with no policy versions. What a thing contains stays in it. Then one `VisitorTransition` records
+with no policy versions. Those near [see each](../../packages/kernel/docs/visitor-acts.md). What a
+thing contains stays in it. Then one `VisitorTransition` records
 `{kind: "left", spaceId, arrivals: [], departures}`, where `spaceId` is the place they left. The
 receipt has no `visitorSpaceId`.
 

@@ -123,8 +123,8 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
   readonly events: readonly string[];
   /** The grant a command of `type` needs, when it isn't `runtime:world-command`. */
   grant?(type: string): string;
-  /** Residents perceive its acts, so a command reads the world's perception policy. */
-  readonly perceived?: true;
+  /** Residents perceive its acts, or those of these commands, which read the world's perception policy. */
+  readonly perceived?: true | readonly string[];
   /** The refusals of `decode`'s decision that the journal names as denials; all, unless given. */
   readonly recordedDenials?: readonly string[];
   /** Reads a command, or `undefined` when it isn't one of this family's. */
