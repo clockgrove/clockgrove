@@ -2,7 +2,6 @@
 // test-seconds: 12
 // test-claim: Wickerfold's growers lose an untended plot at its deadline, crop restarted and cause
 //  recorded, keep a tended one, and give up and claim plots by command; a visitor's ends the same way
-import { join } from "node:path";
 import {
   plotHolder,
   validatePlots,
@@ -13,11 +12,12 @@ import { applyVisitorPlotFact, decideVisitorPlot, sha256Hex } from "@clockgrove/
 import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { createSimulatorPackPorts, plotAwayReport, runScenario } from "../src/index.js";
-import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
+import { quietWickerfold } from "./fixtures/quiet-wickerfold.js";
 
 type Rec = Record<string, unknown>;
 const ports = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
-const pack = await loadPack(join(REPO_ROOT, "worlds/wickerfold"));
+// Its growers have no working day here: one that works tends its own plot, so none would lapse.
+const pack = await quietWickerfold();
 const POLICY = "policies/behavior.json";
 const policy = (decodeResource(pack.source.resources[POLICY]!, POLICY) as { policy: Rec })
   .policy as unknown as WorldBehaviorPolicy;
