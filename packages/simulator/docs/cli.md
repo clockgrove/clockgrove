@@ -87,10 +87,18 @@ document:
 ```
 
 `artifact` holds the eight artifact reference fields. `source` holds the exact manifest and resource
-bytes. Nothing in it is of the pack's `media/` files, not even a hash, since a game's page publishes its artifact: the build checked them, and the artifact rebuilds without them only as the same `contentHash`. `scenarios` and `goldens` hold the pack's `scenarios/*.json` and `goldens/*.json` bytes as
+bytes. Nothing in it is of the pack's `media/` files, not even a hash: the build checked them, and the artifact rebuilds without them only as the same `contentHash`. `scenarios` and `goldens` hold the pack's `scenarios/*.json` and `goldens/*.json` bytes as
 committed, in name order; a golden is the scenario's reference file of hashes, not its bundle.
 `bundleHash` is the SHA-256 of the canonical bytes without that field. Bytes that are not exactly the
 canonical encoding, another `kind`, or an open document are unreadable.
+
+### Published copies
+
+`clockgrove-web` and the game template publish the artifact to anyone. For each thing the pack
+carries a [file](../../world-pack-sdk/docs/visitors.md#found-media) for, their copy leaves out the
+file's name, `assetId` and words, and the thing's `media` says `"withheld": true`. The copy passes `pack test` as its pack. Publishing refuses a pack that tells
+one of the three anywhere else, such as `presentation.json`, naming the thing and the place.
+Keep the full artifact private.
 
 ## Pack commands
 
@@ -276,4 +284,4 @@ verify. The file is replaced only when the step is accepted; otherwise it is lef
    `BUNDLE_FIELD_MISMATCH` at `bundle.run`; a different `finalStateHash` is the same code at
    `bundle.finalStateHash`.
 
-[word-budget]: # (2410)
+[word-budget]: # (2475)

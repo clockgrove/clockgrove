@@ -10,7 +10,10 @@
 - `media` maps paths to `{ bytes, type? }`, exactly the files the visitor policy's
   [found media](visitors.md#found-media) name (`namedMediaFiles`); their reader finds `type` from the bytes.
 - `builtAs` marks a copy without those files, as a pack artifact: the `contentHash` of the build that
-  checked them. One that builds another is refused: `MISSING_MEDIA_FILE`.
+  checked them. One that builds another is refused: `MISSING_MEDIA_FILE`. In a published copy
+  (`withholdMedia`) a thing's `media` also says `"withheld": true` in place of the file's name,
+  `assetId` and words. That policy can't match its `sha256`; one that builds another
+  pack, or has no `builtAs`, is `HASH_MISMATCH`. Never run a world from such a copy.
 - `dependencyArtifacts` alone supply dependencies.
 
 Food and water come only from declared causes; the ecology `sources` field is refused
@@ -196,4 +199,4 @@ hash. Validation fills classified entries' `surface` into definitions and overri
 record as `materialClasses`; provisioning keeps it so installed definitions get the same surface.
 Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).
 
-[word-budget]: # (1505)
+[word-budget]: # (1555)

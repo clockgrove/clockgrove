@@ -80,7 +80,12 @@ export interface FoundMedia {
   readonly file?: string;
   readonly playerId?: string;
   readonly needsLight?: true;
+  /** In a published copy of a pack: the file's name, `assetId` and words are left out. */
+  readonly withheld?: true;
 }
+
+/** What a thing of a published copy says in place of the words left out. */
+const WITHHELD_WORDS = "You can open this in the world.";
 
 // 4000 leaves room for a caption under 96 units within the 4096-unit perception description.
 const MEDIA_TEXT_LIMIT = 4000;
@@ -91,10 +96,16 @@ function foundMedia(media: unknown, path: string, thing: string): FoundMedia {
   if (kind !== "recording" && kind !== "photograph" && kind !== "film")
     return fail("INVALID_POLICY", `${path}.kind`, "expected recording, photograph or film");
   const words = kind === "recording" ? "transcript" : "description";
-  const keys = ["kind", words, "assetId", "file", "playerId", "needsLight"];
+  const withheld = Object.hasOwn(media, "withheld");
+  if (withheld && media.withheld !== true)
+    fail("INVALID_POLICY", `${path}.withheld`, "expected true; omit withheld otherwise");
+  const own = withheld ? ["withheld"] : [words, "assetId", "file"];
+  const keys = ["kind", ...own, "playerId", "needsLight"];
   for (const key of Object.keys(media).sort(compareText))
     if (!keys.includes(key)) fail("INVALID_POLICY", `${path}.${key}`, `not allowed on a ${kind}`);
-  const written = text(media[words], `${path}.${words}`, "INVALID_POLICY");
+  const written = withheld
+    ? WITHHELD_WORDS
+    : text(media[words], `${path}.${words}`, "INVALID_POLICY");
   if (written.length > MEDIA_TEXT_LIMIT)
     fail("INVALID_POLICY", `${path}.${words}`, `expected at most ${MEDIA_TEXT_LIMIT} characters`);
   if (Object.hasOwn(media, "file") && !isResourcePath(media.file))
@@ -120,6 +131,7 @@ function foundMedia(media: unknown, path: string, thing: string): FoundMedia {
       playerId: text(media.playerId, `${path}.playerId`, "INVALID_POLICY"),
     }),
     ...(media.needsLight === true && { needsLight: true as const }),
+    ...(withheld && { withheld: true as const }),
   };
 }
 

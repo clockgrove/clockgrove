@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { copyFile, mkdir, realpath } from "node:fs/promises";
+import { copyFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { publishedArtifact } from "../../simulator/cli/published-artifact.ts";
 
 const args = process.argv.slice(2);
 /** @param {string} name */
@@ -54,10 +55,14 @@ for (const destination of destinations) {
   if (sources.some((source) => contains(source, resolved) || contains(resolved, source)))
     throw new Error("Web output must not overlap the source pack or artifact");
 }
-await mkdir(path.join(out, "pack"), { recursive: true });
+/** @type {Record<string, Uint8Array>} */
+const files = {};
 for (const name of ["map.json", "presentation.json"])
-  await copyFile(path.join(pack, name), path.join(out, "pack", name));
-await copyFile(artifact, path.join(out, "pack/artifact.json"));
+  files[name] = await readFile(path.join(pack, name));
+files["artifact.json"] = publishedArtifact(await readFile(artifact), files);
+await mkdir(path.join(out, "pack"), { recursive: true });
+for (const [name, bytes] of Object.entries(files))
+  await writeFile(path.join(out, "pack", name), bytes);
 await copyFile(path.join(import.meta.dirname, "../web/index.html"), path.join(out, "index.html"));
 await copyFile(
   path.join(import.meta.dirname, `../web/${args.includes("--test") ? "test" : "production"}.js`),

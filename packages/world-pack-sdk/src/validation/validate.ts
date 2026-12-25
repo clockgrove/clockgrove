@@ -29,7 +29,7 @@ import {
 } from "@clockgrove/domain";
 import { ECOLOGY_ENVELOPE_POLICY_TYPE, parseEcologyEnvelopePolicy } from "../ecology-envelopes.js";
 import { type ElementClassRecord, parseElementClasses } from "../elements.js";
-import { fail } from "../errors.js";
+import { fail, WorldPackError } from "../errors.js";
 import { checkFacts, type FactSubject, type PlainFactRecord, parseFacts } from "../facts.js";
 import { characterEntityMovable, movableCharacterMessage } from "../game/subjects/characters.js";
 import { resolveWorldPackLimits } from "../limits.js";
@@ -69,7 +69,7 @@ import {
   freeTextMaterials,
   parseMaterialClasses,
 } from "../materials.js";
-import { checkMediaFiles, type PackMedia } from "../media-files.js";
+import { checkMediaFiles, type PackMedia, withholds } from "../media-files.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
 import { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "../visitor-policy.js";
 import { parseWorldGenerator, WORLD_GENERATOR_TYPE } from "../world-generator.js";
@@ -740,7 +740,7 @@ export async function validateWorldPackSource(
   readonly elementClasses: readonly ElementClassRecord[];
   /** Things then places of the visitor policy with facts the record lacks. */
   readonly factSubjects: readonly FactSubject[];
-  /** The source lacks a file its policy names: `refusal` stands unless it builds `builtAs`. */
+  /** The source lacks a file its policy names, or the policy withholds some: `refusal` stands unless it builds `builtAs`. */
   readonly copyOf?: { readonly builtAs: string; readonly refusal: Error };
 }> {
   const limits = resolveWorldPackLimits(ports);
@@ -878,6 +878,8 @@ export async function validateWorldPackSource(
   const expected = hash(manifest.expectedSeedProjectionHash, "manifest.expectedSeedProjectionHash");
 
   const bytesOf = new Map<string, Uint8Array>();
+  // A published copy's visitor policy can't match its hash: the whole copy must build `builtAs`.
+  let withheld: WorldPackError | undefined;
   for (const { entry, loc } of [
     ...archetypes,
     ...traits,
@@ -891,12 +893,15 @@ export async function validateWorldPackSource(
     const bytes = resources.get(entry.path);
     if (bytes === undefined) fail("MISSING_RESOURCE", `${loc}.path`, "resource bytes not supplied");
     const actual = await ports.sha256(bytes);
-    if (actual !== entry.sha256)
-      fail(
+    if (actual !== entry.sha256) {
+      const mismatch = new WorldPackError(
         "HASH_MISMATCH",
         `${loc}.sha256`,
         `declared hash differs from the supplied bytes: expected ${entry.sha256}, actual ${actual}`,
       );
+      if (builtAs === undefined || !withholds(bytes, loc)) throw mismatch;
+      withheld = mismatch;
+    }
     bytesOf.set(entry.path, bytes);
   }
   for (const name of names)
@@ -1059,6 +1064,13 @@ export async function validateWorldPackSource(
       if (visitorPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one visitor policy");
       visitorPolicySeen = true;
       const visitor = parseVisitorPolicy(decoded, policy.loc);
+      const hidden = visitor.entities.findIndex(({ media }) => media?.withheld);
+      if (hidden >= 0 && !withheld)
+        fail(
+          "INVALID_POLICY",
+          `${policy.loc}.entities[${hidden}].media.withheld`,
+          "only a published copy of a built pack withholds",
+        );
       visitorPolicy = visitor;
       visitorPolicyLoc = policy.loc;
       const holdings = visitor.game?.holdings;
@@ -1501,6 +1513,7 @@ export async function validateWorldPackSource(
     media,
     builtAs !== undefined,
   );
+  const refusal = withheld ?? absent;
   const pack: ValidatedWorldPack = {
     schemaVersion: 2,
     id,
@@ -1553,7 +1566,7 @@ export async function validateWorldPackSource(
     }),
   };
   return {
-    ...(builtAs !== undefined && absent && { copyOf: { builtAs, refusal: absent } }),
+    ...(builtAs !== undefined && refusal && { copyOf: { builtAs, refusal } }),
     pack,
     materialClasses,
     freeTextMaterials: freeTextMaterials(

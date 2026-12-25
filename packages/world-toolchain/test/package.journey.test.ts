@@ -12,6 +12,11 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { decodeCanonicalBytes } from "../../simulator/src/index.js";
+import {
+  SOUND,
+  writeAuthoredLighthouse,
+} from "../../simulator/test/fixtures/authored-lighthouse.js";
 import { writeLighthouseGame } from "../../simulator/test/fixtures/winnability.js";
 import { installToolchain } from "./installed-runtime.js";
 
@@ -224,6 +229,44 @@ it("packed toolchain builds the real fixture and standalone web target outside t
         await readFile(path.join(root, "LICENSE")),
       );
     }
+    // Issue 2227: a published page tells nothing of what a thing with a carried file holds.
+    const authored = path.join(scratch, "authored");
+    const tide = { kind: "recording", transcript: "Low at nine.", assetId: "asset.tide" };
+    const media = { "beacon.larder": { ...tide, file: "ebb.m4a" } };
+    await writeAuthoredLighthouse(authored, media, { "ebb.m4a": SOUND });
+    for (const name of ["map.json", "presentation.json"])
+      await writeFile(path.join(authored, name), "{}");
+    const full = path.join(scratch, "authored.json");
+    const built = cli(["pack", "build", "--pack", authored, "--out", full]).result;
+    const publish = (builder: string, name: string) => {
+      const out = path.join(scratch, name);
+      run(process.execPath, [
+        ...[builder, "--pack", authored, "--artifact", full],
+        ...["--out", out],
+      ]);
+      return out;
+    };
+    const web = path.join(installed, "bin/web.mjs");
+    const template = path.join(root, "templates/game-target/scripts/build.mjs");
+    const told = async (file: string) => {
+      const decoded = decodeCanonicalBytes(await readFile(file));
+      const { source } = (decoded as unknown as { value: { source: { resources: object } } }).value;
+      return Object.values(source.resources)
+        .map((bytes) => Buffer.from(bytes, "base64").toString())
+        .join();
+    };
+    const secrets = ["Low at nine.", "asset.tide", "ebb.m4a"];
+    for (const secret of secrets) expect(await told(full)).toContain(secret);
+    for (const out of [publish(web, "authored-web"), publish(template, "authored-page")]) {
+      const copy = path.join(out, "pack/artifact.json");
+      for (const secret of secrets) expect(await told(copy)).not.toContain(secret);
+      expect(await told(copy)).toContain('"withheld":true');
+      // It is still accepted as a copy of its pack.
+      const tested = cli(["pack", "test", "--artifact", copy]);
+      expect(tested).toMatchObject({ status: "ok", result: { artifact: built.artifact } });
+    }
+    await writeFile(path.join(authored, "presentation.json"), '{"cue":"Low at nine."}');
+    expect(() => publish(web, "told")).toThrow(/beacon\.larder.*words/u);
     // Only the test bundle keeps the feedback replay harness; production tree-shakes it out.
     const production = await readFile(path.join(scratch, "production/app.js"), "utf8");
     const harness = await readFile(path.join(scratch, "test/app.js"), "utf8");

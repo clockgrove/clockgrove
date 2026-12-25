@@ -1,12 +1,20 @@
-import { copyFile, cp, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { build } from "esbuild";
 
 export async function copyPack(out, { pack, artifact }) {
-  await mkdir(path.join(out, "pack"), { recursive: true });
+  // The hooks let Node load the repository's TypeScript.
+  await import("../../../packages/simulator/cli/typescript-hooks.mjs");
+  const { publishedArtifact } = await import(
+    "../../../packages/simulator/cli/published-artifact.ts"
+  );
+  const files = {};
   for (const name of ["map.json", "presentation.json"])
-    await cp(path.join(pack, name), path.join(out, "pack", name));
-  await copyFile(artifact, path.join(out, "pack/artifact.json"));
+    files[name] = await readFile(path.join(pack, name));
+  files["artifact.json"] = publishedArtifact(await readFile(artifact), files);
+  await mkdir(path.join(out, "pack"), { recursive: true });
+  for (const [name, bytes] of Object.entries(files))
+    await writeFile(path.join(out, "pack", name), bytes);
 }
 
 if (import.meta.main) {

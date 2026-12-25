@@ -1,7 +1,7 @@
 import { MAX_SHOWN_BYTES } from "@clockgrove/contracts";
 import { fail, WorldPackError } from "./errors.js";
-import { decodeResource } from "./manifest/encoding.js";
-import { compareText, isRecord } from "./validation/shape.js";
+import { decodeResource, encodeResource } from "./manifest/encoding.js";
+import { compareText, isRecord, type Rec } from "./validation/shape.js";
 import { type FoundMedia, VISITOR_POLICY_TYPE, type VisitorPolicy } from "./visitor-policy.js";
 
 /** The directory of a pack's own directory that `media.file` paths are in, as `resources/` is. */
@@ -51,26 +51,79 @@ const LARGEST: Readonly<Record<FoundMedia["kind"], number>> = {
   film: 25 * 1024 * 1024,
 };
 
+/** The visitor policy `bytes` hold and its entities; undefined for any other resource. */
+function visitorEntities(bytes: Uint8Array, path: string) {
+  let policy: unknown;
+  try {
+    policy = decodeResource(bytes, path);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(policy) || policy.type !== VISITOR_POLICY_TYPE) return undefined;
+  const entities: unknown[] = Array.isArray(policy.entities) ? policy.entities : [];
+  return { policy, entities };
+}
+
+const mediaOf = (entity: unknown): Rec | undefined =>
+  isRecord(entity) && isRecord(entity.media) ? entity.media : undefined;
+
 /**
  * The files the visitor policy among `resources` names, for a reader of a pack's directory to add
  * to the source as `media`. It judges nothing: what it can't read, validation refuses.
  */
 export function namedMediaFiles(resources: Readonly<Record<string, Uint8Array>>): string[] {
   const files = new Set<string>();
-  for (const [path, bytes] of Object.entries(resources)) {
-    let policy: unknown;
-    try {
-      policy = decodeResource(bytes, path);
-    } catch {
-      continue;
-    }
-    if (!isRecord(policy) || policy.type !== VISITOR_POLICY_TYPE) continue;
-    for (const entity of Array.isArray(policy.entities) ? policy.entities : []) {
-      const file = isRecord(entity) && isRecord(entity.media) ? entity.media.file : undefined;
+  for (const [path, bytes] of Object.entries(resources))
+    for (const entity of visitorEntities(bytes, path)?.entities ?? []) {
+      const file = mediaOf(entity)?.file;
       if (typeof file === "string") files.add(file);
     }
-  }
   return [...files].sort(compareText);
+}
+
+/** A thing with a carried file, and what a published copy leaves out of it. */
+export interface WithheldMedia {
+  readonly thing: Rec;
+  readonly assetId: string;
+  readonly file: string;
+  readonly words: string;
+}
+
+/**
+ * A built pack's `resources` for a copy anyone can fetch: each thing with a carried file keeps what
+ * a look and its rules give, and `withheld` in place of the file's name, its `assetId` and its
+ * words. The copy builds only as `builtAs`, the pack it was made from.
+ */
+export function withholdMedia(resources: Readonly<Record<string, Uint8Array>>): {
+  readonly resources: Readonly<Record<string, Uint8Array>>;
+  readonly withheld: readonly WithheldMedia[];
+} {
+  const withheld: WithheldMedia[] = [];
+  const published = { ...resources };
+  for (const [path, bytes] of Object.entries(resources)) {
+    const visitor = visitorEntities(bytes, path);
+    if (!visitor?.entities.some((entity) => mediaOf(entity)?.file !== undefined)) continue;
+    const entities = visitor.entities.map((entity) => {
+      const media = mediaOf(entity);
+      if (media?.file === undefined) return entity;
+      const { file, assetId, transcript, description, ...rest } = media;
+      withheld.push({
+        thing: entity as Rec,
+        assetId: String(assetId),
+        file: String(file),
+        words: String(transcript ?? description),
+      });
+      return { ...(entity as Rec), media: { ...rest, withheld: true } };
+    });
+    published[path] = encodeResource({ ...visitor.policy, entities });
+  }
+  return { resources: published, withheld };
+}
+
+/** Whether `bytes` are the visitor policy of a published copy, which leaves something out. */
+export function withholds(bytes: Uint8Array, path: string): boolean {
+  const entities = visitorEntities(bytes, path)?.entities ?? [];
+  return entities.some((entity) => mediaOf(entity)?.withheld === true);
 }
 
 /**
