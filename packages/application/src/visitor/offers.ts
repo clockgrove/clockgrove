@@ -34,7 +34,7 @@ export interface VisitorOffer {
   readonly payload: VisitorPayload;
   /** Said to this resident, who answers. */
   readonly resident?: Named;
-  /** What the act's own `action` still takes from the player's words, by its fields. */
+  /** What the act's `action`, or its payload when it has none, still takes from their words. */
   readonly asks?: Readonly<Record<string, VisitorAsk>>;
   /** The player's words this act shows others, beside a line of speech. */
   readonly heard?: readonly string[];

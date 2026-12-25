@@ -151,7 +151,10 @@ export function withOperands(
   return {
     ...rest,
     act: { ...act, ...told },
-    payload: { ...payload, action: { ...(payload.action as object), ...given } },
+    payload:
+      payload.action === undefined
+        ? { ...payload, ...given }
+        : { ...payload, action: { ...(payload.action as object), ...given } },
     ...(heard.length && { heard }),
   };
 }

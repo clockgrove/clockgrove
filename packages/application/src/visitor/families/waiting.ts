@@ -2,6 +2,7 @@ import { decideVisitorWait, MAXIMUM_WAIT_MS, type VisitorWait } from "@clockgrov
 import { CLOCK_POLICY_CHANGED, clockChange, playedClockPolicy } from "../../timeline-clock.js";
 import { refused } from "../act.js";
 import type { VisitorFamily } from "../family.js";
+import { offer } from "../offers.js";
 import { joined } from "../reading.js";
 
 export const VISITOR_WAIT = "visitor.wait";
@@ -43,6 +44,36 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
         ...(minutes === undefined ? {} : { minutes }),
       },
     });
+  },
+  offers({ act: { locked, personaId }, behavior: { environment }, policy, state }) {
+    if (
+      locked.clockPolicy?.time !== "play" ||
+      locked.visitorListeners?.some((visitor) => visitor.personaId !== personaId)
+    )
+      return [];
+    const open = (wait: VisitorWait, says: string) =>
+      decideVisitorWait(policy, environment, state.simulationTime, wait).ok
+        ? [offer({ kind: "wait", ...wait }, says, VISITOR_WAIT, wait)]
+        : [];
+    return [
+      offer(
+        { kind: "wait" },
+        "wait some minutes or hours",
+        VISITOR_WAIT,
+        {},
+        {
+          minutes: {
+            kind: "amount",
+            says: "how long they wait, in minutes",
+            most: MAXIMUM_WAIT_MS / 60_000,
+          },
+        },
+      ),
+      ...open({}, "wait until something happens"),
+      ...(environment?.phases ?? []).flatMap(({ name }) =>
+        open({ until: name }, `wait or sleep until ${name}`),
+      ),
+    ];
   },
   reads: () => ({}),
   run(act, { wait }) {

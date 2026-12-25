@@ -124,6 +124,15 @@ const town = {
     records: [{ type: "visitor.commons", payload: { fact: { action: "make", recipeId: "lamp" } } }],
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
+/** A world whose time moves with play: only there may someone wait. */
+const paced = {
+  waiting: {
+    words: "I'll just sit here for twenty minutes.",
+    picks: act("wait", {}, blanks(digits(0, 20, 4))),
+    became: { kind: "wait", minutes: 20 },
+    records: [{ type: "ClockPolicyChanged", payload: {} }],
+  },
+} satisfies Partial<Record<VisitorFamilyId, Case>>;
 /** A claimed bed's can holds ten. */
 const WATER_PLACES = 2;
 const farm = {
@@ -306,9 +315,15 @@ const OVER = "Bettany, two hundred and three of my water for four of your cress?
 const UNSAID = "I build a room here.";
 const UNSAID_BLANKS = ["a0_last", ...[1, 2, 3].flatMap((at) => [`a${at}_first`, `a${at}_last`])];
 const script = Object.fromEntries(
-  Object.values({ ...lighthouse, ...town, ...farm, ...building, ...inviting(""), ...help }).map(
-    ({ words, picks }) => [words, picks],
-  ),
+  Object.values({
+    ...lighthouse,
+    ...town,
+    ...paced,
+    ...farm,
+    ...building,
+    ...inviting(""),
+    ...help,
+  }).map(({ words, picks }) => [words, picks]),
 );
 const refereeScript: RefereeScript = {
   ...script,
@@ -394,12 +409,13 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
 it("turns a guest's own words into one act of every family, or none", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
-  expect(Object.keys({ ...lighthouse, ...town, ...farm }).sort()).toEqual(
+  expect(Object.keys({ ...lighthouse, ...town, ...paced, ...farm }).sort()).toEqual(
     visitorFamilies.map(({ id }) => id).sort(),
   );
   const start = await guestWorlds(onTestFinished);
   const market = start("market", true, tallowmere, { refereeScript });
   const green = start("green", true, wickerfold, { refereeScript });
+  const slow = start("slow", true, undefined, { refereeScript, time: "play" });
   const world = await start("hall", true, undefined, {
     refereeScript,
     policy: (policy) => ({
@@ -517,6 +533,9 @@ it("turns a guest's own words into one act of every family, or none", {
   await guild.call("shared_leave", { token: friend.token });
   await sayEach(guild, maker, { revoke, leave });
   await journalOf(guild).replays();
+
+  const unhurried = await slow;
+  await sayEach(unhurried, (await unhurried.call("shared_join")).value.token, paced);
 
   const lane = await green;
   const farmer = (await lane.call("shared_join")).value;
