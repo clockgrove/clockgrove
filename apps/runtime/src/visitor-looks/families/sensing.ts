@@ -1,0 +1,107 @@
+import type { SpaceId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
+import {
+  burningSpaces,
+  type HeardSound,
+  heardStandingSounds,
+  standingSoundHeard,
+  visitorDark,
+} from "@clockgrove/kernel";
+import { presentVisitors } from "@clockgrove/persistence";
+import { seesVisitorsAt } from "../../scene-perceptions.js";
+import type { LookFamily, Standing } from "../family.js";
+
+type Senses = NonNullable<Standing["history"]>;
+
+declare module "../family.js" {
+  interface LookFamilies {
+    sensing: true;
+  }
+  interface LookFields {
+    /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
+    readonly people: readonly PublicVisitor[];
+    /** The looker was invited only to watch: no act is open to them. */
+    readonly watching: true;
+    readonly sounds: readonly string[];
+    /** Each of `sounds` by its description, never its id, with the exit a distant one comes through. */
+    readonly heard: readonly HeardSound[];
+    /** Each change names its sound, and the exit it was heard through, as `heard` does. */
+    readonly soundChanges: readonly (Senses["soundChanges"][number] & {
+      readonly sound?: string;
+      readonly exit?: string;
+    })[];
+  }
+}
+
+/**
+ * What a visitor hears where they are, and each change they heard, by the sound's description. A
+ * change keeps the exit it was heard through then, wherever its source is now.
+ */
+function heardIn(
+  policy: Parameters<typeof heardStandingSounds>[0],
+  spaceId: SpaceId,
+  state: WorldState,
+  history: Senses,
+  changed: Standing["changed"],
+) {
+  const heard = heardStandingSounds(
+    policy,
+    spaceId,
+    new Set(burningSpaces(state, history.senses)),
+    state,
+  );
+  const declared = new Map(policy.standingSounds?.map((sound) => [sound.id, sound]));
+  return {
+    sounds: heard.map(({ text }) => text),
+    heard,
+    soundChanges: history.soundChanges.map((change) => {
+      const hearing = changed.get(change.eventId);
+      if (hearing === undefined) return change;
+      const { soundId, spaceId: at } = hearing;
+      const source = declared.get(soundId);
+      const sound = source?.description;
+      // A hearing journaled before its exit was recorded: a sound of a place is still where it was,
+      // but where a thing's sound came from then is not known.
+      const exit =
+        hearing.exit ??
+        (source?.entityId === undefined
+          ? standingSoundHeard(policy, soundId, at, state)?.exit
+          : undefined);
+      return {
+        ...change,
+        ...(sound === undefined ? {} : { sound }),
+        ...(exit === undefined ? {} : { exit }),
+      };
+    }),
+  };
+}
+
+export const sensingLookFamily: LookFamily<"sensing"> = {
+  id: "sensing",
+  glanced: ({ history }) => history?.senses.burning ?? [],
+  looks: [
+    {
+      order: 10,
+      async show({ client, authorization, visitor, head, state, resources, person, ...look }) {
+        const { view, guest, sight } = look;
+        // Only a shared guest's look lists who is here: a signed-in visitor's look keeps its
+        // existing shape and never names another visitor's persona. The guest sees them only as a
+        // scene observer would: not in the dark, and with the perception policy's full sight.
+        if (
+          !guest ||
+          visitorDark(sight.policy, view.spaceId, state, sight.observer.senses) ||
+          !seesVisitorsAt(state, resources, view.spaceId, visitor.personaId)
+        )
+          return {};
+        const people = await presentVisitors(client, authorization, visitor, head, view.spaceId);
+        return people.length > 0 ? { people: people.map(person) } : {};
+      },
+    },
+    { order: 40, show: ({ watching }) => (watching ? { watching } : {}) },
+    {
+      order: 80,
+      show: ({ view, state, sight: { policy, history, changed } }) =>
+        history ? heardIn(policy, view.spaceId, state, history, changed) : {},
+    },
+  ],
+};
