@@ -89,7 +89,7 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 | `TURNSTILE_SECRET_KEY` | Public abuse verification consumer, once composed. |
 | `CF_ACCESS_CLIENT_SECRET` | Operations Access service-token consumer. |
 | `SENTRY_OTLP_TOKEN` | Observability exporter, once composed. |
-| `ARTIFACT_KEYRING` | Artifact encryption KEKs, consumed by private conversations and [news registrations](../protocols/world-news.md): `{"version":1,"current":"<kekId>","keys":{"<kekId>":"<base64url 32 bytes>"}}`. Rotate per [database.md](database.md#artifact-key-rotation). Without it, [conversations](../protocols/conversations.md) answer `503 conversation_unavailable`. The deploy pushes it and refuses a malformed one. |
+| `ARTIFACT_KEYRING` | Artifact KEKs for private conversations and [news registrations](../protocols/world-news.md): `{"version":1,"current":"<kekId>","keys":{"<kekId>":"<base64url 32 bytes>"}}`. Rotate per [database.md](database.md#artifact-key-rotation). Without it, [conversations](../protocols/conversations.md) answer `503 conversation_unavailable`. The deploy pushes it and refuses a malformed one. |
 
 `scripts/check-env-examples.mjs` generates [`.dev.vars.example`](../../.dev.vars.example) (the four Worker secret bindings) and [`.env.example`](../../.env.example) (operator and tooling names) from `requiredSecrets` in [`infra/check-configuration.mjs`](../../infra/check-configuration.mjs) and the first clause of each row above. `pnpm check` refuses drift; `--write` regenerates them.
 
