@@ -1728,6 +1728,7 @@ server-to-client requests.
 | `runtime_state` | `runtime:world-inspect` and `operator_evidence`, with the inspector's redaction and RLS |
 | `runtime_action` | `runtime:world-operate`, with the actions API's audit and limits |
 | `world_start`, `world_enter`, `world_invite` | `runtime:world-command` ([private worlds](../protocols/private-worlds.md)) |
+| `media_status`, `media_collect`, `media_send` | `runtime:world-observe` and a persona ([media desk](../protocols/media-desk.md#routes)) |
 | `command_submit` | the canonical command envelope ([world commands](../protocols/runtime-world-commands.md)) and its grants |
 | `changeset_prepare`, `changeset_apply` | always refused `changesets_unavailable_until_wave_7` |
 
@@ -1786,4 +1787,4 @@ protected writes routed to an operator, such as an actor's proactive call: `{"pr
 Approvals expire after 600 s by default. A pending call that loses its grant, installation, binding or
 membership is refused canonically; restore nothing to approve it.
 
-[word-budget]: # (14838)
+[word-budget]: # (14850)

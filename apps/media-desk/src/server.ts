@@ -8,7 +8,6 @@ import { type Desk, MAX_BYTES } from "./desk.js";
 import type { Paintings, Pictures, Sounds, WhyStrips } from "./picture/index.js";
 import type { Radio } from "./radio/play.js";
 import { REFUSAL_STATUS, type Refusal } from "./refusals.js";
-import { loadUploadPage, PAGE_HEADERS } from "./upload.js";
 
 const JSON_LIMIT = 16 * 1024;
 /** Decision: a picture request holds two answers of a busy place, each far under 100 KiB. */
@@ -140,8 +139,8 @@ function partOf(method: string | undefined, path: string): DeskPart | undefined 
   if (method === "POST" && ["/paintings", "/strips", "/why-strips"].includes(path)) return "making";
   // A radio play speaks through paid models; a place's sound may need one made.
   if (method === "POST" && (path === "/radio" || path === "/ambience")) return "making";
-  if (path === "/upload" || path.startsWith("/upload/")) return "uploads";
-  if (["/intake", "/file", "/erase", "/items/missing"].includes(path)) return "uploads";
+  if (["/intake", "/intake/answer", "/file", "/erase", "/items/missing"].includes(path))
+    return "uploads";
   if (OWNER_ITEM.test(path)) return "uploads";
   if (path === "/appeals" || ID.test(path)) return "uploads";
   if (path === "/owner/appeals" || OWNER_DECIDE.test(path)) return "uploads";
@@ -172,7 +171,6 @@ export function createDeskServer(
     return presented !== "" && timingSafeEqual(digest(presented), ownerDigest);
   };
 
-  const page = loadUploadPage();
   const parts = options.parts ?? new Set(DESK_PARTS);
   // A part that is off says so plainly, and reads nothing the sender sent.
   const off = (response: ServerResponse, part: DeskPart) => {
@@ -180,14 +178,10 @@ export function createDeskServer(
     send(response, 503, { error: "media-part-off", part });
   };
 
-  async function intake(
-    request: IncomingMessage,
-    response: ServerResponse,
-    fromPage = false,
-  ): Promise<void> {
-    const admitted = await desk.admit(bearer(request), { page: fromPage });
+  async function intake(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const admitted = await desk.admit(bearer(request));
     if ("error" in admitted) {
-      // The unread body is not drained for a sender without a ticket.
+      // The unread body is not drained for a sender without the world's request.
       response.setHeader("connection", "close");
       return sendRefusal(response, admitted);
     }
@@ -362,17 +356,11 @@ export function createDeskServer(
     const part = partOf(method, path);
     if (part !== undefined && !parts.has(part)) return off(response, part);
     if (method === "POST" && path === "/intake") return intake(request, response);
-    if (method === "POST" && path === "/upload/intake") return intake(request, response, true);
-    if (method === "POST" && path === "/upload/answer") {
-      const answer = await desk.pageAnswer(bearer(request));
+    if (method === "POST" && path === "/intake/answer") {
+      const answer = await desk.answer(bearer(request));
       return answer === undefined
         ? send(response, 401, { error: "invalid-request" })
         : send(response, 200, answer);
-    }
-    const file = method === "GET" ? page.get(path) : undefined;
-    if (file !== undefined) {
-      response.writeHead(200, { ...PAGE_HEADERS, "content-type": file.type });
-      return void response.end(file.body);
     }
     if (path.startsWith("/owner/")) return owner(request, response, path);
     if (method === "POST" && path === "/appeals") {

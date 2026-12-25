@@ -5,8 +5,6 @@
 //   words that fit none are refused with what they could try, at no cost in time.
 
 import { fileURLToPath } from "node:url";
-import { decodeOpaqueId, decodePrivacyCeiling, PRIVACY_CATEGORIES } from "@clockgrove/contracts";
-import { withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import type { VisitorFamilyId } from "../../../packages/application/src/visitor/family.js";
 import { visitorFamilies } from "../../../packages/application/src/visitor/registered.js";
@@ -16,6 +14,7 @@ import {
   disclosure,
   guestScope,
   guestWorlds,
+  journalOf,
   pair,
   poster,
   type World,
@@ -127,6 +126,11 @@ const lighthouse = {
     words: "Let me get a flame going in that glass.",
     picks: act("light", { target: "beacon.glass" }),
     records: [{ type: "visitor.sense", payload: { kind: "light-changed", burning: true } }],
+  },
+  sounding: {
+    words: "Rap on the desk, shave and a haircut.",
+    picks: act("knock", {}, { first: "none" }),
+    records: [{ type: "visitor.sound", payload: { kind: "knock", lengthMs: 2000 } }],
   },
   speech: {
     words: "Evening, all. Is the kettle on?",
@@ -357,43 +361,6 @@ const refereeScript: RefereeScript = {
     { first: "none", ...Object.fromEntries(UNSAID_BLANKS.map((name) => [name, "none"])) },
   ),
 };
-
-/** What a world's own database and its owner's journal hold. */
-function journalOf({ world, fixture }: World) {
-  const read = async (sql: string, values: unknown[] = [], as = world.owner.principalId) => {
-    const authorization = {
-      tenantId: decodeOpaqueId(world.scope.tenantId, "TenantId"),
-      principalId: decodeOpaqueId(as, "PrincipalId"),
-      privacyCeiling: decodePrivacyCeiling({
-        version: 1,
-        allowedCategories: [...PRIVACY_CATEGORIES],
-      }),
-    };
-    const client = fixture!.runtime;
-    const { rows } = await withClientTransaction(client, { authorization }, () =>
-      client.query(sql, values),
-    );
-    return rows as Record<string, any>[];
-  };
-  const journal = async (body: object) =>
-    (await poster(world.origin)(
-      "/v1/runtime/journal",
-      { schemaVersion: 1, ...world.scope, ...body },
-      world.owner.credential,
-    ).then((response) => response.json())) as Record<string, any>;
-  return {
-    read,
-    events: () =>
-      read(
-        "SELECT event_type AS type,command_id AS command,payload FROM clockgrove.events ORDER BY journal_position",
-      ),
-    head: async () => (await journal({})).journalHead,
-    replays: async () => {
-      const { replay } = await journal({ replayTo: (await journal({})).journalHead });
-      expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
-    },
-  };
-}
 
 /** Says each case's words in turn: each becomes its own family's one act, and nothing else. */
 async function sayEach(world: World, token: string, cases: Readonly<Record<string, Case>>) {

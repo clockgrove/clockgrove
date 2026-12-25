@@ -224,7 +224,7 @@ and kind. Only public physical kernel kinds expose payload and command metadata 
 evaluation, and who lit or put out what (`visitor.sense`), a fact of the thing; other positions expose no payload, author or text. Contiguity includes these
 markers; a missing position still fails closed. Perception recovery reads a separate projection,
 `clockgrove.perception_replay_positions`: the same positions, plus the payload of `public_scene`
-visitor media and room speech (say, emote, a whisper to a character) that characters perceive, and what
+visitor media, sounds and room speech (say, emote, a whisper to a character) that characters perceive, and what
 visitors found, which the state it compares by hash holds.
 A whisper to a persona stays a position there; rule evaluation never reads that projection.
 

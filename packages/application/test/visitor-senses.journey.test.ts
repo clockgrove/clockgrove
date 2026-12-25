@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 0.1
 // test-claim: Replays private discoveries and passages and attributes each listener’s hearing to
-//   the act moving a flame; what visitors brought is indexed without the rest of the pack
+//   the act moving a flame; what visitors brought is indexed without the rest of the pack; a sound
+//   is aimed at the option chosen, though another shares its name
 
 import {
   type CommandId,
@@ -42,6 +43,8 @@ import {
   withBrought,
   witnessedVisit,
 } from "../src/index.js";
+import { soundingFamily } from "../src/visitor/families/sounding.js";
+import { operandsOf, withOperands } from "../src/visitor/operands.js";
 
 const ada = "ada" as WorldPersonaId;
 const ben = "ben" as WorldPersonaId;
@@ -413,4 +416,35 @@ it("looks and indexes by what was brought alone, however many things the pack de
     return steps;
   });
   for (const steps of counted) expect(steps).toEqual(counted[0]);
+});
+
+it("aims a sound at the option chosen when a way out is named as a resident's id", () => {
+  const scene = {
+    people: [],
+    residents: [{ id: "keeper", name: "Keeper" }],
+    things: [],
+    exits: [{ name: "keeper", description: "A door" }],
+  };
+  const sing = soundingFamily.offers!(scene as never)[0]!;
+  const aimed = (which: string) => {
+    const operands = operandsOf(sing, "sing", { a0_which: which });
+    if (!("given" in operands)) throw new Error(JSON.stringify(operands));
+    const { says, payload, resident } = withOperands(sing, operands);
+    return { says, action: payload.action, resident };
+  };
+  expect(aimed("1")).toEqual({
+    says: "sing aloud toward Keeper",
+    action: { kind: "sing", at: { kind: "character", characterId: "keeper" } },
+    resident: { id: "keeper", name: "Keeper" },
+  });
+  expect(aimed("2")).toEqual({
+    says: "sing aloud toward the way “keeper”",
+    action: { kind: "sing", at: { kind: "exit", exit: "keeper" } },
+    resident: undefined,
+  });
+  expect(aimed("none")).toEqual({
+    says: "sing aloud",
+    action: { kind: "sing" },
+    resident: undefined,
+  });
 });

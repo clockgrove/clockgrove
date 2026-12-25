@@ -3,6 +3,7 @@ import type { WorldState } from "@clockgrove/domain";
 
 import type { ThingLookup } from "./live-world/world-rows.js";
 import type { VisitorMap } from "./visitor/map.js";
+import { openRooms, type Rooms, routes } from "./visitor/routes.js";
 
 export interface StandingSound {
   readonly id: string;
@@ -30,14 +31,6 @@ export interface SoundHearing {
   readonly text: string;
 }
 
-function openRooms(policy: SoundMap) {
-  return new Map(
-    policy.spaces.filter((room) => room.denyEntry === undefined).map((room) => [room.id, room]),
-  );
-}
-
-type Rooms = ReturnType<typeof openRooms>;
-
 function source(sound: StandingSound, things?: WorldState | ThingLookup) {
   const { entityId } = sound;
   if (entityId === undefined) return sound.spaceId;
@@ -47,26 +40,6 @@ function source(sound: StandingSound, things?: WorldState | ThingLookup) {
       : things?.entities.find((item) => item.objectId === entityId);
   if (entity?.lifecycle && entity.lifecycle.status !== "active") return undefined;
   return entity?.spaceId;
-}
-
-// The first exit on a shortest path, breaking ties in the pack's exit order.
-function routes(rooms: Rooms, start: string, radius: number) {
-  const exits = new Map<string, string | undefined>();
-  if (!rooms.has(start)) return exits;
-  exits.set(start, undefined);
-  let frontier = [start];
-  for (let depth = 0; depth < radius && frontier.length; depth++) {
-    const next: string[] = [];
-    for (const id of frontier) {
-      for (const { name, to } of rooms.get(id)!.exits) {
-        if (!rooms.has(to) || exits.has(to)) continue;
-        exits.set(to, exits.get(id) ?? name);
-        next.push(to);
-      }
-    }
-    frontier = next;
-  }
-  return exits;
 }
 
 function silent(
@@ -147,7 +120,8 @@ export function audibleStandingSounds(
 
 // The description followed by the phrase for the first exit toward a distant source.
 function heardAs(rooms: Rooms, sound: StandingSound, origin: string, spaceId: string): HeardSound {
-  const exit = origin === spaceId ? undefined : routes(rooms, spaceId, rooms.size).get(origin);
+  const exit =
+    origin === spaceId ? undefined : routes(rooms, spaceId, rooms.size).get(origin)?.exit;
   if (!exit) return { sound: sound.description, text: sound.description };
   const from =
     sound.fromByExit && Object.hasOwn(sound.fromByExit, exit) ? ` ${sound.fromByExit[exit]}` : "";

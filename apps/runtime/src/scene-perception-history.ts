@@ -17,6 +17,7 @@ import {
   VISITOR_MEDIA,
   VISITOR_REFEREE,
   VISITOR_SENSE,
+  VISITOR_SOUND,
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
@@ -187,6 +188,7 @@ export async function* sceneHistory(
 const isShown = ({ type, payload }: StoredEvent) =>
   type === VISITOR_TRANSITION ||
   type === VISITOR_SPEECH ||
+  type === VISITOR_SOUND ||
   type === VISITOR_MEDIA ||
   type === VISITOR_USE ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

@@ -300,10 +300,10 @@ function listQuestion(request: WordsRequest) {
                   : `try to break ${offer.targetId} with ${offer.toolId}, only when that is plainly meant and plausible`,
             } as const),
       ),
-      ...acts.map(({ act, says }, index) => ({
+      ...acts.map(({ act, says, hint }, index) => ({
         kind: "act" as const,
         act,
-        says,
+        says: hint === undefined ? says : `${says} (${hint})`,
         offer: index,
       })),
     ],

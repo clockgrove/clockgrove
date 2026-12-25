@@ -10,7 +10,7 @@ export type WorldMode = "invited" | "open";
 /** What the world's bringing rules let the desk keep of an item: its file, or only its words. */
 export type MediaKeep = "file" | "words";
 /**
- * The world author's optional filters, signed into each upload ticket from the pack's bringing
+ * The world author's optional filters, signed into each intake request from the pack's bringing
  * rules. `words` is the author's own bad-language list, or null when that filter is off.
  */
 export interface MediaFilters {

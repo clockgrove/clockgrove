@@ -14,6 +14,7 @@ import {
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_SENSE,
+  VISITOR_SOUND,
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
@@ -38,7 +39,7 @@ const physicalTypes = new Set([
   VISITOR_USE,
   VISITOR_WITHDRAWN,
 ]);
-const perceivedTypes = new Set([...physicalTypes, VISITOR_MEDIA, VISITOR_SPEECH]);
+const perceivedTypes = new Set([...physicalTypes, VISITOR_MEDIA, VISITOR_SOUND, VISITOR_SPEECH]);
 
 /** Lighting a thing is a fact of the thing. What a visitor found is theirs alone: only recovery reads it. */
 const senseCrosses = (type: string, payload: unknown, recovery: boolean) => {
@@ -53,7 +54,7 @@ function personaWhisper(payload: unknown): boolean {
 
 /**
  * The database redacts nonphysical entries before they cross the world system principal's boundary.
- * Rule evaluation reads `rule_replay_positions`, where visitor media and room speech stay positions.
+ * Rule evaluation reads `rule_replay_positions`, where visitor media, sounds and room speech stay positions.
  * Recovery (`words`) reads `perception_replay_positions`, which also carries them as the public_scene
  * content characters perceive, and what visitors found, as the state it rebuilds is compared by hash; a
  * whisper to a persona stays a position there too.
