@@ -5,6 +5,7 @@ import type { ContainmentPayload, MovementCommandType, WorldEntity } from "@cloc
  * `world.advance` emits for its time, other than `time.advanced`.
  */
 export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
+  "social.promise-kept",
   "social.promise-expired",
   "environment.phase-changed",
   "weather.transitioned",
@@ -33,6 +34,7 @@ export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
   "location.changed",
   "resource.consumed",
   "needs.relieved",
+  "belief.acted",
   "movement.started",
   "movement.replanned",
   "movement.interrupted",
@@ -44,6 +46,7 @@ export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
 ]);
 // Enforced by the resource event-authority invariant. Weather has no process-event exception.
 export const WORLD_COMMAND_AUTHORITY_EVENTS: readonly string[] = Object.freeze([
+  "social.promise-kept",
   "social.promise-expired",
   "weather.changed",
   "needs.changed",
@@ -73,6 +76,7 @@ export const WORLD_COMMAND_AUTHORITY_EVENTS: readonly string[] = Object.freeze([
   "resource.consumed",
   "location.changed",
   "needs.relieved",
+  "belief.acted",
   "lifecycle.conceived",
   "lifecycle.gestation-milestone",
   "lifecycle.born",
@@ -112,6 +116,7 @@ export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof World
     "growth.stage-changed": ["resource"],
     "resource.consumed": ["resource"],
     "routine.selected": ["selectedAction"],
+    "belief.acted": ["containment", "pose", "locationId"],
     "location.changed": ["locationId"],
     "lifecycle.died": ["lifecycle"],
     "movement.started": ["movement"],

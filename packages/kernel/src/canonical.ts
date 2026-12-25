@@ -1,6 +1,8 @@
 import {
   encodeCanonicalNode as canonicalNode,
   encodeCanonicalNodeJson,
+  encodeSharedCanonicalNode,
+  type SharedCanonicalNodes,
 } from "@clockgrove/contracts";
 
 export { canonicalNode };
@@ -17,12 +19,10 @@ export function canonicalBytes(value: unknown): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(canonicalSerialize(value));
 }
 
-/** Keep a tagged document and the exact versioned UTF-8 bytes that identify it. */
-export function canonicalDocument(value: unknown) {
-  const node = canonicalNode(value);
-  return { node, bytes: new TextEncoder().encode(serializeNode(node)) };
-}
-
-function serializeNode(node: readonly unknown[]): string {
-  return JSON.stringify([CANONICAL_ENCODING_VERSION, node]);
+/**
+ * Keep a tagged document and the exact versioned UTF-8 bytes that identify it. Documents made with one
+ * `shared` share the nodes of what they have in common.
+ */
+export function canonicalDocument(value: unknown, shared: SharedCanonicalNodes = new WeakMap()) {
+  return { node: encodeSharedCanonicalNode(value, shared), bytes: canonicalBytes(value) };
 }

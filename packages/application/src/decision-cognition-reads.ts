@@ -1,3 +1,4 @@
+import type { SharedCanonicalNodes } from "@clockgrove/contracts";
 import type { DecisionTrace, LearnedCognition, ScriptedCognitionState } from "@clockgrove/domain";
 import { type CapturedUtilityDecision, canonicalDocument, sha256Hex } from "@clockgrove/kernel";
 
@@ -40,7 +41,8 @@ export interface EncodedDecisionCognitionReads {
 /**
  * The read records of a command's routine decisions: one per decision whose trace names a belief or
  * memory, valued from the scripted and learned cognition the kernel was given (fixed for the
- * command), the learned record's contradicted beliefs included. A decision that read none has no
+ * command), the learned record's contradicted beliefs included, and its beliefs about where a thing
+ * is under the place believed. A decision that read none has no
  * record. A ref neither holds is recorded without a value.
  */
 export function routineCognitionReads(
@@ -53,6 +55,13 @@ export function routineCognitionReads(
       ...(cognition?.entries ?? []),
       ...(learned?.entries ?? []),
       ...(learned?.contradicted ?? []),
+      ...(learned?.whereabouts ?? []).map(({ ref, placeId, value, effectiveAt }) => ({
+        ref,
+        kind: "belief" as const,
+        targetObjectId: placeId,
+        value,
+        effectiveAt,
+      })),
     ].map((entry) => [entry.ref, entry]),
   );
   const records: EncodedDecisionCognitionReads[] = [];
@@ -106,8 +115,10 @@ export function encodeUtilityInputs(
 ): readonly EncodedUtilityInput[] {
   if (captures.length !== draftCount)
     throw new TypeError("utility captures must match the committed routine drafts");
+  // One step's decisions are made on much the same place, so what they share is encoded once.
+  const shared: SharedCanonicalNodes = new WeakMap();
   return captures.map((capture) => {
-    const { node, bytes } = canonicalDocument(capture);
+    const { node, bytes } = canonicalDocument(capture, shared);
     return { document: node, hash: sha256Hex(bytes) };
   });
 }

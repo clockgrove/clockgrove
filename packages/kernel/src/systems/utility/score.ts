@@ -6,6 +6,7 @@ import {
   entityIsActive,
   findLifecycleLife,
   foodFreshnessBasisPoints,
+  isBeliefAct,
   type LearnedCognition,
   lifecycleForKind,
   MAX_SCRIPTED_ENTRIES,
@@ -25,6 +26,7 @@ import {
 import { resourceSenses } from "../../perception/resolver.js";
 import { drawNamedRandomStream } from "../../random.js";
 import { planMovement } from "../../spatial/movement.js";
+import { beliefActCandidates } from "./belief-acts.js";
 import { utilityPolicyVersion } from "./registry.js";
 
 /**
@@ -90,7 +92,8 @@ export function routineJitter(rawValue: bigint, maximum: bigint): bigint {
 }
 
 export function actionKey(candidate: Pick<RoutineCandidate, "action">): string {
-  return `${candidate.action.kind}:${candidate.action.targetObjectId ?? ""}`;
+  const { kind, targetObjectId = "", thingId } = candidate.action;
+  return `${kind}:${targetObjectId}${thingId === undefined ? "" : `:${thingId}`}`;
 }
 
 /** Selection order of `clockgrove.routine-utility@1`: higher score first, then the action key. */
@@ -597,6 +600,26 @@ export function scoreUtility(
       }),
     );
   }
+  for (const { candidate, ref, target } of beliefActCandidates({
+    state,
+    actor,
+    time,
+    utility,
+    decisionIntervalMs: interval,
+    whereabouts: learned?.whereabouts ?? [],
+    base,
+    sameFrame: (place) => sameFrameAs(place, actor, position),
+    perceived: perceivedTarget,
+    travelTo: (place) => {
+      if (sameCoordinates(position, place.pose.coordinates)) return 0n;
+      const plan = movementPlan(place);
+      return plan === undefined ? undefined : movementCompletionTime(plan.segment) - time;
+    },
+  })) {
+    byTarget.set(`${candidate.action.kind}:${target.objectId}`, target);
+    if (candidate.excludedReason === undefined) used.set(ref, "belief");
+    candidates.push(candidate);
+  }
   const eligible = candidates.filter((candidate) => candidate.excludedReason === undefined);
   const reflex =
     wetness >= shelterReflexThreshold(environment)
@@ -752,7 +775,12 @@ export function scoreUtility(
       if (target !== undefined) byTarget.set(`${routine.kind}:${target.objectId}`, target);
       authored.push({ candidate, weight: BigInt(routine.weight), duration: routine.durationMs });
     }
-    if (reflex.length === 0 && comfort === "comfortable" && authored.length > 0) {
+    if (
+      reflex.length === 0 &&
+      comfort === "comfortable" &&
+      authored.length > 0 &&
+      !isBeliefAct(selected?.action.kind)
+    ) {
       let ticket = unsigned % authored.reduce((sum, item) => sum + item.weight, 0n);
       const winner = authored.find((item) => {
         if (ticket < item.weight) return true;

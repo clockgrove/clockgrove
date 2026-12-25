@@ -142,6 +142,8 @@ function ruleStrike(
   if (mark > (limit.grade ?? 0)) return unchanged("The tool cannot leave a mark that strong.");
   if (!destructive && mark === 3 && limit.transition.condition.broken)
     return unchanged("A mark that deep would break the target.");
+  // A deeper wound is an open one again.
+  const { bound: _bound, ...kept } = previous ?? {};
   const transition: RefereeTransition = {
     personaId: visitor.personaId,
     spaceId: limit.transition.spaceId,
@@ -149,7 +151,7 @@ function ruleStrike(
     targetId,
     ...(destructive === "kill" && { killed: true }),
     condition: {
-      ...previous,
+      ...kept,
       mark,
       ...(destructive === "destroy" && { broken: true }),
     },

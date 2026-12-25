@@ -1,5 +1,5 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import type {
   CarryingFact,
   decideVisitorAction,
@@ -12,6 +12,7 @@ import type {
 import type { StoredEvent } from "../journal-reader.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import type { VisitorAct } from "./act.js";
+import type { VisitorOffer, VisitorScene } from "./offers.js";
 
 /**
  * The families of visitor act, by id. Each family's file adds its own member with
@@ -38,7 +39,7 @@ export type VisitorActFields = {
 export interface InstalledVisitorPolicy {
   readonly contentHash: string;
   readonly policy: VisitorMap;
-  /** The pack's plain facts a carrying world weighs bodies and things by; none for other worlds. */
+  /** The pack's plain facts of bodies and things, for a world whose visitors handle things. */
   readonly facts?: readonly CarryingFact[];
   readonly spaceDefinitions?: readonly {
     id: string;
@@ -74,7 +75,8 @@ export interface VisitorPlace {
   readonly policy: VisitorMap;
   readonly anchor: SpaceId | undefined;
   readonly personaId: string;
-  readonly world: Pick<WorldState, "commons" | "simulationTime">;
+  readonly world: Pick<WorldState, "commons" | "plots" | "simulationTime" | "trades">;
+  readonly behavior: WorldBehaviorPolicy;
 }
 
 /** A recorded visitor event, as a replay or the perception catch-up reads it. */
@@ -116,13 +118,24 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
   /** Reads a command, or `undefined` when it isn't one of this family's. */
   decode(command: VisitorCommand): DecideVisitorAct<VisitorFamilies[Id]> | undefined;
   /**
-   * The things the act names and the spaces it reaches besides the visitor's own, when it reads only
-   * those. A family without it, or an answer of `undefined`, reads the world whole.
+   * The things the act names, read with what they hold, those read with their whole room (`things`),
+   * and the spaces it reaches besides the visitor's own, when it reads only those. A family without it, or an answer of `undefined`, reads the world whole.
    */
   reads?(
     command: Pick<VisitorCommand, "type" | "payload">,
     place: VisitorPlace,
-  ): { readonly named?: Iterable<string>; readonly spaces?: readonly SpaceId[] } | undefined;
+  ):
+    | {
+        readonly named?: Iterable<string>;
+        readonly things?: readonly string[];
+        readonly spaces?: readonly SpaceId[];
+      }
+    | undefined;
+  /**
+   * The acts of this family open to a visitor where they stand, which their own words may become.
+   * One that turns out not to be allowed is refused as the named command is.
+   */
+  offers(scene: VisitorScene): readonly VisitorOffer[];
   /** Judges the act on the locked state and records it. */
   run(act: VisitorAct, decided: VisitorAccepted & VisitorFamilies[Id]): WorldCommandAppend;
   /** Folds a recorded event, by type, into the state; `undefined` when it is another family's. */

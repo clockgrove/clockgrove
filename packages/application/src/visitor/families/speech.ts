@@ -17,6 +17,7 @@ import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refusedAt, withPerceptions } from "../act.js";
 import type { VisitorFamily } from "../family.js";
+import { type Named, offer, type VisitorOffer } from "../offers.js";
 import { joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { characterPresent, witnessIds } from "../transitions.js";
@@ -179,6 +180,40 @@ export const speechFamily: VisitorFamily<"speech"> = {
       ...(answers && { speakerActorId: decodeOpaqueId(payload.actorId, "ObjectId") }),
     };
     return joined({ speech });
+  },
+  // The player's sentence is said whole: which part of it they would speak is not for code to find.
+  offers({ words: text, people, residents }) {
+    const whisper = ({ id, name }: Named, recipient: object) =>
+      offer(
+        { kind: "whisper", to: id },
+        `whisper these very words to ${name}, so that nobody else hears`,
+        "visitor.whisper",
+        { text, recipient },
+      );
+    return [
+      offer({ kind: "say" }, "say these very words aloud to everyone here", "visitor.say", {
+        text,
+      }),
+      offer(
+        { kind: "emote" },
+        "make a gesture or show a feeling that everyone here sees, told in these very words",
+        "visitor.emote",
+        { text },
+      ),
+      ...people.map((person) => whisper(person, { kind: "persona", personaId: person.id })),
+      ...residents.flatMap((resident): VisitorOffer[] => [
+        whisper(resident, { kind: "character", characterId: resident.id }),
+        {
+          ...offer(
+            { kind: "talk", to: resident.id },
+            `say these very words to ${resident.name}, who answers`,
+            "visitor.say",
+            { text },
+          ),
+          resident,
+        },
+      ]),
+    ];
   },
   reads: ({ type }) => (type === VISITOR_ANSWER ? undefined : {}),
   run(act, { speech }) {

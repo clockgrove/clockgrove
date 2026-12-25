@@ -1,7 +1,7 @@
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { answerFromPaper, citations, paperDay } from "./paper.js";
 import { defineGuestTool } from "./registry.js";
-import { game, kind, object } from "./schema.js";
+import { game, kind, object, text } from "./schema.js";
 
 defineGuestTool({
   names: ["why"],
@@ -10,13 +10,14 @@ defineGuestTool({
       "why",
       {
         description:
-          "Explain a perceived event by its position from recap, or ask about the score or last refusal (default). Or pass a gazette item's eventIds with its day for their causes in that day's public feed.",
+          "Explain a perceived event by its position from recap, or ask about the score or last refusal (default). Pass thing, the id in look of a photo, recording or film before the player, for who left it there, on which turn, and the recorded acts that say so. Or pass a gazette item's eventIds with its day for their causes in that day's public feed.",
         annotations: { readOnlyHint: true },
         inputSchema: fromJsonSchema({
           ...object({
             ...game,
             event: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
             topic: kind("score", "refusal"),
+            thing: text,
             eventIds: citations,
             day: paperDay,
           }),
@@ -27,6 +28,9 @@ defineGuestTool({
               { required: ["event", "topic"] },
               { required: ["event", "eventIds"] },
               { required: ["topic", "eventIds"] },
+              { required: ["thing", "event"] },
+              { required: ["thing", "topic"] },
+              { required: ["thing", "eventIds"] },
             ],
           },
         }),
@@ -37,6 +41,7 @@ defineGuestTool({
           token,
           event,
           topic = "refusal",
+          thing,
           eventIds,
           day,
         } = args as {
@@ -44,6 +49,7 @@ defineGuestTool({
           token: string;
           event?: number;
           topic?: string;
+          thing?: string;
           eventIds?: string[];
           day?: number;
         };
@@ -51,7 +57,12 @@ defineGuestTool({
           // The paper is public: its citations answer without the game, as the gazette does.
           return answerFromPaper(fail, () => cited(BigInt(day), eventIds));
         }
-        const query = event === undefined ? `topic=${topic}` : `event=${event}`;
+        const query =
+          thing !== undefined
+            ? `left=${encodeURIComponent(thing)}`
+            : event === undefined
+              ? `topic=${topic}`
+              : `event=${event}`;
         return answer(await call(`/${gameId}/why?guest=1&${query}`, token), (body) => body);
       },
     ),

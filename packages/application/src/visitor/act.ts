@@ -25,6 +25,7 @@ import type {
 } from "../world-command/types.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import type { InstalledVisitorPolicy } from "./family.js";
+import type { VisitorOffer, VisitorScene } from "./offers.js";
 
 /** What a committed act's perceptions are worked out with, when the world declares perception. */
 export type ActPerception = Omit<WorldCommandPerceptions, "perceptions" | "end">;
@@ -53,11 +54,28 @@ export interface VisitorAct {
   readonly eventId: EventId;
   readonly referee: WorldCommandPorts["referee"];
   readonly perception: ActPerception | undefined;
+  /** The acts every family offers in a scene. */
+  offers(scene: VisitorScene): readonly VisitorOffer[];
   /** Commits the act: its own event, and what `record` says went with it. */
   append(type: string, payload: object | null, record?: ControlRecord): WorldCommandAppend;
   /** What residents perceived of world events the act caused, such as a death. */
   perceiveEvents(after: WorldState, append: WorldCommandAppend): WorldCommandAppend;
 }
+
+/**
+ * What an allowed act was answered: a character's or an animal's own no, or how things are with
+ * them. The command is refused, and the visitor's authority decision stays an `allow`.
+ */
+const ANSWERS: ReadonlySet<string> = new Set([
+  "declined",
+  "will-not-climb",
+  "not-led",
+  "already-led",
+  "no-wound",
+  "already-bound",
+  "no-exit",
+  "unknown-space",
+]);
 
 /** An act that changed nothing, with the visitor's own reason. */
 export function refused({
@@ -74,7 +92,7 @@ export function refused({
 export function refusedAt(path: string, code: string, reason?: string): WorldCommandAppend {
   return {
     outcome: "rejected",
-    visitorDenial: code,
+    ...(!ANSWERS.has(code) && { visitorDenial: code }),
     events: [],
     projectionDelta: null,
     stableResult: {

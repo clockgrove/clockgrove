@@ -11,7 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { CharacterTalkRequest, PrivateGameDefinition } from "@clockgrove/simulator";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { JWK } from "jose";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
 import {
   decodePrivateGameAnswer,
   decodePrivateGameJournal,
@@ -244,6 +244,8 @@ it("brings, plays, gives and deletes a photo over /mcp and HTTP in a deployed wo
     medium: "photograph",
     mediaId: item,
     words: WORDS,
+    // This pack allows no media kinds, so the words are all there is.
+    reason: "This world doesn't offer this kind of media, so it comes to you in words.",
   });
   const { perceptions } = decodePrivateGamePerceptions(await call(`${id}/perceptions`, bo));
   expect(perceptions.map(({ perception }) => perception)).toContainEqual(
@@ -299,16 +301,17 @@ function local(
   name: string,
   now: () => number,
   settings: Parameters<typeof privateGameDesk>[0] = desk.settings,
+  pack = definition,
 ) {
   const origin = "https://local.example";
   const folder = path.join(directory, name);
   const asked: CharacterTalkRequest[] = [];
   const open = (cap?: object) => {
-    const { tenantId, worldId, timelineId } = definition.state;
+    const { tenantId, worldId, timelineId } = pack.state;
     const games = openPrivateGames({
       scope: { tenantId, worldId, timelineId },
-      spaces: [...new Set(definition.policy.spaceDefinitions.map((space) => space.id))],
-      definition,
+      spaces: [...new Set(pack.policy.spaceDefinitions.map((space) => space.id))],
+      definition: pack,
       worldId,
       telemetry: {} as never,
       issuers: [],
@@ -586,7 +589,10 @@ it.each(["hosted", "local"])(
             down ? new Response("{}", { status: 500 }) : fetch(input, init),
         } as never,
       };
-      const bytes = serializePrivateGameDefinition(definition);
+      const shows = { allowedMedia: ["picture"], guestMedia: ["picture"] };
+      const policy = { ...definition.policy, ...shows };
+      const pictured = { ...definition, policy } as PrivateGameDefinition;
+      const bytes = serializePrivateGameDefinition(pictured);
       const digest = createHash("sha256").update(bytes).digest("hex");
       const bucket = {
         get: async () => ({ arrayBuffer: async () => new Uint8Array(bytes).buffer }),
@@ -608,7 +614,7 @@ it.each(["hosted", "local"])(
         return { send, look: () => open().alarm(), close: async () => {} };
       };
       const localGame = () => {
-        const { games, send } = local("gone", now, settings).open();
+        const { games, send } = local("gone", now, settings, pictured).open();
         return { send, look: () => games.sweep(), close: () => games.close() };
       };
       const { send, look, close } = where === "hosted" ? hostedGame() : localGame();
@@ -646,7 +652,20 @@ it.each(["hosted", "local"])(
         );
       const has = async () => things(await call(id, token)).includes("Print");
 
+      // The real desk sends the cleaned file through the world to its player.
+      const file = async (item: string) => {
+        const response = await send(
+          new Request(`${origin}/v1/private-games${id}/media/file`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}` },
+            body: JSON.stringify({ version: 1, item, presents: "pictures" }),
+          }),
+        );
+        const sent = new Uint8Array(await response.arrayBuffer());
+        return [response.status, response.headers.get("content-type"), sent[0], sent[1]];
+      };
       const first = await bringOne();
+      expect(await file(first)).toEqual([200, "image/jpeg", 0xff, 0xd8]);
       expect((await tell(token)).status).toBe(401);
       deliver = async (signed) => (await tell(signed)).ok;
       expect(await deleteAtDesk(first)).toBe(true);
@@ -657,6 +676,7 @@ it.each(["hosted", "local"])(
       const second = await bringOne();
       deliver = async () => false;
       expect(await deleteAtDesk(second)).toBe(false);
+      expect((await file(second))[0]).toBe(404);
       const hour = 61 * 60_000;
       down = true;
       offset += hour;
@@ -681,6 +701,60 @@ it.each(["hosted", "local"])(
   },
   30_000,
 );
+
+it("opens a play's file for five minutes, and names the author's file only where pictures are granted", async () => {
+  let offset = 0;
+  // The play's pass, like a guest token, is timed by the runtime's one clock.
+  installRuntimeClock(offsetClock(() => offset));
+  onTestFinished(() => installRuntimeClock(undefined));
+  const shown = async (name: string, granted: object) => {
+    const entities = definition.policy.entities.map((item) =>
+      item.id === "beacon.hammer"
+        ? {
+            ...item,
+            media: { kind: "photograph", description: "Two moons.", assetId: "beacon.two-moons" },
+          }
+        : item,
+    );
+    const policy = { ...definition.policy, ...granted, entities };
+    const pack = { ...definition, policy } as PrivateGameDefinition;
+    const { games, call } = local(name, () => Date.now() + offset, desk.settings, pack).open();
+    onTestFinished(() => games.close());
+    const { token, answer } = await call("", undefined, {});
+    const id = `/${answer.gameId}`;
+    const { invitation } = await call(`${id}/invitations`, token, {});
+    const bo = (await call("/join", undefined, { invitation, name: "Bo" })).token;
+    const author = await call(`${id}/act`, bo, { kind: "play", objectId: "beacon.hammer" });
+    const feed = await call(`${id}/perceptions`, token);
+    return { call, id, token, medias: [author.media, feed.perceptions.at(-1).perception] };
+  };
+  const none = await shown("not-granted", { allowedMedia: ["picture"] });
+  for (const media of none.medias) {
+    expect(media).toMatchObject({ medium: "photograph", words: "Two moons." });
+    expect(media).not.toHaveProperty("assetId");
+  }
+  const picture = { allowedMedia: ["picture"], guestMedia: ["picture"] };
+  const { call, id, token, medias } = await shown("granted", picture);
+  for (const media of medias) expect(media).toMatchObject({ assetId: "beacon.two-moons" });
+
+  await brought(call, id, token);
+  const thing = (await call(id, token)).inventory[0].id;
+  const { pass } = (await call(`${id}/act`, token, { kind: "play", objectId: thing })).media;
+  const open = () =>
+    call(`${id}/media/open`, token, { version: 1, thing, pass, presents: "pictures" });
+  // Ten seconds of the five minutes are left for a slow machine.
+  offset = 290_000;
+  expect(await open()).toMatchObject({ words: WORDS, file: true });
+  // Without the pass that play gave there is no telling when it was.
+  const bare = await call(`${id}/media/open`, token, { version: 1, thing, presents: "pictures" });
+  expect(bare).not.toHaveProperty("file");
+  offset = 301_000;
+  expect(await open()).toEqual({
+    kind: "picture",
+    words: WORDS,
+    reason: expect.stringContaining("too long ago"),
+  });
+}, 30_000);
 
 it("retires an idle game in a world with no desk, sweep after sweep", async () => {
   let offset = 0;

@@ -73,7 +73,6 @@ async function load(pack: string, scenario: string) {
     expected: {
       scenario,
       assertions: (JSON.parse(text) as { assertions: unknown[] }).assertions.length,
-      bundleHash: reference.bundleHash,
       sha256: reference.sha256,
     },
   };

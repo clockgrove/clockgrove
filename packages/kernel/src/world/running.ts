@@ -14,6 +14,7 @@ import {
   deriveEnvironmentState,
   dueSurfaceCrossings,
   expectedCrossings,
+  isBeliefAct,
   isRegionCrossing,
   lifecycleForKind,
   type MovementRecord,
@@ -32,12 +33,16 @@ import {
   removableLifecycleDead,
   type SurfaceRainHold,
   type SurfaceRainSettlement,
+  sameCoordinates,
   shelterMatches,
   surfaceRainHold,
+  taskBodies,
+  taskDone,
   type WorldEntity,
   type WorldEvent,
   type WorldNeeds,
   type WorldState,
+  withContents,
   worldEventVersion,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
@@ -97,6 +102,7 @@ import {
 import { isProtectiveFamilyRefuge, rainProtectionOf } from "../systems/utility/score.js";
 import { createWellbeingSystem } from "../systems/wellbeing/index.js";
 import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
+import { beliefActAt } from "./belief-acts.js";
 import { FIRST_DUE_CHECK, PASSED_TIME_CHECK, PASSED_TIME_VERSION } from "./checks.js";
 import {
   ecologyHolders,
@@ -109,7 +115,7 @@ import {
   wellbeingAt,
 } from "./continuous.js";
 import { handlerTypes } from "./events.js";
-import { executing } from "./executing.js";
+import { executing, needRoom, thingsInWorld } from "./executing.js";
 import type {
   ContainmentKernelInput,
   WorldContext,
@@ -194,6 +200,7 @@ export function runWorld(
     if (shelter?.shelter === undefined) return undefined;
     const departing = data.movement !== undefined && leavesStart(data.movement);
     if (data.movement !== undefined && !departing) return undefined;
+    needRoom(shelter.spaceId);
     const after = departing
       ? {
           ...before,
@@ -394,8 +401,32 @@ export function runWorld(
   function firePromises(at: SimTimeMs): boolean {
     for (const promise of current().promises ?? []) {
       if (promise.deadline > at) continue;
-      if (context.eventCount() >= payload.maxEvents) return false;
-      emit(event("social.promise-expired", promise.deadline, promise));
+      const { task } = promise;
+      const { entities } = current();
+      const bodies = taskBodies(promise, entities);
+      const moving = withContents(entities, bodies);
+      // A promised act is done at its time; one its promisor can no longer do is broken off, as is
+      // one that would take along what nobody judged, or a mover whose own command is what passes this time.
+      const goes =
+        task !== undefined &&
+        (mover === undefined || !moving.has(mover)) &&
+        taskDone(current(), promise) !== undefined;
+      const leaving = goes
+        ? livingActorsOf(current()).filter(({ objectId }) => moving.has(objectId))
+        : [];
+      const size = leaving.reduce((sum, actor) => sum + integrationEvents(actor, at), 1);
+      if (context.eventCount() + size > payload.maxEvents) {
+        if (context.eventCount() === 0) invalid("payload.maxEvents");
+        return false;
+      }
+      if (!goes) {
+        emit(event("social.promise-expired", promise.deadline, promise));
+        continue;
+      }
+      // What the old place did to them is settled before they leave it.
+      for (const actor of leaving) integrateActor(actor, at);
+      emit(event("social.promise-kept", promise.deadline, promise));
+      shelterChanged = true;
     }
     return true;
   }
@@ -662,9 +693,12 @@ export function runWorld(
     readonly relieve?: { readonly need: "hunger" | "thirst"; readonly value: number };
     readonly location?: string | null;
     readonly comfort?: Derived;
+    /** The act on a belief the actor came to do (`beliefActAt`): one event, whatever comes of it. */
+    readonly acts?: true;
   }
   const arrivalEventCount = (plan: ArrivalPlan): number =>
     (plan.location === undefined ? 0 : 1) +
+    (plan.acts === undefined ? 0 : 1) +
     (plan.consume === undefined ? 0 : 2) +
     (plan.comfort === undefined ? 0 : 1);
   /**
@@ -709,6 +743,7 @@ export function runWorld(
             ? target.objectId
             : was;
     const located = location === was ? {} : { location };
+    if (isBeliefAct(selectedKind)) return { ...located, acts: true };
     const resource = target.resource;
     if (
       !ROUTINE_REPERTOIRE_KINDS.some((kind) => kind === selectedKind) &&
@@ -894,6 +929,14 @@ export function runWorld(
           planId,
         }),
       );
+    if (plan.acts)
+      emit(
+        event(
+          "belief.acted",
+          at,
+          beliefActAt(current(), currentActorOf(objectId as ObjectId), planId, input.outOfReach),
+        ),
+      );
     if (plan.consume !== undefined && plan.relieve !== undefined) {
       emit(
         event("resource.consumed", at, {
@@ -989,6 +1032,15 @@ export function runWorld(
       return { steps, links };
     const planId = `plan:${actor.objectId}@${t}`;
     const position = actorPosition(actor, t);
+    // An act on a belief is done once where it is done: done again on the same belief revision, it
+    // could only come out the same way.
+    if (
+      isBeliefAct(selected.kind) &&
+      prior === undefined &&
+      sameAction(selected, priorAction) &&
+      sameCoordinates(position, target.pose.coordinates)
+    )
+      return { steps, links };
     if (
       reachedInPlace(
         actor,
@@ -1316,8 +1368,8 @@ export function runWorld(
             new Set(group.deaths),
             lifecycleRandom,
             {
-              entities: current().entities.length,
-              removable: () => removableLifecycleDead(current()).length,
+              entities: thingsInWorld(current()),
+              removable: () => removableLifecycleDead(current(), executing.place?.elsewhere).length,
             },
           );
     const dying = new Set<string>(plan?.dying ?? []);
@@ -1746,6 +1798,9 @@ export function runWorld(
           if (kind === undefined) throw new RangeError("dying actor has no lifecycle kind");
           if (action.cause === "health" && entry.health > kind.deathHealth)
             throw new RangeError("health death disagrees with the integrator");
+          // What the dead held is put down, so all of it must be on the place.
+          if (executing.place?.elsewhere.names(action.objectId))
+            needRoom(currentActorOf(action.objectId as ObjectId).spaceId);
           emit(
             event("lifecycle.died", at, {
               objectId: action.objectId,
@@ -2106,6 +2161,11 @@ export function runWorld(
             complete = false;
             break;
           }
+          if (shelterChanged) {
+            redecideImpossible(promiseTime);
+            engine = run = buildRun();
+            shelterChanged = false;
+          }
           continue;
         }
         if (surfaceTime !== undefined && drain.time === surfaceTime) {
@@ -2148,6 +2208,7 @@ export function runWorld(
         (entity) => entity.objectId === item.payload.objectId,
       );
       if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
+      needRoom(dueActor.spaceId, true);
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
       let scoringState = view;

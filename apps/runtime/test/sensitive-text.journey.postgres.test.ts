@@ -13,9 +13,7 @@ import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
-// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
-import { clientEnvironment, sharedServerVariable } from "../../../scripts/database/lib.mjs";
-import { adminSql } from "./admin-sql.js";
+import { worldDatabase } from "./admin-sql.js";
 import { eventClient, guestScope, guestWorlds, narrator } from "./guest-shared-world.js";
 
 // Every key- or armour-shaped string is assembled at run time; cards are published issuer test numbers.
@@ -66,24 +64,6 @@ async function filesUnder(directory: string): Promise<{ path: string; bytes: Buf
     else if (entry.isFile()) files.push({ path, bytes: await readFile(path) });
   }
   return files;
-}
-
-/** `psql`-style SQL as the shared test server's admin role, which row security hides nothing from, on the world's own database. */
-async function worldDatabase(runtime: {
-  query(text: string): Promise<{ readonly rows: readonly unknown[] }>;
-}) {
-  const shared = process.env[sharedServerVariable];
-  if (shared === undefined)
-    throw new Error("the world's database is not on the shared test server");
-  const server = JSON.parse(shared) as { host: string; port: number; password?: string };
-  const [{ name }] = (await runtime.query("SELECT current_database() AS name")).rows as [
-    { name: string },
-  ];
-  const environment = {
-    ...clientEnvironment(server.host, server.port, server.password),
-    PGDATABASE: name,
-  };
-  return (sql: string) => adminSql(environment, sql);
 }
 
 it("refuses card numbers, bank accounts, keys and API keys on every visitor door, keeps none of them, and lets the pack's own code through", {

@@ -6,9 +6,11 @@ import {
   perceiveVisitorSpeech,
   witnessedSpeech,
 } from "@clockgrove/kernel";
+import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 
@@ -34,6 +36,13 @@ export function gameEndingOf(
   return fact?.action === "game-ended" ? fact : undefined;
 }
 
+/** The visitor as the rules of the world's games read them. */
+const playerOf = ({ personaId, request, locked }: VisitorAct) => ({
+  personaId,
+  roles: request.authorityDecision.inputs.roles.map(String),
+  visitors: locked.visitorListeners ?? [],
+});
+
 export const gamesFamily: VisitorFamily<"games"> = {
   id: "games",
   commands: [VISITOR_COMMONS],
@@ -47,19 +56,42 @@ export const gamesFamily: VisitorFamily<"games"> = {
     );
     return commons && joined({ commons });
   },
+  offers({ act, policy: { games: declared = [] }, state, people, personaId }) {
+    const player = playerOf(act);
+    const open = (action: GameAction, says: string) =>
+      decideGame(declared, state.games, player, action).ok
+        ? [offer({ ...action }, says, VISITOR_COMMONS, { action })]
+        : [];
+    return [
+      ...declared.flatMap(({ id, name }) =>
+        open({ kind: "game-start", game: id }, `start a game of ${name}`),
+      ),
+      ...(state.games?.open ?? []).flatMap(({ gameId, game, players }) => {
+        const name = declared.find(({ id }) => id === game)?.name ?? game;
+        // Two games of one name are told apart by who else is in them.
+        const others = people.filter(({ id }) => id !== personaId);
+        const known = others.flatMap((person) =>
+          players.some((one) => one.personaId === person.id) ? [person.name] : [],
+        );
+        const told = known.length ? `${name} with ${known.join(" and ")}` : name;
+        return [
+          ...open({ kind: "game-join", gameId }, `join the game of ${told}`),
+          ...open({ kind: "game-give-up", gameId }, `give up the game of ${told}`),
+          ...open({ kind: "game-agree", gameId }, `agree to stop the game of ${told}`),
+          ...others.flatMap((person) =>
+            open(
+              { kind: "game-invite", gameId, personaId: person.id },
+              `invite ${person.name} to the game of ${told}`,
+            ),
+          ),
+        ];
+      }),
+    ];
+  },
   reads: () => ({}),
   run(act, { commons }) {
-    const { policy, state, personaId } = act;
-    const decision = decideGame(
-      policy.games,
-      state.games,
-      {
-        personaId,
-        roles: act.request.authorityDecision.inputs.roles.map(String),
-        visitors: act.locked.visitorListeners ?? [],
-      },
-      commons,
-    );
+    const { policy, state } = act;
+    const decision = decideGame(policy.games, state.games, playerOf(act), commons);
     return recordFact(
       act,
       decision.ok

@@ -91,7 +91,7 @@ const mediaCaptions = {
 };
 
 /** Someone else's words in a caption: no quote mark of theirs can end the quotation early. */
-const quotation = (words: string) => `“${words.replaceAll("“", "‘").replaceAll("”", "’")}”`;
+export const quotation = (words: string) => `“${words.replaceAll("“", "‘").replaceAll("”", "’")}”`;
 
 const gap: ScenePerceptionGap = { protocolVersion: 1, type: "perception_gap" };
 

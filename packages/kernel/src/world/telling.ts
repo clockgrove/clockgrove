@@ -14,6 +14,7 @@ import { canonicalSerialize } from "../canonical.js";
 import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
+import { presentScope } from "../scopes.js";
 import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
 import type {
   TeachPayload,
@@ -34,6 +35,7 @@ export function validateTeachPayload(payload: unknown): void {
         "recipientId",
         "subjectId",
         "relation",
+        "placeId",
         "topic",
         "learningGoal",
         "evidence",
@@ -45,6 +47,7 @@ export function validateTeachPayload(payload: unknown): void {
     recipientId: value.recipientId,
     subjectId: value.subjectId,
     relation: value.relation,
+    ...(Object.hasOwn(value, "placeId") ? { placeId: value.placeId } : {}),
   });
   for (const key of ["topic", "learningGoal"] as const) {
     const text = value[key];
@@ -70,16 +73,19 @@ export function validateTellPayload(payload: unknown): void {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
   const value = payload as Record<string, unknown>;
   for (const member of Object.keys(value)) {
-    if (!["schemaVersion", "recipientId", "subjectId", "relation"].includes(member))
+    if (!["schemaVersion", "recipientId", "subjectId", "relation", "placeId"].includes(member))
       invalid("payload");
   }
   if (value.schemaVersion !== 1) invalid("payload.schemaVersion");
-  for (const member of ["recipientId", "subjectId"] as const) {
+  const placed = value.relation === "is-at";
+  if (placed !== Object.hasOwn(value, "placeId")) invalid("payload.placeId");
+  for (const member of ["recipientId", "subjectId", ...(placed ? ["placeId"] : [])]) {
     const id = value[member];
     if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
       invalid(`payload.${member}`);
   }
   if (!BELIEF_RELATIONS.includes(value.relation as BeliefRelation)) invalid("payload.relation");
+  if (placed && value.placeId === value.subjectId) invalid("payload.placeId");
 }
 
 export function tellPresence({ state, input, command }: WorldPrecondition): string | undefined {
@@ -110,7 +116,8 @@ export function tellPresence({ state, input, command }: WorldPrecondition): stri
 
 export function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
   const { state, input } = context;
-  const { recipientId, subjectId, relation } = context.payload as TellPayload;
+  const { recipientId, subjectId, relation, placeId } = context.payload as TellPayload;
+  const claim = { subjectId, relation, ...(placeId === undefined ? {} : { placeId }) };
   if (context.command.type === "social.teach") {
     const { topic, learningGoal, evidence } = context.payload as TeachPayload;
     context.emit({
@@ -123,7 +130,7 @@ export function runTell(context: WorldContext): HandlerOutput<WorldState, WorldH
       simulationTime: state.simulationTime,
       attribution: decodeAttributionEnvelope(input.attribution),
       policyVersions: input.policies.policyVersions,
-      payload: { recipientId, subjectId, relation, topic, learningGoal, evidence },
+      payload: { recipientId, ...claim, topic, learningGoal, evidence },
     });
   } else {
     context.emit({
@@ -136,7 +143,7 @@ export function runTell(context: WorldContext): HandlerOutput<WorldState, WorldH
       simulationTime: state.simulationTime,
       attribution: decodeAttributionEnvelope(input.attribution),
       policyVersions: input.policies.policyVersions,
-      payload: { recipientId, subjectId, relation },
+      payload: { recipientId, ...claim },
     });
   }
   return immediateCommandResult(context);
@@ -148,6 +155,7 @@ export function registerTeaching(commands: WorldCommandRegistry): RegistrationRe
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: presentScope,
     validatePayload: validateTeachPayload,
     handler: runTell,
   });
@@ -162,6 +170,7 @@ export function registerTelling(
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: presentScope,
     validatePayload: validateTellPayload,
     handler: runTell,
   });
@@ -176,12 +185,11 @@ export function registerTelling(
     version: 1,
     commands: ["social.tell", "social.teach"],
     check: ({ state, command }) => {
-      const { subjectId } = command.payload as TellPayload;
-      return state.entities.some(
-        (entity) => entity.objectId === subjectId && entityIsActive(entity),
-      )
-        ? undefined
-        : "payload.subjectId";
+      const { subjectId, placeId } = command.payload as TellPayload;
+      const present = (id: string) =>
+        state.entities.some((entity) => entity.objectId === id && entityIsActive(entity));
+      if (!present(subjectId)) return "payload.subjectId";
+      return placeId === undefined || present(placeId) ? undefined : "payload.placeId";
     },
   });
   return [tell, tellPresent, tellSubject].find((result) => !result.ok) ?? { ok: true };

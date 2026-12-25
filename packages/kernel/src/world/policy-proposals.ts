@@ -1,6 +1,7 @@
 import { canonicalSerialize } from "../canonical.js";
 import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import { WORLD_OWNER } from "../reducers/world.js";
+import { choiceScope } from "../scopes.js";
 import type { PolicyProposalPayload, WorldCommandRegistry } from "./input.js";
 import { MAX_EVENTS_PER_CALL } from "./limits.js";
 import { runWorld } from "./running.js";
@@ -40,6 +41,7 @@ export function registerPolicyProposals(commands: WorldCommandRegistry): Registr
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: choiceScope,
     validatePayload: validatePolicyProposalPayload,
     handler: (context) =>
       runWorld(context, {

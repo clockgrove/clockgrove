@@ -85,6 +85,15 @@ export function episodeSaliencePolicy(
         VisitorSpeech: SALIENCE_POLICY.threshold,
       },
     };
+  if (sourceEventType === "belief.acted")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-belief-act-salience@1",
+      eventWeights: {
+        ...SALIENCE_POLICY.eventWeights,
+        "belief.acted": SALIENCE_POLICY.threshold,
+      },
+    };
   if (sourceEventType === "confrontation.resolved")
     return {
       ...SALIENCE_POLICY,

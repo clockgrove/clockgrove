@@ -2,12 +2,15 @@
 // test-seconds: 5
 // test-claim: A guest's talk speaks for no resident moderation silenced and conveys a warning; words a
 //  spent budget left unjudged get the author's line and are kept nowhere; a caller's own correlation
-//  ID reaches no log or command.
+//  ID reaches no log or command; a talk that was answered is answered the same once its resident is
+//  dead; an act chosen from a guest's words is bound to the room they were said in, and to the
+//  invitations it rewrites.
 
 import type { ConversationRefusalCode } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { expect, it, vi } from "vitest";
+import { visitorRequest } from "../../../packages/client/src/index.js";
 import { encodeTalkFrame } from "../src/conversations.js";
 import { moderationShadowPolicy } from "../src/moderation-shadow.js";
 import type { SpendAdmission } from "../src/usage-admission.js";
@@ -25,18 +28,25 @@ const KEEPER = "fixture.keeper";
 const PLAIN = "I must see to my lamps first.";
 const WORDS = "Good evening, Keeper.";
 
-/** One guest's talk: its turn is refused as `turn`, and moderation, asked apart, answers `moderation`. */
-async function talk({
+interface Submitted {
+  readonly visitorSpaceId?: string;
+  readonly visitorInvited?: object;
+  readonly command: { commandId: string; type: string; payload: Record<string, unknown> };
+}
+
+/** One guest: a turn is refused as `turn`, and moderation, asked apart, answers `moderation`. */
+function guest({
   turn = "conversation_full",
   moderation,
   admission = { admitted: true },
-  correlation,
+  chosen,
 }: {
   turn?: ConversationRefusalCode;
   moderation?: ConversationRefusalCode;
   admission?: SpendAdmission;
-  correlation?: string;
-}) {
+  /** The act an attempt's words become. */
+  chosen?: object;
+} = {}) {
   const fixture = authenticationFixture(undefined, "observer");
   const principalId = decodeOpaqueId("guest:one", "PrincipalId");
   const { authenticator } = fixture;
@@ -57,7 +67,9 @@ async function talk({
     }),
   );
   const kept: unknown[] = [];
-  const submitted: { type: string; payload: Record<string, unknown> }[] = [];
+  const submitted: Submitted[] = [];
+  const receipts = new Map<string, unknown>();
+  const resident = { lifecycle: "alive", conversationMode: "cognitive" };
   const keep = async (value: unknown) => void kept.push(value);
   const store = {
     open: async (_participant: unknown, input: unknown) => {
@@ -76,8 +88,7 @@ async function talk({
         observe: async () => {
           throw new Error("must not observe");
         },
-        select: async () =>
-          ({ physical: { lifecycle: "alive", conversationMode: "cognitive" } }) as never,
+        select: async () => ({ physical: resident }) as never,
       },
       conversations: (async (operation: (value: unknown) => unknown) => operation(store)) as never,
       turns: {
@@ -94,25 +105,34 @@ async function talk({
       } as never,
       worldCommands: {
         plainLine: async () => PLAIN,
+        prepare: async () => ({ tenantMember: true, ready: true }),
         prepareBuilt: async (
           _scope: unknown,
           _principal: unknown,
-          _id: unknown,
+          id: string,
           build: (fields: object) => unknown,
         ) => ({
           tenantMember: true,
           ready: true,
           input: build({ epochs: { routingEpoch: 1n, authorityEpoch: 1n } }),
+          ...(receipts.has(id) && { stored: receipts.get(id) }),
         }),
-        submit: async (input: { command: (typeof submitted)[number] & { commandId: string } }) => {
+        submit: async (input: Submitted) => {
           await keep(input);
-          submitted.push(input.command);
-          return {
-            commandId: input.command.commandId,
+          submitted.push(input);
+          const { commandId, type } = input.command;
+          const receipt = {
+            commandId,
             outcome: "committed",
-            value: { status: "committed", revision: "1" },
+            value: {
+              status: "committed",
+              revision: "1",
+              ...(type === "visitor.referee" && { chosen, visitorSpaceId: "room-said-in" }),
+            },
             events: [{ payload: { witnesses: [KEEPER] } }],
           };
+          receipts.set(commandId, receipt);
+          return receipt;
         },
       } as unknown as NonNullable<RuntimeOwnerBindings["worldCommands"]>,
       personalDetails: {
@@ -139,27 +159,38 @@ async function talk({
     },
     { log: (record: unknown) => kept.push(record) } as never,
   );
-  const response = await worker.fetch(
-    new Request("http://runtime.test/v1/runtime/guests/talk", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${fixture.event.credential}`,
-        "content-type": "application/json",
-        ...(correlation !== undefined && { "x-correlation-id": correlation }),
-      },
-      body: JSON.stringify({
-        version: 1,
-        ...SCOPE,
-        actorId: KEEPER,
-        messageId: "talk-one",
-        text: WORDS,
+  const post = async (path: string, body: object, correlation?: string) => {
+    const response = await worker.fetch(
+      new Request(`http://runtime.test${path}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${fixture.event.credential}`,
+          "content-type": "application/json",
+          ...(correlation !== undefined && { "x-correlation-id": correlation }),
+        },
+        body: JSON.stringify(body),
       }),
-    }),
-  );
+    );
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  };
+  const say = (messageId = "talk-one", correlation?: string) =>
+    post(
+      "/v1/runtime/guests/talk",
+      { version: 1, ...SCOPE, actorId: KEEPER, messageId, text: WORDS },
+      correlation,
+    );
+  return { kept, submitted, resident, post, say };
+}
+
+/** That guest's one talk. */
+async function talk({
+  correlation,
+  ...options
+}: Parameters<typeof guest>[0] & { correlation?: string }) {
+  const { kept, submitted, say } = guest(options);
   return {
-    status: response.status,
-    body: (await response.json()) as Record<string, unknown>,
-    lines: submitted.map(({ type, payload }) => [type, payload.text]),
+    ...(await say(undefined, correlation)),
+    lines: submitted.map(({ command: { type, payload } }) => [type, payload.text]),
     kept: JSON.stringify(kept, (_key, value) => (typeof value === "bigint" ? `${value}` : value)),
   };
 }
@@ -221,4 +252,58 @@ it("keeps a caller's own correlation ID out of the log and the commands unless i
   expect(named.kept).not.toContain(email);
   const generated = `correlation-${crypto.randomUUID()}`;
   expect((await talk({ correlation: generated })).kept).toContain(generated);
+});
+
+it("answers a finished talk again after its resident dies, and starts no other", async () => {
+  const { resident, say, submitted } = guest();
+  const first = await say();
+  expect(first).toMatchObject({ status: 200, body: { reply: { text: PLAIN } } });
+  resident.lifecycle = "dead";
+  expect(await say()).toEqual(first);
+  expect(await say("talk-two")).toEqual({
+    status: 409,
+    body: { error: "conversation_not_active" },
+  });
+  expect(submitted).toHaveLength(2);
+});
+
+it("binds an act chosen from a guest's words to the room they were said in and the invitations it rewrites", async () => {
+  const text = { schemaVersion: 1, text: WORDS };
+  const invited = { spaceId: "room-built", personaIds: ["persona-two"] };
+  const access = { kind: "access", spaceId: "room-built", entry: "invited", admit: [] };
+  for (const [offer, type] of [
+    [{ type: "visitor.move", payload: { schemaVersion: 1, exit: "north" } }, "visitor.move"],
+    [{ type: "visitor.say", payload: text }, "visitor.say"],
+    [
+      { type: "visitor.commons", payload: { schemaVersion: 1, action: access }, invited },
+      "visitor.commons",
+    ],
+    [
+      { type: "visitor.say", payload: text, resident: { id: KEEPER, name: "Keeper" } },
+      "visitor.say",
+    ],
+  ] as const) {
+    const { post, submitted } = guest({
+      chosen: { act: { kind: "chosen" }, says: "do", ...offer },
+    });
+    const { body } = visitorRequest(
+      SCOPE as never,
+      {
+        version: 1,
+        ...SCOPE,
+        worldMembershipId: "membership-one",
+        personaId: "persona-one",
+        routingEpoch: "1",
+        authorityEpoch: "1",
+        partitionRevision: "1",
+      } as never,
+      { kind: "referee", action: WORDS },
+    );
+    expect(await post("/v1/runtime/commands", body)).toMatchObject({ status: 200 });
+    expect(submitted.slice(0, 2)).toMatchObject([
+      { command: { type: "visitor.referee" } },
+      { command: { type }, visitorSpaceId: "room-said-in" },
+    ]);
+    expect(submitted[1]!.visitorInvited).toEqual("invited" in offer ? offer.invited : undefined);
+  }
 });

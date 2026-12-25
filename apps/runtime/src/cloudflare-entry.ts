@@ -90,6 +90,7 @@ import {
   forgetGoneMedia,
   freshTraceId,
   ingestionArtifactStore,
+  openedMedia,
   PostgreSqlActivations,
   PostgreSqlActorMutes,
   PostgreSqlActorProcesses,
@@ -211,6 +212,7 @@ import {
 } from "./inspector.js";
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
+import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import {
   type MediaDeskPort,
@@ -218,6 +220,7 @@ import {
   mediaDeskConfig,
   mediaDeskFetch,
   mediaDeskSigner,
+  OPEN_WITHIN_S,
   PostgreSqlMediaItems,
   PostgreSqlMediaTickets,
 } from "./media-desk.js";
@@ -362,6 +365,7 @@ import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js
 import { worldMcpEvents } from "./world-mcp-events.js";
 import { answerStatelessMcp, worldWebhookSender } from "./world-mcp-server.js";
 import { webhookCredential, webhookCredentials } from "./world-mcp-subscriptions.js";
+import { worldNews } from "./world-news.js";
 
 installEngineTelemetry(workerEnv, waitUntil);
 
@@ -2170,6 +2174,8 @@ export interface RuntimeEnvironment {
   readonly SAFETY_RULES?: string;
   /** The deployment's cap on what visitors may bring: "" or a JSON object; it only lowers the pack's. */
   readonly BRING_MEDIA?: string;
+  /** The MCP Apps the world includes: "" or the JSON list the deploy writes (mcp-apps.ts). */
+  readonly MCP_APPS?: string;
   /** The optional media desk: "" or `{ url, publicKey }` (docs/protocols/media-desk.md). */
   readonly MEDIA_DESK?: string;
   /** The desk's own Worker, bound by the deploy that runs it; without it the desk is fetched by URL. */
@@ -3677,6 +3683,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       mcpStrictlyPublic,
       identityLinking: dependencies.identityLinking,
       privateWorlds,
+      worldNews: worldNews(
+        (operation) => withHyperdrivePostgreSqlClient(connection, operation),
+        installedPolicies,
+      ),
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       personalDetails: sharedPersonalDetailsPort(env),
       safetyRules: rules,
@@ -3687,6 +3697,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       guestMedia: async (scope, context) => guestMediaOf(await installedPolicies(scope, context)),
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
+      openedMedia: (scope, context, event) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          openedMedia(client, worldAuthorization(context), scope, event, OPEN_WITHIN_S),
+        ),
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
         // An unreadable cap lowers the level to off, as the Settings read reports it.
@@ -4154,6 +4168,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorGames(scope, context),
           );
         },
+        visitorLeft: async (scope, context, target) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorLeft(scope, context, target),
+          );
+        },
         // A shared guest plays only the live timeline it was admitted to.
         guestPerceptions: (scope, context, eventIds) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
@@ -4366,6 +4387,7 @@ export default {
             charge: guestMcpCharge(env),
             gazette: guestGazette(env),
             citations: guestCitations(env),
+            apps: mcpApps(env.MCP_APPS, env.ASSETS_BUCKET),
             ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
             clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
           });

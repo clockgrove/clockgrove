@@ -5,6 +5,7 @@ import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { heldByActor, moveThing, replayMobility } from "../mobility.js";
+import { movableKinds, offer } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>;
@@ -49,6 +50,42 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     installed.spaceDefinitions && holdsOnly(payload, "action")
       ? joined({ action: decodeCarrying(payload.action) })
       : undefined,
+  offers({ things, people, policy, act }) {
+    const { mobility } = policy;
+    if (!mobility || !act.installed.spaceDefinitions) return [];
+    const movable = movableKinds(policy);
+    const takers = [
+      ...people.map(({ id, name }) => ({
+        id,
+        name,
+        recipient: { kind: "persona", personaId: id },
+      })),
+      ...things
+        .filter(({ objectId }) => mobility.acceptsGifts.includes(objectId))
+        .map(({ id, name }) => ({ id, name, recipient: { kind: "character", objectId: id } })),
+    ];
+    return things.flatMap(({ id, name, held, loose, entity }) => {
+      const carry = (kind: "pickup" | "drop", says: string) =>
+        offer({ kind, objectId: id }, `${says} ${name}`, VISITOR_MOBILITY, {
+          action: { kind, objectId: id },
+        });
+      if (held)
+        return [
+          carry("drop", "put down"),
+          ...takers.map((taker) =>
+            offer(
+              { kind: "give", objectId: id, to: taker.id },
+              `give ${name} to ${taker.name}`,
+              VISITOR_MOBILITY,
+              { action: { kind: "give", objectId: id, recipient: taker.recipient } },
+            ),
+          ),
+        ];
+      return loose && movable.has(entity.archetypeId.split("@")[0]!)
+        ? [carry("pickup", "pick up")]
+        : [];
+    });
+  },
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, { action }) {
     const held = heldBy(act);

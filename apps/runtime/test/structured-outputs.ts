@@ -8,6 +8,7 @@ import {
 } from "../src/consolidation.js";
 import { GRAPH_CONTRADICTION_OUTPUT, GRAPH_EXTRACTION_OUTPUT } from "../src/graph-extraction.js";
 import { QUALIFICATION_DEMO_OUTPUT } from "../src/qualification-demo.js";
+import { wordsAnswer } from "../src/visitor-referee.js";
 
 /** Every schema the runtime sends to a model through `generateObject`. */
 export const STRUCTURED_OUTPUTS: Readonly<Record<string, z.ZodType>> = {
@@ -26,6 +27,7 @@ export const STRUCTURED_OUTPUTS: Readonly<Record<string, z.ZodType>> = {
     { kind: "kill" },
   ]),
   "visitor referee without offers": visitorRefereeOffer([]),
+  "visitor referee in a player's own words": wordsAnswer(["q"]),
 };
 
 /** The paths in a JSON schema that Anthropic's structured outputs refuse with HTTP 400: a

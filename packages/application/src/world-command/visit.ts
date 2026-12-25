@@ -1,11 +1,13 @@
-import type { AttributionEnvelope, ObjectId } from "@clockgrove/contracts";
+import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import type { PlaceSeeds, VisitorSenses } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { withdrawal } from "../visitor/families.js";
 import type { InstalledVisitorPolicy, VisitorPayload } from "../visitor/family.js";
+import type { ListedInvitations } from "../visitor/offers.js";
 import { textsIn } from "../visitor/reading.js";
+import { visitorFamilies } from "../visitor/registered.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { WorldContinuationPendingError } from "./errors.js";
@@ -23,21 +25,26 @@ export interface Visit {
   readonly admitted: AdmittedVisitorAct;
   readonly installed: InstalledVisitorPolicy;
   readonly referee: WorldCommandPorts["referee"];
+  /** The room the act was chosen in, when it holds only there. */
+  readonly from?: SpaceId;
+  /** The invitations the act was chosen on, when it rewrites them. */
+  readonly invited?: ListedInvitations;
 }
 
 /**
  * What a visitor's act on a live world reads (#1964): the room they are in, or enter by, and the one
  * they move to; and, wherever they are, the things the act names, what its visitor and whoever it
- * gives to hold, what burns, what sounds, and whoever the world's perception policy names. The kernel's
- * place adds every actor, and what is inside the things the act names or those people hold.
- * `undefined` for an act that makes or removes things or tends plants, and for a referee's, which
- * read the world whole (`reads` of its family).
+ * gives to hold, what burns, what sounds, and whoever the world's perception policy names; for an act
+ * on a plot or an offer, the goods of everyone it is between. The kernel's place adds every actor, and
+ * what is inside the things the act names or those people hold. `undefined` for an act that makes or
+ * removes things, and for a referee's, which read the world whole (`reads` of its family).
  */
 export function visitorPlace(
   { admitted, installed: { policy } }: Visit,
   request: JournalExecuteRequest,
+  behavior: WorldBehaviorPack["policy"],
   locked: LockedPartitionState,
-  world: Pick<WorldState, "commons" | "simulationTime">,
+  world: Pick<WorldState, "commons" | "plots" | "simulationTime" | "trades">,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
   const personaId = request.authorityDecision.inputs.personaId!;
@@ -45,7 +52,7 @@ export function visitorPlace(
   const { type, payload } = request.command;
   const reads = admitted.family.reads?.(
     { type, payload: payload as VisitorPayload },
-    { policy, anchor, personaId, world },
+    { policy, anchor, personaId, world, behavior },
   );
   if (reads === undefined) return undefined;
   const spaces = [anchor ?? policy.entrySpaceId, ...(reads.spaces ?? [])];
@@ -59,12 +66,12 @@ export function visitorPlace(
   for (const { entityId } of policy.standingSounds ?? [])
     if (entityId !== undefined) referenced.add(entityId);
   if (perceiver) for (const name of perceptionNames(perceiver)) referenced.add(name);
-  return { spaces, named: [...named], referenced: [...referenced] };
+  return { spaces, things: reads.things ?? [], named: [...named], referenced: [...referenced] };
 }
 
 /** Judges an admitted act on the locked state: its family records it, or it is refused. */
 export function runVisit(
-  { admitted, installed, referee }: Visit,
+  { admitted, installed, referee, from, invited }: Visit,
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
   attribution: AttributionEnvelope,
@@ -74,6 +81,27 @@ export function runVisit(
   perception: ActPerception | undefined,
 ): WorldCommandAppend {
   const { family } = admitted;
+  if (from !== undefined && locked.visitorAnchor && locked.visitorAnchor !== from)
+    return {
+      ...refused({
+        code: "scene-changed",
+        reason: "You have moved on since you said that. Say it again if you still mean it.",
+      }),
+      visitorDenial: "policy-denied",
+    };
+  if (invited) {
+    const room = state.commons?.rooms.find(({ spaceId }) => spaceId === invited.spaceId);
+    // Both lists are sorted, as the room keeps them.
+    if ((room?.admitted ?? []).join("\0") !== invited.personaIds.join("\0"))
+      return {
+        ...refused({
+          code: "scene-changed",
+          reason:
+            "Who is invited there has changed since you said that. Say it again if you still mean it.",
+        }),
+        visitorDenial: "policy-denied",
+      };
+  }
   const decided = admitted.decide(locked.visitorAnchor ?? null, { state, senses });
   if (!decided.ok) {
     const { visitorDenial, ...refusal } = refused(decided);
@@ -101,6 +129,7 @@ export function runVisit(
     eventId: controlEventId(request),
     referee,
     perception,
+    offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
     append: (type, payload, record) =>
       appendControl(request, locked, type, payload, {
         visitorSpaceId: spaceId,

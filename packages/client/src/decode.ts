@@ -1,4 +1,10 @@
-import { array, exactKeys, literal, record } from "@clockgrove/contracts/client";
+import {
+  array,
+  ContractDecodeError,
+  exactKeys,
+  literal,
+  record,
+} from "@clockgrove/contracts/client";
 
 export type Decode<T> = (value: unknown, path: string) => T;
 export type Fields = Record<string, Decode<unknown>>;
@@ -31,6 +37,11 @@ export function choice<T extends string>(...choices: T[]): Decode<T> {
 
 export function list<T>(decode: Decode<T>): Decode<readonly T[]> {
   return (v, p) => array(v, p, decode);
+}
+
+export function yes(value: unknown, path: string): true {
+  if (value !== true) throw new ContractDecodeError(path, "expected true");
+  return true;
 }
 
 /**

@@ -17,8 +17,8 @@ Later tools take `{gameId,token}`. Reads preserve turn/journal. Hide app-only tw
   `use_pass {pass,endOld?}`, like `join_game` or `shared_join`.
 - `game_media`/`game_media_page`/`game_media_bring`/`game_media_delete`:
   [media](../private-games/media.md); then `act` `bring {item}`/`play {objectId}`.
-- `news {on?,kinds?,timeZone?,quietHours?,limit?,handle?}` sets the player's
-  [news agreement](../private-games/news.md).
+- `news {on?,kinds?,timeZone?,quietHours?,limit?,handle?}` sets a
+  [game's](../private-games/news.md) or [world's](../world-news.md) news agreement.
 - `wait_for_perceptions {after,waitMs?}` resumes the [feed](../private-games/perceptions.md) from `after`
   (default 0). `waitMs`: 0–30000. Timeout: `{perceptions:[]}`.
 - `view_perceptions`: app-only `wait_for_perceptions`.
@@ -26,17 +26,17 @@ Later tools take `{gameId,token}`. Reads preserve turn/journal. Hide app-only tw
   Place/exits have `{id,name,description}` (move by exit id), other people `{id,name,kind}`
   (visitor/inhabitant). Reachable things retain unique ids and `carried` in darkness. Actions ignore assists.
 - `view_state`: app-only `look`.
-- `act {action,key?}` returns world text or `refusal:{code,reason}`. Unlisted thing ids
+- `act {action,key?,presents?}` returns world text or `refusal:{code,reason}`. Unlisted thing ids
   (including hints, excluding gifts) trigger pre-dispatch `unknown-id`.
   Actions: `deposit`, `talk {characterId,topic?}`/`shove`/`hush`, `say {text}`, `give {characterId,objectId}`,
   `wait` and [fastening](../private-games/actions.md) acts. Engine refusals cover talk/gifts (`unknown-character`, `not-held`).
   Send unlisted actions verbatim via `{kind:"attempt",text,toolId?,targetId?}`. No direct `referee`.
   Repeating `key?` replays its answer; another action: 409 `key-reused`.
 - `view_act {action}`: app-only, forwards only `view_state` actions (else `unlisted-action`).
-- `why {event?,topic?,eventIds?,day?}` accepts one-based `event` (perceived `chain`, selected first) or
-  `topic` (default `refusal`, latest only, or `score` with causes).
+- `why {event?,topic?,thing?,eventIds?,day?}` accepts one-based `event` (perceived `chain`, selected first) or
+  `topic` (default `refusal`, latest only, or `score` with causes), or `thing` ([who left it](../private-games/media.md)).
 - `recap` returns `{place,carried,score,maximumScore?,goal,answers}` (answers with positions).
-  `goal` is the stated goal or plain scoring words.
+  `goal`: the stated goal or scoring words.
 - `hint {level?}` previews `{hint:{level,text}}` or `{refusal}`. After committed hints, escalate `level`:
   `nudge` (default), `pointer`, `answer`. Previews ignore assists, respect disabled hints.
 - `gazette {day}`: finished day's [paper](../gazette.md); `why`/`shared_open` [take](../gazette.md#citations)
@@ -61,4 +61,4 @@ Never invent/paraphrase player speech or mock terse input. Only player input sup
 Answers use text and `structuredContent`. All rulings disclose AI
 (`ruling`, shared `outcome.ruling`).
 
-[word-budget]: # (414)
+[word-budget]: # (419)

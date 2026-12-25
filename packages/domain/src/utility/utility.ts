@@ -1,5 +1,6 @@
 import { decodeOpaqueId, type ObjectId, type SimTimeMs } from "@clockgrove/contracts";
-
+import { THING_WANTS, type ThingWant } from "../belief-acts.js";
+import { findEntity } from "../entity-list.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
 import { LIFECYCLE_MAX_KINDS, LIFECYCLE_MAX_STAGES } from "../lifecycle/lifecycle.js";
 import { FIXED_POINT_LIMIT } from "../spatial/parse.js";
@@ -162,6 +163,8 @@ export interface UtilityPolicy {
     refugeObjectId: ObjectId;
     rainIntensityAtLeast: number;
   }>;
+  /** What characters want done with things, 1 to 64, sorted by unique actor and thing. */
+  readonly wants?: readonly ThingWant[];
 }
 
 export type ScriptedKind = "belief" | "memory";
@@ -206,6 +209,20 @@ export interface LearnedEntry {
   readonly effectiveAt: SimTimeMs;
 }
 
+/** A learned belief of one actor about where a thing is: a place, or whoever holds it. */
+export interface LearnedWhereabouts {
+  /** Always begins `learned:`. */
+  readonly ref: string;
+  readonly actorId: ObjectId;
+  readonly thingId: ObjectId;
+  readonly placeId: ObjectId;
+  /** 0..10000. */
+  readonly value: number;
+  readonly effectiveAt: SimTimeMs;
+  /** The actor's latest evidence is its own; false when it was told, or memory has faded since. */
+  readonly seen: boolean;
+}
+
 /**
  * Learned decision input, never world state; the 64-entry bound applies per decision, with scripted
  * entries. `assumedFreshness` and `contradicted` are present together exactly when the world's belief
@@ -223,6 +240,11 @@ export interface LearnedCognition {
    * Never part of `entries`: it adds no expectation. Sorted by unique `ref`, at most 64 per actor.
    */
   readonly contradicted?: readonly LearnedEntry[];
+  /**
+   * Each `is-at` belief still held, apart from `entries`: a thing's place is no expectation of food
+   * or shelter there. Present only when nonempty; sorted by unique `ref`, at most 64 per actor.
+   */
+  readonly whereabouts?: readonly LearnedWhereabouts[];
 }
 
 export type UtilityNeed = "hunger" | "thirst";
@@ -311,6 +333,7 @@ export function validateUtilityPolicy(
     value !== null && typeof value === "object" && Object.hasOwn(value, "familySafety");
   const hasPoints =
     value !== null && typeof value === "object" && Object.hasOwn(value, "decisionPoints");
+  const hasWants = value !== null && typeof value === "object" && Object.hasOwn(value, "wants");
   const root = exactObject(
     value,
     [
@@ -330,6 +353,7 @@ export function validateUtilityPolicy(
       ...(hasPoints ? ["decisionPoints"] : []),
       ...(hasRepertoire ? ["repertoire"] : []),
       ...(hasFamilySafety ? ["familySafety"] : []),
+      ...(hasWants ? ["wants"] : []),
     ],
     path,
   );
@@ -359,11 +383,55 @@ export function validateUtilityPolicy(
     if (!hasRepertoire) fail(`${path}.familySafety`, "family safety requires a repertoire");
     validateFamilySafety(root.familySafety, `${path}.familySafety`);
   }
+  if (hasWants) validateThingWants(root.wants, `${path}.wants`);
   if (hasAmbiguity) validateAmbiguityDeclaration(root.ambiguity, `${path}.ambiguity`);
   if (hasPoints) {
     if (!hasAmbiguity)
       fail(`${path}.decisionPoints`, "decision points require an ambiguity declaration");
     validateDecisionPoints(root.decisionPoints, `${path}.decisionPoints`);
+  }
+}
+
+function validateThingWants(value: unknown, path: string): void {
+  if (
+    !Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Array.prototype ||
+    Reflect.ownKeys(value).length !== value.length + 1 ||
+    value.length === 0 ||
+    value.length > MAX_SCRIPTED_ENTRIES
+  )
+    return fail(path, `expected one to ${MAX_SCRIPTED_ENTRIES} dense wants`);
+  let previous: readonly [string, string] | undefined;
+  for (const [index, entry] of (value as unknown[]).entries()) {
+    const at = `${path}[${index}]`;
+    const puts =
+      entry !== null &&
+      typeof entry === "object" &&
+      Object.getOwnPropertyDescriptor(entry, "want")?.value === "put";
+    const want = exactObject(
+      entry,
+      ["actorId", "thingId", "want", ...(puts ? ["placeId"] : []), "weight"],
+      at,
+    );
+    if (!(THING_WANTS as readonly unknown[]).includes(want.want))
+      fail(`${at}.want`, "expected look, take or put");
+    const ids = ["actorId", "thingId", ...(puts ? ["placeId"] : [])].map((key) => {
+      try {
+        return decodeOpaqueId(want[key], "ObjectId", `${at}.${key}`) as string;
+      } catch {
+        return fail(`${at}.${key}`, "expected an object id");
+      }
+    });
+    if (new Set(ids).size !== ids.length)
+      fail(at, "the actor, the thing and the place must be three different objects");
+    const [actorId, thingId] = ids as [string, string];
+    if (
+      previous !== undefined &&
+      (previous[0] > actorId || (previous[0] === actorId && previous[1] >= thingId))
+    )
+      fail(at, "wants must be sorted by unique actor and thing");
+    previous = [actorId, thingId];
+    basisPoints(want.weight, `${at}.weight`, 1);
   }
 }
 
@@ -723,11 +791,16 @@ export function validateLearnedCognition(
     value !== null &&
     typeof value === "object" &&
     (Object.hasOwn(value, "assumedFreshness") || Object.hasOwn(value, "contradicted"));
+  const placed = value !== null && typeof value === "object" && Object.hasOwn(value, "whereabouts");
   const root = exactObject(
     value,
-    judged
-      ? ["schemaVersion", "source", "entries", "assumedFreshness", "contradicted"]
-      : ["schemaVersion", "source", "entries"],
+    [
+      "schemaVersion",
+      "source",
+      "entries",
+      ...(judged ? ["assumedFreshness", "contradicted"] : []),
+      ...(placed ? ["whereabouts"] : []),
+    ],
     path,
   );
   if (root.schemaVersion !== LEARNED_COGNITION_VERSION)
@@ -738,9 +811,14 @@ export function validateLearnedCognition(
     basisPoints(root.assumedFreshness, `${path}.assumedFreshness`, 0);
     validateLearnedEntries(root.contradicted, `${path}.contradicted`, "belief");
   }
+  if (placed) validateLearnedEntries(root.whereabouts, `${path}.whereabouts`, "whereabouts");
 }
 
-function validateLearnedEntries(entries: unknown, path: string, only?: "belief"): void {
+function validateLearnedEntries(
+  entries: unknown,
+  path: string,
+  only?: "belief" | "whereabouts",
+): void {
   if (!Array.isArray(entries) || Object.getPrototypeOf(entries) !== Array.prototype)
     return fail(path, "expected an array");
   if (Reflect.ownKeys(entries).length !== entries.length + 1)
@@ -749,9 +827,11 @@ function validateLearnedEntries(entries: unknown, path: string, only?: "belief")
   const perActor = new Map<unknown, number>();
   for (const [index, entry] of (entries as unknown[]).entries()) {
     const at = `${path}[${index}]`;
+    const ids =
+      only === "whereabouts" ? ["actorId", "thingId", "placeId"] : ["actorId", "targetObjectId"];
     const record = exactObject(
       entry,
-      ["ref", "kind", "actorId", "targetObjectId", "value", "effectiveAt"],
+      ["ref", only === "whereabouts" ? "seen" : "kind", ...ids, "value", "effectiveAt"],
       at,
     );
     const count = (perActor.get(record.actorId) ?? 0) + 1;
@@ -764,9 +844,13 @@ function validateLearnedEntries(entries: unknown, path: string, only?: "belief")
     if (previous !== undefined && !(previous < ref))
       fail(`${at}.ref`, "refs must be unique and sorted");
     previous = ref;
-    if (!KINDS.includes(record.kind)) fail(`${at}.kind`, "expected belief or memory");
-    if (only !== undefined && record.kind !== only) fail(`${at}.kind`, `expected ${only}`);
-    for (const key of ["actorId", "targetObjectId"] as const) {
+    if (only === "whereabouts") {
+      if (typeof record.seen !== "boolean") fail(`${at}.seen`, "expected a boolean");
+    } else {
+      if (!KINDS.includes(record.kind)) fail(`${at}.kind`, "expected belief or memory");
+      if (only !== undefined && record.kind !== only) fail(`${at}.kind`, `expected ${only}`);
+    }
+    for (const key of ids) {
       const id = record[key];
       if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
         fail(`${at}.${key}`, "expected a nonempty name without outer whitespace");
@@ -813,15 +897,15 @@ export function scriptedCognitionDisagreement(
   if (policy.utility === undefined) return "state.scriptedCognition";
   for (const [index, entry] of record.entries.entries()) {
     const at = `state.scriptedCognition.entries[${index}]`;
-    const actor = state.entities.find((candidate) => candidate.objectId === entry.actorId);
+    const actor = findEntity(state.entities, entry.actorId);
     if (actor === undefined || actor.needs === undefined) return `${at}.actorId`;
     // A dead actor never decides again, so its entries no longer apply and are not checked further.
     if (actor.lifecycle?.status === "dead") continue;
     if (!entityActive(actor)) return `${at}.actorId`;
-    const target = state.entities.find((candidate) => candidate.objectId === entry.targetObjectId);
+    const target = findEntity(state.entities, entry.targetObjectId);
     if (target === undefined || !isUtilityTarget(target)) return `${at}.targetObjectId`;
     if (entry.attributedTo !== undefined) {
-      const source = state.entities.find((candidate) => candidate.objectId === entry.attributedTo);
+      const source = findEntity(state.entities, entry.attributedTo);
       if (source === undefined || source.needs === undefined) return `${at}.attributedTo`;
     }
   }
