@@ -161,6 +161,13 @@ import {
 } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import {
+  type PlaceDeclaration,
+  type PlaceEventData,
+  type PlaceOfWorld,
+  reducePlaceCrossing,
+  validatePlaceDeclarations,
+} from "./places.js";
+import {
   endPlotClaim,
   type PlotEventData,
   type PlotStanding,
@@ -255,6 +262,8 @@ export interface WorldBehaviorPack {
 
 /** Need/exposure values and policy weights use integer basis points (0..10,000). */
 export interface WorldBehaviorPolicy {
+  /** The spaces that run apart from the rest ([places](../../../docs/protocols/places.md)); absent, all run as one. */
+  readonly places?: readonly PlaceDeclaration[];
   /** Derived from the pack's perception declaration, never authored on the behavior policy. */
   readonly resourcePerception?: {
     readonly actors: readonly string[];
@@ -400,6 +409,8 @@ export interface WorldNeeds {
 }
 
 export interface WorldState {
+  /** Which of its world's places this is; absent from a world that is one place. */
+  readonly place?: PlaceOfWorld;
   readonly promises?: readonly WorldPromise[];
   readonly confrontations?: readonly ConfrontationProgress[];
   /** Characters and players talking with each other; absent while nobody is. */
@@ -572,6 +583,7 @@ export type WorldEvent = WorldEventScope &
           | PromiseEventData
           | ConfrontationEventData
           | CharacterEventData
+          | PlaceEventData
           | Readonly<{ type: "social.waited"; payload: Readonly<Record<string, never>> }>
           | Readonly<{
               type: "social.refused";
@@ -602,6 +614,7 @@ const MAX_SIM_TIME = (1n << 63n) - 1n;
 
 /** Every field a world behaviour policy may carry; anything else is refused before it can be hashed. */
 const POLICY_SECTIONS: readonly string[] = [
+  "places",
   "schemaVersion",
   "version",
   "decisionIntervalMs",
@@ -737,6 +750,7 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
       seen.add(entry.objectId);
     });
   }
+  if (Object.hasOwn(policy, "places")) validatePlaceDeclarations(policy.places);
   if (Object.hasOwn(policy, "confrontations")) validateConfrontations(policy.confrontations);
   if (Object.hasOwn(policy, "previewSeedStock")) decodePreviewSeedStock(policy.previewSeedStock);
   if (Object.hasOwn(policy, "boundaryExchanges"))
@@ -880,6 +894,7 @@ export function validateWorldState(state: WorldState): void {
     throw new DomainValidationError("state.revision", "must be a nonnegative bigint");
   }
   requireTime(state.simulationTime, "state.simulationTime");
+  if (Object.hasOwn(state, "place")) requireName(state.place!.placeId, "state.place.placeId");
   requireBasisPoints(state.weather.rainIntensity, "state.weather.rainIntensity");
   if (Object.hasOwn(state, "promises")) {
     if (!Array.isArray(state.promises)) validateWorldPromises(state.promises);
@@ -1349,6 +1364,7 @@ function validateChangedEntities(
 
 /** The names a change may leave as they were without a check, being checked already. */
 const FIXED_KEYS = [
+  "place",
   "schemaVersion",
   "tenantId",
   "worldId",
@@ -1616,6 +1632,14 @@ export function reducePlaceEvent(
       const { exchanges: _exchanges, ...rest } = advanced;
       return nextWorldState(state, { ...rest, ...reduceCharacterEvent(state, event) });
     }
+    case "place.departed":
+    case "place.arrived":
+    case "place.refused":
+    case "place.returned":
+      return nextWorldState(state, {
+        ...reducePlaceCrossing(state, event),
+        ...advancedBy(state, event),
+      });
     case "asset.unbound": {
       const existing = state.assetBindings ?? [];
       const bindings = existing.filter((item) => item.bindingId !== event.payload.bindingId);

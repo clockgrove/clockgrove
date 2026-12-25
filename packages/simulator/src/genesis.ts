@@ -12,6 +12,7 @@ import {
   createDefinitionRegistry,
   createInitialComponentRegistry,
   createWorldState,
+  DomainValidationError,
   deriveComfort,
   deriveEnvironmentState,
   deriveLifecycleStage,
@@ -28,6 +29,7 @@ import {
   lifecycleDisagreement,
   lifecycleForKind,
   type NamedRandomState,
+  packOfPlace,
   plantStageIndex,
   plotDisagreement,
   plotOwnerDisagreement,
@@ -37,6 +39,7 @@ import {
   type ScriptedCognitionState,
   type ScriptedEntry,
   scriptedCognitionDisagreement,
+  splitIntoPlaces,
   surfaceDisagreement,
   type TraitDefinition,
   tradeDisagreement,
@@ -53,6 +56,7 @@ import {
   createDeterministicIdSource,
   createWorldSchedules,
   executeWorldKernel,
+  schedulesOfPlace,
   serializeNamedRandomState,
   simulationTimeMs,
   type WorldCommand,
@@ -891,6 +895,41 @@ async function execute(
       "manifest",
       `the seeded world fails ${refused.check ?? refused.code} at ${refused.path}`,
     );
+
+  // Each place runs apart from the rest from birth on, so each must hold by itself.
+  if (policy?.places !== undefined && behaviorPack !== null) {
+    const { places } = policy;
+    if (places[0]?.spaces[0] !== pack.spaces[0]?.id)
+      refuse(
+        "INVALID_INITIAL_STATE",
+        "manifest.policies",
+        "the first place must begin with the pack's first space",
+      );
+    let parts: ReturnType<typeof splitIntoPlaces>;
+    try {
+      parts = splitIntoPlaces(
+        policy,
+        state,
+        pack.spaces.map(({ id, frame }) => ({ spaceId: id, frameId: frame.frameId })),
+      );
+    } catch (error) {
+      if (!(error instanceof DomainValidationError)) throw error;
+      return refuse("INVALID_INITIAL_STATE", "manifest.policies", error.message);
+    }
+    for (const { declaration, state: part } of parts) {
+      const fails = checkWholeWorld(
+        part,
+        packOfPlace(behaviorPack, part),
+        schedulesOfPlace(schedules as Parameters<typeof schedulesOfPlace>[0], part),
+      );
+      if (fails !== undefined)
+        refuse(
+          "INVALID_INITIAL_STATE",
+          "manifest.policies",
+          `place ${declaration.placeId} fails ${fails.check ?? fails.code} at ${fails.path}`,
+        );
+    }
+  }
 
   const serializedRandom = serializeNamedRandomState(randomState);
   const projection = await ports.sha256(

@@ -66,6 +66,16 @@ export function addResourceQuantityChanges(
           );
         }
         break;
+      case "place.departed":
+      case "place.arrived":
+      case "place.returned":
+        for (const { objectId, resource } of event.payload.cargo.entities) {
+          if (resource === undefined) continue;
+          const quantity = BigInt(resource.quantity) * (event.type === "place.departed" ? -1n : 1n);
+          total(resource.kind, quantity);
+          change(objectId, resource.kind, quantity);
+        }
+        break;
       case "object.retired":
         if (event.payload.kind !== null) {
           total(event.payload.kind, -BigInt(event.payload.quantityRemoved));

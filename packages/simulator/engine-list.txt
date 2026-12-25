@@ -20,6 +20,9 @@ command object.create 1
 command object.give 1
 command object.move_within_space 1
 command object.retire 1
+command place.arrive 1
+command place.depart 1
+command place.return 1
 command plot.claim 1
 command plot.clear 1
 command plot.grant 1
@@ -138,6 +141,10 @@ event needs.threshold-crossed 1
 event object.created 1
 event object.retired 1
 event object.settled 1
+event place.arrived 1
+event place.departed 1
+event place.refused 1
+event place.returned 1
 event plot.claimed 1
 event plot.cleared 1
 event plot.granted 1
@@ -242,6 +249,10 @@ reducer needs.threshold-crossed 1
 reducer object.created 1
 reducer object.retired 1
 reducer object.settled 1
+reducer place.arrived 1
+reducer place.departed 1
+reducer place.refused 1
+reducer place.returned 1
 reducer plot.claimed 1
 reducer plot.cleared 1
 reducer plot.granted 1

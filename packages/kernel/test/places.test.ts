@@ -1,0 +1,135 @@
+// test-tier: 0
+// test-seconds: 0.5
+// test-claim: A character that goes into a room of another place ends its walk and its talk, takes
+//   what it holds, and is nowhere until that place records it; a room no way leads to refuses it
+
+import type { EventId, ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
+import {
+  createWorldState,
+  openExchanges,
+  type PlaceDeparture,
+  type WorldState,
+} from "@clockgrove/domain";
+import { expect, it } from "vitest";
+import { executeWorldKernel, type WorldKernelInput } from "../src/index.js";
+import {
+  GROUND,
+  movementInput,
+  mover,
+  spatialFixture,
+  startPayload,
+  toPose,
+} from "./spatial.scenario.js";
+
+const GOER = "goer" as ObjectId;
+const talker = { conversationMode: "cognitive" } as object;
+const holds = (capacity: number, containerId?: string) =>
+  ({ containment: { kind: "object", capacity, ...(containerId && { containerId }) } }) as object;
+const YARD = "yard-ground" as typeof GROUND;
+const yard = { spaceId: "yard" as SpaceId, frameId: YARD, placeId: "outside" };
+
+it("sends a character that walks on into another place out of this one", async () => {
+  const base = await spatialFixture([
+    mover(GOER, [0n, 0n], { ...talker, ...holds(1) }),
+    mover("lamp", [0n, 0n], holds(1, GOER)),
+    mover("stayer", [0n, 0n], talker),
+  ]);
+  const step = (
+    state: WorldState,
+    type: string,
+    payload: object,
+    extra: Partial<WorldKernelInput> = {},
+  ) => {
+    const input = movementInput(
+      { ...base, partition: { ...base.partition, revision: state.revision, state } },
+      type,
+      { schemaVersion: 1, ...payload },
+      type,
+    ) as WorldKernelInput;
+    if (input.input.kind !== "command") throw new Error("command fixture required");
+    const by = { effectiveActorId: GOER };
+    const command = {
+      ...input.input.command,
+      attribution: { ...input.input.command.attribution, ...by },
+    };
+    return executeWorldKernel(
+      {
+        ...input,
+        ...extra,
+        attribution: { ...input.attribution, ...by },
+        input: { kind: "command", command },
+      },
+      { mode: "test" },
+    );
+  };
+  const done = (outcome: ReturnType<typeof step>) => {
+    if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+    return outcome.result;
+  };
+  const here = createWorldState({
+    ...base.partition.state,
+    place: { placeId: "inside", first: true },
+    exchanges: [{ actorId: GOER, personaId: "player", until: 60_000n as SimTimeMs }],
+  });
+  const walking = done(
+    step(
+      here,
+      "movement.start",
+      startPayload(GOER, toPose(8000n, 0n), { observeUntil: here.simulationTime }) as object,
+    ),
+  ).state;
+
+  const rooms = [
+    { id: "zone", frameId: GROUND, exits: ["yard"] },
+    { id: "yard", frameId: YARD, exits: [] },
+    { id: "loft", frameId: YARD, exits: [] },
+  ];
+  const go = (toSpaceId: string) =>
+    step(
+      walking,
+      "character.go",
+      { toSpaceId, reason: "To see the sea." },
+      { rooms, otherRooms: [yard, { ...yard, spaceId: "loft" as SpaceId }], byCharacter: true },
+    );
+  expect(go("loft")).toMatchObject({ ok: false, error: { path: "payload.toSpaceId" } });
+
+  const left = done(go("yard"));
+  expect(left.events.map(({ type }) => type)).toEqual([
+    "movement.interrupted",
+    "exchange.ended",
+    "character.left",
+    "place.departed",
+  ]);
+  expect(left.state.entities.map(({ objectId }) => objectId)).toEqual(["stayer"]);
+  expect(openExchanges(left.state)).toEqual([]);
+
+  // The other place, which has a room of its own there, records them with what they hold.
+  const departure = left.events.at(-1)!.payload as unknown as PlaceDeparture;
+  const departureEventId = "left" as EventId;
+  const { exchanges: _, ...empty } = here;
+  const there = createWorldState({
+    ...empty,
+    place: { placeId: "outside" },
+    spatialFrames: here.spatialFrames.flatMap((frame) =>
+      frame.frameId === GROUND ? [frame, { ...frame, frameId: YARD }] : [frame],
+    ),
+    entities: [],
+  });
+  const crossing = { departureEventId, departedAt: here.simulationTime, departure };
+  const came = done(step(there, "place.arrive", { departureEventId }, { crossing }));
+  expect(
+    came.state.entities.map(({ objectId, spaceId, movement }) => [
+      objectId,
+      spaceId,
+      movement?.status,
+    ]),
+  ).toEqual([
+    [GOER, "yard", undefined],
+    ["lamp", "yard", undefined],
+  ]);
+  // Told a second time, this place finds them already here and turns nobody away twice.
+  const again = done(step(came.state, "place.arrive", { departureEventId }, { crossing }));
+  expect(again.events).toMatchObject([
+    { type: "place.refused", payload: { check: "place.already-here" } },
+  ]);
+});

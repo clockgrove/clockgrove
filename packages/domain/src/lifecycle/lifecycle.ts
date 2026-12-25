@@ -567,6 +567,8 @@ type LifecyclePolicyHost = Readonly<{
   lifecycle?: LifecyclePolicy;
 }>;
 type LifecycleStateHost = Readonly<{
+  /** In one place of a world, whose people may have kin in another. */
+  place?: unknown;
   simulationTime: SimTimeMs;
   wellbeing?: WellbeingState;
   lifecycle?: LifecycleState;
@@ -616,7 +618,8 @@ export function lifecycleDisagreement(
       (kind === undefined ? 0 : deriveLifecycleStage(kind, entry.bornAt, stageTime))
     )
       return `${at}.stageIndex`;
-    if (entry.parentIds.some((parentId) => !known.has(parentId))) return `${at}.parentIds`;
+    if (state.place === undefined && entry.parentIds.some((parentId) => !known.has(parentId)))
+      return `${at}.parentIds`;
     if (!households.has(entry.householdId)) return `${at}.householdId`;
     if (kind === undefined) {
       if (entry.death !== null || entry.gestation !== null) return `${at}.death`;
@@ -639,7 +642,11 @@ export function lifecycleDisagreement(
       if (gestation.dueAt !== gestation.conceivedAt + reproduction.gestationMs)
         return `${at}.gestation.dueAt`;
       if (gestation.dueAt <= now || gestation.conceivedAt > now) return `${at}.gestation.dueAt`;
-      if (gestation.coParentId !== null && !known.has(gestation.coParentId))
+      if (
+        state.place === undefined &&
+        gestation.coParentId !== null &&
+        !known.has(gestation.coParentId)
+      )
         return `${at}.gestation.coParentId`;
       let passed = 0;
       for (const milestone of reproduction.gestationMilestones)

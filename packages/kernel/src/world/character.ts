@@ -2,7 +2,6 @@ import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import {
   type CharacterEventData,
   entityIsActive,
-  exchangesBrokenOff,
   hasCharacter,
   isCharacter,
   isCharacterText,
@@ -11,17 +10,15 @@ import {
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
-import { invalid, RefusalSignal, type RegistrationResult, refusal } from "../execute/refusal.js";
+import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
-import { cancelSchedule } from "../scheduler.js";
 import { gestureScope, goingScope } from "../scopes.js";
-import { dwellChanges } from "../spatial/dwell.js";
 import type { VisitorMap } from "../visitor/map.js";
 import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
-import { neededUntilNow } from "./continuous.js";
 import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./input.js";
-import { executeWorldKernel } from "./nested.js";
+import { endDwells, findThing, goesAsOne, refuse, settleLeaving } from "./leaving.js";
+import { departTo } from "./places.js";
 import { immediateCommandResult, physicalEmitter } from "./results.js";
 
 /** An installed room a character can walk into: the frame it is laid out on and its open ways out. */
@@ -74,6 +71,9 @@ export const CHARACTER_COMMAND_EVENTS: Readonly<Record<CharacterCommandType, rea
       "exchange.ended",
       "character.left",
       "character.arrived",
+      "resource.weather-integrated",
+      "growth.integrated",
+      "place.departed",
     ],
   });
 
@@ -91,16 +91,9 @@ function validatePayload(type: CharacterCommandType, payload: unknown): void {
   for (const key of keys) if (!isCharacterText(fields[key])) invalid(`payload.${key}`);
 }
 
-const refuse = (path: string): never => {
-  throw new RefusalSignal(refusal("precondition-failed", path));
-};
-
-const find = (state: WorldState, id: string): WorldEntity | undefined =>
-  state.entities.find((entity) => entity.objectId === id);
-
 /** The acting character, alive and free to act: nothing carries it. */
 export function actingCharacter(state: WorldState, actorId: string | undefined): WorldEntity {
-  const actor = find(state, actorId ?? "");
+  const actor = findThing(state, actorId ?? "");
   if (!isCharacter(actor) || actor.containment?.containerId !== undefined)
     return refuse("input.attribution");
   return actor;
@@ -113,7 +106,7 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
   const emit = physicalEmitter(context) as (event: CharacterEventData) => void;
   const payload = context.payload as Record<string, string>;
   if ((command.type as string) === "character.turn") {
-    const toward = find(state, payload.towardId!);
+    const toward = findThing(state, payload.towardId!);
     if (!toward || toward === actor || !entityIsActive(toward) || toward.spaceId !== actor.spaceId)
       return refuse("payload.towardId");
     emit({ type: "character.turned", payload: { objectId, towardId: toward.objectId } });
@@ -127,9 +120,10 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
   const rooms = input.rooms ?? [];
   const room = rooms.find(({ id }) => id === toSpaceId);
   const frame = state.spatialFrames.find(({ frameId }) => frameId === room?.frameId);
+  const elsewhere = input.otherRooms?.find(({ spaceId }) => spaceId === toSpaceId);
   if (
     room === undefined ||
-    frame === undefined ||
+    (frame === undefined && elsewhere === undefined) ||
     rooms.find(({ id }) => id === actor.spaceId)?.exits.includes(toSpaceId) !== true
   )
     return refuse("payload.toSpaceId");
@@ -137,52 +131,13 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
   if (actor.useCondition?.lead !== undefined || pendingTaskOf(state, objectId) !== undefined)
     return refuse("input.attribution");
   const along = input.along ?? [];
+  if (frame === undefined) return departTo(context, { objectId, along, room: elsewhere!, reason });
   const moving = withContents(state.entities, [objectId, ...along]);
-  // Nobody stays sheltered in what leaves, and nobody leaves from inside what stays.
-  if (
-    state.entities.some(({ objectId: id, locationId, containment }) =>
-      moving.has(id)
-        ? containment?.containerId !== undefined && !moving.has(containment.containerId)
-        : locationId !== undefined && moving.has(locationId),
-    )
-  )
-    return refuse("payload.toSpaceId");
-  let { schedules } = input;
-  const scheduleMutations = [];
-  // The walks of those who go end, and so does that of whoever is walking to something it takes along.
-  const walkers = state.entities.filter(
-    (entity) =>
-      entity.movement?.status === "active" &&
-      (moving.has(entity.objectId) || moving.has(entity.selectedAction?.targetObjectId ?? "")),
-  );
-  for (const walker of walkers) {
-    const working = context.workingState();
-    const stopped = executeWorldKernel({
-      ...input,
-      partition: { ...input.partition, revision: working.revision, state: working },
-      schedules,
-      input: {
-        kind: "command",
-        command: {
-          ...command,
-          expected: { partitionRevision: working.revision },
-          type: "movement.interrupt",
-          payload: { schemaVersion: 1, objectId: walker.objectId, at: state.simulationTime },
-        },
-      },
-    });
-    if (!stopped.ok) throw new RefusalSignal(stopped.error);
-    for (const event of stopped.result.events) context.emit(event);
-    schedules = stopped.result.schedules;
-    scheduleMutations.push(...stopped.result.scheduleMutations);
-  }
-  // What the old room did to them is settled before they leave it.
-  for (const settled of neededUntilNow(context.workingState(), input.pack.pack.policy, moving))
-    physicalEmitter(context)(settled);
-  exchangesBrokenOff(state, moving, { objectId, reason }).forEach(emit);
+  if (!goesAsOne(state, moving)) return refuse("payload.toSpaceId");
+  const changes = settleLeaving(context, moving, { objectId, reason });
   const spaceId = decodeOpaqueId(toSpaceId, "SpaceId");
   emit({ type: "character.left", payload: { objectId, toSpaceId: spaceId, reason } });
-  const arrived: CharacterEventData = {
+  emit({
     type: "character.arrived",
     payload: {
       objectId,
@@ -191,20 +146,9 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
       pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },
       ...(along.length > 0 && { along }),
     },
-  };
-  emit(arrived);
-  // Time spent in the regions of the room they left counts no further.
-  const { simulationTime } = state;
-  for (const id of moving as ReadonlySet<ObjectId>)
-    for (const change of dwellChanges(schedules, context.workingState(), {
-      type: arrived.type,
-      payload: { objectId: id },
-      simulationTime,
-    })) {
-      scheduleMutations.push(change);
-      schedules = cancelSchedule(schedules, change.scheduleId);
-    }
-  return immediateCommandResult(context, { schedules, scheduleMutations });
+  });
+  endDwells(context, changes, moving, "character.arrived");
+  return immediateCommandResult(context, changes);
 }
 
 /** The acts of characters, and the reach of a character at a door. */
@@ -229,10 +173,10 @@ export function registerCharacterCommands(
     version: 1,
     commands: ["portal.open", "portal.close"],
     check: ({ state, input, payload }) => {
-      const actor = find(state, input.attribution.effectiveActorId ?? "");
+      const actor = findThing(state, input.attribution.effectiveActorId ?? "");
       if (actor === undefined || !hasCharacter(actor)) return undefined;
       if (!isCharacter(actor)) return "input.attribution";
-      const door = find(state, (payload as { portalId: ObjectId }).portalId);
+      const door = findThing(state, (payload as { portalId: ObjectId }).portalId);
       return door !== undefined && door.spaceId !== actor.spaceId ? "payload.portalId" : undefined;
     },
   });

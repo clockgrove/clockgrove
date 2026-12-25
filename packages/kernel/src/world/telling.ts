@@ -212,7 +212,9 @@ export function registerTelling(
       // The deed told of may be false, and what it was done to may be gone; it is not yet to come.
       if (deed !== undefined)
         return BigInt(deed.at) <= state.simulationTime ? undefined : "payload.deed.at";
+      // News of another place is of things that are not here, which this one cannot look for.
       const present = (id: string) =>
+        state.place !== undefined ||
         state.entities.some((entity) => entity.objectId === id && entityIsActive(entity));
       if (!present(subjectId)) return "payload.subjectId";
       return placeId === undefined || present(placeId) ? undefined : "payload.placeId";

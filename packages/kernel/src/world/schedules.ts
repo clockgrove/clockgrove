@@ -88,6 +88,19 @@ export function decisionSchedule(
     catchUpClass: "exact",
   });
 }
+/** The queue's items for the actors of one place, as that place's own. */
+export function schedulesOfPlace(
+  schedules: ScheduleQueue<WorldScheduledPayload>,
+  state: WorldState,
+): ScheduleQueue<WorldScheduledPayload> {
+  const here = new Set<string>(state.entities.map(({ objectId }) => objectId));
+  return createScheduleQueue(
+    schedules
+      .filter(({ payload }) => here.has(payload.objectId))
+      .map((item) => ({ ...item, ownerPartitionId: state.partitionId })),
+  );
+}
+
 /** The `world.decision` items of a queue, in queue order: everything but remain-in-region dwells. */
 export function decisionsOf<T>(schedules: ScheduleQueue<T>): ScheduleQueue<T> {
   return schedules.filter((item) => !isDwellItem(item));

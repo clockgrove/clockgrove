@@ -27,6 +27,7 @@ import {
   type LifecycleSeasonalHook,
   type LifecycleState,
 } from "./lifecycle/lifecycle.js";
+import { validatePlaceDeclarations } from "./places.js";
 import type { PlotState, PlotsPolicy } from "./plots.js";
 import { validateWorldPromises } from "./promises.js";
 import {
@@ -115,13 +116,16 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "resourceAccess",
       "previewSeedStock",
       "surfaces",
+      "places",
     ],
   );
   version(rawPolicy, "policy");
   if (rawPolicy.boundaryExchanges !== undefined)
     validateBoundaryExchanges(rawPolicy.boundaryExchanges);
   if (rawPolicy.confrontations !== undefined) validateConfrontations(rawPolicy.confrontations);
+  if (rawPolicy.places !== undefined) validatePlaceDeclarations(rawPolicy.places);
   const policy: WorldBehaviorPolicy = {
+    ...(rawPolicy.places === undefined ? {} : { places: rawPolicy.places }),
     ...(rawPolicy.resourceAccess === undefined
       ? {}
       : {

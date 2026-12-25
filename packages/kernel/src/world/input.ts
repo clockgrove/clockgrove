@@ -49,6 +49,7 @@ import type {
   SemanticEventDraft,
 } from "../transition.js";
 import type { CharacterRoom } from "./character.js";
+import type { OtherRoom, PlaceCrossing } from "./places.js";
 
 export interface WorldCommandPayload {
   readonly schemaVersion: 1 | 2;
@@ -125,6 +126,10 @@ export interface WorldKernelInput
   readonly rooms?: readonly CharacterRoom[];
   /** Who and what goes along with a `character.go` beside what is inside them (`goingAlong`). */
   readonly along?: readonly ObjectId[];
+  /** The rooms of the world's other places, given to whoever may leave this one. */
+  readonly otherRooms?: readonly OtherRoom[];
+  /** The recorded departure a `place.arrive` or `place.return` answers. */
+  readonly crossing?: PlaceCrossing;
   /** What the kernel's containment does not say about things; absent means nothing to say. */
   readonly outOfReach?: OutOfReach;
 }

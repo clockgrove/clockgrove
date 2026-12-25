@@ -44,6 +44,8 @@ const characterPhrases: Readonly<Record<string, string>> = {
   "character.called": "{actor} calls out.",
   "character.left": "{actor} leaves.",
   "character.turned": "{actor} turns to {target}.",
+  "place.arrived": "{actor} arrives from another place.",
+  "place.returned": "{actor} is back.",
 };
 
 /** Supply the final detail level after applying the reader's privacy ceiling. */

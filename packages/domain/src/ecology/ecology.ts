@@ -485,6 +485,8 @@ export function settleArrivals(
 
 type EcologyPolicyHost = Readonly<{ environment?: EnvironmentPolicy; ecology?: EcologyPolicy }>;
 type EcologyStateHost = Readonly<{
+  /** In one place of a world, which lists its records by id: those who come and go keep no order. */
+  place?: unknown;
   simulationTime: SimTimeMs;
   ecology?: EcologyState;
   entities: readonly WorldEntity[];
@@ -617,7 +619,7 @@ export function ecologyPlaceDisagreement(
     let previous = -1;
     for (const [position, entry] of entries.entries()) {
       const at = index.get(entry.objectId);
-      if (at === undefined || at <= previous)
+      if (at === undefined || (state.place === undefined && at <= previous))
         return `state.ecology.${name}[${at ?? position}].objectId`;
       previous = at;
       const problem = (
