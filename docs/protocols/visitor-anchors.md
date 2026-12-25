@@ -348,7 +348,7 @@ retyping independently of authored physics. Opening and consuming record outcome
 without granting mobility rights. Broken or consumed objects cannot participate
 in further uses.
 
-When a use leaves a new or stronger mark or breaks the object, the condition
+When a use, a tear included, leaves a new or stronger mark or breaks the object, the condition
 records the public journal event as `damageEventId`. A weaker or equal mark,
 opening or consuming keeps the existing cause. Visitor look returns this ID
 beside the visible target's description. Pass it as `eventId` to
@@ -413,6 +413,14 @@ its first and last word. An amount is picked digit by digit, each member of a se
 no, and one thing out of several, such as what a sound is aimed at, by its place in a list that ends in
 none. The act's ordinary rules then judge the result. Words that leave a part out are refused with
 `no-effect` and a reason asking for it, as is an amount with more digits than the act could take.
+
+An attempt in words alone is kept as an id: its sentence waits in `media_writings` until it is
+settled, and the authority decision then records it. A sentence that becomes
+[writing on a brought thing](media-desk.md#writing-on-it-tearing-it-up-and-answering-it) is never
+recorded: the choice says only where in it the writing stands, and `<attempt>:act` is a
+`visitor.write` whose words are screened, kept and erased as a named one's. The id is made
+from the command ID and the words, so the same ID with other words is `command_id_reused`. The words'
+answers are recorded as word numbers alone.
 
 Words that fit nothing are refused with `no-effect` and up to four acts open now.
 Joining and withdrawing media are not on the list; [leaving](#leaving) is. A list too long for

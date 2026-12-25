@@ -73,13 +73,14 @@ REVOKE ALL ON FUNCTION clockgrove.media_desk_compared(text,text,text[],text[]) F
 GRANT EXECUTE ON FUNCTION clockgrove.media_desk_compared(text,text,text[],text[]) TO clockgrove_runtime;
 
 -- Takes up to `most` queued items to finish, of any world, or the one named: the next try comes after a
--- wait that grows from two minutes to a day. `held`: its words are still kept.
+-- wait that grows from two minutes to a day. The one named is an item, or the thing it became. `held`: its words are still kept.
 CREATE FUNCTION clockgrove.media_desk_gone_due(most integer, named text)
 RETURNS TABLE(tenant_id text, world_id text, item_id text, principal_id text, held boolean)
 LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH due AS (
     SELECT gone.tenant_id, gone.world_id, gone.item_id FROM clockgrove.media_desk_gone AS gone
-     WHERE gone.next_at <= statement_timestamp() AND (named IS NULL OR gone.item_id = named)
+     WHERE gone.next_at <= statement_timestamp() AND (named IS NULL OR gone.item_id = named
+       OR named = 'brought.' || left(encode(sha256(convert_to(gone.item_id, 'UTF8')), 'hex'), 32))
      ORDER BY gone.next_at LIMIT most FOR UPDATE SKIP LOCKED
   )
   UPDATE clockgrove.media_desk_gone AS gone SET tries = gone.tries + 1,
@@ -118,7 +119,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.forget_gone_media(text,text,text) TO clockg
 
 -- Where the thing a queued item became still stands: the places it was brought to, in timelines still
 -- running. An archived one takes no command: its reads leave the thing out (forgotten_on_archive). A
--- branch shows nothing its parent has withdrawn.
+-- branch shows nothing its parent has withdrawn. One that was torn up stays, broken (issue 1932).
 CREATE FUNCTION clockgrove.gone_media_places(t text, w text, item text)
 RETURNS TABLE(thing text, timeline_id text, space_id text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -130,6 +131,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
      AND NOT EXISTS (SELECT 1 FROM clockgrove.events AS out WHERE out.tenant_id = t AND out.world_id = w
        AND out.timeline_id = e.timeline_id AND out.event_type = 'visitor.withdrawn'
        AND out.payload ->> 'objectId' = e.payload ->> 'objectId')
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.events AS torn WHERE torn.tenant_id = t AND torn.world_id = w
+       AND torn.timeline_id = e.timeline_id AND torn.partition_id = e.partition_id AND torn.event_type = 'visitor.use'
+       AND torn.payload ->> 'use' = 'tear' AND torn.payload ->> 'targetId' = e.payload ->> 'objectId')
 $$;
 REVOKE ALL ON FUNCTION clockgrove.gone_media_places(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.gone_media_places(text,text,text) TO clockgrove_runtime;

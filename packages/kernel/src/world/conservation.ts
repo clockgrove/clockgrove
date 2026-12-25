@@ -107,6 +107,15 @@ export function addResourceQuantityChanges(
         total("water", -BigInt(event.payload.quantity));
         change(event.payload.fromObjectId, "water", -BigInt(event.payload.quantity));
         break;
+      case "plot.released":
+      case "claim.lapsed": {
+        const lost = "lost" in event.payload ? (event.payload.lost?.quantity ?? 0) : 0;
+        if (lost > 0 && "objectId" in event.payload) {
+          changes.totals.food! -= BigInt(lost);
+          change(event.payload.objectId as ObjectId, "food", -BigInt(lost));
+        }
+        break;
+      }
       case "resource.purchase-granted":
       case "resource.purchase-refunded": {
         const delta =

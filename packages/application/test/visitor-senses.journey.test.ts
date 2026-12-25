@@ -401,7 +401,7 @@ it("aims a sound at the option chosen when a way out is named as a resident's id
   const aimed = (which: string) => {
     const operands = operandsOf(sing, "sing", { a0_which: which });
     if (!("given" in operands)) throw new Error(JSON.stringify(operands));
-    const { says, payload, resident } = withOperands(sing, operands);
+    const { says, payload, resident } = withOperands(sing, operands, "sing");
     return { says, action: payload.action, resident };
   };
   expect(aimed("1")).toEqual({

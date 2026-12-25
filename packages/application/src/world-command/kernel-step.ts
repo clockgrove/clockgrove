@@ -304,10 +304,12 @@ export function runKernel(
       : run(committedInput);
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
-    const reason = describeTendingRefusal(behavior.policy, kernelCommand, {
-      path: String(path),
-      ...(check === undefined ? {} : { check: String(check) }),
-    });
+    const reason = describeTendingRefusal(
+      behavior.policy,
+      kernelCommand,
+      { path: String(path), ...(check === undefined ? {} : { check: String(check) }) },
+      state,
+    );
     return {
       outcome: "rejected",
       events: [],

@@ -2,7 +2,8 @@
 // test-seconds: 0
 // test-claim: An invitation list chosen from a player's words, or the taking back of every
 //   invitation, is written only while the invitations are the ones it was chosen on; one another
-//   owner changed since is refused and left as it is.
+//   owner changed since is refused and left as it is. Tending the place they own and stand in, and
+//   giving it up from anywhere, are offered to an owner's words and to nobody else's.
 
 import type { PrincipalId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
@@ -175,4 +176,23 @@ it("writes a chosen invitation list only on the invitations it was chosen on", a
         events: [],
         stableResult: { status: "refused", refusal: { code: "scene-changed" } },
       });
+});
+
+it("offers an owner's words tending where they stand and giving a place up", () => {
+  const offered = (personaId: string, standing: string) =>
+    commonsFamily
+      .offers({
+        act: { request: { authorityDecision: { inputs: { roles: ["builder"] } } } },
+        policy,
+        state: inviting([]),
+        people: [],
+        personaId,
+        spaceId: standing,
+      } as never)
+      .map(({ act }) => act)
+      .filter(({ kind }) => kind === "keep" || kind === "release");
+  const release = { kind: "release", spaceId: room };
+  expect(offered("ada", room)).toEqual([{ kind: "keep" }, release]);
+  expect(offered("ada", spaceId)).toEqual([release]);
+  expect(offered("bo", room)).toEqual([]);
 });

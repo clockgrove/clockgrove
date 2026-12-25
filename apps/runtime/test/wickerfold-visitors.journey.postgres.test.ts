@@ -172,6 +172,8 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
           food: 3,
           seeds: 4,
           fallow: false,
+          // 35 days after the helper's harvest, the last act to tend it.
+          claim: { lapsesAt: String(13 * HOUR + 35 * 24 * HOUR), tending: expect.any(Array) },
         },
         sources: [
           { id: "wick.barrel-lane", name: expect.any(String), water: expect.any(Number) },

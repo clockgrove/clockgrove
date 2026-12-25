@@ -37,7 +37,9 @@ import {
   readsPossessions,
   recordMetric,
   stateRowChanges,
+  VISITOR_REPLY,
   VISITOR_WITHDRAW,
+  VISITOR_WRITE,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId, EventEnvelope } from "@clockgrove/contracts";
@@ -545,7 +547,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const caller = callerOf(request);
     if (isVisitorCommand(request.command.type) && caller === undefined) return alone();
     // A withdrawal is rare and reads what no act before it left in memory, which is read afresh after.
-    if (request.command.type === VISITOR_WITHDRAW) return alone();
+    // So are writing on a thing and answering one.
+    if (READ_AFRESH.has(request.command.type)) return alone();
     const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
     const { principalId, worldMembershipId, personaId } = request.command.attribution;
@@ -1601,6 +1604,9 @@ function rollbackWatching(
   };
 }
 
+/** Rare acts that read of the journal what a place keeps no memory of. */
+const READ_AFRESH: ReadonlySet<string> = new Set([VISITOR_REPLY, VISITOR_WITHDRAW, VISITOR_WRITE]);
+
 /** SQLSTATE 42883, undefined_function. */
 const UNDEFINED_FUNCTION = "42883";
 /** How many recent batch sizes a journal keeps; its counters keep the totals. */
@@ -1956,13 +1962,14 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
 }
 
 /**
- * The earliest deadline among the state's processes and promises: what PostgreSQL derives from the
- * stored document as `partition_states.next_process_due_at` (`clockgrove.world_process_deadline`).
+ * The earliest deadline among the state's processes, promises and claims: what PostgreSQL derives
+ * from the stored document as `partition_states.next_process_due_at` (`clockgrove.world_process_deadline`).
  */
-function processDeadline({ processes, promises }: LivePartition["head"]): bigint | null {
+function processDeadline({ processes, promises, claims }: LivePartition["head"]): bigint | null {
   return leastDue([
     ...(processes ?? []).map(({ nextAt }) => nextAt),
     ...(promises ?? []).map(({ deadline }) => deadline),
+    ...(claims ?? []).map(({ deadline }) => deadline),
   ]);
 }
 
