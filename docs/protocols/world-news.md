@@ -26,10 +26,9 @@ A world offers a kind only where its rules let that happen while the player is a
 | `turn` | It is your turn. | A game waits for whose go it is. |
 | `skip` | The others wait for your word to skip ahead. | Time skips on every player's word. |
 | `friend` | Someone you share the world with did something. | Its pack admits more than one player, and it was not started for one person. |
-| `claim` | A place you claimed is about to lapse. | Untended claims end. |
+| `claim` | A place you claimed is about to lapse. | Its pack says when an untended [claim](../../packages/domain/docs/claims.md) lapses. |
 
-Turns, skips and lapsing claims are not in the shared runtime yet, so no world offers those three
-today. Each rule, when it lands, sets its field in `worldNewsRules`.
+Turns and skips are not in the shared runtime yet, so no world offers those two today. Each rule, when it lands, sets its field in `worldNewsRules`.
 
 ## Where it is kept
 

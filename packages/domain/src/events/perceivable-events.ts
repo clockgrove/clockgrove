@@ -5,6 +5,7 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "containment.removed",
   "containment.transferred",
   "movement.completed",
+  "claim.lapsed",
   "lifecycle.died",
   "movement.interrupted",
   "movement.region-entered",

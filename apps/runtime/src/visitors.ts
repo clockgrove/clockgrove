@@ -24,6 +24,13 @@ export function visitorPolicyOf(policies: readonly unknown[]) {
   return policy === undefined ? undefined : parseVisitorPolicy(policy);
 }
 
+/** The world's behavior policy among its installed `policies`. */
+export function behaviorPolicyOf(policies: readonly unknown[]): WorldBehaviorPolicy | undefined {
+  return (policies as readonly { type?: unknown; policy?: WorldBehaviorPolicy }[]).find(
+    (value) => value?.type === BEHAVIOR_POLICY_TYPE,
+  )?.policy;
+}
+
 /** The media kinds the world's visitor policy allows; none without a policy or a declaration. */
 export function allowedMediaOf(policies: readonly unknown[]): readonly MediaKind[] {
   return visitorPolicyOf(policies)?.allowedMedia ?? [];

@@ -71,7 +71,21 @@ import {
   validateExchanges,
   withoutExchangesOf,
 } from "./characters.js";
-import { type CommonsState, validateCommonsState } from "./commons.js";
+import {
+  claimOn,
+  endedClaims,
+  tendedClaims,
+  validateWorldClaims,
+  type WorldClaim,
+  withClaims,
+} from "./claims.js";
+import {
+  type CommonsStanding,
+  type CommonsState,
+  createEmptyCommons,
+  endCommonsClaim,
+  validateCommonsState,
+} from "./commons.js";
 import {
   type ContainmentState,
   containmentSchema,
@@ -146,7 +160,9 @@ import {
 } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import {
+  endPlotClaim,
   type PlotEventData,
+  type PlotStanding,
   type PlotState,
   type PlotsPolicy,
   validatePlotState,
@@ -398,6 +414,8 @@ export interface WorldState {
   readonly boundaryExchanges?: readonly BoundaryExchangeState[];
   /** Present exactly when the policy declares `plots`, in policy order. */
   readonly plots?: readonly PlotState[];
+  /** Claims on plots and commons spaces under a pack's lapse rule; absent when there are none. */
+  readonly claims?: readonly WorldClaim[];
   /** Open trade offers in id order; present exactly when the policy declares `trading`. */
   readonly trades?: readonly TradeOffer[];
   /** Visitor commons facts applied so far; absent until the first fact. */
@@ -881,6 +899,7 @@ export function validateWorldState(state: WorldState): void {
   if (Object.hasOwn(state, "boundaryExchanges"))
     validateOwnedPart(state.boundaryExchanges, validateBoundaryExchangeState);
   if (Object.hasOwn(state, "plots")) validateOwnedPart(state.plots, validatePlotState);
+  if (Object.hasOwn(state, "claims")) validateOwnedPart(state.claims, validateWorldClaims);
   if (Object.hasOwn(state, "trades")) validateOwnedPart(state.trades, validateTradeState);
   if (Object.hasOwn(state, "commons")) validateOwnedPart(state.commons, validateStateCommons);
   if (Object.hasOwn(state, "processes"))
@@ -1205,6 +1224,14 @@ const STATE_PARTS: Partial<Record<keyof WorldState, StatePart>> = {
     64,
   ),
   plots: statePart(validatePlotState, (r: PlotState) => r.plotId, 64),
+  claims: statePart(
+    // The records that changed: none, when a claim only ended.
+    (changed) => {
+      if (!Array.isArray(changed) || changed.length > 0) validateWorldClaims(changed);
+    },
+    (r: WorldClaim) => `${r.place}\u0000${r.id}`,
+    Number.POSITIVE_INFINITY,
+  ),
   trades: statePart(validateTradeState, (r: TradeOffer) => r.tradeId, MAX_OPEN_TRADES),
   processes: statePart(validateWorldProcessState, (r: WorldProcessState) => r.processId, 64),
   surfaces: statePart(
@@ -1324,7 +1351,6 @@ const FIXED_KEYS = [
   "partitionId",
   "spatialFrames",
   "anchorGraphs",
-  "commons",
   "scriptedCognition",
 ] as const satisfies readonly (keyof WorldState)[];
 const CHANGED_KEYS: ReadonlySet<string> = new Set<keyof WorldState>([
@@ -1338,6 +1364,7 @@ const CHANGED_KEYS: ReadonlySet<string> = new Set<keyof WorldState>([
   "spatialRegions",
   "entities",
   "environment",
+  "commons",
   ...(Object.keys(STATE_PARTS) as (keyof WorldState)[]),
 ]);
 
@@ -1351,6 +1378,7 @@ function validateChange(before: WorldState, next: WorldState, changes: EntityCha
     requireBasisPoints(next.weather.rainIntensity, "state.weather.rainIntensity");
   if (next.environment !== before.environment)
     validateOwnedPart(next.environment, validateEnvironmentState);
+  if (next.commons !== before.commons) validateOwnedPart(next.commons, validateStateCommons);
   if (next.promises !== before.promises || next.simulationTime !== before.simulationTime) {
     const held = new Set(before.promises);
     const added = (next.promises ?? []).filter((promise) => !held.has(promise));
@@ -1363,7 +1391,9 @@ function validateChange(before: WorldState, next: WorldState, changes: EntityCha
     validatePromisesAt(next.promises ?? [], next.simulationTime);
   }
   for (const [key, part] of Object.entries(STATE_PARTS) as [keyof WorldState, StatePart][])
-    if (next[key] !== before[key]) validateChangedPart(before[key], next[key], part);
+    if (next[key] !== before[key] && Object.hasOwn(next, key))
+      validateChangedPart(before[key], next[key], part);
+  if (next.claims?.length === 0) validateWorldClaims(next.claims);
   if (next.structuralRelationships !== before.structuralRelationships) {
     const held = new Set(before.structuralRelationships);
     const rows = next.structuralRelationships ?? [];
@@ -1444,8 +1474,10 @@ function nextWorldState(before: WorldState, candidate: WorldState): WorldState {
         !CHANGED_KEYS.has(key) &&
         copied[key as keyof WorldState] !== before[key as keyof WorldState],
     ) ||
-    // The last exchange to end takes its field with it.
-    Object.keys(before).some((key) => key !== "exchanges" && !Object.hasOwn(copied, key))
+    // The last exchange to end, and the last claim, take their field with them.
+    Object.keys(before).some(
+      (key) => key !== "exchanges" && key !== "claims" && !Object.hasOwn(copied, key),
+    )
   )
     return createWorldState(copied);
   const { changes } = own;
@@ -1865,6 +1897,67 @@ export function reducePlaceEvent(
       const plots = state.plots!.map((entry) => (entry === cursor ? { ...entry, grants } : entry));
       validatePlotState(plots);
       return nextWorldState(state, { ...advanced, plots });
+    }
+    case "plot.claimed": {
+      const { plotId, actorId } = event.payload;
+      const cursor = state.plots?.find((entry) => entry.plotId === plotId);
+      requireEntity(state, actorId);
+      if (cursor === undefined || cursor.holderPersonaId || cursor.holderActorId)
+        throw new DomainValidationError("event.plotId", "invalid plot claim");
+      const plots = state.plots!.map((entry) =>
+        entry === cursor ? { ...entry, holderActorId: actorId } : entry,
+      );
+      validatePlotState(plots);
+      return nextWorldState(state, { ...advanced, plots });
+    }
+    case "claim.tended": {
+      const { plotId, actorId, act, ...term } = event.payload;
+      if (state.plots?.some((entry) => entry.plotId === plotId) !== true)
+        throw new DomainValidationError("event.plotId", "invalid tended claim");
+      const tended = { tendedAt: event.simulationTime, tendedBy: actorId, act };
+      return nextWorldState(
+        state,
+        withClaims(
+          advanced,
+          tendedClaims(state.claims, { place: "plot", id: plotId, ...tended }, term),
+        ),
+      );
+    }
+    case "plot.released":
+    case "claim.lapsed": {
+      const payload = event.payload;
+      if (event.type === "claim.lapsed") {
+        const lapsed = event.payload;
+        const id = lapsed.place === "plot" ? lapsed.plotId : lapsed.spaceId;
+        const claim = claimOn(state, lapsed.place, id);
+        if (
+          claim === undefined ||
+          claim.deadline > event.simulationTime ||
+          claim.tendedAt !== lapsed.tendedAt ||
+          claim.tendedBy !== lapsed.tendedBy ||
+          claim.act !== lapsed.act
+        )
+          throw new DomainValidationError("event.payload", "only an untended claim lapses");
+        if (lapsed.place === "space")
+          return nextWorldState(state, {
+            ...withClaims(advanced, endedClaims(state.claims, "space", id)),
+            commons: endCommonsClaim(
+              state.commons ?? createEmptyCommons(),
+              id,
+              lapsed.standing as CommonsStanding,
+            ),
+          });
+      }
+      const { plotId, objectId, standing, lost } = payload as Extract<
+        typeof payload,
+        { plotId: string }
+      >;
+      const food = findEntity(state.entities, objectId)?.resource?.quantity;
+      if ((lost?.quantity ?? 0) !== (standing === "restarts" ? (food ?? 0) : 0))
+        throw new DomainValidationError("event.lost", "a restarted crop loses all its food");
+      const ended = endPlotClaim(advanced, plotId, objectId, standing as PlotStanding);
+      validatePlotState(ended.plots);
+      return nextWorldState(state, ended);
     }
     case "plot.watered": {
       const payload = event.payload;

@@ -26,6 +26,7 @@ import {
   PERCEPTION_EVENT_VERSION,
   perceptionStateAtEvent,
   resolveAudience,
+  resolveVisitorSpeechAudience,
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
 import {
@@ -380,6 +381,29 @@ export function perceiveWorldEvent(
 } {
   const perceptions: RecordedPerception[] = [];
   const formed: PerceivedEpisode[] = [];
+  const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
+  if (lapsed?.type === "claim.lapsed" && lapsed.payload.place === "space") {
+    // A lapsed room is no object: whoever is in it with full sight of its origin perceives it.
+    const { spaceId } = lapsed.payload;
+    const observers = [
+      ...resolveVisitorSpeechAudience(state, spaceId, "claim", "sight", policy.policy),
+    ].map((observerId) => ({
+      observerId,
+      modality: "sight" as const,
+      reasonCode: "space-contents" as const,
+    }));
+    return perceiveRecordedSpeech(
+      state,
+      {
+        type: lapsed.type,
+        eventId: source.eventId,
+        commandId: source.commandId,
+        spaceId,
+        observers,
+      },
+      policy,
+    );
+  }
   const input = perceptionInputOf(state, source, policy);
   const [first] = done;
   const { shelterVisit } = input;

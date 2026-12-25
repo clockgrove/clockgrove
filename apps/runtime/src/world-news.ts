@@ -20,7 +20,7 @@ import {
   parseNewsChange,
 } from "./private-game-news.js";
 import type { RuntimeScope } from "./types.js";
-import { visitorPolicyOf } from "./visitors.js";
+import { behaviorPolicyOf, visitorPolicyOf } from "./visitors.js";
 import { worldAuthorization } from "./world-commands.js";
 import {
   offeredWorldNews,
@@ -31,12 +31,16 @@ import {
 
 /**
  * The rules of the world `policies` are installed in; `forOne`, it was started for its keeper alone.
- * Turns, skips and lapsing claims are not built in the living path yet, so no pack has them.
+ * Turns and skips are not built in the living path yet, so no pack has them.
  */
 export function worldNewsRules(policies: readonly unknown[], forOne: boolean): WorldNewsRules {
   const policy = visitorPolicyOf(policies);
   return {
     others: policy !== undefined && !forOne && (policy.maximumPlayers ?? Infinity) > 1,
+    lapses:
+      policy !== undefined &&
+      (policy.commons?.claims?.lapse ?? behaviorPolicyOf(policies)?.plots?.claims?.lapse) !==
+        undefined,
   };
 }
 

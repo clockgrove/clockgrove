@@ -50,6 +50,7 @@ export type BirthSectionName =
   | "surfaces"
   | "structuralRelationships"
   | "plots"
+  | "claims"
   | "trades";
 export type BirthElementKind = "frame" | "region" | "anchor-graph" | "entity";
 
@@ -133,6 +134,7 @@ const STATE_KEYS: ReadonlySet<string> = new Set([
   "surfaces",
   "structuralRelationships",
   "plots",
+  "claims",
   "trades",
   "wellbeing",
   "lifecycle",
@@ -153,6 +155,7 @@ const SECTIONS: readonly BirthSectionName[] = [
   "surfaces",
   "structuralRelationships",
   "plots",
+  "claims",
   "trades",
 ];
 

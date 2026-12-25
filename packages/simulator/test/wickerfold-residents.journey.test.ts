@@ -76,6 +76,12 @@ it("lives a day of work the same by hours as in one go, each act caused by its d
     "12.2 plot.planted",
     "16.0 resource.transferred 1",
   ]);
+  // Her work keeps her own claim: it lapses from her last act on the plot, not from the world's birth.
+  const { claims } = whole.finalState;
+  expect(claims!.find(({ id }) => id === "wick.plot-bettany")).toMatchObject({
+    tendedBy: "wick.bettany",
+    act: "plant",
+  });
   // The recorded choice names the act it caused, and the act names that choice as its cause.
   const links = new Set(
     (

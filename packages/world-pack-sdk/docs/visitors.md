@@ -358,12 +358,15 @@ An entity that is a character may have a `manner`: how it answers visitors
 
 An optional `commons` record lets guests share a world. Builders claim spaces and
 build rooms on empty lots. Residents make objects from shared materials and vote
-on shared settings. Omit the record and nothing changes. Every field is required.
+on shared settings. Omit the record and nothing changes. Every field but `claims` is required.
 
 - `builderRoles` lists one or more distinct roles. Builders may claim, build,
   describe, share and set access.
 - `residentRoles` lists one or more distinct roles. Residents may make and name
   objects, raise proposals and vote.
+- `claims`, optional, is `{standing, lapse?}` ([claims](../../domain/docs/claims.md)): `stays` or
+  `clears` for a room given up, and when an untended claim lapses. Its `tending` acts are `access`,
+  `build`, `describe`, `keep`, `make` and `share`.
 - `claimable` lists distinct visitor spaces a builder may claim. It may be empty.
 - `lots` lists one or more distinct visitor spaces held empty for building. A lot
   needs a `denyEntry`, has no exits, and no listed space has an exit to it. A

@@ -112,6 +112,7 @@ import { createWellbeingSystem } from "../systems/wellbeing/index.js";
 import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
 import { beliefActAt } from "./belief-acts.js";
 import { FIRST_DUE_CHECK, PASSED_TIME_CHECK, PASSED_TIME_VERSION } from "./checks.js";
+import { claimLapse } from "./claims.js";
 import { runContainmentCommand } from "./containment.js";
 import {
   ecologyHolders,
@@ -470,6 +471,21 @@ export function runWorld(
       for (const { type, payload } of brokenOff) emit(event(type, promise.deadline, payload));
       emit(event("social.promise-kept", promise.deadline, promise));
       shelterChanged = true;
+    }
+    return true;
+  }
+  /** Ends the claims nobody tended in time; a crop that restarts is settled first. */
+  function fireClaims(at: SimTimeMs): boolean {
+    for (const claim of current().claims ?? []) {
+      if (claim.deadline > at) continue;
+      if (context.eventCount() + 2 > payload.maxEvents) {
+        if (context.eventCount() === 0) invalid("payload.maxEvents");
+        return false;
+      }
+      const lapsed = claimLapse(current(), policy, claim);
+      if (lapsed.place === "plot" && lapsed.standing === "restarts")
+        integratePlant(lapsed.objectId, at);
+      emit(event("claim.lapsed", at, lapsed));
     }
     return true;
   }
@@ -2086,13 +2102,11 @@ export function runWorld(
             : earliest,
         undefined,
       );
-      const promiseTime = current().promises?.reduce<SimTimeMs | undefined>(
-        (earliest, promise) =>
-          promise.deadline <= target && (earliest === undefined || promise.deadline < earliest)
-            ? promise.deadline
-            : earliest,
-        undefined,
-      );
+      // Promises expire and untended claims lapse at their own deadlines.
+      let deadlineTime: SimTimeMs | undefined;
+      for (const { deadline } of [...(current().promises ?? []), ...(current().claims ?? [])])
+        if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
+          deadlineTime = deadline;
       const surfaceDue =
         policy.surfaces === undefined || current().surfaces === undefined
           ? null
@@ -2105,9 +2119,9 @@ export function runWorld(
           ? surfaceTime
           : processTime;
       const heldTime =
-        promiseTime !== undefined &&
-        (physicalHeldTime === undefined || promiseTime < physicalHeldTime)
-          ? promiseTime
+        deadlineTime !== undefined &&
+        (physicalHeldTime === undefined || deadlineTime < physicalHeldTime)
+          ? deadlineTime
           : physicalHeldTime;
       const nextBarrier =
         heldTime !== undefined && (lifeTime === undefined || heldTime < lifeTime)
@@ -2240,13 +2254,20 @@ export function runWorld(
           ? undefined
           : schedules.find((candidate) => candidate.id === drain.dispatched?.scheduleId);
       if (item === undefined) {
-        if (promiseTime !== undefined && drain.time === promiseTime) {
-          if (!firePromises(promiseTime)) {
+        if (deadlineTime !== undefined && drain.time === deadlineTime) {
+          const held = current().claims;
+          const fired = firePromises(deadlineTime) && fireClaims(deadlineTime);
+          if (current().claims !== held) {
+            // A crop may have restarted: its growth, and what others chose of its food, changed.
+            redecideImpossible(deadlineTime);
+            engine = run = buildRun();
+          }
+          if (!fired) {
             complete = false;
             break;
           }
           if (shelterChanged) {
-            redecideImpossible(promiseTime);
+            redecideImpossible(deadlineTime);
             engine = run = buildRun();
             shelterChanged = false;
           }

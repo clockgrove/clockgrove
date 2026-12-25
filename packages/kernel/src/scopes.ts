@@ -103,19 +103,38 @@ const goingBy = (input: WorldKernelInput, through: unknown, most?: number): read
         .flatMap(taskThings);
 
 /**
+ * What ends with the claims that lapse by `through`, at most the first `most` in the order they do: a
+ * room that would clear is read whole, since one something lies in stays. A plot's crop, which may
+ * start again, is among what time alone changes, and the rest of a claim is in the header.
+ */
+const lapsingBy = (input: WorldKernelInput, through: unknown, most?: number): readonly string[] =>
+  typeof through !== "bigint"
+    ? []
+    : (headerOf(input).claims ?? [])
+        .filter(({ deadline }) => deadline <= through)
+        .sort(
+          (left, right) =>
+            Number(left.deadline > right.deadline) - Number(left.deadline < right.deadline),
+        )
+        .slice(0, most)
+        .flatMap(({ place, id, standing }) =>
+          place === "space" && standing === "clears" ? [id] : [],
+        );
+
+/**
  * A walk or a passage: the mover's room, and what time changes while they are on their way, which is
  * at most one decision interval (`movement.passed-time`).
  */
 export const movingScope: Scope = (payload, input) => {
   const { simulationTime } = headerOf(input);
+  const through =
+    simulationTime === undefined
+      ? undefined
+      : simulationTime + input.pack.pack.policy.decisionIntervalMs;
   return {
     ...thingsScope("objectId", "portalId")(payload, input),
-    named: goingBy(
-      input,
-      simulationTime === undefined
-        ? undefined
-        : simulationTime + input.pack.pack.policy.decisionIntervalMs,
-    ),
+    named: goingBy(input, through),
+    spaces: lapsingBy(input, through),
     timed: true,
   };
 };
@@ -181,13 +200,14 @@ export const dueChoiceScope: Scope = (payload, input) => {
   return {
     ...choiceOf(payload, input, strings([item?.payload?.objectId])),
     named: goingBy(input, item?.dueAt),
+    spaces: lapsingBy(input, item?.dueAt),
   };
 };
 
 /**
  * Time passing to `targetTime`: what time alone changes, and the room of each actor whose decision
  * falls due on the way, in the order they are dispatched and no more than the step may decide, and
- * whoever goes as they promised, no more than the step may tell of. A room only an event on the way
+ * whoever goes as they promised and each room whose claim lapses, no more than the step may tell of. A room only an event on the way
  * leads to is read when it does.
  */
 export const passingScope: Scope = (payload, input) => {
@@ -211,6 +231,7 @@ export const passingScope: Scope = (payload, input) => {
   return {
     things: due,
     named: goingBy(input, target, maxEvents),
+    spaces: lapsingBy(input, target, maxEvents),
     timed: true,
     ...soughtBy(input, due),
   };
