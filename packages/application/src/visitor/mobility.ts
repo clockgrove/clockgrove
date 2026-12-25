@@ -34,6 +34,7 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { causedEvents } from "./causing.js";
+import { deedsOfMove, perceivingDeeds, type RecordedDeed } from "./deeds.js";
 import { VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
 
@@ -82,6 +83,8 @@ export interface MobilityPayload {
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
+  /** What it did to what is another's, when residents could perceive that. */
+  readonly deeds?: readonly RecordedDeed[];
   readonly witnesses: readonly ObjectId[];
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
@@ -277,12 +280,15 @@ export function refusedMovement(
 
 /** Moves one thing within the visitor's room and records it. */
 export function moveThing(act: VisitorAct, held: Held, action: LocalAction): WorldCommandAppend {
-  const movement = movePossessions(act, held, action);
-  if (!movement.ok) return refusedMovement(movement);
-  return act.append(VISITOR_TRANSITION, null, {
+  const moved = movePossessions(act, held, action);
+  if (!moved.ok) return refusedMovement(moved);
+  const deeds = deedsOfMove(act, held, action);
+  const movement = deeds.length ? { ...moved, payload: { ...moved.payload, deeds } } : moved;
+  const append = act.append(VISITOR_TRANSITION, null, {
     movement,
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
   });
+  return perceivingDeeds(act, append, movement.next);
 }
 
 /** Apply only the recorded physical effects. Who holds the thing is one of the event's facts. */

@@ -237,7 +237,7 @@ Start or replace the path at simulation time `startedAt`. Interpolate each leg l
 
 Activities are `{objectId, action, atTarget?}`. Selected kinds: `stay`, `seek-food`, `seek-water`,
 `seek-shelter`, `rest`, `groom`, `play`, `investigate`, `leave-den`, `return-den`,
-`look-for`, `take-thing`, `put-thing`. Inspector actions share this vocabulary.
+`look-for`, `take-thing`, `put-thing`, [work](../../packages/domain/docs/work.md) kinds. Inspector actions share this vocabulary.
 `atTarget: true` means standing at the target; targets remain unnamed.
 
 Worlds omit empty `routes`, `movements` and `activities`. Clients treat empty arrays as absent.
@@ -706,4 +706,4 @@ SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAway
 
 [Ecology](ecology-observation.md); [Settings](settings.md) (`presents`/`forms`).
 
-[word-budget]: # (4720)
+[word-budget]: # (4722)

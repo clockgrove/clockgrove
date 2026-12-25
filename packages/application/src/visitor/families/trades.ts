@@ -9,6 +9,7 @@ import {
   applyVisitorTradeFact,
   decideVisitorTrade,
   heldAmounts,
+  resolveVisitorParty,
   type VisitorTradeAction,
   visitorGoods,
 } from "@clockgrove/kernel";
@@ -45,7 +46,10 @@ function tradeField(field: string, value: unknown): boolean {
   return typeof value === "string";
 }
 
-/** Judges a trade by the plot, hands and roles of the visitor whose act it is. */
+/**
+ * Judges a trade by the plot, hands and roles of the visitor whose act it is, naming a grower by the
+ * handle they know it by.
+ */
 function decideTrade(act: VisitorAct, action: VisitorTradeAction) {
   const { personaId, spaceId, current, state } = act;
   const visitor = {
@@ -54,6 +58,7 @@ function decideTrade(act: VisitorAct, action: VisitorTradeAction) {
     current,
     policy: handsMap(act.installed),
     roles: act.request.authorityDecision.inputs.roles,
+    partyOf: (operand: string) => resolveVisitorParty(act.policy, current, act, operand),
   };
   return decideVisitorTrade(act.behavior.policy, state, visitor, action);
 }
@@ -73,7 +78,10 @@ export const tradesFamily: VisitorFamily<"trades"> = {
   },
   offers({ act, behavior, state, things, people, personaId }) {
     if (!behavior.trading || !state.trades) return [];
-    const names = new Map([...things, ...people].map(({ id, name }) => [id, name]));
+    const names = new Map([
+      ...things.map(({ objectId, name }) => [String(objectId), name] as const),
+      ...people.map(({ id, name }) => [id, name] as const),
+    ]);
     const open = (action: VisitorTradeAction, says: string) =>
       decideTrade(act, action).ok ? [offer(action, says, VISITOR_COMMONS, { action })] : [];
     const declared = (kind: string | undefined) => amountKind(behavior, kind);
@@ -97,10 +105,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
       return state.entities.find(({ objectId }) => objectId === holder?.objectId)?.resource
         ?.quantity;
     };
-    const partners = [
-      ...things.filter(({ id, objectId, entity }) => entity.needs && id === String(objectId)),
-      ...people,
-    ];
+    const partners = [...things.filter(({ entity }) => entity.needs), ...people];
     return [
       ...partners.flatMap(({ id, name }) =>
         goodsOf(personaId).flatMap((give) => {
@@ -146,14 +151,16 @@ export const tradesFamily: VisitorFamily<"trades"> = {
         }),
       ),
       ...state.trades.flatMap((trade) => {
-        if (!isVisitorTradeOffer(trade)) return [];
         const { tradeId, give, want } = trade;
         const goods = [give, want]
           .map(({ kind, quantity }) => `${quantity} ${unitsOf(kind, quantity)}`)
           .join(" for ");
-        if (trade.personaId === personaId)
+        const byVisitor = isVisitorTradeOffer(trade);
+        if (byVisitor && trade.personaId === personaId)
           return open({ kind: "trade-withdraw", tradeId }, `withdraw your offer of ${goods}`);
-        const from = names.get(trade.personaId) ?? "another visitor";
+        const from = byVisitor
+          ? (names.get(trade.personaId) ?? "another visitor")
+          : (names.get(trade.actorId) ?? "a grower");
         return [
           ...open({ kind: "trade-accept", tradeId }, `accept the offer of ${goods} from ${from}`),
           ...open({ kind: "trade-decline", tradeId }, `decline the offer of ${goods} from ${from}`),

@@ -5,6 +5,7 @@ import {
   type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
+  type ContainmentPayload,
   type CrossingRecord,
   classifyRainChange,
   createWorldState,
@@ -16,6 +17,7 @@ import {
   expectedCrossings,
   isBeliefAct,
   isRegionCrossing,
+  isWorkAction,
   lifecycleForKind,
   lostWith,
   type MovementRecord,
@@ -44,6 +46,7 @@ import {
   type WorldNeeds,
   type WorldState,
   withContents,
+  workResident,
   worldEventVersion,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
@@ -102,10 +105,12 @@ import {
   utilityAnswerAt,
 } from "../systems/utility/live.js";
 import { isProtectiveFamilyRefuge, rainProtectionOf } from "../systems/utility/score.js";
+import type { WorkCommand } from "../systems/utility/work.js";
 import { createWellbeingSystem } from "../systems/wellbeing/index.js";
 import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
 import { beliefActAt } from "./belief-acts.js";
 import { FIRST_DUE_CHECK, PASSED_TIME_CHECK, PASSED_TIME_VERSION } from "./checks.js";
+import { runContainmentCommand } from "./containment.js";
 import {
   ecologyHolders,
   ecologyRunOptions,
@@ -123,18 +128,20 @@ import type {
   WorldContext,
   WorldContinuation,
   WorldHandlerExtra,
+  WorldKernelInput,
   WorldRunSpec,
   WorldScheduledPayload,
   WorldScheduleMutation,
 } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { executeWorldKernel } from "./nested.js";
-import { processCommandId, processWorldIdentity } from "./processes.js";
+import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
 import { coverChanges, leavesStart, shelterAt, startLocation, walkLocationAt } from "./shelter.js";
 import { surfaceChecked } from "./surfaces.js";
 import { active, livingActorsOf } from "./things.js";
+import { MAX_WORK_EVENTS } from "./work.js";
 
 export function runWorld(
   context: WorldContext,
@@ -766,6 +773,7 @@ export function runWorld(
     const resource = target.resource;
     if (
       !ROUTINE_REPERTOIRE_KINDS.some((kind) => kind === selectedKind) &&
+      !isWorkAction(selectedKind) &&
       resource !== undefined &&
       (resource.kind === "food" || resource.kind === "water")
     ) {
@@ -1172,6 +1180,34 @@ export function runWorld(
             : 1),
       0,
     );
+  /**
+   * A resident's act: the ordinary command, from the state its decision left, under every
+   * precondition a caller's command meets, caused by the decision. False when one refuses it.
+   */
+  function performWork(actorId: ObjectId, command: WorkCommand, commandId: string): boolean {
+    const state = current();
+    const caused = {
+      ...(attribution.principalId === undefined ? {} : { principalId: attribution.principalId }),
+      effectiveActorId: actorId,
+      causalRootActionId: attribution.causalRootActionId,
+      immediateCauseId: commandId,
+      authorityDecisionId: attribution.authorityDecisionId,
+    };
+    if (commandRefusal(policy, state, command.type, command.payload, caused) !== undefined)
+      return false;
+    runContainmentCommand(
+      {
+        ...context,
+        state,
+        input: { ...input, attribution: caused, schedules: [] } as unknown as WorldKernelInput,
+        workingState: current,
+        emit,
+      },
+      command.type,
+      command.payload as unknown as ContainmentPayload,
+    );
+    return true;
+  }
   function executePlan(objectId: string, plan: DecisionPlan, t: SimTimeMs): void {
     const planId = `plan:${objectId}@${t}`;
     for (const step of plan.steps) {
@@ -2229,7 +2265,8 @@ export function runWorld(
         (entity) => entity.objectId === item.payload.objectId,
       );
       if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
-      needRoom(dueActor.spaceId, true);
+      const resident = workResident(policy, dueActor.objectId) !== undefined;
+      needRoom(dueActor.spaceId, !resident);
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
       let scoringState = view;
@@ -2265,12 +2302,13 @@ export function runWorld(
           view,
           viewActor,
           trial.trace.selectedAction,
-          trial.target,
+          trial.work?.inPlace ? undefined : trial.target,
           viewActor.selectedAction,
           item.dueAt,
           commandId,
         );
         if (
+          trial.work?.inPlace !== true &&
           stepEvents(trialPlan.steps) === 0 &&
           sameAction(trial.trace.selectedAction, viewActor.selectedAction)
         )
@@ -2280,9 +2318,10 @@ export function runWorld(
           });
         decisionSize =
           integrationEvents(dueActor, item.dueAt) +
-          pendingPlants(item.dueAt).length +
+          (resident ? 0 : pendingPlants(item.dueAt).length) +
           pendingWater(item.dueAt).length +
           1 +
+          (trial.work?.inPlace ? MAX_WORK_EVENTS : 0) +
           stepEvents(trialPlan.steps);
         for (const step of trialPlan.steps) {
           if (step.kind === "start" || step.kind === "replan")
@@ -2354,7 +2393,9 @@ export function runWorld(
         );
       } else {
         integrateActor(actor, item.dueAt);
-        integratePlants(item.dueAt);
+        // A resident decides many times a day, and an act of its work settles its own plant.
+        if (resident) integrateWaters(item.dueAt);
+        else integratePlants(item.dueAt);
         const currentActor = currentActorOf(actor.objectId);
         const commandId = (drain.dispatched as ScheduledKernelInput).commandId;
         scoringState = current();
@@ -2381,17 +2422,23 @@ export function runWorld(
           current(),
           currentActor,
           scoring.trace.selectedAction,
-          scoring.target,
+          scoring.work?.inPlace ? undefined : scoring.target,
           currentActor.selectedAction,
           item.dueAt,
           commandId,
         );
         executePlan(actor.objectId, plan, item.dueAt);
+        const worked =
+          scoring.work?.inPlace === true &&
+          performWork(actor.objectId, scoring.work.command, commandId);
         decision = Object.freeze({
           ...scoring.trace,
-          outcomeLinks: Object.freeze([...plan.links]),
+          outcomeLinks: Object.freeze([
+            ...plan.links,
+            ...(worked ? [`work:${scoring.work!.command.type}:${commandId}`] : []),
+          ]),
         });
-        if (shelterChanged) {
+        if (shelterChanged || worked) {
           engine = run = buildRun();
           shelterChanged = false;
         } else refreshRun(engine, [actor.objectId]);

@@ -81,7 +81,7 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
   );
   for (const { personaId } of [reader, alice]) {
     const installed = { policy: { spaces: [], entities: [] } };
-    const read = { state, personaId, installed, resources: { resources: [] } };
+    const read = { state, personaId, installed, sight: {}, resources: { resources: [] } };
     const named = { ...read, personaName: (id: string) => id };
     expect(await readVisitorPlot({} as never, named as never, {})).toMatchObject({
       plot: null,

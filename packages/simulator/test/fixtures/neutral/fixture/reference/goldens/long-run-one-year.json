@@ -38,7 +38,7 @@
       "finalStateHash": "fb6f11e17e68ca75e9e22585e2623182e292e9dd0d11c95761907d0e70a74cc3",
       "name": "main",
       "parts": {
-        "cognition": "6c0783da889f4bf60a5cc37217d0853a1092d9dcae8e9754a67e0361ae884f84",
+        "cognition": "e6cb9fb574e74b708f9bea0732d2043c022667afd5e7d20303085697b8bd82a5",
         "commands": "621f3012f7610c54feda3751c35a4386040799e8647f6150d34f982ae3da5b7c",
         "decisions": "7b82e1ed181217a7489e5b47a74e6df337c9f82c393c5d2990688f04d508bcf4",
         "eventCounts": "60f8f28b8d268415895b90f3c6082777625ea2649cbf3dd8eb304808c3c43b03",
@@ -88,7 +88,7 @@
       }
     }
   ],
-  "sha256": "3ed6ea0109e157b31de734f96006997cbe3471e1d885ccfebf88bb61e23a3664",
+  "sha256": "d2a9c6eb1049a88eb63f9f472393ffd714d42df03f06605ec81ccfd37d10d274",
   "size": 399134,
   "version": 2
 }

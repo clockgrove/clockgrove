@@ -1,6 +1,7 @@
 import type { CommandId, SimTimeMs } from "@clockgrove/contracts";
 import {
   type ContainmentCommand,
+  type ContainmentCommandType,
   createWorldState,
   nextProcessTime,
   type WorldBehaviorPolicy,
@@ -42,19 +43,20 @@ function processEvent(
   return settled.ok ? ({ ...attempted, ...settled.change } as WorldSemanticEvent) : undefined;
 }
 
-function processRefusal(
+/** The first precondition a command inside the world's own time fails, if any. */
+export function commandRefusal(
   policy: WorldBehaviorPolicy,
   before: WorldState,
-  { command: { type, payload } }: WorldProcess,
-  attempted: WorldSemanticEvent,
-  event: WorldSemanticEvent | undefined,
+  type: ContainmentCommandType,
+  payload: unknown,
+  attribution?: { readonly effectiveActorId: string },
 ): Refusal | undefined {
   const world = worldKernel();
   if (!world.ok) return world.error;
   // The outer command already validates the pack archetypes; replay retains its physical state.
   const input = {
-    attribution: attempted.attribution,
     pack: { pack: { policy, archetypes: before.entities.map((entity) => entity.archetypeId) } },
+    attribution,
   } as unknown as WorldKernelInput;
   const command = { type, payload } as unknown as ContainmentCommand;
   const subject = { state: before, input, command, payload, versions: {} } as WorldPrecondition;
@@ -67,6 +69,18 @@ function processRefusal(
       return refusal("check-error", "precondition", name);
     }
   }
+  return undefined;
+}
+
+function processRefusal(
+  policy: WorldBehaviorPolicy,
+  before: WorldState,
+  { command: { type, payload } }: WorldProcess,
+  attempted: WorldSemanticEvent,
+  event: WorldSemanticEvent | undefined,
+): Refusal | undefined {
+  const refused = commandRefusal(policy, before, type, payload, attempted.attribution);
+  if (refused !== undefined) return refused;
   if (event === undefined) return refusal("handler-failed", "command");
   try {
     const after = reduceOnce(before, event);

@@ -32,6 +32,7 @@ import {
   reviseRelationship,
   type TeachingCandidate,
   type TeachingChoiceInput,
+  type TeachPayload,
   type TellPayload,
   type WorldKernelInput,
   type WorldPerceptionPolicy,
@@ -42,7 +43,7 @@ import { movementInput, mover, spatialFixture, startPayload, toPose } from "./sp
 const speaker = "elder";
 const learner = "young";
 const peer = "peer";
-const claim: TellPayload = {
+const claim: TellPayload & Pick<TeachPayload, "relation"> = {
   schemaVersion: 1,
   recipientId: learner,
   subjectId: "porch",

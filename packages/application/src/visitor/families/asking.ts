@@ -7,14 +7,14 @@ import {
   decideVisitorAction,
   hidesVisitorItems,
   isCharacter,
-  perceiveVisitorUse,
   resolveVisitorTarget,
   visitorDark,
   visitorItem,
   visitorItemById,
 } from "@clockgrove/kernel";
-import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
+import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents } from "../causing.js";
+import { deedOfUse, deedsOfMove, perceivingDeeds, perceivingUse } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import {
@@ -338,9 +338,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
     };
     const receipt = { answer: { characterId: asked.characterId, outcome: "done" } };
     if (decided.outcome === "used") {
+      const deed = deedOfUse(act, decided.transition, characterId);
       const append = act.append(
         VISITOR_USE,
-        { ...decided.transition, ...stamp },
+        { ...(deed && { deed }), ...decided.transition, ...stamp },
         {
           settlement: { ...settling(act), action: { kind: "ask", after: next } },
           changed: next,
@@ -350,15 +351,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
           },
         },
       );
-      const { targetId } = decided.transition;
-      return withPerceptions(act, append, next, (perceivers, options) =>
-        perceiveVisitorUse(
-          next,
-          { eventId: append.events[0]!.eventId, commandId, targetId, spaceId },
-          perceivers,
-          options,
-        ),
-      );
+      return perceivingUse(act, append, next);
     }
     const { action, possessions } = decided;
     const evidence = {
@@ -366,7 +359,14 @@ export const askingFamily: VisitorFamily<"asking"> = {
       objectIds: [...decided.objectIds],
       versions: decided.versions,
     };
+    // Taking something up is recorded as being given it, but it is the taking that others see.
+    const done =
+      named.asked.kind === "take"
+        ? ({ kind: "pickup", objectId: named.asked.objectId } as const)
+        : action;
+    const deeds = done.kind === "crossSpace" ? [] : deedsOfMove(act, held, done, characterId);
     const payload: MobilityPayload = {
+      ...(deeds.length > 0 && { deeds }),
       ...evidence,
       ...stamp,
       action,
@@ -384,10 +384,11 @@ export const askingFamily: VisitorFamily<"asking"> = {
       }),
       payload,
     });
-    return act.append(VISITOR_TRANSITION, null, {
+    const append = act.append(VISITOR_TRANSITION, null, {
       ...settled,
       settlement: { ...settling(act), action: { kind: "ask", after: settled.movement.next } },
       receipt,
     });
+    return perceivingDeeds(act, append, settled.movement.next);
   },
 };

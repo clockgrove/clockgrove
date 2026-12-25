@@ -344,6 +344,7 @@ BEGIN
         'surface.interacted',
         'surface.repaired',
         'time.advanced',
+        'trade.declined',
         'trade.offered',
         'trade.settled',
         'trade.withdrawn',

@@ -291,7 +291,13 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     command.type === "actor.policy-propose" ||
     // A grower answers an offer and withdraws its own only through its own proposal.
     command.type === "trade.accept" ||
-    command.type === "trade.withdraw"
+    command.type === "trade.decline" ||
+    command.type === "trade.withdraw" ||
+    // Nor does a member make a grower offer its goods to a visitor: that is the grower's own work.
+    (command.type === "trade.offer" &&
+      typeof command.payload === "object" &&
+      command.payload !== null &&
+      "toPersonaId" in command.payload)
   )
     throw new ContractDecodeError("command", "reserved for actor capability proposals");
   return {

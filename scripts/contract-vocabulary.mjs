@@ -392,6 +392,13 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       '"look-for"',
       '"take-thing"',
       '"put-thing"',
+      '"clear-plot"',
+      '"draw-water"',
+      '"harvest-plot"',
+      '"plant-plot"',
+      '"store-food"',
+      '"trade"',
+      '"water-plot"',
     ],
     POLICY_WHY_OUTCOMES: ["...SELECTION_ACTIONS", '"abstained"', '"invalidated"'],
   };

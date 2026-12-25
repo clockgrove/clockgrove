@@ -39,6 +39,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
   id: "putting",
   commands: [VISITOR_MOBILITY],
   events: [VISITOR_MOBILITY],
+  perceived: true,
   decode({ payload, installed }) {
     if (!installed.spaceDefinitions || !holdsOnly(payload, "action")) return undefined;
     const action = decodePutting(payload.action);

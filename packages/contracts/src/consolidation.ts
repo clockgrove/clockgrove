@@ -263,6 +263,8 @@ export interface ConsolidationManifest {
   /** Commitment to the system-only frozen actor wake decision evidence. */
   readonly wakeSelectionHash?: string;
   readonly maintenance?: {
+    /** The job's revisions carry `lastEvidence`; absent on a job frozen before they did. */
+    readonly keepsEvidence?: true;
     readonly policy: ConsolidationMaintenancePolicy;
     readonly sources: readonly {
       readonly eventId: string;

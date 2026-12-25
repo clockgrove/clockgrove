@@ -146,14 +146,16 @@ appends them by replay page.
 |---|---|
 | `beliefId` | `belief:` and the SHA-256 of canonical `[worldId, actorId, proposition]`. The same on every timeline. |
 | `provenance` | Its sources are the cited episode's perception and event |
-| `proposition` | `{subject, relation, object}`; `relation` is `relieves-hunger`, `relieves-thirst`, `shelters`, or [`is-at`](../../packages/kernel/docs/belief-acts.md) |
+| `proposition` | `{subject, relation, object}`; `relation` is `relieves-hunger`, `relieves-thirst`, `shelters`, [`is-at`](../../packages/kernel/docs/belief-acts.md) or a kind of [deed](../../packages/kernel/docs/deeds.md) |
+| `deed` | Present exactly for a deed: [what its holder knows of it](../../packages/kernel/docs/deeds.md#the-belief) |
 | `confidence` | Integer basis points, 0 to 10000 |
 | `status` | `active`, `weakened`, `contradicted`, `superseded` or `consolidated` |
 | `revision` | Integer from 1 |
 | `previousRevisionId` | `null` at revision 1, else the previous revision's event ID. A branch's first revision points at the parent's row it inherits. |
-| `episodeId` | The one episode that caused this revision |
+| `episodeId` | The episode that caused it |
 | `evidence` | `supports` or `contradicts` |
-| `simulationTime` | When it was revised |
+| `simulationTime` | Revision time |
+| `lastEvidence` | [Consolidation](consolidation.md#belief-maintenance-revisions) |
 
 A revision's event ID is `belief-revision:` and the SHA-256 of canonical
 `[beliefId, timelineId, revision]`. Folding the same evidence twice on one timeline gives the same
@@ -203,7 +205,7 @@ and actor. It holds:
 
 `clockgrove.cognitive_search_text` renders the text from the payload alone:
 
-- belief: `belief <subject> <relation> <object> (<status>, confidence <basis points>)`;
+- belief: `belief <subject> <relation> <object> (<status>, confidence <basis points>)`; one about a deed says who did what (`deedWords`);
 - episode: `episode <source event type> <participants> in <space>`.
 
 `clockgrove.cognitive_search_journal` renders the rows of every such event recorded by
@@ -407,4 +409,4 @@ perception, nor an act's `beliefRef`.
 Logs, metrics and analytics name cognitive events by opaque IDs and safe categories only: type, class
 and counts. Raw perception, memory, belief or source text is never logged.
 
-[word-budget]: # (3520)
+[word-budget]: # (3550)
