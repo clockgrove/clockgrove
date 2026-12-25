@@ -232,6 +232,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       parents: "readonly CommandId[]",
       children: "readonly CommandId[]",
     },
+    PublicPerceivedCause: { eventId: "EventId", commandId: "CommandId" },
     PublicScheduledAction: {
       scheduleId: "string",
       idempotencyKey: "string",
@@ -287,6 +288,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       "visitorReferee?": "PublicVisitorReferee",
       schedules: "readonly PublicScheduledAction[]",
       links: "PublicCausalLinks",
+      "perceivedCause?": "PublicPerceivedCause",
     },
     SceneEntity: { id: "string", label: "string", description: "string" },
     DiagnosticSceneProjection: {
