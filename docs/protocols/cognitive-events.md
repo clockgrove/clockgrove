@@ -128,7 +128,7 @@ The generic cognitive append (`PostgreSqlCognitiveJournal.append`) refuses a ver
 
 An episode of an experience the actor already remembers (same ID or same source event) writes
 nothing. `PostgreSqlPerceptionStore.proposeEpisode` answers status `linked` with the first episode's
-ID. The lookup uses the index `cognitive_events_episode_source`, never the actor's whole stream.
+ID, whatever ID that one was recorded under.
 
 ### Rebuild
 
@@ -296,7 +296,7 @@ revisions only move forward and rows are retained. Reads require `private_cognit
 [space confinement](../adr/2026-12-13-space-confinement-of-private-actor-data.md).
 
 The pass reads each actor's first 256 edges by ID plus edges touched by evidence, starting at the
-last revision before the batch. Selected edges [decay](../world-and-play.md#time) through the end of the command or recovery
+last revision before the batch, following `previousRevisionId` back. Selected edges [decay](../world-and-play.md#time) through the end of the command or recovery
 page. Untouched overflow edges keep their current revision. Redelivery records nothing.
 `PostgreSqlPerceptionStore.actorRelationships` returns the first 256 edges without folding their
 stream. Native parity compares revision values and IDs, with journal-derived evidence compared by
