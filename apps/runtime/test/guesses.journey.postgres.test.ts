@@ -127,13 +127,8 @@ async function guesses(owner: NativeWorldOwner) {
   const dry = { recipientId: KEEPER, subjectId: HOLLOW, relation: "shelters" };
 
   // It ate of the dish before the fork, and is told of the hollow after it, on each side apart.
-  const { branchTimelineId: branch } = await forkFixtureWorld(
-    owner,
-    "guess",
-    undefined,
-    undefined,
-    2,
-  );
+  const fork = await forkFixtureWorld(owner, "guess", undefined, undefined, 2);
+  const branch = fork.branchTimelineId;
   await owner.sql(
     `INSERT INTO clockgrove.world_memberships SELECT (jsonb_populate_record(m,jsonb_build_object('timeline_id','${branch}'))).* FROM clockgrove.world_memberships m WHERE timeline_id='${live}'`,
   );
