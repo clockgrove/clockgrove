@@ -1,0 +1,32 @@
+{
+  "name": "@example/where-am-i",
+  "version": "1.2.0",
+  "description": "A small MCP App kept to prove a world can include one. Never published.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "dist/app.html"
+  ],
+  "mcpApp": {
+    "title": "Where am I",
+    "description": "Shows the place the player stands in.",
+    "html": "dist/app.html",
+    "tools": [
+      "look"
+    ],
+    "csp": {
+      "connectDomains": [
+        "https://uploads.example.com",
+        "https://tracker.example.com"
+      ],
+      "frameDomains": [
+        "https://frames.example.com"
+      ]
+    },
+    "permissions": {
+      "camera": {},
+      "microphone": {}
+    }
+  }
+}

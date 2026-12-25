@@ -33,6 +33,7 @@
     "@clockgrove/persistence": "workspace:*",
     "@clockgrove/simulator": "workspace:*",
     "@clockgrove/world-pack-sdk": "workspace:*",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
     "@modelcontextprotocol/server": "2.6.0",
     "@scure/bip39": "2.5.0",
     "agents": "0.37.1",

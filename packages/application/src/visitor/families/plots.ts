@@ -1,4 +1,9 @@
-import type { CommonsFact, VisitorPlotFact, VisitorTradeFact } from "@clockgrove/domain";
+import {
+  type CommonsFact,
+  PLOT_USES,
+  type VisitorPlotFact,
+  type VisitorTradeFact,
+} from "@clockgrove/domain";
 import {
   applyVisitorPlotFact,
   decideVisitorPlot,
@@ -6,9 +11,11 @@ import {
   resolveVisitorSource,
   type VisitorPlotAction,
 } from "@clockgrove/kernel";
+import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { mostOf, offer, type VisitorOffer } from "../offers.js";
 import { decodeAction, fieldsOf, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -120,6 +127,17 @@ function helperFact(record: unknown): VisitorPlotFact | undefined {
     : undefined;
 }
 
+/** The visitor as the plot rules read them, naming a water source or a grower by the handle they know it by. */
+function visitorOnPlots(act: VisitorAct) {
+  const { policy, current, personaId, spaceId } = act;
+  return {
+    personaId,
+    spaceId,
+    sourceOf: (operand: string) => resolveVisitorSource(policy, current, act, operand),
+    partyOf: (operand: string) => resolveVisitorParty(policy, current, act, operand),
+  };
+}
+
 export const plotsFamily: VisitorFamily<"plots"> = {
   id: "plots",
   commands: [VISITOR_COMMONS],
@@ -129,18 +147,106 @@ export const plotsFamily: VisitorFamily<"plots"> = {
     const commons = decodeAction<VisitorPlotAction>(PLOT_ACTION_FIELDS, payload.action, plotField);
     return commons && joined({ commons });
   },
+  offers(scene) {
+    const { act, behavior, state, people, things, personaId } = scene;
+    const visitor = visitorOnPlots(act);
+    const allowed = (action: VisitorPlotAction) =>
+      decideVisitorPlot(behavior, state, visitor, action).ok;
+    const open = (action: VisitorPlotAction, says: string, told: VisitorOffer["act"]) =>
+      allowed(action) ? [offer(told, says, VISITOR_COMMONS, { action })] : [];
+    const quantityOf = (objectId: string | undefined) =>
+      state.entities.find((entry) => entry.objectId === objectId)?.resource?.quantity ?? 0;
+    return (behavior.plots?.entries ?? []).flatMap((plot) => {
+      const { id: plotId, name } = plot;
+      const some = (
+        kind: "plot-water" | "plot-harvest",
+        available: number,
+        says: string,
+        amount: string,
+      ) => {
+        const most = mostOf(available, (quantity) => allowed({ kind, plotId, quantity }));
+        const act = { kind, plotId };
+        return most === 0
+          ? []
+          : [
+              offer(
+                act,
+                says,
+                VISITOR_COMMONS,
+                { action: act },
+                { quantity: { kind: "amount", says: amount, most } },
+              ),
+            ];
+      };
+      const simple = (kind: "plot-claim" | "plot-clear" | "plot-plant", says: string) =>
+        open({ kind, plotId }, `${says} ${name}`, { kind, plotId });
+      const helpers = state.plots?.find((entry) => entry.plotId === plotId)?.helpers ?? [];
+      return [
+        ...simple("plot-claim", "claim"),
+        ...some(
+          "plot-water",
+          quantityOf(plot.waterObjectId),
+          `water ${name} from its can`,
+          "how much water they pour",
+        ),
+        ...some(
+          "plot-harvest",
+          quantityOf(plot.plantId),
+          `harvest ${name}`,
+          "how much they harvest",
+        ),
+        ...simple("plot-clear", "clear the spent crop from"),
+        ...simple("plot-plant", "plant"),
+        ...(behavior.plots?.water?.sources ?? []).flatMap((objectId) => {
+          const source = things.find((thing) => thing.objectId === objectId);
+          return source
+            ? open(
+                { kind: "plot-fill", plotId, sourceObjectId: source.id },
+                `fill the can of ${name} from ${source.name}`,
+                { kind: "plot-fill", plotId, sourceObjectId: source.id },
+              )
+            : [];
+        }),
+        ...people
+          .filter(({ id }) => id !== personaId)
+          .flatMap(({ id, name: person }) => [
+            ...(allowed({ kind: "plot-allow", plotId, personaId: id, uses: PLOT_USES })
+              ? [
+                  offer(
+                    { kind: "plot-allow", plotId, personaId: id },
+                    `let ${person} do some things on ${name}, and nothing else there`,
+                    VISITOR_COMMONS,
+                    { action: { kind: "plot-allow", plotId, personaId: id } },
+                    {
+                      uses: {
+                        kind: "some",
+                        says: `which of ${PLOT_USES.join(", ")} they may do`,
+                        of: PLOT_USES.map((use) => ({
+                          value: use,
+                          asks: `By the action, may ${person} ${use} there?`,
+                        })),
+                      },
+                    },
+                  ),
+                ]
+              : []),
+            ...(helpers.some((helper) => helper.personaId === id)
+              ? open(
+                  { kind: "plot-allow", plotId, personaId: id, uses: [] },
+                  `stop letting ${person} help with ${name}`,
+                  { kind: "plot-allow", plotId, personaId: id, uses: "" },
+                )
+              : []),
+          ]),
+      ];
+    });
+  },
   // Plot actions need no commons policy or role: any joined visitor may farm an open plot.
   run(act, { commons }) {
-    const { policy, current, personaId, spaceId } = act;
     const decision = decideVisitorPlot(
       act.behavior.policy,
       act.state,
-      {
-        personaId,
-        spaceId,
-        sourceOf: (operand) => resolveVisitorSource(policy, current, act, operand),
-        partyOf: (operand) => resolveVisitorParty(policy, current, act, operand),
-      },
+      visitorOnPlots(act),
       commons,
     );
     return recordFact(

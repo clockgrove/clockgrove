@@ -142,7 +142,11 @@ it("gives the same acts the same outcome in a shared and a private Wickerfold", 
       expect(apart.answers).toEqual(shared.answers);
       expect(apart.kept).toEqual(shared.kept);
       // Not alike because nothing happened: most of the acts were done.
-      expect(shared.answers.filter((line) => line.includes('"committed"'))).toHaveLength(18);
+      expect(shared.answers.filter((line) => line.includes('"committed"'))).toHaveLength(17);
+      // Words that fit no act are refused, in either world.
+      expect(shared.answers.find((line) => line.startsWith("shared_attempt"))).toContain(
+        '"no-effect"',
+      );
     });
   });
 }, 900_000);

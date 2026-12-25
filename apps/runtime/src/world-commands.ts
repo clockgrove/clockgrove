@@ -35,6 +35,7 @@ import {
   JournalRevisionConflictError,
   type JournalRevisionConflictKind,
   JournalRouteNotFoundError,
+  type ListedInvitations,
   NO_METRICS,
   NO_PRIVACY_CEILING,
   PartitionStateIntegrityError,
@@ -56,6 +57,8 @@ import {
   restoreWorldCommandValue,
   runtimeLogRecord,
   VISITOR_ANSWER,
+  VISITOR_REFEREE,
+  type VisitorSurroundings,
   visitorCommandGrant,
   type WorldBehaviorPack,
   type WorldCommandResult,
@@ -134,6 +137,7 @@ import {
   PostgreSqlRuleFiringStore,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
+  passedAtDesk,
   presentVisitors,
   replayVisitorRoute,
   withAtomicWorldCommands,
@@ -208,6 +212,13 @@ export interface WorldCommandInput {
   readonly effect?: SceneCueKind;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
   readonly mcpClientId?: string;
+  /**
+   * The room an act chosen from a player's own words belongs to, set only by the worker that plays
+   * it: the owner refuses the act, under its lock, once they stand in another.
+   */
+  readonly visitorSpaceId?: SpaceId;
+  /** The invitations such an act rewrites, refused in the same way once they have changed. */
+  readonly visitorInvited?: ListedInvitations;
   readonly clockCommand?: ClockCommand;
   readonly scope: RuntimeScope;
   readonly epochs: RuntimeEpochs;
@@ -368,6 +379,16 @@ export interface PrepareBuiltOptions {
   readonly externalIdentityId?: string;
 }
 
+/** An attempt in words alone, which may become any act; one that names a thing is a strike. */
+function namesNothing(payload: unknown) {
+  return (
+    typeof payload === "object" &&
+    payload !== null &&
+    !("toolId" in payload) &&
+    !("targetId" in payload)
+  );
+}
+
 // Keep private receipt attribution local to preparation. It is never part of the wire result.
 const privateRecipients = new WeakMap<
   WorldCommandResult,
@@ -378,7 +399,11 @@ export function privateVisitorReceipt(result: WorldCommandResult): boolean {
   const { value } = result;
   return (
     value.status === "committed" &&
-    (value.found !== undefined || value.soundChanges !== undefined || value.sounds !== undefined)
+    (value.found !== undefined ||
+      value.soundChanges !== undefined ||
+      value.sounds !== undefined ||
+      // What a player's own words became is theirs until the act itself is seen.
+      value.chosen !== undefined)
   );
 }
 
@@ -940,6 +965,23 @@ export class PostgreSqlCommandOwner {
           )
         : undefined;
     return { anchor, history, changed, burning: history?.senses.burning ?? [] };
+  }
+
+  /**
+   * What a player's words may name that the locked state does not say: whom their look shows, and
+   * what they passed at the desk. The act chosen is judged again when it is played.
+   */
+  private async surroundings(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+  ): Promise<VisitorSurroundings> {
+    const look = await this.look(scope, context);
+    const { people = [], residents = [] } = look.ok ? look : {};
+    return {
+      people: people.map(({ id, name }) => ({ id, name })),
+      residents,
+      passed: await passedAtDesk(this.client, worldAuthorization(context), scope),
+    };
   }
 
   /** Keep the scene feed and the visitor's view on the same partition head. */
@@ -1935,6 +1977,13 @@ export class PostgreSqlCommandOwner {
         ...(context.personaId === undefined ? {} : { personaId: context.personaId }),
       },
     };
+    const words =
+      command.type === VISITOR_REFEREE && this.model?.words && namesNothing(command.payload)
+        ? {
+            alias: this.model.words.alias,
+            around: await this.surroundings(input.scope, context),
+          }
+        : undefined;
     return executeWorldCommand(
       {
         authorization,
@@ -1955,6 +2004,8 @@ export class PostgreSqlCommandOwner {
           : { clockCommand: input.clockCommand, trustedWallTime }),
         ...(run?.earned === undefined ? {} : { runAt: run.earned }),
         commandBytes: worldCommandBytes(input, context.principalId),
+        ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
+        ...(input.visitorInvited && { visitorInvited: input.visitorInvited }),
         route: {
           partitionId: canonical.partitionId,
           spaceId: input.scope.spaceId,
@@ -2008,6 +2059,7 @@ export class PostgreSqlCommandOwner {
           ? {
               referee: {
                 alias: this.model.alias.alias,
+                ...(words && { words }),
                 dispatch: (prepared, anchor) =>
                   dispatchVisitorReferee(
                     this.client,

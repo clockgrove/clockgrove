@@ -7,7 +7,7 @@ Otherwise `guests-not-shared`.
   Pass `token` thereafter. Suggestions include `placeId`.
 - `shared_look {placeId?}` lists place, exits, things, people, actions by id.
 - `shared_go {exit,key?}`.
-- `shared_attempt {text,key?}` (referee; verbatim).
+- `shared_attempt {text,key?}` (verbatim; becomes [one act](../visitor-anchors.md)).
 - `shared_say`/`shared_emote {text,key?}` (aloud/attributed).
 - `shared_whisper {personId,text,key?}` (confirms listener name).
 - [`shared_talk {personId,text,talkId?}`](../guest-talk.md).
@@ -24,7 +24,7 @@ Otherwise `guests-not-shared`.
   `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
   Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
 
-`shared_go`–`shared_play` return `{outcome,look,perceived,speech,items}`. Outcomes include
+`shared_go`–`shared_play` return `{outcome,look,perceived,speech,items}`. Outcomes:
 `committed` (journaled text), `refused` (code/reason; [`sensitive-text`](../sensitive-text.md) adds `category`) and `pending` (signed retry after three 5xxs).
 
 People match private play. Calls deliver unread [descriptions](../scene-protocol.md) (`perceived`)
@@ -32,10 +32,19 @@ and `speech` (`kind`: `say`, `emote`, `whisper`). Pending/refused consume neithe
 `items` preserves engine order (`{category,text|speech,eventIds}`; joins/moves add
 `personId`,`placeId`; text names). Rejoining storytellers cite eventIds, prioritizing player interests; no ranking/model calls.
 
+## For one player alone
+
+`private: true` marks a part of an answer that nobody else there could perceive, so a storyteller
+in a group chat can send it privately. A whisper carries it on its `items`, `events` or `causes`
+entry and on its `speech`, for its listener only. A part others could perceive has no `private` field.
+`perceived` is plain text and has no mark. The whisperer's own `outcome` has none: the listener heard it.
+
+## Identity and limits
+
 [Guest tokens](../private-games/hosted.md) identify distinct journal/Why principals
 (`guest:<sha256>`) and personas (`persona-guest-…`) via `clockgrove_guest_admission` only,
 never identity-linked. Visitor commands and grants only, `public_scene` ceiling,
-512-character speech, 64 KiB arguments, [MCP budgets](world-tools.md#input-and-principal-limits),
+512-character speech, 64KiB arguments, [MCP budgets](world-tools.md#input-and-principal-limits),
 per-subject request budget, 1,024 guests/world (`world-full`).
 
-[word-budget]: # (241)
+[word-budget]: # (321)

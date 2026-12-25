@@ -6,7 +6,7 @@ import {
   type ScenePerception,
   string,
 } from "@clockgrove/contracts/client";
-import { choice, type Decode, type Fields, fieldsAt, list } from "./decode.js";
+import { choice, type Decode, type Fields, fieldsAt, list, yes } from "./decode.js";
 import { decodeHeardSound, decodePrivateGamePerson } from "./private-games.js";
 
 const fields = fieldsAt("worldTurn");
@@ -71,12 +71,15 @@ export function decodeWorldLook(value: unknown): WorldLook {
   return look(value, "look");
 }
 
-const speech = lenient({
-  speaker: decodePrivateGamePerson,
-  kind: choice("say", "emote", "whisper"),
-  text: string,
-});
-const perception = lenient({ category: string }, { text: string, speech, eventIds: list(string) });
+// `private` marks what this visitor alone perceived: nobody else there could.
+const speech = lenient(
+  { speaker: decodePrivateGamePerson, kind: choice("say", "emote", "whisper"), text: string },
+  { private: yes },
+);
+const perception = lenient(
+  { category: string },
+  { text: string, speech, eventIds: list(string), private: yes },
+);
 /** One thing the visitor perceived: speech with who spoke, or the words that tell it. */
 export type WorldPerception = ReturnType<typeof perception>;
 
@@ -101,9 +104,11 @@ export function worldPerceptions(
     const said = frame.detailLevel === "full" ? frame.speech : undefined;
     if (said === undefined) return { category: frame.modality, text: frame.description };
     const { kind, text, speakerPersonaId: id } = said;
+    const mark = kind === "whisper" ? { private: true as const } : {};
     return {
       category: kind,
-      speech: { speaker: { id, name: nameOf(id), kind: "visitor" }, kind, text },
+      ...mark,
+      speech: { speaker: { id, name: nameOf(id), kind: "visitor" }, kind, text, ...mark },
     };
   });
 }
