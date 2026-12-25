@@ -1,5 +1,6 @@
+import { recipientOf } from "./recipient.js";
 import { kind, text } from "./schema.js";
-import { after, defineSharedTool, recipientOf } from "./shared-play.js";
+import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
   name: "shared_ask",

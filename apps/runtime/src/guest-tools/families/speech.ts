@@ -1,5 +1,6 @@
 import { validSpeechText } from "@clockgrove/application";
-import type { GuestFamily } from "../family.js";
+import { GUEST_TALK_ROUTE } from "../../guest-shared.js";
+import type { GuestFamily, GuestTalk } from "../family.js";
 import { type Fields, list, message } from "../schema.js";
 
 declare module "../family.js" {
@@ -34,6 +35,43 @@ function answered(talkId: string, resident: Fields, answer: Fields): Fields {
     ...(answer.disclosure !== undefined && { disclosure: answer.disclosure }),
   };
 }
+
+const say: GuestTalk["say"] = async (
+  play,
+  token,
+  scope,
+  resident,
+  text,
+  talkId = crypto.randomUUID(),
+  ticket,
+) => {
+  const said = { version: 1, ...scope, actorId: resident.id, messageId: talkId, text };
+  const { status, body, unanswered, refusal } = await play.ask(
+    GUEST_TALK_ROUTE,
+    token,
+    said,
+    ticket,
+  );
+  const answer = message(body);
+  if (status === 200 && answer?.said !== undefined)
+    return play.observed(
+      token,
+      scope,
+      answered(talkId, resident, answer),
+      // Words that were not said are not told back as said.
+      answer.said === null ? undefined : "visitor.say",
+      { text },
+    );
+  if (unanswered)
+    return play.observed(token, scope, {
+      status: "pending",
+      code: "talk-unanswered",
+      talkId,
+      reason:
+        "They have not answered yet. Send the same words again with this talkId for their answer.",
+    });
+  return play.observed(token, scope, refusal());
+};
 
 export const speechGuestFamily: GuestFamily<"speech"> = {
   id: "speech",
@@ -84,13 +122,6 @@ export const speechGuestFamily: GuestFamily<"speech"> = {
   talk: {
     unlisted: "That is not a resident the current look lists. Look again and use one of its ids.",
     refuse,
-    answered,
-    unanswered: (talkId) => ({
-      status: "pending",
-      code: "talk-unanswered",
-      talkId,
-      reason:
-        "They have not answered yet. Send the same words again with this talkId for their answer.",
-    }),
+    say,
   },
 };
