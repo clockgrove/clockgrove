@@ -15,6 +15,7 @@ import {
   buildWorldPack,
   decodeResource,
   namedMediaFiles,
+  type PackMedia,
   parseVisitorPolicy,
   VISITOR_POLICY_TYPE,
   validateWorldPack,
@@ -45,12 +46,12 @@ const hashPorts = { sha256: async (bytes: Uint8Array) => sha256Hex(bytes) };
 
 /** A pack's refusal by its code; for a thing's file, also the message, which names both. */
 const refusedFor = ({ code, path: at, message }: WorldPackIssue) =>
-  at.endsWith(".media.file") ? `${code}: ${message}` : code;
+  /\.media\.(?:file|assetId)$/u.test(at) ? `${code}: ${message}` : code;
 
 interface PackSource {
   readonly manifest: Record<string, unknown>;
   readonly resources: Readonly<Record<string, Uint8Array>>;
-  readonly media?: Readonly<Record<string, Uint8Array>>;
+  readonly media?: Readonly<Record<string, PackMedia>>;
   readonly dependencyArtifacts: readonly unknown[];
 }
 
@@ -114,7 +115,7 @@ export async function packMediaFiles(directory: string) {
     assetId,
     path: file,
     mediaType,
-    bytes: source.media![file]!,
+    bytes: source.media![file]!.bytes,
   }));
 }
 

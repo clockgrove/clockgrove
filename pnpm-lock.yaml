@@ -200,6 +200,9 @@ importers:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+      file-type:
+        specifier: 22.4.0
+        version: 22.4.0(supports-color@10.2.2)
       libpg-query:
         specifier: 18.3.0
         version: 18.3.0
@@ -578,9 +581,6 @@ importers:
       '@clockgrove/domain':
         specifier: workspace:*
         version: link:../domain
-      file-type:
-        specifier: 22.4.0
-        version: 22.4.0
     devDependencies:
       vitest:
         specifier: 5.1.2
@@ -5066,7 +5066,7 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@tokenizer/inflate@0.6.1':
+  '@tokenizer/inflate@0.6.1(supports-color@10.2.2)':
     dependencies:
       debug: 4.4.3(supports-color@10.2.2)
       strtok3: 10.8.0
@@ -5712,9 +5712,9 @@ snapshots:
 
   fflate@0.8.4: {}
 
-  file-type@22.4.0:
+  file-type@22.4.0(supports-color@10.2.2):
     dependencies:
-      '@tokenizer/inflate': 0.6.1
+      '@tokenizer/inflate': 0.6.1(supports-color@10.2.2)
       strtok3: 10.10.1
       token-types: 6.2.0
       uint8array-extras: 1.6.0

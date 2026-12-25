@@ -8,6 +8,13 @@ import { type FoundMedia, VISITOR_POLICY_TYPE, type VisitorPolicy } from "./visi
 /** The directory of a pack's own directory that `media.file` paths are in, as `resources/` is. */
 export const PACK_MEDIA_DIRECTORY = "media";
 
+/** One of a source's media files, as whoever read it from the pack gives it. */
+export interface PackMedia {
+  readonly bytes: Uint8Array;
+  /** The media type the bytes themselves show; absent when it is none their reader knows. */
+  readonly type?: string;
+}
+
 /** The file a pack carries for the photograph, recording or film with this asset id. */
 export interface PackMediaFile {
   readonly assetId: string;
@@ -17,7 +24,8 @@ export interface PackMediaFile {
   readonly sha256: string;
 }
 
-// `file-type`'s names for the formats each kind takes, and the media type each is sent as.
+// The types a reader may give the formats each kind takes (`audio/x-m4a` is one name of M4A), and
+// the media type each is sent as.
 const FORMATS: Readonly<
   Record<
     FoundMedia["kind"],
@@ -29,7 +37,12 @@ const FORMATS: Readonly<
     expected: "JPEG, PNG or WebP",
   },
   recording: {
-    types: { "audio/x-m4a": "audio/mp4", "audio/mpeg": "audio/mpeg", "audio/wav": "audio/wav" },
+    types: {
+      "audio/x-m4a": "audio/mp4",
+      "audio/mp4": "audio/mp4",
+      "audio/mpeg": "audio/mpeg",
+      "audio/wav": "audio/wav",
+    },
     expected: "M4A, MP3 or WAV",
   },
   film: { types: { "video/mp4": "video/mp4" }, expected: "MP4" },
@@ -77,7 +90,7 @@ export function namedMediaFiles(resources: Readonly<Record<string, Uint8Array>>)
 export async function checkMediaFiles(
   policy: VisitorPolicy | undefined,
   loc: string,
-  media: ReadonlyMap<string, Uint8Array>,
+  media: ReadonlyMap<string, PackMedia>,
   ports: WorldPackPorts,
 ): Promise<PackMediaFile[]> {
   const files = new Map<string, PackMediaFile>();
@@ -87,20 +100,18 @@ export async function checkMediaFiles(
     const { kind, assetId, file } = medium;
     const at = `${loc}.entities[${i}].media.file`;
     const names = `"${id}" names ${PACK_MEDIA_DIRECTORY}/${file}`;
-    const bytes = media.get(file);
-    if (bytes === undefined)
+    const carried = media.get(file);
+    if (carried === undefined)
       return fail("MISSING_MEDIA_FILE", at, `${names}, which the pack does not carry`);
     named.add(file);
     const { types, expected } = FORMATS[kind];
-    // Loaded only for a pack that carries files.
-    const { fileTypeFromBuffer } = await import("file-type");
-    const found = (await fileTypeFromBuffer(bytes).catch(() => undefined))?.mime;
-    const mediaType = found === undefined ? undefined : types[found];
+    const { bytes, type } = carried;
+    const mediaType = type !== undefined && Object.hasOwn(types, type) ? types[type] : undefined;
     if (mediaType === undefined)
       return fail(
         "WRONG_MEDIA_KIND",
         at,
-        `${names}, which is ${found ?? "of no known type"}: a ${kind} is ${expected}`,
+        `${names}, which is ${type ?? "of no known type"}: a ${kind} is ${expected}`,
       );
     if (bytes.byteLength > LARGEST[kind])
       fail(

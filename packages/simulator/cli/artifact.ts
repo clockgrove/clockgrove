@@ -1,5 +1,5 @@
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
-import type { WorldPackArtifactRef } from "@clockgrove/world-pack-sdk";
+import type { PackMedia, WorldPackArtifactRef } from "@clockgrove/world-pack-sdk";
 import { UnreadableInput } from "./input.js";
 import { compareText, type NamedBytes, type PackFiles } from "./pack-source.js";
 
@@ -33,11 +33,11 @@ function named(files: readonly NamedBytes[]) {
   return files.map(({ name, bytes }) => ({ name, bytes: base64(bytes) }));
 }
 
-function byPath(files: Readonly<Record<string, Uint8Array>>) {
+function byPath<T, R>(files: Readonly<Record<string, T>>, encode: (file: T) => R) {
   return Object.fromEntries(
     Object.entries(files)
       .sort(([left], [right]) => compareText(left, right))
-      .map(([path, content]) => [path, base64(content)]),
+      .map(([path, content]) => [path, encode(content)]),
   );
 }
 
@@ -52,8 +52,10 @@ export function packArtifactDocument(
     artifact: { ...artifact },
     source: {
       manifest: base64(files.manifest),
-      resources: byPath(files.resources),
-      ...(files.media && { media: byPath(files.media) }),
+      resources: byPath(files.resources, base64),
+      ...(files.media && {
+        media: byPath(files.media, (file) => ({ ...file, bytes: base64(file.bytes) })),
+      }),
     },
     scenarios: named(files.scenarios),
     goldens: named(files.goldens),
@@ -109,13 +111,10 @@ function namedList(value: unknown): NamedBytes[] {
   });
 }
 
-function bytesByPath(value: unknown): Record<string, Uint8Array> {
-  const document = fields(value);
-  return Object.fromEntries(
-    Object.keys(document)
-      .sort(compareText)
-      .map((path) => [path, bytes(document[path])]),
-  );
+function mediaFile(value: unknown): PackMedia {
+  const typed = Object.hasOwn(fields(value), "type");
+  const file = closedRecord(value, ["bytes", ...(typed ? ["type"] : [])]);
+  return { bytes: bytes(file.bytes), ...(typed && { type: text(file.type) }) };
 }
 
 /** Reads a decoded document as a pack artifact; anything else is `NOT_PACK_ARTIFACT`. */
@@ -151,8 +150,8 @@ export function readPackArtifact(document: unknown): PackArtifact {
       buildToolVersion: text(reference.buildToolVersion),
     },
     manifest: bytes(source.manifest),
-    resources: bytesByPath(source.resources),
-    ...(carries && { media: bytesByPath(source.media) }),
+    resources: byPath(fields(source.resources), bytes),
+    ...(carries && { media: byPath(fields(source.media), mediaFile) }),
     scenarios: namedList(root.scenarios),
     goldens: namedList(root.goldens),
     bundleHash: text(bundleHash),

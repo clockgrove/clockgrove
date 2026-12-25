@@ -19,7 +19,7 @@ export async function loadPack(base: string): Promise<TargetPack> {
     source: {
       manifest: string;
       resources: Record<string, string>;
-      media?: Record<string, string>;
+      media?: Record<string, { bytes: string; type?: string }>;
     };
     scenarios: { name: string; bytes: string }[];
   };
@@ -32,7 +32,14 @@ export async function loadPack(base: string): Promise<TargetPack> {
   const source = {
     manifest: decodeResource(bytes(artifact.source.manifest), "manifest"),
     resources: files(artifact.source.resources),
-    ...(artifact.source.media && { media: files(artifact.source.media) }),
+    ...(artifact.source.media && {
+      media: Object.fromEntries(
+        Object.entries(artifact.source.media).map(([name, file]) => [
+          name,
+          { ...file, bytes: bytes(file.bytes) },
+        ]),
+      ),
+    }),
     dependencyArtifacts: [],
   };
   const quest = artifact.scenarios.find((entry: { name: string }) => entry.name === "quest");

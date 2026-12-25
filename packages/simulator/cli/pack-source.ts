@@ -4,6 +4,7 @@ import {
   decodeResource,
   namedMediaFiles,
   PACK_MEDIA_DIRECTORY,
+  type PackMedia,
   WorldPackError,
 } from "@clockgrove/world-pack-sdk";
 import { isFileSystemError, readBytes, UnreadableInput } from "./input.js";
@@ -19,7 +20,7 @@ export interface PackFiles {
   /** Resource bytes by manifest path. */
   readonly resources: Readonly<Record<string, Uint8Array>>;
   /** The `media/` files its things name and it has, by their path there; absent when none. */
-  readonly media?: Readonly<Record<string, Uint8Array>>;
+  readonly media?: Readonly<Record<string, PackMedia>>;
   /** `scenarios/<name>.json`, by name. */
   readonly scenarios: readonly NamedBytes[];
   /** `goldens/<name>.json`, by name. */
@@ -29,7 +30,7 @@ export interface PackFiles {
 export interface SdkSource {
   readonly manifest: unknown;
   readonly resources: Readonly<Record<string, Uint8Array>>;
-  readonly media?: Readonly<Record<string, Uint8Array>>;
+  readonly media?: Readonly<Record<string, PackMedia>>;
   readonly dependencyArtifacts: readonly [];
 }
 
@@ -85,13 +86,13 @@ async function jsonFiles(directory: string, ignoredSuffix: string | null): Promi
 /**
  * The files the pack's things name, from its `media/` directory. One that isn't there is left out,
  * for the build to refuse by name; so is one reached through a symbolic link, which could give a
- * deploy any file of its machine.
+ * deploy any file of its machine. Each has the media type its own bytes show, by `file-type`.
  */
 async function mediaFiles(
   directory: string,
   resources: PackFiles["resources"],
-): Promise<Record<string, Uint8Array>> {
-  const files: Record<string, Uint8Array> = {};
+): Promise<Record<string, PackMedia>> {
+  const files: Record<string, PackMedia> = {};
   for (const name of namedMediaFiles(resources)) {
     const file = join(directory, PACK_MEDIA_DIRECTORY, name);
     try {
@@ -101,7 +102,11 @@ async function mediaFiles(
       if (isFileSystemError(error)) continue;
       throw error;
     }
-    files[name] = await readBytes(file);
+    const bytes = await readBytes(file);
+    // Loaded only for a pack that carries files.
+    const { fileTypeFromBuffer } = await import("file-type");
+    const type = (await fileTypeFromBuffer(bytes).catch(() => undefined))?.mime;
+    files[name] = { bytes, ...(type && { type }) };
   }
   return files;
 }

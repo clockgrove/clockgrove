@@ -69,7 +69,7 @@ import {
   freeTextMaterials,
   parseMaterialClasses,
 } from "../materials.js";
-import { checkMediaFiles } from "../media-files.js";
+import { checkMediaFiles, type PackMedia } from "../media-files.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
 import { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "../visitor-policy.js";
 import { parseWorldGenerator, WORLD_GENERATOR_TYPE } from "../world-generator.js";
@@ -762,15 +762,16 @@ export async function validateWorldPackSource(
       fail("LIMIT_EXCEEDED", path, "resource exceeds the byte limit");
     resources.set(name, bytes);
   }
-  const media = new Map<string, Uint8Array>();
+  const media = new Map<string, PackMedia>();
   if (Object.hasOwn(top, "media")) {
     if (!isRecord(top.media))
       return fail("MALFORMED_SOURCE", "source.media", "expected a file inventory");
     for (const name of Object.keys(top.media).sort(compareText)) {
-      const bytes = top.media[name];
-      if (!(bytes instanceof Uint8Array))
-        fail("MALFORMED_SOURCE", `media[${JSON.stringify(name)}]`, "expected file bytes");
-      else media.set(name, bytes);
+      const path = `media[${JSON.stringify(name)}]`;
+      const { bytes, type } = exact(top.media[name], ["bytes"], ["type"], path);
+      if (!(bytes instanceof Uint8Array) || (type !== undefined && typeof type !== "string"))
+        return fail("MALFORMED_SOURCE", path, "expected file bytes and their media type");
+      media.set(name, { bytes, ...(type !== undefined && { type }) });
     }
   }
 

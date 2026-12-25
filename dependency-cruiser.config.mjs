@@ -149,7 +149,7 @@ export const forbidden = [
     name: "cli-depends-only-inward",
     severity: "error",
     comment:
-      "The simulator CLI may import itself, shared contracts, domain, kernel, the world-pack SDK, the simulator sources, Node built-ins and the pinned root Wrangler, Ajv and YAML libraries; never testkit, application, persistence or apps.",
+      "The simulator CLI may import itself, shared contracts, domain, kernel, the world-pack SDK, the simulator sources, Node built-ins and the pinned root Wrangler, Ajv, YAML and file-type libraries; never testkit, application, persistence or apps.",
     from: { path: cliSource },
     to: {
       dependencyTypesNot: ["core"],
@@ -161,7 +161,7 @@ export const forbidden = [
         simulatorSource,
         "^packages/simulator/cli(?:/|$)",
         "^packages/simulator/schemas/world-brief\\.schema\\.json$",
-        "node_modules/(?:\\.pnpm/(?:ajv@8\\.20\\.0|yaml@2\\.9\\.1)/node_modules/)?(?:ajv|yaml)(?:/|$)",
+        "node_modules/(?:\\.pnpm/(?:ajv@8\\.20\\.0|file-type@22\\.4\\.0|yaml@2\\.9\\.1)/node_modules/)?(?:ajv|file-type|yaml)(?:/|$)",
         "node_modules/wrangler(?:/|$)",
         "node_modules/\\.pnpm/wrangler@",
       ],
@@ -254,5 +254,10 @@ export default {
       path: "(?:^|/)node_modules/|^packages/(?:domain|kernel|world-pack-sdk)/test/negative-boundaries/|^packages/simulator/test/negative-boundaries/",
     },
     tsConfig: { fileName: "tsconfig.base.json" },
+    // Some packages, as file-type, name their entry only in `exports`.
+    enhancedResolveOptions: {
+      exportsFields: ["exports"],
+      conditionNames: ["import", "require", "node", "default", "types"],
+    },
   },
 };

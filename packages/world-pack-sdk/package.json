@@ -16,8 +16,7 @@
   },
   "dependencies": {
     "@clockgrove/contracts": "workspace:*",
-    "@clockgrove/domain": "workspace:*",
-    "file-type": "22.4.0"
+    "@clockgrove/domain": "workspace:*"
   },
   "devDependencies": {
     "vitest": "5.1.2"
