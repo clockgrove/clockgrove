@@ -3,13 +3,13 @@ import {
   amountInWords,
   amountKind,
   countInWords,
-  hasCharacter,
   isCharacter,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../../cognition/perceptions.js";
 import { resolveVisitorSpeechAudience } from "../../perception/resolver.js";
+import { COUNTED_BY, sensesReaching } from "../body-senses.js";
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
@@ -56,40 +56,6 @@ const PLACED = ["heldBy", "restsOn"] as const;
 const ALTERED: ReadonlySet<string> = new Set(["marked", "opened", "broken", "consumed"]);
 
 type Learned = Omit<ExaminedFact, "senses"> & { readonly by: readonly FactSense[] };
-
-/** The senses that tell how many there are of an amount. */
-const COUNTED_BY: readonly FactSense[] = ["sight", "touch"];
-
-/** The senses every visitor's body has: all of them unless the pack's facts list fewer. */
-export function visitorBodySenses(
-  policy: Pick<CarryingMap, "bodySenses" | "facts">,
-): readonly FactSense[] {
-  const own = policy.bodySenses ?? visitorFact(policy as CarryingMap, VISITOR_BODY_KIND, "senses");
-  return FACT_SENSES.filter((sense) => !Array.isArray(own) || own.includes(sense));
-}
-
-/** The senses of a visitor's body that reach a thing at hand, in the light or the dark. */
-function sensesReaching(
-  policy: Pick<CarryingMap, "bodySenses" | "facts">,
-  thing: WorldEntity,
-  lit: boolean,
-): readonly FactSense[] {
-  return visitorBodySenses(policy).filter(
-    (sense) =>
-      (lit || sense !== "sight") &&
-      // Nobody is handled by being looked at.
-      (sense === "sight" || !hasCharacter(thing)),
-  );
-}
-
-/** Whether a visitor's body can count an amount in its hands, as looking closely at it would. */
-export function canCount(
-  policy: Pick<CarryingMap, "bodySenses" | "facts">,
-  thing: WorldEntity,
-  lit: boolean,
-): boolean {
-  return sensesReaching(policy, thing, lit).some((sense) => COUNTED_BY.includes(sense));
-}
 
 /**
  * A thing's plain facts as the world holds them now, before any sense is asked. How many there are
