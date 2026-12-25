@@ -1,6 +1,7 @@
 import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import { entityIsActive } from "./ecology/ecology.js";
+import { entitiesNaming, findEntity, withEntities } from "./entity-list.js";
 import { goneTo, withContents } from "./relocation.js";
 import type { SemanticPose } from "./spatial.js";
 import type { WorldEntity, WorldEvent, WorldState } from "./world.js";
@@ -156,18 +157,18 @@ export function reduceCharacterEvent(
       if (others.length === open.length) fail("actorId", "no exchange is open");
       return { entities, ...(others.length > 0 && { exchanges: others }) };
     }
-    if (!isCharacter(entities.find(({ objectId }) => objectId === actorId)))
+    if (!isCharacter(findEntity(entities, actorId)))
       fail("actorId", "does not reference a living character");
     if (event.payload.until <= event.simulationTime) fail("until", "must be ahead");
     return { entities, exchanges: [...others, event.payload].sort(compare) };
   }
   const { objectId } = event.payload;
   const kept = { entities, ...(state.exchanges && { exchanges: state.exchanges }) };
-  const character = entities.find((entity) => entity.objectId === objectId);
+  const character = findEntity(entities, objectId);
   if (!isCharacter(character)) return fail("objectId", "does not reference a living character");
   switch (event.type) {
     case "character.turned":
-      if (!entities.some((entity) => entity.objectId === event.payload.towardId))
+      if (findEntity(entities, event.payload.towardId) === undefined)
         fail("towardId", "does not reference a declared entity");
       return kept;
     case "character.called":
@@ -182,18 +183,18 @@ export function reduceCharacterEvent(
         fail("fromSpaceId", "must be the room the character stands in");
       if (character.movement?.status === "active") fail("objectId", "is still walking");
       const moved = withContents(entities, [objectId, ...along]);
-      return {
-        ...kept,
-        entities: entities.map((entity) => {
-          if (!moved.has(entity.objectId)) {
-            // Nobody left behind can still be about what went: whoever chose to go to it chooses anew.
-            if (!moved.has(entity.selectedAction?.targetObjectId ?? "")) return entity;
-            const { selectedAction: _gone, ...left } = entity;
-            return left;
-          }
-          return goneTo(entity, spaceId, pose);
-        }),
-      };
+      const changed = new Map<string, WorldEntity>();
+      for (const id of moved) {
+        const entity = findEntity(entities, id);
+        if (entity !== undefined) changed.set(id, goneTo(entity, spaceId, pose));
+        // Nobody left behind can still be about what went: whoever chose to go to it chooses anew.
+        for (const naming of entitiesNaming(entities, id)) {
+          const { selectedAction, ...left } = findEntity(entities, naming)!;
+          if (!moved.has(naming) && selectedAction?.targetObjectId === id)
+            changed.set(naming, left);
+        }
+      }
+      return { ...kept, entities: withEntities(entities, changed) };
     }
   }
 }

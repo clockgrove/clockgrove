@@ -8,6 +8,7 @@ import {
   createWorldState,
   EnvironmentValidationError,
   type NamedRandomState,
+  NOTHING_ELSEWHERE,
   prepareEcologyPolicy,
   scriptedCognitionDisagreement,
   validateLearnedCognition,
@@ -18,9 +19,13 @@ import {
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
 import { invalid, RefusalSignal } from "../execute/refusal.js";
+import { fingerprintOfRows } from "../live-world/fingerprint.js";
+import { type LivePlace, worldRows } from "../live-world/world-rows.js";
+import { reduceBeside } from "../reducers/world.js";
 import { createScheduleQueue, type ScheduleQueue } from "../scheduler.js";
 import type { ScheduledKernelInput } from "../transition.js";
 import { actingCharacter } from "./character.js";
+import { executing } from "./executing.js";
 import type { WorldCommand, WorldKernelInput, WorldScheduledPayload } from "./input.js";
 import { dispatchWorldDecision, validateDecisionQueue } from "./schedules.js";
 import { livingActorsOf } from "./things.js";
@@ -43,7 +48,8 @@ function validatePackOnce(pack: WorldBehaviorPack): void {
 type LiveState = {
   readonly holds: (state: WorldState) => boolean;
   readonly state: WorldState;
-  readonly place: boolean;
+  readonly place?: LivePlace<WorldState>;
+  readonly fingerprint?: string | undefined;
 };
 
 /**
@@ -53,8 +59,22 @@ type LiveState = {
 function partitionState(input: WorldKernelInput, live: LiveState | undefined): WorldState {
   if (live === undefined) return createWorldState(input.partition.state);
   if (!live.holds(input.partition.state)) return invalid("partition.state");
+  executing.place =
+    live.place === undefined
+      ? undefined
+      : {
+          rooms: live.place.rooms ?? new Set(),
+          sought: live.place.sought === true,
+          elsewhere: live.place.elsewhere ?? NOTHING_ELSEWHERE,
+        };
+  reduceBeside(executing.place?.elsewhere ?? NOTHING_ELSEWHERE);
   return live.state;
 }
+
+/** The state and queue a stopped advance goes on from: the world's row fingerprint, and its queue. */
+export const continuationIdentity = (fingerprint: string, schedules: unknown): string =>
+  canonicalSerialize({ state: fingerprint, schedules });
+export const worldFingerprint = (state: WorldState): string => fingerprintOfRows(worldRows(state));
 
 function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefined): WorldState {
   const scheduled = (input.input as { scheduled: ScheduledKernelInput }).scheduled;
@@ -279,7 +299,8 @@ export function decodeWorldInput(input: WorldKernelInput, live: LiveState | unde
       continuation.timelineId !== state.timelineId ||
       continuation.partitionId !== state.partitionId ||
       continuation.inputIdentity !== worldInputIdentity(input, command, attribution) ||
-      continuation.stateIdentity !== canonicalSerialize({ state, schedules }) ||
+      continuation.stateIdentity !==
+        continuationIdentity(live?.fingerprint ?? worldFingerprint(state), schedules) ||
       continuation.commandId !== command.commandId ||
       continuation.targetTime !== command.payload.targetTime ||
       continuation.packHash !== pack.contentHash ||

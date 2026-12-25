@@ -36,20 +36,21 @@ type ThingPair = readonly [before: WorldEntity, after: WorldEntity];
  */
 export function goneTogether(
   events: readonly WorldSemanticEvent[],
-  before: { state(): WorldState },
+  /** The world before the step, or the place of it the step ran on, which holds all who go. */
+  before: () => WorldState,
 ): { readonly gone: ReadonlySet<string>; readonly walkers: ReadonlySet<string> } {
   const gone = new Set<string>();
   const walkers = new Set<string>();
   for (const event of events) {
     if (event.type === "social.promise-kept" && event.payload.task) {
-      const { entities } = before.state();
+      const { entities } = before();
       for (const id of withContents(entities, taskBodies(event.payload, entities))) {
         gone.add(id);
         walkers.add(id);
       }
     } else if (event.type === "character.arrived") {
       const { objectId, along = [] } = event.payload;
-      const { entities } = before.state();
+      const { entities } = before();
       const bodies = new Set<string>([objectId, ...along]);
       for (const id of withContents(entities, bodies)) gone.add(id);
       for (const entity of entities)

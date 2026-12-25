@@ -117,7 +117,7 @@ import {
   wellbeingAt,
 } from "./continuous.js";
 import { handlerTypes } from "./events.js";
-import { executing } from "./executing.js";
+import { executing, needRoom, thingsInWorld } from "./executing.js";
 import type {
   ContainmentKernelInput,
   WorldContext,
@@ -205,6 +205,7 @@ export function runWorld(
     if (shelter?.shelter === undefined) return undefined;
     const departing = data.movement !== undefined && leavesStart(data.movement);
     if (data.movement !== undefined && !departing) return undefined;
+    needRoom(shelter.spaceId);
     const after = departing
       ? {
           ...before,
@@ -1389,8 +1390,8 @@ export function runWorld(
             new Set(group.deaths),
             lifecycleRandom,
             {
-              entities: current().entities.length,
-              removable: () => removableLifecycleDead(current()).length,
+              entities: thingsInWorld(current()),
+              removable: () => removableLifecycleDead(current(), executing.place?.elsewhere).length,
             },
           );
     const dying = new Set<string>(plan?.dying ?? []);
@@ -1819,6 +1820,9 @@ export function runWorld(
           if (kind === undefined) throw new RangeError("dying actor has no lifecycle kind");
           if (action.cause === "health" && entry.health > kind.deathHealth)
             throw new RangeError("health death disagrees with the integrator");
+          // What the dead held is put down, so all of it must be on the place.
+          if (executing.place?.elsewhere.names(action.objectId))
+            needRoom(currentActorOf(action.objectId as ObjectId).spaceId);
           emit(
             event("lifecycle.died", at, {
               objectId: action.objectId,
@@ -2239,6 +2243,7 @@ export function runWorld(
         }
         continue;
       }
+      needRoom(dueActor.spaceId, true);
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
       let scoringState = view;

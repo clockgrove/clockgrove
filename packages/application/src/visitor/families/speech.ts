@@ -227,7 +227,9 @@ export const speechFamily: VisitorFamily<"speech"> = {
       ]),
     ];
   },
-  reads: ({ type }) => (type === VISITOR_ANSWER ? undefined : {}),
+  // Whoever the words are said to stops where they stand.
+  reads: ({ type, payload }) =>
+    type === VISITOR_ANSWER ? undefined : { stops: type === "visitor.say" && "actorId" in payload },
   run(act, { speech, addressedId }) {
     const { state, spaceId, personaId, commandId } = act;
     const presentRecipient = act.locked.holdings?.presentRecipient;

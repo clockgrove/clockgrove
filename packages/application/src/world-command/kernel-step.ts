@@ -24,11 +24,13 @@ import {
   executeWorldKernel,
   goingAlong,
   type LiveWorld,
+  type PlaceSeeds,
   type RelationshipPolicy,
   resolveLiveDecision,
   restoreNamedRandomState,
   serializeNamedRandomState,
   sha256Hex,
+  type ThingLookup,
   thingsOf,
   type UtilityDecisionResolution,
   versionOf,
@@ -99,15 +101,24 @@ function totalRandomDraws(state: WorldKernelInput["randomState"]): string {
 /** Who and what goes along with the character a `character.go` sends; undefined when they cannot. */
 function alongWith(
   { attribution, payload }: JournalExecuteRequest["command"],
-  state: WorldState,
+  thing: ThingLookup,
+  /** The world, or the place of it these seeds name. */
+  read: (seeds: PlaceSeeds) => WorldState,
   possessions: Parameters<typeof goingAlong>[1]["possessions"],
   policy: Parameters<typeof goingAlong>[0],
 ) {
   const { effectiveActorId } = attribution;
   const { toSpaceId } = payload as { readonly toSpaceId?: SpaceId };
-  const character = state.entities.find(({ objectId }) => objectId === effectiveActorId);
+  const character = effectiveActorId === undefined ? undefined : thing(effectiveActorId);
   // The kernel says why nobody goes, or nowhere.
   if (character === undefined || toSpaceId === undefined) return [];
+  // The room, and what anyone in it holds, wherever that is kept.
+  const held = possessions.flatMap(({ objectId, holder }) =>
+    holder.kind === "character" && thing(holder.objectId)?.spaceId === character.spaceId
+      ? [objectId]
+      : [],
+  );
+  const state = read({ things: [character.objectId], named: held });
   return goingAlong(policy, { state, possessions }, character, toSpaceId);
 }
 
@@ -312,14 +323,16 @@ export function runKernel(
   }
   const basis = world?.version() ?? versionOf(state);
   if (visit) {
-    const seeds = live && visitorPlace(visit, request, locked, state, perception?.policy);
+    const seeds =
+      live && visitorPlace(visit, request, behavior.policy, locked, state, perception?.policy);
     state = live && seeds ? live.place(seeds) : basis.state();
     const senses = locked.visitorSenses ?? emptyVisitorSenses;
     return runVisit(visit, request, locked, attribution, behavior, state, senses, perception);
   }
+  const readPlace = (seeds: PlaceSeeds) => live?.glance(seeds) ?? basis.state();
   const going =
     command.type === "character.go" && placementPolicy
-      ? alongWith(command, basis.state(), locked.holdings?.possessions ?? [], {
+      ? alongWith(command, thingsOf(basis), readPlace, locked.holdings?.possessions ?? [], {
           ...placementPolicy,
           ...(firing?.facts && { facts: firing.facts }),
         })
@@ -413,7 +426,7 @@ export function runKernel(
       return decisions;
     });
   }
-  const { gone, walkers } = goneTogether(result.events, basis);
+  const { gone, walkers } = goneTogether(result.events, () => result.place ?? basis.state());
   const possessionChange =
     locked.holdings?.possessions.length &&
     changesPossessions(

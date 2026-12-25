@@ -1,6 +1,7 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { materialQuantitySchema } from "./components/catalog/index.js";
+import { findEntity } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import { openPlotHolderInPlace, type PlotDeclaration } from "./plots.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
@@ -187,6 +188,6 @@ export function visitorTradeHolder(
   const plot = policy.plots?.entries.find((entry) => entry.id === plotId);
   const key = kind === "water" ? "waterObjectId" : "foodObjectId";
   if (plot === undefined || !openPlotHolderInPlace(state, plot, key)) return undefined;
-  const spaceId = state.entities.find((entry) => entry.objectId === plot.plantId)!.spaceId;
+  const spaceId = findEntity(state.entities, plot.plantId)!.spaceId;
   return { plot, objectId: plot[key]!, spaceId };
 }

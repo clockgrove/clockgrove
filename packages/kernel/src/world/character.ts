@@ -15,6 +15,7 @@ import { invalid, RefusalSignal, type RegistrationResult, refusal } from "../exe
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
 import { cancelSchedule } from "../scheduler.js";
+import { gestureScope, goingScope } from "../scopes.js";
 import { dwellChanges } from "../spatial/dwell.js";
 import type { VisitorMap } from "../visitor/map.js";
 import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
@@ -217,6 +218,7 @@ export function registerCharacterCommands(
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: type === "character.go" ? goingScope : gestureScope,
       validatePayload: (payload) => validatePayload(type, payload),
       handler: runCharacterAct,
     });

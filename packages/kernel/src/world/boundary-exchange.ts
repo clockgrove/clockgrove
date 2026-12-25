@@ -4,12 +4,13 @@ import {
   type BoundaryExchangePayload,
   boundaryExchangeDisagreement,
   CONTAINMENT_PAYLOAD_SCHEMAS,
-  reduceWorldEvent,
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
+import { reduceOnce } from "../reducers/world.js";
+import { thingsScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
 import { withoutVersion } from "./events.js";
 import { executing } from "./executing.js";
@@ -207,7 +208,7 @@ export function boundaryJournalDisagreement(
         return `events[${index}].type`;
     }
     try {
-      state = reduceWorldEvent(state, event);
+      state = reduceOnce(state, event);
     } catch {
       return `events[${index}].payload`;
     }
@@ -221,6 +222,7 @@ export function boundaryJournalDisagreement(
 export const boundaryExchangeActs: WorldActs = {
   acts: {
     "boundary.exchange": {
+      scope: thingsScope("actorId", "objectId", "paymentObjectId"),
       emits: [
         "boundary.departed",
         "resource.boundary-exchanged",

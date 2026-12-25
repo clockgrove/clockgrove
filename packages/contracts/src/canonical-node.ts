@@ -13,7 +13,47 @@ export function encodeCanonicalNode(value: unknown): readonly unknown[] {
   return encode(value, new Set());
 }
 
-function encode(value: unknown, ancestors: Set<object>): readonly unknown[] {
+/** The nodes of deep-frozen arrays and records, which values encoded with the same one share. */
+export type SharedCanonicalNodes = WeakMap<object, readonly unknown[]>;
+
+/** `encodeCanonicalNode(value)`, sharing the nodes of what was encoded with `shared` before. */
+export function encodeSharedCanonicalNode(
+  value: unknown,
+  shared: SharedCanonicalNodes,
+): readonly unknown[] {
+  return encode(value, new Set(), shared);
+}
+
+/** Whether `value`, whose parts were just encoded, can never encode to another node. */
+function isFixed(value: object, shared: SharedCanonicalNodes): boolean {
+  return (
+    Object.isFrozen(value) &&
+    !(value instanceof Map || value instanceof Set) &&
+    Object.values(value).every(
+      (item) => item === null || typeof item !== "object" || shared.has(item),
+    )
+  );
+}
+
+function encode(
+  value: unknown,
+  ancestors: Set<object>,
+  shared?: SharedCanonicalNodes,
+): readonly unknown[] {
+  if (shared === undefined || value === null || typeof value !== "object")
+    return encodeOnce(value, ancestors, shared);
+  const known = shared.get(value);
+  if (known !== undefined) return known;
+  const node = encodeOnce(value, ancestors, shared);
+  if (isFixed(value, shared)) shared.set(value, node);
+  return node;
+}
+
+function encodeOnce(
+  value: unknown,
+  ancestors: Set<object>,
+  shared: SharedCanonicalNodes | undefined,
+): readonly unknown[] {
   if (value === null) return ["null"];
   switch (typeof value) {
     case "boolean":
@@ -43,7 +83,7 @@ function encode(value: unknown, ancestors: Set<object>): readonly unknown[] {
       }
       const items: unknown[] = [];
       for (let index = 0; index < value.length; index += 1) {
-        items.push(encode(dataProperty(value, String(index)), ancestors));
+        items.push(encode(dataProperty(value, String(index)), ancestors, shared));
       }
       return ["array", items];
     }
@@ -52,8 +92,11 @@ function encode(value: unknown, ancestors: Set<object>): readonly unknown[] {
         throw new TypeError("canonical maps cannot have extra properties");
       }
       const entries = [...value.entries()].map(([key, item]: [unknown, unknown]) => {
-        const encodedKey = encode(key, ancestors);
-        return { key: JSON.stringify(encodedKey), entry: [encodedKey, encode(item, ancestors)] };
+        const encodedKey = encode(key, ancestors, shared);
+        return {
+          key: JSON.stringify(encodedKey),
+          entry: [encodedKey, encode(item, ancestors, shared)],
+        };
       });
       entries.sort((left, right) => compare(left.key, right.key));
       rejectDuplicates(
@@ -67,7 +110,7 @@ function encode(value: unknown, ancestors: Set<object>): readonly unknown[] {
         throw new TypeError("canonical sets cannot have extra properties");
       }
       const entries = [...value.values()].map((item: unknown) => {
-        const encoded = encode(item, ancestors);
+        const encoded = encode(item, ancestors, shared);
         return { key: JSON.stringify(encoded), encoded };
       });
       entries.sort((left, right) => compare(left.key, right.key));
@@ -88,7 +131,7 @@ function encode(value: unknown, ancestors: Set<object>): readonly unknown[] {
       "record",
       (keys as string[])
         .sort(compare)
-        .map((key) => [key, encode(dataProperty(value, key), ancestors)]),
+        .map((key) => [key, encode(dataProperty(value, key), ancestors, shared)]),
     ];
   } finally {
     ancestors.delete(value);
