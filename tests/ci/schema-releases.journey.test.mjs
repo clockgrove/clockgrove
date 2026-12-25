@@ -1,10 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { checkSchemaReleases } from "../../scripts/database/check-releases.mjs";
+import { deepen } from "../../scripts/database/verify-releases.mjs";
 
 const digest = (text) => createHash("sha256").update(text).digest("hex");
 
@@ -90,6 +91,35 @@ it("requires a forward upgrade and protects released SQL even when its checksum 
     git("update-ref", "HEAD", git("commit-tree", git("write-tree"), "-p", "HEAD", "-m", "edit"));
     vi.stubEnv("CONTRACT_BASE_COMMIT", undefined);
     await expect(checkSchemaReleases(root)).rejects.toThrow("missing schema comparison base");
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("waits to deepen a shallow checkout while another check deepens it", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "deepen-"));
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    for (const key of Object.keys(process.env))
+      if (key.startsWith("GIT_")) vi.stubEnv(key, undefined);
+    git("init", "--quiet", "origin");
+    const tree = git("-C", "origin", "write-tree");
+    const as = ["-c", "user.name=main", "-c", "user.email=test@example.invalid"];
+    let commit;
+    for (const name of ["first", "second", "third"]) {
+      const parent = commit ? ["-p", commit] : [];
+      commit = git("-C", "origin", ...as, "commit-tree", tree, ...parent, "-m", name);
+    }
+    git("-C", "origin", "update-ref", "HEAD", commit);
+    git("clone", "--quiet", "--depth=1", `file://${root}/origin`, "checkout");
+    const checkout = path.join(root, "checkout");
+    const lock = path.join(checkout, ".git/shallow.lock");
+    await writeFile(lock, "");
+    expect(() => deepen(checkout, commit, 2, 0)).toThrow("shallow.lock");
+    spawn("sh", ["-c", 'sleep 0.3; rm "$1"', "sh", lock], { stdio: "ignore" });
+    deepen(checkout, commit, 2);
+    expect(git("-C", "checkout", "rev-list", "--count", "HEAD")).toBe("2");
   } finally {
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
