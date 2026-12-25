@@ -61,6 +61,10 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect((await send(bo.token, forged)).status).toBe(400);
     const writings = "SELECT count(*) FROM clockgrove.media_writings";
     expect(await sql(writings)).toBe("0");
+    const { tenantId, worldId } = live.scope;
+    await sql(
+      `INSERT INTO clockgrove.visitor_moderation_settings VALUES ('${tenantId}','${worldId}','{lamp}')`,
+    );
     // One key, or one command's bytes, writes once.
     for (const _ of [1, 2])
       expect((await write(bo, photo.thing, LAMP, "w")).status).toBe("committed");
@@ -71,6 +75,13 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     const together = `SELECT bool_and(w.recorded_at >= e.recorded_at) FROM clockgrove.media_writings AS w
       JOIN clockgrove.events AS e ON e.payload->>'writingId' = w.writing_id`;
     expect(await sql(together)).toBe("t");
+    // Each is reviewed once, as words said to whoever stands in the room are.
+    const reviews = `SELECT string_agg(flagged||' '||persona_id,',' ORDER BY review_id) FROM (
+      SELECT DISTINCT r.review_id,r.flagged,m.persona_id
+        FROM clockgrove.visitor_reviews AS r JOIN clockgrove.events AS e USING (tenant_id,event_id)
+        JOIN clockgrove.world_memberships AS m ON m.world_id=r.world_id AND m.principal_id=ANY(r.targets)
+        WHERE e.event_type='visitor.written') AS reviewed`;
+    expect(await sql(reviews)).toBe(`true ${ada.personaId},false ${ada.personaId}`);
     // The same command with other words is another command, not the first one's answer.
     const command = decodeCanonicalNode(second.sent.command) as Body;
     command.payload.text = CHANGED;

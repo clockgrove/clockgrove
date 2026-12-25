@@ -1,3 +1,4 @@
+import type { ObjectId } from "@clockgrove/contracts";
 import {
   advanceWorldClock,
   createWorldState,
@@ -6,9 +7,14 @@ import {
   reducePlaceEvent,
   reduceWorldEvent,
   taskThings,
+  type VisitorBody,
+  type VisitorIdentity,
+  visitorKey,
   type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
+import { isBroughtArchetype } from "../brought.js";
+import { byId, possessionOf, type WorldVisitors } from "../visitor/bodies.js";
 import { fingerprintOfRows } from "./fingerprint.js";
 import {
   componentIdsOf,
@@ -39,7 +45,8 @@ interface RowedCollection {
   readonly key: (item: Readonly<Record<string, unknown>>) => string | undefined;
   /**
    * How a thing's rows are found: keyed by the thing's id, or through a place index. Those of
-   * `"dead"` belong to no thing, and each place holds all of them.
+   * `"dead"` belong to no thing, and each place holds all of them. Those of `"persona"` are visitors,
+   * and a place holds the ones its seeds name.
    */
   readonly of: "self" | "thing" | PlaceIndexName;
 }
@@ -64,6 +71,11 @@ const carriedKey = (item: Readonly<Record<string, unknown>>): string | undefined
     : JSON.stringify([objectId, channel]);
 };
 
+const visitorRowKey = (item: Readonly<Record<string, unknown>>): string | undefined => {
+  const ids = ["principalId", "worldMembershipId", "personaId"].map((name) => field(name)(item));
+  return ids.includes(undefined) ? undefined : visitorKey(item as unknown as VisitorIdentity);
+};
+
 /** The per-thing collections of a `WorldState`, each with the table its rows live in. */
 export const WORLD_ROW_COLLECTIONS: readonly RowedCollection[] = Object.freeze([
   { table: "thing", path: ["entities"], key: field("objectId"), of: "thing" },
@@ -75,6 +87,7 @@ export const WORLD_ROW_COLLECTIONS: readonly RowedCollection[] = Object.freeze([
   { table: "lineage", path: ["lifecycle", "lineage"], key: field("objectId"), of: "dead" },
   { table: "asset-binding", path: ["assetBindings"], key: field("bindingId"), of: "subject" },
   { table: "surface-carried", path: ["surfaces", "carried"], key: carriedKey, of: "holder" },
+  { table: "visitor", path: ["visitors"], key: visitorRowKey, of: "persona" },
 ] as const);
 
 const ROWED_TABLES: ReadonlySet<string> = new Set(WORLD_ROW_COLLECTIONS.map(({ table }) => table));
@@ -366,6 +379,8 @@ export interface PlaceSeeds {
   readonly named?: readonly string[];
   /** Things a rule only asks about: read with what holds or shelters them, never what is in them. */
   readonly referenced?: readonly string[];
+  /** Personas whose visitors an act reads or places. No other visitor is in the place. */
+  readonly personas?: readonly string[];
   /**
    * Read what time alone can change, wherever it is: every plant, perishable and water holder, and
    * the covers a walking actor may pass under. Every actor, and so every life, is read anyway.
@@ -1157,6 +1172,25 @@ export class LiveWorld implements LiveRows<WorldState> {
     return this.#rows.value("thing", objectId) as WorldState["entities"][number] | undefined;
   }
 
+  /** The visitors, what they hold and what burns, as they stand, read through the place indexes. */
+  readonly visitors: WorldVisitors = {
+    body: (visitor) => this.#body(visitorKey(visitor)),
+    using: (personaId) => this.#indexes.keys("persona", personaId).sort().map(this.#body),
+    standing: (spaceId) => this.#indexes.keys("room", spaceId).sort().map(this.#body),
+    all: () => this.#indexes.keys("visitor", "visitor").sort().map(this.#body),
+    held: () => this.#possessions(this.#indexes.keys("held", "held")),
+    heldBy: (holders) =>
+      this.#possessions([...new Set(holders)].flatMap((id) => this.#indexes.keys("hands", id))),
+    burning: () => this.#indexes.keys("burning", "burning").sort() as ObjectId[],
+    isBrought: (objectId) => isBroughtArchetype(this.thing(objectId)?.archetypeId ?? ""),
+  };
+
+  readonly #body = (key: string) => this.#rows.value("visitor", key) as VisitorBody;
+
+  #possessions(ids: readonly string[]) {
+    return ids.flatMap((id) => possessionOf(this.thing(id)!)).sort(byId);
+  }
+
   /** The things `objectIds` name and everything inside them, at any depth, read alone. */
   within(objectIds: Iterable<string>): readonly WorldState["entities"][number][] {
     const found = new Map<string, WorldState["entities"][number]>();
@@ -1441,6 +1475,10 @@ export class LiveWorld implements LiveRows<WorldState> {
       else if (collection.of === "dead")
         for (const key of this.#indexes.keys("dead", "dead"))
           rows.set(key, transaction.read(collection.table, key));
+      else if (collection.of === "persona")
+        for (const persona of seeds.personas ?? [])
+          for (const key of this.#indexes.keys("persona", persona))
+            rows.set(key, transaction.read(collection.table, key));
       else
         for (const id of ids)
           for (const key of collection.of === "self"
@@ -1494,7 +1532,8 @@ export class LiveWorld implements LiveRows<WorldState> {
         names: (id: string): boolean =>
           this.#indexes.some("mention", id, (key) => !things.has(key)) ||
           this.#namedBeside("asset-binding", "binding", "subjectId", id, things) ||
-          this.#namedBeside("surface-carried", "carried", "objectId", id, things),
+          this.#namedBeside("surface-carried", "carried", "objectId", id, things) ||
+          this.#indexes.some("known", id, () => true),
       }),
     };
   }

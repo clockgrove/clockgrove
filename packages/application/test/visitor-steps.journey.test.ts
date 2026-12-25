@@ -53,6 +53,18 @@ const thing = (objectId: string, spaceId: string, more: object = {}) =>
 const uses = { targetUses: ["strike"], visitorUses: ["strike"], toolUses: ["strike"] };
 const HAND = ["ball", "bag", "lamp"];
 
+/** The two who act, as the world holds them. */
+const VISITORS = [A, B].map((personaId) => ({
+  principalId: FIXTURE_SCOPE.principalId,
+  worldMembershipId: `${personaId}-member`,
+  personaId,
+  spaceId: GREEN,
+  placedBy: "joined",
+  turn: 1,
+  discoveries: [],
+  crossings: [],
+}));
+
 /** The village with something to carry, two grown beds and, in lanes nobody visits, the rest. */
 function village(size: number, away?: RegExp, more: object = {}): WorldState {
   const near = born.entities.map((given) => {
@@ -69,7 +81,12 @@ function village(size: number, away?: RegExp, more: object = {}): WorldState {
     // Some have for an id a word that visitors' acts use of something else.
     thing(["water", "food"][index] ?? `zz-${String(index).padStart(5, "0")}`, `far-${index % 40}`),
   );
-  return createWorldState({ ...born, ...more, entities: [...near, ...hand, ...far] } as never);
+  return createWorldState({
+    ...born,
+    visitors: VISITORS,
+    ...more,
+    entities: [...near, ...hand, ...far],
+  } as never);
 }
 
 const path = "policies/visitors.json";

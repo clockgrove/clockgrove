@@ -1,23 +1,10 @@
-import type { ObjectId, SpaceId } from "@clockgrove/contracts";
+import type { ObjectId } from "@clockgrove/contracts";
 import { goneTo, validateWorldState, type WorldEntity, withContents } from "@clockgrove/domain";
 import { climbDenial, heldByCharacter, onLead, personName, staysInRoom } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
-import { placeAfter, placeBefore, type VisitorTransition } from "../knowledge.js";
 import { bodyKind, bodyOf, wayDenial } from "../loads.js";
 import type { PossessionAct } from "../possession-acts.js";
 import type { MobilityAction } from "../possessions.js";
-
-/** Fold a recorded fact without reapplying today's pack policy. */
-export function replayVisitorTransition(
-  anchor: SpaceId | null,
-  transition: VisitorTransition,
-):
-  | { readonly ok: true; readonly spaceId: SpaceId | null }
-  | { readonly ok: false; readonly code: "discontinuous-history" } {
-  return anchor === placeBefore(transition)
-    ? { ok: true, spaceId: placeAfter(transition) }
-    : { ok: false, code: "discontinuous-history" };
-}
 
 /**
  * What a visitor carries goes with them into the next room, as do the animals they lead and all

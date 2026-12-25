@@ -143,7 +143,7 @@ export function readsStoredOutcomes(journal: Journal): journal is Journal & Jour
 export interface JournalPostCommitNotifier {
   notify(
     result: JournalExecuteResult,
-    eventlessContinuation?: EventlessContinuationCommit,
+    unshown?: UnshownCommit,
     timelineKind?: "live" | "branch",
     /** True only for a fresh append. Stored outcomes can also send reconciliation hints. */
     newlyCommitted?: boolean,
@@ -155,8 +155,11 @@ export interface JournalPostCommitNotifier {
   ): Promise<void>;
 }
 
-/** An eventless continuation has no event envelope from which to recover its partition. */
-export interface EventlessContinuationCommit {
+/**
+ * Where a command's own events end, when its result does not show it: an eventless continuation has no
+ * event, and a visitor's receipt withholds what was sensed or heard. It goes to the owner's passes alone.
+ */
+export interface UnshownCommit {
   readonly commandId?: CommandId;
   readonly scope: WorldPartitionScope;
   readonly partitionSequence: bigint;

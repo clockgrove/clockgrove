@@ -6,7 +6,13 @@ import {
   type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import { createWorldState, goneTo, reduceWorldEvent, type WorldState } from "@clockgrove/domain";
+import {
+  createWorldState,
+  goneTo,
+  type Holder,
+  reduceWorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   bodyOf,
   carriedLoad,
@@ -45,13 +51,10 @@ export interface VisitorHoldings {
 /** A change of what a visitor holds, or what is inside what, within one room. */
 type LocalAction = Exclude<MobilityAction, { kind: "crossSpace" }>;
 
-/** The visitor a recorded act names, holding the thing it moved. */
-export function heldByActor(
-  objectId: ObjectId,
-  payload: Readonly<Record<string, unknown>>,
-): Possession {
-  const personaId = decodeOpaqueId(payload.personaId, "WorldPersonaId");
-  return { objectId, holder: { kind: "persona", personaId } };
+/** The visitor a recorded act names, as the holder of the thing it moved. */
+export function actorHolding(payload: unknown): Holder {
+  const { personaId } = payload as { readonly personaId?: unknown };
+  return { kind: "persona", personaId: decodeOpaqueId(personaId, "WorldPersonaId") };
 }
 
 /** Use the same public handles and lit groups for look and the committed mobility receipt. */
@@ -288,7 +291,7 @@ export function moveThing(act: VisitorAct, held: Held, action: LocalAction): Wor
   return perceivingDeeds(act, append, movement.next);
 }
 
-/** Apply only the recorded physical effects. Possessions fold separately by object and timeline. */
+/** Apply only the recorded physical effects. Who holds the thing is one of the event's facts. */
 export function replayMobility(state: WorldState, payload: unknown): WorldState {
   const event = payload as Movement["payload"];
   if (

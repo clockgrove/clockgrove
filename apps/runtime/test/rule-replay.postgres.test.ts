@@ -96,6 +96,7 @@ it.skipIf(parent)(
           "visitor.mobility",
           "visitor.referee",
           "visitor.use",
+          "visitor.sense",
           "visitor.withdrawn",
         ].sort(),
       );
