@@ -2,7 +2,8 @@
 // test-seconds: 0.2
 // test-claim: A resident believes what it saw or heard a visitor do to what is another's: who took it
 //   in the light, into a hand or a bag, only that something broke in the dark; a replay of the journal
-//   believes the same, wherever in a trade it stops
+//   believes the same, wherever in a trade it stops; what a character does when asked is its own deed,
+//   and food or a bandage given to someone is a kindness
 
 import type { PrincipalId, SpaceId, StreamId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
@@ -43,7 +44,7 @@ const visitors = (dark: boolean) => ({
     { ...named("jar"), targetUses: ["strike"], visitorUses: ["strike"] },
     { ...named("mallet"), toolUses: ["strike"] },
     named("keeper"),
-    named("smith"),
+    { ...named("smith"), manner: { heeds: ["take", "drop", "give", "use"] } },
   ],
   mobility: {
     bindings: [
@@ -112,6 +113,8 @@ const thing = (material: string, mass: number) => ({
   containment: { kind: "object", capacity: 1 },
   physics: { mass, material, shape: "box", movable: true, breakable: true },
 });
+const still = { hungerPerInterval: 0, wetnessPerInterval: 0, dryingPerInterval: 0 };
+const rates = { version: "1", decisionIntervalMs: 1000n, ...still };
 const someone = { conversationMode: "cognitive" };
 const birth = createWorldState({
   schemaVersion: 1,
@@ -147,6 +150,7 @@ const birth = createWorldState({
   ],
 } as never);
 
+/** What is held is Ada's, or another's as `thing@character`. */
 type Act = readonly [type: string, payload: object, held: readonly string[]];
 
 /** Ada's acts in the hall, one after another, and what each resident comes to believe of them. */
@@ -188,7 +192,7 @@ async function acts(dark: boolean, steps: readonly Act[], start = birth, more: o
       {
         visitors: { policy: { ...visitors(dark), ...more }, contentHash: "pack", spaceDefinitions },
         behavior: {
-          behaviorFor: async () => ({ contentHash: "pack", policy: { version: "1" } }) as never,
+          behaviorFor: async () => ({ contentHash: "pack", policy: rates }) as never,
         },
         perception: { policyFor: async () => perception },
         journal: {
@@ -202,10 +206,12 @@ async function acts(dark: boolean, steps: readonly Act[], start = birth, more: o
               visitorAnchor: hall,
               visitorSenses: emptyVisitorSenses,
               holdings: {
-                possessions: held.map(
-                  (objectId) =>
-                    ({ objectId, holder: { kind: "persona", personaId: "ada" } }) as Possession,
-                ),
+                possessions: held.map((each) => {
+                  const [objectId, by] = each.split("@");
+                  const ada = { kind: "persona", personaId: "ada" };
+                  const holder = by ? { kind: "character", objectId: by } : ada;
+                  return { objectId, holder } as Possession;
+                }),
                 presentPersonas: [],
               },
             } as never);
@@ -222,6 +228,10 @@ async function acts(dark: boolean, steps: readonly Act[], start = birth, more: o
       ...append.events.map((event) => ({ ...event, commandId: request.command.commandId })),
     );
     live.push(...(append.perceptions?.perceptions ?? []));
+    // A sound tells nobody but the doer what it was made on.
+    const heard = live.filter(({ draft }) => dark && draft.actorId !== "smith");
+    const named = heard.map(({ draft: { payload } }) => payload.perceived as { targetId?: string });
+    expect(named.filter((what) => what?.targetId === "jar")).toEqual([]);
   }
   const history: BeliefHistoryRevision[] = [];
   const revised = reviseWorldBeliefs(live, {
@@ -317,35 +327,65 @@ const jar = { objectId: "jar" };
 const doer = { personId: "ada", confidence: 9000, source: "seen", since: 100 };
 const seen = { at: 100, atRevision: 8, placeId: hall, source: "seen", since: 100 };
 const what = { ...seen, thingId: "jar", ownerId: "keeper", doer };
+const heard = { at: 100, atRevision: 8, source: "heard", since: 100 };
+const next = [["broke", { ...heard, heard: { at: "yard", distance: 1, way: hall } }]];
+const noise = [["broke", { ...heard, placeId: hall }]];
+const takenAndReturned = (deed: object) =>
+  Object.entries({ took: deed, returned: { ...deed, atRevision: 9 } });
 
 it("knows a visitor by its deeds in the light, and by their noise in the dark, live and on replay", async () => {
   // Nobody hears a hand close on a jar, so the porter next door knows nothing of the first two.
-  expect(
-    await acts(false, [
-      move({ kind: "pickup", ...jar }, []),
-      move({ kind: "give", ...jar, recipient: { kind: "character", objectId: "keeper" } }, ["jar"]),
-    ]),
-  ).toEqual({
-    keeper: [
-      ["took", what],
-      ["returned", { ...what, atRevision: 9 }],
-    ],
-    porter: [],
-    smith: [
-      ["took", what],
-      ["returned", { ...what, atRevision: 9 }],
-    ],
-  });
-  const heard = { at: 100, atRevision: 8, source: "heard", since: 100 };
-  const next = [["broke", { ...heard, heard: { at: "yard", distance: 1, way: hall } }]];
-  expect(await acts(false, [strike])).toEqual({
-    keeper: [["broke", what]],
-    porter: next,
-    smith: [["broke", what]],
-  });
+  const recipient = { kind: "character", objectId: "keeper" };
+  const taken = move({ kind: "pickup", ...jar }, []);
+  const back = move({ kind: "give", ...jar, recipient }, ["jar"]);
+  const known = takenAndReturned(what);
+  expect(await acts(false, [taken, back])).toEqual({ keeper: known, porter: [], smith: known });
+  const broke = [["broke", what]];
+  expect(await acts(false, [strike])).toEqual({ keeper: broke, porter: next, smith: broke });
   // In the dark a taking is not noticed at all, and a breaking is a noise in the room.
-  const noise = [["broke", { ...heard, placeId: hall }]];
   expect(await acts(true, [strike])).toEqual({ keeper: noise, porter: next, smith: noise });
+});
+
+it("knows a character by the deeds a visitor asks of it, in the light and in the dark", async () => {
+  const who = { characterId: "smith" };
+  const ask = (action: object, held: string[]): Act => ["visitor.ask", { ...who, action }, held];
+  const by = { ...what, doer: { ...doer, personId: "smith" } };
+  const give = (recipient: object) => ask({ kind: "give", ...jar, recipient }, ["jar@smith"]);
+  const take = ask({ kind: "take", ...jar }, []);
+  const back = give({ kind: "character", objectId: "keeper" });
+  const know = (keeper: object[], porter: object[] = []) => ({ keeper, porter, smith: [] });
+  const both = know(takenAndReturned(by));
+  expect(await acts(false, [take, back])).toEqual(both);
+  // Set down before its owner it is given back; handed to the visitor, it is a gift to them.
+  expect(await acts(false, [take, ask({ kind: "drop", ...jar }, ["jar@smith"])])).toEqual(both);
+  expect(await acts(false, [give({ kind: "persona", personaId: "ada" })])).toEqual(
+    know([["gave", { ...by, ownerId: "ada" }]]),
+  );
+  expect(await acts(true, [take])).toEqual(know([]));
+  const breaking = [ask({ kind: "use", ...strike[1] }, ["mallet@smith"])];
+  expect(await acts(false, breaking)).toEqual(know([["broke", by]], next));
+  expect(await acts(true, breaking)).toEqual(know(noise, next));
+});
+
+it("knows a visitor who feeds or bandages someone by the kindness", async () => {
+  const zero = { wetness: 0, hungerRemainder: 0n, wetnessRemainder: 0n };
+  const needs = { ...zero, hunger: 5000, integratedAt: 100n };
+  const entities = birth.entities.map((entity) =>
+    entity.objectId === "smith" ? { ...entity, needs, useCondition: { mark: 2 } } : entity,
+  );
+  const start = createWorldState({ ...birth, entities } as never);
+  const facts = [
+    { subject: "mallet", fact: "food", value: "meat" },
+    { subject: "mallet", fact: "feeds", value: 3000 },
+    { subject: "mallet", fact: "serves", value: "bandage" },
+    { subject: "thing", fact: "eats", value: ["meat"] },
+  ];
+  const gave = [["gave", { ...what, thingId: "mallet", ownerId: "smith" }]];
+  for (const [use, known] of Object.entries({ feed: gave, bind: gave, show: [] })) {
+    const tend: Act = ["visitor.use", { toolId: "mallet", targetId: "smith", use }, ["mallet"]];
+    const all = { keeper: known, porter: [], smith: known };
+    expect(await acts(false, [tend], start, { facts })).toEqual(all);
+  }
 });
 
 it("sees another's thing taken once, put into the visitor's bag or already in a bag it picks up", async () => {

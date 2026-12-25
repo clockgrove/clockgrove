@@ -11,7 +11,6 @@ import {
   decideVisitorRefereeFound,
   lookAsVisitor,
   type MobilityState,
-  perceiveVisitorUse,
   type RefereeTransition,
   replayVisitorReferee,
   replayVisitorRefereeStrike,
@@ -32,7 +31,7 @@ import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
 import { causedEvents } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
-import { deedOfUse, perceiveDeeds, type RecordedDeed } from "../deeds.js";
+import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
 import { type VisitorOperands, withOperands } from "../operands.js";
@@ -614,14 +613,10 @@ function prepare(
 const REFEREE_FIELDS = ["schemaVersion", "action", "toolId", "targetId", "confirmCommandId"];
 
 function perceived(event: Omit<RecordedVisitorEvent, "type">): PerceiveRecorded {
-  const { eventId, commandId } = event;
   const { effect, deed } = event.payload as VisitorRefereePayload;
   const { transition } = effect;
   if (!transition) return () => undefined;
-  const { targetId, spaceId } = transition;
-  if (deed) return perceiveDeeds(event, [deed], { targetId, spaceId });
-  return (state, policy, options) =>
-    perceiveVisitorUse(state, { commandId, eventId, targetId, spaceId }, policy, options);
+  return perceiveUse(event, { ...transition, ...(deed && { deed }) });
 }
 
 export const attemptingFamily: VisitorFamily<"attempting"> = {

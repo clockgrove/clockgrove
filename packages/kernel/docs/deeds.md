@@ -8,7 +8,8 @@ is no other store and no model.
 
 `deedOfEvent` reads each committed event, [acts on beliefs](belief-acts.md) too, against the state
 it met. A doer and an owner are characters: they have needs or a conversation mode. A visitor is a
-person too, named by persona ID.
+person too, named by persona ID. What a character does when
+asked is its own deed.
 
 | Kind | What was done |
 | --- | --- |
@@ -16,7 +17,7 @@ person too, named by persona ID.
 | `forced` | opened with a tool what is another's |
 | `broke` | broke or did away with what is another's |
 | `shoved` | laid hands on a person |
-| `gave` | gave another something |
+| `gave` | gave something to, fed or bandaged another |
 | `returned` | put another's thing back with that other |
 
 A thing is whose the pack says, else the character's that has it on it. A loose thing nobody owns
@@ -31,7 +32,7 @@ deed.
 
 The proposition is `{subject: deed ID, relation: kind, object: holder}`. The ID, `deed:` and a hash
 of the world and the event that did it (`deedIdOf`), lets everyone mean the same deed. The `deed`
-member holds what the holder knows, and leaves out what it does not:
+member holds only what the holder knows:
 
 - `at`, `placeId`, `thingId`, `part`, `ownerId`, and `atRevision`, which orders deeds of one time;
 - `heard`: where the hearer stood, how many exits off it was, and which way it came from;
@@ -77,7 +78,7 @@ person did. Nothing is stored, so a corrected belief corrects the regard.
 
 A deed moves regard by `weight × min(confidence, doer confidence) / 10000`, and that fades evenly to
 nothing over `fadesOverMs` of world time since the holder came to believe it of them. `null` holds
-for good. How often anyone asks changes nothing.
+for good.
 
 `distrust` is how far deeds have lowered trust. `response` is the first that applies, and
 `welcome` for one who has done the holder no wrong it knows of:

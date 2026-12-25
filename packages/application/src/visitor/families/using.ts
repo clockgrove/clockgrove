@@ -1,17 +1,12 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
-import {
-  decideVisitorUse,
-  perceiveVisitorUse,
-  type RecordedUse,
-  replayVisitorUse,
-} from "@clockgrove/kernel";
+import { decideVisitorUse, type RecordedUse, replayVisitorUse } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
-import { heldBy, refused, settling, withPerceptions } from "../act.js";
+import { heldBy, refused, settling } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
-import { deedOfUse, perceiveDeeds, type RecordedDeed } from "../deeds.js";
+import { deedOfUse, perceiveUse, perceivingUse, type RecordedDeed } from "../deeds.js";
 import { VISITOR_USE } from "../events.js";
-import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
+import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { offer } from "../offers.js";
 import { joined, textsIn } from "../reading.js";
@@ -45,14 +40,6 @@ export function replayRecordedUse(state: WorldState, payload: unknown): WorldSta
     revision: state.revision + 1n,
     simulationTime: BigInt(use.simulationTime) as WorldState["simulationTime"],
   });
-}
-
-function perceived(event: Omit<RecordedVisitorEvent, "type">): PerceiveRecorded {
-  const { eventId, commandId } = event;
-  const { targetId, spaceId, deed } = event.payload as VisitorUsePayload;
-  if (deed) return perceiveDeeds(event, [deed], { targetId, spaceId });
-  return (state, policy, options) =>
-    perceiveVisitorUse(state, { commandId, eventId, targetId, spaceId }, policy, options);
 }
 
 export const usingFamily: VisitorFamily<"using"> = {
@@ -96,7 +83,7 @@ export const usingFamily: VisitorFamily<"using"> = {
     ),
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, { objectUse, confirmCommandId }) {
-    const { policy, current, state, commandId } = act;
+    const { policy, current, state } = act;
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
     const found = findOperands(act, objectUse.toolId, objectUse.targetId);
@@ -123,15 +110,9 @@ export const usingFamily: VisitorFamily<"using"> = {
       settlement: { ...settling(act), action: { kind: "use", after: next } },
       changed: next,
     });
-    const recorded = { payload, eventId: append.events[0]!.eventId, commandId };
-    return withPerceptions(
-      act,
-      append,
-      next,
-      (perceivers, options) =>
-        perceived({ ...recorded, attribution: act.attribution })(next, perceivers, options) ?? [],
-    );
+    return perceivingUse(act, append, next);
   },
   replay: { [VISITOR_USE]: replayRecordedUse },
-  recover: perceived,
+  // For every family that records a use.
+  recover: (event) => perceiveUse(event, event.payload as VisitorUsePayload),
 };

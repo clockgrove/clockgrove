@@ -1816,7 +1816,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
         // An asked act names its operands within what was asked.
         const { action = command.payload } = command.payload as { action?: unknown };
         const { toolId, targetId } = action as VisitorUsePayload;
-        const { asked: _character, ...used } = event.payload as VisitorUsePayload;
+        const { asked: _character, deed: _deed, ...used } = event.payload as VisitorUsePayload;
         const payload = withoutLead({ ...used, toolId, targetId });
         return { ...event, payload, payloadHash: computePayloadHash(payload) };
       }

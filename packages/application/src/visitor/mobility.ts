@@ -80,6 +80,8 @@ export interface MobilityPayload {
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
+  /** What it did to what is another's, when residents could perceive that. */
+  readonly deeds?: readonly RecordedDeed[];
   readonly witnesses: readonly ObjectId[];
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
@@ -263,6 +265,15 @@ export function moveThing(act: VisitorAct, held: Held, action: LocalAction): Wor
     movement,
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
   });
+  return perceivingMove(act, append, movement.next);
+}
+
+/** The committed move `append` begins with, as the residents about it perceived it. */
+export function perceivingMove(
+  act: VisitorAct,
+  append: WorldCommandAppend,
+  state: WorldState,
+): WorldCommandAppend {
   const [event] = append.events;
   const perceive =
     event && recoverMobility({ ...event, commandId: act.commandId, attribution: act.attribution });
@@ -270,8 +281,8 @@ export function moveThing(act: VisitorAct, held: Held, action: LocalAction): Wor
   return withPerceptions(
     act,
     append,
-    movement.next,
-    (policy, options) => perceive(movement.next, policy, options) ?? [],
+    state,
+    (policy, options) => perceive(state, policy, options) ?? [],
   );
 }
 
@@ -279,9 +290,7 @@ export function moveThing(act: VisitorAct, held: Held, action: LocalAction): Wor
 export function recoverMobility(
   event: Omit<RecordedVisitorEvent, "type">,
 ): PerceiveRecorded | undefined {
-  const { action, spaceId, deeds } = event.payload as Movement["payload"] & {
-    readonly deeds?: readonly RecordedDeed[];
-  };
+  const { action, spaceId, deeds } = event.payload as MobilityPayload;
   return deeds && action.kind !== "crossSpace"
     ? perceiveDeeds(event, deeds, { type: "visitor.mobility", targetId: action.objectId, spaceId })
     : undefined;
