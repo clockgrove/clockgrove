@@ -63,6 +63,7 @@ import {
   WORLD_INGEST_GRANT,
   type WorldCommandResult,
   WorldContinuationPendingError,
+  withoutActBelief,
 } from "@clockgrove/application";
 import {
   type ActorHouseholdRequest,
@@ -4628,7 +4629,9 @@ function worldResult(
   if (result.value.status === "committed") note.revision = result.value.revision;
   const visible = {
     ...result,
-    events: result.events.filter(({ type }) => type !== VISITOR_HEARING && type !== VISITOR_SENSE),
+    events: result.events
+      .filter(({ type }) => type !== VISITOR_HEARING && type !== VISITOR_SENSE)
+      .map(withoutActBelief),
   };
   const receipt = visitor ? visitorReceipt(visible, visitor) : visible;
   return jsonResponse(encodeCanonicalNode(receipt), worldResultStatus(result));

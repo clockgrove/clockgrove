@@ -108,6 +108,7 @@ export type {
   LeadKernelInput,
   LeadPayload,
   MovementKernelInput,
+  OutOfReach,
   PolicyProposalPayload,
   PortalKernelInput,
   RefusePayload,
