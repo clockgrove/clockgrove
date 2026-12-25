@@ -1,4 +1,4 @@
-// test-tier: 1
+// test-tier: 0
 // test-seconds: 1
 // test-claim: A model's reply says of the world only what a record it names holds, with that record's source.
 import { expect, it } from "vitest";

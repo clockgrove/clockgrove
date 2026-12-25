@@ -195,7 +195,7 @@ it("believes a false story of a visitor, asks them about it, and seeks its food 
     `I remember: belief ${claim} (active, confidence 3750) (${TOLD}); ${known}`,
   );
   // Asked how it knows, it gives the source of what it just said, and nothing else.
-  expect(told.how).toMatch(new RegExp(`^${RegExp.escape(`${claim}: ${TOLD}. `)}`, "u"));
+  expect(told.how?.startsWith(`${claim}: ${TOLD}. `)).toBe(true);
   const [first, how] = (main.answers as Rec[]).map(({ sources }) => sources);
   expect(how).toEqual(first);
   expect(first[0]).toMatchObject({ claim, words: TOLD, how: { way: "told", tellerId: COMPANION } });
