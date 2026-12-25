@@ -31,10 +31,24 @@ it(
         ];
     async function modelTransport(request: Request) {
       const scenario = attempts[prompts.length];
-      if (!scenario || request.url !== "https://ai-gateway.vercel.sh/v4/ai/language-model")
+      // Words that name no thing are a choice from the list; a named pair is ruled on as before.
+      const chooses = prompts.length >= scenarios.length;
+      const route = chooses ? "decision-model" : "language-model";
+      if (!scenario || request.url !== `https://ai-gateway.vercel.sh/v4/ai/${route}`)
         throw new Error("Unexpected referee request");
       const body = await request.text();
       prompts.push(body);
+      if (chooses) {
+        const { criteria } = JSON.parse(body).questions.q as { criteria: Record<string, string> };
+        const choice = Object.keys(criteria).find((label) =>
+          criteria[label]!.startsWith(`Grade 2 mark with ${pair.toolId} on ${pair.targetId}`),
+        );
+        return Response.json({
+          answers: { q: { type: "choice", choice } },
+          usage: { inputTokens: 100, outputTokens: 2 },
+          providerMetadata: { gateway: { cost: "0.0014" } },
+        });
+      }
       if (!key) return recordedResponse(scenario.reply);
       const headers = new Headers(request.headers);
       headers.set("authorization", `Bearer ${key}`);
@@ -84,7 +98,12 @@ it(
             ),
           );
           expect(chosen).toEqual(pair);
-          expect(receipt).toMatchObject({ callId: eventId, attempts: [{ outcome: "completed" }] });
+          expect(receipt).toMatchObject({
+            callId: eventId,
+            ...(index < scenarios.length
+              ? { attempts: [{ outcome: "completed" }] }
+              : { alias: "shared.referee", outcome: "completed" }),
+          });
           expect(receipt.costMicrousd).toBeGreaterThan(0);
           if (outcome.changed) {
             expect([1, 2, 3]).toContain(outcome.mark);

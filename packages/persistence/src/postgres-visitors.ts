@@ -254,6 +254,27 @@ export async function readBringingItem(
   return row && { item, kind: row.kind, wordsSha256: row.wordsSha256 };
 }
 
+/** The most recently passed items a player's words may bring in. */
+const PASSED_LIMIT = 8;
+
+/** The photos and recordings the caller passed at the media desk and can still bring, newest first. */
+export function passedAtDesk(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  { tenantId, worldId }: Pick<Route, "tenantId" | "worldId">,
+): Promise<readonly { readonly item: string; readonly kind: "photo" | "sound" }[]> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      `SELECT item_id AS item,kind FROM clockgrove.media_desk_items
+        WHERE tenant_id=$1 AND world_id=$2 AND state IN ('kept','words')
+          AND principal_id=clockgrove.runtime_principal_id()
+        ORDER BY recorded_at DESC,item_id LIMIT ${PASSED_LIMIT}`,
+      [tenantId, worldId],
+    );
+    return rows as { item: string; kind: "photo" | "sound" }[];
+  });
+}
+
 /**
  * The words of the brought photo or recording a `visitor.media` event showed, read from their own
  * erasable row for a caller who stood in the room where it was played; undefined once they were erased.

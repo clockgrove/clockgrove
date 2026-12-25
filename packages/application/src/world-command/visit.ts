@@ -6,6 +6,7 @@ import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js"
 import { withdrawal } from "../visitor/families.js";
 import type { InstalledVisitorPolicy, VisitorPayload } from "../visitor/family.js";
 import { textsIn } from "../visitor/reading.js";
+import { visitorFamilies } from "../visitor/registered.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { WorldContinuationPendingError } from "./errors.js";
@@ -101,6 +102,7 @@ export function runVisit(
     eventId: controlEventId(request),
     referee,
     perception,
+    offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
     append: (type, payload, record) =>
       appendControl(request, locked, type, payload, {
         visitorSpaceId: spaceId,

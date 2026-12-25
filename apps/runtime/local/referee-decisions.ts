@@ -13,7 +13,11 @@ import {
 import type { HintScreen, RefereeMenu, RefereeRuling } from "@clockgrove/simulator";
 import { type localSpend, SPEND_FOR } from "./spend.js";
 
-export type RefereeScript = Readonly<Record<string, RefereeRuling | readonly RefereeRuling[]>>;
+/** A shared world's list has acts a private game has not, so a recorded act is matched as written. */
+type ScriptedRuling =
+  | RefereeRuling
+  | { readonly kind: "act"; readonly act: Readonly<Record<string, unknown>> };
+export type RefereeScript = Readonly<Record<string, ScriptedRuling | readonly ScriptedRuling[]>>;
 
 /**
  * Play only recorded decisions. The simulator still checks each choice against the current menu.
@@ -28,7 +32,11 @@ export function scriptedReferee(script: RefereeScript) {
       return (entry as RefereeRuling | undefined) ?? { refused: "referee-unavailable" };
     const index = asked.get(action) ?? 0;
     asked.set(action, index + 1);
-    return entry[Math.min(index, entry.length - 1)] ?? { refused: "referee-unavailable" };
+    return (
+      (entry[Math.min(index, entry.length - 1)] as RefereeRuling | undefined) ?? {
+        refused: "referee-unavailable",
+      }
+    );
   };
 }
 

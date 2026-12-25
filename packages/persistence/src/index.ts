@@ -101,6 +101,7 @@ export {
   forgetBroughtMedia,
   MEDIA_ITEM_LOCK,
   type MediaDeletionScope,
+  passedAtDesk,
   presentVisitors,
   replayVisitorAnchor,
   replayVisitorRoute,

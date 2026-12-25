@@ -50,11 +50,12 @@ import type {
   BroughtThing,
   PreparedReferee,
   RefereeAnswer,
-  settleVisitorReferee,
+  RefereeEvidence,
   Withdrawal,
 } from "../visitor/families.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
+import type { VisitorOffer, VisitorSurroundings } from "../visitor/offers.js";
 import type { settleVisitorSenses } from "../visitor/senses.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "../world-continuation.js";
 import type { WorldGraphBatch } from "../world-graph.js";
@@ -170,7 +171,7 @@ export interface WorldCommandAppend {
   readonly clockPolicy?: TimelineClockPolicy;
   readonly outcome: "committed" | "rejected";
   readonly visitorDenial?: string;
-  readonly referee?: ReturnType<typeof settleVisitorReferee>["evidence"];
+  readonly referee?: RefereeEvidence;
   readonly mobility?: AuthorityDecisionInputs["mobility"];
   readonly events: readonly JournalEventDraft[];
   /** Outbox intent written with the events; absent means none. A rejected outcome carries none. */
@@ -301,6 +302,8 @@ export interface WorldCommandPorts {
   ) => UtilityPick | undefined;
   readonly referee?: {
     readonly alias: string;
+    /** For words that name no thing: who is asked, and what the sender's look names around them. */
+    readonly words?: { readonly alias: string; readonly around: VisitorSurroundings };
     dispatch(prepared: PreparedReferee, anchor: SpaceId): Promise<RefereeAnswer>;
   };
   readonly visitors?: InstalledVisitorPolicy;
@@ -365,6 +368,8 @@ export type WorldCommandValue =
       stateHash: string;
       visitorSpaceId?: SpaceId;
       refereeTargetId?: ObjectId;
+      /** The act a player's own words became, which the owner's caller submits next. */
+      chosen?: VisitorOffer;
       inventory?: readonly string[];
       found?: SenseResult["found"];
       sounds?: readonly string[];

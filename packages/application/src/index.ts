@@ -84,6 +84,7 @@ export {
   replayMobility,
   type VisitorHoldings,
 } from "./visitor/mobility.js";
+export type { Named, VisitorOffer, VisitorSurroundings } from "./visitor/offers.js";
 export { MEDIA_ITEM_ID } from "./visitor/reading.js";
 export * from "./visitor/senses.js";
 export {

@@ -4,6 +4,7 @@ import { type CommonsAction, decideCommons } from "@clockgrove/kernel";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { offer, type VisitorOffer } from "../offers.js";
 import { fieldsOf, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -99,6 +100,63 @@ export const commonsFamily: VisitorFamily<"commons"> = {
   events: [VISITOR_COMMONS],
   decode: ({ payload }) =>
     holdsOnly(payload, "action") ? joined({ commons: decodeCommons(payload.action) }) : undefined,
+  // Building, describing and naming take words the player composes, which no list can hold.
+  offers({ act, policy, state, people, personaId, spaceId }) {
+    const rules = policy.commons;
+    if (!rules) return [];
+    const roles = act.request.authorityDecision.inputs.roles.map(String);
+    const open = (
+      action: CommonsAction & Readonly<Record<string, string>>,
+      says: string,
+    ): VisitorOffer[] =>
+      decideCommons(policy, state.commons, { personaId, roles, spaceId }, action).ok
+        ? [offer(action, says, VISITOR_COMMONS, { action })]
+        : [];
+    const setting = (settingId: string, optionId: string) => {
+      const found = rules.settings.find(({ id }) => id === settingId);
+      return `${found?.name ?? settingId} to ${found?.options.find(({ id }) => id === optionId)?.label ?? optionId}`;
+    };
+    const owned = (state.commons?.owners ?? []).flatMap(({ spaceId: id, personaIds }) =>
+      personaIds.includes(personaId)
+        ? [{ id, name: policy.spaces.find((space) => space.id === id)?.name ?? id }]
+        : [],
+    );
+    return [
+      ...open({ kind: "claim" }, "claim this place as your own"),
+      ...owned.flatMap(({ id, name }) => [
+        ...people.flatMap((person) =>
+          open(
+            { kind: "share", spaceId: id, personaId: person.id },
+            `share ${name} with ${person.name}`,
+          ),
+        ),
+        ...open({ kind: "access", spaceId: id, entry: "open" }, `open ${name} to everyone`),
+        ...open(
+          { kind: "access", spaceId: id, entry: "invited" },
+          `let only those you invite into ${name}`,
+        ),
+      ]),
+      ...rules.recipes.flatMap(({ id, name }) =>
+        open({ kind: "make", recipeId: id }, `make ${name} from the town's materials`),
+      ),
+      ...rules.settings.flatMap(({ id, options }) =>
+        options.flatMap((option) =>
+          open(
+            { kind: "propose", settingId: id, optionId: option.id },
+            `propose changing ${setting(id, option.id)}`,
+          ),
+        ),
+      ),
+      ...(state.commons?.proposals ?? []).flatMap(({ proposalId, settingId, optionId }) =>
+        (["yes", "no"] as const).flatMap((choice) =>
+          open(
+            { kind: "vote", proposalId, choice },
+            `vote ${choice} on changing ${setting(settingId, optionId)}`,
+          ),
+        ),
+      ),
+    ];
+  },
   reads: () => ({}),
   run(act, { commons }) {
     const { policy, state, personaId, spaceId } = act;

@@ -58,6 +58,7 @@ import {
   VISITOR_TRANSITION,
   VISITOR_USE,
   VISITOR_WITHDRAW,
+  type VisitorOffer,
   type VisitorRefereePayload,
   type VisitorUsePayload,
   WORLD_INGEST_GRANT,
@@ -96,6 +97,7 @@ import {
   decodeActorMuteRequest,
   decodeAuthoringWorkflowRequest,
   decodeBrowserScope,
+  decodeCanonicalNode,
   decodeChangeViewedSpace,
   decodeClientViewTraceRequest,
   decodeConnectionTicketRequest,
@@ -187,6 +189,7 @@ import {
   type SettingsReadRequest,
   type SettingsRequest,
   type SettingsTargetRequest,
+  type SpaceId,
   type StartAuthoringWorkflowRequest,
   type TalkReceipt,
   type UsageAdmissionHookRegistration,
@@ -201,6 +204,7 @@ import {
   type WorldAwaySummary,
   type WorldDayFeed,
   type WorldDirectory,
+  type WorldMembershipId,
   type WorldModeRequest,
   type WorldModeState,
   type WorldOfferList,
@@ -1776,17 +1780,21 @@ export class RuntimeWorker {
     }
   }
 
-  private worldCommand(
+  private async worldCommand(
     request: Request,
     note: RequestNote,
     mcpClientId?: string,
   ): Promise<Response> {
     let visitor: WorldCommandInput["command"] | undefined;
-    return this.submitWorldCommand(
+    let scope: RuntimeScope | undefined;
+    let chosen: ChosenAct | undefined;
+    const answer = await this.submitWorldCommand(
       request,
       note,
       async () => {
-        const input = decodeWorldCommandInput(await request.json());
+        // Read from a copy: an act the player's words become is asked for with the same request.
+        const input = decodeWorldCommandInput(await request.clone().json());
+        scope = input.scope;
         let sensitive: readonly string[] | undefined;
         let heard: readonly string[] | undefined;
         let seen: readonly string[] | undefined;
@@ -1832,9 +1840,117 @@ export class RuntimeWorker {
           ...(seen === undefined ? {} : { seen }),
         };
       },
-      (result, replayed) => worldResult(note, result, replayed, visitor),
+      (result, replayed, _personaId, context) => {
+        const { value } = result;
+        if (value.status === "committed" && value.chosen && value.visitorSpaceId && context)
+          chosen = {
+            attemptId: result.commandId,
+            offer: value.chosen,
+            spaceId: value.visitorSpaceId,
+            context,
+            replayed: replayed !== undefined,
+            ...(mcpClientId !== undefined && { mcpClientId }),
+          };
+        return worldResult(note, result, replayed, visitor);
+      },
       { physicalCommand: mcpClientId === undefined },
     );
+    return chosen && scope ? this.playChosen(request, note, scope, chosen) : answer;
+  }
+
+  /**
+   * Plays the act a player's own words became, as that player's own named command: it is authorized,
+   * screened, judged and refused as if they had named it. Its id comes from the attempt's, so asking
+   * again answers from both receipts, and no model is asked twice.
+   */
+  private async playChosen(
+    request: Request,
+    note: RequestNote,
+    scope: RuntimeScope,
+    { attemptId, offer, spaceId, context, replayed, mcpClientId }: ChosenAct,
+  ): Promise<Response> {
+    const { act, says, type, payload, resident } = offer;
+    const { personaId, worldMembershipId } = context;
+    if (personaId === undefined || worldMembershipId === undefined)
+      throw new AuthorizationRefusedError(VISITOR_DENIED);
+    const ruling = { changed: true, act, reason: says, disclosure: AI_DECISION };
+    const told = (result: WorldCommandResult, extra: object = {}) =>
+      jsonResponse(
+        encodeCanonicalNode({ ...result, value: { ...result.value, ruling, ...extra } }),
+        worldResultStatus(result),
+      );
+    if (resident) {
+      const headers = new Headers(request.headers);
+      headers.delete("content-length");
+      const talk = new Request(request.url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          version: 1,
+          ...scope,
+          actorId: resident.id,
+          messageId: attemptId,
+          text: payload.text,
+        }),
+      });
+      const answered = await this.guestTalk(talk, note);
+      if (!answered.ok) return answered;
+      const value = { status: "committed", visitorSpaceId: spaceId, ruling };
+      const talked = { resident, answer: await answered.json() };
+      return jsonResponse(
+        encodeCanonicalNode({
+          commandId: attemptId,
+          outcome: "committed",
+          value: { ...value, talked },
+          events: [],
+        }),
+        200,
+      );
+    }
+    const heard = typeof payload.text === "string" ? [payload.text] : undefined;
+    const id = `${attemptId}:act`;
+    const { correlationId } = context;
+    const who = { ...context, personaId, worldMembershipId };
+    const command = { scope, who, correlationId, id, type, payload, mcpClientId };
+    if (replayed) {
+      // An attempt answered before its act was played is taken up only where it was made.
+      const { stored } = await this.prepareVisitorCommand(command, context.principalId);
+      const look = stored ?? (await this.bindings.worldCommands?.look?.(scope, context));
+      if (!stored && !(look && "ok" in look && look.ok && look.spaceId === spaceId))
+        return told({
+          commandId: decodeOpaqueId(id, "CommandId"),
+          outcome: "rejected",
+          value: {
+            status: "refused",
+            refusal: {
+              code: "scene-changed",
+              path: "payload",
+              reason: "You have moved on since you said that. Say it again if you still mean it.",
+            },
+          },
+          events: [],
+        });
+    }
+    for (let attempt = 1; ; attempt++) {
+      let result: WorldCommandResult | undefined;
+      const response = await this.visitorCommand(
+        request,
+        // Speech stands on nothing that moves; any other act names the state it is judged on.
+        { ...command, revision: heard === undefined },
+        note,
+        (settled) => {
+          result = settled;
+        },
+        heard,
+      );
+      if (result) {
+        // The receipt as the named command's sender reads it, with what the words became.
+        return told(decodeCanonicalNode(await response.json()) as WorldCommandResult);
+      }
+      if (note.code !== "world_command_conflict" || attempt === CHOSEN_ATTEMPTS) return response;
+      delete note.code;
+      delete note.failureClass;
+    }
   }
 
   private resourceIntent(
@@ -2010,6 +2126,7 @@ export class RuntimeWorker {
       result: WorldCommandResult,
       replayed: "replayed" | undefined,
       personaId?: WorldPersonaId,
+      context?: TrustedContext,
     ) => Response,
     options: {
       /** The grant the command needs instead of `worldCommandGrant`'s. */
@@ -2153,7 +2270,7 @@ export class RuntimeWorker {
       if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
       if (prepared.stored !== undefined) {
         authorizeVisitorReceipt(prepared.stored, context);
-        return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
+        return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId, context);
       }
       // Operators can control the clock and rule execution in any world mode.
       if (
@@ -2186,7 +2303,7 @@ export class RuntimeWorker {
         },
         () => bindings.submit(submission, context),
       );
-      return answer(result, undefined, context.personaId);
+      return answer(result, undefined, context.personaId, context);
     } catch (error) {
       return this.worldCommandFailure(
         note,
@@ -3210,48 +3327,96 @@ export class RuntimeWorker {
     heard?: readonly string[],
     note: RequestNote = { ids: {}, authorization: "not_evaluated" },
   ): Promise<WorldCommandResult | Response> {
-    const { principalId, personaId, worldMembershipId } = context;
-    const { tenantId, worldId, timelineId } = scope;
-    const commandId = decodeOpaqueId(id, "CommandId");
+    const { personaId, worldMembershipId } = context;
+    if (personaId === undefined || worldMembershipId === undefined)
+      throw new AuthorizationRefusedError("guest talk refused");
     let committed: WorldCommandResult | undefined;
-    const response = await this.submitWorldCommand(
+    const response = await this.visitorCommand(
+      request,
+      {
+        scope,
+        who: { ...context, personaId, worldMembershipId },
+        correlationId,
+        id,
+        type,
+        payload: { schemaVersion: 1, ...fields },
+      },
+      note,
+      (result) => {
+        if (result.value.status === "committed") committed = result;
+      },
+      heard,
+    );
+    return committed ?? response;
+  }
+
+  /** A visitor's command the server builds under a fixed id, or its earlier attempt and receipt. */
+  private async prepareVisitorCommand(
+    { scope, who, correlationId, id, type, payload, revision, mcpClientId }: BuiltVisitorCommand,
+    principalId: PrincipalId,
+    externalIdentityId?: string,
+  ): Promise<PreparedBuiltCommand> {
+    const prepareBuilt = this.bindings.worldCommands?.prepareBuilt;
+    if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();
+    const { tenantId, worldId, timelineId } = scope;
+    const { personaId, worldMembershipId } = who;
+    const commandId = decodeOpaqueId(id, "CommandId");
+    const metadata = { requestId: crypto.randomUUID(), correlationId };
+    const issuedAt = nowDate().toISOString();
+    return prepareBuilt(
+      scope,
+      principalId,
+      commandId,
+      (built) => ({
+        scope,
+        epochs: built.epochs,
+        requireVisitorIdentity: true,
+        ...(mcpClientId !== undefined && { mcpClientId }),
+        command: {
+          schemaVersion: 1,
+          commandId,
+          type,
+          target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+          expected:
+            built.expectedRevision === undefined
+              ? {}
+              : { partitionRevision: built.expectedRevision },
+          issuedAt: built.issuedAt ?? issuedAt,
+          context: { version: 1, ...(built.context ?? metadata) },
+          attribution: {
+            principalId: who.principalId,
+            worldMembershipId,
+            personaId,
+            effectiveActorId: personaId,
+            causalRootActionId: `action-${commandId}`,
+          },
+          payload,
+        } as unknown as WorldCommandInput["command"],
+      }),
+      {
+        ...(revision && { revision }),
+        correlationId,
+        ...(externalIdentityId !== undefined && { externalIdentityId }),
+      },
+    );
+  }
+
+  /** Submits a server-built visitor command through every door; `settled` is given its receipt. */
+  private visitorCommand(
+    request: Request,
+    built: BuiltVisitorCommand,
+    note: RequestNote,
+    settled: (result: WorldCommandResult) => void,
+    heard?: readonly string[],
+  ): Promise<Response> {
+    return this.submitWorldCommand(
       request,
       note,
       async (identified) => {
-        const prepareBuilt = this.bindings.worldCommands?.prepareBuilt;
-        if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();
-        const metadata = { requestId: crypto.randomUUID(), correlationId };
-        const issuedAt = nowDate().toISOString();
-        const prepared = await prepareBuilt(
-          scope,
+        const prepared = await this.prepareVisitorCommand(
+          built,
           identified.principalId,
-          commandId,
-          (built) => ({
-            scope,
-            epochs: built.epochs,
-            requireVisitorIdentity: true,
-            command: {
-              schemaVersion: 1,
-              commandId,
-              type,
-              target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
-              expected: {},
-              issuedAt: built.issuedAt ?? issuedAt,
-              context: { version: 1, ...(built.context ?? metadata) },
-              attribution: {
-                principalId,
-                worldMembershipId,
-                personaId,
-                effectiveActorId: personaId,
-                causalRootActionId: `action-${commandId}`,
-              },
-              payload: { schemaVersion: 1, ...fields },
-            } as unknown as WorldCommandInput["command"],
-          }),
-          {
-            correlationId: metadata.correlationId,
-            externalIdentityId: identified.identity.externalIdentityId,
-          },
+          identified.identity.externalIdentityId,
         );
         if (prepared.input === undefined)
           throw new AuthorizationRefusedError("tenant membership required");
@@ -3263,17 +3428,16 @@ export class RuntimeWorker {
         };
       },
       (result, replayed) => {
-        if (result.value.status === "committed") committed = result;
+        settled(result);
         return worldResult(
           { ids: {}, outcome: "refused", authorization: "not_evaluated" },
           result,
           replayed,
-          { type } as WorldCommandInput["command"],
+          { type: built.type, payload: built.payload } as WorldCommandInput["command"],
         );
       },
       { recordDenial: false },
     );
-    return committed ?? response;
   }
 
   private async say(request: Request, note: RequestNote): Promise<Response> {
@@ -4504,6 +4668,35 @@ function failure(
   note.code = code;
   note.failureClass = runtimeFailureClass(error) ?? "internal";
   return jsonResponse({ error: code, ...detail }, status, headers);
+}
+
+/** How often a chosen act is judged again when the world moved between its reading and its lock. */
+const CHOSEN_ATTEMPTS = 3;
+const AI_DECISION = { voiceMode: "interpreted", text: "AI decision" } as const;
+
+/** What a player's own words became, and where they stood when they said them. */
+interface ChosenAct {
+  readonly attemptId: CommandId;
+  readonly offer: VisitorOffer;
+  readonly spaceId: SpaceId;
+  readonly context: TrustedContext;
+  readonly replayed: boolean;
+  readonly mcpClientId?: string;
+}
+
+interface BuiltVisitorCommand {
+  readonly scope: RuntimeScope;
+  readonly who: TrustedContext & {
+    readonly personaId: WorldPersonaId;
+    readonly worldMembershipId: WorldMembershipId;
+  };
+  readonly correlationId: RuntimeRequestMetadata["correlationId"];
+  readonly id: string;
+  readonly type: string;
+  readonly payload: object;
+  /** Reads the revision a first attempt is judged on. */
+  readonly revision?: boolean;
+  readonly mcpClientId?: string | undefined;
 }
 
 /** A world command's committed or rejected receipt, new or (`replayed`) stored. */

@@ -1,0 +1,158 @@
+import type { ObjectId, SpaceId } from "@clockgrove/contracts";
+import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
+import {
+  commonsVisitorMap,
+  decideVisitorAction,
+  lookAsVisitor,
+  type VisitorMap,
+  visitorDark,
+  visitorHandle,
+  visitorInView,
+  visitorItem,
+  visitorItemById,
+} from "@clockgrove/kernel";
+import type { VisitorAct } from "./act.js";
+import type { VisitorPayload } from "./family.js";
+
+/** Someone or something a visitor's look names. */
+export interface Named {
+  readonly id: string;
+  readonly name: string;
+}
+
+/**
+ * An act open to a visitor where they stand: the named command it is, and what it does in plain
+ * words. Their own words can become no act but one of these.
+ */
+export interface VisitorOffer {
+  /** The act by its kind and what it names, as the choice is recorded and told. */
+  readonly act: { readonly kind: string } & Readonly<Record<string, string | number>>;
+  /** The act as something to do: "go north to the gallery". */
+  readonly says: string;
+  readonly type: string;
+  readonly payload: VisitorPayload;
+  /** Said to this resident, who answers. */
+  readonly resident?: Named;
+}
+
+/** What a visitor's look names beyond the locked state: read before the lock, so only named. */
+export interface VisitorSurroundings {
+  /** The other visitors in the room. */
+  readonly people: readonly Named[];
+  /** The residents who talk with this visitor. */
+  readonly residents: readonly Named[];
+  /** The photos and recordings this visitor passed at the media desk and may bring. */
+  readonly passed: readonly { readonly item: string; readonly kind: "photo" | "sound" }[];
+}
+
+export interface SceneThing extends Named {
+  readonly description: string;
+  readonly objectId: ObjectId;
+  readonly item: VisitorMap["entities"][number];
+  readonly entity: WorldState["entities"][number];
+  readonly held: boolean;
+  /** Standing in the room itself, in no container. */
+  readonly loose: boolean;
+}
+
+/** Everything the families list a visitor's acts from. */
+export interface VisitorScene extends VisitorSurroundings {
+  readonly act: VisitorAct;
+  /** The player's own words. */
+  readonly words: string;
+  readonly behavior: WorldBehaviorPack["policy"];
+  readonly policy: VisitorMap;
+  readonly state: WorldState;
+  readonly personaId: string;
+  readonly spaceId: SpaceId;
+  readonly place: { readonly name: string; readonly description: string };
+  readonly exits: readonly { readonly name: string; readonly description: string }[];
+  /** Each thing this visitor perceives here or carries, by the handle they name it by. */
+  readonly things: readonly SceneThing[];
+}
+
+/** One offer: `payload` is the command's own fields. */
+export function offer(
+  act: VisitorOffer["act"],
+  says: string,
+  type: string,
+  payload: object,
+): VisitorOffer {
+  return { act, says, type, payload: { schemaVersion: 1, ...payload } };
+}
+
+/** The scene an admitted act's visitor stands in, or `undefined` where a look shows nothing. */
+export function visitorScene(
+  act: VisitorAct,
+  words: string,
+  surroundings: VisitorSurroundings,
+): VisitorScene | undefined {
+  const { state, current, spaceId, personaId, senses } = act;
+  // The rooms visitors build, and the town's hours, are part of where one can go.
+  const policy = commonsVisitorMap(
+    act.policy,
+    state.commons,
+    personaId,
+    state.simulationTime,
+    spaceId,
+  );
+  const look = lookAsVisitor(policy, spaceId, state, current.possessions, act);
+  if (!look.ok) return undefined;
+  const lit = !visitorDark(policy, spaceId, state, senses);
+  const things = [...(visitorInView(policy, current, act, spaceId) ?? [])].flatMap(
+    ([id, { entity, held, loose }]): SceneThing[] => {
+      const item = visitorItemById(policy, id);
+      const view = item && visitorItem(policy, act, item, lit);
+      // In the light a group hides which of its things is which; in the dark only what is carried or
+      // found by touch or ear can be named.
+      if (!item || view?.id !== visitorHandle(policy, item) || !(lit || held || item.discoverBy))
+        return [];
+      const { name, description } = view;
+      return [
+        { id: view.id, name, description, objectId: entity.objectId, item, entity, held, loose },
+      ];
+    },
+  );
+  // Darkness hides where the ways lead, but one this visitor could still take is theirs to name.
+  const exits = lit
+    ? look.exits.map(({ name, destination }) => ({ name, description: `to ${destination}` }))
+    : (policy.spaces.find(({ id }) => id === spaceId)?.exits ?? []).flatMap(({ name }) =>
+        decideVisitorAction(
+          policy,
+          spaceId,
+          { kind: "move", exit: name },
+          { state, senses, personaId },
+        ).ok
+          ? [{ name, description: "a way out, in the dark" }]
+          : [],
+      );
+  return {
+    ...surroundings,
+    act,
+    words,
+    behavior: act.behavior.policy,
+    policy,
+    state,
+    personaId,
+    spaceId,
+    place: { name: look.name, description: look.description },
+    exits,
+    things,
+  };
+}
+
+/** The whole amounts offered one by one, before the most there is. */
+const AMOUNTS = [1, 2, 3, 4, 5] as const;
+
+/** The amounts up to `available` that `allowed` takes: the first few, and the most of all. */
+export function amounts(available: number, allowed: (quantity: number) => boolean): number[] {
+  const small = AMOUNTS.filter((quantity) => quantity <= available && allowed(quantity));
+  // What a vessel or a soil still takes is one bound, so the most is found by halving.
+  let [most, over] = [small.at(-1) ?? 0, available + 1];
+  while (over - most > 1) {
+    const middle = Math.floor((most + over) / 2);
+    if (allowed(middle)) most = middle;
+    else over = middle;
+  }
+  return most > (small.at(-1) ?? 0) ? [...small, most] : small;
+}

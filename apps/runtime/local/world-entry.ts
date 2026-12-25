@@ -5,7 +5,9 @@
 // `clockgrove_mcp_secrets` connection under a per-run key and reaches only the deterministic fixture
 // server (./mcp-fixture.ts). Hosted activation stays refused: the operator composes only under
 // PROVIDER_ENVIRONMENT=local.
+
 import { env as workerEnv } from "cloudflare:workers";
+import { isDeepStrictEqual } from "node:util";
 import { AuthorizationRefusedError } from "@clockgrove/application";
 import {
   ContractDecodeError,
@@ -20,6 +22,7 @@ import {
   installLocalSpend,
   type ModelAliasDefinition,
   PRODUCTION_ALIASES,
+  privateRefereeAlias,
   ScriptedModelProvider,
 } from "@clockgrove/model-gateway";
 import { WebCryptoKeyring } from "@clockgrove/persistence";
@@ -41,7 +44,7 @@ import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { researchArtifactStore } from "../src/research.js";
 import { RunNotFoundError } from "../src/runs.js";
-import { installLocalReferee } from "../src/visitor-referee.js";
+import { installLocalReferee, wordsGateway } from "../src/visitor-referee.js";
 import { isWorldMcpRoute } from "../src/world-mcp-endpoint.js";
 import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 
@@ -95,24 +98,59 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
       },
     ],
   };
+  const refusals = {
+    "referee-off": "The referee is off for this game.",
+    "referee-budget": "The referee has no budget left for this action.",
+    "referee-unavailable": "The referee could not decide this action.",
+  } as const;
+  /** The script's ruling on these words: a proposal, a refusal, or nothing. */
+  const ruling = (
+    action: string,
+  ): { proposal: object } | { code: keyof typeof refusals; reason: string } | undefined => {
+    const proposal = scripted(action);
+    if (!proposal || typeof proposal !== "object") return undefined;
+    if (!("refused" in proposal)) return { proposal };
+    const code = proposal.refused as keyof typeof refusals;
+    return Object.hasOwn(refusals, code) ? { code, reason: refusals[code] } : undefined;
+  };
+  const wordsAlias = privateRefereeAlias({ alias: "local.words", provider: "scripted" });
   installLocalReferee({
     alias,
+    words: {
+      alias: wordsAlias,
+      gateway(action, decision, keep) {
+        const ruled = ruling(action);
+        if (!ruled || "code" in ruled) return ruled;
+        // A recorded act names its kind and operands; a strike or find is written as it is proposed.
+        const written = ruled.proposal as { kind?: unknown; act?: unknown };
+        const adapter: DecisionAdapter = {
+          scripted: true,
+          async decide({ question }) {
+            const labels = question.type === "choice" ? Object.keys(question.options) : [];
+            const label = labels.find((label) => {
+              const offered = decision.proposal(label);
+              return isDeepStrictEqual(
+                offered?.kind === "act" ? offered.act : offered,
+                written.kind === "act" ? written.act : written,
+              );
+            });
+            return {
+              // A ruling the menu never offered is a label no option has.
+              answer: { type: "choice", label: label ?? "not-offered", confidence: null },
+              inputTokens: 0,
+              outputTokens: 0,
+              reportedCostUsd: 0,
+              responseModel: null,
+            };
+          },
+        };
+        return wordsGateway(wordsAlias, adapter, keep);
+      },
+    },
     gateway(action) {
-      const proposal = scripted(action);
-      if (!proposal || typeof proposal !== "object") return undefined;
-      if ("refused" in proposal) {
-        const code = proposal.refused;
-        switch (code) {
-          case "referee-off":
-            return { code, reason: "The referee is off for this game." };
-          case "referee-budget":
-            return { code, reason: "The referee has no budget left for this action." };
-          case "referee-unavailable":
-            return { code, reason: "The referee could not decide this action." };
-          default:
-            return undefined;
-        }
-      }
+      const ruled = ruling(action);
+      if (!ruled || "code" in ruled) return ruled;
+      const { proposal } = ruled;
       return createModelGateway({
         aliases: [alias],
         adapters: {

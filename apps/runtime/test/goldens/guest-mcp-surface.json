@@ -2330,7 +2330,7 @@
         },
         {
           "name": "shared_attempt",
-          "description": "Try an action in the player's exact words for the world's AI referee. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+          "description": "Do what the player says, in their exact words: an AI picks the one act of this world's list that fits, and it happens as if named, or none does and nothing happens. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2341,6 +2341,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "ticket": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
               },
               "key": {
                 "type": "string",
@@ -5595,7 +5600,7 @@
         },
         {
           "name": "shared_attempt",
-          "description": "Try an action in the player's exact words for the world's AI referee. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+          "description": "Do what the player says, in their exact words: an AI picks the one act of this world's list that fits, and it happens as if named, or none does and nothing happens. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -5606,6 +5611,11 @@
               "text": {
                 "type": "string",
                 "minLength": 1
+              },
+              "ticket": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
               },
               "key": {
                 "type": "string",
