@@ -207,10 +207,8 @@ async function preview(
 export async function localPreview(mode: Mode, runId: string) {
   const ready = Promise.withResolvers<LocalWorldReady>();
   const stop = Promise.withResolvers<void>();
-  const workerScript = process.env.VITEST && process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
   const running = runLocalWorld(
     {
-      ...(workerScript && { workerScript }),
       pack: FIXTURE_PACK,
       scenario: "showcase",
       port: 0,

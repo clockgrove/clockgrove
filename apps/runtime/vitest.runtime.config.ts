@@ -105,12 +105,12 @@ const project = (
     ],
     // The first project's setup starts the run's server; the next finds it and reuses it.
     // The same for the native world owner's Worker bundle (issue 723).
-    globalSetup: [
-      `${import.meta.dirname}/../../packages/testkit/src/postgres.mjs`,
-      `${import.meta.dirname}/../../packages/testkit/src/runtime.mjs`,
-      ...(include === alone ? [`${import.meta.dirname}/test/local-worker-setup.ts`] : []),
-    ],
-    provide: { runtimeWorker: worldOwnerWorker },
+    globalSetup: [`${import.meta.dirname}/test/run-setup.ts`],
+    provide: {
+      runtimeWorker: worldOwnerWorker,
+      // Tier 1's local worlds share one build of the local Worker, as the `alone` files do.
+      buildsLocalWorker: include === alone || tiers?.includes(1) === true,
+    },
     environment: "node" as const,
     isolate,
     include,
