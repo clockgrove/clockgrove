@@ -21,6 +21,16 @@ export interface VisitorReceipt {
   readonly complete: boolean;
   readonly eventCount: number;
   readonly stateHash: string;
+  /** What a character asked to act answered; a no is a refusal with code `declined`. */
+  readonly answer?: VisitorAnswer;
+}
+
+export interface VisitorAnswer {
+  readonly characterId: string;
+  readonly outcome: "done" | "later";
+  /** Why later, in the world's words, and the simulation time it will be. */
+  readonly reason?: string;
+  readonly at?: string;
 }
 
 export interface VisitorRefusal {
@@ -58,6 +68,16 @@ function decimal(value: unknown, path: string): string {
   return text;
 }
 
+function decodeAnswer(value: unknown): VisitorAnswer {
+  const answer = record(value, "answer");
+  const characterId = string(answer.characterId, "answer.characterId");
+  if (answer.outcome === "done") return { characterId, outcome: "done" };
+  if (answer.outcome !== "later")
+    throw new ContractDecodeError("answer.outcome", "expected done or later");
+  const reason = string(answer.reason, "answer.reason");
+  return { characterId, outcome: "later", reason, at: decimal(answer.at, "answer.at") };
+}
+
 export function decodeVisitorRefusal(value: unknown): VisitorRefusal {
   const refusal = record(value, "refusal");
   const code = string(refusal.code, "code");
@@ -91,6 +111,7 @@ export function decodeVisitorCommandResult(
       complete: value.complete,
       eventCount: nonNegativeInteger(value.eventCount, "eventCount"),
       stateHash: string(value.stateHash, "stateHash"),
+      ...(value.answer !== undefined && { answer: decodeAnswer(value.answer) }),
     };
   }
   if (result.outcome === "rejected") {
@@ -112,6 +133,19 @@ export function decodeVisitorReceipt(body: unknown): VisitorReceipt {
   return result;
 }
 
+type Recipient = { kind: "persona"; personaId: string } | { kind: "character"; objectId: string };
+type HandledThing =
+  | { kind: "drop"; objectId: string }
+  | { kind: "give"; objectId: string; recipient: Recipient };
+type ObjectUse = "strike" | "pry" | "open" | "consume";
+
+/** What a character can be asked to do. */
+export type AskedAction =
+  | HandledThing
+  | { kind: "go"; exit: string }
+  | { kind: "take"; objectId: string }
+  | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
+
 export type VisitorAction =
   | { kind: "join" }
   | { kind: "move"; exit: string }
@@ -121,9 +155,11 @@ export type VisitorAction =
       kind: "use";
       toolId: string;
       targetId: string;
-      use: "strike" | "pry" | "open" | "consume";
+      use: ObjectUse | "show" | "feed" | "lead" | "unlead" | "bind";
       confirmCommandId?: string;
     }
+  | { kind: "mobility"; action: HandledThing | { kind: "pickup"; objectId: string } }
+  | { kind: "ask"; characterId: string; action: AskedAction }
   | {
       kind: "referee";
       action: string;
@@ -131,6 +167,15 @@ export type VisitorAction =
       targetId?: string;
       confirmCommandId?: string;
     };
+
+/** The acts that name the partition revision they were decided on. */
+const REVISED: ReadonlySet<VisitorAction["kind"]> = new Set([
+  "move",
+  "use",
+  "mobility",
+  "ask",
+  "referee",
+]);
 
 export function visitorRequest(scope: BrowserScope, context: unknown, action: VisitorAction) {
   const source = record(context, "visitor context");
@@ -162,8 +207,7 @@ export function visitorRequest(scope: BrowserScope, context: unknown, action: Vi
         commandId,
         type: `visitor.${kind}`,
         target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
-        expected:
-          kind === "move" || kind === "use" || kind === "referee" ? { partitionRevision } : {},
+        expected: REVISED.has(kind) ? { partitionRevision } : {},
         issuedAt: new Date().toISOString(),
         context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
         attribution: {

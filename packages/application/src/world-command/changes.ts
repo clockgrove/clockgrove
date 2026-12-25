@@ -1,9 +1,16 @@
-import type { ThingWant, WorldEntity, WorldState } from "@clockgrove/domain";
+import {
+  type ThingWant,
+  taskBodies,
+  type WorldEntity,
+  type WorldState,
+  withContents,
+} from "@clockgrove/domain";
 import {
   type LiveWorld,
   type OutOfReach,
   type ThingLookup,
   visitorItemById,
+  type WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import type { LivePartition } from "../live-partition.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
@@ -19,6 +26,24 @@ export function* thingPairs(before: WorldState, after: WorldState): Iterable<Thi
 }
 
 type ThingPair = readonly [before: WorldEntity, after: WorldEntity];
+
+/**
+ * Who and what went where they promised to go. The policy's ceilings and bindings were asked when
+ * they promised, and the promise is broken off if anything was put in them since, so the world's
+ * clock is not refused for them, nor for what they hold.
+ */
+export function goneAsPromised(
+  events: readonly WorldSemanticEvent[],
+  before: { state(): WorldState },
+): ReadonlySet<string> {
+  return new Set(
+    events.flatMap((event) => {
+      if (event.type !== "social.promise-kept" || !event.payload.task) return [];
+      const { entities } = before.state();
+      return [...withContents(entities, taskBodies(event.payload, entities))];
+    }),
+  );
+}
 
 const mobilityCeilings = (policy: InstalledVisitorPolicy["policy"]) =>
   new Map((policy.mobility?.archetypes ?? []).map(({ id, mobility }) => [id, mobility]));
@@ -62,11 +87,13 @@ function ceilingOf(entity: WorldEntity, ceilings: ReadonlyMap<string, string>): 
 export function exceedsMobilityCeiling(
   things: Iterable<ThingPair>,
   policy: InstalledVisitorPolicy["policy"],
+  judged: ReadonlySet<string>,
 ) {
   if (!policy.mobility) return false;
   const ceilings = mobilityCeilings(policy);
   for (const [entity, updated] of things)
     if (
+      !judged.has(entity.objectId) &&
       visitorItemById(policy, entity.objectId) !== undefined &&
       exceedsCeiling(entity, updated, ceilings)
     )
@@ -124,6 +151,7 @@ export function changesPossessions(
   things: Iterable<ThingChange>,
   before: ThingLookup,
   holdings: VisitorHoldings,
+  judged: ReadonlySet<string>,
 ) {
   const held = new Set<string>(holdings.possessions.map(({ objectId }) => objectId));
   function possessed(id: string | undefined) {
@@ -134,6 +162,7 @@ export function changesPossessions(
     return false;
   }
   for (const [entity, after] of things) {
+    if (entity && judged.has(entity.objectId)) continue;
     const updated = after?.lifecycle?.status === "retired" ? undefined : after;
     if (
       entity &&

@@ -39,7 +39,7 @@ export type VisitorActFields = {
 export interface InstalledVisitorPolicy {
   readonly contentHash: string;
   readonly policy: VisitorMap;
-  /** The pack's plain facts a carrying world weighs bodies and things by; none for other worlds. */
+  /** The pack's plain facts of bodies and things, for a world whose visitors handle things. */
   readonly facts?: readonly CarryingFact[];
   readonly spaceDefinitions?: readonly {
     id: string;

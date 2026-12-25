@@ -99,6 +99,12 @@ function broughtWords(result: Fields, words: (item: Fields) => string): Fields {
   };
 }
 
+/** Whom `id` names as a receiver: a character or animal the look lists among its things, or a person. */
+export const recipientOf = ({ things }: SharedLook, id: string) =>
+  things.some((thing) => thing.id === id)
+    ? { kind: "character", objectId: id }
+    : { kind: "persona", personaId: id };
+
 /**
  * `result` without the words of the item the play `eventId` showed, which was deleted: in that
  * play's own line and in any other that quotes the same words. `words` is what was known of them.
