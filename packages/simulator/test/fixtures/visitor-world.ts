@@ -304,6 +304,8 @@ export async function buildBellWorldSource(): Promise<FixtureSource> {
     answer("beacon.master", "sound", "visitor.use", "beacon.bell", "character.go", { toSpaceId: "beacon.gallery", reason: BELL_REASON }),
     answer("beacon.master", "sound", "VisitorSpeech", null, "character.turn", { towardId: "beacon.desk" }),
     answer("beacon.master", "sound", "visitor.use", "beacon.glass", "character.call", { text: "Mind the glass!" }),
+    { ...answer("beacon.master", "sound", "visitor.sound", null, "character.call", { text: "Who is up there?" }), id: "beacon.master-knock" },
+    { ...answer("beacon.pilot", "sound", "visitor.sound", "beacon.pilot", "character.call", { text: "Yes, I hear you." }), id: "beacon.pilot-knock" },
     answer("beacon.pilot", "sound", "character.called", "beacon.master", "character.call", { text: "What broke?" }),
   ])
     manifest.rules.push({ id: rule.id, ...(await write(`rules/${rule.id}.json`, rule)) });

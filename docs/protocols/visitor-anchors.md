@@ -85,6 +85,43 @@ nothing. The feed delivers it to no visitor.
 The command response and causal inspector expose only `kind` in the event payload. Public replay bundle v1 requires
 contiguous history, so export refuses any range containing a whisper.
 
+## Sounds
+
+After joining, send `visitor.sound` with `{schemaVersion: 1, action: {kind, at?}}` to make a sound
+that is not words. The optional `at` is where it is meant: `{kind: "persona", personaId}`,
+`{kind: "character", characterId}`, `{kind: "thing", objectId}` or `{kind: "exit", exit}`. It must be
+in the room, or the act is refused as `absent`. A sound changes nothing it is aimed at.
+
+| `kind` | Carries | Length |
+| --- | --- | --- |
+| `hum` | the room | 20 s |
+| `sing` | one way out | 30 s |
+| `clap` | one way out | 5 s |
+| `noise` | one way out | 3 s |
+| `knock` | one way out | 2 s |
+| `whistle` | two ways out | 3 s |
+| `call` | two ways out | 2 s |
+
+Each accepted command records one public `visitor.sound` at the locked anchor without changing the
+physical revision. It holds the kind, the aim, `spaceId`, `carries`, `lengthMs` in world time and who
+heard: `witnesses` in full in the room, `saw`, those of them who also saw who made it, and `faint`,
+each `{actorId, spaceId}` who heard it less clearly. The length is declared: no clock waits for it.
+The receipt and causal inspection expose only `kind` and `lengthMs`.
+
+The [audience resolver](../../packages/kernel/docs/perception.md#anchored-observers-and-sound-through-exits)
+decides who hears. In the room the world's hearing range decides, and rain shortens it. Beyond the
+room each way out costs one unit of that range. A place whose pack entry is closed stops the sound. A
+room visitors built does not, whoever it admits. In the dark nobody sees who made it.
+
+Declared characters who hear it get a `PerceptionRecorded` by sound and an `EpisodeRecorded` under
+`clockgrove-visitor-sound-salience@1`, live and on recovery alike. Their memory names the maker only
+when they saw them. A guest in the room reads who made it and at what, or only the sound when they
+cannot see. A guest beyond reads the sound and the way it came by.
+
+When a player's [own words](#referee-settlement) become a sound aimed at a resident who can talk, the
+resident answers as in [guest talk](guest-talk.md), told the kind of sound and never the player's
+words. When the resident cannot take a turn, the sound is still made.
+
 ## Found media
 
 After joining, send `visitor.play` with exactly `{schemaVersion: 1, target: string}` to
@@ -374,8 +411,9 @@ with its warning, to be confirmed by naming it.
 
 An act that needs a name, a description, an amount or a set, such as building or a trade, asks a
 second closed question about the same words. A text is a run of the player's own words, picked by
-its first and last word. An amount is picked digit by digit, and each member of a set by yes or
-no. The act's ordinary rules then judge the result. Words that leave a part out are refused with
+its first and last word. An amount is picked digit by digit, each member of a set by yes or
+no, and one thing out of several, such as what a sound is aimed at, by its place in a list that ends in
+none. The act's ordinary rules then judge the result. Words that leave a part out are refused with
 `no-effect` and a reason asking for it, as is an amount with more digits than the act could take.
 
 Words that fit nothing are refused with `no-effect` and up to four acts open now.

@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 20
-// test-claim: A bell rung in one room brings the character who heard it and not another out of
+// test-claim: A knock is answered by whoever it is made at; a bell rung in one room brings the character who heard it and not another out of
 //   earshot; the record names the perception that caused the act and why follows it back; a
 //   character a player talks with stays off its routine until they are done, unless its own rule
 //   breaks it off and the player is told why; with no model, and the history replays exactly
@@ -143,8 +143,17 @@ it("answers a bell only from where it was heard, breaking off a talk and telling
     // One visitor talks with the pilot while the other climbs to the bell and rings it.
     await act("north", "visitor.move", { exit: "north" });
     await act("tide", "visitor.say", { text: "When does the tide turn?", actorId: pilot });
-    for (const exit of ["north", "up"])
-      await act(`${exit}-ringer`, "visitor.move", { exit }, RINGER);
+    await act("north-ringer", "visitor.move", { exit: "north" }, RINGER);
+    // The keeper answers a knock heard faintly from the next room; the pilot does not, as it is not at him.
+    await act("knock", "visitor.sound", { action: { kind: "knock" } }, RINGER);
+    const answers = async (cause: string) =>
+      (await events("character.called"))
+        .filter((event: { cause: string }) => event.cause === cause)
+        .map(({ payload }: { payload: object }) => payload);
+    expect(await answers("knock:event:0")).toEqual([
+      { objectId: keeper, text: "Who is up there?" },
+    ]);
+    await act("up-ringer", "visitor.move", { exit: "up" }, RINGER);
     await perceives();
     await act("ring", "visitor.use", { toolId: hammer, targetId: bell, use: "strike" }, RINGER);
 
@@ -233,6 +242,12 @@ it("answers a bell only from where it was heard, breaking off a talk and telling
         payload: { objectId: pilot, text: "Who has my hammer?" },
       }),
     );
+    // He answers a knock made at him too.
+    const at = { kind: "character", characterId: pilot };
+    await act("knock-at", "visitor.sound", { action: { kind: "knock", at } }, RINGER);
+    expect(await answers("knock-at:event:0")).toEqual([
+      { objectId: pilot, text: "Yes, I hear you." },
+    ]);
     await expectHistoryReplayInert(owner);
   });
 }, 180_000);

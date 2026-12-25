@@ -1,6 +1,7 @@
 import {
   changesWorld,
   decodeCanonicalNode,
+  decodeVisitorSound,
   encodeCanonicalNode,
   JournalRouteNotFoundError,
   nextContinuationCommandId,
@@ -13,6 +14,7 @@ import {
   replayToSequence,
   replayVisitorEvent,
   ruleCommandId,
+  VISITOR_SOUND,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldCommandResult,
   type WorldPartitionScope,
@@ -164,13 +166,19 @@ function perceivedEvents(
   const drafts = perceivePage(before, physicalSources(command), policy, {
     seekingFood: false,
   }).perceptions.map(({ draft }) => draft);
-  const about = (eventId: string): readonly string[] => {
+  const about = (eventId: string, characterId: string): readonly string[] => {
     const source = sources.get(eventId);
     const payload = (source?.payload ?? {}) as Readonly<Record<string, unknown>>;
     if (source !== undefined && KERNEL_EVENT_TYPES.has(source.type))
       return kernelEventAbout(
         plainValue(decodeCanonicalNode(payload.kernelEvent as never)) as never,
       );
+    // What a sound was made at is known only to whoever saw it made.
+    if (source?.type === VISITOR_SOUND) {
+      const { at, saw } = decodeVisitorSound(source);
+      if (at === undefined || !saw.includes(characterId)) return [];
+      return at.kind === "character" ? [at.characterId] : at.kind === "thing" ? [at.objectId] : [];
+    }
     return VISITOR_ABOUT.flatMap((key) => {
       const id = payload[key];
       return typeof id === "string" ? [id] : [];

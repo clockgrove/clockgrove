@@ -73,8 +73,8 @@ recording, and in a world without one nothing does.
 Optional `filters` turns on `violence`, `hate` and `badLanguage` with an editable list of `words`,
 each listed once ignoring case. All are off by default. They add to the fixed checks
 `sexual_minors` and `personal_details`, which always run and cannot be named, turned off or
-replaced. The world signs them into each media-desk ticket, so the word list takes at most 2,048
-bytes as JSON: room for it in the desk's 4,096-character ticket. The deployment can only lower the
+replaced. The world signs them into each request that passes a file to the media desk, so the word list takes
+at most 2,048 bytes as JSON: room for it in the desk's 4,096-character token. The deployment can only lower the
 level and the counts
 ([Settings](../../../docs/protocols/settings.md)).
 

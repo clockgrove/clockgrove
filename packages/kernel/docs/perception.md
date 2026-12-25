@@ -93,9 +93,12 @@ the origin in the first occupant's frame, using the subject's frame for empty ro
 resolution without writing drafts.
 
 `perceptionPolicyOf` derives `soundNeighbors` from visitor rooms. Physical sound and sight-based
-`containment.removed` impacts travel one outgoing exit between open rooms. Room frames may differ, so the exit itself costs
+`containment.removed` impacts travel one outgoing exit between open rooms. Each exit costs
 one range unit. The effective sound range must be declared and positive after weather adjustments. Occlusion, attention and access apply.
 Remote listeners hear only reduced sound with reason `nearby-peer`. `heardIn` identifies their room even when
-inattentive. Local modality and worlds without visitor policies remain unchanged.
+inattentive. Worlds without visitor policies remain unchanged.
+
+A map of rooms to ways out lets a [visitor's sound](../../../docs/protocols/visitor-anchors.md#sounds) carry
+further. Subscribing brings none.
 
 [word-budget]: # (660)

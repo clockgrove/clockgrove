@@ -42,12 +42,12 @@ export function kernelEventAbout(event: WorldEvent): readonly string[] {
 /**
  * What a character's rules may answer among `perceptions`: only what it took in, so nothing it missed
  * for want of attention. What it took in whole is about the actor and target its record names and
- * everything `about` gives of the event besides; of a reduced perception it knows only the source it
+ * everything `about` lets it know of the event besides; of a reduced perception it knows only the source it
  * recognized, as the record keeps it.
  */
 export function perceivedRuleEvents(
   perceptions: readonly CognitiveEventDraft[],
-  about: (sourceEventId: string) => readonly string[],
+  about: (sourceEventId: string, characterId: string) => readonly string[],
 ): PerceivedRuleEvent[] {
   return perceptions.flatMap((draft) => {
     if (draft.type !== "PerceptionRecorded") return [];
@@ -55,7 +55,8 @@ export function perceivedRuleEvents(
     if (perception.detailLevel === "none") return [];
     const { actorId, targetId, recognizedId } = perception.perceived ?? {};
     const known = [actorId, targetId, recognizedId].flatMap((id) => id ?? []);
-    const beside = perception.detailLevel === "full" ? about(perception.sourceEventId) : [];
+    const beside =
+      perception.detailLevel === "full" ? about(perception.sourceEventId, draft.actorId) : [];
     return [
       {
         type: PERCEIVED_EVENT_TYPE,

@@ -1,18 +1,18 @@
 // What the games' SQLite store keeps of photos and recordings brought into private games (issue
-// 1930): each player's yes and tickets, each item's kind and words, and the desk work still to do.
+// 1930): each player's yes and uploads, each item's kind and words, and the desk work still to do.
 // The first three belong to a game and go with it; a desk erase outlives it until the desk confirms.
 import { broughtObjectId } from "@clockgrove/kernel";
 import type { GameEvent } from "@clockgrove/simulator";
 import {
-  answerTicket,
-  FINISHED_TICKETS_KEPT,
+  answerUpload,
+  FINISHED_UPLOADS_KEPT,
   type MediaItem,
   type MediaItemState,
   type MediaItems,
   type MediaKind,
   type MediaReceipt,
-  type MediaTicketRow,
-  type MediaTickets,
+  type MediaUploadRow,
+  type MediaUploads,
   type MediaWorld,
 } from "./media-desk.js";
 import type { GameSql, SqlValue } from "./private-game-store.js";
@@ -27,8 +27,8 @@ export function gameSender(sender: string) {
   return gameId && viewer ? { gameId, viewer } : undefined;
 }
 
-// Decision: a player has nearly the day the desk keeps an upload page's answer to collect what they
-// sent. An upload nobody collected is then looked up by its ticket, now or however much later the
+// Decision: a player has nearly the day the desk keeps its answer to collect what they
+// sent. An upload nobody collected is then looked up at the desk, now or however much later the
 // desk is reached, and erased.
 const UNCOLLECTED_MS = 23 * 60 * 60 * 1000;
 const FIRST_RETRY_MS = 60 * 1000;
@@ -50,12 +50,12 @@ const COMPARED = "game_media LEFT JOIN game_media_compared USING (game_id, item)
 export interface MediaDeskJob {
   readonly id: number;
   readonly kind: "erase" | "collect" | "gone";
-  /** The desk's item id to erase or that it no longer keeps, or the ticket id to look up. */
+  /** The desk's item id to erase or that it no longer keeps, or the upload id to look up. */
   readonly subject: string;
   readonly gameId: string;
   readonly viewer: string;
   readonly world: MediaWorld;
-  /** The kind the ticket to look up is for. */
+  /** The kind of the upload to look up. */
   readonly media: MediaKind | null;
 }
 
@@ -154,24 +154,24 @@ export function openGameMediaStore(
       time,
       missing ? 1 : 0,
     );
-  const ticketRow = (found: Row): MediaTicketRow => ({
-    ticketId: String(found.id),
+  const uploadRow = (found: Row): MediaUploadRow => ({
+    uploadId: String(found.id),
     kind: found.kind as MediaKind,
-    state: found.state as MediaTicketRow["state"],
+    state: found.state as MediaUploadRow["state"],
     ...(found.outcome !== null && { outcome: String(found.outcome) }),
     ...(found.item !== null && { item: String(found.item) }),
     expired: found.state === "checking" && Number(found.expires_at) <= now(),
   });
-  const ticket = (id: string, viewer: string, ticketId: string) =>
+  const upload = (id: string, viewer: string, uploadId: string) =>
     first(
       "SELECT * FROM game_media_tickets WHERE game_id = ? AND viewer = ? AND id = ?",
       id,
       viewer,
-      ticketId,
+      uploadId,
     );
   /**
-   * Why a kind has no room, counted as the shared world counts: items still kept and tickets still
-   * being checked, `own` ticket's place being the one a new item takes.
+   * Why a kind has no room, counted as the shared world counts: items still kept and uploads still
+   * being checked, `own` upload's place being the one a new item takes.
    */
   function noRoom(
     id: string,
@@ -339,7 +339,7 @@ export function openGameMediaStore(
             const found = row(id, receipt.item);
             if (found) return found.state as MediaItemState;
             const full =
-              room && noRoom(id, viewer, receipt.kind, room.limits, time, room.ticket ?? "");
+              room && noRoom(id, viewer, receipt.kind, room.limits, time, room.upload ?? "");
             if (full) return full;
             db.query(
               "INSERT INTO game_media VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
@@ -367,8 +367,8 @@ export function openGameMediaStore(
           }),
       };
     },
-    /** The yes and tickets of one player of one game. */
-    tickets(id: string, viewer: string, world: MediaWorld): MediaTickets {
+    /** The yes and uploads of one player of one game. */
+    uploads(id: string, viewer: string, world: MediaWorld): MediaUploads {
       return {
         agreed: async () => {
           const notice = access(() =>
@@ -398,7 +398,7 @@ export function openGameMediaStore(
               viewer,
             );
           }),
-        issue: async (_authorization, _scope, { id: ticketId, kind, lifetimeS }, limits) =>
+        issue: async (_authorization, _scope, { id: uploadId, kind, lifetimeS }, limits) =>
           access((time) => {
             const refusal = noRoom(id, viewer, kind, limits, time);
             if (refusal) return refusal;
@@ -412,18 +412,18 @@ export function openGameMediaStore(
               id,
               viewer,
               time,
-              FINISHED_TICKETS_KEPT,
+              FINISHED_UPLOADS_KEPT,
             );
             db.query(
               "INSERT INTO game_media_tickets VALUES (?, ?, ?, ?, 'checking', NULL, NULL, ?, ?)",
               id,
-              ticketId,
+              uploadId,
               viewer,
               kind,
               time,
               time + lifetimeS * 1000,
             );
-            queue("collect", ticketId, { gameId: id, viewer, world }, time + UNCOLLECTED_MS, kind);
+            queue("collect", uploadId, { gameId: id, viewer, world }, time + UNCOLLECTED_MS, kind);
             return undefined;
           }),
         list: async () =>
@@ -434,20 +434,20 @@ export function openGameMediaStore(
                  ORDER BY issued_at DESC, id LIMIT ?`,
                 id,
                 viewer,
-                FINISHED_TICKETS_KEPT,
+                FINISHED_UPLOADS_KEPT,
               )
-              .map(ticketRow),
+              .map(uploadRow),
           ),
-        find: async (_authorization, _scope, ticketId) =>
+        find: async (_authorization, _scope, uploadId) =>
           access(() => {
-            const found = ticket(id, viewer, ticketId);
-            return found && ticketRow(found);
+            const found = upload(id, viewer, uploadId);
+            return found && uploadRow(found);
           }),
-        answer: async (_authorization, _scope, ticketId, answer) =>
+        answer: async (_authorization, _scope, uploadId, answer) =>
           access(() => {
-            const found = ticket(id, viewer, ticketId);
+            const found = upload(id, viewer, uploadId);
             if (!found) return undefined;
-            const next = answerTicket(ticketRow(found), answer);
+            const next = answerUpload(uploadRow(found), answer);
             if (typeof next === "string") return next;
             db.query(
               "UPDATE game_media_tickets SET state = ?, outcome = ?, item = ? WHERE game_id = ? AND id = ?",
@@ -455,7 +455,7 @@ export function openGameMediaStore(
               next.outcome ?? null,
               next.item ?? null,
               id,
-              ticketId,
+              uploadId,
             );
             return { ...next, expired: false };
           }),
@@ -532,7 +532,7 @@ export function openGameMediaStore(
       });
     },
     /**
-     * The item of a ticket its player never collected: refused from here on, in any game still
+     * The item of an upload its player never collected: refused from here on, in any game still
      * there, and queued to be erased at the desk. An item the game holds is left as it is.
      */
     abandon({ gameId, viewer, world, media }: MediaDeskJob, item: string) {

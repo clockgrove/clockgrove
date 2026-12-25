@@ -2,11 +2,13 @@ import {
   AuthorizationRefusedError,
   broughtNeedsLight,
   decodeVisitorMedia,
+  decodeVisitorSound,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   installedWorldBehaviorPack,
   perceivedWords,
   VISITOR_MEDIA,
+  VISITOR_SOUND,
   VISITOR_TRANSITION,
 } from "@clockgrove/application";
 import type {
@@ -37,12 +39,16 @@ import {
   placeBefore,
   resolveAnchoredPerception,
   resolveAudience,
+  resolveVisitorSoundAudience,
   sha256Hex,
   usesVisitorSenses,
+  VISITOR_SOUNDS,
   type VisitorMap,
   type VisitorObserver,
   visitorDark,
   visitorItem,
+  visitorSoundComesBy,
+  visitorSoundReach,
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import {
@@ -254,6 +260,76 @@ export function perceivesVisitor(
     senseSubject(state, policy, anchor, undefined, eventId, modality),
     anchor.observerId,
   );
+}
+
+/**
+ * A visitor's sound as a listener at `anchor` hears it: in the room, with who made it and at what
+ * when they can see; from another room, only its kind and the way it came by. Undefined unheard.
+ */
+function describeSound(
+  sound: ReturnType<typeof decodeVisitorSound>,
+  makerId: WorldPersonaId,
+  eventId: string,
+  {
+    state,
+    policy,
+    anchor,
+    listenerId,
+    visitors,
+    visitor,
+    dark,
+  }: {
+    readonly state: WorldState;
+    readonly policy: WorldPerceptionPolicy | undefined;
+    readonly anchor: PerceptionAnchor;
+    readonly listenerId: WorldPersonaId;
+    readonly visitors: VisitorMap | undefined;
+    readonly visitor: VisitorObserver | undefined;
+    readonly dark: boolean;
+  },
+) {
+  const { doing } = VISITOR_SOUNDS[sound.kind];
+  const { spaceId } = anchor;
+  if (sound.spaceId !== spaceId) {
+    if (!visitors) return undefined;
+    const reach = visitorSoundReach(visitors, state.commons, sound.spaceId, sound.carries);
+    if (!reach.has(spaceId)) return undefined;
+    // Heard by the rules the residents' own hearing was settled by, from the room it was made in.
+    const { observerId } = anchor;
+    if (
+      policy &&
+      !resolveVisitorSoundAudience(state, sound.spaceId, makerId, reach, policy.policy, {
+        observerId,
+        spaceId,
+      }).some((item) => item.observerId === observerId)
+    )
+      return undefined;
+    const way = visitorSoundComesBy(visitors, state.commons, spaceId, sound.spaceId);
+    return {
+      far: true,
+      text: `You hear someone ${doing}${way === undefined ? " somewhere near" : `, by the way “${way}”`}.`,
+    } as const;
+  }
+  if (policy && !perceivesVisitor(state, policy, anchor, eventId, "sound")) return undefined;
+  if (dark || (policy && !perceivesVisitor(state, policy, anchor, eventId, "sight")))
+    return { text: `You hear someone ${doing} here.` } as const;
+  const { at } = sound;
+  const shown = (id: string) => {
+    const item = visitors?.entities.find((entity) => entity.id === id);
+    return visitors && item && visitorItem(visitors, visitor, item, true)?.name;
+  };
+  const target =
+    at?.kind === "persona"
+      ? at.personaId === listenerId
+        ? "you"
+        : publicVisitor(at.personaId).name
+      : at?.kind === "exit"
+        ? `the way “${at.exit}”`
+        : at && shown(at.kind === "thing" ? at.objectId : at.characterId);
+  return {
+    maker: makerId,
+    text: `${publicVisitor(makerId).name} is ${doing}${target ? ` toward ${target}` : ""}.`,
+  } as const;
 }
 
 /** The perception policy an installed pack declares, if it does. */
@@ -852,6 +928,48 @@ export async function readScenePerceptions(
         ...(shown === undefined ? {} : { targetId: shown }),
         media: { kind, text, ...(assetId && { assetId }) },
       });
+      continue;
+    }
+    if (event.type === VISITOR_SOUND) {
+      const makerId = event.attribution.personaId;
+      if (!makerId) continue;
+      // A shared guest is told of its own sound by the act's answer.
+      if (
+        request.after !== undefined &&
+        event.principalId === principalId &&
+        makerId === personaId &&
+        event.attribution.worldMembershipId === worldMembershipId
+      )
+        continue;
+      const heard = describeSound(decodeVisitorSound(event), makerId, event.eventId, {
+        state: at,
+        policy,
+        anchor,
+        listenerId: personaId,
+        visitors,
+        visitor,
+        dark: dark === true,
+      });
+      if (!heard) continue;
+      const far = "far" in heard;
+      emit(
+        event.partitionSequence,
+        event,
+        "sound",
+        {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-sound@1",
+          reasonCode: far ? "nearby-peer" : "space-contents",
+          modality: "sound",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: far ? "reduced" : "full",
+          description: heard.text,
+        },
+        "maker" in heard ? { personId: heard.maker, placeId: spaceId } : undefined,
+      );
       continue;
     }
     if (event.type === VISITOR_TRANSITION) {

@@ -52,6 +52,9 @@ fixtureIt(
           "world_start",
           "world_enter",
           "world_invite",
+          "media_status",
+          "media_collect",
+          "media_send",
           "command_submit",
         ]);
         expect(tools.tools.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(

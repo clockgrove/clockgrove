@@ -24,8 +24,8 @@ The code is current behaviour. A document that disagrees with it is a bug: fix t
 | [`docs/adr/`](adr/) | Accepted decisions: actor decision ladder, CORS headers, field guides and counterfactual Why, incremental wave delivery, world personas and object mobility, test session reuse |
 | [`docs/protocols/`](protocols/) | Wire and cross-package contracts: scene protocol, realtime projection, runtime world commands, rules on a live world, world inputs, world observation, gazette, world graph, changesets, conversations, conversation fibers, channels, context assembly, context ingestion, cognitive events, decision shadow, runs, capabilities, MCP, timelines, usage, shared contracts |
 | `packages/<package>/docs/` | One contract per subsystem: kernel, domain, simulator, world-pack SDK, model gateway |
-| [`apps/media-desk/docs/media-desk.md`](../apps/media-desk/docs/media-desk.md) | The optional media desk: tickets, checks, refusals, cleaning, words, ports and HTTP routes |
-| [`docs/protocols/media-desk.md`](protocols/media-desk.md) | The world's side of the media desk: its settings, ticket, receipt, link and erase routes, and what it keeps |
+| [`apps/media-desk/docs/media-desk.md`](../apps/media-desk/docs/media-desk.md) | The optional media desk: requests, checks, refusals, cleaning, words, ports and HTTP routes |
+| [`docs/protocols/media-desk.md`](protocols/media-desk.md) | The world's side of the media desk: how a client sends a file and who may, its settings and routes, and what it keeps |
 | [`docs/runbooks/`](runbooks/) | Development, testing, design checklist, database, journal and replay, runtime, infrastructure, release |
 | [`docs/policy/ai-content-disclosure.md`](policy/ai-content-disclosure.md) | How AI-made content is disclosed to players |
 | [`docs/schemas/doc-validator-usage.md`](schemas/doc-validator-usage.md) | The ADR and wave-plan metadata validator (`pnpm run verify:docs`) |

@@ -106,8 +106,8 @@ The character must be an actor of the pack's [perception](perception.md) policy.
 `perceivedRuleEvents` (`src/rules/perceived.ts`) turns a command's perceptions into events the
 rules read. A character never answers what it could not perceive, or missed through inattention.
 
-- `aboutId` names whoever acted or whatever was acted on, such as a character that was
-  [asked](#asking) to use something or was [tended](#tending), or any amount units left or went to;
+- `aboutId` names whoever acted or whatever was acted on: a character [asked](#asking) to use
+  something or [tended](#tending), what a sound was seen aimed at, any amount units left or went to;
   `null` is anything.
 - A sound from the next room is recorded without its source, unless the perception policy's
   `knownSounds` says the character knows it. The record then keeps it as `recognizedId`: the thing

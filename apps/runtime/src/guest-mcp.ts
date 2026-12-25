@@ -4,9 +4,16 @@ import type { GuestEdition, PublishedCitations } from "./gazette.js";
 import { guestTools } from "./guest-tools/index.js";
 import { privateAnswers } from "./guest-tools/private-play.js";
 import { game, list, message, object } from "./guest-tools/schema.js";
+import { guestFileTools } from "./guest-tools/send-file.js";
 import { NOT_SHARED, sharedPlay } from "./guest-tools/shared-play.js";
+import { type McpExchange, readMcpExchange } from "./mcp-file.js";
 import { guestEvents } from "./visitor-events.js";
-import { answerStatelessMcp, boundedWorldMcpBody } from "./world-mcp-server.js";
+import {
+  answerStatelessMcp,
+  boundedWorldMcpBody,
+  runsTool,
+  WORLD_MCP_MAX_REQUEST_BYTES,
+} from "./world-mcp-server.js";
 
 export const GUEST_MCP_TOOLS: readonly string[] = guestTools.flatMap(({ names }) => names);
 /**
@@ -76,16 +83,31 @@ export async function handleGuestMcpRequest(
     return Response.json({ error: "origin_refused" }, { status: 403 });
   // No GET stream, and no 401: a challenge would make the client begin OAuth.
   if (request.method !== "POST") return new Response(null, { status: 405 });
-  let body: string;
-  let bodyBytes: number;
+  const { origin: world } = new URL(request.url);
+  const base = `${world}/v1/private-games`;
+  const call = (path: string, token: string | undefined, init: RequestInit = {}) => {
+    // A tool's own headers (a personal-details ticket) go with the call.
+    const headers = new Headers(init.headers);
+    if (!(init.body instanceof ReadableStream)) headers.set("content-type", "application/json");
+    if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
+    if (guest.games === undefined)
+      return Promise.resolve(Response.json(NOT_SHARED, { status: 403 }));
+    return guest.games(new Request(`${base}${path}`, { ...init, headers }));
+  };
+  let exchange: McpExchange | Response;
   try {
-    ({ text: body, byteLength: bodyBytes } = await boundedWorldMcpBody(request));
+    exchange = await readMcpExchange(request, WORLD_MCP_MAX_REQUEST_BYTES, {
+      ...guestFileTools(call, () => sharedPlay(guest, world, WORLD_MCP_MAX_REQUEST_BYTES)),
+      runs: (...tried) => runsTool(request, ...tried),
+    });
   } catch {
     return Response.json(
       { jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid_request_body" } },
       { status: 413 },
     );
   }
+  if (exchange instanceof Response) return exchange;
+  const { text: body, byteLength: bodyBytes, sent } = exchange;
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -96,16 +118,6 @@ export async function handleGuestMcpRequest(
     if (!(GUEST_MCP_TOOLS as readonly unknown[]).includes(name))
       return new Request(request.url, { method: request.method, headers: request.headers, body });
   }
-  const base = `${new URL(request.url).origin}/v1/private-games`;
-  const call = (path: string, token: string | undefined, init: RequestInit = {}) => {
-    // A tool's own headers (a personal-details ticket) go with the call.
-    const headers = new Headers(init.headers);
-    headers.set("content-type", "application/json");
-    if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
-    if (guest.games === undefined)
-      return Promise.resolve(Response.json(NOT_SHARED, { status: 403 }));
-    return guest.games(new Request(`${base}${path}`, { ...init, headers }));
-  };
   const credential = request.headers.get(PROGRAM_HEADER);
   const { games } = guest;
   const asProgram =
@@ -125,7 +137,7 @@ export async function handleGuestMcpRequest(
         resume: (gameId: string) => asProgram(`/${gameId}/resume`, "{}"),
       }
     : undefined;
-  const shared = sharedPlay(guest, new URL(request.url).origin, bodyBytes);
+  const shared = sharedPlay(guest, world, bodyBytes);
   // The paper's scope: the world's live timeline at its guest entry space.
   const paperScope = async () => {
     if (guest.games === undefined) return undefined;
@@ -166,6 +178,7 @@ export async function handleGuestMcpRequest(
         shared,
         gazette,
         cited,
+        sent,
         ...privateAnswers(fail),
       };
       for (const tool of guestTools) tool.register(context);
