@@ -3,7 +3,8 @@
 // test-claim: Characters answer a visitor's gifts, tending and requests by the pack's facts and
 //   their own manner: a gift is kept or declined, a dog is fed, led and bandaged but climbs no
 //   ladder, and an act asked for is done, declined or promised for later; whoever crosses takes
-//   only what may cross, is settled under the shelter they leave, and replays to the same place
+//   only what may cross, is settled under the shelter they leave, and replays to the same place;
+//   and each act and the world's clock give the same on a live world, putting no whole state together
 
 import {
   decodeCanonicalNode,
@@ -28,6 +29,7 @@ import { expect, it } from "vitest";
 import {
   decodeStoredPartitionDocument,
   executeWorldCommand,
+  LivePartition,
   replayMobility,
   replayRecordedUse,
   type WorldCommandAppend,
@@ -154,7 +156,11 @@ const pack = {
   packId: "pack",
   packVersion: "1.0.0",
   contentHash: "a".repeat(64),
-  archetypes: [...world.entities.map(({ archetypeId }) => archetypeId), "watcher-kind@1"],
+  archetypes: [
+    ...world.entities.map(({ archetypeId }) => archetypeId),
+    "watcher-kind@1",
+    "hut-kind@1",
+  ],
 };
 
 /** One command of Ada's, who holds what `carries` names, and the world it leaves. */
@@ -168,7 +174,7 @@ async function live(
     says = facts as object[],
     holds = {},
     rules = behavior as object,
-    schedules = [] as object,
+    schedules = idleSchedules(state) as object,
   } = {},
 ) {
   const request = fixtureRequest(
@@ -207,8 +213,9 @@ async function live(
       behavior: { behaviorFor: async () => ({ ...pack, policy: rules }) as never },
       journal: {
         async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
-          append = step({
-            document: { state, randomState: RANDOM, schedules },
+          const document = { state, randomState: RANDOM, schedules };
+          const locked = {
+            document,
             schedules: [],
             coveredHeadSequence: 0n,
             revision: state.revision,
@@ -228,7 +235,15 @@ async function live(
                     ],
                     presentPersonas: [],
                   },
-          } as never);
+          };
+          append = step(locked as never);
+          const live = new LivePartition(document as never);
+          const onLive = step({ ...locked, live } as never);
+          expect(live.steps()?.materialized ?? 0).toBe(0);
+          const { state: kept, rowChanges: _rows, ...told } = onLive;
+          const { state: decoded, rowChanges: _changes, ...plain } = append;
+          expect(told).toEqual(plain);
+          expect(kept?.stateHash).toBe(decoded?.stateHash);
           return { value: append.stableResult, events: [], projectionDelta: null };
         },
       },

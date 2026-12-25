@@ -21,6 +21,8 @@ import {
   withTrade,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../../canonical.js";
+import { reduceOnce } from "../../reducers/world.js";
+import { acceptScope, offerScope } from "../../scopes.js";
 import type { WorldActs } from "../../world/acts.js";
 import { withoutVersion } from "../../world/events.js";
 import { executing } from "../../world/executing.js";
@@ -228,7 +230,7 @@ function tradeJournalDisagreement(
     }
     if (problem !== undefined) return `events[${index}].${problem}`;
     try {
-      state = reduceWorldEvent(state, event);
+      state = reduceOnce(state, event);
     } catch {
       return `events[${index}].payload`;
     }
@@ -586,18 +588,21 @@ export function applyVisitorTradeFact(state: WorldState, fact: VisitorTradeFact)
 const tradeActs: WorldActs = {
   acts: {
     "trade.offer": {
+      scope: offerScope,
       emits: ["trade.offered"],
       run: ({ payload, emit }) => {
         emit({ type: "trade.offered", payload: withoutVersion(payload) });
       },
     },
     "trade.withdraw": {
+      scope: offerScope,
       emits: ["trade.withdrawn"],
       run: ({ payload, emit }) => {
         emit({ type: "trade.withdrawn", payload: withoutVersion(payload) });
       },
     },
     "trade.accept": {
+      scope: acceptScope,
       emits: ["resource.transferred", "trade.settled"],
       bringsDecisionsForward: true,
       run: ({ state, payload, emit }) => {
