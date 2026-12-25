@@ -46,6 +46,20 @@ export function bringingOf(policies: readonly unknown[]): BringingPolicy | undef
   return visitorPolicyOf(policies)?.bringing;
 }
 
+/** The installed pack's rooms, each with the frame it is laid out on. */
+export function installedSpaces({ resources }: Pick<InstalledWorldResources, "resources">) {
+  return resources
+    .filter(({ kind }) => kind === "spaces")
+    .map(({ content, path, id, version }) => {
+      // Installed resources have passed pack validation. A root omits parent on disk.
+      const { frame, parent } = decodeResource(content, path) as Pick<
+        SpaceEntry,
+        "frame" | "parent"
+      >;
+      return { id, version, frame, parent: parent ?? null };
+    });
+}
+
 /** The kinds the world's behavior policy says come in amounts. */
 function declaredAmounts({ resources }: InstalledWorldResources): AmountsPolicy | undefined {
   for (const { kind, content, path } of resources) {
@@ -68,16 +82,7 @@ export function installedVisitors(installed: InstalledWorldResources): Installed
       return {
         contentHash: installed.contentHash,
         policy,
-        spaceDefinitions: installed.resources
-          .filter(({ kind }) => kind === "spaces")
-          .map(({ content, path, id, version }) => {
-            // Installed resources have passed pack validation. A root omits parent on disk.
-            const { frame, parent } = decodeResource(content, path) as Pick<
-              SpaceEntry,
-              "frame" | "parent"
-            >;
-            return { id, version, frame, parent: parent ?? null };
-          }),
+        spaceDefinitions: installedSpaces(installed),
       };
     }
   }

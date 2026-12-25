@@ -1,11 +1,6 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { createWorldState, reduceWorldEvent } from "@clockgrove/domain";
-import {
-  decideVisitorTending,
-  isCharacter,
-  TENDING_USES,
-  type TendingUse,
-} from "@clockgrove/kernel";
+import { createWorldState, isCharacter, reduceWorldEvent } from "@clockgrove/domain";
+import { decideVisitorTending, TENDING_USES, type TendingUse } from "@clockgrove/kernel";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents } from "../causing.js";
 import { deedOfTending, perceivingUse } from "../deeds.js";

@@ -180,6 +180,8 @@ receipt or authority decision.
   cognition refs, random metadata, payloads, grants or provider identities.
 - `links.parents` and `links.children`: only commands a further inspector read admits under the same
   ceiling and scope. Each such authorization is an audited inspector read.
+- `perceivedCause` (`eventId`, `commandId`), when a character's own rule gave the command: the
+  readable event it perceived and answered. The perception itself stays private.
 - `schedules`: rows the command scheduled or consumed: ID, idempotency key, kind, `dueAt`, status,
   `scheduledBy`, `completedBy` (or `null`). A row is listed only when every command it names is this
   one or an admitted link. Links and rows are re-read per request.
@@ -347,4 +349,4 @@ Only `markSummaryRead` advances member/world/timeline cursors. POST any authoriz
 
 [Ecology observation](ecology-observation.md) reads public weather, resources, vegetation and envelope status.
 
-[word-budget]: # (2840)
+[word-budget]: # (2860)

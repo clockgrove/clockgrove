@@ -45,7 +45,7 @@ export * from "./reducers/world.js";
 export * from "./rules/index.js";
 export * from "./scheduler/index.js";
 export * from "./scheduler.js";
-export { visitorGoods } from "./scopes.js";
+export { visitorGoods, visitorStops } from "./scopes.js";
 export * from "./spatial/boundary.js";
 export {
   DWELL_PRIORITY,
@@ -67,7 +67,7 @@ export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
 export * from "./visitor/amounts.js";
-export { heldByCharacter, isCharacter } from "./visitor/characters.js";
+export { goingAlong, heldByCharacter } from "./visitor/characters.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";
 export * from "./visitor/effects.js";
 export * from "./visitor/families.js";

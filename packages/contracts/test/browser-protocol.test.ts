@@ -667,6 +667,11 @@ it("preserves immutable recorded Why evidence and distinguishes absent, redacted
   expect(() => decodeRecordedWhy({ ...why, links: { ...why.links, authorization: {} } })).toThrow(
     ContractDecodeError,
   );
+  const perceivedCause = { eventId: "ring", commandId: "cause" };
+  expect(decodeRecordedWhy({ ...why, perceivedCause })).toMatchObject({ perceivedCause });
+  expect(() =>
+    decodeRecordedWhy({ ...why, perceivedCause: { ...perceivedCause, commandId: "unlinked" } }),
+  ).toThrow(ContractDecodeError);
   expect(() => decodeRecordedWhy({ ...why, traces: { ...why.traces, receipt: {} } })).toThrow(
     ContractDecodeError,
   );

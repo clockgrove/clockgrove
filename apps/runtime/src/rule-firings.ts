@@ -1,26 +1,20 @@
 import {
+  changesWorld,
   decodeCanonicalNode,
+  decodeVisitorSound,
   encodeCanonicalNode,
   JournalRouteNotFoundError,
   nextContinuationCommandId,
+  type PerceivedCause,
   type PhysicalReplayEvent,
+  perceivePage,
+  physicalSources,
   plainValue,
   type RuleFiringCommand,
-  replayBrought,
-  replayCommons,
-  replayMobility,
-  replayRecordedReferee,
-  replayRecordedUse,
   replayToSequence,
-  replayWithdrawn,
+  replayVisitorEvent,
   ruleCommandId,
-  VISITOR_BROUGHT,
-  VISITOR_COMMONS,
-  VISITOR_MOBILITY,
-  VISITOR_REFEREE,
-  VISITOR_USE,
-  VISITOR_WITHDRAWN,
-  type VisitorRefereePayload,
+  VISITOR_SOUND,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldCommandResult,
   type WorldPartitionScope,
@@ -34,7 +28,12 @@ import {
 } from "@clockgrove/contracts";
 import { replayWorldEvents, type WorldEvent, type WorldState } from "@clockgrove/domain";
 import {
+  type DoneDeed,
   evaluateRules,
+  kernelEventAbout,
+  namesNobody,
+  type PerceivedAs,
+  perceivedRuleEvents,
   type RuleHeldGroup,
   type RuleSuppression,
   type RuleTraceEntry,
@@ -42,6 +41,7 @@ import {
   type RuleValue,
   ruleCommandPayload,
   ruleFiringId,
+  type WorldPerceptionPolicy,
   worldRegistryIdentity,
 } from "@clockgrove/kernel";
 import {
@@ -57,6 +57,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 
+import { installedPerceptionPolicy } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 
 /** Events read per page while gathering the next command's transition (partition replay's page). */
@@ -87,6 +88,8 @@ export interface RulePassState {
   readonly packHash: string;
   readonly coveredSequence: bigint;
   readonly state: WorldState;
+  /** The policy its characters perceive by, in a world where one's rule waits on a perception. */
+  readonly perception?: WorldPerceptionPolicy;
 }
 
 /** What the post-commit pass needs of its owner: submitting a rule command, and test seams. */
@@ -134,6 +137,78 @@ type SourcedRuleEvent = RuleTransitionEvent & {
   readonly journalEventId: string;
 };
 
+function causeOf({ characterId, eventId }: Readonly<Record<string, unknown>>): PerceivedCause {
+  return {
+    characterId: decodeOpaqueId(characterId, "ObjectId"),
+    eventId: decodeOpaqueId(eventId, "EventId"),
+  };
+}
+
+/** What a visitor's act was about: who did it when asked, the things used, and whoever spoke or was spoken to. */
+const VISITOR_ABOUT = [
+  "asked",
+  "targetId",
+  "toolId",
+  "objectId",
+  "speakerActorId",
+  "recipientActorId",
+];
+
+/**
+ * What the world's characters perceived of a command, as their rules read it. They are the
+ * perceptions the cognition pass records, worked out again from the journal, so neither pass waits on
+ * the other. `after` bounds their times when the command also moved the world.
+ */
+function perceivedEvents(
+  before: WorldState,
+  command: readonly PhysicalReplayEvent[],
+  policy: WorldPerceptionPolicy,
+  after: WorldState | undefined,
+): SourcedRuleEvent[] {
+  const sources = new Map(command.map((event) => [event.eventId as string, event]));
+  const drafts = perceivePage(before, physicalSources(command), policy, {
+    seekingFood: false,
+  }).perceptions.map(({ draft }) => draft);
+  const about = (eventId: string, as: PerceivedAs): readonly string[] => {
+    const source = sources.get(eventId);
+    const payload = (source?.payload ?? {}) as Readonly<Record<string, unknown>>;
+    if (source !== undefined && KERNEL_EVENT_TYPES.has(source.type))
+      return kernelEventAbout(
+        plainValue(decodeCanonicalNode(payload.kernelEvent as never)) as never,
+        as,
+      );
+    // What a sound was made at is known only to whoever saw it made.
+    if (source?.type === VISITOR_SOUND) {
+      const { at, saw } = decodeVisitorSound(source);
+      if (at === undefined || !saw.includes(as.characterId)) return [];
+      return at.kind === "character" ? [at.characterId] : at.kind === "thing" ? [at.objectId] : [];
+    }
+    const { deed, deeds = [] } = payload as { deed?: DoneDeed; deeds?: readonly DoneDeed[] };
+    const done = deed ? [deed] : deeds;
+    // The sound of a deed tells what was done, never to what, with what or by whom.
+    if (done.length > 0 && namesNobody(as.sense) && payload.asked !== as.characterId) return [];
+    return [
+      ...VISITOR_ABOUT.flatMap((key) => {
+        const id = payload[key];
+        return typeof id === "string" ? [id] : [];
+      }),
+      // Whoever sees one knows each thing it was done to, and whose that was or is now.
+      ...done.flatMap(({ ownerId, thingId }) => [ownerId, thingId ?? []].flat()),
+    ];
+  };
+  return perceivedRuleEvents(drafts, about).map((event) => {
+    const source = sources.get(event.sourceEventId)!;
+    // A visitor acts at its own earned time, which the world's clock may trail.
+    const at = BigInt(source.simulationTime ?? event.simulationTime);
+    return {
+      ...event,
+      simulationTime: after !== undefined && at > after.simulationTime ? after.simulationTime : at,
+      triggerCommandId: source.commandId!,
+      journalEventId: source.eventId,
+    };
+  });
+}
+
 /**
  * The post-commit rule pass (issue 526), run as the world's system principal outside the command's
  * transaction, after `recordCommittedPerceptions`'s pattern. It first resumes the partition's pending
@@ -173,9 +248,9 @@ export async function recordCommittedRuleFirings(
       ? kept
       : undefined;
   };
-  const reach = (coveredSequence: bigint, packHash: string, state: WorldState) => {
+  const reach = (state: Omit<RulePassState, "scope" | "coveredSequence">) => {
     if (owner.reached !== undefined)
-      owner.reached.state = { scope, packHash, coveredSequence, state };
+      owner.reached.state = { ...state, scope, coveredSequence: through };
   };
 
   let space: RuntimeScope | undefined;
@@ -220,6 +295,9 @@ export async function recordCommittedRuleFirings(
       triggerCommandId: decodeOpaqueId(pending.triggerCommandId, "CommandId"),
       commandType: intent.commandType,
       payload: plainValue(decodeCanonicalNode(intent.command as never)) as Record<string, unknown>,
+      ...(pending.trigger.perceived !== undefined && {
+        perceived: causeOf(pending.trigger.perceived as Record<string, unknown>),
+      }),
     });
   }
   if (pendingPage.length === RULE_PASS_PENDING) return { continue: true };
@@ -248,8 +326,25 @@ export async function recordCommittedRuleFirings(
   const emptyChunk = nextValue?.eventCount === 0 ? held : undefined;
   if (covered >= to && emptyChunk === undefined) return { continue: false };
 
+  // The installed pack's rules (its content hash is the replay's); a pack without rules has no rows.
+  const installedOf = (kind: "rules" | "policies") =>
+    new PostgreSqlWorldOwnerReader(client)
+      .installedResources(authorization, { tenantId, worldId, timelineId } as never, kind)
+      .catch((error: unknown) => {
+        if (error instanceof JournalRouteNotFoundError) return undefined;
+        throw error;
+      });
+  const installed = await installedOf("rules");
+  const packRules = (installed?.resources ?? []).map((resource) =>
+    decodeResource(resource.content, resource.path),
+  ) as DeclaredRule[];
+  const answersPerception = ({ trigger }: DeclaredRule) => trigger.kind === "perception";
+  // Whether a character's rules may wait on what it perceives: only then are perceptions worked out
+  // here, and the words of a room read, for whoever may answer them.
+  const answers = hasAuthoredRules || packRules.some(answersPerception);
+
   // The next command's events: the run of events after the cursor that share its command ID.
-  const events = new PostgreSqlRuleReplayReader(client, authorization, scope.worldId);
+  const events = new PostgreSqlRuleReplayReader(client, authorization, scope.worldId, answers);
   const partition = { tenantId, timelineId, partitionId };
   const command: PhysicalReplayEvent[] = [];
   for (let from = covered + 1n; emptyChunk === undefined && from <= to; from += RULE_PASS_PAGE) {
@@ -268,46 +363,40 @@ export async function recordCommittedRuleFirings(
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     return { continue: moved === "recorded" && through < to };
   }
-  // A visitor's own events come first: a lethal referee strike, feeding someone or taking them to
-  // another room precedes kernel events in the same command. One act may record several: what is let
-  // go, the act itself, and whose hands things are in.
-  const visited = command.filter(
-    (event) =>
-      event.type === VISITOR_BROUGHT ||
-      event.type === VISITOR_WITHDRAWN ||
-      event.type === VISITOR_COMMONS ||
-      event.type === VISITOR_MOBILITY ||
-      event.type === VISITOR_REFEREE ||
-      event.type === VISITOR_USE,
-  );
-  if (visited.length > 0 && !command.some((event) => KERNEL_EVENT_TYPES.has(event.type))) {
-    const cached = owner.reached?.state;
-    const kept = reached(covered, cached?.packHash);
-    const after = kept && visited.reduce(replayVisitorEvent, kept.state);
+  const kernelEvents = command
+    .filter((event) => event.payload !== undefined && KERNEL_EVENT_TYPES.has(event.type))
+    .map((source) => ({
+      source,
+      event: plainValue(
+        decodeCanonicalNode((source.payload as { kernelEvent: never }).kernelEvent),
+      ) as WorldEvent & { readonly eventId: string },
+    }));
+  // What a visitor's act changed, in order. The world events it caused, such as a death or an exchange,
+  // follow in the same command.
+  const visitorChanges = command.filter((event) => changesWorld(event.type));
+  const visiting = !command.some((event) => KERNEL_EVENT_TYPES.has(event.type));
+  const afterVisitor = (state: WorldState) =>
+    visitorChanges.reduce((at, { type, payload }) => replayVisitorEvent(at, type, payload), state);
+  const afterCommand = (state: WorldState): WorldState =>
+    replayWorldEvents(afterVisitor(state), kernelEvents.map(({ event }) => event) as never);
+  // Rules read the acts of visitors only as what a character perceived of them.
+  const passOver = async (
+    kept: Pick<RulePassState, "packHash" | "state" | "perception"> | undefined = reached(
+      covered,
+      owner.reached?.state?.packHash,
+    ),
+  ) => {
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
-    if (moved === "recorded" && kept && after) reach(through, kept.packHash, after);
+    if (moved === "recorded" && kept) reach({ ...kept, state: afterCommand(kept.state) });
     return { continue: moved === "recorded" && through < to };
-  }
+  };
+  if (visiting && visitorChanges.length > 0 && (held !== undefined || !answers)) return passOver();
   if (held !== undefined && commandId !== held.nextCommandId) {
     if (command.some((event) => KERNEL_EVENT_TYPES.has(event.type)))
       throw new Error("a held rule group must be resumed by its continuation");
-    const moved = await store.record(authorization, scope, cursor, through, carry, []);
-    const kept = owner.reached?.state;
-    if (moved === "recorded" && kept !== undefined && reached(covered, kept.packHash))
-      reach(through, kept.packHash, kept.state);
-    return { continue: moved === "recorded" && through < to };
+    return passOver();
   }
 
-  // The installed pack's rules (its content hash is the replay's); a pack without rules has no rows.
-  const installed = await new PostgreSqlWorldOwnerReader(client)
-    .installedResources(authorization, { tenantId, worldId, timelineId } as never, "rules")
-    .catch((error: unknown) => {
-      if (error instanceof JournalRouteNotFoundError) return undefined;
-      throw error;
-    });
-  const packRules = (installed?.resources ?? []).map((resource) =>
-    decodeResource(resource.content, resource.path),
-  ) as DeclaredRule[];
   const cutoffPartitionSequence = head?.partitionSequence ?? held?.cutoffPartitionSequence;
   const journalPosition = head === undefined ? held?.journalPosition : undefined;
   const ruleCutoff =
@@ -334,25 +423,19 @@ export async function recordCommittedRuleFirings(
     ...Array.from(effective.values()).flatMap((rule) => (rule ? [rule] : [])),
   ];
   const packHash = installed?.contentHash ?? branch?.packHash;
-  const kernelEvents = command
-    .filter((event) => event.payload !== undefined && KERNEL_EVENT_TYPES.has(event.type))
-    .map((source) => ({
-      source,
-      event: plainValue(
-        decodeCanonicalNode((source.payload as { kernelEvent: never }).kernelEvent),
-      ) as WorldEvent & { readonly eventId: string },
-    }));
+  const policies =
+    rules.some(answersPerception) && reached(covered, packHash)?.perception === undefined
+      ? await installedOf("policies")
+      : undefined;
+  const perception = rules.some(answersPerception)
+    ? (reached(covered, packHash)?.perception ?? (policies && installedPerceptionPolicy(policies)))
+    : undefined;
   if (
     packHash === undefined ||
     rules.length === 0 ||
-    (kernelEvents.length === 0 && held === undefined)
-  ) {
-    const moved = await store.record(authorization, scope, cursor, through, carry, []);
-    const kept = reached(covered, packHash);
-    if (moved === "recorded" && kept !== undefined && kernelEvents.length === 0)
-      reach(through, kept.packHash, kept.state);
-    return { continue: moved === "recorded" && through < to };
-  }
+    (kernelEvents.length === 0 && held === undefined && perception === undefined)
+  )
+    return passOver();
 
   // The state at the cursor: where the owner's last pass left it, or else replayed.
   const atCursor =
@@ -366,21 +449,35 @@ export async function recordCommittedRuleFirings(
           birth: new PostgreSqlWorldProvisioningStore(client),
           decodeResource,
         }));
-  const before = visited.reduce(replayVisitorEvent, atCursor.state);
-  const after: WorldState = replayWorldEvents(
-    before,
-    kernelEvents.map(({ event }) => event) as never,
-  );
-  const ruleEvents: readonly SourcedRuleEvent[] = kernelEvents.map(({ source, event }) => ({
-    ...event,
-    payload: { ...event.payload },
-    triggerCommandId: source.commandId!,
-    journalEventId: source.eventId,
-  }));
+  const before = afterVisitor(atCursor.state);
+  const after = afterCommand(atCursor.state);
+  const perceived =
+    perception === undefined
+      ? []
+      : perceivedEvents(atCursor.state, command, perception, visiting ? undefined : after);
+  if (visiting && held === undefined && perceived.length === 0)
+    return passOver({ packHash, state: atCursor.state, ...(perception && { perception }) });
+  const ruleEvents: readonly SourcedRuleEvent[] = [
+    ...kernelEvents.map(({ source, event }) => ({
+      ...event,
+      payload: { ...event.payload },
+      triggerCommandId: source.commandId!,
+      journalEventId: source.eventId,
+    })),
+    ...perceived,
+  ];
+  // A visitor's act leaves the world's own clock alone, so nothing but a perception fires at its time.
+  const acted = visiting && held === undefined;
+  const evaluated = acted ? rules.filter(({ trigger }) => trigger.kind === "perception") : rules;
   // Scheduled work can inherit depth at the time a rule made it due. Later groups in the same
   // advance have only the command's own causal depth.
   const from = before.simulationTime;
-  const toTime = after.simulationTime;
+  const toTime: bigint = acted
+    ? perceived.reduce<bigint>(
+        (at, { simulationTime }) => (simulationTime > at ? simulationTime : at),
+        from,
+      )
+    : after.simulationTime;
   const cause = head?.ruleFiringId;
   const carried =
     carry.depth === undefined
@@ -429,8 +526,9 @@ export async function recordCommittedRuleFirings(
     ...(branch?.controls ?? []).filter((setting) => !changed.has(setting.ruleId)),
     ...localControls,
   ];
+  const evaluatedIds = new Set(evaluated.map(({ id }) => id));
   const disabledRuleIds = controls.flatMap(({ ruleId, enabled }) =>
-    enabled || ruleId === null ? [] : [ruleId],
+    enabled || ruleId === null || !evaluatedIds.has(ruleId) ? [] : [ruleId],
   );
   let suppression: RuleSuppression | undefined;
   if (!hostEnabled) suppression = { reason: "host-disabled" };
@@ -447,7 +545,7 @@ export async function recordCommittedRuleFirings(
   for (let call = 0; ; call += 1) {
     if (call === RULE_PASS_CALLS) throw new Error("rule evaluation did not converge");
     const evaluationInput = {
-      rules,
+      rules: evaluated,
       catalog,
       transition: {
         from,
@@ -468,16 +566,16 @@ export async function recordCommittedRuleFirings(
     // The pack's rules were validated at install; a refusal here is a defect, so the pass fails.
     if (!outcome.ok)
       throw new Error(`rule evaluation refused at ${outcome.error.path}: ${outcome.error.code}`);
-    const evaluated = outcome.result;
+    const result = outcome.result;
     let next = 0;
-    for (const entry of evaluated.trace) {
+    for (const entry of result.trace) {
       const rule = declared.get(`${entry.ruleId}@${entry.ruleVersion}`);
       if (rule === undefined) throw new Error("a trace entry names no installed rule");
       const emitted = entry.outcome === "emitted";
       const reason = SUPPRESSED.get(entry.outcome);
       if (!emitted && reason === undefined) continue;
       rule.intents.forEach((intentDeclared, index) => {
-        const intent = emitted ? evaluated.intents[next++] : undefined;
+        const intent = emitted ? result.intents[next++] : undefined;
         if (emitted && intent === undefined) throw new Error("an emitting firing lost an intent");
         const intentKey = intent?.intentKey ?? `${entry.firingKey}/${index}`;
         const firingId = decodeRuleFiringId(
@@ -492,7 +590,16 @@ export async function recordCommittedRuleFirings(
         );
         const payload = intent === undefined ? undefined : ruleCommandPayload(intent);
         const triggerEvent =
-          rule.trigger.kind === "event" ? byKernelId.get(entry.triggerKey) : undefined;
+          rule.trigger.kind === "event" || rule.trigger.kind === "perception"
+            ? byKernelId.get(entry.triggerKey)
+            : undefined;
+        const perceivedCause =
+          rule.trigger.kind === "perception" && triggerEvent !== undefined
+            ? causeOf({
+                characterId: triggerEvent.payload.characterId,
+                eventId: triggerEvent.journalEventId,
+              })
+            : undefined;
         const triggerCommandId = triggerEvent?.triggerCommandId ?? commandId;
         firings.push({
           firingId,
@@ -501,7 +608,12 @@ export async function recordCommittedRuleFirings(
           triggerCommandId,
           simulationTime: entry.firedAt,
           depth: (entry.firedAt === from ? startDepth : depth) + 1,
-          trigger: { kind: rule.trigger.kind, key: entry.triggerKey, firedAt: `${entry.firedAt}` },
+          trigger: {
+            kind: rule.trigger.kind,
+            key: entry.triggerKey,
+            firedAt: `${entry.firedAt}`,
+            ...(perceivedCause && { perceived: { ...perceivedCause } }),
+          },
           evidence: {
             firingKey: entry.firingKey,
             outcome: entry.outcome,
@@ -525,15 +637,16 @@ export async function recordCommittedRuleFirings(
             triggerCommandId,
             commandType: intentDeclared.commandType,
             payload,
+            ...(perceivedCause && { perceived: perceivedCause }),
           });
       });
     }
-    cooldowns = evaluated.cooldowns;
-    if (evaluated.complete) {
-      heldGroup = evaluated.heldGroup;
+    cooldowns = result.cooldowns;
+    if (result.complete) {
+      heldGroup = result.heldGroup;
       break;
     }
-    continuation = evaluated.continuation;
+    continuation = result.continuation;
   }
   const recorded = await store.record(
     authorization,
@@ -542,8 +655,11 @@ export async function recordCommittedRuleFirings(
     through,
     {
       cooldowns: encodeCanonicalNode(cooldowns),
+      // A visitor's act runs no work of the world's, so what a rule made due keeps its depth.
       ...(deepest === 0
-        ? {}
+        ? acted && carry.depth !== undefined
+          ? { depth: carry.depth }
+          : {}
         : {
             depth: encodeCanonicalNode({ at: toTime, depth: deepest }),
           }),
@@ -563,27 +679,9 @@ export async function recordCommittedRuleFirings(
     firings,
   );
   if (recorded === "moved") return { continue: false };
-  reach(through, packHash, after);
+  reach({ packHash, state: after, ...(perception && { perception }) });
   for (const firing of emitting) await run(firing);
   return { continue: through < to || heldGroup !== undefined };
-}
-
-/** The world after a visitor's recorded act, before any kernel event of the same command. */
-function replayVisitorEvent(state: WorldState, { type, payload }: PhysicalReplayEvent): WorldState {
-  switch (type) {
-    case VISITOR_REFEREE:
-      return replayRecordedReferee(state, (payload as VisitorRefereePayload).effect);
-    case VISITOR_USE:
-      return replayRecordedUse(state, payload);
-    case VISITOR_COMMONS:
-      return replayCommons(state, payload);
-    case VISITOR_BROUGHT:
-      return replayBrought(state, payload);
-    case VISITOR_WITHDRAWN:
-      return replayWithdrawn(state, payload);
-    default:
-      return replayMobility(state, payload);
-  }
 }
 
 function firingValue(value: RuleValue): RuleFiringValue {

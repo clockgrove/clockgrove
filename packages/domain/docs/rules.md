@@ -31,8 +31,13 @@ Every trigger supplies `at` (integer), a [simulation time](../../../docs/world-a
 | `schedule` | `{kind, everyMs, offsetMs}`, `0n < everyMs <= 2^53`, `0n <= offsetMs < everyMs` | `occurrence` (integer) |
 | `threshold` | `{kind, objectId \| null, quantity, direction: "rising" \| "falling", value}`, `value` a bigint from `-2^53` to `2^53` | `subject` (string), `value` (integer) |
 | `geofence` | `{kind, regionId, transition: "entered" \| "left", objectId \| null}` | `subject` (string) |
+| `perception` | `{kind, characterId, sense, eventType, aboutId \| null}` | none |
 
 Threshold `quantity` is one of `needs.hunger`, `needs.wetness`, `resource.quantity`.
+
+A `perception` trigger fires when the character perceives such an event by that sense (`sight`, `sound`
+and the other perception modalities). `eventType` is one of `PERCEPTION_RULE_EVENT_TYPES`. Its commands
+run as the character ([characters](../../kernel/docs/characters.md)).
 
 ## Expressions
 
