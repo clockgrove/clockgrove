@@ -1,6 +1,7 @@
 import {
   EventsError,
   type EventsOptions,
+  type WebhookSender,
   type WebhookSubscriptionRecord,
 } from "@modelcontextprotocol/server/ext/events";
 import { decodeJwt } from "jose";
@@ -22,10 +23,44 @@ export interface VisitorLeaseOwner {
   replaceVisitorLease(expected: string | undefined, next?: VisitorLease): Promise<boolean>;
 }
 
-export interface Subscriber {
-  principalId: string;
+export interface ClientSending {
+  /** The HTTPS origins the deployment names (`CLIENT_ORIGINS`). */
   clientOrigins: ReadonlySet<string> | undefined;
   readBody: (response: Response) => Promise<{ text: string }>;
+}
+export interface Subscriber extends ClientSending {
+  principalId: string;
+}
+
+/** Whether `url` is an HTTPS address on an origin the operator listed. */
+export function listed(origins: ReadonlySet<string> | undefined, url: string): boolean {
+  const target = new URL(url);
+  return (
+    target.protocol === "https:" &&
+    !target.username &&
+    !target.password &&
+    origins?.has(target.origin) === true
+  );
+}
+
+/** Posts only to operator-configured HTTPS clients, over the Worker's public fetch binding. */
+export function clientSender({ clientOrigins, readBody }: ClientSending): WebhookSender {
+  return async ({ url, headers, body, signal }) => {
+    if (!listed(clientOrigins, url)) return { error: "connection_refused" };
+    const timeout = AbortSignal.timeout(5000);
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers,
+        body,
+        redirect: "manual",
+        signal: AbortSignal.any([timeout, signal]),
+      });
+      return { status: response.status, body: (await readBody(response)).text };
+    } catch {
+      return { error: timeout.aborted ? "timeout" : "connection_refused" };
+    }
+  };
 }
 
 /** Each exchange has its own SDK instance. On renewal only the new request may keep delivering. */
@@ -105,18 +140,9 @@ export function visitorWebhooks(
         return deleted;
       },
     },
-    async webhookSender({ url, headers, body, signal }) {
-      const target = new URL(url);
-      // Only operator-configured HTTPS clients over the Worker's public fetch binding.
-      if (
-        target.protocol !== "https:" ||
-        target.username ||
-        target.password ||
-        !subscriber.clientOrigins?.has(target.origin)
-      )
-        return { error: "connection_refused" };
+    async webhookSender(request) {
       // SDK verification precedes put. Queued deliveries may outlive the original check.
-      if (current) {
+      if (current && listed(subscriber.clientOrigins, request.url)) {
         try {
           await authorize(current.record, current.cursor);
         } catch {
@@ -125,19 +151,7 @@ export function visitorWebhooks(
         if (!(await active(current.record.id)) || current.record.expiresAt <= toPlatform(now()))
           return { status: 410, body: "" };
       }
-      const timeout = AbortSignal.timeout(5000);
-      try {
-        const response = await fetch(target, {
-          method: "POST",
-          headers,
-          body,
-          redirect: "manual",
-          signal: AbortSignal.any([timeout, signal]),
-        });
-        return { status: response.status, body: (await subscriber.readBody(response)).text };
-      } catch {
-        return { error: timeout.aborted ? "timeout" : "connection_refused" };
-      }
+      return clientSender(subscriber)(request);
     },
   };
   return { options, checked };

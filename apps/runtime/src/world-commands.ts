@@ -185,6 +185,7 @@ import {
   visitorPlaces,
   visitorPolicyOf,
 } from "./visitors.js";
+import { NEWS_BY_TIME } from "./world-news-kinds.js";
 
 export type { VisitorLook } from "./visitor-looks/family.js";
 
@@ -2744,11 +2745,15 @@ export class PostgreSqlCommandOwner {
     }
   }
 
-  /** Whether nobody has been in this private world lately; null for a town (`world_unattended`). */
+  /**
+   * Whether nobody has been in this private world lately, nor waits to be told what its time brings;
+   * null for a town (`world_unattended`, `world_awaits_news`).
+   */
   async unattended(scope: RuntimeScope): Promise<boolean | null> {
     return new PostgreSqlKeptWorldStore(this.client).unattended(
       await this.clockAuthorization(scope),
       scope.worldId,
+      NEWS_BY_TIME,
     );
   }
 
@@ -3138,7 +3143,7 @@ export class PostgreSqlCommandOwner {
       // A game's ending may stop a private world, never a town.
       mayStop: async () => {
         const kept = () =>
-          new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId);
+          new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId, []);
         return (await (place?.remember(`kept:${scope.worldId}`, kept) ?? kept())) !== null;
       },
     };

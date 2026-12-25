@@ -601,6 +601,30 @@ export function authorizeReader(
   return authorizeVisitor(client, scope);
 }
 
+/**
+ * `requireVisitor` for a member who is away, whom the world itself reads for to learn whether there is
+ * news for them (issue 2086). Only a system context that names that member and may see the public scene
+ * passes, and only while the database finds their own membership in force with the right to observe.
+ */
+export function requireAbsentVisitor(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+): Promise<void> {
+  return withClientTransaction(client, { authorization }, async () => {
+    if (
+      authorization.tenantId !== scope.tenantId ||
+      authorization.callerKind !== "system" ||
+      authorization.authentication?.method !== "system" ||
+      !authorization.privacyCeiling.allowedCategories.some(
+        (category) => category === "public_scene",
+      )
+    )
+      throw new AuthorizationRefusedError("You do not have permission to visit this world.");
+    await authorizeVisitor(client, { ...scope, watching: true });
+  });
+}
+
 /** What was brought here through `through`, for a caller who may visit. */
 export function visitorBrought(
   client: PostgreSqlClient,

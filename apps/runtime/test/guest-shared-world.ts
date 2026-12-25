@@ -110,6 +110,8 @@ export async function startWorld(
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
     refereeScript?: LocalWorldOptions["refereeScript"];
+    clientOrigins?: LocalWorldOptions["clientOrigins"];
+    outbound?: LocalWorldOptions["outbound"];
   } = {},
 ) {
   const pack = plain ?? join(work, "lighthouse");
@@ -167,6 +169,8 @@ export async function startWorld(
       privateGameDirectory: state,
       ...(extra.onGuestAction && { onGuestAction: extra.onGuestAction }),
       ...(extra.privateGameNow && { privateGameNow: extra.privateGameNow }),
+      ...(extra.clientOrigins && { clientOrigins: extra.clientOrigins }),
+      ...(extra.outbound && { outbound: extra.outbound }),
       sessionMs: 5 * 60_000,
       ...(sharedGuests && {
         refereeScript: {

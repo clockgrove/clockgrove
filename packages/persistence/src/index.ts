@@ -108,6 +108,7 @@ export {
   passedAtDesk,
   presentVisitors,
   readGameTable,
+  requireAbsentVisitor,
   requireVisitor,
   sweepForgottenMedia,
   type VisitorHeard,
