@@ -1,5 +1,5 @@
-// Tickets between a world and the media desk: the world signs upload tickets and file or erase
-// requests with its Ed25519 key; the desk signs receipts and appeals with its own. Every token the
+// Tickets between a world and the media desk: the world signs upload tickets and file, asset or
+// erase requests with its Ed25519 key; the desk signs receipts and appeals with its own. Every token the
 // world signs is accepted once only, except a media pass and a budget request, which make and
 // keep nothing. No token is ever echoed in an error.
 import { errors, importJWK, type JWK, type JWTPayload, jwtVerify, SignJWT } from "jose";
@@ -9,7 +9,11 @@ import { REFUSAL_CATEGORIES, type RefusalCategory } from "./refusals.js";
 const DESK = "clockgrove-media-desk";
 const ALG = "EdDSA";
 const UPLOAD_TYPE = "media-ticket+jwt";
-const REQUEST_TYPES = { file: "media-file+jwt", erase: "media-erase+jwt" } as const;
+const REQUEST_TYPES = {
+  file: "media-file+jwt",
+  erase: "media-erase+jwt",
+  asset: "media-asset+jwt",
+} as const;
 const ANSWER_TYPE = "media-answer+jwt";
 const PASS_TYPE = "media-pass+jwt";
 const BUDGET_TYPE = "media-budget+jwt";
@@ -93,7 +97,7 @@ export interface MediaPass {
 
 export interface TicketBook {
   verifyUpload(token: string): Promise<UploadTicket>;
-  verifyWorldRequest(token: string, purpose: "file" | "erase"): Promise<WorldRequest>;
+  verifyWorldRequest(token: string, purpose: keyof typeof REQUEST_TYPES): Promise<WorldRequest>;
   verifyAnswerRequest(token: string): Promise<AnswerRequest>;
   /**
    * The media kinds a world's Settings read allowed its sender. Reused for every picture while it

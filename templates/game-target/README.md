@@ -21,8 +21,9 @@ pnpm --filter @clockgrove/game-target build --pack "$TMPDIR/play-pack" --artifac
 ```
 
 Serve `templates/game-target/dist` with any local static server. Without `--test` the build omits
-feedback and the test harness API. Without a pack it produces the page bundle; supply
-`dist/pack/artifact.json`, `map.json` and `presentation.json` before serving.
+feedback and the test harness API. Without a pack it produces the page bundle. Build with the pack
+before serving it: that leaves out of `dist/pack/artifact.json` what a page can't
+[keep secret](../../packages/simulator/docs/cli.md#published-copies).
 
 In a test build press F, type a note and save. The game pauses while the dialog is open, downloads
 a `world-feedback/1` file and resumes. Give the file to the harness; it alone may file an issue.
