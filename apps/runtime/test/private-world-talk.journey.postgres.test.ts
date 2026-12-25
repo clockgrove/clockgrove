@@ -13,7 +13,7 @@ it("answers, explains and shows a private world by the town's own routes", async
   await runNativeWorldOwnerJourney(
     "fixture+recordings",
     async (town) => {
-      const { scope, post, act, talk } = await startPrivateWorld(town);
+      const { scope, post, act, talk, enter } = await startPrivateWorld(town);
       await act("visitor.join", {}, PERSON);
       await act("visitor.move", { exit: "north" }, PERSON);
       const played = await act("visitor.play", { target: "Chest" }, PERSON);
@@ -31,7 +31,9 @@ it("answers, explains and shows a private world by the town's own routes", async
       expect(why).toMatchObject({ ...scope, receiptStatus: "committed" });
       expect(why.grounding.citations).toMatchObject([{ eventId: `${played}:event:0` }]);
 
-      // The town's owner never entered it, but was let in with its start.
+      // The town's owner is not in it, and does nothing there; they have an owner's views.
+      await act("visitor.join", {}, undefined, 403);
+      expect((await post("visitors/look")).status).toBe(403);
       const { sessionId } = heard.session;
       expect(await post("world-status")).toMatchObject({
         status: 200,
@@ -54,6 +56,22 @@ it("answers, explains and shows a private world by the town's own routes", async
       for (const view of ["journal", "runtime-state"])
         expect(await inspect(view, PERSON), view).toEqual(refused);
       expect(await post("context/inspect", { sessionId, turn: 1 }, PERSON)).toEqual(refused);
+
+      // Asked in to watch, the owner sees the entry place as it is: what a player holds is not lying there.
+      const { body } = await post("private-worlds/invite", { kind: "watch" }, PERSON);
+      const { invitation } = body as { invitation: string };
+      expect(await enter({ invitation })).toMatchObject({ status: 200, body: { as: "watch" } });
+      const lying = async () => {
+        const look = await post("visitors/look");
+        expect(look).toMatchObject({ status: 200, body: { watching: true } });
+        return (look.body as { entities: { id: string }[] }).entities.map(({ id }) => id);
+      };
+      expect(await lying()).toContain("beacon.hammer");
+      await act("visitor.move", { exit: "south" }, PERSON);
+      const hammer = { kind: "pickup", objectId: "beacon.hammer" };
+      await act("visitor.mobility", { action: hammer }, PERSON);
+      expect(await lying()).not.toContain("beacon.hammer");
+      await act("visitor.join", {}, undefined, 403);
     },
     { referenceModel: true },
   );

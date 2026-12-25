@@ -73,7 +73,7 @@ const mindOf =
     ) as { id: string; hash: string; payload: Record<string, unknown> }[];
 
 async function lives(town: NativeWorldOwner) {
-  const { scope, post, act, talk } = await startPrivateWorld(town);
+  const { scope, post, act, talk } = await startPrivateWorld(town, true);
   const mind = mindOf(town, scope);
 
   // Three days pass. The youngest's routine takes it to the den's mouth, and later across to food.

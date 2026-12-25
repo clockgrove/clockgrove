@@ -42,9 +42,11 @@ the HTTP fields.
 
 ## Who is there
 
-Entering copies the person's own memberships of the town, so nobody gains a right by it. The town's
-owners are let in at the start, with the views they have in the town. A person may enter at any time,
-and [leave](visitor-anchors.md#leaving) at any time.
+Entering copies the person's own memberships of the town, so nobody gains a right by it. A person may
+enter at any time, and [leave](visitor-anchors.md#leaving) at any time.
+
+The town's owners oversee it from the start: they have their views of the town there, but are not in
+it, and act there only once invited or if `anyone` may enter.
 
 A watcher stands at the pack's entry place and perceives what anyone standing there would. They can
 do no act, are not seen, and take no player's place. An invitation to play makes them a player.
@@ -55,9 +57,10 @@ same in any of its worlds.
 ## Its clock
 
 A new world takes the town's clock speed, and runs if the town's does. When nobody has entered or
-acted for an hour its alarm rests. Entering, looking, connecting to the scene or acting wakes it,
-and it catches up as any world does after a gap: with the events and state it would have had if someone
-had been there. Until then `world_catching_up` answers an act. A town never rests.
+acted for an hour its alarm rests. Entering, reading it as a visitor, connecting to the scene or acting
+wakes it, and it catches up as any world does after a gap: with the events and state it would have had
+if someone had been there. A visitor's act or read is answered only after that; with too much due for
+one call, the answer is 503 `world_catching_up`, and asking again goes on. A town never rests.
 
 ## The operator's limits
 
@@ -66,5 +69,5 @@ These are set for the town and hold in every world started from it:
 - [Budgets](usage.md#budgets), the admission hook and the shared referee's allowance are spent
   together by the town and its private worlds. They cannot be set on a private world.
 - A town that is [paused or restricted](usage.md#world-modes) is so in its private worlds. One of them
-  may also be paused alone.
+  may also have a mode alone; then what either mode refuses is refused.
 - Moderation terms are copied when a world starts and whenever the town's change.

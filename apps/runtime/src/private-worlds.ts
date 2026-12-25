@@ -51,7 +51,10 @@ export interface PrivateWorldsPort {
     entry: WorldEntry,
   ): Promise<EnteredWorld>;
   enter(context: TrustedExecutionContext, way: Way): Promise<EnteredWorld | undefined>;
-  /** A member came back to the world they name: a private one's clock, if at rest, goes on again. */
+  /**
+   * A member came back to the world they name: a private one lives through the time it rested. While
+   * too much of it is left, `WorldCatchingUpError`.
+   */
   arrive(scope: RuntimeScope, context: TrustedExecutionContext): Promise<void>;
   invite(
     context: TrustedExecutionContext,
@@ -93,6 +96,8 @@ export function privateWorldsPort(
   withClient: <T>(operation: (client: PostgreSqlClient) => Promise<T>) => Promise<T>,
   /** Starts the world's own alarm again (`SpaceDO.attend`). */
   attend: (scope: RuntimeScope) => Promise<void>,
+  /** Runs the work its time has made due (`SpaceDO.liveThrough`). */
+  liveThrough: (scope: RuntimeScope, context: TrustedExecutionContext) => Promise<void>,
 ): PrivateWorldsPort {
   const store = <T>(operation: (store: PostgreSqlKeptWorldStore) => Promise<T>) =>
     withClient((client) => operation(new PostgreSqlKeptWorldStore(client)));
@@ -104,8 +109,8 @@ export function privateWorldsPort(
       );
     return entered;
   };
-  const enter = async (context: TrustedExecutionContext, way: Way) =>
-    attended(context.tenantId, await store((kept) => kept.enter(worldAuthorization(context), way)));
+  const letIn = (context: TrustedExecutionContext, way: Way) =>
+    store((kept) => kept.enter(worldAuthorization(context), way));
   return {
     start: async (town, context, key, entry) => {
       const entered = await withClient(async (client) => {
@@ -123,7 +128,8 @@ export function privateWorldsPort(
           kept,
         );
         const entered = await kept.enter(authorization, { worldId: born.worldId });
-        if (entered === undefined) throw new Error("a started world did not let its keeper in");
+        if (entered === undefined || entered.as === "oversee")
+          throw new Error("a started world did not let its keeper in");
         await new PostgreSqlCommandOwner(client).followClock(
           { ...town, ...scopeOf(entered) } as RuntimeScope,
           town,
@@ -133,9 +139,15 @@ export function privateWorldsPort(
       await attended(town.tenantId, entered);
       return entered;
     },
-    enter,
-    arrive: async ({ worldId, timelineId }, context) => {
-      if (!timelineId.startsWith("branch:")) await enter(context, { worldId });
+    enter: async (context, way) => {
+      const entered = await letIn(context, way);
+      // An owner's views of a world are no place in it: they come in as anyone does.
+      return attended(context.tenantId, entered?.as === "oversee" ? undefined : entered);
+    },
+    arrive: async (scope, context) => {
+      const { worldId, timelineId } = scope;
+      if (timelineId.startsWith("branch:")) return;
+      if (await letIn(context, { worldId })) await liveThrough(scope, context);
     },
     invite: (context, worldId, kind, invitation) =>
       store((kept) => kept.invite(worldAuthorization(context), worldId, kind, invitation)),

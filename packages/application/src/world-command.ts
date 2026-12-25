@@ -1738,10 +1738,16 @@ function runKernel(
     const { maximumPlayers } = visit.installed.policy;
     if (result.transition?.kind === "joined" && maximumPlayers !== undefined) {
       if (!locked.visitorListeners) throw new TypeError("placed visitors unavailable");
-      const placed = new Set(locked.visitorListeners.map((visitor) => visitor.personaId));
-      placed.delete(authorityDecision.inputs.personaId!);
+      // Counted as the journal knows them: people who share a persona are each a player.
+      const { principalId, worldMembershipId, personaId } = authorityDecision.inputs;
+      const others = locked.visitorListeners.filter(
+        (visitor) =>
+          visitor.principalId !== principalId ||
+          visitor.worldMembershipId !== worldMembershipId ||
+          visitor.personaId !== personaId,
+      );
       // The journal records a full world as a policy denial; the caller gets its own code.
-      if (placed.size >= maximumPlayers)
+      if (others.length >= maximumPlayers)
         return {
           ...visitorRefusal({
             code: "world-full",

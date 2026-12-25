@@ -82,19 +82,21 @@ export async function readGuestPerceptions(
   const stored = await reader.hydrate(authorization, scope);
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const head = stored.coveredHeadSequence;
-  let consumed = await guestScenePosition(client, authorization, place);
+  let { consumed, watchedFrom } = await guestScenePosition(client, authorization, place);
   // A watcher never joins: they perceive from their first look on.
   if (consumed === null && isWorldWatcher(context)) {
-    await advanceGuestScenePosition(client, authorization, place, head);
+    await advanceGuestScenePosition(client, authorization, place, head, true);
     consumed = head;
+    watchedFrom = head;
   }
-  const after = eventIds ? 0n : consumed;
+  // What a guest perceived begins at their join, or where they began to watch.
+  const after = eventIds ? (watchedFrom ?? 0n) : consumed;
   const items: (Perception & { eventIds: string[] })[] = [];
   const evidence = new Map<string, Evidence>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
   if (consumed !== null && after !== null && after < head) {
-    let admitted = !eventIds;
+    let admitted = !eventIds || watchedFrom !== null;
     const { frames } = await readScenePerceptions(
       client,
       reader,

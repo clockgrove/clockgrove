@@ -246,8 +246,22 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       ...(value?.reason !== undefined && { reason: value.reason }),
     });
   }
-  const observe = (path: string, token: string, scope: Fields, extra: Fields = {}) =>
-    required("runtime", path, token, { version: 1, ...scope, ...extra });
+  /** One read of the world, asked again while it lives through the time since anyone was last there. */
+  async function observe(path: string, token: string, scope: Fields, extra: Fields = {}) {
+    const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
+    for (;;)
+      try {
+        return await required("runtime", path, token, { version: 1, ...scope, ...extra });
+      } catch (error) {
+        if (
+          !(error instanceof SharedRefusal) ||
+          error.body.error !== "world_catching_up" ||
+          nowDate().getTime() >= deadline
+        )
+          throw error;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+  }
 
   async function perceptions(token: string, scope: Fields) {
     const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope);

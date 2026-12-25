@@ -9,10 +9,10 @@ export const PERSON = "outsider-session-token";
 
 /**
  * A world a player of `town` starts over HTTP, as the harness drives a town: the same routes under
- * the private world's scope. Calls are the town owner's, who was let in with the start, unless they
- * name PERSON.
+ * the private world's scope. Calls are the town owner's unless they name PERSON: with `invited`
+ * PERSON has asked them in to play, and otherwise they have an owner's views there and no more.
  */
-export async function startPrivateWorld(town: NativeWorldOwner) {
+export async function startPrivateWorld(town: NativeWorldOwner, invited = false) {
   const { tenantId } = town.scope;
   await town.sql(`
     INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person) VALUES ('${tenantId}', 1);
@@ -26,13 +26,21 @@ export async function startPrivateWorld(town: NativeWorldOwner) {
       WHERE principal_id='principal-runtime'`);
   const started = await town.request(
     "/v1/runtime/private-worlds/start",
-    { version: 1, ...town.scope, key: "mine", entry: "one" },
+    { version: 1, ...town.scope, key: "mine", entry: "invited" },
     PERSON,
   );
   expect(started.status, JSON.stringify(started.body)).toBe(200);
-  const { world: scope } = started.body as { world: NativeWorldOwner["scope"] };
+  const { world: scope, invitation } = started.body as {
+    world: NativeWorldOwner["scope"];
+    invitation: string;
+  };
   expect(scope.worldId).not.toBe(town.scope.worldId);
-  return privateWorld(town, scope);
+  const enter = (way: object) =>
+    town.request("/v1/runtime/private-worlds/enter", { version: 1, ...town.scope, ...way });
+  expect((await enter({ privateWorldId: scope.worldId })).status).toBe(403);
+  if (invited)
+    expect(await enter({ invitation })).toMatchObject({ status: 200, body: { as: "play" } });
+  return { ...(await privateWorld(town, scope)), enter };
 }
 
 /** The started world `scope` names, driven through `town`'s runtime, which may have restarted since. */
@@ -45,12 +53,16 @@ export async function privateWorld(town: NativeWorldOwner, scope: NativeWorldOwn
     town.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields }, credential);
   let commands = 0;
   /** One world command, and then every perception it owes its characters. */
-  const act = async (type: string, payload: object, credential?: string) => {
-    const revision = BigInt(
-      await town.sql(
-        `SELECT revision FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND space_id='${scope.spaceId}'`,
-      ),
-    );
+  const act = async (type: string, payload: object, credential?: string, status = 200) => {
+    // A join needs no revision of the place, which a running clock moves on.
+    const revision =
+      type === "visitor.join"
+        ? null
+        : BigInt(
+            await town.sql(
+              `SELECT revision FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND space_id='${scope.spaceId}'`,
+            ),
+          );
     const key = `private-${++commands}`;
     const { target, ...command } = advanceCommand(town.world, key, 0n, revision);
     const { worldId, timelineId } = scope;
@@ -64,7 +76,7 @@ export async function privateWorld(town: NativeWorldOwner, scope: NativeWorldOwn
       { ...scope, routingEpoch: epoch, authorityEpoch: epoch },
       credential,
     );
-    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.status, JSON.stringify(result.body)).toBe(status);
     await perceive();
     return command.commandId;
   };

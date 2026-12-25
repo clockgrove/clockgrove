@@ -51,6 +51,10 @@ async function parentCut(client: PostgreSqlClient, scope: Route, required = true
   return cut;
 }
 
+/** The right a visitor's reads need: a watcher holds only the right to observe. */
+const readGrant = (scope: VisitorScope) =>
+  scope.watching ? "runtime:world-observe" : "runtime:world-command";
+
 const lineage = `FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND partition_id=$4
       AND space_id=$5 AND (timeline_id=$3 OR (timeline_id=$6 AND partition_sequence<=$7))`;
 
@@ -85,11 +89,7 @@ async function authorize(
   const values = visitorValues(scope);
   const result = await client.query(
     `SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9)`,
-    [
-      ...values,
-      roles ?? null,
-      scope.watching ? "runtime:world-observe" : visitorCommandGrant(type),
-    ],
+    [...values, roles ?? null, scope.watching ? readGrant(scope) : visitorCommandGrant(type)],
   );
   if (result.rows.length !== 1)
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
@@ -853,8 +853,10 @@ export function currentVisitorView(
     const anchor = visit && placeAfter(visit);
     return {
       anchor,
-      possessions: anchor ? await readPossessions(client, scope, cut, through) : [],
-      brought: anchor ? await readBrought(client, scope, cut, through) : [],
+      // A watcher has no anchor, and still sees what others hold and brought.
+      possessions:
+        anchor || scope.watching ? await readPossessions(client, scope, cut, through) : [],
+      brought: anchor || scope.watching ? await readBrought(client, scope, cut, through) : [],
     };
   });
 }
@@ -883,8 +885,8 @@ export function presentVisitors(
          AND attribution->>'personaId'<>$9
          ORDER BY attribution->>'personaId', principal_id, attribution->>'worldMembershipId',
            partition_sequence DESC
-       ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,NULL,event_id)`,
-      [...values, through.toString()],
+       ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,NULL,event_id,$11)`,
+      [...values, through.toString(), readGrant(scope)],
     );
     const here = new Map<string, number>();
     for (const row of rows) {

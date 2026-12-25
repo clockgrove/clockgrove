@@ -802,7 +802,7 @@ export class PostgreSqlCommandOwner {
     const read = await this.visitorRead(scope, context);
     const sight = await this.visitorSight(read);
     // A visitor who has not joined read no possessions, so theirs is no place to keep.
-    if (sight.anchor !== null && !read.watching) kept?.looked(scope, read.state, sight);
+    if (sight.anchor !== null) kept?.looked(scope, read.state, sight);
     return this.projectLook(read, context, sight);
   }
 
@@ -887,9 +887,11 @@ export class PostgreSqlCommandOwner {
       anchored === undefined
         ? await currentVisitorAnchor(this.client, authorization, visitor, through)
         : anchored;
+    // A watcher never joins: they stand where the pack lets visitors in, in the light others make.
+    const anchor = joined ?? (visitor.watching ? watcherPlace(policy) : null);
     const changed = new Map<string, HeardChange>();
     const history =
-      joined !== null && usesVisitorSenses(policy)
+      anchor !== null && usesVisitorSenses(policy)
         ? await currentVisitorSenses(
             this.client,
             authorization,
@@ -900,8 +902,6 @@ export class PostgreSqlCommandOwner {
               changed.set(eventId, { soundId, spaceId, exit }),
           )
         : undefined;
-    // A watcher never joins: they stand where the pack lets visitors in.
-    const anchor = joined ?? (visitor.watching ? watcherPlace(policy) : null);
     return { anchor, history, changed, burning: history?.senses.burning ?? [] };
   }
 
@@ -3441,17 +3441,12 @@ function wallMsBehind(
   );
 }
 
-/** `clockBehind`, for a look answered from memory: read from the clock's own row. */
-export function clockOwnerBehind({ policy, nextDueAt }: ClockOwnerState): boolean {
-  return policy.running && wallMsBehind(policy, nextDueAt, BigInt(now())) >= CATCH_UP_BEHIND_MS;
-}
-
-/** Whether a read finds the world a minute or more behind its running clock (`CATCH_UP_BEHIND_MS`). */
-export function clockBehind({ clockPolicy, document }: HydratedWorldOwner): boolean {
-  if (!clockPolicy?.running) return false;
-  let next: bigint | null = null;
-  for (const { dueAt } of document.schedules) if (next === null || dueAt < next) next = dueAt;
-  return wallMsBehind(clockPolicy, next, BigInt(now())) >= CATCH_UP_BEHIND_MS;
+/** Whether a world's running clock has reached work it has not done yet. */
+export function clockDue(clock: ClockOwnerState): boolean {
+  if (!clock.policy.running) return false;
+  return (
+    clock.continuation || dueBefore(clock, clockEarnedSimulationTime(clock.policy, BigInt(now())))
+  );
 }
 
 /** Too much due work to run before a client command; retryable once the catch-up path drains it. */

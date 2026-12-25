@@ -2,6 +2,7 @@ import type {
   EnteredWorld,
   JournalExecuteRequest,
   KeptWorldStore,
+  OverseenWorld,
   PackBirth,
   ProvisionedWorld,
   RuntimeAuthorizationContext,
@@ -183,7 +184,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
   async enter(
     authorization: RuntimeAuthorizationContext,
     way: { readonly invitation: string } | { readonly worldId: string },
-  ): Promise<EnteredWorld | undefined> {
+  ): Promise<EnteredWorld | OverseenWorld | undefined> {
     const words = "invitation" in way ? await digest(way.invitation) : null;
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
@@ -195,7 +196,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
           : [authorization.tenantId, way.worldId, null],
       ),
     );
-    return rows[0] as EnteredWorld | undefined;
+    return rows[0] as EnteredWorld | OverseenWorld | undefined;
   }
 
   async invite(

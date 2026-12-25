@@ -273,7 +273,8 @@ type MobilityPayload = Extract<ReturnType<typeof movePossessions>, { ok: true }>
 
 /**
  * Puts down everything `personaId` holds where they stand, one ordinary drop for each, as they leave
- * the world. No binding is consulted, so leaving is never refused for what is held.
+ * the world. No binding is consulted, so leaving is never refused for what is held. Others may share
+ * the persona, each in a place of their own: what they hold elsewhere stays with them.
  */
 export function putDownPossessions(
   state: WorldState,
@@ -281,7 +282,10 @@ export function putDownPossessions(
   personaId: WorldPersonaId,
   spaceId: SpaceId,
 ) {
-  const held = visitorInventory(possessions, personaId);
+  const here = new Set(
+    state.entities.filter((entity) => entity.spaceId === spaceId).map(({ objectId }) => objectId),
+  );
+  const held = visitorInventory(possessions, personaId).filter((objectId) => here.has(objectId));
   if (held.length === 0) return;
   const witnesses = mobilityWitnesses(state, spaceId);
   const payloads = held.map((objectId, index): MobilityPayload => {

@@ -233,14 +233,14 @@ usage refused) or `personal_details`/`private_character`/`private_referee` (`act
 ```
 
 It echoes `{ "mode", "reason" }`. The reason is 1 to 64 of `a-z0-9_`, or `null`; `active` must have
-`null`. Every observer sees it. A mode holds only in its space. It needs `runtime:world-operate` plus the query's grant and
+`null`. Every observer sees it. A mode holds in its space and [private worlds](private-worlds.md#the-operators-limits). It needs `runtime:world-operate` plus the query's grant and
 ceiling, and is audited as `world-mode`.
 
-- Refused calls show as any [admission](#admission-before-spend) refusal.
+- Refused calls show as [admission](#admission-before-spend) refusals.
 - Talk answers `409 world_mode_refused`. A wake is held and runs once the space allows it.
 - A world command or Influence answers
   `409 { "error": "world_mode_refused", "mode": "read_only", "reason": "maintenance" }`.
-- A turn already accepted finishes, though `paused` refuses its next call.
+- An accepted turn finishes, though `paused` refuses its next call.
 - Reads, purchases, refunds, offers and clock controls are never refused.
 
 A mode writes no journal event and never moves the [clock](../world-and-play.md#time). Pausing the clock needs

@@ -487,7 +487,8 @@ export async function readScenePerceptions(
     throw new AuthorizationRefusedError("scene pack changed");
   const head = stored.coveredHeadSequence;
   const scope = { ...audience, partitionId: stored.partitionId };
-  const visitorScope = { ...scope, worldMembershipId, personaId };
+  const watching = isWorldWatcher(context);
+  const visitorScope = { ...scope, worldMembershipId, personaId, watching };
   const readObserver = async (
     through: bigint,
     after = through,
@@ -513,7 +514,7 @@ export async function readScenePerceptions(
     });
   };
   // Where an observer stands who has no place of their own in the world.
-  const unjoined = visitors && isWorldWatcher(context) ? watcherPlace(visitors) : audience.spaceId;
+  const unjoined = visitors && watching ? watcherPlace(visitors) : audience.spaceId;
   /** Null once the visitor left the world; undefined for an observer who never joined it. */
   const placeAt = async (through: bigint) =>
     visitors ? sceneVisitorAnchor(client, authorization, visitorScope, through) : undefined;

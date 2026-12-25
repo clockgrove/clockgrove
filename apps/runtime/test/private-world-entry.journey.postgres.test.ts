@@ -45,6 +45,25 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   const people = (await call("shared_look", { token })).value.people;
   expect(people).toHaveLength(1);
 
+  // One guest, one key and the same words in two worlds are two acts, each said where it was said.
+  const words = { text: "The same words.", key: "same" };
+  const inMine = (await call("enter_world", { token, worldId: named.worldId })).value.token;
+  const townToken = (
+    (await (await post("/v1/private-games/guest", { world: world.scope }, token)).json()) as {
+      token: string;
+    }
+  ).token;
+  await call("shared_join", { token: townToken });
+  expect((await call("shared_say", { token: townToken, ...words })).value.outcome).toMatchObject({
+    status: "committed",
+  });
+  await call("shared_wait", { token: friend.value.token });
+  await call("shared_say", { token: inMine, ...words });
+  expect((await call("shared_wait", { token: friend.value.token })).value.speech).toMatchObject([
+    { text: words.text },
+  ]);
+  await call("shared_leave", { token: townToken });
+
   // The pack's two players are in, as in any of its worlds; a watcher takes no player's place.
   const third = await call("enter_world", { invitation: again.value.invitation });
   expect(third).toMatchObject({ error: true, value: { error: "world-full" } });
@@ -56,10 +75,16 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   const watcher = await call("enter_world", { invitation: inviting.value.invitation });
   expect(watcher).toMatchObject({ error: false, value: { as: "watch", look: { watching: true } } });
   const watching = watcher.value.token;
+  expect(watcher.value.look.people).toHaveLength(2);
   await call("shared_say", { token, text: "Someone is watching." });
-  expect((await call("shared_wait", { token: watching })).value.speech).toMatchObject([
-    { text: "Someone is watching." },
-  ]);
+  const perceived = (await call("shared_wait", { token: watching })).value;
+  expect(perceived.speech).toMatchObject([{ text: "Someone is watching." }]);
+  // They may cite what they perceived, and nothing from before they came.
+  const opened = async (eventIds: string[]) =>
+    (await call("shared_open", { token: watching, eventIds })).value;
+  const [seen] = perceived.items[0].eventIds;
+  expect((await opened([seen])).events).toMatchObject([{ eventId: seen }]);
+  expect((await opened([heard.value.items[0].eventIds[0]])).events).toEqual([]);
   for (const [tool, args] of [
     ["shared_join", {}],
     ["shared_say", { text: "May I?" }],

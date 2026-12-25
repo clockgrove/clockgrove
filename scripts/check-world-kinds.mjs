@@ -16,7 +16,7 @@ const SOURCE = /^(?:apps|packages)\/(?!simulator\/)[^/]+\/src\/.+\.ts$/u;
 /** Where an act is decided: the same rules for every world, so no test of its kind. */
 const DECIDES = /^packages\/(?:contracts|domain|kernel|world-pack-sdk)\//u;
 const PRIVATE =
-  /\b(?:kept_worlds|world_invitations|world_unattended|governing_scope|governing_world|isWorldWatcher|refuseWatcher|unattended|clockBehind)\b|\.watching\b/u;
+  /\b(?:kept_worlds|world_invitations|world_unattended|governing_scope|governing_world|town_world_id|townWorldId|world-watcher|isWorldWatcher|refuseWatcher|watchedFrom|guest_watched_from|oversee|unattended|mayRest|mayHaveRested|liveThrough|privateWorlds|guestWorld|tokenScope|townGuest)\b|\.watching\b|\bidentity\.town\b/u;
 const BRANCH_SQL = /'(?:live|branch)'/u;
 const BRANCH_TS =
   /\bkind\s*(?:=|<>|IS (?:NOT )?DISTINCT FROM)\s*'(?:live|branch)'|["'`]branch:|\b(?:kind|timelineKind)\)? [!=]== "(?:live|branch)"|\?\.kind [!=]== "(?:live|branch)"|"live" \| "branch"/u;
@@ -26,7 +26,7 @@ const STORES_ACT =
 const OBJECT =
   /^\s*(?:CREATE|ALTER) (?:OR REPLACE |UNIQUE |CONSTRAINT )*(?:FUNCTION|INDEX|POLICY|TABLE(?: ONLY)?|TRIGGER|VIEW) (?:clockgrove\w*\.)?(\w+)/u;
 
-/** Each reason, and the places it covers: a schema object as `<file>:<name>`, or a source file. */
+/** Each reason, and the places it covers, one with two differences under both: a schema object as `<file>:<name>`, or a source file. */
 export const WORLD_KINDS = [
   [
     "A timeline is live or a what-if branch, and only a branch has a parent, a fork record and an archive time.",
@@ -157,7 +157,12 @@ export const WORLD_KINDS = [
       "db/schema/28_world_entry.sql:kept_worlds",
       "db/schema/28_world_entry.sql:open_world",
       "db/schema/28_world_entry.sql:world_invitations",
+      "packages/application/src/world-start.ts",
     ],
+  ],
+  [
+    "A guest is a guest of the town, and their token may name a private world it plays in: every call and every keyed act is then that world's, and nobody is admitted to the town again.",
+    ["apps/runtime/src/guest-tools/private-world.ts", "apps/runtime/src/private-games.ts"],
   ],
   [
     "A watcher was let in to perceive, not to act: they stand at the pack's entry place and hold no right to command.",
@@ -166,12 +171,16 @@ export const WORLD_KINDS = [
       "apps/runtime/src/guest-tools/shared-play.ts",
       "apps/runtime/src/scene-perceptions.ts",
       "apps/runtime/src/worker.ts",
+      "db/schema/28_world_entry.sql:member_feed_cursors",
+      "packages/persistence/src/postgres-feed-cursors.ts",
       "packages/persistence/src/postgres-visitors.ts",
     ],
   ],
   [
     "A private world's clock rests while nobody is there, and catches up when someone comes.",
     [
+      "apps/runtime/src/cloudflare-adapters.ts",
+      "apps/runtime/src/cloudflare-entry.ts",
       "apps/runtime/src/world-commands.ts",
       "db/schema/28_world_entry.sql:world_unattended",
       "packages/persistence/src/postgres-kept-worlds.ts",
@@ -234,10 +243,10 @@ export function worldKindProblems(files, reasons) {
         problems.push(`${name}: stores an act and tells a private world from a town`);
     }
   }
-  for (const [index, name] of listed.entries()) {
+  for (const name of new Set(listed))
     if (!found.has(name)) problems.push(`${name}: listed, but tests no world's kind`);
-    if (listed.indexOf(name) !== index) problems.push(`${name}: listed twice`);
-  }
+  for (const [reason, places] of reasons)
+    if (new Set(places).size !== places.length) problems.push(`${reason}: lists a place twice`);
   return problems;
 }
 
@@ -254,6 +263,7 @@ export async function checkWorldKinds(root) {
           "CREATE FUNCTION clockgrove.three()\n  kept_worlds; INSERT INTO clockgrove.events",
         ],
         ["packages/kernel/src/d.ts", 'if (timelineId.startsWith("branch:"))'],
+        ["apps/runtime/src/e.ts", "if (same(identity.town, identity.scope)) admit();"],
       ],
       [["why", ["db/schema/a.sql:one", "db/schema/c.sql:three", "gone.ts"]]],
     ),
@@ -261,6 +271,7 @@ export async function checkWorldKinds(root) {
       "db/schema/b.sql:two: tests a world's kind; list it with its reason",
       "db/schema/c.sql:three: stores an act and tells a private world from a town",
       "packages/kernel/src/d.ts: decides acts, so it may not test a world's kind",
+      "apps/runtime/src/e.ts: tests a world's kind; list it with its reason",
       "gone.ts: listed, but tests no world's kind",
     ],
     "world kinds negative control",
@@ -278,7 +289,7 @@ export async function checkWorldKinds(root) {
   ];
   const problems = worldKindProblems(files, WORLD_KINDS);
   assert.deepEqual(problems, [], problems.join("\n"));
-  const places = WORLD_KINDS.reduce((sum, [, listed]) => sum + listed.length, 0);
+  const places = new Set(WORLD_KINDS.flatMap(([, listed]) => listed)).size;
   console.log(
     `world kinds: ${places} places tell one kind of world from another, each with a reason`,
   );

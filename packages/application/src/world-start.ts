@@ -258,6 +258,9 @@ export interface EnteredWorld {
   readonly entry: WorldEntry;
 }
 
+/** A private world as an owner of its town sees it whom nobody let in. */
+export type OverseenWorld = Omit<EnteredWorld, "as"> & { readonly as: "oversee" };
+
 /** Everything one birth stores. */
 export interface WorldStart extends Omit<StartWorldRequest, "pack"> {
   readonly pack: PackBirth;
@@ -309,12 +312,13 @@ export interface KeptWorldStore {
   ): Promise<StoredPackBirth>;
   /**
    * Lets the caller into the world the words of an invitation are to, or the one they name when it is
-   * open to anyone or they are in it already. Undefined: they may not enter.
+   * open to anyone or they are in it already. Undefined: they may not enter. `oversee`: an owner of
+   * the town whom nobody let in; they have an owner's views there and are not in it.
    */
   enter(
     authorization: RuntimeAuthorizationContext,
     way: { readonly invitation: string } | { readonly worldId: string },
-  ): Promise<EnteredWorld | undefined>;
+  ): Promise<EnteredWorld | OverseenWorld | undefined>;
   /** Makes `invitation` the world's one of its kind. Only the world's keeper may, and not where they keep it alone. */
   invite(
     authorization: RuntimeAuthorizationContext,

@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 15
-// test-claim: Private worlds spend within the budgets of the town they were started from, together, and stop spending when it is paused.
+// test-claim: Private worlds spend within the budgets of the town they were started from, together, and stop spending when it is paused; of a town's mode and its own a private world has both, so neither weakens the other.
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openTown, packBirth, start, TOWN } from "./kept-world-fixture.js";
 import { holdCluster, testWorld, truthOf, withClient } from "./world-fixture.js";
@@ -61,4 +61,26 @@ it("shares one budget and one pause among a town and the worlds started from it"
   );
   expect(await spend(first, "e")).toBe("refused world_mode_paused");
   expect(await spend(other, "f")).toBe("admitted");
+
+  // What a world refuses is what its own mode and its town's refuse between them.
+  const modeOf = async (own: string, towns: string) => {
+    const rows = await truth(
+      `SET session_replication_role = replica;
+       INSERT INTO clockgrove.world_modes AS x (tenant_id, world_id, timeline_id, space_id, mode, reason, principal_id)
+         SELECT '${TOWN}', w, tl, '${space}', m, CASE WHEN m <> 'active' THEN r END, 'host' FROM (VALUES
+           ('${first.worldId}', '${first.timelineId}', '${own}', 'own'),
+           ('${town.worldId}', '${town.timelineId}', '${towns}', 'towns')) AS set_modes(w, tl, m, r)
+         ON CONFLICT (tenant_id, world_id, timeline_id, space_id) DO UPDATE SET mode = excluded.mode, reason = excluded.reason;
+       SELECT concat_ws(' ', mode, reason) FROM clockgrove.world_mode('${TOWN}', '${first.worldId}', '${first.timelineId}', '${space}')`,
+    );
+    return rows.trim().split("\n").at(-1);
+  };
+  for (const [own, towns, both] of [
+    ["active", "active", "active"],
+    ["restricted", "active", "restricted own"],
+    ["active", "read_only", "read_only towns"],
+    ["restricted", "paused", "paused towns"],
+    ["read_only", "restricted", "paused own"],
+  ] as const)
+    expect(await modeOf(own, towns), `${own} in a ${towns} town`).toBe(both);
 }, 60_000);

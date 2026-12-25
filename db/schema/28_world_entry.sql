@@ -22,6 +22,11 @@ CREATE TABLE clockgrove_birth.world_invitations (
 ALTER TABLE clockgrove_birth.world_invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove_birth.world_invitations FORCE ROW LEVEL SECURITY;
 
+-- Where a guest who only watches began to perceive: they never join, so nothing else says from when an
+-- event they cite was theirs to see.
+ALTER TABLE clockgrove.member_feed_cursors ADD COLUMN guest_watched_from bigint
+  CONSTRAINT member_feed_cursors_watched_from_check CHECK (guest_watched_from >= 0);
+
 -- Whose operator limits hold in a world (issue 2165): a private world spends within its town's budgets
 -- and obeys its mode, so starting worlds is no way round either. Any other world, or a branch, is its own.
 CREATE FUNCTION clockgrove.governing_scope(t text, w text, tl text) RETURNS TABLE(world_id text, timeline_id text)
@@ -41,9 +46,11 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.governing_scope(text,text,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION clockgrove.governing_world(text,text) FROM PUBLIC;
 
--- Copies a person's memberships of the town to every space of the private world. A watcher keeps only
--- the right to observe what is public. A membership they already have there, a ban included, stays.
-CREATE FUNCTION clockgrove.copy_town_membership(t text, w text, person text, watching boolean) RETURNS void
+-- Copies a person's memberships of the town to every space of the private world, to `play`, to `watch`
+-- or to `oversee`. A watcher keeps only the right to observe what is public. An overseer, an owner of the
+-- town whom nobody invited, keeps an owner's views and controls and no right to act as a player. A
+-- membership they already have there, a ban included, stays.
+CREATE FUNCTION clockgrove.copy_town_membership(t text, w text, person text, hold text) RETURNS void
 LANGUAGE sql SET search_path TO pg_catalog AS $$
   INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id,
       membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
@@ -51,10 +58,13 @@ LANGUAGE sql SET search_path TO pg_catalog AS $$
         'membership-' || left(encode(sha256(convert_to(k.world_id || E'\n' || m.principal_id, 'UTF8')), 'hex'), 16)
           || '-' || left(encode(sha256(convert_to(p.space_id, 'UTF8')), 'hex'), 8),
         m.persona_id,
-        CASE WHEN NOT watching THEN m.roles WHEN 'world-guest' = ANY (m.roles)
+        CASE WHEN hold <> 'watch' THEN m.roles WHEN 'world-guest' = ANY (m.roles)
           THEN ARRAY['world-guest', 'world-watcher'] ELSE ARRAY['world-watcher'] END,
-        CASE WHEN watching THEN ARRAY['runtime:world-observe'] ELSE m.grants END,
-        CASE WHEN watching THEN '{"version":1,"allowedCategories":["public_scene"]}'::jsonb ELSE m.privacy_ceiling END,
+        CASE hold WHEN 'watch' THEN ARRAY['runtime:world-observe'] WHEN 'oversee' THEN ARRAY(
+            SELECT held FROM unnest(m.grants) AS held
+             WHERE held <> ALL ('{runtime:world-command,runtime:world-repair,runtime:world-purchase}'))
+          ELSE m.grants END,
+        CASE hold WHEN 'watch' THEN '{"version":1,"allowedCategories":["public_scene"]}'::jsonb ELSE m.privacy_ceiling END,
         now()
       FROM clockgrove_birth.kept_worlds k
       JOIN clockgrove.timeline_partitions p ON p.tenant_id = k.tenant_id AND p.world_id = k.world_id
@@ -65,10 +75,11 @@ LANGUAGE sql SET search_path TO pg_catalog AS $$
        AND NOT ('actor' = ANY (m.roles))
     ON CONFLICT DO NOTHING
 $$;
-REVOKE ALL ON FUNCTION clockgrove.copy_town_membership(text,text,text,boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.copy_town_membership(text,text,text,text) FROM PUBLIC;
 
--- Opens a world its caller has just started, in the birth's own transaction: its keeper and the town's
--- owners enter. False when the caller may not act in the town, which undoes the birth.
+-- Opens a world its caller has just started, in the birth's own transaction: its keeper enters, and
+-- the town's owners oversee it, or enter too where anyone may. False when the caller may not act in the
+-- town, which undoes the birth.
 CREATE FUNCTION clockgrove.open_world(t text, w text, town text, who text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
@@ -91,13 +102,13 @@ BEGIN
   IF NOT FOUND THEN RETURN false; END IF;
   INSERT INTO clockgrove.visitor_moderation_settings (tenant_id, world_id, terms)
     SELECT t, w, s.terms FROM clockgrove.visitor_moderation_settings s WHERE s.tenant_id = t AND s.world_id = town;
-  PERFORM clockgrove.copy_town_membership(t, w, person, false);
+  PERFORM clockgrove.copy_town_membership(t, w, person, 'play');
   FOR owner_id IN
     SELECT DISTINCT m.principal_id FROM clockgrove.world_memberships m
      WHERE m.tenant_id = t AND m.world_id = town AND 'owner' = ANY (m.roles)
        AND m.principal_id NOT LIKE 'system:%' AND clockgrove.membership_in_force(m)
   LOOP
-    PERFORM clockgrove.copy_town_membership(t, w, owner_id, false);
+    PERFORM clockgrove.copy_town_membership(t, w, owner_id, CASE who WHEN 'anyone' THEN 'play' ELSE 'oversee' END);
   END LOOP;
   RETURN true;
 END $$;
@@ -106,7 +117,8 @@ GRANT EXECUTE ON FUNCTION clockgrove.open_world(text,text,text,text) TO clockgro
 
 -- Lets the caller into the world their invitation is to (`words`, its digest), or the one they name
 -- (`asked`) when it is open to anyone or they are in it already. No row: they may not enter, and why
--- is not said. An invitation to play makes a watcher a player; one to watch takes nothing from a player.
+-- is not said. An invitation to play makes a watcher or an overseer a player; one to watch lets an overseer
+-- watch and takes nothing from a player. `oversee`: an owner of the town whom nobody has let in.
 CREATE FUNCTION clockgrove.enter_world(t text, asked text, words text)
 RETURNS TABLE(entered_world_id text, entered_timeline_id text, entered_space_id text, entered_as text, world_entry text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -125,24 +137,33 @@ BEGIN
   IF NOT FOUND THEN RETURN; END IF;
   IF invited.kind = 'play' THEN
     DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
-      AND m.principal_id = person AND 'world-watcher' = ANY (m.roles) AND clockgrove.membership_in_force(m);
+      AND m.principal_id = person AND NOT ('runtime:world-command' = ANY (m.grants))
+      AND clockgrove.membership_in_force(m);
+  ELSIF invited.kind = 'watch' THEN
+    UPDATE clockgrove.world_memberships m SET roles = array_append(m.roles, 'world-watcher')
+     WHERE m.tenant_id = t AND m.world_id = kept.world_id AND m.principal_id = person
+       AND NOT ('runtime:world-command' = ANY (m.grants)) AND NOT ('world-watcher' = ANY (m.roles))
+       AND clockgrove.membership_in_force(m);
   END IF;
   IF invited.world_id IS NOT NULL OR (words IS NULL AND kept.entry = 'anyone') THEN
-    PERFORM clockgrove.copy_town_membership(t, kept.world_id, person, coalesce(invited.kind = 'watch', false));
+    PERFORM clockgrove.copy_town_membership(t, kept.world_id, person, coalesce(invited.kind, 'play'));
   END IF;
-  RETURN QUERY
-    SELECT m.world_id, m.timeline_id, m.space_id,
-        CASE WHEN 'world-watcher' = ANY (m.roles) THEN 'watch' ELSE 'play' END, kept.entry
-      FROM clockgrove.world_memberships m
-      JOIN clockgrove.partition_states s USING (tenant_id, world_id, timeline_id, space_id)
-      JOIN clockgrove.timelines l USING (tenant_id, world_id, timeline_id)
-     WHERE m.tenant_id = t AND m.world_id = kept.world_id AND m.principal_id = person
-       AND clockgrove.membership_in_force(m) AND l.kind = 'live' AND l.state = 'active'
-     LIMIT 1;
-  IF FOUND THEN
-    UPDATE clockgrove_birth.kept_worlds k SET played_at = statement_timestamp()
-     WHERE k.tenant_id = t AND k.world_id = kept.world_id;
-  END IF;
+  RETURN QUERY SELECT m.world_id, m.timeline_id, m.space_id,
+        CASE WHEN 'world-watcher' = ANY (m.roles) THEN 'watch'
+          WHEN 'runtime:world-command' = ANY (m.grants) THEN 'play' ELSE 'oversee' END, kept.entry
+    FROM clockgrove.world_memberships m
+    JOIN clockgrove.partition_states s USING (tenant_id, world_id, timeline_id, space_id)
+    JOIN clockgrove.timelines l USING (tenant_id, world_id, timeline_id)
+   WHERE m.tenant_id = t AND m.world_id = kept.world_id AND m.principal_id = person
+     AND clockgrove.membership_in_force(m) AND l.kind = 'live' AND l.state = 'active'
+   LIMIT 1;
+  IF NOT FOUND THEN RETURN; END IF;
+  -- An owner looking in keeps nobody's world from its expiry.
+  UPDATE clockgrove_birth.kept_worlds k SET played_at = statement_timestamp()
+   WHERE k.tenant_id = t AND k.world_id = kept.world_id AND EXISTS (
+     SELECT FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
+        AND m.principal_id = person AND clockgrove.membership_in_force(m)
+        AND ('world-watcher' = ANY (m.roles) OR 'runtime:world-command' = ANY (m.grants)));
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.enter_world(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.enter_world(text,text,text) TO clockgrove_runtime;

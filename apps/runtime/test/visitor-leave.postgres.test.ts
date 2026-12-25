@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 10
-// test-claim: A visitor leaves the world from any place, what they held lies there for another to take, they are nowhere until they join again at the entry, and a world with a player limit refuses a join while it is full, alike on today's journal and on a place's memory
+// test-claim: A visitor leaves the world from any place, what they held lies there for another to take, they are nowhere until they join again at the entry, and a world with a player limit refuses a join while it is full, counting people who share a persona apart and leaving each what they hold elsewhere, alike on today's journal and on a place's memory
 import type { WorldCommandResult } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -28,15 +28,17 @@ const person = (name: string) => ({
   personaId: decodeOpaqueId(`${name}-persona`, "WorldPersonaId"),
 });
 const [reader, alice, carol] = [person("reader"), person("alice"), person("carol")];
+/** Someone else in alice's persona. */
+const twin = { ...carol, personaId: alice.personaId };
 const HELD = ["beacon.axe-01", "beacon.hammer"];
 
 /** Plays the claim; each act's answer, without wall times, for the other journal to match. */
 async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSqlPlaceJournal) {
   const { sql, submit, authorization, target, route } = world;
-  for (const { principalId: name } of [alice, carol])
+  for (const { principalId: name, personaId } of [alice, twin])
     await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','${name}');
       INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-      SELECT tenant_id,world_id,timeline_id,space_id,'${name}','${name}-member','${name}-persona',roles,grants,privacy_ceiling,now()
+      SELECT tenant_id,world_id,timeline_id,space_id,'${name}','${name}-member','${personaId}',roles,grants,privacy_ceiling,now()
         FROM clockgrove.world_memberships WHERE principal_id='reader'`);
   const answers: WorldCommandResult[] = [];
   const revision = async () =>
@@ -56,7 +58,7 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
   await act(reader);
   for (const objectId of HELD) await act(reader, { kind: "pickup", objectId });
   await act(alice);
-  expect(await act(carol)).toMatchObject({
+  expect(await act(twin)).toMatchObject({
     code: "world-full",
     reason: "This world has no room for another player.",
   });
@@ -134,9 +136,11 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
   expect(await act(alice, { kind: "pickup", objectId: HELD[1] })).toMatchObject({
     inventory: [HELD[1]],
   });
-  expect(await act(carol)).toMatchObject({ visitorSpaceId: "beacon.hall" });
+  expect(await act(twin)).toMatchObject({ visitorSpaceId: "beacon.hall" });
   expect(await act(reader)).toMatchObject({ code: "world-full" });
-  await leave(alice);
+  // The hall's twin puts down nothing of what alice holds in the tower.
+  expect(await leave(twin)).toMatchObject({ status: "committed", eventCount: 1 });
+  expect(await leave(alice)).toMatchObject({ status: "committed", eventCount: 2 });
   // One who left perceives nothing of the place they were in, or of the entry.
   expect((await watch(reader, { after: through })).frames).toEqual([]);
   expect(await act(reader)).toMatchObject({ visitorSpaceId: "beacon.hall" });

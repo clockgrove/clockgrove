@@ -348,10 +348,11 @@ import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
   callWorldOwner,
-  clockBehind,
+  clockDue,
   HINT_PASS_DEADLINE_MS,
   PostgreSqlCommandOwner,
   unwrapWorldCommandRpc,
+  WorldCatchingUpError,
   type WorldCommandInput,
   WorldOwnerUnavailableError,
   worldAuthorization,
@@ -2246,6 +2247,8 @@ export interface RuntimeEnvironment {
           | "fetch"
           | "advanceLocalClock"
           | "attend"
+          | "liveThrough"
+          | "mayRest"
           | "lookAround"
           | "withdrawGoneMedia"
         >
@@ -3632,7 +3635,40 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       if (stub.attend === undefined) throw new Error("the world's clock is unavailable");
       await stub.attend(scope);
     },
+    async (scope, context) => {
+      const route = await runtimeRouteName("space", scope);
+      unwrapWorldCommandRpc(
+        await callWorldOwner(() =>
+          durableObject(env, env.SPACE_DO, route).liveThrough!(
+            scope,
+            context,
+            currentTrace()?.traceId,
+            currentTrace()?.spanId,
+          ),
+        ),
+      );
+    },
   );
+  /**
+   * Before a visitor's read: a private world that may have rested lives through that time first. With
+   * its owner out of reach (`ownerAway`) a world is read as it stands, unless a private one has work due.
+   */
+  const livedThrough = async (scope: RuntimeScope, context: TrustedContext, ownerAway = false) => {
+    if (scope.timelineId.startsWith("branch:")) return;
+    if (!ownerAway)
+      try {
+        const route = await runtimeRouteName("space", scope);
+        const rested = await callWorldOwner(() =>
+          durableObject(env, env.SPACE_DO, route).mayRest!(scope),
+        );
+        if (rested) await privateWorlds.arrive(scope, context);
+        return;
+      } catch (error) {
+        if (!(error instanceof WorldOwnerUnavailableError)) throw error;
+      }
+    const clock = await withCommandOwner(connection, (owner) => owner.reader.clockOwner(scope));
+    if (clock !== undefined && clockDue(clock)) await privateWorlds.arrive(scope, context);
+  };
   const worker = new RuntimeWorker(
     new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
     {
@@ -3657,7 +3693,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         return bringing && capBringing(bringing, cap);
       }),
       sceneConnection: async (scope, context, interest) => {
-        await privateWorlds.arrive(scope, context);
+        // The scene shows each change as it comes, so a world still catching up is no reason to wait.
+        await privateWorlds.arrive(scope, context).catch((error: unknown) => {
+          if (!(error instanceof WorldCatchingUpError)) throw error;
+        });
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {
           principalId: context.principalId,
@@ -4050,20 +4089,20 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         look: async (scope, context) => {
           if (!scope.timelineId.startsWith("branch:"))
             try {
-              const { look, behind } = await lookFromOwner(env, scope, context);
-              if (behind) await privateWorlds.arrive(scope, context);
-              return look;
+              const { look, rested } = await lookFromOwner(env, scope, context);
+              if (!rested) return look;
+              await privateWorlds.arrive(scope, context);
+              return (await lookFromOwner(env, scope, context)).look;
             } catch (error) {
               // A look only reads, so with its owner out of reach it reads PostgreSQL itself.
               if (!(error instanceof WorldOwnerUnavailableError)) throw error;
             }
           else await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
-          const { look, stored } = await withCommandOwner(
+          await livedThrough(scope, context, true);
+          return withCommandOwner(
             env.HYPERDRIVE?.connectionString ?? "",
-            (owner) => owner.lookWithState(scope, context),
+            async (owner) => (await owner.lookWithState(scope, context)).look,
           );
-          if (clockBehind(stored)) await privateWorlds.arrive(scope, context);
-          return look;
         },
         visitorContext: async (scope, context) => {
           if (scope.timelineId.startsWith("branch:"))
@@ -4075,6 +4114,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         visitorMap: async (scope, context) => {
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.visitorMap(scope, context),
           );
@@ -4082,6 +4122,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         visitorEvents: async (scope, context, query) => {
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
           return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readVisitorPage(
               client,
@@ -4097,6 +4138,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         visitorPlot: async (scope, context, query) => {
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.visitorPlot(scope, context, query),
           );

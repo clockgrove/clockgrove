@@ -1026,6 +1026,12 @@ export function openPrivateGames(options: {
       : undefined;
   };
 
+  /** The world a guest's verified token plays in: the private one it names, or the town. */
+  const tokenScope = ({ claims }: Pick<IssuedToken, "claims">) => ({
+    ...guestScope(),
+    ...guestWorld(claims.world),
+  });
+
   const notShared = () =>
     json(
       {
@@ -1172,7 +1178,7 @@ export function openPrivateGames(options: {
       audience,
       issuedAt,
       expiresAt,
-      scope: { ...guestScope(), ...guestWorld(verified.claims.world) },
+      scope: tokenScope(verified),
       town: guestScope(),
       narrator: narrator ?? null,
     });
@@ -1470,7 +1476,12 @@ export function openPrivateGames(options: {
       const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
       if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
         return json({ error: "invalid-token" }, 401);
-      const owner = await viewerId(verified);
+      // A key belongs to the guest in the world their token plays in: the same key in another world is
+      // another act, and neither its answer nor its kept bytes cross over.
+      const { tenantId, worldId, timelineId } = tokenScope(verified);
+      const owner = fingerprint(
+        JSON.stringify([await viewerId(verified), tenantId, worldId, timelineId]),
+      );
       let value: Record<string, unknown> = {};
       try {
         const parsed: unknown = JSON.parse((await body(request, MAX_ANSWER)) ?? "");
