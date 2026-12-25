@@ -26,17 +26,17 @@ type Body = Record<string, any>;
 it("gives the author's picture or sound with its words to whoever viewed or played it, and to nobody else", async () => {
   const files = await authorsFiles();
   const base64 = (assetId: string) => Buffer.from(files[assetId]!).toString("base64");
-  const types = { moons: "image/jpeg", tide: "audio/mp4", gull: "video/mp4" };
+  const types: Record<string, string> = {
+    "asset.moons": "image/jpeg",
+    "asset.tide": "audio/mp4",
+    "asset.gull": "video/mp4",
+  };
   // The desk's files as the deploy stages them are proved in tests/infra/media-desk-world.
   const authored = {
     open: (assetId: string) => {
-      const [bytes, name] = [files[assetId], assetId.replace("asset.", "") as keyof typeof types];
-      if (bytes === undefined) return undefined;
-      return {
-        contentType: types[name],
-        size: bytes.length,
-        bytes: new Blob([bytes.slice()]).stream(),
-      };
+      const [file, contentType] = [files[assetId], types[assetId]];
+      if (!file || !contentType) return undefined;
+      return { contentType, size: file.length, bytes: new Blob([file.slice()]).stream() };
     },
   };
   const desk = await startDesk("clear", { authored });
@@ -155,17 +155,11 @@ it("gives the author's picture or sound with its words to whoever viewed or play
     const { invitation } = await tool("invite", cy);
     const di = await tool("join_game", { invitation, name: "Di" });
     const played = { action: { kind: "play", objectId: "beacon.lamp" }, presents: "both" };
-    expect((await tool("act", { ...cy, ...played })).media).toMatchObject({
-      words: PAINTED,
-      assetId: "asset.moons",
-      file: "attached",
-    });
+    const given = { words: PAINTED, assetId: "asset.moons", file: "attached" };
+    expect((await tool("act", { ...cy, ...played })).media).toMatchObject(given);
     expect(carried).toEqual(photo);
-    const theirs = await fetch(`${live.origin}/v1/private-games/${cy.gameId}/media/file`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${di.token}` },
-      body: JSON.stringify({ version: 1, thing: "beacon.lamp", presents: "both" }),
-    });
+    const asked = { version: 1, thing: "beacon.lamp", presents: "both" };
+    const theirs = await post(`/v1/private-games/${cy.gameId}/media/file`, asked, di.token);
     expect(theirs.status).toBe(404);
     const dis = await tool("act", { ...cy, token: di.token, ...played });
     expect(dis.media).toMatchObject({ file: "attached" });

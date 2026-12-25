@@ -109,10 +109,7 @@ it("refuses a file the pack doesn't carry or one of the wrong kind, naming the t
     ],
   ] as const;
   for (const [media, files, code, says] of refused) {
-    const things = Object.fromEntries(
-      Object.entries(media).map(([id, value]) => [id, JSON.parse(JSON.stringify(value))]),
-    );
-    const { exitCode, envelope } = await build(things, files);
+    const { exitCode, envelope } = await build(JSON.parse(JSON.stringify(media)), files);
     expect(exitCode, code).not.toBe(0);
     expect(envelope.refusal, code).toMatchObject({ code });
     const said = JSON.stringify(envelope.refusal);

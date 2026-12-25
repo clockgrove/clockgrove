@@ -98,20 +98,14 @@ function boundDesk(deployment: ReturnType<typeof mediaDeskDeployment>, port: num
   };
 }
 
-/** The lighthouse as the scratch world's pack, its lamp's photograph a file the pack carries. */
-async function packWithPhoto(directory: string) {
-  const asset = { assetId: "asset.moons", file: "prints/moons.jpg" };
-  const photo = { kind: "photograph", description: "Two moons.", ...asset };
-  const files = { [asset.file]: JPEG, "unnamed.jpg": JPEG };
-  await writeAuthoredLighthouse(directory, { "beacon.lamp": photo }, files, {
-    id: scratch.harbour.id,
-  });
-}
-
 /** The scratch world's repository with the desk turned on in its environment. */
 async function worldWithDesk() {
   const directory = await scratch.scratchWorld(scratch.head);
-  await packWithPhoto(directory);
+  // Its pack is the lighthouse, its lamp's photograph a file the pack carries.
+  const asset = { assetId: "asset.moons", file: "prints/moons.jpg" };
+  const media = { "beacon.lamp": { kind: "photograph", description: "Two moons.", ...asset } };
+  const files = { [asset.file]: JPEG, "unnamed.jpg": JPEG };
+  await writeAuthoredLighthouse(directory, media, files, { id: scratch.harbour.id });
   const file = (kind: string) =>
     path.join(directory, `deploy/environments/${environment}${kind}.json`);
   const config = JSON.parse(await readFile(file(""), "utf8"));
@@ -230,17 +224,11 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
 
   // The world's look file and sound set, read as the desk will read them.
   const files = await mediaDeskWorldFiles(config, world.directory);
+  const moons = { assetId: "asset.moons", path: "prints/moons.jpg", mediaType: "image/jpeg" };
   expect(files).toEqual({
     picture: path.join(world.directory, "picture"),
     sounds: path.join(world.directory, "sounds"),
-    media: [
-      {
-        assetId: "asset.moons",
-        path: "prints/moons.jpg",
-        mediaType: "image/jpeg",
-        bytes: expect.anything(),
-      },
-    ],
+    media: [{ ...moons, bytes: expect.anything() }],
   });
 
   // Its dry run: what the one deploy would create, and where.
