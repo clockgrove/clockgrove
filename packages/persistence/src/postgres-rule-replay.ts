@@ -68,10 +68,10 @@ const PROJECTIONS = {
 
 /**
  * The database redacts nonphysical entries before they cross the world system principal's boundary.
- * `rules` leaves visitor media, sounds, close looks and room speech as positions. `perceptions`, for rule evaluation in
- * a world whose characters' rules may answer what they perceive, also carries them as the public_scene
- * content characters perceive; a whisper to a persona stays a position. `recovery` adds what visitors
- * found, as the state it rebuilds is compared by hash: no rule evaluation reads it.
+ * `rules` leaves visitor media, sounds, close looks and room speech as positions. `perceptions`, for
+ * rule evaluation in a world whose characters' rules may answer what they perceive, also carries them
+ * as the public_scene content characters perceive; a whisper to a persona stays a position. `recovery`
+ * adds what visitors found, as the state it rebuilds is compared by hash: no rule evaluation reads it.
  */
 export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
   constructor(

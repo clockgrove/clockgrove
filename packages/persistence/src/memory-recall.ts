@@ -63,10 +63,9 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
 /**
  * An episode's memory text with what the actor itself perceived: the words of found media it
  * perceived in full, the words of visitor speech it heard (only when the database returned them), or
- * who looked closely at what, or the description of a visitor's act by the sense it was perceived with. Any other episode, or any
- * missing field, keeps the
- * indexed text. A brought thing's words are quoted whole, or with `cut` only to what one perception
- * carries.
+ * who looked closely at what, or the description of a visitor's act by the sense it was perceived
+ * with. Any other episode, or any missing field, keeps the indexed text. A brought thing's words are
+ * quoted whole, or with `cut` only to what one perception carries.
  */
 export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
