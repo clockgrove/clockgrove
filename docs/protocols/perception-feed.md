@@ -43,7 +43,9 @@ and reads the journal without queueing unsent records on the socket. The attachm
 cut page with `morePerceptions`, so after hibernation only that page's acknowledgement resumes
 the feed; acknowledging a complete page starts no delivery.
 
-Transient cues apply only to live delivery and retain their expiration.
+Transient cues apply only to live delivery and retain their expiration. Whichever delivery first
+reads an event on a connected socket carries its live cues, an earlier commit's included. A new
+connection's replay carries none for events before its resume.
 
 ## Found media
 
@@ -59,7 +61,7 @@ reason `space-contents`.
 plays:") followed by the text, so a text-only client gets every fact. `targetId` is the
 object's public handle as this visitor's senses show it, and is absent while the object
 is undiscovered to them; the words still arrive. `media` carries `kind`, `text` and `assetId` when the pack gave
-one. A client plays the author's file by that id. Without one, it may make the media from
+one. A client plays the author's file by that id, or [opens it](media-desk.md#opening-it). Without one, it may make the media from
 the text, the object's current state (the room description's `visibleState`) and the
 world's reference media. The engine never reads or checks the file. Live delivery and
 replay use the same check. A [brought thing](media-desk.md#its-words)'s words are read from their

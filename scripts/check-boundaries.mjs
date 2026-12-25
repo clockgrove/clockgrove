@@ -30,6 +30,7 @@ import { checkMembershipInForce } from "./check-membership-in-force.mjs";
 import { checkModelAccounting } from "./check-model-accounting.mjs";
 import { checkPrivateGameEngine } from "./check-private-game-engine.mjs";
 import { checkRetention } from "./check-retention.mjs";
+import { checkRouteGroups } from "./check-route-groups.mjs";
 import { checkRuntimeClock } from "./check-runtime-clock.mjs";
 import { checkRuntimeCommands } from "./check-runtime-commands.mjs";
 import { checkScriptTestFiles } from "./check-script-test-files.mjs";
@@ -1114,6 +1115,12 @@ function assertDocumentationPageFixturesAreRejected() {
     refused,
     "the page list check must refuse a list without its ## Pages heading",
   );
+  const linksIn = (file, link) =>
+    documentationPageProblems(new Set([file]), () => `[Rules](${link})`).length;
+  assert.equal(linksIn("AGENTS.md", "packages/kernel/docs/rules.md"), 1);
+  assert.equal(linksIn("packages/kernel/README.md", "./docs/rules.md#limits"), 1);
+  assert.equal(linksIn("packages/kernel/README.md", "docs/"), 0);
+  assert.equal(linksIn("packages/kernel/README.md", "../domain/docs/rules.md"), 0);
 }
 
 function assertEnvironmentExampleFixturesAreRejected() {
@@ -1262,6 +1269,7 @@ await checkWorldBoundaries(repositoryRoot);
 await checkWorldKinds(repositoryRoot);
 await checkGameSubjects(repositoryRoot);
 await checkVisitorFamilies(repositoryRoot);
+await checkRouteGroups(repositoryRoot);
 await checkPrivateGameEngine(repositoryRoot);
 await checkRepositorySecrets(repositoryRoot);
 assertDocumentationLinkFixturesAreRejected();

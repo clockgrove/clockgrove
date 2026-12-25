@@ -18,6 +18,13 @@ export function livingActorsOf(state: WorldState): WorldEntity[] {
   );
 }
 
+/** Pending births, which keep their room among the things a world may hold. */
+export function gestatingCount(state: WorldState) {
+  let pending = 0;
+  for (const entry of state.lifecycle?.entries ?? []) if (entry.gestation !== null) pending++;
+  return pending;
+}
+
 export function active(entity: WorldEntity): boolean {
   return entity.lifecycle === undefined || entity.lifecycle.status === "active";
 }
@@ -87,6 +94,12 @@ export function children(state: WorldState, id: string): readonly WorldEntity[] 
   return state.entities.filter((entity) => entity.containment?.containerId === id);
 }
 
+/** The state's own fields, to check one new thing against: nothing in them names another thing. */
+export function withoutThings(state: WorldState): Omit<WorldState, "entities"> {
+  const { entities: _entities, assetBindings: _bindings, ...own } = state;
+  return own;
+}
+
 export function canRetire(state: WorldState, entity: WorldEntity) {
   return entity.needs === undefined && children(state, entity.objectId).length === 0;
 }
@@ -94,7 +107,8 @@ export function canRetire(state: WorldState, entity: WorldEntity) {
 /**
  * Whether `state` lost an entity of `initial` other than the way #358 lets one leave: a dead actor
  * moved to the lifecycle lineage, or, while that lineage is at its bound, gone altogether (one call
- * can move a dead actor at one birth and evict it from the full lineage at a later birth). Shared by
+ * can move a dead actor at one birth and evict it from the full lineage at a later birth), or an
+ * amount an act made that nothing is left of, whose units conservation accounts for. Shared by
  * `object.immutable-scope@1` and `movement.scope@5`.
  */
 export function removedEntityDisagreement(initial: WorldState, state: WorldState): boolean {
@@ -103,7 +117,8 @@ export function removedEntityDisagreement(initial: WorldState, state: WorldState
   for (const dead of lineage) kept.add(dead.objectId);
   const full = lineage.length >= LIFECYCLE_MAX_LINEAGE;
   return initial.entities.some(
-    (entity) => !kept.has(entity.objectId) && !(full && entity.lifecycle?.status === "dead"),
+    (entity) =>
+      !kept.has(entity.objectId) && !entity.made && !(full && entity.lifecycle?.status === "dead"),
   );
 }
 /** The holder `objectId` when it is `actorId` itself or carried, through containment, by it. */

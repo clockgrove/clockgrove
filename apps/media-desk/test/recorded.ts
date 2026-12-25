@@ -193,7 +193,7 @@ export async function recordedDeps(
       "media-intake+jwt",
       ticket.forged ? forger.privateKey : world.privateKey,
     );
-  const worldRequest = (purpose: "file" | "erase", item: string, from?: string) =>
+  const worldRequest = (purpose: "file" | "erase" | "asset", item: string, from?: string) =>
     sign({ item }, `media-${purpose}+jwt`, world.privateKey, undefined, from);
   /** The world asks which of its items the desk no longer keeps. */
   const compareRequest = (forged = false) =>

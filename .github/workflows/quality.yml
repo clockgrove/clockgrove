@@ -154,6 +154,12 @@ jobs:
         if: ${{ steps.queued.outputs.skip != 'true' && (matrix.share != 'checks' || github.event_name != 'workflow_dispatch') }}
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      # Without it the replays start the image's Google Chrome, whose first start on a fresh runner
+      # took up to 23 s longer than later ones. The image already has the shell's system libraries.
+      - name: Install the locked Chromium for the browser replays
+        if: ${{ steps.queued.outputs.skip != 'true' && (matrix.share == 'tests-toolchain' || (matrix.share == 'tests' && github.event_name == 'workflow_dispatch')) }}
+        run: pnpm --filter @clockgrove/game-target exec playwright-core install --only-shell chromium
+
       - name: Stage npm packages and preview each npm publish --dry-run
         if: ${{ matrix.share == 'checks' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         run: node scripts/ci/npm-release.mjs dry-run "$RUNNER_TEMP/release"

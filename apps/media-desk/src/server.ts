@@ -132,7 +132,7 @@ export type DeskPart = (typeof DESK_PARTS)[number];
 /** An owner token shorter than this is refused: it guards the counts and appeal decisions. */
 export const MIN_OWNER_TOKEN_LENGTH = 16;
 
-/** The part a route belongs to; the owner's counts and the budget belong to the whole desk. */
+/** The part a route belongs to; the owner's counts, the budget and the author's files to no one part. */
 function partOf(method: string | undefined, path: string): DeskPart | undefined {
   // Sounds are mixed, free, from the look file, as pictures are drawn from it.
   if (method === "POST" && (path === "/pictures" || path === "/sounds")) return "pictures";
@@ -376,8 +376,9 @@ export function createDeskServer(
         ? send(response, 404, { error: "not-found" })
         : send(response, 200, appeal);
     }
-    if (method === "POST" && path === "/file") {
-      const file = await desk.file(bearer(request));
+    if (method === "POST" && (path === "/file" || path === "/asset")) {
+      const token = bearer(request);
+      const file = await (path === "/file" ? desk.file(token) : desk.asset(token));
       if (file === undefined) return send(response, 401, { error: "invalid-request" });
       if (file === "not-found") return send(response, 404, { error: "not-found" });
       response.writeHead(200, {

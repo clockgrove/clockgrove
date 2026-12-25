@@ -27,6 +27,7 @@ describe("the desk takes a file only from its world and keeps its answer for it"
       await desk.worldPass("picture voice"),
       await desk.answerRequest(id),
       await desk.worldRequest("file", id),
+      await desk.worldRequest("asset", id),
       await desk.worldTicket({ kind: "sound", mode: "invited", forged: true }),
     ])
       expect((await post("/intake", token)).status).toBe(401);

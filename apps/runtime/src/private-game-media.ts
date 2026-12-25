@@ -111,8 +111,8 @@ export async function openGameMedia(
     readonly world: MediaWorld;
     readonly allowed: readonly MediaKind[];
     readonly granted: readonly MediaKind[] | undefined;
-    /** The words and asset the pack's author gave a thing. */
-    readonly authored: (thing: string) => { words: string; assetId?: string | undefined };
+    /** What the pack's author gave a thing. */
+    readonly authored: (thing: string) => Pick<Openable, "words" | "assetId" | "carried">;
     /** The pack's bringing rules; undefined where the game's own rules take nothing. */
     readonly bringing: BringingPolicy | undefined;
     /** Whether `pass`, which a play's answer gave this player for `thing`, is still in its time. */

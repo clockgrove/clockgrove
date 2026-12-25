@@ -101,7 +101,8 @@ nonblank and at most 4000 UTF-16 code units) and, when declared, `assetId`. For 
 [brought thing](media-desk.md#its-words) it holds exactly `objectId`, `spaceId`, `kind` and
 `mediaId`, never the words. The engine
 never reads an asset file: the asset ID is carried exactly as the pack gives it, so a
-missing or unplayable asset changes nothing in the world. The command receipt and causal inspection
+missing or unplayable asset changes nothing in the world. The event never holds the
+pack's `file`. The command receipt and causal inspection
 expose only `kind`. The text reaches visitors through the
 [perception feed](perception-feed.md#found-media).
 
@@ -292,11 +293,17 @@ A different act cannot use the warning. The confirmed event payload and Why’s
 A successful action advances the partition revision and emits one public
 `visitor.use` event. Its payload records the two object IDs, use, space, resulting
 condition, revision and simulation time. The envelope identifies the persona.
+A use on a [group](../../packages/domain/docs/amounts.md#visitors) records `lost` instead of a condition.
 Why for that event or command includes `visitorUse` with `eventId`, `use`,
 `toolId` and `targetId`. The transient sound cue originates at the target.
 Declared listeners hear according to the world's sound range and acoustics.
 Like a resolved confrontation, a full-detail use meets the episode threshold
 under `clockgrove-visitor-use-salience@1`.
+
+`visitor.use` also shows, feeds, leads and binds a character, and `visitor.ask` asks one to act
+([characters](../../packages/kernel/docs/characters.md)). `visitor.ask` needs
+`expected.partitionRevision` too. What the character does is recorded as the act itself, with
+`asked` naming it; public responses omit `asked`.
 
 An entity's optional `useCondition` records its strongest mark (1 light, 2 moderate,
 3 deep) and any `opened`, `broken` or `consumed` flags set to true. It survives

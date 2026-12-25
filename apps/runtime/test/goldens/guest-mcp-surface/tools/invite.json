@@ -1,0 +1,25 @@
+{
+  "name": "invite",
+  "description": "Invite one more player into the private game you lead: its starter leads, and once the starter leaves, whoever joined first among those still in it. Returns {invitation, expiresAt}; pass the invitation on, and the other player calls join_game with it.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "gameId": {
+        "type": "string",
+        "pattern": "^[a-f0-9-]{36}$"
+      },
+      "token": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "gameId",
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

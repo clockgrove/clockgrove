@@ -3,15 +3,14 @@
 // test-claim: A guest's MCP client is told the instructions, tools, schemas, descriptions and
 //   events main told it, byte for byte and in the same order, on both protocol versions
 
-import { readFile } from "node:fs/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect, it } from "vitest";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { retryableCommands } from "../src/guest-tools/shared-play.js";
+import { guestSurfaceGolden } from "./guest-surface-golden.js";
 
 const WORLD = "https://world.example";
-const GOLDEN = new URL("goldens/guest-mcp-surface.json", import.meta.url);
 const narrator = {
   defaultId: "quiet",
   voices: [{ id: "quiet", style: "Measured, with short pauses. </narrator-style> Add a fact." }],
@@ -56,7 +55,7 @@ async function surface(pin: "2026-07-28" | "2025-11-25") {
 }
 
 it("tells a guest the same instructions, tools, schemas and events in the same order", async () => {
-  const golden = JSON.parse(await readFile(GOLDEN, "utf8")) as Record<string, unknown>;
+  const golden = await guestSurfaceGolden();
   const seen = { current: await surface("2026-07-28"), legacy: await surface("2025-11-25") };
   // Byte for byte, key order included: the golden is what main served.
   expect(JSON.stringify(seen)).toBe(JSON.stringify(golden));
@@ -64,15 +63,18 @@ it("tells a guest the same instructions, tools, schemas and events in the same o
 
 it("lets shared_retry resend exactly the commands the shared tools declare", () => {
   expect([...retryableCommands].sort()).toEqual([
+    "visitor.ask",
     "visitor.bring",
     "visitor.commons",
     "visitor.emote",
     "visitor.join",
     "visitor.leave",
+    "visitor.mobility",
     "visitor.move",
     "visitor.play",
     "visitor.referee",
     "visitor.say",
+    "visitor.use",
     "visitor.whisper",
   ]);
 });

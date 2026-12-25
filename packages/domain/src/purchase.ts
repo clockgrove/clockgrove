@@ -11,7 +11,7 @@ export type PurchaseEventData = Readonly<{
     purchaseId: string;
     principalId: string;
     objectId: ObjectId;
-    kind: "food" | "water";
+    kind: string;
     quantity: number;
   }>;
 }>;

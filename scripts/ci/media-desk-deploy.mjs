@@ -4,7 +4,7 @@
 // desk's bucket is OpenTofu's and is never removed here.
 import assert from "node:assert/strict";
 import { createPrivateKey } from "node:crypto";
-import { cp, readdir, rm, stat } from "node:fs/promises";
+import { cp, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { durableObjectLocationHint } from "../../infra/check-configuration.mjs";
 import { mediaDeskSecretNames, mediaDeskSecrets } from "../../infra/environment-schema.ts";
@@ -81,13 +81,20 @@ export function assertMediaDeskReady(config, declarations, env) {
 }
 
 /**
+ * @typedef {{ assetId: string, path: string, mediaType: string, bytes: Uint8Array }} PackMedia
+ * @typedef {{ picture?: string, sounds?: string, media?: PackMedia[] }} DeskFiles
+ */
+
+/**
  * The world's own files its desk is given: `picture/`, when it holds a look file, and with making
  * `sounds/`, when it holds a sound set. Each is read by the desk's own readers, so a file the desk
  * would refuse at its start stops the deploy before anything is applied, and so does a radio play
- * asked for with no look file to give its voices. Undefined when the desk is off.
+ * asked for with no look file to give its voices. `media` holds the files the pack carries for its
+ * things, whichever parts are on; a file the pack's build refuses stops the deploy too. Undefined
+ * when the desk is off.
  * @param {{ mediaDesk?: { parts: string[], making?: { speech?: unknown } } }} config
  * @param {string} directory the world's
- * @returns {Promise<{ picture?: string, sounds?: string } | undefined>}
+ * @returns {Promise<DeskFiles | undefined>}
  */
 export async function mediaDeskWorldFiles(config, directory) {
   if (config.mediaDesk === undefined) return undefined;
@@ -129,7 +136,24 @@ export async function mediaDeskWorldFiles(config, directory) {
     const { readSet } = await import("../../apps/media-desk/src/radio/set.ts");
     await read(mediaDeskFiles.soundSet, () => readSet(sounds));
   }
-  return { ...(picture && { picture }), ...(sounds && { sounds }) };
+  const { packMediaFiles } = await import("../../apps/runtime/local/world-pack.ts");
+  const media = await read("manifest.json", () => packMediaFiles(directory));
+  return {
+    ...(picture && { picture }),
+    ...(sounds && { sounds }),
+    ...(media.length > 0 && { media }),
+  };
+}
+
+/** Writes exactly the files the pack's things name, and the index the desk opens them by. */
+async function stageMedia(directory, media) {
+  await mkdir(directory, { recursive: true });
+  const index = {};
+  for (const [at, { assetId, mediaType, bytes }] of media.entries()) {
+    index[assetId] = { file: `${at}`, type: mediaType };
+    await writeFile(path.join(directory, `${at}`), bytes);
+  }
+  await writeFile(path.join(directory, "index.json"), JSON.stringify(index));
 }
 
 /**
@@ -137,15 +161,17 @@ export async function mediaDeskWorldFiles(config, directory) {
  * files where the image reads them. Nothing of an earlier world is left there, before or after.
  * @template T
  * @param {string} root
- * @param {{ picture?: string, sounds?: string } | undefined} files
+ * @param {DeskFiles | undefined} files
  * @param {() => Promise<T>} build
  */
 export async function withMediaDeskFiles(root, files, build) {
   const staged = path.join(root, worldFiles);
   await rm(staged, { recursive: true, force: true });
   try {
-    for (const [name, from] of Object.entries(files ?? {}))
+    const { media, ...directories } = files ?? {};
+    for (const [name, from] of Object.entries(directories))
       await cp(from, path.join(staged, name), { recursive: true });
+    if (media) await stageMedia(path.join(staged, "media"), media);
     return await build();
   } finally {
     await rm(staged, { recursive: true, force: true });
@@ -172,6 +198,7 @@ export function mediaDeskPlan(config, world, environment, files) {
       : null,
     look: files?.picture ? mediaDeskFiles.look : null,
     soundSet: files?.sounds ? mediaDeskFiles.soundSet : null,
+    ...(files?.media ? { media: files.media.map((file) => `media/${file.path}`) } : {}),
     keys: "the world's and the desk's Ed25519 keys, made by OpenTofu",
     world: ["MEDIA_DESK", "MEDIA_DESK_SIGNING_JWK"],
     secrets: mediaDeskSecretNames(parts),
@@ -217,6 +244,7 @@ export function deskEnvironment({ config, worldId, keys, env, files }) {
     ...secrets,
     ...(files?.picture ? { MEDIA_DESK_LOOK_DIR: `${imageRoot}/${worldFiles}/picture` } : {}),
     ...(files?.sounds ? { MEDIA_DESK_SOUND_SET: `${imageRoot}/${worldFiles}/sounds` } : {}),
+    ...(files?.media ? { MEDIA_DESK_AUTHORED_DIR: `${imageRoot}/${worldFiles}/media` } : {}),
     ...(on("uploads") || on("making")
       ? {
           MEDIA_DESK_KEEP_URI: storeUri(config, "kept"),
@@ -243,7 +271,7 @@ export function deskEnvironment({ config, worldId, keys, env, files }) {
  * Everything the deploy publishes for the desk, from the world's environment, the key seeds and the
  * desk's secrets: the world's `MEDIA_DESK` and signing key, and the desk Worker's Wrangler file and
  * its one secret, the container's environment. Pure, so a dry run shows it.
- * @param {{ config: any, world: { id: string, slug: string }, environment: string, seeds: { world: string, desk: string }, env: Record<string, string | undefined>, placement?: unknown, root: string, files?: { picture?: string, sounds?: string } }} input
+ * @param {{ config: any, world: { id: string, slug: string }, environment: string, seeds: { world: string, desk: string }, env: Record<string, string | undefined>, placement?: unknown, root: string, files?: DeskFiles }} input
  */
 export function mediaDeskDeployment({
   config,

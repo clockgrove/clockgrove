@@ -48,19 +48,19 @@ export function confirming(act: VisitorAct, named: object, confirmed: boolean) {
     /** The warning the act earns by what it would do, unless it is already confirmed. */
     warning(
       targetId: string,
-      effect: VisitorUseTransition["condition"],
+      effect: VisitorUseTransition["condition"] | undefined,
       { use, breaking, killed }: { use: string; breaking?: boolean; killed?: boolean },
     ): WorldCommandAppend | undefined {
       if (confirmed) return;
       const target = visitorItemById(act.policy, targetId)!;
       if (
         !killed &&
-        !(breaking && effect.broken) &&
+        !(breaking && effect?.broken) &&
         !target.irreversible &&
         !target.irreversibleUses?.some((declared) => declared === use)
       )
         return;
-      const verb = effect.broken ? "break" : effect.consumed ? "consume" : "change";
+      const verb = effect?.broken ? "break" : effect?.consumed ? "consume" : "change";
       const reason = killed
         ? `This will end ${target.name}’s life.`
         : `This will permanently ${verb} ${target.name}.`;

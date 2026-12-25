@@ -190,7 +190,16 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       ).toMatchObject({ value: { refusal: { code: "absent" } } });
       await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-command')
         WHERE principal_id='principal-twin'`);
+      for (const { perceptions } of [local, listener])
+        await expect.poll(() => perceptions).toHaveLength(3);
+      // The whisper's own delivery waits here and reads only once the drop has committed too, so it
+      // is the one that reaches the drop: the drop's sound must be there all the same.
+      const query = new URLSearchParams(owner.scope);
+      await owner.request(`/scene/hold?${query}&authorization`, null);
       const receipt = await submit("whisper", "visitor.whisper", addressed);
+      await expect
+        .poll(async () => (await owner.request(`/scene/held?${query}`, null)).body)
+        .toEqual({ held: true });
       await owner.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-command')
         WHERE principal_id='principal-twin'`);
       expect(receipt).toHaveProperty("events.0.payload", { kind: "whisper" });
@@ -208,6 +217,7 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
         [...readerIdentity, "whisper", "beacon.hall", whisper.text, [], ...guestIdentity],
       ]);
       await submit("drop", "containment.remove", contents, undefined, true);
+      await owner.request(`/scene/release?${query}`, null);
       const common = {
         protocolVersion: 1,
         type: "perception",

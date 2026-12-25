@@ -8,6 +8,7 @@ import {
   type DeskAnswerView,
   memoryAnswers,
 } from "./answers.js";
+import type { AuthoredFile, AuthoredFiles } from "./authored.js";
 import {
   blurBoxes,
   CleanError,
@@ -127,6 +128,8 @@ export interface DeskDeps {
   readonly answers?: DeskAnswers;
   /** Tells a world an item is gone; absent, no world is told and each finds out by comparing. */
   readonly tellWorld?: TellWorld;
+  /** The files of the world's author; absent, there are none. */
+  readonly authored?: AuthoredFiles;
 }
 
 export interface Passed {
@@ -199,6 +202,8 @@ export interface Desk {
    * world keeps no such item here. Undefined without a valid request, which is accepted once.
    */
   file(worldRequestToken: string): Promise<KeptFile | "not-found" | undefined>;
+  /** The same for a file of the world's author, which the request names by its asset id. */
+  asset(worldRequestToken: string): Promise<AuthoredFile | "not-found" | undefined>;
   erase(worldRequestToken: string): Promise<boolean>;
   /**
    * The owner deletes a kept item: every copy and its kept answer, then the world is told once.
@@ -1355,6 +1360,12 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       if (origin === undefined || origin === "unknown" || origin.world !== request.world)
         return "not-found";
       return (await keeper.read(request.item)) ?? "not-found";
+    },
+
+    async asset(worldRequestToken) {
+      const request = await verified(() => tickets.verifyWorldRequest(worldRequestToken, "asset"));
+      if (request === undefined) return undefined;
+      return deps.authored?.open(request.item) ?? "not-found";
     },
 
     async answer(answerRequestToken) {

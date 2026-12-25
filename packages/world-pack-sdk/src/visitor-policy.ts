@@ -21,6 +21,7 @@ import {
   exact,
   identity,
   isRecord,
+  isResourcePath,
   nonNegativeInteger,
   type Rec,
   text,
@@ -53,42 +54,84 @@ interface VisitorEntity extends Description {
   readonly media?: FoundMedia;
   /** A resident's plain answer to a guest who talks to it when it has no other. */
   readonly unavailable?: string;
+  /** What a character takes, keeps and does when a visitor offers or asks. */
+  readonly manner?: VisitorManner;
 }
 
-interface FoundMedia {
+/** What a character does of what it is asked: go, take, drop, give or use something. */
+export const ASKED_ACTS = ["go", "take", "drop", "give", "use"] as const;
+
+/** A character's own rules for what visitors offer it and ask of it. */
+export interface VisitorManner {
+  /** The only things it takes: entity ids, or mobility archetype ids; absent, anything. */
+  readonly wants?: readonly string[];
+  /** What it holds and won't part with when asked: entity or mobility archetype ids. */
+  readonly keeps?: readonly string[];
+  /** The acts it does when asked; absent, none. */
+  readonly heeds?: readonly (typeof ASKED_ACTS)[number][];
+}
+
+export interface FoundMedia {
   readonly kind: "recording" | "photograph" | "film";
   readonly transcript?: string;
   readonly description?: string;
   readonly assetId?: string;
+  /** The file the pack carries for `assetId`, a path inside its `media/` directory. */
+  readonly file?: string;
   readonly playerId?: string;
   readonly needsLight?: true;
+  /** In a published copy of a pack: the file's name, `assetId` and words are left out. */
+  readonly withheld?: true;
 }
+
+/** What a thing of a published copy says in place of the words left out. */
+export const WITHHELD_WORDS = "You can open this in the world.";
 
 // 4000 leaves room for a caption under 96 units within the 4096-unit perception description.
 const MEDIA_TEXT_LIMIT = 4000;
 
-function foundMedia(media: unknown, path: string): FoundMedia {
+function foundMedia(media: unknown, path: string, thing: string): FoundMedia {
   if (!isRecord(media)) return fail("INVALID_POLICY", path, "expected a record");
   const kind = media.kind;
   if (kind !== "recording" && kind !== "photograph" && kind !== "film")
     return fail("INVALID_POLICY", `${path}.kind`, "expected recording, photograph or film");
   const words = kind === "recording" ? "transcript" : "description";
-  const keys = ["kind", words, "assetId", "playerId", "needsLight"];
+  const withheld = Object.hasOwn(media, "withheld");
+  if (withheld && media.withheld !== true)
+    fail("INVALID_POLICY", `${path}.withheld`, "expected true; omit withheld otherwise");
+  const own = withheld ? ["withheld"] : [words, "assetId", "file"];
+  const keys = ["kind", ...own, "playerId", "needsLight"];
   for (const key of Object.keys(media).sort(compareText))
     if (!keys.includes(key)) fail("INVALID_POLICY", `${path}.${key}`, `not allowed on a ${kind}`);
-  const written = text(media[words], `${path}.${words}`, "INVALID_POLICY");
+  const written = withheld
+    ? WITHHELD_WORDS
+    : text(media[words], `${path}.${words}`, "INVALID_POLICY");
   if (written.length > MEDIA_TEXT_LIMIT)
     fail("INVALID_POLICY", `${path}.${words}`, `expected at most ${MEDIA_TEXT_LIMIT} characters`);
+  if (Object.hasOwn(media, "file") && !isResourcePath(media.file))
+    fail(
+      "INVALID_RESOURCE_PATH",
+      `${path}.file`,
+      `"${thing}" names ${JSON.stringify(media.file)}, which is no normalized path inside media/`,
+    );
+  if (Object.hasOwn(media, "file") && !Object.hasOwn(media, "assetId"))
+    fail(
+      "INVALID_POLICY",
+      `${path}.assetId`,
+      `"${thing}" names media/${media.file} without the asset id it opens by`,
+    );
   if (Object.hasOwn(media, "needsLight") && media.needsLight !== true)
     fail("INVALID_POLICY", `${path}.needsLight`, "expected true; omit needsLight otherwise");
   return {
     kind,
     [words]: written,
     ...(Object.hasOwn(media, "assetId") && { assetId: identity(media.assetId, `${path}.assetId`) }),
+    ...(Object.hasOwn(media, "file") && { file: media.file as string }),
     ...(Object.hasOwn(media, "playerId") && {
       playerId: text(media.playerId, `${path}.playerId`, "INVALID_POLICY"),
     }),
     ...(media.needsLight === true && { needsLight: true as const }),
+    ...(withheld && { withheld: true as const }),
   };
 }
 
@@ -479,6 +522,27 @@ function parseNarrator(value: unknown, path: string): Narrator {
   }
 }
 
+function manner(value: unknown, path: string): VisitorManner {
+  const raw = exact(value, [], ["wants", "keeps", "heeds"], path, "INVALID_POLICY");
+  const things = (key: "wants" | "keeps") => {
+    const seen = new Set<string>();
+    return Object.hasOwn(raw, key)
+      ? {
+          [key]: list(raw[key], `${path}.${key}`).map((id, i) =>
+            unique(id, `${path}.${key}[${i}]`, seen),
+          ),
+        }
+      : {};
+  };
+  return {
+    ...things("wants"),
+    ...things("keeps"),
+    ...(Object.hasOwn(raw, "heeds") && {
+      heeds: actionList(raw.heeds, `${path}.heeds`, ASKED_ACTS),
+    }),
+  };
+}
+
 /** Parse installed policy bytes after decodeResource. Pack validation checks manifest references. */
 export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): VisitorPolicy {
   const policy = exact(
@@ -595,6 +659,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         "article",
         "media",
         "unavailable",
+        "manner",
       ],
       at,
       "INVALID_POLICY",
@@ -630,11 +695,29 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       ...(Object.hasOwn(entity, "visitorUses")
         ? { visitorUses: actionList(entity.visitorUses, `${at}.visitorUses`, targetUses ?? []) }
         : {}),
-      ...(Object.hasOwn(entity, "media") ? { media: foundMedia(entity.media, `${at}.media`) } : {}),
+      ...(Object.hasOwn(entity, "media")
+        ? { media: foundMedia(entity.media, `${at}.media`, String(entity.id)) }
+        : {}),
       ...(Object.hasOwn(entity, "unavailable")
         ? { unavailable: spokenLine(entity.unavailable, `${at}.unavailable`) }
         : {}),
+      ...(Object.hasOwn(entity, "manner") ? { manner: manner(entity.manner, `${at}.manner`) } : {}),
     };
+  });
+  // One asset id is one file: whatever opens by it must be the same for every thing that has it.
+  const carried = new Map<string, VisitorEntity>();
+  entities.forEach((entity, i) => {
+    const { assetId, file, kind } = entity.media ?? {};
+    if (assetId === undefined) return;
+    const other = carried.get(assetId) ?? entity;
+    carried.set(assetId, other);
+    const its = other.media!;
+    if (its.file !== file || (file !== undefined && its.kind !== kind))
+      fail(
+        "INVALID_POLICY",
+        `${path}.entities[${i}].media.file`,
+        `"${entity.id}" and "${other.id}" share an asset id but not the same file and kind: ${file ?? "no file"}, ${its.file ?? "no file"}`,
+      );
   });
   entities.forEach((entity, i) => {
     const playerId = entity.media?.playerId;
@@ -721,6 +804,18 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       : {}),
     ...(eventPhrasing === undefined ? {} : { eventPhrasing }),
   };
+  const kinds = new Set(parsed.mobility?.archetypes.map(({ id }) => id));
+  entities.forEach(({ manner }, i) => {
+    for (const key of ["wants", "keeps"] as const)
+      manner?.[key]?.forEach((id, j) => {
+        if (!entityIds.has(id) && !kinds.has(id))
+          fail(
+            "INVALID_POLICY",
+            `${path}.entities[${i}].manner.${key}[${j}]`,
+            "expected a visitor entity or a mobility archetype",
+          );
+      });
+  });
   // A mobility binding can make a character's entity something a visitor could move.
   parsed.game?.characters?.forEach((character, i) => {
     const entity = parsed.entities.find((item) => item.id === character.id)!;

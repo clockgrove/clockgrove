@@ -40,6 +40,8 @@ export interface VisitorOffer {
   readonly heard?: readonly string[];
   /** The invitations the act rewrites, as it was listed: it is refused once they have changed. */
   readonly invited?: ListedInvitations;
+  /** It names something a look does not show, so nothing suggests it: only their own words can. */
+  readonly unseen?: true;
 }
 
 /** Who was invited into a room when an act was listed. */
@@ -95,6 +97,27 @@ export function offer(
   return { act, says, type, payload: { schemaVersion: 1, ...payload }, ...(asks && { asks }) };
 }
 
+/** A thing as this visitor can name it apart from every other, or `undefined` where they cannot. */
+export function namedApart(
+  policy: VisitorMap,
+  visitor: VisitorAct,
+  objectId: string,
+  lit: boolean,
+  held = false,
+): Pick<SceneThing, "id" | "name" | "description" | "item"> | undefined {
+  const item = visitorItemById(policy, objectId);
+  const view = item && visitorItem(policy, visitor, item, lit);
+  // In the light a group hides which of its things is which; in the dark only what is carried or
+  // found by touch or ear can be named.
+  return item && view?.id === visitorHandle(policy, item) && (lit || held || item.discoverBy)
+    ? { ...view, item }
+    : undefined;
+}
+
+/** The kinds of thing the world lets anyone move. */
+export const movableKinds = ({ mobility }: VisitorMap): ReadonlySet<string> =>
+  new Set(mobility?.archetypes.flatMap((kind) => (kind.mobility === "anchored" ? [] : [kind.id])));
+
 /** The scene an admitted act's visitor stands in, or `undefined` where a look shows nothing. */
 export function visitorScene(
   act: VisitorAct,
@@ -115,13 +138,9 @@ export function visitorScene(
   const lit = !visitorDark(policy, spaceId, state, senses);
   const things = [...(visitorInView(policy, current, act, spaceId) ?? [])].flatMap(
     ([id, { entity, held, loose }]): SceneThing[] => {
-      const item = visitorItemById(policy, id);
-      const view = item && visitorItem(policy, act, item, lit);
-      // In the light a group hides which of its things is which; in the dark only what is carried or
-      // found by touch or ear can be named.
-      if (!item || view?.id !== visitorHandle(policy, item) || !(lit || held || item.discoverBy))
-        return [];
-      const { name, description } = view;
+      const view = namedApart(policy, act, id, lit, held);
+      if (!view) return [];
+      const { name, description, item } = view;
       return [
         { id: view.id, name, description, objectId: entity.objectId, item, entity, held, loose },
       ];
@@ -155,15 +174,17 @@ export function visitorScene(
   };
 }
 
-/** The most of `available` that `allowed` takes, 0 for none. */
-export function mostOf(available: number, allowed: (quantity: number) => boolean): number {
-  if (available < 1 || !allowed(1)) return 0;
-  // What a vessel or a soil still takes is one bound, so the most is found by halving.
-  let [most, over] = [1, available + 1];
-  while (over - most > 1) {
-    const middle = Math.floor((most + over) / 2);
-    if (allowed(middle)) most = middle;
-    else over = middle;
-  }
-  return most;
+/** Who may be given a thing here, by the name a gift takes: other visitors, and characters who accept gifts. */
+export function giftTakers({
+  people,
+  things,
+  policy,
+}: Pick<VisitorScene, "people" | "things" | "policy">) {
+  const accepts = policy.mobility?.acceptsGifts ?? [];
+  return [
+    ...people.map(({ id, name }) => ({ id, name, recipient: { kind: "persona", personaId: id } })),
+    ...things
+      .filter(({ objectId }) => accepts.includes(objectId))
+      .map(({ id, name }) => ({ id, name, recipient: { kind: "character", objectId: id } })),
+  ];
 }

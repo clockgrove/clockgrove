@@ -47,7 +47,13 @@ import {
 } from "./engine-telemetry.js";
 import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
-import { MEDIUM_KINDS, OPEN_WITHIN_S, sendFields, worldDigest } from "./media-desk.js";
+import {
+  carriesAsset,
+  MEDIUM_KINDS,
+  OPEN_WITHIN_S,
+  sendFields,
+  worldDigest,
+} from "./media-desk.js";
 import { MEDIA_GONE_ROUTE } from "./media-gone.js";
 import {
   PERSONAL_DETAILS_HEADER,
@@ -1442,7 +1448,10 @@ export function openPrivateGames(options: {
             world: { tenantId, worldId },
             allowed: allowedMedia,
             granted: await grantedMedia(verifier, credential, player.issuer),
-            authored: (thing) => authoredMedia(entities, thing) ?? { words: "" },
+            authored: (thing) => {
+              const media = authoredMedia(entities, thing) ?? { words: "" };
+              return { ...media, carried: carriesAsset(entities, media.assetId) };
+            },
             bringing,
             fresh: (pass, thing) => freshPlay(pass, gameId, viewer, thing),
           },

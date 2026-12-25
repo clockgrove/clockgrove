@@ -54,6 +54,7 @@ export {
   decodeVisitorReceipt,
   decodeVisitorRefusal,
   type VisitorAction,
+  type VisitorAnswer,
   type VisitorCommandResult,
   type VisitorReceipt,
   type VisitorRefusal,

@@ -6,15 +6,23 @@ import {
   type WorldEntity,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
+import { createScope, thingsScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
 import { worldContinuousAt } from "./continuous.js";
 import { withoutVersion } from "./events.js";
 import { emitOccupantLocation, settleOccupant, shelterOccupancyChanges } from "./shelter.js";
-import { active, entitiesById, entityPath, removedEntityDisagreement } from "./things.js";
+import {
+  active,
+  entitiesById,
+  entityPath,
+  removedEntityDisagreement,
+  withoutThings,
+} from "./things.js";
 
 export const objectActs: WorldActs = {
   acts: {
     "object.move_within_space": {
+      scope: thingsScope("objectId"),
       emits: [
         "object.settled",
         "needs.changed",
@@ -55,6 +63,7 @@ export const objectActs: WorldActs = {
       },
     },
     "object.create": {
+      scope: createScope,
       emits: [
         "object.created",
         "needs.changed",
@@ -67,7 +76,7 @@ export const objectActs: WorldActs = {
         const value = (payload as ContainmentPayload<"object.create">).object;
         const { spatial, ...rest } = value;
         const object = createWorldState({
-          ...state,
+          ...withoutThings(state),
           entities: [
             {
               ...rest,
@@ -86,6 +95,7 @@ export const objectActs: WorldActs = {
     },
     // Retiring a shelter integrates and evicts whatever is in it first.
     "object.retire": {
+      scope: thingsScope("objectId"),
       emits: [
         "needs.changed",
         "wellbeing.integrated",

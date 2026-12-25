@@ -1,3 +1,4 @@
+import { accepted } from "./accepted.js";
 import { missingFile, SEND_SHARED, SHARED_FILE } from "./send-file.js";
 import { defineSharedTool } from "./shared-play.js";
 
@@ -9,5 +10,5 @@ defineSharedTool({
   optional: ["agree"],
   appOnly: true,
   // The exchange's file went to the world as it arrived; this is what the world answered.
-  run: async ({ accepted }, _args, { sent }) => accepted(sent ?? missingFile()),
+  run: async (_shared, _args, { sent }) => accepted(sent ?? missingFile()),
 });

@@ -487,7 +487,7 @@ export class PostgreSqlWorldOwnerReader {
 
   /**
    * The installed pack's plain facts, kept with its authoring declarations at birth: what a
-   * carrying world weighs its visitors' bodies and things by. None for a pack born without them.
+   * world whose visitors handle things weighs and tends by. None for a pack born without them.
    */
   installedFacts(
     authorization: RuntimeAuthorizationContext,

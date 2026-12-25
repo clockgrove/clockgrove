@@ -11,6 +11,7 @@ import {
   projectEffectiveWorldEntities,
 } from "../component-world-adapter.js";
 import { compareUtf16 } from "../components/registry/index.js";
+import { findEntity } from "../entity-list.js";
 import { exactRecord, fail, literal, text } from "../spatial/parse.js";
 import type { WorldEntity, WorldState } from "../world.js";
 
@@ -89,7 +90,7 @@ export function authoredEntity(
     action === "create" ? text(p.id, "payload.id") : ref(p.id, "payload.id"),
     "ObjectId",
   );
-  const previous = state.entities.find((e) => e.objectId === objectId);
+  const previous = findEntity(state.entities, objectId);
   if (action === "create" ? !!previous : !previous)
     return fail(
       "payload.id",
@@ -198,6 +199,7 @@ function retypeEntity(previous: WorldEntity, next: WorldEntity): WorldEntity {
     ...(next.resource
       ? { resource: { ...next.resource, quantity: previous.resource?.quantity ?? 0 } }
       : {}),
+    ...(previous.made && next.resource ? { made: previous.made } : {}),
     ...(previous.useCondition ? { useCondition: previous.useCondition } : {}),
     ...(previous.needs ? { needs: previous.needs } : {}),
     ...(previous.lifecycle ? { lifecycle: previous.lifecycle } : {}),

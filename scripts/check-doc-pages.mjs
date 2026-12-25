@@ -3,12 +3,14 @@
 // nothing else but the word budget. A new subject is a new page and its line, so unrelated changes
 // meet in neither. Any `x.md` beside a directory `x` that holds Markdown files
 // is such a document.
+// A package's docs are found by their folder: AGENTS.md links no file in a package's docs/, and a
+// package's README none in its own, since every new document would edit such a list.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-/** What is wrong with the page lists of `files` (repository-relative); `read` returns a file's text. */
+/** What is wrong with the page lists and package links of `files` (repository-relative); `read` returns a file's text. */
 export function documentationPageProblems(files, read) {
   const pagesOf = new Map();
   for (const file of [...files].sort()) {
@@ -16,7 +18,16 @@ export function documentationPageProblems(files, read) {
     if (file.endsWith(".md") && files.has(document))
       pagesOf.set(document, [...(pagesOf.get(document) ?? []), file]);
   }
-  return [...pagesOf].flatMap(([document, pages]) => {
+  const linked = [...files].flatMap((file) => {
+    const own = file === "AGENTS.md" ? "[^/]+" : /^packages\/([^/]+)\/README\.md$/u.exec(file)?.[1];
+    if (own === undefined) return [];
+    const single = new RegExp(`^packages/${own}/docs/.`, "u");
+    return [...read(file).matchAll(/\](?:\(|:\s*)([^)\s]+)/gu)]
+      .map(([, link]) => path.posix.join(path.posix.dirname(file), link))
+      .filter((target) => single.test(target))
+      .map((target) => `${file}: link ${path.posix.dirname(target)}/, not ${target}`);
+  });
+  const unlisted = [...pagesOf].flatMap(([document, pages]) => {
     const directory = path.posix.basename(document, ".md");
     const expected = pages.map((page) => {
       const title = /^# (.+)$/mu.exec(read(page))?.[1];
@@ -31,6 +42,7 @@ export function documentationPageProblems(files, read) {
     if (listed.join("\n") === expected.join("\n")) return [];
     return [`${document}: its last section, ## Pages, must be exactly\n${expected.join("\n")}`];
   });
+  return [...linked, ...unlisted];
 }
 
 export function checkDocumentationPages(root) {

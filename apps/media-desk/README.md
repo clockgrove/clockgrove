@@ -32,8 +32,7 @@ before running it as a service.
 
 ## Subsystem contracts
 
-- [Media desk](docs/media-desk.md): tokens, order of checks, refusals, policy by mode, cleaning,
-  words checks, ports, adapters, HTTP routes and pictures drawn from a world's look file.
+The contract is in [docs](docs/).
 
 ## Checks
 

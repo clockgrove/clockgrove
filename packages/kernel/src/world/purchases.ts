@@ -1,4 +1,5 @@
 import { type ContainmentPayload, purchaseCommandId } from "@clockgrove/domain";
+import { thingsScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
 import { withoutVersion } from "./events.js";
 import { active } from "./things.js";
@@ -6,12 +7,14 @@ import { active } from "./things.js";
 export const purchaseActs: WorldActs = {
   acts: {
     "purchase.grant": {
+      scope: thingsScope("objectId"),
       emits: ["resource.purchase-granted"],
       run: ({ payload, emit }) => {
         emit({ type: "resource.purchase-granted", payload: withoutVersion(payload) });
       },
     },
     "purchase.refund": {
+      scope: thingsScope("objectId"),
       emits: ["resource.purchase-refunded"],
       run: ({ state, payload, emit }) => {
         // A refund removes what is left of the grant in its holder: never more, never below zero.
