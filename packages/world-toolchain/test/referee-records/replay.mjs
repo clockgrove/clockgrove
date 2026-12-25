@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 
 const answers = JSON.parse(readFileSync(new URL("answers.json", import.meta.url), "utf8"));
-const gateway = "https://ai-gateway.vercel.sh/v4/ai/language-model";
+const gateway = "https://ai-gateway.vercel.sh/v4/ai/decision-model";
 const original = globalThis.fetch;
 
 globalThis.fetch = async (input, init = {}) => {
@@ -15,7 +15,7 @@ globalThis.fetch = async (input, init = {}) => {
   const body = new TextDecoder().decode(init.body);
   const found = answers.filter((answer) => body.includes(answer.action));
   if (found.length !== 1) throw new Error("No single recorded answer for this referee call");
-  const { action, status, stream } = found[0];
+  const { action, status, answer } = found[0];
   // Only a digest of the authorization header is logged, never the key.
   const authorization = createHash("sha256")
     .update(new Headers(init.headers).get("authorization") ?? "")
@@ -24,9 +24,5 @@ globalThis.fetch = async (input, init = {}) => {
     String(process.env.REFEREE_REPLAY_LOG),
     `${JSON.stringify({ action, authorization })}\n`,
   );
-  if (!stream) return new Response(null, { status });
-  return new Response(stream.map((part) => `data: ${JSON.stringify(part)}\n\n`).join(""), {
-    status,
-    headers: { "content-type": "text/event-stream" },
-  });
+  return answer ? Response.json(answer, { status }) : new Response(null, { status });
 };

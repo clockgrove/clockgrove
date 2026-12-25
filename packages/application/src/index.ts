@@ -16,6 +16,7 @@ export * from "./authentication.js";
 export * from "./authoring-workflow.js";
 export * from "./authority-decision.js";
 export * from "./belief-check-shadow.js";
+export { withoutActBelief } from "./belief-privacy.js";
 export * from "./branch-changesets.js";
 export * from "./canonical-node.js";
 export * from "./capabilities.js";
@@ -86,6 +87,13 @@ export {
   replayMobility,
   type VisitorHoldings,
 } from "./visitor/mobility.js";
+export type {
+  ListedInvitations,
+  Named,
+  VisitorOffer,
+  VisitorSurroundings,
+} from "./visitor/offers.js";
+export { operandQuestions, operandsOf, type VisitorOperands } from "./visitor/operands.js";
 export { MEDIA_ITEM_ID } from "./visitor/reading.js";
 export * from "./visitor/senses.js";
 export {

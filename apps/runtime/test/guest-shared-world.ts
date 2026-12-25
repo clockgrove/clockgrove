@@ -107,6 +107,7 @@ export async function startWorld(
     time?: ClockTime;
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
+    refereeScript?: LocalWorldOptions["refereeScript"];
   } = {},
 ) {
   const pack = plain ?? join(work, "lighthouse");
@@ -177,6 +178,7 @@ export async function startWorld(
           "Try again.": { refused: "referee-budget" },
           [privateOnce]: [{ kind: "mark", grade: 1, ...pair }, { kind: "none" }, budget],
           [sharedOnce]: [{ kind: "mark", grade: 1, ...pair }, { kind: "none" }, budget],
+          ...extra.refereeScript,
         },
       }),
     },

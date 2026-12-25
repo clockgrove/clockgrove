@@ -25,6 +25,7 @@ import type {
 } from "../world-command/types.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import type { InstalledVisitorPolicy } from "./family.js";
+import type { VisitorOffer, VisitorScene } from "./offers.js";
 
 /** What a committed act's perceptions are worked out with, when the world declares perception. */
 export type ActPerception = Omit<WorldCommandPerceptions, "perceptions" | "end">;
@@ -53,6 +54,8 @@ export interface VisitorAct {
   readonly eventId: EventId;
   readonly referee: WorldCommandPorts["referee"];
   readonly perception: ActPerception | undefined;
+  /** The acts every family offers in a scene. */
+  offers(scene: VisitorScene): readonly VisitorOffer[];
   /** Commits the act: its own event, and what `record` says went with it. */
   append(type: string, payload: object | null, record?: ControlRecord): WorldCommandAppend;
   /** What residents perceived of world events the act caused, such as a death. */

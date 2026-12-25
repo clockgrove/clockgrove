@@ -633,7 +633,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         append = step({
           ...locked,
           ...visiting?.locked,
-          ...(readsPossessions(request.command.type)
+          ...(readsPossessions(request.command.type) || learning?.possessions
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),
           ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),

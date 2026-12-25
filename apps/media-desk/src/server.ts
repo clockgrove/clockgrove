@@ -1,6 +1,9 @@
-// The desk's HTTP face. Answers are JSON; no answer ever echoes the bytes or words of a refused file.
+// The desk's HTTP face. Answers are JSON, but for a kept file sent to its world; no answer ever echoes the bytes or words of a refused file.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebStream } from "node:stream/web";
 import { type Desk, MAX_BYTES } from "./desk.js";
 import type { Paintings, Pictures, Sounds, WhyStrips } from "./picture/index.js";
 import type { Radio } from "./radio/play.js";
@@ -138,7 +141,7 @@ function partOf(method: string | undefined, path: string): DeskPart | undefined 
   // A radio play speaks through paid models; a place's sound may need one made.
   if (method === "POST" && (path === "/radio" || path === "/ambience")) return "making";
   if (path === "/upload" || path.startsWith("/upload/")) return "uploads";
-  if (["/intake", "/links", "/erase", "/items/missing"].includes(path)) return "uploads";
+  if (["/intake", "/file", "/erase", "/items/missing"].includes(path)) return "uploads";
   if (OWNER_ITEM.test(path)) return "uploads";
   if (path === "/appeals" || ID.test(path)) return "uploads";
   if (path === "/owner/appeals" || OWNER_DECIDE.test(path)) return "uploads";
@@ -385,11 +388,18 @@ export function createDeskServer(
         ? send(response, 404, { error: "not-found" })
         : send(response, 200, appeal);
     }
-    if (method === "POST" && path === "/links") {
-      const link = await desk.link(bearer(request));
-      return link === undefined
-        ? send(response, 401, { error: "invalid-request" })
-        : send(response, 200, link);
+    if (method === "POST" && path === "/file") {
+      const file = await desk.file(bearer(request));
+      if (file === undefined) return send(response, 401, { error: "invalid-request" });
+      if (file === "not-found") return send(response, 404, { error: "not-found" });
+      response.writeHead(200, {
+        "content-type": file.contentType,
+        "content-length": file.size,
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+      });
+      // A read that fails, or a world that goes, cuts the answer short of its length.
+      return pipeline(Readable.fromWeb(file.bytes as WebStream), response);
     }
     if (method === "POST" && path === "/pictures") return picture(request, response);
     if (method === "POST" && path === "/paintings") return painting(request, response, false);

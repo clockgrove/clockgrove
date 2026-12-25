@@ -15,9 +15,11 @@ import {
   type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
+  type BeliefActEventData,
   LEARNED_REF_PREFIX,
   type LearnedCognition,
   type LearnedEntry,
+  type LearnedWhereabouts,
   MAX_SCRIPTED_ENTRIES,
   validateLearnedCognition,
 } from "@clockgrove/domain";
@@ -250,8 +252,54 @@ export function beliefRevisionId(beliefId: string, timelineId: string, revision:
 export interface BeliefEvidenceInput {
   readonly relation: BeliefRelation;
   readonly subject: string;
+  /** Exactly with `is-at`: the place, or whoever holds the subject. */
+  readonly placeId?: string;
   readonly evidence: BeliefEvidence;
   readonly testimonyConfidence?: number;
+}
+
+/** The belief of `ownerActorId` a claim or evidence bears on. */
+export function propositionOf(
+  claim: Pick<BeliefEvidenceInput, "relation" | "subject" | "placeId">,
+  ownerActorId: string,
+): BeliefProposition {
+  const { relation, subject, placeId } = claim;
+  if ((relation === "is-at") !== (placeId !== undefined))
+    throw new RangeError("a place belongs exactly to an is-at belief");
+  return { subject, relation, object: placeId ?? ownerActorId };
+}
+
+/** What an act on a belief showed about where the thing is (`belief.acted`). */
+type SeenAct = Omit<BeliefActEventData["payload"], "beliefRef" | "planId">;
+
+/**
+ * What `ownerActorId`'s `direct` episode of an act on a belief shows it about where the thing is.
+ * The doer learns whether the thing was there; anyone who fully saw it taken or put learns that too.
+ * A refused act shows nothing new.
+ */
+export function whereaboutsEvidence(
+  episode: EpisodeRecordedPayload,
+  ownerActorId: string,
+  { actorId, objectId: subject, placeId, act, outcome }: SeenAct,
+): readonly BeliefEvidenceInput[] {
+  if (
+    episode.label !== "direct" ||
+    !episode.participants.includes(actorId) ||
+    !episode.participants.includes(placeId)
+  )
+    return [];
+  const at = (place: string, evidence: BeliefEvidence): BeliefEvidenceInput => ({
+    relation: "is-at",
+    subject,
+    placeId: place,
+    evidence,
+  });
+  if (outcome === "taken") return [at(placeId, "contradicts"), at(actorId, "supports")];
+  if (outcome === "put") return [at(actorId, "contradicts"), at(placeId, "supports")];
+  if (ownerActorId !== actorId) return [];
+  if (outcome === "found") return [at(placeId, "supports")];
+  if (outcome === "missing") return [at(act === "put-thing" ? actorId : placeId, "contradicts")];
+  return [];
 }
 
 /** The food or water holder an episode's other participant is, read after the episode's event. */
@@ -309,6 +357,10 @@ export function episodeEvidence(
   };
 }
 
+function isContradicted(belief: BeliefRevisedPayload): boolean {
+  return belief.status === "contradicted" || belief.evidenceStatus === "contradicted";
+}
+
 /** The episode a revision cites: its ID, time and provenance sources. */
 export interface RevisingEpisode {
   readonly episodeId: string;
@@ -348,11 +400,9 @@ export function reviseBelief(
   if (!learningOn(policy, ownerActorId)) return undefined;
   if (!BELIEF_RELATIONS.includes(evidence.relation))
     throw new RangeError(`unknown belief relation: ${evidence.relation}`);
-  const proposition: BeliefProposition = {
-    subject: evidence.subject,
-    relation: evidence.relation,
-    object: ownerActorId,
-  };
+  const proposition = propositionOf(evidence, ownerActorId);
+  // A thing is there or it is not: one look settles it, until someone says it is back.
+  const placed = evidence.relation === "is-at";
   const beliefId = beliefIdOf(scope.worldId, ownerActorId, proposition);
   const first = history[0]?.payload.revision ?? 1;
   history.forEach(({ payload: revision }, index) => {
@@ -387,7 +437,9 @@ export function reviseBelief(
       throw new RangeError("testimony is supporting evidence in integer basis points");
     if (
       testimony === 0 ||
-      (previous !== undefined && previous.provenance.epistemic !== "hearsay") ||
+      (previous !== undefined &&
+        previous.provenance.epistemic !== "hearsay" &&
+        !(placed && isContradicted(previous))) ||
       (previous !== undefined && previous.confidence >= testimony)
     )
       return undefined;
@@ -398,7 +450,12 @@ export function reviseBelief(
       previous === undefined
         ? policy.initialConfidence
         : Math.min(10000, previous.confidence + policy.reinforcement);
+    if (placed) confidence = Math.max(confidence, policy.initialConfidence);
     status = "active";
+  } else if (placed) {
+    if (previous === undefined || isContradicted(previous)) return undefined;
+    confidence = 0;
+    status = "contradicted";
   } else {
     if (previous === undefined) return undefined;
     confidence = Math.max(0, previous.confidence - policy.weakening);
@@ -456,6 +513,9 @@ export function reviseBelief(
  * revision is `contradicted`, as a belief entry like those above, bounded and sorted the same way;
  * an opted-out actor's is empty. When learning is off, the record has neither member.
  *
+ * An `is-at` belief still held is never an entry of either list: it goes to `whereabouts`, bounded
+ * and sorted the same way.
+ *
  * `beliefs` must be the revisions visible on one timeline: its own and those it inherits. A belief
  * ID is the same on every timeline of a world and a payload carries no timeline, so two revisions
  * of one belief with the same number mean rows of two timelines were mixed, and are refused.
@@ -468,6 +528,7 @@ export function learnedCognition(
 ): LearnedCognition {
   const entries = new Map<string, LearnedEntry>();
   const contradicted: LearnedEntry[] = [];
+  const whereabouts: LearnedWhereabouts[] = [];
   if (learningOn(policy, actorId)) {
     const latest = new Map<string, BeliefRevisedPayload>();
     for (const belief of beliefs) {
@@ -482,6 +543,19 @@ export function learnedCognition(
     }
     for (const belief of latest.values()) {
       const ref = `${LEARNED_REF_PREFIX}${belief.beliefId}@${belief.revision}`;
+      if (belief.proposition.relation === "is-at") {
+        if (!isContradicted(belief) && belief.status !== "superseded")
+          whereabouts.push({
+            ref,
+            actorId: actorId as ObjectId,
+            thingId: belief.proposition.subject as ObjectId,
+            placeId: belief.proposition.object as ObjectId,
+            value: belief.confidence,
+            effectiveAt: BigInt(belief.simulationTime) as SimTimeMs,
+            seen: belief.provenance.epistemic === "direct",
+          });
+        continue;
+      }
       const made = entry(
         ref,
         "belief",
@@ -490,8 +564,7 @@ export function learnedCognition(
         belief.confidence,
         belief.simulationTime,
       );
-      if (belief.status === "contradicted" || belief.evidenceStatus === "contradicted")
-        contradicted.push(made);
+      if (isContradicted(belief)) contradicted.push(made);
       else if (
         belief.status === "active" ||
         belief.status === "weakened" ||
@@ -525,18 +598,19 @@ export function learnedCognition(
     ...(policy.learning
       ? { assumedFreshness: policy.assumedFreshness, contradicted: topEntries(contradicted) }
       : {}),
+    ...(whereabouts.length === 0 ? {} : { whereabouts: topEntries(whereabouts) }),
   };
   validateLearnedCognition(cognition);
   return cognition;
 }
 
-function byRef(left: LearnedEntry, right: LearnedEntry): number {
+function byRef(left: { readonly ref: string }, right: { readonly ref: string }): number {
   return left.ref < right.ref ? -1 : left.ref > right.ref ? 1 : 0;
 }
 
 // A decision keeps at most MAX_SCRIPTED_ENTRIES, highest value then ref (score.ts), so the
 // record keeps the same top entries: no decision can read past them, and the record stays bounded.
-function topEntries(entries: LearnedEntry[]): LearnedEntry[] {
+function topEntries<T extends { readonly ref: string; readonly value: number }>(entries: T[]): T[] {
   return entries
     .sort((left, right) =>
       left.value !== right.value ? right.value - left.value : byRef(left, right),

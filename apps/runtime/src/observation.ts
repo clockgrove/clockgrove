@@ -154,8 +154,10 @@ function sensoryState(state: WorldState, { entities, publicIds }: SensoryProject
   return {
     ...state,
     entities: entities.map((entity) => {
-      const action = entity.selectedAction;
-      if (!action?.targetObjectId) return entity;
+      if (entity.selectedAction === undefined) return entity;
+      // What the choice was about, and the belief behind it, stay the character's own.
+      const { thingId: _thing, beliefRef: _belief, ...action } = entity.selectedAction;
+      if (!action.targetObjectId) return { ...entity, selectedAction: action };
       const targetObjectId = publicIds.get(action.targetObjectId);
       return {
         ...entity,
@@ -459,6 +461,8 @@ export function feedSentence(
         const { kind: actionKind, targetObjectId } = action as Record<string, unknown>;
         if (typeof actionKind !== "string" || actionKind === "") return undefined;
         const at = typeof targetObjectId === "string" ? ` at ${nameOf(targetObjectId)}` : "";
+        const about = BELIEF_ACT_CHOICES[actionKind];
+        if (about !== undefined) return `${who} ${about}${at}.`;
         return actionKind.startsWith("seek-") && actionKind.length > 5
           ? `${who} is looking for ${actionKind.slice(5).replaceAll("-", " ")}${at}.`
           : `${who} chose to ${actionKind.replaceAll("-", " ")}${at}.`;
@@ -535,6 +539,13 @@ export function feedSentence(
         return named("childId") === undefined || named("gestatingParentId") === undefined
           ? undefined
           : `${named("childId")} was born to ${named("gestatingParentId")}.`;
+      case "belief.acted": {
+        const doer = named("actorId");
+        const did = BELIEF_ACT_OUTCOMES[`${str("act")}:${str("outcome")}`];
+        return doer === undefined || who === undefined || did === undefined
+          ? undefined
+          : `${doer} ${did} ${who}${named("placeId") === undefined ? "" : ` at ${named("placeId")}`}.`;
+      }
       case "lifecycle.died":
         return who === undefined ? undefined : `${who} died.`;
       case "lifecycle.conceived":
@@ -900,6 +911,24 @@ export class DayFeedRefusedError extends Error {
     super(code);
   }
 }
+
+/** A choice made on a belief, which does not say what the thing is. */
+const BELIEF_ACT_CHOICES: Readonly<Record<string, string>> = {
+  "look-for": "chose to look for something",
+  "take-thing": "chose to fetch something",
+  "put-thing": "chose to put something down",
+};
+
+const BELIEF_ACT_OUTCOMES: Readonly<Record<string, string>> = {
+  "look-for:found": "looked for and found",
+  "look-for:missing": "looked for and did not find",
+  "take-thing:taken": "took",
+  "take-thing:missing": "went to take and did not find",
+  "take-thing:refused": "could not take",
+  "put-thing:put": "put down",
+  "put-thing:missing": "no longer had",
+  "put-thing:refused": "could not put down",
+};
 
 const SOCIAL_SUMMARY_SENTENCES: Readonly<Record<string, string>> = {
   "relationship.authored": "A relationship was authored.",

@@ -664,7 +664,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.command.type === "object.create" ||
             request.command.type === "world.space.move" ||
             request.command.type.startsWith("world.component.") ||
-            request.command.type.startsWith("world.entity.")
+            request.command.type.startsWith("world.entity.") ||
+            learning?.possessions
           ) {
             visitor = {
               holdings: {

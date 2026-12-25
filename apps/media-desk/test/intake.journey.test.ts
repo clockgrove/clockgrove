@@ -311,8 +311,8 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     await later(400);
     const [late] = [...items.keys()];
     expect(late).toBeDefined();
-    // Nothing unfinished can be linked, even on the world's word.
-    expect(await desk.link(await set.worldRequest("link", String(late)))).toBeUndefined();
+    // Nothing unfinished can be sent, even on the world's word.
+    expect(await desk.file(await set.worldRequest("file", String(late)))).toBe("not-found");
     // A sweep leaves what is younger than the deadline; the next one, later, erases it.
     await desk.sweep();
     await desk.settled();
@@ -344,7 +344,7 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     while (!passed) await later(10);
     const [held] = [...set.items.keys()];
     expect(set.items.get(String(held))?.finished).toBe(false);
-    expect(await desk.link(await set.worldRequest("link", String(held)))).toBeUndefined();
+    expect(await desk.file(await set.worldRequest("file", String(held)))).toBe("not-found");
     expect(await answering).toEqual(refused("timeout"));
     await desk.settled();
     expect(set.items.size).toBe(0);
@@ -516,7 +516,7 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
       });
     const iat = Math.floor(Date.now() / 1000);
     const token = await new SignJWT({ item: "item-1" })
-      .setProtectedHeader({ alg: "EdDSA", typ: "media-link+jwt" })
+      .setProtectedHeader({ alg: "EdDSA", typ: "media-file+jwt" })
       .setIssuer("wickerfold")
       .setAudience("clockgrove-media-desk")
       .setSubject("player-7")
@@ -524,10 +524,10 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
       .setExpirationTime(iat + 300)
       .setJti(crypto.randomUUID())
       .sign(world.privateKey);
-    await expect((await book()).verifyWorldRequest(token, "link")).resolves.toMatchObject({
+    await expect((await book()).verifyWorldRequest(token, "file")).resolves.toMatchObject({
       item: "item-1",
     });
-    await expect((await book()).verifyWorldRequest(token, "link")).rejects.toThrow("already used");
+    await expect((await book()).verifyWorldRequest(token, "file")).rejects.toThrow("already used");
   });
 
   it("never keeps a finish that commits after its rollback erase confirmed the id gone", async () => {
@@ -551,12 +551,12 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     const [id] = [...items.keys()];
     expect(id).toBeUndefined();
     await later(400);
-    // The finish is a conditional commit: nothing was held, so nothing is kept or linkable.
+    // The finish is a conditional commit: nothing was held, so nothing is kept or sendable.
     expect(items.size).toBe(0);
     void desk.close().catch(noop);
   });
 
-  it("leaves a finished item a stale listing still shows as held, and its link works", async () => {
+  it("leaves a finished item a stale listing still shows as held, and its file is sent", async () => {
     let clock = Date.now();
     const { keeper, items } = memoryKeeper(() => clock);
     let stale: { id: string; at: number }[] = [];
@@ -565,8 +565,8 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
       now: () => clock,
       keeper: {
         ...keeper,
-        keep: async (id, kind, bytes) => {
-          const kept = await keeper.keep(id, kind, bytes);
+        keep: async (id, kind, bytes, origin) => {
+          const kept = await keeper.keep(id, kind, bytes, origin);
           // The store's listing is taken while the item is still held.
           stale = (await keeper.list()).map((entry) => ({ ...entry }));
           return kept;
@@ -585,8 +585,8 @@ describe("an admission is single-use, bounded and leaves nothing behind", () => 
     await desk.sweep();
     await desk.settled();
     expect(items.get(item)?.finished).toBe(true);
-    expect(await desk.link(await set.worldRequest("link", item))).toMatchObject({
-      url: expect.stringContaining(item),
+    expect(await desk.file(await set.worldRequest("file", item))).toMatchObject({
+      contentType: "audio/mp4",
     });
     void desk.close().catch(noop);
   });

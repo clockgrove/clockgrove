@@ -1,6 +1,11 @@
 import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
 import { MAX_RUN_SEARCH_PAGE, type PrincipalId, RUN_STATUSES } from "@clockgrove/contracts";
-import { fromJsonSchema, type JsonSchemaType, McpServer } from "@modelcontextprotocol/server";
+import {
+  fromJsonSchema,
+  type JsonSchemaType,
+  McpServer,
+  type ServerExtension,
+} from "@modelcontextprotocol/server";
 import {
   EVENTS_LIST_METHOD,
   EVENTS_POLL_METHOD,
@@ -408,6 +413,8 @@ export async function answerStatelessMcp(
     readonly instructions: string;
     readonly poll?: boolean;
     readonly webhook?: true | ((request: Request) => Promise<Response>);
+    /** Serves the world's MCP Apps; only with it are the resource methods answered. */
+    readonly apps?: ServerExtension | undefined;
     readonly events?: (visitorEvent: boolean) => EventsExtension;
   },
 ): Promise<Response> {
@@ -448,6 +455,7 @@ export async function answerStatelessMcp(
         "tools/call",
         "ping",
         ...eventMethods,
+        ...(info.apps ? ["resources/list", "resources/templates/list", "resources/read"] : []),
       ].includes(String(input.method))
     )
       return refusal(400, "method_refused");
@@ -463,8 +471,11 @@ export async function answerStatelessMcp(
           { name: info.name, version: "1.0.0" },
           {
             instructions: info.instructions,
-            ...(events && {
-              extensions: [events(visitorEvent)],
+            ...((events || info.apps) && {
+              extensions: [
+                ...(events ? [events(visitorEvent)] : []),
+                ...(info.apps ? [info.apps] : []),
+              ],
             }),
           },
         );

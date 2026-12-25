@@ -16,6 +16,7 @@ import {
   refusedMovement,
   replayMobility,
 } from "../mobility.js";
+import { offer } from "../offers.js";
 import { holdsOnly } from "../reading.js";
 import { witnessedVisit } from "../transitions.js";
 
@@ -82,6 +83,24 @@ export const movingFamily: VisitorFamily<"moving"> = {
         context && { ...context, personaId },
       );
   },
+  offers: ({ exits }) => [
+    ...exits.map(({ name, description }) =>
+      offer(
+        { kind: "move", exit: name },
+        `take the way called ${name}, ${description}`,
+        VISITOR_MOVE,
+        {
+          exit: name,
+        },
+      ),
+    ),
+    offer(
+      { kind: "leave" },
+      "leave this whole world and stop playing in it, which is never just going out of this room",
+      VISITOR_LEAVE,
+      {},
+    ),
+  ],
   reads({ type, payload }, { policy, anchor, personaId, world }) {
     if (type !== VISITOR_MOVE || anchor === undefined) return {};
     // The rooms visitors build have exits too.
