@@ -1,0 +1,27 @@
+{
+  "name": "invite_to_world",
+  "description": "Get a new invitation to the world you started, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Anyone who has its words may enter.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "play",
+          "watch"
+        ]
+      }
+    },
+    "required": [
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

@@ -148,7 +148,8 @@ BEGIN
         SELECT coalesce(max(turn) FILTER (WHERE row_key <> v_key), 0), max(turn) FILTER (WHERE row_key = v_key)
           INTO v_turn, v_known FROM pg_temp.bodies WHERE persona = v_event.persona;
         INSERT INTO pg_temp.bodies VALUES (v_key, v_event.principal_id, v_event.membership, v_event.persona,
-            v_event.payload->>'spaceId', v_event.event_id, v_turn + 1, '[]', '[]')
+            CASE WHEN v_event.payload->>'kind' <> 'left' THEN v_event.payload->>'spaceId' END,
+            v_event.event_id, v_turn + 1, '[]', '[]')
           ON CONFLICT (row_key) DO UPDATE SET space = excluded.space, placed_by = excluded.placed_by,
             turn = greatest(v_known, excluded.turn);
         IF v_event.payload->>'kind' = 'moved' THEN
@@ -196,8 +197,10 @@ BEGIN
        AND held.row_key IN (SELECT thing FROM pg_temp.changed WHERE value IS NOT NULL);
     INSERT INTO clockgrove.partition_state_rows
       SELECT v_stored.tenant_id, v_stored.timeline_id, v_stored.partition_id, 'visitor', row_key,
-             pg_temp.with_member(pg_temp.with_member(pg_temp.with_member(pg_temp.strings('personaId', persona,
-               'placedBy', placed_by, 'principalId', principal, 'spaceId', space, 'worldMembershipId', membership),
+             pg_temp.with_member(pg_temp.with_member(pg_temp.with_member(pg_temp.with_member(pg_temp.strings(
+               'personaId', persona, 'placedBy', placed_by, 'principalId', principal, 'worldMembershipId', membership),
+               -- Who left the world is nowhere until they join again.
+               'spaceId', CASE WHEN space IS NULL THEN '["null"]' ELSE jsonb_build_array('string', space) END),
                'turn', jsonb_build_array('integer', turn::text)), 'discoveries', jsonb_build_array('array', finds)),
                'crossings', jsonb_build_array('array', crossed))
         FROM pg_temp.bodies;
@@ -257,6 +260,7 @@ BEGIN
         'asset.bound',
         'asset.rebound',
         'asset.unbound',
+        'belief.acted',
         'boundary.departed',
         'boundary.returned',
         'comfort.changed',

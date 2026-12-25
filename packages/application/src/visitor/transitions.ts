@@ -10,6 +10,12 @@ type WitnessedVisit = VisitorTransition & {
 };
 
 export function witnessedVisit(transition: VisitorTransition, state: WorldState): WitnessedVisit {
+  if (transition.kind === "left")
+    return {
+      ...transition,
+      arrivals: [],
+      departures: visitorWitnesses(state, transition.spaceId).arrivals,
+    };
   return {
     ...transition,
     ...visitorWitnesses(
@@ -50,6 +56,8 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
   const departures = witnessIds(payload.departures);
   if (payload.kind === "joined" && departures.length === 0)
     return { kind: "joined", spaceId, arrivals, departures };
+  if (payload.kind === "left" && arrivals.length === 0 && Object.keys(payload).length === 4)
+    return { kind: "left", spaceId, arrivals, departures };
   if (
     payload.kind === "moved" &&
     "exit" in payload &&

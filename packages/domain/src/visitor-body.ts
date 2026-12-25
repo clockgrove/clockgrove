@@ -34,8 +34,9 @@ export interface VisitorCrossing {
  * may show it.
  */
 export interface VisitorBody extends VisitorIdentity {
-  readonly spaceId: SpaceId;
-  /** The event that last placed them; the journal is asked by it whether they may still visit. */
+  /** Null once they left the world, until they join again. */
+  readonly spaceId: SpaceId | null;
+  /** The event that last placed them, or said they left; the journal is asked by it whether they may still visit. */
   readonly placedBy: EventId;
   /** Among bodies of one persona, the highest is the one that moved last. */
   readonly turn: number;
@@ -56,7 +57,7 @@ const visitorBodySchema = z.strictObject({
   principalId: id,
   worldMembershipId: id,
   personaId: id,
-  spaceId: id,
+  spaceId: id.nullable(),
   placedBy: id,
   turn: z.number().int().positive(),
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),

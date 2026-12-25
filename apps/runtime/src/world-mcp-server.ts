@@ -1,5 +1,11 @@
+import { WORLD_ENTRIES } from "@clockgrove/application";
 import { MAX_RUN_SEARCH_PAGE, type PrincipalId, RUN_STATUSES } from "@clockgrove/contracts";
-import { fromJsonSchema, type JsonSchemaType, McpServer } from "@modelcontextprotocol/server";
+import {
+  fromJsonSchema,
+  type JsonSchemaType,
+  McpServer,
+  type ServerExtension,
+} from "@modelcontextprotocol/server";
 import {
   EVENTS_LIST_METHOD,
   EVENTS_POLL_METHOD,
@@ -195,6 +201,29 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
   }),
   changeset_prepare: envelope(operationScope),
   changeset_apply: envelope(operationScope),
+  world_start: envelope(
+    {
+      ...scoped,
+      key: { type: "string", minLength: 1, maxLength: 256 },
+      entry: { type: "string", enum: [...WORLD_ENTRIES] },
+    },
+    [...Object.keys(scoped), "key"],
+  ),
+  world_enter: envelope({ ...scoped, invitation: id, privateWorldId: id }, Object.keys(scoped)),
+  world_invite: envelope(
+    { ...scoped, kind: { type: "string", enum: ["play", "watch"] } },
+    Object.keys(scoped),
+  ),
+};
+const operationDescriptions: Partial<Record<WorldMcpOperationTool, string>> = {
+  changeset_prepare: "Placeholder: unavailable until Wave 7; always refuses without mutation.",
+  changeset_apply: "Placeholder: unavailable until Wave 7; always refuses without mutation.",
+  world_start:
+    "Start a world of your own from the pack of the town the scope names. The same key answers the same world. The answer's `world` is its scope for every other tool, and `invitation` lets others in to play.",
+  world_enter:
+    "Enter a private world by its invitation, or by privateWorldId when it is yours, open to anyone, or one you were let into. The scope names the town.",
+  world_invite:
+    "Make a new invitation to the private world the scope names, to play or only to watch, in place of the last of that kind.",
 };
 function refusal(status: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status });
@@ -311,11 +340,10 @@ export async function handleWorldMcpRequest(
           name,
           {
             inputSchema: fromJsonSchema(operationSchemas[name]),
-            annotations: { readOnlyHint: name !== "runtime_action" },
-            ...((name === "changeset_prepare" || name === "changeset_apply") && {
-              description:
-                "Placeholder: unavailable until Wave 7; always refuses without mutation.",
-            }),
+            annotations: {
+              readOnlyHint: name !== "runtime_action" && !name.startsWith("world_"),
+            },
+            ...(operationDescriptions[name] && { description: operationDescriptions[name] }),
           },
           async (args) => {
             const result = await operateWorldMcpTool(
@@ -384,6 +412,8 @@ export async function answerStatelessMcp(
     readonly instructions: string;
     readonly poll?: boolean;
     readonly webhook?: true | ((request: Request) => Promise<Response>);
+    /** Serves the world's MCP Apps; only with it are the resource methods answered. */
+    readonly apps?: ServerExtension | undefined;
     readonly events?: (visitorEvent: boolean) => EventsExtension;
   },
 ): Promise<Response> {
@@ -424,6 +454,7 @@ export async function answerStatelessMcp(
         "tools/call",
         "ping",
         ...eventMethods,
+        ...(info.apps ? ["resources/list", "resources/templates/list", "resources/read"] : []),
       ].includes(String(input.method))
     )
       return refusal(400, "method_refused");
@@ -439,8 +470,11 @@ export async function answerStatelessMcp(
           { name: info.name, version: "1.0.0" },
           {
             instructions: info.instructions,
-            ...(events && {
-              extensions: [events(visitorEvent)],
+            ...((events || info.apps) && {
+              extensions: [
+                ...(events ? [events(visitorEvent)] : []),
+                ...(info.apps ? [info.apps] : []),
+              ],
             }),
           },
         );

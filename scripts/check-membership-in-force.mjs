@@ -65,6 +65,10 @@ export const ALLOWED = new Map([
     "Guest admission (issue 1761) inserts a guest's own memberships with ON CONFLICT DO NOTHING, so a membership the guest already holds, revoked or banned included, is never re-granted. It reads no row.",
   ],
   [
+    "clockgrove.copy_town_membership(text,text,text,text):world_memberships",
+    "Entering a private world (issue 2165) inserts a person's own town memberships, themselves read through the rule, with ON CONFLICT DO NOTHING, so a membership they already hold there, revoked or banned included, is never re-granted.",
+  ],
+  [
     "clockgrove.retire_physical_branch(text,text,text):world_memberships",
     "Branch retirement deletes the retired branch's own membership rows. It admits no one: only the world's registered system principal may call it.",
   ],
@@ -127,6 +131,14 @@ export const PINNED = new Map([
   [
     "ad67569c57cf7b1cb0f43076072d62e9",
     "clockgrove.invalidate_retrieval_cache(): evicts the written row's world from the retrieval cache; it reads only tenant_id and world_id of OLD and NEW, and returns NULL.",
+  ],
+  [
+    "a689f055c6a973b7c7e822c1951fac1e",
+    "The deferred constraint trigger membership_ends_news: AFTER DELETE OR UPDATE, executing forget_member_news at commit.",
+  ],
+  [
+    "8acc3abea1b8dedaa13a2e2412a196fc",
+    "clockgrove.forget_member_news(): deletes the news agreement of a member with no membership left in force, by the rule (issue 2210); it reads only the scope and principal of OLD, and returns NULL.",
   ],
 ]);
 

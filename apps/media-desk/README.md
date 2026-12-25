@@ -21,7 +21,7 @@ its container image (`Dockerfile`) runs the same command, and a world's own depl
 ([running a world's desk](../../docs/runbooks/media-desk-deploy.md)). Drawn pictures, uploads and making are
 turned on separately in `MEDIA_DESK_PARTS`, and each asks only for the keys, storage and budget it
 uses: drawn pictures alone need no provider, store or budget. Uploads keep files through GroveStore
-in two stores in the owner's bucket: a holding store and a kept store that can share links. The
+in two stores in the owner's bucket: a holding store and a kept store. The
 settings, and how keeping works, are in [the contract document](docs/media-desk.md#running-the-desk).
 
 ## Licences and patents
@@ -32,8 +32,7 @@ before running it as a service.
 
 ## Subsystem contracts
 
-- [Media desk](docs/media-desk.md): tickets, order of checks, refusals, policy by mode, cleaning,
-  words checks, ports, adapters, HTTP routes and pictures drawn from a world's look file.
+The contract is in [docs](docs/).
 
 ## Checks
 

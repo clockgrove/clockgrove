@@ -3,6 +3,7 @@ import {
   decodeOpaqueId,
   type EventId,
   type ObjectId,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import {
   DomainValidationError,
@@ -18,6 +19,7 @@ import {
   recordFlame,
   recordHolder,
   sensesOf,
+  standingIn,
   visitorsOf,
   type WorldVisitors,
 } from "@clockgrove/kernel";
@@ -50,7 +52,7 @@ function recorded(apply: () => WorldState): WorldState {
   }
 }
 
-/** `VisitorTransition`: the visitor stands where they joined, or where the exit led. */
+/** `VisitorTransition`: the visitor stands where they joined or the exit led, or left the world. */
 export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
   recorded(() =>
     placeBody(
@@ -86,17 +88,32 @@ export function heldHere(held: readonly Possession[], brought: Brought): readonl
   return held.filter(({ objectId }) => !isBroughtObjectId(objectId) || kept.has(objectId));
 }
 
+/** A visitor whose view is taken. One invited only to watch never joins, and sees from `watchesFrom`. */
+export interface VisitorLooker extends VisitorIdentity {
+  readonly watchesFrom?: SpaceId;
+}
+
+/** Where a visitor sees from, null when they are nowhere in the world, and what they know of it. */
+export function visitorStanding(visitors: WorldVisitors, visitor: VisitorLooker) {
+  const body = visitors.body(visitor);
+  return {
+    body,
+    anchor: standingIn(body) ?? visitor.watchesFrom ?? null,
+    senses: sensesOf(visitors, visitor),
+  };
+}
+
 /**
  * What the world's state says of a visitor and what is around them: where they are, what they know,
  * who else stands in their room, and who holds the things of `state` or anything the visitor has.
  */
 export function visitorView(
   state: WorldState,
-  visitor: VisitorIdentity,
+  visitor: VisitorLooker,
   brought: Brought,
   visitors: WorldVisitors = visitorsOf(state),
 ) {
-  const body = visitors.body(visitor);
+  const standing = visitorStanding(visitors, visitor);
   const held = new Map(
     [...visitorsOf(state).held(), ...visitors.heldBy([visitor.personaId])].map((one) => [
       one.objectId,
@@ -104,12 +121,13 @@ export function visitorView(
     ]),
   );
   return {
-    body,
-    senses: sensesOf(visitors, visitor),
+    ...standing,
     beside:
-      body === undefined
+      standing.anchor === null
         ? []
-        : visitors.standing(body.spaceId).filter(({ personaId }) => personaId !== body.personaId),
+        : visitors
+            .standing(standing.anchor)
+            .filter(({ personaId }) => personaId !== visitor.personaId),
     possessions: heldHere(
       [...held.values()].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)),
       brought,

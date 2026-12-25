@@ -15,6 +15,14 @@ import { decodeAttributionEnvelope, PERCEPTION_MODALITIES } from "@clockgrove/co
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import {
+  applyBeliefAct,
+  type BeliefActEventData,
+  type BeliefActKind,
+  beliefActDisagreement,
+  isBeliefAct,
+  releaseHeld,
+} from "./belief-acts.js";
+import {
   type BoundaryExchange,
   type BoundaryExchangeEventData,
   type BoundaryExchangeState,
@@ -111,6 +119,8 @@ import {
 } from "./plots.js";
 import {
   type PromiseEventData,
+  samePromise,
+  taskDone,
   validateWorldPromise,
   validateWorldPromises,
   type WorldPromise,
@@ -249,8 +259,13 @@ export interface RoutineAction {
     | "play"
     | "investigate"
     | "leave-den"
-    | "return-den";
+    | "return-den"
+    | BeliefActKind;
   readonly targetObjectId?: ObjectId;
+  /** Exactly with a belief act: the thing it is done to. The target is the place. */
+  readonly thingId?: ObjectId;
+  /** Exactly with a belief act: the belief revision that led to it. */
+  readonly beliefRef?: string;
 }
 
 export const useConditionSchema = z
@@ -264,9 +279,16 @@ export const useConditionSchema = z
     broken: z.literal(true).optional(),
     opened: z.literal(true).optional(),
     consumed: z.literal(true).optional(),
+    /** The lead this body is on, held by whoever holds that thing. */
+    lead: z.string().min(1).optional(),
+    /** Its wound is bound; a deeper one undoes it. */
+    bound: z.literal(true).optional(),
   })
-  .refine(({ mark, broken, opened, consumed, damageEventId }) =>
-    Boolean(mark || broken || ((opened || consumed) && damageEventId === undefined)),
+  .refine(({ mark, broken, opened, consumed, lead, bound, damageEventId }) =>
+    Boolean(
+      (!bound || mark) &&
+        (mark || broken || ((opened || consumed || lead) && damageEventId === undefined)),
+    ),
   )
   .readonly();
 
@@ -451,6 +473,8 @@ export type WorldEvent = WorldEventScope &
                 recipientId: string;
                 subjectId: string;
                 relation: BeliefRelation;
+                /** Exactly with `is-at`: where the subject is said to be. */
+                placeId?: string;
               }>;
             }>
           | Readonly<{
@@ -459,6 +483,7 @@ export type WorldEvent = WorldEventScope &
                 recipientId: string;
                 subjectId: string;
                 relation: BeliefRelation;
+                placeId?: string;
                 topic: string;
                 learningGoal: string;
                 evidence: readonly string[];
@@ -507,6 +532,7 @@ export type WorldEvent = WorldEventScope &
           | EcologyEventData
           | WellbeingEventData
           | UtilityEventData
+          | BeliefActEventData
           | LifecycleEventData
         ))
     | (Readonly<{ schemaVersion: 2 }> & RoutineSelectedData)
@@ -1247,12 +1273,14 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       validateWorldPromises([event.payload]);
       if (
         event.payload.createdAt !== event.simulationTime ||
-        event.attribution.effectiveActorId !== event.payload.promisorId ||
+        // A visitor's own act records what a character promised to do for them.
+        (event.payload.task === undefined &&
+          event.attribution.effectiveActorId !== event.payload.promisorId) ||
         state.promises?.some((p) => p.promiseId === event.payload.promiseId)
       )
         throw new DomainValidationError("event.payload", "invalid promise creation");
       requireEntity(state, event.payload.promisorId);
-      requireEntity(state, event.payload.recipientId);
+      if (event.payload.task === undefined) requireEntity(state, event.payload.recipientId);
       return createWorldState({
         ...advanced,
         promises: [...(state.promises ?? []), event.payload].sort((a, b) =>
@@ -1266,10 +1294,9 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
       const promise = state.promises?.find((p) => p.promiseId === event.payload.promiseId);
       if (
         promise === undefined ||
-        Object.keys(promise).some(
-          (key) => promise[key as keyof WorldPromise] !== event.payload[key as keyof WorldPromise],
-        ) ||
-        (event.type === "social.promise-expired"
+        !samePromise(promise, event.payload) ||
+        (event.type === "social.promise-expired" ||
+        (event.type === "social.promise-kept" && promise.task !== undefined)
           ? event.simulationTime !== promise.deadline
           : event.simulationTime >= promise.deadline ||
             event.attribution.effectiveActorId !== promise.promisorId)
@@ -1278,8 +1305,14 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
           "event.payload",
           "promise outcome requires its pending commitment",
         );
+      const { task } = promise;
+      const gone =
+        task && event.type === "social.promise-kept" ? taskDone(state, promise) : state.entities;
+      if (gone === undefined)
+        throw new DomainValidationError("event.payload.task", "the promised act is not possible");
       return createWorldState({
         ...advanced,
+        entities: gone,
         promises: state.promises!.filter((p) => p !== promise),
       });
     }
@@ -1727,6 +1760,15 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         ...withEcology(
           settleArrivals(state.ecology, state.entities, retired, event.simulationTime),
         ),
+      });
+    }
+    case "belief.acted": {
+      const wrong = beliefActDisagreement(state.entities, event.payload);
+      if (wrong !== undefined)
+        throw new DomainValidationError(`event.${wrong}`, "the act does not fit the world");
+      return createWorldState({
+        ...advanced,
+        entities: applyBeliefAct(state.entities, event.payload),
       });
     }
     case "containment.put":
@@ -2447,7 +2489,7 @@ export function applyLifecycleDeath(
   requireBasisPoints(payload.health, "event.health");
   return createWorldState({
     ...state,
-    entities: state.entities.map((candidate) =>
+    entities: releaseHeld(state.entities, entity).map((candidate) =>
       candidate === entity ? { ...candidate, lifecycle: { status: "dead" as const } } : candidate,
     ),
     lifecycle: {
@@ -2583,6 +2625,10 @@ function requireShelter(state: WorldState, entity: WorldEntity, objectId: Object
 function validateAction(state: WorldState, entity: WorldEntity, action: RoutineAction): void {
   if (entity.needs === undefined)
     throw new DomainValidationError("action", "routine decisions require a needs component");
+  const onBelief = isBeliefAct(action.kind);
+  for (const field of ["thingId", "beliefRef"] as const)
+    if ((action[field] !== undefined) !== onBelief)
+      throw new DomainValidationError(`action.${field}`, "belongs exactly to an act on a belief");
   if (action.kind === "seek-shelter" || action.kind === "return-den") {
     if (action.targetObjectId === undefined)
       throw new DomainValidationError("action.targetObjectId", "shelter intent requires a target");
@@ -2599,6 +2645,21 @@ function validateAction(state: WorldState, entity: WorldEntity, action: RoutineA
           `${action.kind} must reference a ${action.kind === "seek-water" ? "water" : "food"} holder`,
         );
     }
+  } else if (onBelief) {
+    requireName(action.beliefRef!, "action.beliefRef");
+    const place = requireEntity(state, action.targetObjectId ?? action.thingId!);
+    if (
+      place.objectId === action.thingId ||
+      place.objectId === entity.objectId ||
+      place.needs !== undefined ||
+      place.spaceId !== entity.spaceId ||
+      place.pose.frameId !== entity.pose.frameId ||
+      place.pose.frameVersion !== entity.pose.frameVersion
+    )
+      throw new DomainValidationError(
+        "action.targetObjectId",
+        "an act on a belief needs a place, apart from the thing, in the same frame",
+      );
   } else if (action.kind === "investigate" || action.kind === "leave-den") {
     if (action.targetObjectId === undefined)
       throw new DomainValidationError(

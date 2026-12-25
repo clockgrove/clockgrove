@@ -514,7 +514,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         } else if (request.command.type === MEDIA_WITHDRAWAL)
           admitted = await lockedGoneThing(this.client, place, request.command.payload);
         const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
-        const holds = readsPossessions(request.command.type);
+        const holds = readsPossessions(request.command.type) || learning?.possessions;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);

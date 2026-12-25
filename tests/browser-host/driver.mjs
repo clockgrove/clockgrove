@@ -5,6 +5,7 @@ import {
   createSimulatorPackPorts,
   decodeResource,
   loopbackTransport,
+  referencedBundle,
   runScenario,
   SceneProjectionClient,
   seedGenesis,
@@ -105,7 +106,7 @@ function divergence(differing, run, expected, ranges, answers) {
   };
 }
 // Top-level bundle fields that record the runs' results; the others are fixed at setup.
-const RESULT_FIELDS = new Set(["assertions", "equivalences", "replayVerified", "bundleHash"]);
+const RESULT_FIELDS = new Set(["assertions", "equivalences", "replayVerified"]);
 async function inputOf(fixture) {
   const source = {
     manifest: decodeResource(Uint8Array.from(fixture.manifest), "manifest.json"),
@@ -231,7 +232,7 @@ export async function qualify(fixture, browser) {
       client?.disconnect();
     }
   }
-  // The golden is the whole bundle's reference (packages/simulator/docs/conformance.md): the page
+  // The golden is the reference of the bundle without the engine's list (packages/simulator/docs/conformance.md): the page
   // generates the complete bundle, whose runs must be the host's runs byte for byte.
   const label = `${browser}/${fixture.id}/bundle`;
   const ran = await runScenario(
@@ -240,8 +241,11 @@ export async function qualify(fixture, browser) {
   );
   if (!ran.ok) throw new Error(`${label}/setup: ${JSON.stringify(ran.error)}`);
   const reference = fixture.reference;
-  const top = recordOf(nodeOf(ran.value.bytes));
+  const referenced = canonicalBytes(referencedBundle(ran.value.bundle));
+  const top = recordOf(nodeOf(referenced));
   try {
+    const { bundleHash, ...unhashed } = ran.value.bundle;
+    equal(sha256Hex(canonicalBytes(unhashed)), bundleHash, "bundleHash", AFTER_LAST_STEP);
     const fields = Object.fromEntries(
       [...top].filter(([key]) => key !== "runs").map(([key, value]) => [key, hashNode(value)]),
     );
@@ -263,17 +267,17 @@ export async function qualify(fixture, browser) {
     for (const [index, plan] of plans.entries())
       if (JSON.stringify(bundleRuns[index]) !== hostRuns.get(plan.name))
         throw new Mismatch(AFTER_LAST_STEP, `bundle run ${plan.name} differs from the host's run`);
-    for (const key of ["bundleHash", "pack", "artifact"])
+    for (const key of ["pack", "artifact"])
       equal(
         sortedJson(plainOf(top.get(key))),
         sortedJson(reference[key]),
         `golden ${key}`,
-        key === "bundleHash" ? AFTER_LAST_STEP : "setup",
+        "setup",
       );
-    equal(ran.value.bytes.length, reference.size, "bundle size", AFTER_LAST_STEP);
-    const bundleSha256 = sha256Hex(ran.value.bytes);
-    equal(bundleSha256, reference.sha256, "whole-bundle sha256", AFTER_LAST_STEP);
-    for (const record of records) record.bundleSha256 = bundleSha256;
+    equal(referenced.length, reference.size, "output size", AFTER_LAST_STEP);
+    const outputSha256 = sha256Hex(referenced);
+    equal(outputSha256, reference.sha256, "output sha256", AFTER_LAST_STEP);
+    for (const record of records) record.outputSha256 = outputSha256;
   } catch (error) {
     throw new Error(`${label}/${error.where ?? AFTER_LAST_STEP}: ${error.message}`);
   }

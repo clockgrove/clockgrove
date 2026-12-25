@@ -297,7 +297,11 @@ function perVisitorReplay(journal: readonly Recorded[], through: bigint) {
     ),
     burning: sorted([...flames].flatMap(([id, burning]) => (burning ? [id] : []))),
     visitors: crowd.map((one) => ({
-      spaceId: visits(one).at(-1)?.spaceId ?? null,
+      // Who left is nowhere, and still knows what they found and the ways they went.
+      spaceId: visits(one)
+        .slice(-1)
+        .map(({ kind, spaceId }) => (kind === "left" ? null : spaceId))
+        .concat(null)[0],
       discoveries: once(
         by(one).flatMap(({ type, payload }) =>
           type === "visitor.sense" && payload.kind === "discovered" ? [payload] : [],
@@ -355,6 +359,7 @@ function randomAct(pick: <T>(from: readonly T[]) => T, state: WorldState) {
     () => sense({ kind: "extinguish", target: pick(["lamp", "candle"]) }),
     () => sense({ kind: "touch" }),
     () => sense({ kind: "listen" }),
+    () => ["visitor.leave", {}, by] as const,
     () => ["visitor.use", { toolId: "hammer", targetId: "stone", use: "strike" }, by] as const,
     () => ["world.weather.set", { schemaVersion: 2, rainIntensity: pick([0, 1000]) }] as const,
   ])();
@@ -458,6 +463,7 @@ it("keeps what the per-visitor replay gave, live, replayed, loaded and branched"
     expect.arrayContaining([
       "joined",
       "moved",
+      "left",
       "pickup",
       "drop",
       "give",

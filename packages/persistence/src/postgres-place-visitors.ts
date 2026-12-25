@@ -8,6 +8,7 @@ import type {
 } from "@clockgrove/application";
 import {
   heldHere,
+  isPlaced,
   sensesOf,
   standingIn,
   usesVisitorSenses,
@@ -28,6 +29,7 @@ import {
   authorizeVisitor,
   compareListeners,
   namedPersona,
+  readsEveryone,
   visitRights,
 } from "./postgres-visitors.js";
 
@@ -82,7 +84,7 @@ export class PlaceVisitors {
     caller: PlaceCaller | undefined,
     policy: Policy | undefined,
   ): Asked {
-    const everyone = Boolean(policy?.standingSounds?.length);
+    const everyone = readsEveryone(policy, request.command.type);
     return {
       caller,
       senses: caller !== undefined && policy !== undefined && usesVisitorSenses(policy),
@@ -128,8 +130,14 @@ export class PlaceVisitors {
 
   #reached({ everyone, persona }: Asked): readonly VisitorBody[] {
     const { visitors } = this.world;
-    if (everyone) return visitors.all();
-    return persona === undefined ? [] : visitors.using(persona);
+    const named = persona === undefined ? [] : visitors.using(persona);
+    if (!everyone) return named;
+    return [...this.#placed(), ...named.filter((body) => !isPlaced(body))];
+  }
+
+  /** Every visitor who has a place now: one who left the world hears nothing and takes no room. */
+  #placed() {
+    return this.world.visitors.all().filter(isPlaced);
   }
 
   #unread(asked: Asked): VisitorBody[] {
@@ -154,7 +162,10 @@ export class PlaceVisitors {
     // A gift goes to whoever used the persona last; words need exactly one visitor using it here.
     if (named?.gift) candidates = [...candidates].sort((a, b) => b.turn - a.turn).slice(0, 1);
     const local = candidates.filter(
-      (body) => this.#authorized.get(visitorKey(body)) && body.spaceId === visitorAnchor,
+      (body) =>
+        isPlaced(body) &&
+        body.spaceId === visitorAnchor &&
+        this.#authorized.get(visitorKey(body)) === true,
     );
     const recipient = local.length === 1 ? local[0] : undefined;
     const presentRecipient = recipient && {
@@ -174,7 +185,7 @@ export class PlaceVisitors {
           ...(presentRecipient ? { presentRecipient } : {}),
         },
       },
-      reached: [...(asked.everyone ? visitors.all() : []), ...candidates].map(this.#right),
+      reached: [...(asked.everyone ? this.#placed() : []), ...candidates].map(this.#right),
     };
   }
 
@@ -186,7 +197,7 @@ export class PlaceVisitors {
         visitorSenses: sensesOf(visitors, undefined),
         visitorListeners: this.#listeners(),
       },
-      reached: visitors.all().map(this.#right),
+      reached: this.#placed().map(this.#right),
     };
   }
 
@@ -194,6 +205,7 @@ export class PlaceVisitors {
   apply(events: readonly JournalEventDraft[]): void {
     for (const event of events) {
       if (event.type === VISITOR_TRANSITION)
+        // The batch checks this visitor's right to act before it writes the event.
         this.#authorized.set(visitorKey(visitorOf(event.attribution)), true);
       if (event.type !== VISITOR_BROUGHT) continue;
       const { objectId, personaId, mediaId, mediaKind } = event.payload as Brought;
@@ -202,8 +214,7 @@ export class PlaceVisitors {
   }
 
   #listeners(): NonNullable<LockedPartitionState["visitorListeners"]> {
-    return this.world.visitors
-      .all()
+    return this.#placed()
       .filter((body) => this.#authorized.get(visitorKey(body)))
       .map(({ principalId, worldMembershipId, personaId, spaceId }) => ({
         principalId,

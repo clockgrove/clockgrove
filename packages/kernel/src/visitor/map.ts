@@ -27,6 +27,8 @@ export interface VisitorMap {
   /** The world opts into carrying ([carrying](../../docs/carrying.md)). */
   readonly carrying?: true;
   readonly entrySpaceId: string;
+  /** How many visitors may have a place at once; absent, any number. */
+  readonly maximumPlayers?: number;
   readonly spaces: readonly (Description & {
     readonly exits: readonly {
       readonly name: string;
@@ -58,6 +60,12 @@ export interface VisitorMap {
     readonly visitorUses?: readonly ObjectUse[];
     readonly irreversible?: boolean;
     readonly irreversibleUses?: readonly ObjectUse[];
+    /** A character's own rules for what visitors offer it and ask of it. */
+    readonly manner?: {
+      readonly wants?: readonly string[];
+      readonly keeps?: readonly string[];
+      readonly heeds?: readonly AskedActKind[];
+    };
     readonly media?: {
       readonly kind: "recording" | "photograph" | "film";
       readonly transcript?: string;
@@ -80,3 +88,6 @@ export interface VisitorMap {
 }
 
 export type ObjectUse = "strike" | "pry" | "open" | "consume";
+
+/** What a visitor may ask a character to do. */
+export type AskedActKind = "go" | "take" | "drop" | "give" | "use";

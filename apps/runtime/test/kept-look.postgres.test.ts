@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 12
-// test-claim: A visitor's look answered from the place its owner keeps is the look of the whole partition read from PostgreSQL, in the dark and the light, after every kind of visitor act and for each visitor, and reads no partition row; it waits for the write of the acts it shows and of no later one, never shows one whose write failed, and reads the place whole once when another writer moved it
+// test-claim: A visitor's look answered from the place its owner keeps is the look of the whole partition read from PostgreSQL, in the dark and the light, after every kind of visitor act and for each visitor and a watcher, who sees who is there, what they hold and the light they made, and reads no partition row; it waits for the write of the acts it shows and of no later one, never shows one whose write failed, and reads the place whole once when another writer moved it
 import { KeptState, LivePartition } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -20,7 +20,10 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const world = await visitorFixture(fixture, "dark-carrying");
     const { sql, submit, target, route, identity, authorization } = world;
-    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','alice');
+    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','alice'),('${target.tenantId}','watcher');
+      INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+      SELECT tenant_id,world_id,timeline_id,space_id,'watcher','watcher-member','watcher-persona','{world-guest,world-watcher}','{runtime:world-observe}',privacy_ceiling,now()
+        FROM clockgrove.world_memberships WHERE principal_id='reader';
       INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
       SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',roles,grants,privacy_ceiling,now()
         FROM clockgrove.world_memberships WHERE principal_id='reader'`);
@@ -28,6 +31,11 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       principalId: decodeOpaqueId("alice", "PrincipalId"),
       worldMembershipId: decodeOpaqueId("alice-member", "WorldMembershipId"),
       personaId: decodeOpaqueId("alice-persona", "WorldPersonaId"),
+    };
+    const watcher: Visitors["identity"] = {
+      principalId: decodeOpaqueId("watcher", "PrincipalId"),
+      worldMembershipId: decodeOpaqueId("watcher-member", "WorldMembershipId"),
+      personaId: decodeOpaqueId("watcher-persona", "WorldPersonaId"),
     };
     const { tenantId, worldId, timelineId } = target;
     const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
@@ -37,8 +45,11 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         ...scope,
         ...visitor,
         ...testPlayerCaller,
-        roles: ["member"],
-        grants: ["runtime:world-command", "runtime:world-observe"],
+        roles: visitor === watcher ? ["world-guest", "world-watcher"] : ["member"],
+        grants: [
+          ...(visitor === watcher ? [] : ["runtime:world-command"]),
+          "runtime:world-observe",
+        ],
         privacyCeiling: authorization.privacyCeiling,
         correlationId: "look",
         requestId: "look",
@@ -72,7 +83,7 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
       const carry = async (key: string, action: object, visitor = identity) =>
         submit(key, action, await revision(), visitor, undefined, undefined, journal);
-      /** Both visitors' looks from the kept place, each the look of the whole partition. */
+      /** Each visitor's look from the kept place, as the look of the whole partition. */
       const looks = async () => {
         const seen = [];
         for (const visitor of [identity, alice]) {
@@ -86,6 +97,15 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         return seen;
       };
 
+      /** A watcher's look from the kept place, as the look of the whole partition. */
+      const watched = async () => {
+        const before = whole;
+        const look = await owner.look(scope, contextOf(watcher), kept);
+        expect(whole).toBe(before);
+        expect(look).toEqual(await owner.look(scope, contextOf(watcher)));
+        return look;
+      };
+
       // The first look reads the place whole, and keeps it even though nobody has joined.
       await owner.look(scope, contextOf(identity), kept);
       expect(whole).toBe(1);
@@ -97,6 +117,7 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       });
       const [dark] = await looks();
       expect(dark).toMatchObject({ name: "Darkness", entities: [] });
+      expect(await watched()).toMatchObject({ name: "Darkness", entities: [] });
       await act("hear", sense("listen"), "visitor.sense");
       await act("alice-hears", sense("listen"), "visitor.sense", alice);
       await looks();
@@ -105,6 +126,10 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       expect(lit).not.toMatchObject({ name: "Darkness" });
       expect(lit).toHaveProperty("soundChanges.length", 1);
       const axe = "visitor-object-9";
+      const both = [{ id: identity.personaId }, { id: alice.personaId }];
+      const seen = await watched();
+      expect(seen).toMatchObject({ name: (lit as { name: string }).name, watching: true });
+      expect(seen).toMatchObject({ people: both.reverse() });
       await carry("take", { kind: "pickup", objectId: axe });
       expect((await looks())[0]).toMatchObject({ inventory: [axe] });
       await carry("give", {

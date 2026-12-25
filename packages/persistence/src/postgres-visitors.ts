@@ -5,6 +5,7 @@ import {
   decodeVisitorHearing,
   decodeVisitorSpeech,
   decodeVisitorTransition,
+  type InstalledVisitorPolicy,
   MEDIA_ITEM_ID,
   type RuntimeAuthorizationContext,
   VISITOR_WITHDRAW,
@@ -26,12 +27,14 @@ interface VisitorScope extends WorldPartitionScope {
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
   readonly worldMembershipId: WorldMembershipId;
+  /** Invited only to watch (issue 2165): their reads need the right to observe, not to act. */
+  readonly watching?: boolean;
 }
 
 type Route = WorldPartitionScope & { readonly spaceId: SpaceId };
 type Cut = { parent: string; sequence: string };
 
-async function parentCut(client: PostgreSqlClient, scope: Route, required = true) {
+export async function parentCut(client: PostgreSqlClient, scope: Route, required = true) {
   const { rows } = await client.query(
     `SELECT parent_timeline_id AS parent, head_sequence::text AS sequence
        FROM clockgrove.public_graph_fork_cut($1,$2,$3) WHERE partition_id=$4`,
@@ -44,7 +47,11 @@ async function parentCut(client: PostgreSqlClient, scope: Route, required = true
   return cut;
 }
 
-const lineage = `FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND partition_id=$4
+/** The right a visitor's reads need: a watcher holds only the right to observe. */
+const readGrant = (scope: VisitorScope) =>
+  scope.watching ? "runtime:world-observe" : "runtime:world-command";
+
+export const lineage = `FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND partition_id=$4
       AND space_id=$5 AND (timeline_id=$3 OR (timeline_id=$6 AND partition_sequence<=$7))`;
 
 const speakerHistory = `SELECT partition_sequence::text AS sequence, payload, payload_hash AS "payloadHash" ${lineage}
@@ -78,7 +85,7 @@ export async function authorizeVisitor(
   const values = visitorValues(scope);
   const result = await client.query(
     `SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9)`,
-    [...values, roles ?? null, visitorCommandGrant(type)],
+    [...values, roles ?? null, scope.watching ? readGrant(scope) : visitorCommandGrant(type)],
   );
   if (result.rows.length !== 1)
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
@@ -96,6 +103,9 @@ export async function authorizeVisitor(
 export function compareIds(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
+
+export const heldObject =
+  "coalesce(events.payload#>>'{action,objectId}',events.payload->>'objectId')";
 
 /**
  * Nothing withdrawn from this timeline, or from the one it branched from, is held or shown, at any
@@ -204,6 +214,27 @@ export async function readBringingItem(
   );
   const row = rows[0] as { kind: "photo" | "sound"; wordsSha256: string } | undefined;
   return row && { item, kind: row.kind, wordsSha256: row.wordsSha256 };
+}
+
+/** The most recently passed items a player's words may bring in. */
+const PASSED_LIMIT = 8;
+
+/** The photos and recordings the caller passed at the media desk and can still bring, newest first. */
+export function passedAtDesk(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  { tenantId, worldId }: Pick<Route, "tenantId" | "worldId">,
+): Promise<readonly { readonly item: string; readonly kind: "photo" | "sound" }[]> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      `SELECT item_id AS item,kind FROM clockgrove.media_desk_items
+        WHERE tenant_id=$1 AND world_id=$2 AND state IN ('kept','words')
+          AND principal_id=clockgrove.runtime_principal_id()
+        ORDER BY recorded_at DESC,item_id LIMIT ${PASSED_LIMIT}`,
+      [tenantId, worldId],
+    );
+    return rows as { item: string; kind: "photo" | "sound" }[];
+  });
 }
 
 /**
@@ -390,6 +421,20 @@ export async function visitRights(
   return new Set((rows as { id: string }[]).map(({ id }) => id));
 }
 
+/**
+ * Whether an act under `policy` reads where every visitor is: to tell who hears it, or, for a join,
+ * whether the world has room.
+ */
+export function readsEveryone(
+  policy: InstalledVisitorPolicy["policy"] | undefined,
+  type: string,
+): boolean {
+  return Boolean(
+    policy?.standingSounds?.length ||
+      (type === "visitor.join" && policy?.maximumPlayers !== undefined),
+  );
+}
+
 /** Whom a visitor act names, if it names a persona, and whether it gives them something. */
 export function namedPersona(
   payload: unknown,
@@ -458,7 +503,7 @@ export async function lockedGoneThing(client: PostgreSqlClient, scope: Route, pa
   };
 }
 
-function authorizeReader(
+export function authorizeReader(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
@@ -593,8 +638,8 @@ export function presentVisitors(
     await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
       `SELECT placed AS id FROM unnest($8::text[]) AS placed
-        WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,NULL,placed)`,
-      [...visitorValues(scope), beside.map(({ placedBy }) => placedBy)],
+        WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,NULL,placed,$9)`,
+      [...visitorValues(scope), beside.map(({ placedBy }) => placedBy), readGrant(scope)],
     );
     const rights = new Set((rows as { id: string }[]).map(({ id }) => id));
     const here = beside.filter(({ placedBy }) => rights.has(placedBy));
@@ -623,6 +668,7 @@ export function visitorWitnessed(
     const { rows } = await client.query(
       `${speakerHistory} AND partition_sequence<=$10 AND event_type='visitor.mobility'
         AND payload->'witnesses' ? $11 AND payload->>'kind' IN ('pickup','drop','give')
+        AND NOT payload ? 'asked'
         ORDER BY partition_sequence DESC LIMIT 1`,
       [...values, through.toString(), actorId],
     );
@@ -639,7 +685,6 @@ export function visitorWitnessed(
     const speech = remarks.length ? decodeVisitorSpeech(remarks[0]) : undefined;
     return {
       ...decodeVisitorTransition(placed.rows[0]),
-      spaceId: body.spaceId,
       ...(event && { witnessed: event.payload.kind }),
       ...(speech &&
         speech.kind !== "whisper" && {

@@ -6,15 +6,23 @@ import {
   type VisitorSenses,
   visitorInventory,
 } from "@clockgrove/kernel";
-import { heldBy, settling } from "../act.js";
+import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { transitionFacts } from "../bodies.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
 import type { InstalledVisitorPolicy, VisitorFamily } from "../family.js";
-import { type Movement, movePossessions, refusedMovement, replayMobility } from "../mobility.js";
+import {
+  movePossessions,
+  putDownPossessions,
+  refusedMovement,
+  replayMobility,
+  settlingWhoLeft,
+} from "../mobility.js";
+import { offer } from "../offers.js";
 import { actionOf, holdsOnly } from "../reading.js";
 import { witnessedVisit } from "../transitions.js";
 
 const VISITOR_JOIN = "visitor.join";
+const VISITOR_LEAVE = "visitor.leave";
 const VISITOR_MOVE = "visitor.move";
 
 declare module "../family.js" {
@@ -39,9 +47,22 @@ function mapFor(
   return commonsVisitorMap(policy, commons, personaId, simulationTime, anchor ?? undefined);
 }
 
+/** Whether the world has no place for one more. People who share a persona are each a player. */
+function worldFull({ policy, locked, principalId, worldMembershipId, personaId }: VisitorAct) {
+  if (policy.maximumPlayers === undefined) return false;
+  if (!locked.visitorListeners) throw new TypeError("placed visitors unavailable");
+  const others = locked.visitorListeners.filter(
+    (visitor) =>
+      visitor.principalId !== principalId ||
+      visitor.worldMembershipId !== worldMembershipId ||
+      visitor.personaId !== personaId,
+  );
+  return others.length >= policy.maximumPlayers;
+}
+
 export const movingFamily: VisitorFamily<"moving"> = {
   id: "moving",
-  commands: [VISITOR_JOIN, VISITOR_MOVE],
+  commands: [VISITOR_JOIN, VISITOR_LEAVE, VISITOR_MOVE],
   events: [VISITOR_TRANSITION, VISITOR_MOBILITY],
   recordedDenials: ["entry-denied", "too-dark"],
   decode({ type, payload, installed, personaId }) {
@@ -50,6 +71,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
         decideVisitorAction(mapFor(installed, personaId, anchor, context), anchor, {
           kind: "join",
         });
+    if (type === VISITOR_LEAVE && holdsOnly(payload))
+      return (anchor) => decideVisitorAction(installed.policy, anchor, { kind: "leave" });
     const { exit } = payload;
     if (type !== VISITOR_MOVE || !holdsOnly(payload, "exit") || typeof exit !== "string")
       return undefined;
@@ -61,6 +84,24 @@ export const movingFamily: VisitorFamily<"moving"> = {
         context && { ...context, personaId },
       );
   },
+  offers: ({ exits }) => [
+    ...exits.map(({ name, description }) =>
+      offer(
+        { kind: "move", exit: name },
+        `take the way called ${name}, ${description}`,
+        VISITOR_MOVE,
+        {
+          exit: name,
+        },
+      ),
+    ),
+    offer(
+      { kind: "leave" },
+      "leave this whole world and stop playing in it, which is never just going out of this room",
+      VISITOR_LEAVE,
+      {},
+    ),
+  ],
   reads({ type, payload }, { policy, anchor, personaId, world }) {
     if (type !== VISITOR_MOVE || anchor === undefined) return {};
     // The rooms visitors build have exits too.
@@ -80,22 +121,41 @@ export const movingFamily: VisitorFamily<"moving"> = {
   },
   run(act, { transition }) {
     const { locked, state, personaId, principalId, worldMembershipId, spaceId } = act;
+    // The journal records a full world as a policy denial; the caller gets its own code.
+    if (transition?.kind === "joined" && worldFull(act))
+      return {
+        ...refused({
+          code: "world-full",
+          reason: "This world has no room for another player.",
+        }),
+        visitorDenial: "policy-denied",
+      };
+    if (transition?.kind === "left") {
+      if (!locked.holdings) throw new TypeError("visitor inventory unavailable");
+      const { possessions } = locked.holdings;
+      const putDown = putDownPossessions(state, possessions, personaId, spaceId);
+      return act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
+        visitorSpaceId: undefined,
+        ...(putDown && { putDown, changed: putDown.next }),
+      });
+    }
     const moved = transition?.kind === "moved" ? transition : undefined;
-    let movement: Movement | undefined;
+    let settled: ReturnType<typeof settlingWhoLeft> | undefined;
     if (moved && visitorInventory(locked.holdings?.possessions ?? [], personaId).length > 0) {
       const held = heldBy(act);
       if (!held.ok) return held.refusal;
       const crossed = movePossessions(act, held, spaceId, moved.exit);
       if (!crossed.ok) return refusedMovement(crossed);
-      movement = crossed;
+      settled = settlingWhoLeft(act, crossed);
     }
+    const movement = settled?.movement;
     const settlement = settling(act);
     return act.append(
       VISITOR_TRANSITION,
       transition &&
         witnessedVisit(movement?.laden && moved ? { ...moved, laden: true } : transition, state),
       {
-        ...(movement && { movement }),
+        ...settled,
         ...(moved && {
           settlement: {
             ...settlement,

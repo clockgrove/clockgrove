@@ -20,6 +20,9 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
   owner's budget. Without one it says "I can't talk just now."
 - Optional `opening` is a premise of one or two sentences, at most 512 characters (the scene
   protocol's limit on spoken text). A private game's start response carries it.
+- Optional `maximumPlayers`, an integer from 1 to 1024, limits how many visitors have a place in the
+  world at once. While it is full, a new visitor's join is refused until someone
+  [leaves](../../../docs/protocols/visitor-anchors.md#leaving). Absent, any number may join.
 
 A character whose name is proper:
 
@@ -309,7 +312,7 @@ An optional `mobility` record has three lists.
   `container: {open: true}` marks an openable container and its initial state. Capacity
   belongs to the physical Containment component.
 - `acceptsGifts` lists unique public entity IDs that opt in to receiving gifts.
-  The recipient must still be a present character.
+  The recipient must still be a present character. Its [`manner`](#manner) may narrow what it takes.
 - `bindings` contains exactly one world default and at most one binding per other target.
   Each binding has `policyId`, `policyVersion` (both strings), `scopeType`, `scopeId` and
   `rules`. The world target is the pack ID. Space, object and archetype targets name
@@ -320,6 +323,18 @@ Rules may specify `pickup`, `drop`, `give`, `moveWithinSpace`, `crossSpace`,
 `placeInContainer` and `removeFromContainer`. Each value is `inherit` (also the meaning
 of omission), `allow` or `deny`. Restrictions narrow the world default. An allow cannot
 override a denial or the archetype ceiling. These bindings confer no object-use permission.
+
+## Manner
+
+An entity that is a character may have a `manner`: how it answers visitors
+([characters](../../kernel/docs/characters.md)). Each list is optional, with unique members.
+
+- `wants`: the only things it takes as gifts. Without it, a character in `acceptsGifts` takes any.
+- `keeps`: things it never gives up when asked.
+- `heeds`: the acts it does when asked, of `go`, `take`, `drop`, `give` and `use`. Without it, it
+  declines them all.
+
+`wants` and `keeps` name listed entities or mobility archetypes.
 
 ## Commons
 

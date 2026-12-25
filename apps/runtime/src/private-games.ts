@@ -3,6 +3,7 @@ import {
   ContractDecodeError,
   decodeOpaqueId,
   decodeRunInspectRequest,
+  type MediaKind,
   type Narrator,
   type RunInspectRequest,
   type RunWalk,
@@ -16,6 +17,8 @@ import {
 } from "@clockgrove/kernel";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
+  authoredMedia,
+  authoredShown,
   type CaveChooser,
   type CharacterAnswer,
   type CharacterTalkRequest,
@@ -29,11 +32,12 @@ import {
   type HintVerdict,
   journaledAction,
   ownJournal,
+  type PlayableGameSession,
   type PrivateGameDefinition,
   type RefereeMenu,
   type RefereeRuling,
 } from "@clockgrove/simulator";
-import { base64url, SignJWT } from "jose";
+import { base64url, jwtVerify, SignJWT } from "jose";
 import { now } from "./clock.js";
 import {
   type EngineEnvironment,
@@ -43,7 +47,7 @@ import {
 } from "./engine-telemetry.js";
 import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
-import { worldDigest } from "./media-desk.js";
+import { MEDIUM_KINDS, OPEN_WITHIN_S, worldDigest } from "./media-desk.js";
 import { MEDIA_GONE_ROUTE } from "./media-gone.js";
 import {
   PERSONAL_DETAILS_HEADER,
@@ -59,6 +63,7 @@ import {
   type ForgetGone,
   finishDeskJob,
   gameMediaRoute,
+  openGameMedia,
   type PrivateGameDesk,
 } from "./private-game-media.js";
 import { everBrought, gameSender } from "./private-game-media-store.js";
@@ -186,7 +191,7 @@ const rules = new Map(
     mixed: "One substance in a holder",
     "burned-away": "A thing not burned to ash",
     absent: "A photo or recording of the visitor's own that passed the desk",
-    "not-media": "A photo or recording a visitor brought",
+    "not-media": "A photo, a recording or a film",
     unplayable: "A photo or recording to show or play",
     "no-player": "What it takes to play a recording",
   }),
@@ -648,13 +653,25 @@ function withdrawn(
 const broughtInto = (journal: readonly GameEvent[]) =>
   journal.some((entry) => entry.kind === "action" && entry.event.kind === "brought");
 
-/** An answer with the words of each photo or recording it names, while the world keeps them. */
-function withWords(body: string, words: (mediaId: string) => string | undefined): string {
-  if (!body.includes('"mediaId"')) return body;
+/**
+ * An answer with the words of each photo or recording it names, while the world keeps them, and the
+ * author's asset only of the `kinds` its reader was granted.
+ */
+function withWords(
+  body: string,
+  words: (mediaId: string) => string | undefined,
+  kinds: readonly MediaKind[],
+): string {
+  if (!body.includes('"mediaId"') && !body.includes('"assetId"')) return body;
   return JSON.stringify(
     JSON.parse(body, (_key, value: unknown) => {
-      if (!value || typeof value !== "object" || !("mediaId" in value && "medium" in value))
-        return value;
+      if (!value || typeof value !== "object" || !("medium" in value)) return value;
+      if ("assetId" in value) {
+        const { assetId: _assetId, ...rest } = value;
+        const kind = MEDIUM_KINDS[value.medium as keyof typeof MEDIUM_KINDS];
+        return kinds.includes(kind) ? value : rest;
+      }
+      if (!("mediaId" in value)) return value;
       const kept = words(String(value.mediaId));
       return kept === undefined ? value : { ...value, words: perceivedWords(kept) };
     }),
@@ -997,8 +1014,10 @@ export function openPrivateGames(options: {
   const issuers = [...options.issuers.filter(({ issuer }) => issuer !== guest.issuer), guest];
   const keys = { ...options.keys, [guest.issuer]: store.key };
   // A local guest can resume over a long campaign without a refresh service.
-  const mintGuest = (subject: string = crypto.randomUUID()) =>
-    new SignJWT({})
+  // `world` names the private world the token plays in; what its guest may do there is the world's
+  // own record, so the claim grants nothing.
+  const mintGuest = (subject: string = crypto.randomUUID(), world?: GuestWorld) =>
+    new SignJWT(world ? { world } : {})
       .setProtectedHeader({ alg: "HS256" })
       .setIssuer(guest.issuer)
       .setAudience(guest.audience)
@@ -1008,11 +1027,53 @@ export function openPrivateGames(options: {
       .setIssuedAt()
       .setExpirationTime("365d")
       .sign(base64url.decode(store.key));
+  // A play's answer carries this pass, so how long its file opens is in the pass and nothing is kept.
+  const PLAY_PASS = { typ: "media-play+jwt", audience: "clockgrove-media-play" } as const;
+  const playPass = (gameId: string, viewer: string, thing: string) => {
+    const at = Math.floor(now() / 1000);
+    return new SignJWT({ game: gameId, thing })
+      .setProtectedHeader({ alg: "HS256", typ: PLAY_PASS.typ })
+      .setAudience(PLAY_PASS.audience)
+      .setSubject(viewer)
+      .setIssuedAt(at)
+      .setExpirationTime(at + OPEN_WITHIN_S)
+      .sign(base64url.decode(store.key));
+  };
+  const freshPlay = async (pass: string, gameId: string, viewer: string, thing: string) => {
+    try {
+      const { payload } = await jwtVerify(pass, base64url.decode(store.key), {
+        ...PLAY_PASS,
+        algorithms: ["HS256"],
+        subject: viewer,
+        requiredClaims: ["exp"],
+        currentDate: new Date(now()),
+      });
+      return payload.game === gameId && payload.thing === thing;
+    } catch {
+      return false;
+    }
+  };
   // The shared space as the runtime routes it: the world's first space, where visitors enter.
   const guestScope = () => {
     const { tenantId, worldId, timelineId } = options.scope;
     return { tenantId, worldId, timelineId, spaceId: options.spaces[0] };
   };
+
+  type GuestWorld = Record<"worldId" | "timelineId" | "spaceId", string>;
+  const guestWorld = (value: unknown): GuestWorld | undefined => {
+    if (typeof value !== "object" || value === null) return undefined;
+    const { worldId, timelineId, spaceId } = value as Record<string, unknown>;
+    const ids = [worldId, timelineId, spaceId];
+    return ids.every((id) => typeof id === "string" && id !== "" && id.length <= 256)
+      ? ({ worldId, timelineId, spaceId } as GuestWorld)
+      : undefined;
+  };
+
+  /** The world a guest's verified token plays in: the private one it names, or the town. */
+  const tokenScope = ({ claims }: Pick<IssuedToken, "claims">) => ({
+    ...guestScope(),
+    ...guestWorld(claims.world),
+  });
 
   const notShared = () =>
     json(
@@ -1127,31 +1188,41 @@ export function openPrivateGames(options: {
     return answered ?? refusedPass();
   }
 
-  /** `/v1/private-games/guest`: a guest identity for the world's shared space, when it lets guests in. */
+  /**
+   * `/v1/private-games/guest`: a guest identity for the world's shared space, when it lets guests in.
+   * A `POST` with a guest's own token and a private `world` answers a token of theirs for that world.
+   */
   async function sharedGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {
     if (request.method !== "POST" && request.method !== "GET")
       return json({ error: "method-not-allowed" }, 405);
     if (options.definition.policy.sharedGuests !== true) return notShared();
     const auth = request.headers.get("authorization");
-    if (request.method === "POST") {
-      if (auth !== null) return json({ error: "guest-route-takes-no-credential" }, 400);
+    const minting = request.method === "POST";
+    if (minting && auth === null)
       return json(
         { token: await mintGuest(), scope: guestScope(), narrator: narrator ?? null },
         201,
       );
-    }
     const bearer = /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
     const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
     if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
       return json({ error: "invalid-token" }, 401);
     const { issuer, subject, audience, issuedAt, expiresAt } = verified;
+    if (minting) {
+      const fields = await fieldsOf(request);
+      if (fields instanceof Response) return fields;
+      const world = guestWorld(fields.world);
+      if (world === undefined) return json({ error: "invalid-body" }, 400);
+      return json({ token: await mintGuest(subject, world) }, 201);
+    }
     return json({
       issuer,
       subject,
       audience,
       issuedAt,
       expiresAt,
-      scope: guestScope(),
+      scope: tokenScope(verified),
+      town: guestScope(),
       narrator: narrator ?? null,
     });
   }
@@ -1294,6 +1365,31 @@ export function openPrivateGames(options: {
     return json({ gone: true, finished: await finishDeskJob(store, desk, job, forgetGone) }, 200);
   }
 
+  /** As in the shared world: the pack grants its guests media, a member's token its bearer. */
+  const grantedMedia = async (verifier: TrustedIssuers, credential: string, issuer: string) =>
+    issuer === guest.issuer
+      ? options.definition.policy.guestMedia
+      : (await verifier.facts(credential)).media;
+
+  /** The media kinds the world allows that the request's bearer was granted; none without one. */
+  async function mediaKinds(
+    request: Request,
+    verifier: TrustedIssuers,
+  ): Promise<readonly MediaKind[]> {
+    const { allowedMedia = [], entities } = options.definition.policy;
+    if (!allowedMedia.length || !entities.some(({ media }) => media?.assetId)) return [];
+    const credential = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+    if (!credential) return [];
+    try {
+      const { issuer } = await verifier.verifyToken(credential);
+      const granted = await grantedMedia(verifier, credential, issuer);
+      return allowedMedia.filter((kind) => granted?.includes(kind));
+    } catch {
+      // No grant can be read: the words alone.
+      return [];
+    }
+  }
+
   /** The media desk's routes for one game, for its players and, to delete, the world's owner. */
   async function mediaRoute(
     request: Request,
@@ -1322,7 +1418,8 @@ export function openPrivateGames(options: {
     // Whoever left the game may still delete what they brought; anything else is for its players.
     const member = store.membership(gameId, viewer) !== undefined;
     if (!member && route !== "erase") return json({ error: "unknown-game" }, 404);
-    if (!options.mediaDesk)
+    const desk = options.mediaDesk;
+    if (!desk && route !== "open")
       return json(
         {
           error: "media_desk_off",
@@ -1330,11 +1427,37 @@ export function openPrivateGames(options: {
         },
         503,
       );
+    if (!desk || route === "open" || route === "file") {
+      const { allowedMedia = [], bringing, entities } = options.definition.policy;
+      const { tenantId, worldId } = guestScope() as unknown as RuntimeScope;
+      try {
+        const opened = await openGameMedia(
+          route === "file" ? "file" : "open",
+          {
+            desk,
+            store,
+            world: { tenantId, worldId },
+            allowed: allowedMedia,
+            granted: await grantedMedia(verifier, credential, player.issuer),
+            authored: (thing) => authoredMedia(entities, thing) ?? { words: "" },
+            bringing,
+            fresh: (pass, thing) => freshPlay(pass, gameId, viewer, thing),
+          },
+          value as Record<string, unknown>,
+          { gameId, viewer },
+        );
+        return opened instanceof Response ? opened : json(opened.body, opened.status);
+      } catch (error) {
+        if (error instanceof ContractDecodeError)
+          return json({ error: "invalid-body", reason: error.message }, 400);
+        throw error;
+      }
+    }
     const { withdraw, stored } = takingOut(gameId, viewer);
     try {
       const { status, body: answer } = await answerGameMedia(
         {
-          desk: options.mediaDesk,
+          desk,
           store,
           scope: guestScope() as unknown as RuntimeScope,
           // A cave and an expedition play by their own closed rules, which take nothing in.
@@ -1405,9 +1528,15 @@ export function openPrivateGames(options: {
         return json({ status, position, place, exits, light: game.read().light });
       }
       if (after === null || !searchParams.has("perceptions")) return json({ status, position });
-      const perceptions = mine.flatMap(({ entry, position }) =>
+      const { entities } = options.definition.policy;
+      const perceptions = mine.flatMap(({ entry, position, shared }) =>
         entry.kind === "perception" && position > after
-          ? [{ position, perception: entry.perception }]
+          ? [
+              {
+                position,
+                perception: { ...entry.perception, ...authoredShown(entities, journal, shared) },
+              },
+            ]
           : [],
       );
       return json({ status, position, perceptions });
@@ -1448,7 +1577,12 @@ export function openPrivateGames(options: {
       const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
       if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
         return json({ error: "invalid-token" }, 401);
-      const owner = await viewerId(verified);
+      // A key belongs to the guest in the world their token plays in: the same key in another world is
+      // another act, and neither its answer nor its kept bytes cross over.
+      const { tenantId, worldId, timelineId } = tokenScope(verified);
+      const owner = fingerprint(
+        JSON.stringify([await viewerId(verified), tenantId, worldId, timelineId]),
+      );
       let value: Record<string, unknown> = {};
       try {
         const parsed: unknown = JSON.parse((await body(request, MAX_ANSWER)) ?? "");
@@ -2295,6 +2429,7 @@ export function openPrivateGames(options: {
     }
     let rejected = false;
     let stored = false;
+    let pass: string | undefined;
     let idle = false;
     const play = () => {
       // A new game is dealt from where the world's dealing stands, never where a game was dealt.
@@ -2394,6 +2529,18 @@ export function openPrivateGames(options: {
           response: json(status === 200 ? tagged(data) : data, status),
           call: callRecord(note, outcome),
         });
+        const whoLeft = (game: PlayableGameSession, thing: string) => {
+          if (!thing || thing.length > 512)
+            return result({ error: "invalid-query" }, 400, "invalid-query");
+          const left = game.whoLeft?.(thing);
+          if (!left) return result({ error: "unknown-thing" }, 404, "unknown-thing");
+          if ("refusal" in left) {
+            const { code, reason } = left.refusal;
+            return result({ error: code, reason }, 409, code);
+          }
+          const { gameId, guestId } = game.read();
+          return result({ gameId, guestId, ...left });
+        };
         // An inspecting owner without conversation access never reads the player's words.
         const start = saved.journal[0];
         const conversation =
@@ -2409,9 +2556,15 @@ export function openPrivateGames(options: {
                   ? [{ position: index + 1, cause: entry.cause, perception: entry.perception }]
                   : [],
               );
+          // The author's own words are in the pack, not the game: they join as the feed leaves.
+          const { entities } = options.definition.policy;
+          const { entries } = ownJournal(saved.journal, owner);
           const perceptions = feed.map(({ perception, ...entry }) => ({
             ...entry,
-            perception: conversation ? perception : redactPerception(perception),
+            perception: {
+              ...(conversation ? perception : redactPerception(perception)),
+              ...authoredShown(entities, saved.journal, entries[entry.position - 1]?.shared ?? 0),
+            },
           }));
           idle = perceptions.length === 0 && query.waitMs > 0;
           return result({ perceptions });
@@ -2447,6 +2600,8 @@ export function openPrivateGames(options: {
               return badQuery();
             return result(previewHint(game, level));
           }
+          const left = searchParams.get("left");
+          if (left !== null) return searchParams.size === 2 ? whoLeft(game, left) : badQuery();
           const topic = searchParams.get("topic");
           const event = searchParams.get("event");
           if (searchParams.size === 1 || (searchParams.size === 2 && topic === "refusal"))
@@ -2575,6 +2730,11 @@ export function openPrivateGames(options: {
           case "why": {
             if (!searchParams.size)
               return result({ refusal: saved.refusal && explain(saved.refusal, inspect) });
+            const left = searchParams.get("left");
+            if (left !== null)
+              return searchParams.size === 1
+                ? whoLeft(game, left)
+                : result({ error: "invalid-query" }, 400, "invalid-query");
             // The causes behind a thing, in words only where this visitor perceived them.
             const about = searchParams.get("chain");
             if (about !== null) {
@@ -2653,8 +2813,10 @@ export function openPrivateGames(options: {
         const directWin = operation === "act" && answer.outcome === "won" && win && "kind" in win;
         stored = true;
         left = { journal, session };
+        const shown = playerAnswer(answer, narrator);
+        const { media } = shown;
         return {
-          response: json(tagged(playerAnswer(answer, narrator))),
+          response: json(tagged(media && pass ? { ...shown, media: { ...media, pass } } : shown)),
           call: callRecord(
             note,
             answer.refusal?.code ?? (answer.outcome === "won" ? "won" : "ok"),
@@ -2694,6 +2856,8 @@ export function openPrivateGames(options: {
         deadline,
       );
     }
+    if (operation === "act" && id && input?.kind === "play" && "objectId" in input)
+      pass = await playPass(id, owner, input.objectId);
     // Ask a cave's characters outside the store's transaction; never hold it over a model call.
     let live: { length: number; decisions: readonly LiveDecisionRecord[] } | undefined;
     if (
@@ -2821,11 +2985,11 @@ export function openPrivateGames(options: {
                   // Words are added only as an answer leaves: whatever the store keeps of it, the
                   // journal and each act's own answer, holds the media's id alone.
                   const gameId = gameOf(new URL(request.url).pathname);
-                  return gameId === undefined
-                    ? answer
-                    : changedAnswer(answer, (body) =>
-                        withWords(body, (mediaId) => store.media.words(gameId, mediaId)),
-                      );
+                  if (gameId === undefined) return answer;
+                  const kinds = await mediaKinds(request, verifier);
+                  return changedAnswer(answer, (body) =>
+                    withWords(body, (mediaId) => store.media.words(gameId, mediaId), kinds),
+                  );
                 },
                 host,
               ),

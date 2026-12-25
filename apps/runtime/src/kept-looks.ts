@@ -1,7 +1,7 @@
 import type {
   InstalledVisitorPolicy,
   RuntimeAuthorizationScope,
-  VisitorIdentity,
+  VisitorLooker,
 } from "@clockgrove/application";
 import { perceptionNames } from "@clockgrove/application";
 
@@ -40,7 +40,7 @@ export class KeptLooks implements GlancedPlace {
 
   glance(
     scope: RuntimeAuthorizationScope,
-    visitor: VisitorIdentity,
+    visitor: VisitorLooker,
     seeds: LookSeeds,
   ): PlaceGlance | undefined {
     const glanceOf = (place: GlancedPlace | undefined) => {

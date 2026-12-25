@@ -9,7 +9,12 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import type { VisitorSenses, VisitorTransition } from "./knowledge.js";
+import {
+  placeAfter,
+  placeBefore,
+  type VisitorSenses,
+  type VisitorTransition,
+} from "./knowledge.js";
 import type { Possession } from "./possessions.js";
 
 /**
@@ -22,6 +27,7 @@ export interface WorldVisitors {
   readonly using: (personaId: string) => readonly VisitorBody[];
   /** Every body in a room, in key order. */
   readonly standing: (spaceId: string) => readonly VisitorBody[];
+  /** Every body, those of visitors who left the world among them, in key order. */
   readonly all: () => readonly VisitorBody[];
   /** Everything held, in ID order. */
   readonly held: () => readonly Possession[];
@@ -102,7 +108,7 @@ export function visitorRoute(
     enter(fromSpaceId).add(exit);
     enter(spaceId);
   }
-  enter(body.spaceId);
+  if (isPlaced(body)) enter(body.spaceId);
   return route;
 }
 
@@ -128,7 +134,10 @@ function bodyIn(state: WorldState, visitor: VisitorIdentity): VisitorBody {
   return body;
 }
 
-/** The state once a visitor joined or went through an exit, as `placedBy` records. */
+/**
+ * The state once a visitor joined, went through an exit or left the world, as `placedBy` records. One
+ * who left has no place, and still knows what they found and the ways they went when they come back.
+ */
 export function placeBody(
   state: WorldState,
   visitor: VisitorIdentity,
@@ -136,35 +145,31 @@ export function placeBody(
   placedBy: EventId,
 ): WorldState {
   const key = visitorKey(visitor);
-  const others = (state.visitors ?? []).filter(
-    (other) => other.personaId === visitor.personaId && visitorKey(other) !== key,
-  );
-  const last = others.reduce((turn, other) => Math.max(turn, other.turn), 0);
-  if (transition.kind === "joined") {
-    if (state.visitors?.some((other) => visitorKey(other) === key))
-      throw new DomainValidationError("state.visitors", "the visitor has already joined");
-    return withBody(state, {
-      ...identityOf(visitor),
-      spaceId: transition.spaceId,
-      placedBy,
-      turn: last + 1,
-      discoveries: [],
-      crossings: [],
-    });
-  }
-  const { fromSpaceId, spaceId, exit } = transition;
-  const body = bodyIn(state, visitor);
-  if (body.spaceId !== fromSpaceId)
+  const body = state.visitors?.find((other) => visitorKey(other) === key);
+  if (standingIn(body) !== placeBefore(transition))
     throw new DomainValidationError("state.visitors", "the visitor was elsewhere");
-  const gone = body.crossings.some(
-    (one) => one.fromSpaceId === fromSpaceId && one.spaceId === spaceId && one.exit === exit,
-  );
+  const last = (state.visitors ?? [])
+    .filter((other) => other.personaId === visitor.personaId && other !== body)
+    .reduce((turn, other) => Math.max(turn, other.turn), 0);
+  const { turn = 0, discoveries = [], crossings = [] } = body ?? {};
+  const way = transition.kind === "moved" && {
+    fromSpaceId: transition.fromSpaceId,
+    spaceId: transition.spaceId,
+    exit: transition.exit,
+  };
+  const gone =
+    !way ||
+    crossings.some(
+      (one) =>
+        one.fromSpaceId === way.fromSpaceId && one.spaceId === way.spaceId && one.exit === way.exit,
+    );
   return withBody(state, {
-    ...body,
-    spaceId,
+    ...identityOf(visitor),
+    spaceId: placeAfter(transition),
     placedBy,
-    turn: body.turn > last ? body.turn : last + 1,
-    crossings: gone ? body.crossings : [...body.crossings, { fromSpaceId, spaceId, exit }],
+    turn: turn > last ? turn : last + 1,
+    discoveries,
+    crossings: gone ? crossings : [...crossings, way],
   });
 }
 
@@ -210,5 +215,12 @@ export function recordHolder(
   );
 }
 
-/** Where a visitor stands, or `null` before they join. */
+/** Whether a visitor has a place now: one who left the world has none until they join again. */
+export function isPlaced<T extends { readonly spaceId: SpaceId | null }>(
+  visitor: T,
+): visitor is T & { readonly spaceId: SpaceId } {
+  return visitor.spaceId !== null;
+}
+
+/** Where a visitor stands, or `null` before they join and once they left the world. */
 export const standingIn = (body: VisitorBody | undefined): SpaceId | null => body?.spaceId ?? null;

@@ -1,5 +1,17 @@
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
-import { type LiveWorld, type ThingLookup, visitorItemById } from "@clockgrove/kernel";
+import {
+  type ThingWant,
+  taskBodies,
+  type WorldEntity,
+  type WorldState,
+  withContents,
+} from "@clockgrove/domain";
+import {
+  type LiveWorld,
+  type OutOfReach,
+  type ThingLookup,
+  visitorItemById,
+  type WorldSemanticEvent,
+} from "@clockgrove/kernel";
 import type { LivePartition } from "../live-partition.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
 import type { InstalledVisitorPolicy } from "../visitor-command.js";
@@ -15,14 +27,73 @@ export function* thingPairs(before: WorldState, after: WorldState): Iterable<Thi
 
 type ThingPair = readonly [before: WorldEntity, after: WorldEntity];
 
+/**
+ * Who and what went where they promised to go. The policy's ceilings and bindings were asked when
+ * they promised, and the promise is broken off if anything was put in them since, so the world's
+ * clock is not refused for them, nor for what they hold.
+ */
+export function goneAsPromised(
+  events: readonly WorldSemanticEvent[],
+  before: { state(): WorldState },
+): ReadonlySet<string> {
+  return new Set(
+    events.flatMap((event) => {
+      if (event.type !== "social.promise-kept" || !event.payload.task) return [];
+      const { entities } = before.state();
+      return [...withContents(entities, taskBodies(event.payload, entities))];
+    }),
+  );
+}
+
+const mobilityCeilings = (policy: InstalledVisitorPolicy["policy"]) =>
+  new Map((policy.mobility?.archetypes ?? []).map(({ id, mobility }) => [id, mobility]));
+
+/**
+ * What the kernel's own containment does not say about the things its characters want: which a
+ * visitor carries, and which the visitor policy fixes in place. Without it, an act of the world's
+ * own would be refused whole after the kernel ran, and the world's time with it.
+ */
+export function outOfReach(
+  wants: readonly ThingWant[] | undefined,
+  thing: ThingLookup,
+  holdings: VisitorHoldings | undefined,
+  policy: InstalledVisitorPolicy["policy"] | undefined,
+): { readonly outOfReach?: OutOfReach } {
+  if (wants === undefined) return {};
+  const carried = (holdings?.possessions ?? []).map(({ objectId }) => objectId);
+  const ceilings = policy?.mobility === undefined ? undefined : mobilityCeilings(policy);
+  const fixed =
+    policy === undefined || ceilings === undefined
+      ? []
+      : [...new Set(wants.map(({ thingId }) => thingId))].filter((id) => {
+          const entity = thing(id);
+          return (
+            entity !== undefined &&
+            visitorItemById(policy, id) !== undefined &&
+            ceilingOf(entity, ceilings) === "anchored"
+          );
+        });
+  return carried.length + fixed.length === 0 ? {} : { outOfReach: { carried, fixed } };
+}
+
+/** How far a thing may move; undefined when the visitor policy says nothing of it. */
+function ceilingOf(entity: WorldEntity, ceilings: ReadonlyMap<string, string>): string | undefined {
+  return (
+    ceilings.get(entity.archetypeId.split("@")[0]!) ??
+    (entity.containment?.kind === "object" ? "anchored" : undefined)
+  );
+}
+
 export function exceedsMobilityCeiling(
   things: Iterable<ThingPair>,
   policy: InstalledVisitorPolicy["policy"],
+  judged: ReadonlySet<string>,
 ) {
   if (!policy.mobility) return false;
-  const ceilings = new Map(policy.mobility.archetypes.map(({ id, mobility }) => [id, mobility]));
+  const ceilings = mobilityCeilings(policy);
   for (const [entity, updated] of things)
     if (
+      !judged.has(entity.objectId) &&
       visitorItemById(policy, entity.objectId) !== undefined &&
       exceedsCeiling(entity, updated, ceilings)
     )
@@ -35,11 +106,9 @@ function exceedsCeiling(
   updated: WorldEntity,
   ceilings: ReadonlyMap<string, string>,
 ): boolean {
-  const profile = ceilings.get(entity.archetypeId.split("@")[0]!);
-  if (!profile && entity.containment?.kind !== "object" && updated.containment?.kind !== "object")
-    return false;
+  const ceiling = ceilingOf(entity, ceilings) ?? ceilingOf(updated, ceilings);
+  if (ceiling === undefined) return false;
   if (updated.containment?.kind !== entity.containment?.kind) return true;
-  const ceiling = profile ?? "anchored";
   if (entity.spaceId !== updated.spaceId) return ceiling !== "world";
   return (
     ceiling === "anchored" &&
@@ -82,6 +151,7 @@ export function changesPossessions(
   things: Iterable<ThingChange>,
   before: ThingLookup,
   holdings: VisitorHoldings,
+  judged: ReadonlySet<string>,
 ) {
   const held = new Set<string>(holdings.possessions.map(({ objectId }) => objectId));
   function possessed(id: string | undefined) {
@@ -92,6 +162,7 @@ export function changesPossessions(
     return false;
   }
   for (const [entity, after] of things) {
+    if (entity && judged.has(entity.objectId)) continue;
     const updated = after?.lifecycle?.status === "retired" ? undefined : after;
     if (
       entity &&

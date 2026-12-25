@@ -26,7 +26,7 @@ import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { VISITOR_MOBILITY } from "../visitor/events.js";
-import type { Movement } from "../visitor/mobility.js";
+import type { Movement, PutDown } from "../visitor/mobility.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
@@ -57,11 +57,13 @@ export type Settlement = Parameters<typeof settleVisitorSenses>[0];
 /** What an appended control event carries besides its own payload. */
 export interface ControlRecord {
   readonly clockPolicy?: TimelineClockPolicy;
-  /** Where the visitor stands after the act. */
-  readonly visitorSpaceId?: SpaceId;
+  /** Where the visitor stands after the act; nowhere once they left the world. */
+  readonly visitorSpaceId?: SpaceId | undefined;
   readonly simulationTime?: SimTimeMs;
   /** What moved with the act, as its own event. */
   readonly movement?: Movement;
+  /** What the visitor put down first, one event for each; `changed` holds the state it left. */
+  readonly putDown?: PutDown;
   /** The senses the act is settled with: what its visitor finds, and who hears a change. */
   readonly settlement?: Omit<Settlement, "firstEventIndex">;
   /** World events the act caused, such as a death. */
@@ -82,7 +84,7 @@ export function appendControl(
   payload: object | null,
   record: ControlRecord = {},
 ): WorldCommandAppend {
-  const { clockPolicy, visitorSpaceId, movement, settlement, changed, remaining } = record;
+  const { clockPolicy, visitorSpaceId, movement, putDown, settlement, changed, remaining } = record;
   const { simulationTime = headOf(locked).simulationTime, lifecycle = [] } = record;
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -100,22 +102,13 @@ export function appendControl(
     policyVersions: clockPolicy === undefined ? {} : { clock: clockPolicy.version.toString() },
   };
   const events: JournalEventDraft[] = [];
-  if (payload !== null)
+  const nextEventId = () =>
+    decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId");
+  const journalMobility = (payload: Movement["payload"]) =>
     events.push({
       ...envelope,
       schemaVersion: 2,
-      eventId: controlEventId(request),
-      type,
-      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-      payloadHash: computePayloadHash(payload),
-      payload,
-    });
-  if (movement) {
-    const payload = movement.payload;
-    events.push({
-      ...envelope,
-      schemaVersion: 2,
-      eventId: decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId"),
+      eventId: nextEventId(),
       type: VISITOR_MOBILITY,
       policyVersions: Object.fromEntries(
         payload.versions.map((v) => [v.policyId, v.policyVersion]),
@@ -124,7 +117,18 @@ export function appendControl(
       payloadHash: computePayloadHash(payload),
       payload,
     });
-  }
+  putDown?.payloads.forEach(journalMobility);
+  if (payload !== null)
+    events.push({
+      ...envelope,
+      schemaVersion: 2,
+      eventId: nextEventId(),
+      type,
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payloadHash: computePayloadHash(payload),
+      payload,
+    });
+  if (movement) journalMobility(movement.payload);
   for (const event of lifecycle)
     events.push(draftOf(request, event.attribution, event, events.length, lifecycle));
   // The public receipt must not reveal how many other visitors heard the act.
@@ -140,6 +144,7 @@ export function appendControl(
   const recorded = (state: WorldState) => events.reduce(recordVisitorFacts, state);
   const made = movement?.next ?? changed;
   const next = made && recorded(made);
+  const mobility = (movement ?? putDown)?.evidence;
   const live = next
     ? locked.live?.move(next, remaining)
     : events.some(({ type }) => recordsFacts(type))
@@ -183,7 +188,7 @@ export function appendControl(
       stateHash: state.stateHash,
       ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
     },
-    ...(movement ? { mobility: movement.evidence } : {}),
+    ...(mobility && { mobility }),
     projectionDelta:
       next && locked.revision.toString() !== state.revision.toString()
         ? { fromRevision: locked.revision.toString(), toRevision: state.revision.toString() }

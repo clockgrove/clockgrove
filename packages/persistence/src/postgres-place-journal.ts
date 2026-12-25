@@ -15,7 +15,7 @@ import type {
   RuntimeAuthorizationContext,
   RuntimeMetrics,
   TimelineClockPolicy,
-  VisitorIdentity,
+  VisitorLooker,
   WorldCommandAppend,
   WorldCommandJournal,
   WorldCommandStep,
@@ -632,7 +632,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         append = step({
           ...locked,
           ...visiting?.locked,
-          ...(readsPossessions(request.command.type)
+          ...(readsPossessions(request.command.type) || learning?.possessions
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),
           ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),
@@ -946,7 +946,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
    */
   glance(
     scope: Readonly<{ tenantId: string; worldId: string; timelineId: string; spaceId: string }>,
-    visitor: VisitorIdentity,
+    visitor: VisitorLooker,
     seeds: LookSeeds,
   ): PlaceGlance | undefined {
     const memory = this.clockFacts(scope) && this.#memory;

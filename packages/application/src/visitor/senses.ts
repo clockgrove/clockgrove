@@ -41,6 +41,7 @@ const physicalActs = [
   "removeFromContainer",
   "use",
   "referee",
+  "ask",
 ] as const;
 type PhysicalAct = (typeof physicalActs)[number];
 type Act = SenseAction["kind"] | PhysicalAct;

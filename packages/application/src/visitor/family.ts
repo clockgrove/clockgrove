@@ -11,6 +11,7 @@ import type {
 import type { StoredEvent } from "../journal-reader.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import type { VisitorAct } from "./act.js";
+import type { VisitorOffer, VisitorScene } from "./offers.js";
 
 /**
  * The families of visitor act, by id. Each family's file adds its own member with
@@ -37,7 +38,7 @@ export type VisitorActFields = {
 export interface InstalledVisitorPolicy {
   readonly contentHash: string;
   readonly policy: VisitorMap;
-  /** The pack's plain facts a carrying world weighs bodies and things by; none for other worlds. */
+  /** The pack's plain facts of bodies and things, for a world whose visitors handle things. */
   readonly facts?: readonly CarryingFact[];
   readonly spaceDefinitions?: readonly {
     id: string;
@@ -135,6 +136,11 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
     command: Pick<VisitorCommand, "type" | "payload">,
     place: VisitorPlace,
   ): { readonly named?: Iterable<string>; readonly spaces?: readonly SpaceId[] } | undefined;
+  /**
+   * The acts of this family open to a visitor where they stand, which their own words may become.
+   * One that turns out not to be allowed is refused as the named command is.
+   */
+  offers(scene: VisitorScene): readonly VisitorOffer[];
   /** Judges the act on the locked state and records it. */
   run(act: VisitorAct, decided: VisitorAccepted & VisitorFamilies[Id]): WorldCommandAppend;
   /** Folds a recorded event, by type, into the state; `undefined` when it is another family's. */

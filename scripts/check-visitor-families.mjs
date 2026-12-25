@@ -2,7 +2,8 @@
 // Each family of visitor act has a file in the kernel and one in the application, so two features
 // that each add one merge side by side (packages/kernel/docs/visitor-families.md). This holds the
 // layout: each list equals its directory, each file declares its own id, no family reads another,
-// and the long files the families came from hold none of their rules.
+// and the long files the families came from, with the code that builds a look, hold none of their
+// rules.
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -12,6 +13,7 @@ import ts from "typescript";
 const kernel = "packages/kernel/src";
 const application = "packages/application/src";
 const guest = "apps/runtime/src/guest-tools";
+const looks = "apps/runtime/src/visitor-looks";
 
 /** `interface` is what a family's file extends; `suffix` ends the constant it exports. */
 const places = [
@@ -19,6 +21,8 @@ const places = [
   { root: `${application}/visitor`, interface: "VisitorFamilies", suffix: "Family", every: true },
   // A family with nothing to show or say has no file here.
   { root: guest, interface: "GuestFamilies", suffix: "GuestFamily", every: false },
+  // Nor here a family that adds nothing to a player's look.
+  { root: looks, interface: "LookFamilies", suffix: "LookFamily", every: false },
 ];
 
 /** The files that keep public entry points and wiring, and everything each may declare. */
@@ -80,7 +84,178 @@ const entryPoints = {
     "visitorAction",
     "visitorCommandGrant",
   ],
+  [`${guest}/shared-play.ts`]: [
+    "CATCH_UP_WAIT_MS",
+    "COMMAND_ATTEMPTS",
+    "Claim",
+    "GUEST_ACTIONS",
+    "NOT_SHARED",
+    "RETRY_SECONDS",
+    "RETRY_TYPE",
+    "RUNNING",
+    "SharedGuest",
+    "SharedLook",
+    "SharedPlay",
+    "SharedRefusal",
+    "Superseded",
+    "WITHHELD",
+    "after",
+    "canonical",
+    "commandRefusal",
+    "defineSharedTool",
+    "encoder",
+    "holdsSensitiveText",
+    "lookActions",
+    "lookFields",
+    "parsed",
+    "personalDetailsHold",
+    "plain",
+    "refusalOf",
+    "request",
+    "retrySubject",
+    "retryable",
+    "retryableCommands",
+    "sharedPlay",
+    "sharedScope",
+    "stringValues",
+    "withOpened",
+    "withheldBytes",
+  ],
+  [`${looks}/registered.ts`]: [
+    "OwnerReads",
+    "glancedThings",
+    "inOrder",
+    "listed",
+    "lookFamilies",
+    "lookFields",
+    "lookParts",
+    "mapParts",
+    "ownerReads",
+    "seenMap",
+  ],
 };
+
+/** The one long function every shared-play tool uses, and everything it may declare or answer. */
+const sharedPlay = {
+  file: `${guest}/shared-play.ts`,
+  name: "sharedPlay",
+  holds: [
+    "act",
+    "admission",
+    "ask",
+    "authorizedScope",
+    "call",
+    "charge",
+    "command",
+    "eventScope",
+    "keyed",
+    "lookAt",
+    "observe",
+    "observed",
+    "perceptions",
+    "perform",
+    "placeActions",
+    "refusalOf",
+    "refused",
+    "replay",
+    "required",
+    "retrySecret",
+    "scopeOf",
+    "send",
+    "submit",
+  ],
+  /** All it reads of the runtime's look itself; the rest are the families' look fields. */
+  look: ["spaceId", "watching"],
+};
+
+/** The long file whose class builds a look, and the interfaces only a look's families add to. */
+const owner = "apps/runtime/src/world-commands.ts";
+const lookInterfaces = ["LookFields", "LookReads"];
+
+/** Its parts that build a look, and everything each takes from the file's imports and its own. */
+const lookBuilders = {
+  glancedLook: [
+    "AuthorizationRefusedError",
+    "KeptLooks",
+    "RuntimeScope",
+    "TrustedExecutionContext",
+    "VISITOR_DENIED",
+    "assertWorldCommandContext",
+    "isWorldWatcher",
+    "glancedThings",
+    "requireVisitor",
+    "sightOf",
+    "standingOf",
+    "this.client",
+    "this.reader",
+    "visitorStanding",
+    "watchingFrom",
+    "worldAuthorization",
+  ],
+  look: [
+    "KeptLooks",
+    "RuntimeScope",
+    "TrustedExecutionContext",
+    "VisitorLook",
+    "this.glancedLook",
+    "this.projectLook",
+    "this.visitorRead",
+    "this.visitorSight",
+  ],
+  lookWithState: [
+    "HydratedWorldOwner",
+    "RuntimeScope",
+    "TrustedExecutionContext",
+    "VisitorLook",
+    "this.projectLook",
+    "this.visitorRead",
+    "this.visitorSight",
+  ],
+  projectLook: [
+    "PostgreSqlCommandOwner",
+    "TrustedExecutionContext",
+    "VisitorLook",
+    "WorldState",
+    "isWorldGuest",
+    "lookAsVisitor",
+    "lookFields",
+    "publicVisitor",
+    "sightOf",
+    "this.client",
+  ],
+  sightOf: [
+    "InstalledVisitorPolicy",
+    "PlaceGlance",
+    "VisitorView",
+    "WorldPersonaId",
+    "WorldState",
+    "seenMap",
+    "standingOf",
+  ],
+  standingOf: [
+    "InstalledVisitorPolicy",
+    "Standing",
+    "VisitorView",
+    "WorldPersonaId",
+    "emptyVisitorSenses",
+    "usesVisitorSenses",
+  ],
+  sightedRead: [
+    "RuntimeScope",
+    "SightedRead",
+    "TrustedExecutionContext",
+    "publicVisitor",
+    "this.client",
+    "this.visitorRead",
+    "this.visitorSight",
+  ],
+  visitorSight: ["PostgreSqlCommandOwner", "sightOf", "this.reader"],
+  watchingFrom: ["VisitorMap", "watcherPlace"],
+};
+
+/** What reads the world as one visitor, and who beside `lookBuilders` may ask it. */
+const visitorReads = ["glancedLook", "projectLook", "sightedRead", "visitorRead", "visitorSight"];
+const visitorReaders = ["constructor", "visitorMap"];
 
 /** The packages a family's file may name, by the index each name opens. */
 const packages = {
@@ -188,8 +363,10 @@ function readMembers(ast, name) {
   return members;
 }
 
-function topLevelNames(ast, exportedOnly = false) {
-  return ast.statements.flatMap((statement) => {
+const topLevelNames = (ast, exportedOnly = false) => namesIn(ast.statements, exportedOnly);
+
+function namesIn(statements, exportedOnly = false) {
+  return statements.flatMap((statement) => {
     if (
       exportedOnly &&
       !statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)
@@ -295,6 +472,38 @@ function placeProblems(place, files, asts) {
   return problems;
 }
 
+/** What the shared-play function holds that is one family's: a step, or a field of the look. */
+function sharedPlayProblems(asts) {
+  const { file, name, holds, look } = sharedPlay;
+  const shared = asts
+    .get(file)
+    .statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name);
+  if (!shared) return [`${file}: must declare ${name}`];
+  const answered = shared.body.statements
+    .filter((node) => ts.isReturnStatement(node) && ts.isObjectLiteralExpression(node.expression))
+    .flatMap(({ expression }) => expression.properties.map((item) => item.name?.getText() ?? "…"));
+  const problems = [...new Set([...namesIn(shared.body.statements), ...answered])]
+    .filter((held) => !holds.includes(held))
+    .map(
+      (held) =>
+        `${file}: ${name} holds ${held}; it keeps what every shared tool uses, and what one family's tools need goes in ${guest}/families/`,
+    );
+  walk(shared, (node) => {
+    const read =
+      ts.isPropertyAccessExpression(node) && node.expression.getText() === "seen"
+        ? [node.name.text]
+        : ts.isVariableDeclaration(node) &&
+            ts.isObjectBindingPattern(node.name) &&
+            node.initializer?.getText() === "seen"
+          ? node.name.elements.map((item) => (item.propertyName ?? item.name).getText())
+          : [];
+    for (const field of read)
+      if (!look.includes(field))
+        problems.push(`${file}: reads ${field} of a look; a family's look field shows it`);
+  });
+  return problems;
+}
+
 /** Every departure from the layout in `files`, a map of repository path to text. */
 export function visitorFamilyProblems(files) {
   const problems = [];
@@ -316,6 +525,7 @@ export function visitorFamilyProblems(files) {
     if (taken.length && !lists.includes(file) && !file.includes("/families/"))
       problems.push(`${file}: imports ${taken[0]}; only the list names a family's file`);
   }
+  problems.push(...sharedPlayProblems(asts));
   for (const [file, names] of Object.entries(entryPoints)) {
     const ast = asts.get(file);
     for (const name of topLevelNames(ast))
@@ -329,14 +539,87 @@ export function visitorFamilyProblems(files) {
         /^(?:visitor\.[a-z]|(?:plot|trade)-)/u.test(node.text)
       )
         problems.push(`${file}: names ${JSON.stringify(node.text)}, which is a family's own`);
-      if (
-        ts.isIdentifier(node) &&
-        /^[a-z]+Family$/u.test(node.text) &&
-        all.has(node.text.slice(0, -6))
-      )
+      if (ts.isIdentifier(node) && all.has(/^([a-z]+)(?:Guest|Look)?Family$/u.exec(node.text)?.[1]))
         problems.push(`${file}: names ${node.text}; it asks the list, never one family`);
     });
   }
+  problems.push(...lookProblems(asts));
+  return problems;
+}
+
+const nameOf = (node) => (ts.isConstructorDeclaration(node) ? "constructor" : node.name?.getText());
+
+/** Every departure from a look built by its families: what the shared files say of one of them. */
+function lookProblems(asts) {
+  const problems = [];
+  const elsewhere = `what a family adds to a look goes in ${looks}/families/`;
+  const given = new Map(lookInterfaces.map((name) => [name, new Set()]));
+  for (const [file, ast] of asts)
+    for (const name of lookInterfaces) {
+      const members = declaredMembers(ast, name) ?? [];
+      if (file.startsWith(`${looks}/families/`))
+        for (const member of members) given.get(name).add(member);
+      else if (members.length) problems.push(`${file}: gives ${name} ${members[0]}; ${elsewhere}`);
+    }
+  const ast = asts.get(owner);
+  const registered = asts.get(`${looks}/registered.ts`);
+  /** A family's own field or read, wherever `node` writes one. */
+  const refuseFields = (file, node) =>
+    walk(node, (part) => {
+      const name =
+        (ts.isPropertyAssignment(part) ||
+          ts.isShorthandPropertyAssignment(part) ||
+          ts.isPropertySignature(part)) &&
+        part.name.getText();
+      // `watching` is also a fact of the caller's, which the builder hands on.
+      if (name && name !== "watching" && given.get("LookFields").has(name))
+        problems.push(`${file}: gives a look's ${name}; ${elsewhere}`);
+    });
+  refuseFields(`${looks}/registered.ts`, registered);
+
+  const own = new Set(topLevelNames(ast));
+  for (const node of ast.statements)
+    if (ts.isImportDeclaration(node))
+      walk(node, (part) => {
+        if ((ts.isImportSpecifier(part) || ts.isNamespaceImport(part)) && part.name)
+          own.add(part.name.text);
+      });
+  if (topLevelNames(ast).includes("VisitorLook"))
+    problems.push(`${owner}: declares VisitorLook; ${elsewhere}`);
+  const parts = ast.statements.flatMap((statement) =>
+    ts.isClassDeclaration(statement) ? [...statement.members] : [statement],
+  );
+  const found = new Set();
+  for (const part of parts) {
+    const name = nameOf(part);
+    if (given.get("LookReads").has(name))
+      problems.push(`${owner}: declares ${name}, a family's own read; ${elsewhere}`);
+    const allowed = Object.hasOwn(lookBuilders, name ?? "") ? lookBuilders[name] : undefined;
+    if (allowed) {
+      found.add(name);
+      refuseFields(owner, part);
+    }
+    const taken = new Set();
+    walk(part, (node) => {
+      if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword)
+        taken.add(`this.${node.name.text}`);
+      const { parent } = node;
+      if (
+        ts.isIdentifier(node) &&
+        own.has(node.text) &&
+        !(parent.name === node && !ts.isShorthandPropertyAssignment(parent))
+      )
+        taken.add(node.text);
+    });
+    for (const use of taken) {
+      const refused = allowed
+        ? !allowed.includes(use)
+        : !visitorReaders.includes(name) && visitorReads.some((read) => use === `this.${read}`);
+      if (refused) problems.push(`${owner}: ${name} takes ${use}; ${elsewhere}`);
+    }
+  }
+  for (const name of Object.keys(lookBuilders))
+    if (!found.has(name)) problems.push(`${owner}: has no ${name}, which builds a look`);
   return problems;
 }
 
@@ -440,11 +723,108 @@ function assertFixturesAreRejected(files) {
         ),
         `the visitor family check must refuse ${why} in ${file}`,
       );
+  const intoOwner = (before, code) =>
+    change(owner, (text) => {
+      assert(text.includes(before), `${owner} must hold ${before}`);
+      return text.replace(before, () => `${code}\n${before}`);
+    });
+  const project = "    const fields = await lookFields({";
+  for (const [why, planted, file, problem] of [
+    [
+      "a family's own read among the owner's",
+      intoOwner(
+        "  private async projectLook(",
+        "  async visitorGames(scope, context) { return (await this.visitorRead(scope, context)).state; }",
+      ),
+      owner,
+      "visitorGames takes this.visitorRead",
+    ],
+    [
+      "a listed read that returns to the owner",
+      intoOwner("  private async projectLook(", "  async visitorPlot() {}"),
+      owner,
+      "declares visitorPlot",
+    ],
+    [
+      "a family's rule in the look",
+      intoOwner(project, "    const made = visitorDark(sight.policy, view.spaceId, world);"),
+      owner,
+      "projectLook takes visitorDark",
+    ],
+    [
+      "a family's field in the look",
+      intoOwner(project, "    if (world.commons) return { ...view, made: [] };"),
+      owner,
+      "gives a look's made",
+    ],
+    [
+      "a family's field in what goes through them",
+      change(`${looks}/registered.ts`, (t) =>
+        t.replace("const fields: Partial<LookFields> = {};", "const fields = { made: [] };"),
+      ),
+      `${looks}/registered.ts`,
+      "gives a look's made",
+    ],
+    [
+      "a look's shape in the owner",
+      append(owner, "type VisitorLook = { readonly made: true };"),
+      owner,
+      "declares VisitorLook",
+    ],
+    [
+      "a field outside a family's file",
+      append(`${looks}/registered.ts`, "interface LookFields { readonly games: true }"),
+      `${looks}/registered.ts`,
+      "gives LookFields games",
+    ],
+  ])
+    assert(
+      visitorFamilyProblems(planted).some(
+        (found) => found.startsWith(`${file}: `) && found.includes(problem),
+      ),
+      `the visitor family check must refuse ${why}`,
+    );
+}
+
+function assertSharedPlayFixturesAreRejected(files) {
+  const { file, name } = sharedPlay;
+  const step = "async function sing() {}";
+  for (const [why, before, after, problem] of [
+    ["one family's step", "  return {\n    retrySecret", `  ${step}\n$&`, "holds sing"],
+    [
+      "one family's answer",
+      "    retrySecret: guest.retrySecret,",
+      "$&\n    sing: 1,",
+      "holds sing",
+    ],
+    ["a look field", "    const shown = lookFields", "    list(seen.claims);\n$&", "reads claims"],
+    [
+      "a look field",
+      "    const shown = lookFields",
+      "    const { claims } = seen;\n$&",
+      "reads claims",
+    ],
+    [
+      "one family by name",
+      "guestOpening.open(",
+      "bringingGuestFamily.open(",
+      "names bringingGuest",
+    ],
+  ]) {
+    const text = files.get(file);
+    assert(text.includes(before), `${file}: the planted defect needs ${JSON.stringify(before)}`);
+    assert(
+      visitorFamilyProblems(new Map(files).set(file, text.replace(before, after))).some(
+        (found) => found.startsWith(file) && found.includes(problem),
+      ),
+      `the visitor family check must refuse ${why} in ${name}`,
+    );
+  }
 }
 
 export async function checkVisitorFamilies(root) {
   const files = new Map();
-  for (const source of [kernel, application, guest])
+  for (const source of [kernel, application, guest, looks])
     for (const entry of await readdir(path.join(root, source), {
       recursive: true,
       withFileTypes: true,
@@ -454,9 +834,11 @@ export async function checkVisitorFamilies(root) {
       const file = path.relative(root, absolute).split(path.sep).join("/");
       files.set(file, await readFile(absolute, "utf8"));
     }
+  files.set(owner, await readFile(path.join(root, owner), "utf8"));
   const problems = visitorFamilyProblems(files);
   assert.deepEqual(problems, [], problems.join("\n"));
   assertFixturesAreRejected(files);
+  assertSharedPlayFixturesAreRejected(files);
   const counts = places.map(
     ({ root: place }) =>
       `${[...files.keys()].filter((file) => file.startsWith(`${place}/families/`)).length} in ${place}`,

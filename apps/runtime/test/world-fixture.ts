@@ -451,6 +451,40 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       },
     },
   },
+  // The keeper wants to see for itself where the snack dish is said to be, and trusts the companion,
+  // who is near enough to say so.
+  "fixture/reference+wants": {
+    expectedSeedProjectionHash: "461d89257f4fd2b4dd45a99cd042c5ebc68a3afd2c8610caaf86fa80b2147288",
+    base: "fixture/reference",
+    rewrites: {
+      "actors/companion.json": (resource) => ({
+        ...(resource as object),
+        placement: {
+          coordinates: [15000n, 9000n],
+          space: { id: "fixture.neighborhood", version: 1 },
+        },
+      }),
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as { policy: { utility: object } };
+        const wants = [
+          {
+            actorId: "fixture.keeper",
+            thingId: "fixture.snack-dish",
+            want: "look",
+            weight: 10000,
+          },
+        ];
+        return {
+          ...behavior,
+          policy: { ...behavior.policy, utility: { ...behavior.policy.utility, wants } },
+        };
+      },
+      "policies/relationship.json": (resource) => ({
+        ...(resource as object),
+        strangerTrust: 10000,
+      }),
+    },
+  },
   "fixture/reference+soak": soakPack,
   "fixture/reference+soak-learning-off": {
     ...soakPack,
@@ -822,6 +856,7 @@ export { northStarMinimumChoices } from "../local/showcase.js";
 /** The directory under `worlds/` that pack `name` reads: a variant's base, otherwise the name itself. */
 export function packDirectory(name: string): string {
   return name === "fixture+visitors" ||
+    name === "fixture+characters" ||
     name === "fixture+perceptions" ||
     name === "fixture+recordings" ||
     name === "fixture+irreversible"
@@ -963,11 +998,15 @@ export async function testWorld(name = "fixture") {
           name === "fixture+irreversible",
           name === "fixture+recordings",
         )
-      : name === "lamp-hall"
-        ? await lampSource()
-        : variant !== undefined
-          ? await variantSource(variant)
-          : (sdkSource(await readPackDirectory(resolve(REPO_ROOT, "worlds", name))) as PackSource),
+      : name === "fixture+characters"
+        ? await (await import("./characters-fixture.js")).charactersSource()
+        : name === "lamp-hall"
+          ? await lampSource()
+          : variant !== undefined
+            ? await variantSource(variant)
+            : (sdkSource(
+                await readPackDirectory(resolve(REPO_ROOT, "worlds", name)),
+              ) as PackSource),
   );
   if (world.behavior === null) throw new Error(`worlds/${name} has no behavior policy`);
   return { ...world, behavior: world.behavior };

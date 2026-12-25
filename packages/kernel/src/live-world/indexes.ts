@@ -11,8 +11,8 @@ const PLACE_INDEXES = Object.freeze({
   burning: { table: "thing", field: (item) => (item.burning === true ? "burning" : undefined) },
   /** Visitors by the persona they use. */
   persona: { table: "visitor", field: (item) => item.personaId },
-  /** Visitors by the room they stand in. */
-  room: { table: "visitor", field: (item) => item.spaceId },
+  /** Visitors by the room they stand in; one who left the world stands in none. */
+  room: { table: "visitor", field: (item) => item.spaceId ?? undefined },
   /** Every visitor, under the one value `"visitor"`. */
   visitor: { table: "visitor", field: () => "visitor" },
   /** Things by the space they are in. */

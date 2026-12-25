@@ -5,6 +5,7 @@ import {
   resourcePrefix as worldResourcePrefix,
   environmentName as worldEnvironmentName,
 } from "../scripts/world/repository.mjs";
+import { mcpAppsSetting } from "./mcp-apps-schema.ts";
 
 // `local` and `ci` are Clockgrove's no-account modes; any other name belongs to a world repository.
 const environmentName = z.union([
@@ -221,6 +222,8 @@ const manifestShape = z.strictObject({
         recording: bringLimits.optional(),
       })
       .optional(),
+    // The MCP App packages the world includes (docs/protocols/mcp/apps.md), published as MCP_APPS.
+    mcpApps: mcpAppsSetting.optional(),
     // The judge for the personal-details check, published as MODERATION_SHADOW_CONFIG.
     moderationJudge: z
       .strictObject({

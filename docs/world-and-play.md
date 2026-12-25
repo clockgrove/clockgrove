@@ -138,6 +138,7 @@ doesn't link here.
 - [docs/protocols/private-games/start-and-resume.md](protocols/private-games/start-and-resume.md): how a guest starts a game, and how long it lasts
 - [docs/protocols/private-games/storage-and-limits.md](protocols/private-games/storage-and-limits.md): how many turns and games are kept
 - [docs/protocols/private-games/together.md](protocols/private-games/together.md): acts that take two in a private game
+- [docs/protocols/private-worlds.md](protocols/private-worlds.md): starting, entering and leaving a world of one's own
 - [docs/protocols/realtime-projection.md](protocols/realtime-projection.md): world time sent as decimal strings
 - [docs/protocols/rules.md](protocols/rules.md): rules that fire as time advances
 - [docs/protocols/runs.md](protocols/runs.md): the attempts at a Talk turn
@@ -151,6 +152,7 @@ doesn't link here.
 - [docs/protocols/usage.md](protocols/usage.md): what a paused world refuses
 - [docs/protocols/visitor-anchors.md](protocols/visitor-anchors.md): how visitors and guests enter and move
 - [docs/protocols/world-graph.md](protocols/world-graph.md): what was true at a given time
+- [docs/protocols/world-news.md](protocols/world-news.md): what a player may be told of while away
 - [docs/protocols/world-presentation.md](protocols/world-presentation.md): rain and marks shown as they are at the scene's time
 - [docs/runbooks/database.md](runbooks/database.md): the stored clock policy
 - [docs/runbooks/development.md](runbooks/development.md): a local world's clock and recorded rulings

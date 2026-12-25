@@ -4,6 +4,7 @@ import {
   createWorldState,
   physicalWorldState,
   reduceWorldEvent,
+  taskThings,
   type VisitorBody,
   type VisitorIdentity,
   visitorKey,
@@ -795,6 +796,9 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
     crosses ? payload.portalId : undefined,
     isRecord(action) ? action.targetObjectId : undefined,
   ]);
+  // Someone who does what they promised goes with all they carry.
+  if (event.type === "social.promise-kept" && event.payload.task !== undefined)
+    return { things: taskThings(event.payload), spaces: [event.payload.task.spaceId] };
   return asksOnly(event.type) ? { referenced: [...things, ...referenced] } : { things, referenced };
 }
 

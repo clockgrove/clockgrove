@@ -258,7 +258,8 @@ export async function recordCommittedRuleFirings(
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     return { continue: moved === "recorded" && through < to };
   }
-  // A lethal referee strike precedes kernel lifecycle events in the same command.
+  // A lethal referee strike, feeding someone or taking them to another room precedes kernel events
+  // in the same command.
   const visited = command.filter(
     (event) => event.payload !== undefined && changesWorld(event.type),
   );

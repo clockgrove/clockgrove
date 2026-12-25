@@ -1,0 +1,61 @@
+import {
+  decodePrivateWorldBody,
+  PRIVATE_WORLD_ROUTES,
+  type PrivateWorldAction,
+  privateWorldAnswer,
+} from "../../private-worlds.js";
+import { WorldOwnerUnavailableError } from "../../world-commands.js";
+import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
+import { type RequestNote, readBoundedText, readMetadata } from "../requests.js";
+
+declare module "../group.js" {
+  interface RouteGroups {
+    privateworlds: true;
+  }
+}
+
+/** Worlds people start from a town's pack and enter by invitation. */
+export const privateworldsRoutes: RouteGroup<"privateworlds"> = {
+  id: "privateworlds",
+  routes: Object.entries(PRIVATE_WORLD_ROUTES).map(([path, action]) =>
+    route({
+      path,
+      logs: "runtime_action_answered",
+      right: { grant: "runtime:world-command", access: "command" },
+      handle: (server, request, note, right) => privateWorld(server, request, note, right, action),
+    }),
+  ),
+};
+
+async function privateWorld(
+  server: RouteServer,
+  request: Request,
+  note: RequestNote,
+  right: GrantRight,
+  action: PrivateWorldAction,
+): Promise<Response> {
+  try {
+    let body!: ReturnType<typeof decodePrivateWorldBody>;
+    const identified = await server.authenticator.identifyWith(request, async () => {
+      body = decodePrivateWorldBody(
+        action,
+        JSON.parse((await readBoundedText(request, 4096)) ?? ""),
+      );
+      return body.scope;
+    });
+    const metadata = readMetadata(identified.correlationHeader);
+    note.ids = { ...body.scope, ...metadata };
+    const context = await server.authenticator.authorize(
+      identified,
+      metadata,
+      right.grant,
+      right.access,
+    );
+    note.authorization = "authorized";
+    const port = server.bindings.privateWorlds;
+    if (port === undefined) throw new WorldOwnerUnavailableError();
+    return await privateWorldAnswer(action, body, context, port, note);
+  } catch (error) {
+    return server.worldCommandFailure(note, error, true, true);
+  }
+}

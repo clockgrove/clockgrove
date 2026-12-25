@@ -4,7 +4,7 @@ import {
   type LockedPartitionState,
   type PlaceSeeds,
   type RuntimeAuthorizationScope,
-  type VisitorIdentity,
+  type VisitorLooker,
   type VisitorView,
   visitorView,
   type WorldVisitors,
@@ -33,7 +33,7 @@ export interface GlancedPlace {
   /** `undefined` when the memory does not hold the place now. Reads no row of PostgreSQL. */
   glance(
     scope: RuntimeAuthorizationScope,
-    visitor: VisitorIdentity,
+    visitor: VisitorLooker,
     seeds: LookSeeds,
   ): PlaceGlance | undefined;
   /**
@@ -46,7 +46,7 @@ export interface GlancedPlace {
 export function glanceAt(
   live: Pick<LivePartition, "glance" | "visitors">,
   at: Pick<PlaceGlance, "headSequence" | "revision" | "packContentHash" | "brought">,
-  visitor: VisitorIdentity,
+  visitor: VisitorLooker,
   seeds: LookSeeds,
 ): PlaceGlance | undefined {
   const { visitors } = live;
@@ -83,7 +83,7 @@ export class LookedPlace implements GlancedPlace {
 
   glance(
     scope: RuntimeAuthorizationScope,
-    visitor: VisitorIdentity,
+    visitor: VisitorLooker,
     seeds: LookSeeds,
   ): PlaceGlance | undefined {
     if (keyOf(scope) !== this.#key) return undefined;

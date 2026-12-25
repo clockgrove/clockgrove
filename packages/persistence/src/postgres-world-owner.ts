@@ -8,6 +8,7 @@ import type {
 import {
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
+  type VisitorLooker,
   visitorView,
 } from "@clockgrove/application";
 import {
@@ -486,7 +487,7 @@ export class PostgreSqlWorldOwnerReader {
 
   /**
    * The installed pack's plain facts, kept with its authoring declarations at birth: what a
-   * carrying world weighs its visitors' bodies and things by. None for a pack born without them.
+   * world whose visitors handle things weighs and tends by. None for a pack born without them.
    */
   installedFacts(
     authorization: RuntimeAuthorizationContext,
@@ -511,7 +512,7 @@ export class PostgreSqlWorldOwnerReader {
   /** The caller's visit as `read` holds it, and what was brought there; refused unless they may visit. */
   async visitorView(
     authorization: RuntimeAuthorizationContext,
-    scope: Parameters<typeof visitorBrought>[2],
+    scope: Parameters<typeof visitorBrought>[2] & Pick<VisitorLooker, "watchesFrom">,
     read: Pick<HydratedWorldOwner, "document" | "coveredHeadSequence">,
   ) {
     const { principalId } = authorization;

@@ -21,6 +21,7 @@ import type {
   ImageClassifier,
   Judge,
   Keeper,
+  KeptFile,
   KnownImageMatcher,
   Ledger,
   LineCheck,
@@ -194,9 +195,11 @@ export interface Desk {
    * answers keeps it pending, and the ledger isn't to be handed over until it resolves.
    */
   close(): Promise<void>;
-  link(
-    worldRequestToken: string,
-  ): Promise<{ readonly url: string; readonly expiresInS: number } | undefined>;
+  /**
+   * A kept item's file for the world to pass to the one player its request names. `not-found`: this
+   * world keeps no such item here. Undefined without a valid request, which is accepted once.
+   */
+  file(worldRequestToken: string): Promise<KeptFile | "not-found" | undefined>;
   erase(worldRequestToken: string): Promise<boolean>;
   /**
    * The owner deletes a kept item: every copy and its page answer, then the world is told once.
@@ -864,7 +867,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
 
   /**
    * Counts the pass, saves it, finishes the item and, for a page upload, keeps the answer for the
-   * world, all within the deadline: only then is it a kept item that can be linked. If the save,
+   * world, all within the deadline: only then is it a kept item whose file can be sent. If the save,
    * the finish or the answer fails or the deadline passes, the receipt never reaches the sender:
    * the item is erased, the pass uncounted, and the sender refused.
    */
@@ -1296,9 +1299,13 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       return making("check", [], signal, (chosen) => chosen.checkLine(line, { signal }), noop);
     },
 
-    async link(worldRequestToken) {
-      const request = await verified(() => tickets.verifyWorldRequest(worldRequestToken, "link"));
-      return request === undefined ? undefined : keeper.link(request.item);
+    async file(worldRequestToken) {
+      const request = await verified(() => tickets.verifyWorldRequest(worldRequestToken, "file"));
+      if (request === undefined) return undefined;
+      const origin = await keeper.origin(request.item);
+      if (origin === undefined || origin === "unknown" || origin.world !== request.world)
+        return "not-found";
+      return (await keeper.read(request.item)) ?? "not-found";
     },
 
     async pageAnswer(answerRequestToken) {

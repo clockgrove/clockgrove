@@ -53,6 +53,21 @@ interface VisitorEntity extends Description {
   readonly media?: FoundMedia;
   /** A resident's plain answer to a guest who talks to it when it has no other. */
   readonly unavailable?: string;
+  /** What a character takes, keeps and does when a visitor offers or asks. */
+  readonly manner?: VisitorManner;
+}
+
+/** What a character does of what it is asked: go, take, drop, give or use something. */
+export const ASKED_ACTS = ["go", "take", "drop", "give", "use"] as const;
+
+/** A character's own rules for what visitors offer it and ask of it. */
+export interface VisitorManner {
+  /** The only things it takes: entity ids, or mobility archetype ids; absent, anything. */
+  readonly wants?: readonly string[];
+  /** What it holds and won't part with when asked: entity or mobility archetype ids. */
+  readonly keeps?: readonly string[];
+  /** The acts it does when asked; absent, none. */
+  readonly heeds?: readonly (typeof ASKED_ACTS)[number][];
 }
 
 interface FoundMedia {
@@ -171,6 +186,8 @@ export interface VisitorPolicy {
   readonly opening?: string;
   /** Lets guests with no account join the shared space through the world's own `/mcp`. */
   readonly sharedGuests?: boolean;
+  /** How many visitors may have a place in the world at once; absent, any number. */
+  readonly maximumPlayers?: number;
   /** What a body carries depends on its hands, its strength and the thing; absent leaves it out. */
   readonly carrying?: true;
   readonly spaces: readonly (Description & {
@@ -287,6 +304,12 @@ function carrying(value: unknown, path: string): true {
   if (value !== true)
     fail("INVALID_POLICY", `${path}.carrying`, "expected true; omit carrying otherwise");
   return true;
+}
+
+function maximumPlayers(value: unknown, path: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 1024)
+    return fail("INVALID_POLICY", path, "expected an integer from 1 to 1024");
+  return value;
 }
 
 function flag(value: unknown, path: string) {
@@ -471,6 +494,27 @@ function parseNarrator(value: unknown, path: string): Narrator {
   }
 }
 
+function manner(value: unknown, path: string): VisitorManner {
+  const raw = exact(value, [], ["wants", "keeps", "heeds"], path, "INVALID_POLICY");
+  const things = (key: "wants" | "keeps") => {
+    const seen = new Set<string>();
+    return Object.hasOwn(raw, key)
+      ? {
+          [key]: list(raw[key], `${path}.${key}`).map((id, i) =>
+            unique(id, `${path}.${key}[${i}]`, seen),
+          ),
+        }
+      : {};
+  };
+  return {
+    ...things("wants"),
+    ...things("keeps"),
+    ...(Object.hasOwn(raw, "heeds") && {
+      heeds: actionList(raw.heeds, `${path}.heeds`, ASKED_ACTS),
+    }),
+  };
+}
+
 /** Parse installed policy bytes after decodeResource. Pack validation checks manifest references. */
 export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): VisitorPolicy {
   const policy = exact(
@@ -479,6 +523,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     [
       "opening",
       "sharedGuests",
+      "maximumPlayers",
       "carrying",
       "mobility",
       "commons",
@@ -586,6 +631,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
         "article",
         "media",
         "unavailable",
+        "manner",
       ],
       at,
       "INVALID_POLICY",
@@ -625,6 +671,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       ...(Object.hasOwn(entity, "unavailable")
         ? { unavailable: spokenLine(entity.unavailable, `${at}.unavailable`) }
         : {}),
+      ...(Object.hasOwn(entity, "manner") ? { manner: manner(entity.manner, `${at}.manner`) } : {}),
     };
   });
   entities.forEach((entity, i) => {
@@ -661,6 +708,9 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     entrySpaceId,
     ...(opening !== undefined && { opening }),
     ...(sharedGuests !== undefined && { sharedGuests }),
+    ...(Object.hasOwn(policy, "maximumPlayers") && {
+      maximumPlayers: maximumPlayers(policy.maximumPlayers, `${path}.maximumPlayers`),
+    }),
     ...(Object.hasOwn(policy, "carrying") && { carrying: carrying(policy.carrying, path) }),
     spaces,
     entities,
@@ -709,6 +759,18 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       : {}),
     ...(eventPhrasing === undefined ? {} : { eventPhrasing }),
   };
+  const kinds = new Set(parsed.mobility?.archetypes.map(({ id }) => id));
+  entities.forEach(({ manner }, i) => {
+    for (const key of ["wants", "keeps"] as const)
+      manner?.[key]?.forEach((id, j) => {
+        if (!entityIds.has(id) && !kinds.has(id))
+          fail(
+            "INVALID_POLICY",
+            `${path}.entities[${i}].manner.${key}[${j}]`,
+            "expected a visitor entity or a mobility archetype",
+          );
+      });
+  });
   // A mobility binding can make a character's entity something a visitor could move.
   parsed.game?.characters?.forEach((character, i) => {
     const entity = parsed.entities.find((item) => item.id === character.id)!;

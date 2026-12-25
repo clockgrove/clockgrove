@@ -15,7 +15,7 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { perceptionPolicyOf, visitorsOf } from "@clockgrove/kernel";
+import { perceptionPolicyOf, placeAfter, placeBefore, visitorsOf } from "@clockgrove/kernel";
 import type { InstalledWorldResources, PostgreSqlClient } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { sceneHistory } from "./scene-perception-history.js";
@@ -162,11 +162,11 @@ function lineOf(
   }
   const visit = decodeVisitorTransition(event);
   const action =
-    visit.spaceId === spaceId
+    placeAfter(visit) === spaceId
       ? visit.kind === "joined"
         ? "joined"
         : "moved into"
-      : visit.kind === "moved" && visit.fromSpaceId === spaceId
+      : placeBefore(visit) === spaceId
         ? "left"
         : undefined;
   return (
