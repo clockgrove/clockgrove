@@ -185,21 +185,26 @@ export function knownWords({ how, parts }: KnownFrom, nameOf = (id: string) => i
   return said.replace(/^(?:you|a|an|the) /u, (first) => first[0]!.toUpperCase() + first.slice(1));
 }
 
+/** `text` without the run of `marks` it ends in, in one pass however long the run is. */
+export function withoutEnd(text: string, marks: string): string {
+  let end = text.length;
+  while (end > 0 && marks.includes(text[end - 1]!)) end -= 1;
+  return text.slice(0, end);
+}
+
 /** "How do you know?" and its usual wordings, asked of what was just said. */
 const ASKS_HOW_KNOWN =
   /^(?:(?:and|but|so|oh|wait|really|hm+|ok|okay|well)[,.!?]? )*(?:how (?:do|can|could|would|did) you (?:even |really |actually )?(?:know|find (?:that |this |it )?out|come to know|learn|hear)(?: (?:that|this|it|so|about (?:that|this|it)|all (?:that|this)|for sure|for certain))*|how (?:are|can) you (?:be )?(?:so )?(?:sure|certain)(?: (?:of|about) (?:that|this|it))?|(?:who|what) told you(?: (?:that|this|so|about (?:that|this|it)))?|who (?:says|said)(?: so| that)?|says who|what makes you (?:say|think|believe) (?:that|this|so)|where did you (?:hear|learn|see|get) (?:that|this|it)(?: from)?|did you (?:see|hear) (?:that|this|it)(?: yourself| happen)*)$/u;
 
 export function asksHowKnown(input: string): boolean {
-  const asked = input
-    .toLowerCase()
-    .replace(/[‘’]/gu, "'")
-    .replace(/\s+/gu, " ")
-    .replace(/[\s?.!]+$/u, "")
-    .trim();
+  const asked = withoutEnd(
+    input.toLowerCase().replace(/[‘’]/gu, "'").replace(/\s+/gu, " "),
+    " ?.!",
+  ).trim();
   return ASKS_HOW_KNOWN.test(asked);
 }
 
 /** What a character answers when asked how it knows what it last said. */
 export function howKnownAnswer(sources: readonly ReplySource[]): string {
-  return sources.map(({ claim, words }) => `${claim.replace(/[.!?]+$/u, "")}: ${words}.`).join(" ");
+  return sources.map(({ claim, words }) => `${withoutEnd(claim, ".!?")}: ${words}.`).join(" ");
 }

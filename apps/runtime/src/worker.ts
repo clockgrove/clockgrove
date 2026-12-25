@@ -134,6 +134,7 @@ import {
   type WorldOfferRequest,
   type WorldPersonaId,
   type WorldStatus,
+  withoutEnd,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { UseCondition, WorldState } from "@clockgrove/domain";
@@ -1463,7 +1464,7 @@ export class RuntimeWorker {
       const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim();
       const aloud = oneLine(words.join(" "));
       const sources = (receipt?.reply.grounding?.sources ?? [])
-        .filter(({ claim }) => aloud.includes(oneLine(claim).replace(/[.!…]+$/u, "")))
+        .filter(({ claim }) => aloud.includes(withoutEnd(oneLine(claim), ".!…")))
         .map(({ claim, words, how, parts }) => ({ claim, words, how, ...(parts && { parts }) }));
       for (const [index, text] of lines.entries()) {
         // A retry whose words are heard later answers them under its own command.

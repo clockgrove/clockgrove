@@ -507,7 +507,7 @@ const breakerAdapter: RouteAdapter = {
     const prompt = call.messages.at(-1)?.text ?? "";
     if (prompt.slice(prompt.lastIndexOf("Caretaker message:")).includes("fixture:breaker overload"))
       throw new ProviderFailure("unavailable", 529, true);
-    yield { kind: "text", text: '{"reply":"Scripted route recovered.","command":null}' };
+    yield { kind: "text", text: '{"reply":"Hello from the breaker route.","command":null}' };
     yield {
       kind: "finish",
       finishReason: "stop",

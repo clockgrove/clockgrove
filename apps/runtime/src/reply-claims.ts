@@ -155,14 +155,16 @@ function namesIn(
 ): string[] {
   const ids = [
     ...things.map(({ objectId }) => objectId),
-    ...records.flatMap(({ text }) => text.match(/[\p{L}\p{N}]+(?:[-_:.][\p{L}\p{N}]+)+/gu) ?? []),
+    ...records.flatMap(
+      ({ text }) => text.match(/(?<![\p{L}\p{N}])[\p{L}\p{N}]+(?:[-_:.][\p{L}\p{N}]+)+/gu) ?? [],
+    ),
   ];
   const labels = things.map(({ label }) => label);
   // `Wren` for `Wren Holloway`, or for `wick.wren` where no label is known.
   const short = [
     ...labels.flatMap((label) => label.match(/\p{Lu}[\p{L}\p{N}]{2,}/gu) ?? []),
     ...ids.flatMap((id) => {
-      const last = /\p{L}{3,}$/u.exec(id)?.[0];
+      const last = /(?<!\p{L})\p{L}{3,}$/u.exec(id)?.[0];
       return last === undefined ? [] : [last[0]!.toUpperCase() + last.slice(1)];
     }),
   ];
@@ -177,8 +179,9 @@ function claims(sentence: string, names: readonly string[]): boolean {
   if (/\?["'”’)]?$/u.test(sentence.trim())) return false;
   if (UNKNOWING.test(sentence)) {
     // `I don't know, but Wren had it`: what follows still claims.
-    const rest = /(?:\b(?:but|though|although|only|except)\b|;|:| - |—)(.+)$/iu.exec(sentence)?.[1];
-    return rest !== undefined && claims(rest, names);
+    const turn = /\b(?:but|though|although|only|except)\b|;|:| - |—/iu.exec(sentence);
+    const rest = turn === null ? "" : sentence.slice(turn.index + turn[0].length);
+    return rest !== "" && claims(rest, names);
   }
   if (
     DEED.test(sentence) ||
@@ -283,7 +286,7 @@ export function sourcedReply(
   const kept: string[] = [];
   for (const sentence of sentencesOf(answer.reply)) {
     // A sentence that cites a recorded tool result names its source itself.
-    const cited = /\[tool:[^\]\r\n]*\]/u.exec(sentence)?.[0];
+    const cited = /\[tool:[^[\]\r\n]*\]/u.exec(sentence)?.[0];
     if (cited !== undefined && byKey.has(cited)) {
       const { how, record, words } = byKey.get(cited)!;
       sources.push({ claim: sentence.trim(), words, how, record });
