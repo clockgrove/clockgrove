@@ -1,0 +1,20 @@
+{
+  "name": "start_game",
+  "description": "Start a new private game as a guest. Returns gameId and token (pass both to every later call), the world's opening and goal when it has them, the first answer, howTo and playable suggestions.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "The name other visitors and refusals call you by."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

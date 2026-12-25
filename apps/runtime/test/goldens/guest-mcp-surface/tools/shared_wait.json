@@ -1,0 +1,24 @@
+{
+  "name": "shared_wait",
+  "description": "Wait, doing nothing. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "placeId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

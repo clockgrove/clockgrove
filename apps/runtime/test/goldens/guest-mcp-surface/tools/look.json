@@ -1,0 +1,25 @@
+{
+  "name": "look",
+  "description": "Everything you can act on now: the place, exits, visible things and your inventory (id, name, description), the people here (id, name, kind) and the typed actions accepted now.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "gameId": {
+        "type": "string",
+        "pattern": "^[a-f0-9-]{36}$"
+      },
+      "token": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "gameId",
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": true
+  }
+}

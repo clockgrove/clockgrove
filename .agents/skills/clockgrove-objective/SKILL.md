@@ -50,7 +50,7 @@ Answer all six in the plan comment before code, and in the PR body with `file:li
 
 ## Documentation conventions
 
-- A new or extended subsystem contract goes in `packages/<package>/docs/<subsystem>.md`. Link it from no shared list: neither the package README's nor AGENTS.md's.
+- A new or extended subsystem contract goes in `packages/<package>/docs/<subsystem>.md` and is listed nowhere else; its first lines say what it covers.
 - Package READMEs stay about 150 lines and change only for user-facing usage. Cross-package protocols live under `docs/protocols/`.
 - Every repository-relative Markdown link and anchor must resolve (`pnpm check`).
 - Issues carry a native type and exactly one of `P0`, `P1`, `P2`.
