@@ -191,7 +191,7 @@ once. Unsupported capabilities are absent. `reason` is
 `conversation_not_permitted` ("Your privacy ceiling does not allow conversation."). Safety-blocked free text also yields `conversation_not_permitted`.
 Cognitive and interpreted entities offer Talk until death. Actors and canonical entities offer Why.
 
-Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition) and `visitorReferee` require matching
+Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition), `visitorReferee` and [`orderSteps`](../../packages/kernel/docs/orders.md) require matching
 `public_scene` journal `eventId` in `grounding.citations`. Irreversible acts carry `confirmed:true`.
 `visitorReferee` includes `eventId`, engine `reason`, boolean `changed` and
 `disclosure` (`voiceMode:"interpreted"`, `text:"AI decision"`).

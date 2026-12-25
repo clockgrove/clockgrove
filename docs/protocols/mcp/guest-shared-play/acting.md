@@ -14,4 +14,6 @@ Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
 
 `shared_carry {act,thingId,toId?,key?}`, `shared_use {toolId,targetId,use,key?}`, `shared_ask {characterId,act,...,key?}`: [handling things and characters](../../../../packages/kernel/docs/characters.md).
 
-[word-budget]: # (49)
+`shared_order {act,...,key?}`: [sending a character](../../../../packages/kernel/docs/orders.md).
+
+[word-budget]: # (55)

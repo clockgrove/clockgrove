@@ -41,6 +41,8 @@ is told only of "what you lead".
 
 ## Asking
 
+To send one somewhere to do something and bring word, see [orders](orders.md).
+
 `visitor.ask` holds a `characterId` and one `action`:
 
 - `{kind:"go", exit}`

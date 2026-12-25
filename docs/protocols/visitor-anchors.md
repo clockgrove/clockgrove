@@ -304,6 +304,9 @@ under `clockgrove-visitor-use-salience@1`.
 `expected.partitionRevision` too. What the character does is recorded as the act itself, with
 `asked` naming it; public responses omit `asked`.
 
+`visitor.order`, `visitor.question`, `visitor.detain` and `visitor.hear` send a character elsewhere with
+an [order](../../packages/kernel/docs/orders.md), and deal with whoever carries it.
+
 An entity's optional `useCondition` records its strongest mark (1 light, 2 moderate,
 3 deep) and any `opened`, `broken` or `consumed` flags set to true. It survives
 retyping independently of authored physics. Opening and consuming record outcomes

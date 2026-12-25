@@ -434,8 +434,8 @@ it("sends word by a runner, who knows only whether it was done, or by a letter",
 
 it("lets others meet, question and delay a carrier, and lose the order with them", async () => {
   const play = new Play();
-  const secret = "The river is rising.";
-  await play.send("keeper", "mill", { kind: "tell", objectId: "miller", text: secret });
+  const text = "The river is rising.";
+  await play.send("keeper", "mill", { kind: "tell", objectId: "miller", text });
   await play.until(5);
   // Ben is on the road as the keeper passes. What they are to say they keep back.
   const [outcome, answer] = await play.command(
