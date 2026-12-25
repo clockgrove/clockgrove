@@ -3,7 +3,6 @@ import {
   type ContainmentCommand,
   createWorldState,
   nextProcessTime,
-  reduceWorldEvent,
   type WorldBehaviorPolicy,
   type WorldEvent,
   type WorldState,
@@ -12,6 +11,7 @@ import {
 import { canonicalSerialize } from "../canonical.js";
 import { createDeterministicIdSource } from "../deterministic-id.js";
 import { type Refusal, refusal } from "../execute/refusal.js";
+import { reduceOnce } from "../reducers/world.js";
 import type { WorldPrecondition } from "./checks.js";
 import { executing } from "./executing.js";
 import type { WorldKernelInput, WorldSemanticEvent } from "./input.js";
@@ -44,7 +44,7 @@ function processTransferRefusal(
     }
   }
   try {
-    const after = reduceWorldEvent(before, transfer);
+    const after = reduceOnce(before, transfer);
     return checkWorldInvariants(before, after, [transfer], "resource.transfer", policy);
   } catch {
     return refusal("reducer-failed", "events[0]");
@@ -96,7 +96,7 @@ export function processJournalDisagreement(
     executing.processVerdicts === undefined ? initial : undefined;
   for (const [index, event] of events.entries()) {
     if (event.type !== "process.command-attempted") {
-      if (before !== undefined) before = reduceWorldEvent(before, event);
+      if (before !== undefined) before = reduceOnce(before, event);
       continue;
     }
     const process = policy.processes?.find((entry) => entry.id === event.payload.processId);
@@ -137,9 +137,7 @@ export function processJournalDisagreement(
     )
       expectedRefusal = validated.refusal;
     else {
-      before ??= events
-        .slice(0, index)
-        .reduce((prior, event) => reduceWorldEvent(prior, event), initial);
+      before ??= events.slice(0, index).reduce((prior, event) => reduceOnce(prior, event), initial);
       expectedRefusal = processTransferRefusal(
         policy,
         createWorldState({ ...before, simulationTime: event.simulationTime }),
@@ -159,7 +157,7 @@ export function processJournalDisagreement(
       )
         return `events[${index + 1}]`;
     }
-    if (before !== undefined) before = reduceWorldEvent(before, event);
+    if (before !== undefined) before = reduceOnce(before, event);
   }
   if (canonicalSerialize(cursors ?? null) !== canonicalSerialize(state.processes ?? null))
     return "state.processes";

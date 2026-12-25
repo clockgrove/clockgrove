@@ -8,6 +8,7 @@ import {
   shelterSchema,
   weatherExposureSchema,
 } from "../components/catalog/index.js";
+import { entitiesInside, entitiesWithComponent, findEntity, withEntities } from "../entity-list.js";
 import { exactRecord, fail, literal, oneOf, text } from "../spatial/parse.js";
 import type { WorldEntity, WorldState } from "../world.js";
 
@@ -44,21 +45,73 @@ export function componentInstances(entity: WorldEntity): readonly ComponentInsta
     }));
 }
 
-export function validateComponentIdentities(state: WorldState): void {
-  if (!state.entities.some((e) => e.authoredComponentIds)) return;
+/** The id of the thing that holds a component whose id was derived, not authored. */
+export function derivedComponentHost(componentId: string): string | undefined {
+  return /^(.+)\/clockgrove\.[a-z-]+@1$/u.exec(componentId)?.[1];
+}
+
+/** The component with this id on each thing that holds one: those given it, and its derived host. */
+function instancesWithId(
+  entities: readonly WorldEntity[],
+  componentId: string,
+): readonly ComponentInstance[] {
+  const hosts = new Set(entitiesWithComponent(entities, componentId));
+  const derived = derivedComponentHost(componentId);
+  if (derived !== undefined) hosts.add(derived);
+  return [...hosts].flatMap((id) => {
+    const host = findEntity(entities, id);
+    return host === undefined
+      ? []
+      : componentInstances(host).filter((instance) => instance.id === componentId);
+  });
+}
+
+/**
+ * Component ids are unique in the state. With `changed`, the rest was checked before: only a
+ * changed entity can miss a declared component or hold an id another entity holds.
+ */
+export function validateComponentIdentities(
+  state: WorldState,
+  changed?: ReadonlySet<WorldEntity>,
+): void {
+  if (changed === undefined && !state.entities.some((e) => e.authoredComponentIds)) return;
   const ids = new Set<string>();
-  for (const entity of state.entities) {
-    for (const [type, id] of Object.entries(entity.authoredComponentIds ?? {})) {
-      if (!Object.hasOwn(fields, type) || entity[fields[type as EditableComponent]] === undefined)
-        return fail("entity.authoredComponentIds", "declared component instance is missing");
-      text(id, "entity.authoredComponentIds");
-    }
+  const claim = (entity: WorldEntity) => {
     for (const instance of componentInstances(entity)) {
       if (ids.has(instance.id))
         return fail("entity.authoredComponentIds", "duplicate component identity");
       ids.add(instance.id);
     }
+  };
+  for (const entity of changed ?? state.entities) {
+    for (const [type, id] of Object.entries(entity.authoredComponentIds ?? {})) {
+      if (!Object.hasOwn(fields, type) || entity[fields[type as EditableComponent]] === undefined)
+        return fail("entity.authoredComponentIds", "declared component instance is missing");
+      text(id, "entity.authoredComponentIds");
+    }
+    claim(entity);
   }
+  for (const entity of changed ?? [])
+    if (
+      componentInstances(entity).some(({ id }) =>
+        instancesWithId(state.entities, id).some(({ objectId }) => objectId !== entity.objectId),
+      )
+    )
+      return fail("entity.authoredComponentIds", "duplicate component identity");
+}
+
+/** Whether a change leaves an entity's component ids as they were. */
+export function sameComponentIdentities(
+  previous: WorldEntity | undefined,
+  next: WorldEntity,
+): boolean {
+  return (
+    previous !== undefined &&
+    previous.authoredComponentIds === next.authoredComponentIds &&
+    types.every(
+      (type) => (previous[fields[type]] === undefined) === (next[fields[type]] === undefined),
+    )
+  );
 }
 
 /** Restore previously authored instance values after an archetype change. */
@@ -93,7 +146,7 @@ function requireExistingContents(
 ) {
   if (host.containment?.containerId !== next?.containerId)
     return fail("payload.value", "move material through an ordinary containment command");
-  const count = state.entities.filter((e) => e.containment?.containerId === host.objectId).length;
+  const count = [...entitiesInside(state.entities, host.objectId)].length;
   if (count > (next?.capacity ?? 0))
     return fail("payload.value", "the container must still hold every current child");
 }
@@ -126,13 +179,13 @@ export function applyAuthoredComponent(
   state: WorldState,
   change: AuthoredComponentChange,
 ): readonly WorldEntity[] {
-  const host = state.entities.find((e) => e.objectId === change.objectId);
+  const host = findEntity(state.entities, change.objectId);
   if (!host || (host.lifecycle && host.lifecycle.status !== "active"))
     return fail("payload.entityId", "an active host is required");
   literal(change.version, "payload.componentVersion", 1);
   const type = oneOf(change.type, "payload.componentType", types);
   const key = fields[type];
-  const existing = state.entities.flatMap(componentInstances).find((c) => c.id === change.id);
+  const existing = instancesWithId(state.entities, change.id)[0];
   if (change.action === "create") {
     if (existing || host[key] !== undefined)
       return fail("payload.id", "component or ID already assigned");
@@ -160,7 +213,7 @@ export function applyAuthoredComponent(
     ids[type] = change.id;
   }
   if (Object.keys(ids).length) entity = { ...entity, authoredComponentIds: ids };
-  return state.entities.map((e) => (e === host ? entity : e));
+  return withEntities(state.entities, [[host.objectId, entity]]);
 }
 
 export function authoredComponent(
@@ -187,7 +240,7 @@ export function authoredComponent(
     text(exactRecord(p[key], `payload.${key}`, ["id"]).id, `payload.${key}.id`);
   const id = action === "create" ? text(p.id, "payload.id") : ref("id");
   if (action === "remove") {
-    const found = state.entities.flatMap(componentInstances).find((instance) => instance.id === id);
+    const found = instancesWithId(state.entities, id)[0];
     if (!found) return fail("payload.id", "component instance is missing");
     return { ...found, action, version: 1, value: null };
   }
@@ -196,7 +249,7 @@ export function authoredComponent(
   if (!installed.includes(`${type}@${version}`))
     return fail("payload.componentType", "installed component required");
   const entityId = ref("entityId");
-  const host = state.entities.find((e) => e.objectId === entityId);
+  const host = findEntity(state.entities, entityId);
   if (!host) return fail("payload.entityId", "host is missing");
   return { id, objectId: host.objectId, type, version, action, value: p.value };
 }

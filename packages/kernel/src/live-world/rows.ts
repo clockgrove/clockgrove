@@ -292,6 +292,16 @@ export class RowStore {
     return size;
   }
 
+  /** How many rows a table holds. */
+  count(table: string): number {
+    return this.#tables.get(table)?.size ?? 0;
+  }
+
+  /** The keys of a table's rows, in no particular order. */
+  keys(table: string): readonly string[] {
+    return [...(this.#tables.get(table)?.keys() ?? [])];
+  }
+
   /** Steps counted since the store was built. */
   steps(): RowSteps {
     return Object.freeze({

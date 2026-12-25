@@ -14,6 +14,7 @@ import { canonicalSerialize } from "../canonical.js";
 import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
+import { presentScope } from "../scopes.js";
 import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
 import type {
   TeachPayload,
@@ -154,6 +155,7 @@ export function registerTeaching(commands: WorldCommandRegistry): RegistrationRe
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: presentScope,
     validatePayload: validateTeachPayload,
     handler: runTell,
   });
@@ -168,6 +170,7 @@ export function registerTelling(
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: presentScope,
     validatePayload: validateTellPayload,
     handler: runTell,
   });

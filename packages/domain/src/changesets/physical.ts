@@ -1,3 +1,4 @@
+import { findEntity } from "../entity-list.js";
 import { exactRecord, fail, literal, text } from "../spatial/parse.js";
 import { parseSpatialRegion, type SpatialRegion } from "../spatial/region.js";
 import type { WorldState } from "../world.js";
@@ -98,11 +99,11 @@ export function authoredSeedTransfer(
     p.quantity > BigInt(Number.MAX_SAFE_INTEGER)
   )
     return fail("payload.quantity", "positive safe quantity required");
-  const target = state.entities.find((e) => e.objectId === id);
+  const target = findEntity(state.entities, id);
   if (!target?.resource)
     return fail("payload.entityId", "target has no installed resource component");
   const kind = target.resource.kind;
-  const source = state.entities.find((e) => e.objectId === stock?.[kind]);
+  const source = findEntity(state.entities, stock?.[kind] ?? "");
   if (!source)
     return fail(
       "policy.previewSeedStock",

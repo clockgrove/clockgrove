@@ -11,6 +11,7 @@ import {
 import { invalid, RefusalSignal, type RegistrationResult, refusal } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
+import { presentScope } from "../scopes.js";
 import { movementIdFor } from "../spatial/movement.js";
 import { actorPosition } from "../systems/utility/index.js";
 import type {
@@ -262,6 +263,7 @@ export function runLead(context: WorldContext): HandlerOutput<WorldState, WorldH
   if (!active) {
     const walk = executeWorldKernel({
       ...input,
+      partition: { ...input.partition, state },
       input: {
         kind: "command",
         command: {
@@ -359,8 +361,10 @@ export function runDemonstrate(
     )
   )
     throw new RefusalSignal(refusal("precondition-failed", "payload.objectId"));
+  // The input may name the live world by its stand-in, which holds no things.
   const consume = executeWorldKernel({
     ...input,
+    partition: { ...input.partition, state },
     input: {
       kind: "command",
       command: {
@@ -408,6 +412,7 @@ export function registerSocialCommands(commands: WorldCommandRegistry): Registra
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: presentScope,
       validatePayload: (payload) => socialChoicePayload(payload, keys),
       handler,
     });
@@ -419,6 +424,7 @@ export function registerSocialCommands(commands: WorldCommandRegistry): Registra
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: presentScope,
       validatePayload: (payload) => validatePromisePayload(type, payload),
       handler: runPromise,
     });
@@ -429,6 +435,7 @@ export function registerSocialCommands(commands: WorldCommandRegistry): Registra
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: presentScope,
     validatePayload: validateLeadPayload,
     handler: runLead,
   });
@@ -437,6 +444,7 @@ export function registerSocialCommands(commands: WorldCommandRegistry): Registra
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "required",
+    scope: presentScope,
     validatePayload: validateDemonstratePayload,
     handler: runDemonstrate,
   });
