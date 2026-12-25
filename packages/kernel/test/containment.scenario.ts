@@ -463,6 +463,12 @@ export async function containmentEvidence(steps = 48) {
     "unknown-kind",
     "resource.offer",
     { objectId: "food-a", kind: "unknown", quantity: 1 },
+    "precondition-failed",
+  );
+  await run(
+    "malformed-kind",
+    "resource.offer",
+    { objectId: "food-a", kind: "Not a kind", quantity: 1 },
     "invalid-input",
   );
   for (const quantity of [-1, 0, 0.5, "1", 1n << 64n, null])
