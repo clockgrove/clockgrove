@@ -96,6 +96,12 @@ function broughtWords(result: Fields, words: (item: Fields) => string): Fields {
   };
 }
 
+/** Whom `id` names as a receiver: a character or animal the look lists among its things, or a person. */
+export const recipientOf = ({ things }: SharedLook, id: string) =>
+  things.some((thing) => thing.id === id)
+    ? { kind: "character", objectId: id }
+    : { kind: "persona", personaId: id };
+
 /** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
 export class SharedRefusal extends Error {
   constructor(readonly body: Fields) {
