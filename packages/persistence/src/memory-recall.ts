@@ -83,7 +83,8 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     type !== "visitor.use" &&
     type !== "visitor.sound" &&
     type !== "visitor.examined" &&
-    type !== "VisitorSpeech"
+    type !== "VisitorSpeech" &&
+    type !== "order.told"
   )
     return indexed;
   const perception = object(recall.perception);
@@ -118,17 +119,20 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
   if (type === "visitor.use")
     return `${indexed}. I ${modality === "sound" ? "heard" : "saw"}: ${describePerception(policy, event)}`;
   const source = object(recall.source);
+  const named = (actorId: string) =>
+    policy.entities.find(({ id }) => id === actorId)?.name ?? actorId;
   if (type === "visitor.examined") {
     const looker = text(source?.speakerPersonaId);
     const thing = policy.entities.find(({ id }) => id === event.targetId)?.name ?? "something";
     return looker ? `${indexed}. I saw visitor ${looker} look closely at ${thing}` : indexed;
   }
-  if (type === "VisitorSpeech")
-    return speechText(
-      indexed,
-      source,
-      (actorId) => policy.entities.find(({ id }) => id === actorId)?.name ?? actorId,
-    );
+  if (type === "VisitorSpeech") return speechText(indexed, source, named);
+  if (type === "order.told") {
+    const [carrier, words] = [text(source?.speakerActorId), text(source?.text)];
+    return carrier === undefined || words === undefined
+      ? indexed
+      : `${indexed}. ${named(carrier)} was sent to tell me; the words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
+  }
   const kind = text(source?.kind);
   const said = typeof source?.text === "string" ? source.text : undefined;
   const objectId = text(source?.objectId);

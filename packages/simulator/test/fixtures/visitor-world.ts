@@ -142,6 +142,13 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
   }
   const type = "clockgrove.containment";
   manifest.components.push({ type, version: 1 });
+  if (perceptions && !recording) {
+    // A visitor works the keeper here, whose hands hold what is the keeper's: in the hall anyone may.
+    const path = "policies/behavior.json";
+    const behavior = read(path);
+    behavior.policy.ownership = { schemaVersion: 1, open: ["beacon.hall"] };
+    manifest.policies.find((item: Json) => item.path === path).sha256 = (await write(path, behavior)).sha256;
+  }
   if (perceptions) {
   const keeperPath = "archetypes/keeper.json";
   const keeper = read(keeperPath);
@@ -363,8 +370,10 @@ export async function buildActsWorldSource(): Promise<FixtureSource> {
   const visitors = decodeResource(resources["policies/visitors.json"]!, "policies/visitors.json") as Json;
   visitors.mobility.archetypes.push({ id: "beacon.glass-kind", mobility: "world" });
   Object.assign(manifest.policies.find((item: Json) => item.path === "policies/visitors.json"), await write("policies/visitors.json", visitors));
-  const belongings = [{ objectId: "beacon.glass", ownerId: "beacon.master" }];
-  manifest.policies.push({ id: "beacon.deeds", ...(await write("policies/deeds.json", { type: "clockgrove.deed-policy", schemaVersion: 1, belongings })) });
+  const path = "policies/behavior.json";
+  const behavior = decodeResource(resources[path]!, path) as Json;
+  behavior.policy.ownership.belongings = [{ objectId: "beacon.glass", owner: { kind: "character", objectId: "beacon.master" } }];
+  Object.assign(manifest.policies.find((item: Json) => item.path === path), await write(path, behavior));
   for (const { path } of manifest.rules) delete resources[path];
   manifest.rules = [];
   for (const [characterId, act, aboutId] of [

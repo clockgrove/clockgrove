@@ -46,6 +46,8 @@ export interface DeliveryDecision {
     | "consent_changed"
     | "policy_changed"
     | "budget_exhausted"
+    /** What it tells of happened too long ago to be news. */
+    | "stale"
     /** An operator muted the actor or the conversation (issue 374, G8): nothing is sent. */
     | "actor_muted"
     /** The canonical death policy locked the addressed actor's session. */

@@ -109,6 +109,7 @@ it("frees a Tallowmere lot whose room nobody tended, and strands no one in it", 
       expect((await call("news", { token: a.token })).value.offered).toContainEqual({
         kind: "claim",
         description: "A place you claimed is about to lapse.",
+        staleAfterHours: 24,
       });
 
       await advance(built + 30 * TICK);

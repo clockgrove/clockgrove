@@ -8,6 +8,7 @@ import {
   visitorKey,
   type WorldEntity,
   type WorldState,
+  withoutLiftsOf,
 } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
 import {
@@ -30,6 +31,8 @@ export interface WorldVisitors {
   readonly standing: (spaceId: string) => readonly VisitorBody[];
   /** Every body, those of visitors who left the world among them, in key order. */
   readonly all: () => readonly VisitorBody[];
+  /** Whether two different players have ever been here: until then no one's consent is asked. */
+  readonly shared: () => boolean;
   /** Everything held, in ID order. */
   readonly held: () => readonly Possession[];
   /** What the personas and characters `holders` name hold, in ID order. */
@@ -66,6 +69,7 @@ function walk({ visitors: bodies = [], entities }: WorldState): WorldVisitors {
     using: (personaId) => bodies.filter((body) => body.personaId === personaId),
     standing: (spaceId) => bodies.filter((body) => body.spaceId === spaceId),
     all: () => bodies,
+    shared: () => bodies.some(({ principalId }) => principalId !== bodies[0]!.principalId),
     held: () => held,
     heldBy: (holders) => {
       const wanted = new Set(holders);
@@ -155,9 +159,10 @@ export function placeBody(
   const body = state.visitors?.find((other) => visitorKey(other) === key);
   if (standingIn(body) !== placeBefore(transition))
     throw new DomainValidationError("state.visitors", "the visitor was elsewhere");
-  const last = (state.visitors ?? [])
-    .filter((other) => other.personaId === visitor.personaId && other !== body)
-    .reduce((turn, other) => Math.max(turn, other.turn), 0);
+  const others = (state.visitors ?? []).filter(
+    (other) => other.personaId === visitor.personaId && other !== body,
+  );
+  const last = others.reduce((turn, other) => Math.max(turn, other.turn), 0);
   const { turn = 0, discoveries = [], crossings = [] } = body ?? {};
   const way = transition.kind === "moved" && {
     fromSpaceId: transition.fromSpaceId,
@@ -170,8 +175,14 @@ export function placeBody(
       (one) =>
         one.fromSpaceId === way.fromSpaceId && one.spaceId === way.spaceId && one.exit === way.exit,
     );
-  return withBody(state, {
+  // Whoever goes through a way alone, or leaves the world, lifts nothing any more.
+  const person: Holder = { kind: "persona", personaId: visitor.personaId };
+  // Whoever comes to a persona others have used knows what it knows, and is as tired.
+  const { knowHow, tiredUntil } = body ?? others[0] ?? {};
+  return withBody(withoutLiftsOf(state, { person, others }), {
     ...identityOf(visitor),
+    ...(knowHow && { knowHow }),
+    ...(tiredUntil !== undefined && { tiredUntil }),
     spaceId: placeAfter(transition),
     placedBy,
     turn: turn > last ? turn : last + 1,

@@ -103,6 +103,16 @@ export interface CommandLinkRows {
   readonly dispatches: readonly InspectedDispatch[];
   /** Continuation chunks whose immediate cause is the command, in commit order. */
   readonly chunkChildren: readonly CommandId[];
+  /** The steps of the order the command gave, in partition order, when it gave one. */
+  readonly orderSteps: readonly InspectedOrderStep[];
+}
+
+/** A step of an order, committed by whichever command's time it fell in. */
+export interface InspectedOrderStep {
+  readonly eventId: EventId;
+  readonly partitionId: PartitionId;
+  readonly partitionSequence: bigint;
+  readonly payload: unknown;
 }
 
 export interface PersistenceTransactionPort {

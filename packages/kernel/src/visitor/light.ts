@@ -70,6 +70,14 @@ export function lighting(policy: VisitorMap, state: WorldState, senses: VisitorS
   };
 }
 
+/** The rooms where a flame lights `spaceId`, its own among them; undefined where it is never dark. */
+export function litFrom(policy: VisitorMap, spaceId: string): readonly string[] | undefined {
+  if (!indexedSpaces(policy).get(spaceId)?.dark) return undefined;
+  return policy.spaces.flatMap(({ id, lights }) =>
+    id === spaceId || lights?.includes(spaceId) ? [id] : [],
+  );
+}
+
 export function visitorDark(
   policy: VisitorMap,
   spaceId: string,

@@ -1,5 +1,5 @@
 import { decodeCapturedWeatherRead, MAX_FIELD_GUIDE_RECIPIENTS } from "@clockgrove/contracts";
-import { PLOT_USES } from "@clockgrove/domain";
+import { holderSchema, PLOT_USES } from "@clockgrove/domain";
 import type { CapabilityValue } from "./capabilities.js";
 
 /**
@@ -524,6 +524,19 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
           topic: text(fields.topic),
           learningGoal: text(fields.learningGoal),
           evidence: fields.evidence.map(text),
+        };
+      }
+      if (type === "object.allow") {
+        record(input, ["type", "actorId", "objectId", "to", "allowed"]);
+        const to = holderSchema.safeParse(fields.to);
+        if (!to.success || typeof fields.allowed !== "boolean")
+          throw new CapabilityInputError("consent refused");
+        return {
+          type,
+          actorId: identifier(fields.actorId),
+          objectId: identifier(fields.objectId),
+          to: to.data,
+          allowed: fields.allowed,
         };
       }
       if (type === "plot.grant") {

@@ -193,8 +193,8 @@ Cognitive and interpreted entities offer Talk until death. Actors and canonical 
 
 Why’s optional `perceivedCause` names the event a character's own rule answered, and its command, one of `links.parents`.
 
-Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition) and `visitorReferee` require matching
-`public_scene` journal `eventId` in `grounding.citations`. Irreversible acts carry `confirmed:true`.
+Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition), `visitorReferee` and [`orderSteps`](../../packages/kernel/docs/orders.md) require matching
+`public_scene` `eventId` in `grounding.citations`. Irreversible acts carry `confirmed:true`.
 `visitorReferee` includes `eventId`, engine `reason`, boolean `changed` and
 `disclosure` (`voiceMode:"interpreted"`, `text:"AI decision"`).
 Refusals allow known `code` values. Only successful strikes carry `mark` (1–3)/`lost:{kind,quantity}` or confirmation.
@@ -588,7 +588,7 @@ Why/flashback accept journal identifiers without a shorter byte limit.
 
 Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and `utility`. [Validated policy proposals](learning.md) cite private evaluation evidence without a model attempt.
 
-`why` exclusions include `believed-unavailable`
+`why` exclusions include `believed-unavailable`, `anothers`
 ([utility decisions](../../packages/kernel/docs/utility-decisions.md)).
 
 ## Refusals and errors
@@ -708,4 +708,4 @@ SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAway
 
 [Ecology](ecology-observation.md); [Settings](settings.md) (`presents`/`forms`).
 
-[word-budget]: # (4742)
+[word-budget]: # (4743)

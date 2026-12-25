@@ -86,8 +86,8 @@ export function perceivedRuleEvents(
     if (draft.type !== "PerceptionRecorded") return [];
     const perception = draft.payload as unknown as PerceptionRecordedPayload;
     if (perception.detailLevel === "none") return [];
-    const { actorId, targetId, recognizedId } = perception.perceived ?? {};
-    const known = [actorId, targetId, recognizedId].flatMap((id) => id ?? []);
+    const { actorId, actorIds, targetId, recognizedId } = perception.perceived ?? {};
+    const known = [actorId, ...(actorIds ?? []), targetId, recognizedId].flatMap((id) => id ?? []);
     const as = { characterId: draft.actorId, sense: perception.modality, actorId, targetId };
     const full = perception.detailLevel === "full";
     const beside = full ? about(perception.sourceEventId, as) : [];

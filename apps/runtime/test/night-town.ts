@@ -1,0 +1,152 @@
+import { PostgreSqlWorldOwnerReader, WebCryptoKeyring } from "@clockgrove/persistence";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
+import { expect, onTestFinished } from "vitest";
+import { installRuntimeClock, offsetClock } from "../src/clock.js";
+import { sweepNewsSignals } from "../src/news-signals.js";
+import { worldDatabase } from "./admin-sql.js";
+import { guestWorlds } from "./guest-shared-world.js";
+
+const ORIGIN = "https://teller.example";
+export const URL_ = `${ORIGIN}/news`;
+export const SECRET = `whsec_${Buffer.alloc(32, 7).toString("base64")}`;
+export const MINUTE = 60_000;
+export const HOUR = 60 * MINUTE;
+const LOT = "beacon.store";
+
+type Answer = (request: Request) => Promise<Response>;
+
+/** A town at night, whose hall can be claimed under the rule `lapse` if there is one, two guests in it who agreed to be told of friends, and a storyteller's address. */
+export async function nightTown(limit: number, lapse?: object) {
+  onTestFinished(() => installRuntimeClock(undefined));
+  const posts: { headers: Record<string, string>; body: string }[] = [];
+  let answer: Answer = async () => new Response(null, { status: 200 });
+  const start = await guestWorlds(onTestFinished);
+  const { world, call, fixture } = await start("town", true, undefined, {
+    clientOrigins: [ORIGIN],
+    // The lamp in the hall lights the gallery, which is dark without it.
+    policy: ({ spaces, entities }) => ({
+      spaces: spaces.map((space) => ({
+        ...space,
+        ...(space.id === "beacon.gallery" && { dark: true }),
+        ...(space.id === "beacon.hall" && { lights: ["beacon.gallery"] }),
+        // Claims need a lot, which nothing leads to.
+        ...(lapse && {
+          exits: space.id === LOT ? [] : space.exits.filter(({ to }) => to !== LOT),
+          ...(space.id === LOT && { denyEntry: "Bare ground." }),
+        }),
+      })),
+      entities: entities.map((item) =>
+        item.id === "beacon.glass" ? { ...item, light: true } : item,
+      ),
+      ...(lapse && {
+        commons: {
+          claimable: ["beacon.hall"],
+          lots: [LOT],
+          claims: { standing: "stays", lapse },
+          quorum: 2,
+          builderRoles: ["world-member"],
+          residentRoles: ["world-member"],
+          materials: [],
+          recipes: [],
+          settings: [],
+        },
+      }),
+    }),
+    refereeScript: {
+      "Light the lamp.": { kind: "act", act: { kind: "light", target: "beacon.glass" } },
+    },
+    outbound: (request) => {
+      // The Worker's own Request class is not this realm's.
+      const { url, method, headers } = request;
+      return request
+        .text()
+        .then((body) => answer(new Request(url, { method, headers: [...headers], body })));
+    },
+  });
+  const { runtime, world: memberships, keyring } = fixture!;
+  const sql = await worldDatabase(runtime);
+  const join = async () =>
+    (await call("shared_join")).value as { token: string; personaId: string };
+  const [ada, bo] = [await join(), await join()];
+
+  // It is night for both: their quiet hours began an hour ago and end in two.
+  const begun = Date.now();
+  const midnight = Math.floor(begun / MINUTE) % 1440;
+  const quietHours = {
+    startMinute: (midnight + 1380) % 1440,
+    endMinute: (midnight + 120) % 1440,
+  };
+  const agreed = { on: true, kinds: ["friend"], timeZone: "UTC", quietHours, limit };
+  for (const { token } of [ada, bo])
+    expect((await call("news", { token, ...agreed })).value).toMatchObject(agreed);
+
+  // The storyteller registers for Ada alone, by the SDK's own client.
+  const teller = async (url: string) => {
+    const feed = new EventsClientExtension({ webhook: { url, secretProvider: () => SECRET } });
+    const client = new Client(
+      { name: "teller", version: "1.0.0" },
+      { versionNegotiation: { mode: { pin: "2026-07-28" } }, extensions: [feed] },
+    );
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
+    onTestFinished(() => client.close());
+    const register = (token: string) =>
+      feed.subscribe({ name: "visitor.news", arguments: { token }, delivery: "webhook" });
+    return { client, feed, register };
+  };
+  const registered = () =>
+    sql(
+      "SELECT coalesce(string_agg(subscription_id, ','), '') FROM clockgrove.member_news_addresses",
+    );
+  let receive = async () => 200;
+  const sweep = async (after: number, keys = keyring) => {
+    const offset = begun + after - Date.now();
+    installRuntimeClock(offsetClock(() => offset));
+    const before = posts.length;
+    await sweepNewsSignals(runtime, {
+      reader: new PostgreSqlWorldOwnerReader(runtime),
+      world: memberships,
+      codeVersion: "test",
+      keys: await WebCryptoKeyring.fromJson(keys),
+      clientOrigins: new Set([ORIGIN]),
+      async sender({ url, headers, body }) {
+        expect(url).toBe(URL_);
+        posts.push({ headers: { ...headers }, body });
+        return { status: await receive(), body: "" };
+      },
+    });
+    installRuntimeClock(undefined);
+    return posts.slice(before);
+  };
+  const say = (token: string, text: string) => call("shared_say", { token, text });
+  const decided = () =>
+    sql(
+      `SELECT string_agg((decision ->> 'status') || ':' || (decision ->> 'reason'), ',' ORDER BY decided_at)
+         FROM clockgrove.member_news_signals`,
+    );
+  return {
+    ...{
+      world,
+      call,
+      runtime,
+      keyring,
+      sql,
+      ada,
+      bo,
+      begun,
+      teller,
+      registered,
+      sweep,
+      say,
+      decided,
+    },
+    /** Answers what the Worker sends to the internet. */
+    answers(by: Answer) {
+      answer = by;
+    },
+    /** Answers each signal with a status. */
+    receives(by: typeof receive) {
+      receive = by;
+    },
+  };
+}

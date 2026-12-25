@@ -9,6 +9,7 @@ import {
   type MovementDestination,
   type MovementRecord,
   movementCompletionTime,
+  type OwnershipPolicy,
   positionAt,
   reduceWorldEvent,
   sameCoordinates,
@@ -125,6 +126,8 @@ export interface GraphSpec {
 
 export interface UtilitySpec extends WellbeingSpec {
   readonly items: readonly ItemSpec[];
+  /** Whose things are whose, as the pack says. */
+  readonly ownership?: OwnershipPolicy;
   readonly starts?: readonly (readonly [number, number])[];
   readonly located?: readonly (string | null)[];
   readonly utility: UtilityValues;
@@ -259,6 +262,7 @@ export function utilitySample(spec: UtilitySpec): Loose {
       : { resource: { kind: item.kind, quantity: item.quantity ?? 0 } }),
   }));
   if (spec.wants !== undefined) sample.pack.policy.utility.wants = spec.wants;
+  if (spec.ownership !== undefined) sample.pack.policy.ownership = spec.ownership;
   sample.initialState.entities = [...items, ...actors, ...(spec.things ?? [])]
     .map((entity) => {
       const containment = spec.holds?.[entity.objectId];

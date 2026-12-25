@@ -150,10 +150,13 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
     const query = async (sql: string) => (await database.psqlQuery(tools, environment, sql)).trim();
     const stamp = () => query("SELECT obj_description('clockgrove'::regnamespace, 'pg_namespace')");
     const held = (await query("SELECT name FROM clockgrove_release.named_upgrades")).split("\n");
-    const added = (upgrades as [string, string | Buffer][])
-      .filter(([name]) => !held.includes(name))
-      .flatMap(([, sql]) => [...String(sql).matchAll(/^CREATE TABLE (clockgrove\w*\.\w+)/gmu)])
-      .map(([, table]) => table!);
+    const tables = (change: RegExp) =>
+      (upgrades as [string, string | Buffer][])
+        .filter(([name]) => !held.includes(name))
+        .flatMap(([, sql]) => [...String(sql).matchAll(change)])
+        .map(([, table]) => table!);
+    const added = tables(/^CREATE TABLE (clockgrove\w*\.\w+)/gmu);
+    const widened = tables(/^ALTER TABLE (clockgrove\w*\.\w+) ADD COLUMN/gmu);
     // This Worker cannot play without a table that its own upgrade adds. The world is then played on
     // this checkout's schema, and every row the older schema has a table for is copied into it.
     const { ids, before } = await (added.length === 0
@@ -161,12 +164,25 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
       : database.withDisposableDatabase(async (played: LocalDatabaseFixture) => {
           await database.applyMigrations(played.tools, played.environment);
           const result = await provision(played);
+          // One with a new column and no rows has nothing to copy; with rows, the copy fails.
+          const empty: string[] = [];
+          for (const table of new Set(widened.filter((name) => !added.includes(name))))
+            if (
+              (
+                await database.psqlQuery(
+                  played.tools,
+                  played.environment,
+                  `SELECT count(*) FROM ${table}`,
+                )
+              ).trim() === "0"
+            )
+              empty.push(table);
           const dump = await ownedSubprocess(
             (played.tools as unknown as { pg_dump: string }).pg_dump,
             [
               "--data-only",
               "--exclude-schema=clockgrove_release",
-              ...added.map((table) => `--exclude-table=${table}`),
+              ...[...added, ...empty].map((table) => `--exclude-table=${table}`),
             ],
             { env: played.environment },
           );

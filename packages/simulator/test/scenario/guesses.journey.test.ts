@@ -27,26 +27,21 @@ async function packOf(guesses: object[]) {
   const loaded = (await loadPack(join(WORLDS_ROOT, "fixture", "reference"))) as Rec;
   const resources = { ...loaded.source.resources };
   const manifest = structuredClone(loaded.source.manifest);
-  const put = (path: string, change: (value: Rec) => object, id?: string) => {
-    const old = id === undefined ? JSON.parse(new TextDecoder().decode(resources[path])) : {};
+  const put = (path: string, change: (value: Rec) => object) => {
+    const old = JSON.parse(new TextDecoder().decode(resources[path]));
     const bytes = new TextEncoder().encode(JSON.stringify(change(old)));
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     resources[path] = bytes;
-    if (id !== undefined) manifest.policies.push({ id, version: 1, path, sha256 });
-    else manifest.policies.find((entry: Rec) => entry.path === path).sha256 = sha256;
+    manifest.policies.find((entry: Rec) => entry.path === path).sha256 = sha256;
   };
   const wants = [{ actorId: KEEPER, thingId: DISH, want: "look", weight: 10000 }];
-  put("policies/behavior.json", (behavior) => ({
+  const belongings = [{ objectId: DISH, owner: { kind: "character", objectId: KEEPER } }];
+  const ownership = { schemaVersion: 1, belongings };
+  put("policies/behavior.json", ({ policy, ...behavior }) => ({
     ...behavior,
-    policy: { ...behavior.policy, utility: { ...behavior.policy.utility, wants } },
+    policy: { ...policy, ownership, utility: { ...policy.utility, wants } },
   }));
   put("policies/disclosure.json", (disclosure) => ({ ...disclosure, actors: [] }));
-  const belongings = [{ objectId: DISH, ownerId: KEEPER }];
-  put(
-    "policies/deeds.json",
-    () => ({ type: "clockgrove.deed-policy", schemaVersion: 1, belongings }),
-    "fixture.deeds",
-  );
   if (guesses.length > 0) put("policies/belief.json", (belief) => ({ ...belief, guesses }));
   const source = { ...loaded.source, manifest, resources };
   const built = await buildWorldPack(source as never, createSimulatorPackPorts(ports));

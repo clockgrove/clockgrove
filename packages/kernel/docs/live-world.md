@@ -230,7 +230,8 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
 - A step of time (`world.advance`) runs on the place of what time alone changes (`timed` seeds): every
   actor, plant, perishable and water holder, whatever a scheduled item or a declared process names,
   the covers in a space where an actor is walking, whoever has [promised to go](characters.md#asking)
-  somewhere by then with what they carry, each built room that a
+  somewhere by then with what they carry, whoever takes an [order](orders.md) on by then with what its
+  step asks about, each built room that a
   [claim](../../domain/docs/claims.md) lapsing by then would clear, and the room of each actor whose decision falls due
   on the way, in the order they are dispatched and up to as many as the step may decide, with what they could seek (a [resident](../../domain/docs/work.md) seeks and works only in its room). A plain thing has no time of its own, so none is read. Work
   that falls due costs by its events. The look for due work an owner makes before an act at a later

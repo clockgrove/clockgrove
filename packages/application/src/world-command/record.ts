@@ -322,6 +322,10 @@ export function draftOf(
     event.type === "social.promise-expired"
   ) {
     causationId = decodeOpaqueId(`${event.payload.promiseId}:event:0`, "CausationId");
+  } else if (event.type.startsWith("order.") && event.type !== "order.given") {
+    // Each step of an order follows from its giving, whoever's command the world took it in.
+    const { orderId } = event.payload as { readonly orderId: string };
+    causationId = decodeOpaqueId(`${orderId}:event:0`, "CausationId");
   } else if (event.type === "social.lead-followed" || event.type === "social.refused") {
     causationId = decodeOpaqueId(`${event.payload.invitationId}:event:0`, "CausationId");
   } else if (

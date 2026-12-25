@@ -16,6 +16,7 @@ import {
 } from "../src/index.js";
 import { explore } from "../src/walkthrough.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
+import { LIFT_PLAYTEST } from "./fixtures/people-playtests.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
 const ports = { sha256: sha256Hex };
@@ -170,13 +171,13 @@ it("a lift too heavy for one is offered to another; on their yes they carry it a
     "beacon.gallery up": { climb: true },
   });
   // Alone the chest is too much, and the refusal names who is there to help.
-  expect(ada.act({ kind: "pickup", objectId: chest }).refusal).toEqual({
+  expect(ada.act(LIFT_PLAYTEST.alone[1]).refusal).toEqual({
     code: "too-much",
     reason:
       "The chest is too much for you to carry: it needs more hands than you have. You could ask Bo to help lift it.",
   });
   // The offer changes nothing until Bo answers: the chest still lies in the hall.
-  const offered = ada.act({ kind: "lift", objectId: chest, personId: BO });
+  const offered = ada.act(LIFT_PLAYTEST.ask[1]);
   expect(offered.refusal).toBeUndefined();
   expect(offered.together).toEqual([
     {
@@ -201,12 +202,7 @@ it("a lift too heavy for one is offered to another; on their yes they carry it a
   ]);
 
   // Bo says yes: they lift it between them, each bearing half, and it is easy for both.
-  const accepted = bo.act({
-    kind: "accept",
-    personId: ADA,
-    help: "lift",
-    objectId: chest,
-  });
+  const accepted = bo.act(LIFT_PLAYTEST.accept[1]);
   expect(accepted.refusal).toBeUndefined();
   expect(accepted.together?.map(({ text }) => text)).toEqual(["You carry the Chest with Ada."]);
   expect(accepted.load?.band).toBe("easy");
@@ -215,12 +211,12 @@ it("a lift too heavy for one is offered to another; on their yes they carry it a
   expect(ada.feed().at(-1)).toBe("Bo said yes to your ask.");
 
   // They move as one: Ada through the door north, then Bo up the stair, each taking the other.
-  expect(ada.act({ kind: "move", exit: "north" }).look).toMatchObject({
+  expect(ada.act(LIFT_PLAYTEST.north[1]).look).toMatchObject({
     name: "Chart gallery",
   });
   expect(bo.where()).toBe("Chart gallery");
   expect(bo.feed().at(-1)).toBe("Ada carried the Chest through the way north with you.");
-  expect(bo.act({ kind: "move", exit: "up" }).look).toMatchObject({
+  expect(bo.act(LIFT_PLAYTEST.up[1]).look).toMatchObject({
     name: "Lantern room",
   });
   expect(ada.where()).toBe("Lantern room");
@@ -228,15 +224,15 @@ it("a lift too heavy for one is offered to another; on their yes they carry it a
   expect(ada.feed().at(-1)).toBe("Bo carried the Chest through the way up with you.");
 
   // Bo lets go, even where nothing may be dropped: the chest is set down, and both are free.
-  const released = bo.act({ kind: "let-go" });
+  const released = bo.act(LIFT_PLAYTEST.letGo[1]);
   expect(released.refusal).toBeUndefined();
   expect(released.together).toBeUndefined();
   expect(ada.holds()).toEqual([]);
   expect(ada.sees()).toContain("Chest");
   expect(ada.feed().at(-1)).toBe("Bo let go of the Chest, and it is set down.");
-  expect(ada.act({ kind: "move", exit: "down" }).refusal).toBeUndefined();
+  expect(ada.act(LIFT_PLAYTEST.down[1]).refusal).toBeUndefined();
   expect(bo.where()).toBe("Lantern room");
-  expect(bo.act({ kind: "let-go" }).refusal).toEqual({
+  expect(bo.act(LIFT_PLAYTEST.letGoAgain[1]).refusal).toEqual({
     code: "not-together",
     reason: "You are not doing anything with anyone.",
   });

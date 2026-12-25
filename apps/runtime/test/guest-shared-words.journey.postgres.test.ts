@@ -130,6 +130,20 @@ const lighthouse = {
       },
     ],
   },
+  lifting: {
+    words: "Keeper, take one end of that hammer with me.",
+    picks: act("lift", { objectId: "beacon.hammer", personId: "beacon.master" }),
+    // It takes three, so both have agreed and it stays down.
+    records: [
+      { type: "lift.asked", payload: {} },
+      { type: "lift.answered", payload: {} },
+    ],
+  },
+  knowing: {
+    words: "Is there anything scratched on that desk worth learning?",
+    picks: act("read", { objectId: "beacon.desk" }),
+    records: [{ type: "person.learned", payload: {} }],
+  },
   putting: {
     words: "Stow it in the sea chest.",
     picks: act("put", { objectId: "beacon.axe-01", containerId: "beacon.chest" }),
@@ -175,6 +189,14 @@ const lighthouse = {
       // The print they brought, and what they divided off, go with them.
       { type: "visitor.mobility", payload: { action: { kind: "crossSpace" } } },
     ],
+  },
+} satisfies Partial<Record<VisitorFamilyId, Case>>;
+/** Once the keeper has been sent on an errand. */
+const errand = {
+  ordering: {
+    words: "Keeper, where are you off to?",
+    picks: act("question", { characterId: "beacon.master" }),
+    records: [{ type: "order.held", payload: {} }],
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
 const TEAR = "I rip my snap to shreds.";
@@ -223,6 +245,8 @@ const farm = {
     ],
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
+/** What no words become: only the player's client may say how a test of skill went. */
+const WORDLESS: readonly VisitorFamilyId[] = ["trying"];
 
 /** Acts that take words of the player's own, on a plot of Tallowmere's that they own. */
 const LOT = "tallowmere.lot-2";
@@ -335,6 +359,23 @@ const inviting = (friend: unknown) =>
     },
   }) satisfies Readonly<Record<string, Case>>;
 
+/** Whose a thing is matters once someone else has been in the world. */
+const shared = {
+  owning: {
+    words: "This bundle is mine, and nobody else's.",
+    picks: act("own-claim", { objectId: "*" }),
+    became: { kind: "own-claim", objectId: expect.any(String) },
+    records: [
+      {
+        type: "visitor.commons",
+        payload: {
+          fact: { action: "own-pass", by: "claim", from: null, owner: { kind: "persona" } },
+        },
+      },
+    ],
+  },
+} satisfies Partial<Record<VisitorFamilyId, Case>>;
+
 /** Two of the four things a helper may be let do, and no more. */
 const help = {
   allow: {
@@ -369,10 +410,12 @@ const UNSAID_BLANKS = ["a0_last", ...[1, 2, 3].flatMap((at) => [`a${at}_first`, 
 const script = Object.fromEntries(
   Object.values({
     ...lighthouse,
+    ...errand,
     ...town,
     ...farm,
     ...building,
     ...inviting(""),
+    ...shared,
     ...help,
   }).map(({ words, picks }) => [words, picks]),
 );
@@ -425,15 +468,18 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
 it("turns a guest's own words into one act of every family, or none", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
-  expect(Object.keys({ ...lighthouse, ...town, ...farm }).sort()).toEqual(
-    visitorFamilies.map(({ id }) => id).sort(),
-  );
+  expect(
+    [...Object.keys({ ...lighthouse, ...errand, ...town, ...farm, ...shared }), ...WORDLESS].sort(),
+  ).toEqual(visitorFamilies.map(({ id }) => id).sort());
+  for (const family of visitorFamilies.filter(({ id }) => WORDLESS.includes(id)))
+    expect(family.offers({} as never), family.id).toEqual([]);
   const start = await guestWorlds(onTestFinished);
   const market = start("market", true, tallowmere, { refereeScript });
   const green = start("green", true, wickerfold, { refereeScript });
   const world = await start("hall", true, undefined, {
     refereeScript,
     stacks: { "axe-01": ["log", 20] },
+    facts: [{ subject: "beacon.hammer", fact: "people", value: 3 }],
     policy: (policy) => ({
       games: [
         {
@@ -454,6 +500,14 @@ it("turns a guest's own words into one act of every family, or none", {
           ],
         },
       ],
+      knowHow: [
+        {
+          id: "knots",
+          name: "tying knots",
+          opens: [{ use: "pry", targetId: "beacon.chest" }],
+          readIn: ["beacon.desk"],
+        },
+      ],
       bringing: {
         level: "words",
         photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 9 },
@@ -466,7 +520,7 @@ it("turns a guest's own words into one act of every family, or none", {
             : item.id === "beacon.glass"
               ? { ...item, light: true }
               : item.id === "beacon.master"
-                ? { ...item, manner: { heeds: ["take"] } }
+                ? { ...item, manner: { heeds: ["go", "take", "drop", "lift"] } }
                 : item,
       ),
     }),
@@ -507,7 +561,22 @@ it("turns a guest's own words into one act of every family, or none", {
   });
   expect(await head()).toEqual(still);
 
-  await sayEach(world, token, lighthouse);
+  const { moving, ...here } = lighthouse;
+  await sayEach(world, token, here);
+  // The keeper goes nowhere while they are about to lift something, or with the chair in their arms.
+  await call("shared_commons", { token, kind: "let-go" });
+  const keeper = { token, characterId: "beacon.master" };
+  await call("shared_ask", { ...keeper, act: "drop", thingId: "beacon.chair" });
+  const sent = await call("shared_order", {
+    ...keeper,
+    act: "send",
+    place: "beacon.gallery",
+    task: "find",
+    thing: "beacon.chair",
+  });
+  expect(sent.value.outcome).toMatchObject({ status: "committed" });
+  await sayEach(world, token, errand);
+  await sayEach(world, token, { moving });
   // What they wrote is on the print and in no record, and goes with it when their words tear it up.
   const brought = (await events()).find(({ type }) => type === "visitor.brought");
   const print = { token, target: brought!.payload.objectId };
@@ -529,6 +598,10 @@ it("turns a guest's own words into one act of every family, or none", {
   const tear = await call("shared_tear", { ...print, confirm: warned.confirm });
   expect(tear.value.outcome.status).toBe("committed");
   expect((await call("shared_play", print)).value.outcome.code).toBe("unplayable");
+
+  // With someone else in the world, the part they divided off can be claimed as their own.
+  await call("shared_join");
+  await sayEach(world, token, shared);
 
   // The same attempt sent again answers from its receipts: the model is not asked a second time.
   const scope = await guestScope(world.world.origin, token);
