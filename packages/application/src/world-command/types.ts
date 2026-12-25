@@ -301,6 +301,8 @@ export interface WorldCommandPorts {
   readonly utilityRun?: (
     policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,
   ) => UtilityPick | undefined;
+  /** As `utilityRun`, never waiting for the model (`LateChoices`): where time moves with play. */
+  readonly lateUtilityRun?: WorldCommandPorts["utilityRun"];
   readonly referee?: {
     readonly alias: string;
     dispatch(prepared: PreparedReferee, anchor: SpaceId): Promise<RefereeAnswer>;

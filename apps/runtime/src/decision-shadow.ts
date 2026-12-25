@@ -1,4 +1,5 @@
 import {
+  type LateChoices,
   liveUtilityRun,
   type ShadowDecider,
   type WorldCommandPorts,
@@ -16,6 +17,7 @@ import {
   decisionAlias,
   InMemoryModelBudget,
 } from "@clockgrove/model-gateway";
+import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { type ActorModelKeys, actorModelConfiguration } from "./actor-model.js";
 import { now } from "./clock.js";
 import { engineGateway } from "./engine-telemetry.js";
@@ -128,20 +130,29 @@ export function gatewayShadowDecider(
 }
 
 type UtilityScope = Parameters<typeof featureAccounting>[1];
-export type UtilityDriver = (
-  scope: UtilityScope,
-  admit: () => Promise<AdmissionAnswer>,
-) => NonNullable<WorldCommandPorts["utilityRun"]>;
+export interface UtilityDriver {
+  (
+    scope: UtilityScope,
+    admit: () => Promise<AdmissionAnswer>,
+  ): NonNullable<WorldCommandPorts["utilityRun"]>;
+  /** The run for a world whose time moves with play; `admit` gets a connection of its own. */
+  late?(
+    scope: UtilityScope,
+    admit: (client: PostgreSqlClient) => Promise<AdmissionAnswer>,
+  ): NonNullable<WorldCommandPorts["utilityRun"]>;
+}
 
 /** A pack may name a configured Decisions route, never a provider or a credential. */
 export function utilityDriver(
   keys: ActorModelKeys,
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
+  /** Holds the answers no step may wait for, where time moves with play. */
+  choices?: LateChoices,
 ): UtilityDriver | undefined {
   const choice = worldModelGateway(keys);
   if (!choice.key && !adapter) return undefined;
-  return (scope, admit) => (policy) => {
+  const driver: UtilityDriver = (scope, admit) => (policy) => {
     if (!policy.decisionPoints) return undefined;
     let configured: ReturnType<typeof actorModelConfiguration>;
     try {
@@ -187,4 +198,17 @@ export function utilityDriver(
       );
     });
   };
+  if (choices)
+    // The step's own connection is gone, or in another transaction, by the time a late call asks.
+    driver.late = (scope, admit) => (policy) => {
+      const ask = driver(scope, async () => {
+        let answer: AdmissionAnswer = { admitted: false, cause: "admission_unavailable" };
+        await connect(async (client) => {
+          answer = await admit(client);
+        });
+        return answer;
+      })(policy);
+      return ask && choices.pick(ask);
+    };
+  return driver;
 }

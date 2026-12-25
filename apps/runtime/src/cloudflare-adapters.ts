@@ -17,7 +17,6 @@ import {
   type CapabilityDefinition,
   type CapabilityGrants,
   type CatchUpWorkflowEnvelope,
-  CLOCK_POLICY_CHANGED,
   type ConsolidationCadenceCommit,
   type ConversationParticipant,
   ConversationRefusedError,
@@ -44,6 +43,7 @@ import {
   type JournalPostCommitNotifier,
   JournalRevisionConflictError,
   judgeCrisisReferral,
+  LateChoices,
   type LifecycleWorkflowEnvelope,
   MAX_ACTOR_ACTIVATIONS,
   type ModerationJudgement,
@@ -324,6 +324,7 @@ import {
   HINT_PASS_DEADLINE_MS,
   isBranchPhysicalCommand,
   isWorldWatcher,
+  movedTheClock,
   type OwnedPlace,
   ownerLogIds,
   type PostgreSqlCommandOwner,
@@ -662,10 +663,6 @@ function stepSummary(text: string): string {
  * guest tools wait for a world that catches up.
  */
 const PLAYED_TIME_WAIT_MS = 20_000;
-
-/** Whether a visitor's act took time: only where time moves with play does it record a clock. */
-const movedTheClock = ({ events }: WorldCommandResult) =>
-  events.some(({ type }) => type === CLOCK_POLICY_CHANGED);
 
 /** A wait's answer with when it ended and what roused the player, once the world has got there. */
 function withWait(
@@ -1989,6 +1986,12 @@ export class SpaceDO extends OwnerAdapter {
       batched,
     );
   }
+  /** Where time moves with play, what models answered after the step that asked went on. */
+  private readonly lateChoices = new LateChoices((work) => this.state.waitUntil(work));
+  /** Uses the configured provider in production. Native tests supply a scripted decision adapter. */
+  protected utilityAdapter(): DecisionAdapter | undefined {
+    return undefined;
+  }
   /**
    * The partition owner over one connection, whose statements count toward the active entry. With
    * `journal` its world commands record their points there too and notify world reactions and the
@@ -2007,8 +2010,11 @@ export class SpaceDO extends OwnerAdapter {
       typeof journal === "object" && journal.command.type === "visitor.referee"
         ? refereeModel(this.environment)
         : undefined,
-      utilityDriver(this.environment, (operation) =>
-        runtimeConnection(this.environment)(operation),
+      utilityDriver(
+        this.environment,
+        (operation) => runtimeConnection(this.environment)(operation),
+        this.utilityAdapter(),
+        this.lateChoices,
       ),
     );
   }

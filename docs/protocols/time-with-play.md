@@ -1,0 +1,76 @@
+# Time that moves with play
+
+In a world whose [time](../world-and-play.md#time) moves with play, the clock stands still until a
+player acts, and then moves by the length of the act. The world lives through that time as a town
+does: the same due work, in the same order, with rules, routines, weather and growth. After a night
+it holds the events and state of a town that lived through the same night with the same acts.
+
+Code: `packages/application/src/timeline-clock.ts` (the clock), `world-command/play-time.ts` (what an
+act does to it), `packages/kernel/src/visitor/lengths.ts` (lengths) and `livePlayed` in
+`apps/runtime/src/world-commands.ts` (living through it).
+
+## Which worlds have it
+
+A pack's clock policy has an optional `time`, for the [private worlds](private-worlds.md) born from it:
+
+| `time` | A world started from the pack |
+| --- | --- |
+| `own`, or absent | Its time runs on its own, as the town's does |
+| `play` | Its time moves with play |
+| `either` | The starter says, with `time` (`own` or `play`). Unsaid, it runs on its own |
+
+A start that asks for a time the pack doesn't offer is refused 409 `time-not-offered`. The world's
+stored clock policy then has `time: "play"`. Such a world takes no clock controls
+(`clock.moves-with-play`), and it can't be advanced from outside. A fork of one is an ordinary paused
+world, since nobody plays in it.
+
+## What an act takes
+
+Each kind of act has a length. The defaults are the `lengths` of each
+[family of act](../../packages/kernel/docs/visitor-families.md), and a pack's
+[`actLengths`](../../packages/world-pack-sdk/docs/visitors.md#act-lengths-and-what-rouses-a-player)
+changes them.
+
+| What | Takes |
+| --- | --- |
+| Looking around, `why`, a recap, a notebook, a hint | Nothing, and leaves nothing on the record |
+| Saying, whispering, showing, listening, touching, joining, leaving | Nothing. Whoever could perceive it does |
+| Any other accepted act | Its length: by default 10 s for handling a thing, 1 min for most, 3 min for watering, 1 h for building |
+| A try that was ruled on and changed nothing | Its length |
+| A refusal, for what can't be done or wasn't understood | Nothing |
+
+The act and the clock's move are one transaction. The answer comes once the world has lived through
+the time, which the world's owner does by itself. Past 20 s the answer is 503 `world_catching_up`, and
+sending the same command again waits for the same act. An act that follows waits too, and so does
+every read. What a restart leaves undone, the world's alarm finishes.
+
+## Waiting
+
+`visitor.wait` (the guest tool `shared_sleep`) lets time pass, for at most a day:
+
+- `until`: the next time the world's day comes to a phase by name, to `morning` (its first bright
+  phase) or to a time as `HH:MM`
+- `minutes`: 1 to 1,440
+- neither: until something happens
+
+A wait ends early at the first event the pack marks as `rousing`. The answer has the time it ended,
+`simulationTime`, and in `roused` what the pack says of the event. The clock stops where the event
+happened.
+
+Refusals: `time-runs-on` (this world's time runs on its own), `not-alone` (another player is in the
+world, whose time it would pass too), `nothing-rouses`, `no-day`, `unknown-time`, `too-long`.
+
+## Models
+
+No step waits for a model. Where a pack asks one to settle a character's close call, the character
+does what the built-in choice says, and the answer is held for that character's next decision. The
+step that takes it records it as its input, so a replay needs no model. An answer the next decision
+doesn't offer is dropped, and answers held in memory are lost with a restart, as if the model had not
+answered.
+
+## The record
+
+Every move of the clock is a `ClockPolicyChanged` event with the whole new policy, in the transaction
+that moved it: `reason` names the command, `simulationAnchor` is where the clock now stands, and `wait`
+is the wait under way or ended, with what roused the player. The last one is the clock. Wall time is in
+none of the arithmetic.

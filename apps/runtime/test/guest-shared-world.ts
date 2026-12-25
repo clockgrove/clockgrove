@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { previewSeedProjection } from "@clockgrove/simulator";
-import { decodeResource, encodeResource, type VisitorPolicy } from "@clockgrove/world-pack-sdk";
+import {
+  type ClockTime,
+  decodeResource,
+  encodeResource,
+  type VisitorPolicy,
+} from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { build } from "esbuild";
@@ -88,7 +93,8 @@ function buildWorker(work: string) {
 /**
  * A lighthouse world, its visitors' policy letting guests into the shared space or not; or, with
  * `pack`, a world with no visitor policy at all (so no private games). `extra` adds visitor policy
- * fields, or edits the policy, and may shorten the in-world day, which a local clock advance pays for minute by minute.
+ * fields, or edits the policy, and may shorten the in-world day, which a local clock advance pays for minute by minute,
+ * or say how time may move in worlds born from the pack.
  */
 export async function startWorld(
   work: string,
@@ -98,6 +104,7 @@ export async function startWorld(
   extra: {
     policy?: Record<string, unknown> | ((policy: VisitorPolicy) => Record<string, unknown>);
     dayLengthMs?: bigint;
+    time?: ClockTime;
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
   } = {},
@@ -114,6 +121,16 @@ export async function startWorld(
     }));
     const { manifest, resources } = source;
     const { dayLengthMs } = extra;
+    const rewrite = async (path: string, resource: unknown) => {
+      resources[path] = encodeResource(resource);
+      const entry = manifest.policies.find((item: { path: string }) => item.path === path);
+      entry.sha256 = await sha256Hex(resources[path]);
+    };
+    if (extra.time !== undefined) {
+      const path = "policies/clock.json";
+      const clock = decodeResource(resources[path]!, path) as object;
+      await rewrite(path, { ...clock, time: extra.time });
+    }
     if (dayLengthMs !== undefined) {
       const path = "policies/behavior.json";
       const behavior = decodeResource(resources[path]!, path) as {
@@ -122,9 +139,7 @@ export async function startWorld(
       const { environment } = behavior.policy;
       environment.phases[1]!.startMs = dayLengthMs / 2n;
       environment.dayLengthMs = dayLengthMs;
-      resources[path] = encodeResource(behavior);
-      const entry = manifest.policies.find((item: { path: string }) => item.path === path);
-      entry.sha256 = await sha256Hex(resources[path]);
+      await rewrite(path, behavior);
       const seed = await previewSeedProjection(source, { sha256: sha256Hex });
       if (!seed.ok) throw new Error(JSON.stringify(seed.error));
       manifest.expectedSeedProjectionHash = seed.value.actual;

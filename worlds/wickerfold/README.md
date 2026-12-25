@@ -24,6 +24,10 @@ they never act on their own. The weathervane holds `wick.sky-reading@1` (weather
 `wick.cloudburst-eases` and Bettany's memory of the well satisfy the engine-contract coverage; the
 scenarios run with rules off and the utility policy gives memories no weight.
 
+In a [private world](../../docs/protocols/private-worlds.md) started from this pack, time runs on its
+own or [moves with play](../../docs/protocols/time-with-play.md), as the starter says. There, rain
+wakes a sleeper.
+
 ## Open plots on the green
 
 The green also has four open plots that no grower owns: the Stile bed and the Hawthorn bed

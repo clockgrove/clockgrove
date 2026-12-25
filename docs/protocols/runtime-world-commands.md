@@ -59,7 +59,7 @@ an out-of-envelope measurement, which stays reportable.
 
 ## Timeline clock controls
 
-These command types use the same `CommandEnvelope` transport, encoded with `encodeCanonicalNode`
+These use the same `CommandEnvelope` transport, encoded with `encodeCanonicalNode`
 (bigints included):
 
 | Command type | Payload |
@@ -80,8 +80,8 @@ as physical commands. They need committed world participation and `runtime:world
 `runtime:world-command` alone is refused `runtime-grant-missing`.
 
 The policy (`TimelineClockPolicy`) has `schemaVersion`, `version`, `running`, `simulationAnchor`,
-`wallAnchor` (server Unix time), `simulationMillisecondsPerWallMillisecond`, `catchUpCapMs` and
-optional `forkPauseBoundMs`. Anchors and cap are bigint milliseconds. While running, the earned
+`wallAnchor` (server Unix time), `simulationMillisecondsPerWallMillisecond`, `catchUpCapMs`,
+optional `forkPauseBoundMs`, and `time` and `wait` ([time with play](time-with-play.md)). Anchors and cap are bigint milliseconds. While running, the earned
 target is `simulationAnchor + max(0, now - wallAnchor) * simulationMillisecondsPerWallMillisecond`.
 
 - A ready world starts paused, with the speed of its `GenesisClockPolicy` and a cap of 86,400,000
@@ -97,10 +97,10 @@ target is `simulationAnchor + max(0, now - wallAnchor) * simulationMillisecondsP
 - A paused policy admits nothing. Viewer presence never changes speed.
 
 `ResumeWorld` changes the clock's running state; it is not the continuation-resume operation, which
-runs another chunk of an accepted command.
+runs an accepted command's next chunk.
 
 Clock commands atomically commit a receipt, authority decision, `ClockPolicyChanged` event and the
-new policy. They leave the world hash, kernel revision, schedule queue and random state unchanged. An
+new policy. World hash, kernel revision, schedule queue and random state are unchanged. An
 exact retry returns the stored result. The policy version fences autonomous commits, so a superseded
 version cannot commit. Corrupt stored policy is `durable_state_corrupt`.
 

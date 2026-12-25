@@ -1,0 +1,138 @@
+// test-tier: 1
+// test-seconds: 30
+// test-claim: Where time moves with play, an accepted act and a try that fails take their lengths, refusals, looks and talk take none, a wait ends at its time or at what the pack marks as rousing, and the record alone gives the clock.
+// test-reason: An act's length passes from the guest's tool through the owner's steps to the stored clock and back into the answer.
+import { decodeCanonicalNode } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import { gold, guestScope, guestWorlds, poster, scratch } from "./guest-shared-world.js";
+import { truthOf } from "./world-fixture.js";
+
+const MINUTE = 60_000;
+/** The pack's day: night begins halfway through it. */
+const DAY = 40 * MINUTE;
+const nightfall = {
+  event: "environment.phase-changed",
+  text: "The light goes, and you look up.",
+};
+
+it("moves time by each act's length and by nothing else", {
+  timeout: 120_000,
+}, async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const [either, play] = await Promise.all([
+    start("either", true, undefined, {
+      time: "either",
+      dayLengthMs: BigInt(DAY),
+      policy: { actLengths: { move: 2 * MINUTE }, rousing: [nightfall] },
+    }),
+    start("play", true, undefined, { time: "play" }),
+  ]);
+
+  // A pack that says "play" gives no other clock; one that says "either" leaves it to the starter.
+  expect(await play.call("start_world", { time: "own", entry: "one" })).toMatchObject({
+    error: true,
+    value: { status: 409, error: "time-not-offered" },
+  });
+  const { world, call, fixture } = either;
+  const clockOf = async (worldId: string, database = fixture!) => {
+    const row = JSON.parse(
+      await truthOf(database as never)(
+        `SELECT to_jsonb(row) FROM (SELECT s.clock_policy AS clock, s.simulation_time::text AS now, s.revision::text AS revision,
+              (SELECT count(*)::int FROM clockgrove.events e WHERE e.world_id = s.world_id) AS events,
+              (SELECT e.payload -> 'clockPolicy' FROM clockgrove.events e
+                WHERE e.world_id = s.world_id AND e.event_type = 'ClockPolicyChanged'
+                ORDER BY e.partition_sequence DESC LIMIT 1) AS recorded
+         FROM clockgrove.partition_states s WHERE s.world_id = '${worldId}') row`,
+      ),
+    );
+    // The last change on the record is the clock. There is none until something changes it.
+    expect(row.clock).toEqual(row.recorded);
+    const clock = row.clock && (decodeCanonicalNode(row.clock) as { simulationAnchor: bigint });
+    return { ...row, clock };
+  };
+  /** How far going north moves the time of the world `started` there. */
+  const north = async ({ call, fixture }: typeof play, started: object) => {
+    const { token, world } = (await call("start_world", { entry: "one", ...started })).value;
+    const before = await clockOf(world.worldId, fixture);
+    const gone = await call("shared_go", { token, exit: "north" });
+    expect(gone.value.outcome).toMatchObject({ status: "committed" });
+    return Number((await clockOf(world.worldId, fixture)).now) - Number(before.now);
+  };
+  expect(await north(play, {})).toBe(MINUTE);
+  expect(await north(either, { time: "own" })).toBe(0);
+
+  const mine = (await call("start_world", { key: "mine", time: "play" })).value;
+  const { token } = mine;
+  const { worldId } = await guestScope(world.origin, token);
+  const born = await clockOf(worldId!);
+  let now = Number(born.now);
+  /** Does `tool`, and expects the world's time to have moved by exactly `length`. */
+  const takes = async (length: number, tool: string, args: object, outcome: object) => {
+    const { value } = await call(tool, { token, ...args });
+    expect(value.outcome, JSON.stringify([tool, value])).toMatchObject(outcome);
+    now += length;
+    const after = await clockOf(worldId!);
+    expect([Number(after.now), Number(after.clock.simulationAnchor)], tool).toEqual([now, now]);
+    return value.outcome;
+  };
+  const done = { status: "committed" };
+  const refused = { status: "refused" };
+
+  // An accepted act takes its kind's length, the engine's or the pack's.
+  await takes(MINUTE, "shared_attempt", { text: scratch }, { ...done, ruling: { changed: true } });
+  await takes(2 * MINUTE, "shared_go", { exit: "north" }, done);
+  await takes(2 * MINUTE, "shared_go", { exit: "south" }, done);
+  // A try that changes nothing was still tried. What can't be done, or wasn't understood, was not.
+  await takes(MINUTE, "shared_attempt", { text: gold }, { ...done, ruling: { changed: false } });
+  await takes(0, "shared_go", { exit: "nowhere" }, refused);
+  await takes(0, "shared_attempt", { text: "Make it disappear." }, refused);
+  await takes(0, "shared_attempt", { text: "Mark the moon." }, refused);
+
+  // Talk takes no time, and whoever is there perceives it.
+  const friend = (await call("enter_world", { invitation: mine.invitation })).value.token;
+  const { people } = (await call("shared_look", { token })).value;
+  await takes(0, "shared_say", { text: "Good evening." }, done);
+  await takes(0, "shared_whisper", { personId: people[0].id, text: "Quietly now." }, done);
+  await takes(0, "shared_emote", { text: "holds up a shell." }, done);
+  const { speech } = (await call("shared_wait", { token: friend })).value;
+  expect(speech.map(({ text }: { text: string }) => text)).toEqual([
+    "Good evening.",
+    "Quietly now.",
+    "holds up a shell.",
+  ]);
+  // One player can't sleep the time of another away.
+  await takes(0, "shared_sleep", { minutes: 5 }, { ...refused, code: "not-alone" });
+  await call("shared_leave", { token: friend });
+
+  // Reading takes no time and leaves nothing behind.
+  const post = poster(world.origin);
+  const scope = { version: 1, ...mine.world };
+  const before = await clockOf(worldId!);
+  const looked = (await call("shared_look", { token })).value;
+  await call("shared_open", { token, eventIds: [] });
+  for (const path of ["why", "away-summary", "visitors/look"])
+    await post(`/v1/runtime/${path}`, scope, token);
+  expect(looked.place).toBeDefined();
+  expect(await clockOf(worldId!)).toEqual(before);
+
+  // A wait passes the time it names, or ends when something the pack marks happens.
+  const quiet = await takes(10 * MINUTE, "shared_sleep", { minutes: 10 }, done);
+  expect(quiet).toMatchObject({ simulationTime: String(now) });
+  expect(quiet).not.toHaveProperty("roused");
+  const dusk = DAY / 2 - (now % DAY);
+  const roused = { ...done, simulationTime: String(now + dusk), roused: nightfall.text };
+  await takes(dusk, "shared_sleep", { minutes: 600, key: "dusk" }, roused);
+  // Asked again, the same wait passes no more time and answers the same.
+  await takes(0, "shared_sleep", { minutes: 600, key: "dusk" }, roused);
+  await takes(0, "shared_sleep", { until: "teatime" }, { ...refused, code: "unknown-time" });
+  await takes(DAY / 2, "shared_sleep", {}, { ...done, roused: nightfall.text });
+
+  // Nothing else moves this clock: not the town's control, and not the time that passes outside.
+  const moved = await post(
+    "/v1/runtime/clock/advance",
+    { ...mine.world, spanMs: MINUTE },
+    world.owner.credential,
+  );
+  expect(moved.ok).toBe(false);
+  expect((await clockOf(worldId!)).now).toBe(String(now));
+});

@@ -1,8 +1,7 @@
 # Families of visitor act
 
-What a visitor can do in a living world is a file per family of act (carrying, speech, plots and so
-on) in the kernel and one in the application, so two features that each add a family merge side by
-side.
+What a visitor can do in a living world is a file per family of act (carrying, speech, plots…) in
+the kernel and one in the application, so two features adding families merge cleanly.
 
 ## Where things are
 
@@ -23,6 +22,7 @@ a scene. `world.ts`, `world-command.ts` and `visitor-command.ts` keep entry poin
 
 1. Write its file in both packages. Each adds the id to `VisitorFamilies` and exports `<id>Family`.
    `sensing.ts` is a short pair to copy.
+   The kernel's gives its acts' [`lengths`](../../../docs/protocols/time-with-play.md).
 2. Add its line to both lists. The compiler refuses a family that is not listed.
 3. Run `pnpm format`, which sorts them.
 

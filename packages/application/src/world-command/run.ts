@@ -129,10 +129,12 @@ export async function runWorldCommand(
     request.clockCommand === undefined && (learners.length > 0 || lead)
       ? { actorIds: learners, ...(lead ? { lead } : {}) }
       : undefined;
-  const pick =
-    ports.utilityRun && ports.journal.recordUtilityAnswer && behavior?.policy.utility
-      ? ports.utilityRun(behavior.policy.utility)
+  const pickFor = ({ clockPolicy }: LockedPartitionState) => {
+    const run = clockPolicy?.time === "play" ? ports.lateUtilityRun : ports.utilityRun;
+    return run && ports.journal.recordUtilityAnswer && behavior?.policy.utility
+      ? run(behavior.policy.utility)
       : undefined;
+  };
   const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
@@ -204,7 +206,7 @@ export async function runWorldCommand(
               }
             : undefined,
           placementPolicy,
-          pick,
+          pickFor(locked),
         );
         if (request.previewStep && append.continuation) {
           return {

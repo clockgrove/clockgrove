@@ -10,6 +10,7 @@ import {
   CanonicalNodeError,
   type CatchUpWorkflowEnvelope,
   type CatchUpWorkflowOperation,
+  CLOCK_POLICY_CHANGED,
   type ClockCommand,
   callerDecisionInputs,
   canonicalBytes,
@@ -375,6 +376,10 @@ export function privateVisitorReceipt(result: WorldCommandResult): boolean {
     (value.found !== undefined || value.soundChanges !== undefined || value.sounds !== undefined)
   );
 }
+
+/** Whether a command changed the clock; a visitor's act does only where time moves with play. */
+export const movedTheClock = ({ events }: WorldCommandResult) =>
+  events.some(({ type }) => type === CLOCK_POLICY_CHANGED);
 
 export function authorizeVisitorReceipt(
   result: WorldCommandResult,
@@ -3092,19 +3097,18 @@ export class PostgreSqlCommandOwner {
         fresh();
       return installed;
     };
+    // Utility decisions have no conversation fiber. Check the space again after releasing the
+    // command locks, immediately before each billable call.
+    const admit = async (owner: PostgreSqlCommandOwner) => {
+      const { mode } = await owner.mode(scope, authorization);
+      return mode === "restricted" || mode === "paused"
+        ? ({ admitted: false, cause: `world_mode_${mode}` } as const)
+        : ({ admitted: true } as const);
+    };
+    const late = this.utility?.late?.(scope, (client) => admit(new PostgreSqlCommandOwner(client)));
     return {
-      ...(this.utility
-        ? {
-            utilityRun: this.utility(scope, async () => {
-              // Utility decisions have no conversation fiber. Check the space again after
-              // releasing the command locks, immediately before each billable call.
-              const { mode } = await this.mode(scope, authorization);
-              return mode === "restricted" || mode === "paused"
-                ? { admitted: false, cause: `world_mode_${mode}` }
-                : { admitted: true };
-            }),
-          }
-        : {}),
+      ...(this.utility ? { utilityRun: this.utility(scope, () => admit(this)) } : {}),
+      ...(late ? { lateUtilityRun: late } : {}),
       behavior: {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,

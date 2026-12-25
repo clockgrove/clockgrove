@@ -1,16 +1,21 @@
 // test-tier: 0
 // test-seconds: 0
 // test-claim: The timeline clock installs paused, keeps earned backlog through pauses and clamps
-//   backwards server time
+//   backwards server time; where time moves with play only an act or a wait moves it
 
 import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {
   clockEarnedSimulationTime,
+  clockRunsOnItsOwn,
   clockTarget,
   createTimelineClockPolicy,
   decodeClockCommand,
   decodeGenesisClockPolicy,
+  decodeTimelineClockPolicy,
+  forkedClockPolicy,
+  playedClockPolicy,
+  rousedClockPolicy,
   transitionTimelineClockPolicy,
 } from "../src/index.js";
 
@@ -117,6 +122,30 @@ describe("committed timeline clock policy", () => {
       simulationAnchor: 800n,
       wallAnchor: 1_000_020n,
     });
+  });
+
+  it("moves by what play took, and never by the wall, where time moves with play", () => {
+    const played = createTimelineClockPolicy({ ...genesis, time: "play" }, 100n, 1_000_000n);
+    expect(clockRunsOnItsOwn(played)).toBe(false);
+    expect(clockTarget(played, 100n, 9_000_000n)).toBe(100n);
+    const watered = playedClockPolicy(played, 180_100n);
+    expect(clockTarget(watered, 100n, 1_000_000n)).toBe(180_100n);
+    const asleep = playedClockPolicy(watered, 7_000_000n, "sleep-1");
+    const wait = { commandId: "sleep-1" };
+    expect(asleep).toEqual({ ...played, version: 2n, simulationAnchor: 7_000_000n, wait });
+    const roused = { eventId: "rain-1", at: 5_000_000n, text: "Rain." };
+    const woken = rousedClockPolicy(asleep, wait, roused);
+    expect(clockEarnedSimulationTime(woken, 9_000_000n)).toBe(5_000_000n);
+    expect(decodeTimelineClockPolicy(woken)).toEqual(woken);
+    // The next act ends the wait, and a fork, where nobody plays, is an ordinary paused clock.
+    expect(playedClockPolicy(woken, 5_060_000n)).not.toHaveProperty("wait");
+    const { time: _time, ...own } = watered;
+    expect(forkedClockPolicy(playedClockPolicy(watered, 180_100n, "wait-1"))).toEqual({
+      ...own,
+      version: 2n,
+      running: false,
+    });
+    expect(() => decodeClockCommand("MoveTimeWithPlay", { schemaVersion: 1 })).toThrow();
   });
 
   it("stops earned time at the end of the simulation time range", () => {

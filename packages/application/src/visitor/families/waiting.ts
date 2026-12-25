@@ -12,6 +12,12 @@ declare module "../family.js" {
   }
 }
 
+/** The journal records a refused wait as a policy denial; the caller gets its own code. */
+const denied = (refusal: Parameters<typeof refused>[0]) => ({
+  ...refused(refusal),
+  visitorDenial: "policy-denied",
+});
+
 /** The wait's clock change is its whole record: no one else notices that somebody waits. */
 export const waitingFamily: VisitorFamily<"waiting"> = {
   id: "waiting",
@@ -43,14 +49,14 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
     const { behavior, commandId, locked, personaId, policy, spaceId, state } = act;
     const { clockPolicy, visitorListeners } = locked;
     if (clockPolicy?.time !== "play")
-      return refused({
+      return denied({
         code: "time-runs-on",
         reason: "Time passes here by itself, so there is nothing to skip.",
       });
     if (!visitorListeners) throw new TypeError("placed visitors unavailable");
     // Skipping ahead takes everyone's word (docs/world-and-play.md), which no one can give yet.
     if (visitorListeners.some((visitor) => visitor.personaId !== personaId))
-      return refused({
+      return denied({
         code: "not-alone",
         reason: "Someone else is here, and a wait would pass their time too.",
       });
@@ -60,7 +66,7 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       state.simulationTime,
       wait,
     );
-    if (!decided.ok) return refused(decided);
+    if (!decided.ok) return denied(decided);
     const next = playedClockPolicy(clockPolicy, decided.until, commandId);
     return act.append(CLOCK_POLICY_CHANGED, clockChange(VISITOR_WAIT, clockPolicy, next), {
       clockPolicy: next,

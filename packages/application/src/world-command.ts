@@ -50,6 +50,7 @@ export {
   WorldRousedEarlierError,
   WorldTimeWorkPendingError,
 } from "./world-command/errors.js";
+export { LateChoices } from "./world-command/late-choices.js";
 export { eventSubject } from "./world-command/record.js";
 export { restoreWorldCommandValue } from "./world-command/run.js";
 export { type RuleFiringCommand, ruleCommandId } from "./world-command/trusted.js";
