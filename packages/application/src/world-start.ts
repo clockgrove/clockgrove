@@ -1,9 +1,10 @@
+import type { WorldBehaviorPolicy } from "@clockgrove/domain";
 import type { ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 
 import { type CanonicalNode, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import type { JournalExecuteRequest } from "./journal.js";
-import { encodePartitionCognition, encodePartitionState, plainValue } from "./partition-state.js";
+import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type {
   BirthPartition,
@@ -19,6 +20,7 @@ import {
   splitBirthState,
 } from "./world-birth.js";
 import { projectGenesis, type WorldGraphBatch } from "./world-graph.js";
+import { liveHandoffs, placesPolicyOf } from "./world-places.js";
 import { WorldProvisioningRefusedError } from "./world-provisioning-errors.js";
 import { lifecycleEventId, worldBornRequest } from "./world-provisioning-journal.js";
 import type {
@@ -51,6 +53,8 @@ export interface PackBirth {
   /** The birth's placement in the world graph, citing `genesisEventId`. */
   readonly graph: WorldGraphBatch;
   readonly genesisEventId: string;
+  /** The pack's behavior policy, when it declares places. */
+  readonly places?: WorldBehaviorPolicy;
   /** The JSON text of everything that names a minted ID. */
   readonly text: string;
 }
@@ -133,8 +137,13 @@ export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource):
   const cited = JSON.stringify(graph).replaceAll(genesisEventId, "").match(MINTED);
   if (cited?.some((id) => minted.includes(id)))
     throw new TypeError("the birth's graph names a minted ID besides its genesis event");
+  const places = placesPolicyOf(
+    genesis.resources.filter(({ kind }) => kind === "policies"),
+    decode,
+  );
   return {
     genesis,
+    ...(places && { places }),
     shared: { birth, tenantId: world.tenantId, minted },
     graph,
     genesisEventId,
@@ -272,7 +281,7 @@ export interface WorldStart extends Omit<StartWorldRequest, "pack"> {
   /** The world's own birth header; its other rows are the pack's shared ones. */
   readonly header: Pick<BirthState, "statePartitionId" | "scalars" | "seedProjectionHash">;
   readonly journal: JournalExecuteRequest;
-  readonly live: LiveHandoff;
+  readonly live: readonly LiveHandoff[];
 }
 
 export type WorldStartRefusal = "WORLD_LIMIT_REACHED" | "WORLD_START_RULE_UNSET";
@@ -373,7 +382,6 @@ export function startWorld(
   };
   const [partition, partitions] = firstOf(birth);
   const installationId = `installation:${caseId}`;
-  const cognition = encodePartitionCognition(birth.state);
   return store.start({
     ...request,
     requestHash: sha256Hex(
@@ -392,14 +400,6 @@ export function startWorld(
     partitions,
     header: { ...own.header, seedProjectionHash: projection },
     journal: worldBornRequest(authorization, birth, partitions, caseId, partition, installationId),
-    live: {
-      partition,
-      state: encodePartitionState({
-        state: birth.state,
-        schedules: birth.schedules as ScheduleQueue<WorldScheduledPayload>,
-        randomState,
-      }),
-      ...(cognition === undefined ? {} : { cognition }),
-    },
+    live: liveHandoffs(pack.places, { ...birth, randomState }, partitions),
   });
 }

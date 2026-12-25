@@ -62,7 +62,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       await this.storePack(tenantId, input.pack);
       await this.insertWorld(input);
       await this.journal(journal);
-      await insertLivePartition(this.client, journal, input.live);
+      for (const place of input.live) await insertLivePartition(this.client, journal, place);
       if (input.from) {
         const { townWorldId, entry } = input.from;
         const opened = await this.client.query(

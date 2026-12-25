@@ -52,7 +52,13 @@ export interface ReplayBundleBirth {
   readonly seedResources: readonly (Omit<BirthSeedResource, "bytes"> & {
     readonly bytes: string;
   })[];
+  readonly placesPolicy?: { readonly path: string; readonly bytes: string };
 }
+
+const hexOf = (bytes: Uint8Array): string =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+const bytesOf = (hex: string): Uint8Array =>
+  Uint8Array.from(hex.match(/../gu) ?? [], (pair) => Number.parseInt(pair, 16));
 
 /** Format v1: one partition of one timeline, from its birth through its committed head. */
 export interface ReplayBundle {
@@ -148,8 +154,11 @@ export async function exportReplayBundle(
     birth: stored.birth,
     seedResources: stored.seedResources.map((resource) => ({
       ...resource,
-      bytes: Array.from(resource.bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""),
+      bytes: hexOf(resource.bytes),
     })),
+    ...(stored.placesPolicy && {
+      placesPolicy: { path: stored.placesPolicy.path, bytes: hexOf(stored.placesPolicy.bytes) },
+    }),
   };
   const manifest: ReplayBundleManifest = {
     scope: { ...committed.scope, streamId: committed.streamId },
@@ -301,10 +310,11 @@ export async function verifyReplayBundle(
         birth: birth.birth,
         seedResources: birth.seedResources.map((resource) => ({
           ...resource,
-          bytes: Uint8Array.from(resource.bytes.match(/../gu) ?? [], (pair) =>
-            Number.parseInt(pair, 16),
-          ),
+          bytes: bytesOf(resource.bytes),
         })),
+        ...(birth.placesPolicy && {
+          placesPolicy: { ...birth.placesPolicy, bytes: bytesOf(birth.placesPolicy.bytes) },
+        }),
       }),
     },
     decodeResource: options.decodeResource,
