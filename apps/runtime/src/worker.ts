@@ -546,6 +546,11 @@ export interface RuntimeOwnerBindings {
       context: TrustedContext,
       query: import("./visitor-plot.js").VisitorPlotQuery,
     ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["visitorPlot"]>;
+    /** The world's games as one visitor may read them (`shared_games`). */
+    visitorGames?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+    ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["visitorGames"]>;
     /** A shared guest's perceptions since its last read (issue 1761). */
     guestPerceptions?(
       scope: RuntimeScope,
@@ -1188,6 +1193,10 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "visitorPlot"),
       );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/games")
+      return this.answer("scene_observation_answered", (note) =>
+        this.visitorRead(request, note, "visitorGames"),
+      );
     if (request.method === "POST" && url.pathname === GUEST_PERCEPTIONS_ROUTE)
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "guestPerceptions"),
@@ -1759,6 +1768,7 @@ export class RuntimeWorker {
       | "visitorContext"
       | "guestPerceptions"
       | "visitorEvents"
+      | "visitorGames"
       | "visitorPlot",
   ): Promise<Response> {
     // Event and plot reads carry their scope apart from their query.

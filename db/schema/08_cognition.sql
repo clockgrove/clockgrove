@@ -273,6 +273,7 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
                           OR (e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = c.actor_id
                               AND NOT e.payload ? 'recipientUnheard')
                         THEN e.payload -> 'text' END)
+              WHEN e.event_type = 'visitor.commons' THEN jsonb_build_object('text', e.payload #> '{fact,says}')
               WHEN e.event_id IS NOT NULL THEN jsonb_build_object(
            'kind', e.payload -> 'kind', 'objectId', e.payload -> 'objectId', 'mediaId', e.payload -> 'mediaId',
            -- A brought thing's words are in no event: its own row holds them until they are erased (#1930).
@@ -298,7 +299,7 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
     LEFT JOIN clockgrove.events AS e
       ON e.tenant_id = c.tenant_id AND e.world_id = c.world_id AND e.timeline_id = c.timeline_id
      AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type = c.payload ->> 'sourceEventType'
-     AND e.privacy_class = 'public_scene' AND e.event_type IN ('visitor.media', 'VisitorSpeech')
+     AND e.privacy_class = 'public_scene' AND e.event_type IN ('visitor.commons', 'visitor.media', 'VisitorSpeech')
    WHERE item.source_kind = 'episode' AND item.source_id = ANY(requested_episode_ids)
      AND (historical OR NOT EXISTS (
        SELECT 1 FROM clockgrove.cognitive_events AS accessibility

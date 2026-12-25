@@ -66,6 +66,16 @@ export function episodeSaliencePolicy(
         "visitor.media": SALIENCE_POLICY.threshold,
       },
     };
+  // A game's ending is the only commons event anyone perceives.
+  if (sourceEventType === "visitor.commons")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-game-ending-salience@1",
+      eventWeights: {
+        ...SALIENCE_POLICY.eventWeights,
+        "visitor.commons": SALIENCE_POLICY.threshold,
+      },
+    };
   if (sourceEventType === "VisitorSpeech")
     return {
       ...SALIENCE_POLICY,

@@ -98,6 +98,7 @@ import {
   decideVisitorAction,
   emptyVisitorSenses,
   executeWorldKernel,
+  gamesView,
   type HeardSound,
   heardStandingSounds,
   indexVisitorMap,
@@ -798,6 +799,17 @@ export class PostgreSqlCommandOwner {
         personaName: (id) => publicVisitor(id).name,
       },
       query,
+    );
+  }
+
+  /** The world's games as this visitor may read them (`shared_games`). */
+  async visitorGames(scope: RuntimeScope, context: TrustedExecutionContext) {
+    const { state, installed, visitor } = await this.visitorRead(scope, context);
+    return gamesView(
+      installed.policy.games,
+      state.document.state.games,
+      visitor.personaId,
+      (id) => publicVisitor(id).name,
     );
   }
 
@@ -3048,6 +3060,12 @@ export class PostgreSqlCommandOwner {
         policyFor: async () => (await read()).perception,
         beliefPolicyFor: async () => (await read()).beliefs,
         relationshipPolicyFor: async () => (await read()).relationships,
+      },
+      // A game's ending may stop a private world, never a town.
+      mayStop: async () => {
+        const kept = () =>
+          new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId);
+        return (await (place?.remember(`kept:${scope.worldId}`, kept) ?? kept())) !== null;
       },
     };
   }

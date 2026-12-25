@@ -96,6 +96,8 @@ export interface LockedPartitionState {
   readonly utilityAnswer?: unknown;
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
+  /** Who holds what, for the world's games to judge an act that reads no `holdings`. */
+  readonly hands?: VisitorHoldings["possessions"];
   readonly visitorAnchor?: SpaceId | null;
   /** The things brought into this partition, which a visitor sees and carries like any other. */
   readonly brought?: readonly BroughtThing[];
@@ -179,6 +181,8 @@ export interface WorldCommandAppend {
   readonly projectionDelta: unknown;
   /** The new partition state; present exactly when the outcome is `committed`. */
   readonly state?: EncodedPartitionState;
+  /** `state` before it was encoded, when the act ran on no live world. */
+  readonly after?: PartitionStateDocument;
   /**
    * The rows the act changed, when it ran on its owner's live world; otherwise they are the
    * difference between the rows it was given and those of `state`.
@@ -307,6 +311,8 @@ export interface WorldCommandPorts {
   readonly branchAuthoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"];
   readonly journal: WorldCommandJournal;
   readonly behavior: WorldBehaviorSource;
+  /** Whether a game's ending may stop this world; asked only of a pack with such an ending. */
+  readonly mayStop?: () => Promise<boolean>;
   /** When present and the world declares perception, a committed command computes its perceptions. */
   readonly perception?: WorldPerceptionSource;
   /** The pure kernel; `executeWorldKernel` unless a test supplies a counting double. */

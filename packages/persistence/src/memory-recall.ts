@@ -70,6 +70,11 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
  */
 export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
+  if (type === "visitor.commons") {
+    // The only commons event anyone perceives is the ending of a game, told in its pack's words.
+    const told = text(object(recall.source)?.text);
+    return told === undefined ? indexed : `${indexed}. A game here ended: ${told}`;
+  }
   if (type !== "visitor.media" && type !== "visitor.use" && type !== "VisitorSpeech")
     return indexed;
   const perception = object(recall.perception);

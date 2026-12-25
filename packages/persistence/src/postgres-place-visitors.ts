@@ -243,10 +243,14 @@ export class PlaceVisitors {
     };
   }
 
-  /** What a physical act among standing sounds reads: the flames and who may hear. */
+  /** What a physical act among standing sounds or games reads: the flames, who is where, who holds what. */
   physicalFacts() {
     return {
-      locked: { visitorSenses: this.#sensesOf(undefined), visitorListeners: this.#listeners() },
+      locked: {
+        visitorSenses: this.#sensesOf(undefined),
+        visitorListeners: this.#listeners(),
+        hands: this.possessions,
+      },
       reached: this.#everyone().map(reachedOf),
     };
   }

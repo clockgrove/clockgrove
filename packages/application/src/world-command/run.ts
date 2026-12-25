@@ -3,6 +3,7 @@ import type { LearnedCognition } from "@clockgrove/domain";
 import {
   type BeliefPolicy,
   executeWorldKernel,
+  gamesMayStop,
   learningOn,
   perceptionIdOf,
   worldLearnedCognition,
@@ -26,6 +27,7 @@ import {
   UtilityPrepared,
   WorldBehaviorMismatchError,
 } from "./errors.js";
+import { refusedAfterTheEnd, withGames } from "./games.js";
 import { runKernel } from "./kernel-step.js";
 import { appendControl, headOf } from "./record.js";
 import type {
@@ -75,20 +77,32 @@ export async function runWorldCommand(
     visit === undefined && behavior !== undefined
       ? (ports.visitors?.policy ?? (await ports.behavior.visitorPolicyFor?.()))
       : undefined;
+  const games = visit ? ports.visitors?.policy : placementPolicy;
   const perception =
-    (visit === undefined || visit.family.perceived) && behavior !== undefined
+    (visit === undefined || visit.family.perceived || games?.games) && behavior !== undefined
       ? await ports.perception?.policyFor(worldScope)
       : undefined;
+  const mayStop = gamesMayStop(games?.games) && (await ports.mayStop?.()) === true;
   const beliefs =
     perception !== undefined ? await ports.perception?.beliefPolicyFor?.(worldScope) : undefined;
   const relationships =
     perception !== undefined
       ? await ports.perception?.relationshipPolicyFor?.(worldScope)
       : undefined;
+  const perceived =
+    perception === undefined
+      ? undefined
+      : {
+          policy: perception,
+          ...(beliefs === undefined ? {} : { beliefs }),
+          ...(relationships === undefined ? {} : { relationships }),
+        };
   // A decision reads its actor's learned cognition only in a world whose declared actors learn: one
   // that declares perception and does not opt out of learning. The playground declares no perception.
   const learners =
-    beliefs === undefined ? [] : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
+    beliefs === undefined || (visit && !visit.family.perceived)
+      ? []
+      : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
   const journalRequest: JournalExecuteRequest = {
     authorization,
     command,
@@ -169,19 +183,15 @@ export async function runWorldCommand(
           learning === undefined || beliefs === undefined || locked.learned === undefined
             ? {}
             : foldLearned(learning.actorIds, locked.learned, beliefs);
-        const append = runKernel(
+        const over = refusedAfterTheEnd(journalRequest, locked);
+        if (over) return over;
+        const step = runKernel(
           journalRequest,
           behavior,
           kernel,
           locked,
           request.runAt,
-          perception === undefined
-            ? undefined
-            : {
-                policy: perception,
-                ...(beliefs === undefined ? {} : { beliefs }),
-                ...(relationships === undefined ? {} : { relationships }),
-              },
+          visit === undefined || visit.family.perceived ? perceived : undefined,
           folded.cognition,
           request.ruleFiringId,
           ports.branchAuthoringDefinitions,
@@ -204,6 +214,7 @@ export async function runWorldCommand(
           placementPolicy,
           pick,
         );
+        const append = withGames(journalRequest, locked, step, games, mayStop, perceived);
         if (request.previewStep && append.continuation) {
           return {
             outcome: "rejected",
@@ -225,7 +236,7 @@ export async function runWorldCommand(
       learning,
       changesetId,
       request.previewStep,
-      visit ? ports.visitors?.policy : placementPolicy,
+      games,
     );
   const result = await execute().catch(async (error: unknown) => {
     if (error instanceof UtilityPrepared && ports.journal.recordUtilityAnswer) {

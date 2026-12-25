@@ -142,18 +142,18 @@ export function appendControl(
   const next = movement?.next ?? changed;
   const mobility = (movement ?? putDown)?.evidence;
   const live = next ? locked.live?.move(next, remaining) : locked.live?.unchanged();
-  const state =
-    live?.state ??
-    encodePartitionState(
-      next
-        ? { ...locked.document, state: next, ...(remaining && { schedules: remaining }) }
-        : locked.document,
-    );
+  const after = live
+    ? undefined
+    : next
+      ? { ...locked.document, state: next, ...(remaining && { schedules: remaining }) }
+      : locked.document;
+  const state = live?.state ?? encodePartitionState(after!);
   return {
     outcome: "committed",
     events,
     ...(clockPolicy === undefined ? {} : { clockPolicy }),
     state,
+    ...(after && { after }),
     ...(live && { rowChanges: live.rowChanges }),
     ...(dispatches && { dispatches }),
     ...(lifecycle.length && {

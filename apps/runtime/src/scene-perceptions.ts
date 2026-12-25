@@ -4,8 +4,10 @@ import {
   decodeVisitorMedia,
   decodeVisitorSpeech,
   decodeVisitorTransition,
+  gameEndingOf,
   installedWorldBehaviorPack,
   perceivedWords,
+  VISITOR_COMMONS,
   VISITOR_MEDIA,
   VISITOR_TRANSITION,
   VISITOR_USE,
@@ -822,6 +824,25 @@ export async function readScenePerceptions(
         detailLevel: "full",
         description: speechDescriptions[kind],
         speech: { kind, speakerPersonaId, text },
+      });
+      continue;
+    }
+    if (event.type === VISITOR_COMMONS) {
+      // An ending is told aloud where its game was played; its own players hear it like anyone there.
+      const ending = gameEndingOf(event.payload);
+      if (!ending?.spaces.includes(spaceId)) continue;
+      if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sound")) continue;
+      emit(event.partitionSequence, event, "game", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "visitor-game@1",
+        reasonCode: "space-contents",
+        modality: "sound",
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description: ending.says,
       });
       continue;
     }

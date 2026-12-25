@@ -1,4 +1,5 @@
 import {
+  changesWorld,
   decodeCanonicalNode,
   encodeCanonicalNode,
   JournalRouteNotFoundError,
@@ -6,21 +7,9 @@ import {
   type PhysicalReplayEvent,
   plainValue,
   type RuleFiringCommand,
-  replayBrought,
-  replayCommons,
-  replayMobility,
-  replayRecordedReferee,
-  replayRecordedUse,
   replayToSequence,
-  replayWithdrawn,
+  replayVisitorEvent,
   ruleCommandId,
-  VISITOR_BROUGHT,
-  VISITOR_COMMONS,
-  VISITOR_MOBILITY,
-  VISITOR_REFEREE,
-  VISITOR_USE,
-  VISITOR_WITHDRAWN,
-  type VisitorRefereePayload,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldCommandResult,
   type WorldPartitionScope,
@@ -269,31 +258,17 @@ export async function recordCommittedRuleFirings(
     return { continue: moved === "recorded" && through < to };
   }
   // A lethal referee strike precedes kernel lifecycle events in the same command.
-  const visitor = command.find(
-    (event) =>
-      event.type === VISITOR_BROUGHT ||
-      event.type === VISITOR_WITHDRAWN ||
-      event.type === VISITOR_COMMONS ||
-      event.type === VISITOR_MOBILITY ||
-      event.type === VISITOR_REFEREE ||
-      event.type === VISITOR_USE,
-  );
+  const visitor = command.find((event) => changesWorld(event.type));
+  // What an act did to the world's games follows it, each an event of its own.
+  const replayVisitors = (state: WorldState, events: readonly PhysicalReplayEvent[]) =>
+    events.reduce(
+      (at, { type, payload }) => (changesWorld(type) ? replayVisitorEvent(at, type, payload) : at),
+      state,
+    );
   if (visitor && !command.some((event) => KERNEL_EVENT_TYPES.has(event.type))) {
     const cached = owner.reached?.state;
     const kept = reached(covered, cached?.packHash);
-    const after =
-      kept &&
-      (visitor.type === VISITOR_REFEREE
-        ? replayRecordedReferee(kept.state, (visitor.payload as VisitorRefereePayload).effect)
-        : visitor.type === VISITOR_USE
-          ? replayRecordedUse(kept.state, visitor.payload)
-          : visitor.type === VISITOR_COMMONS
-            ? replayCommons(kept.state, visitor.payload)
-            : visitor.type === VISITOR_BROUGHT
-              ? replayBrought(kept.state, visitor.payload)
-              : visitor.type === VISITOR_WITHDRAWN
-                ? replayWithdrawn(kept.state, visitor.payload)
-                : replayMobility(kept.state, visitor.payload));
+    const after = kept && replayVisitors(kept.state, command);
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     if (moved === "recorded" && kept && after) reach(through, kept.packHash, after);
     return { continue: moved === "recorded" && through < to };
@@ -376,13 +351,13 @@ export async function recordCommittedRuleFirings(
           birth: new PostgreSqlWorldProvisioningStore(client),
           decodeResource,
         }));
+  const physical = command.findIndex(({ type }) => KERNEL_EVENT_TYPES.has(type));
+  const last = command.findLastIndex(({ type }) => KERNEL_EVENT_TYPES.has(type));
   const before =
-    visitor?.type === VISITOR_REFEREE
-      ? replayRecordedReferee(atCursor.state, (visitor.payload as VisitorRefereePayload).effect)
-      : atCursor.state;
-  const after: WorldState = replayWorldEvents(
-    before,
-    kernelEvents.map(({ event }) => event) as never,
+    physical < 0 ? atCursor.state : replayVisitors(atCursor.state, command.slice(0, physical));
+  const after: WorldState = replayVisitors(
+    replayWorldEvents(before, kernelEvents.map(({ event }) => event) as never),
+    command.slice(last + 1),
   );
   const ruleEvents: readonly SourcedRuleEvent[] = kernelEvents.map(({ source, event }) => ({
     ...event,

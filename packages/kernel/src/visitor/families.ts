@@ -3,6 +3,7 @@ export * from "./families/attempting.js";
 export * from "./families/bringing.js";
 export * from "./families/carrying.js";
 export * from "./families/commons.js";
+export * from "./families/games.js";
 export * from "./families/moving.js";
 export * from "./families/playing.js";
 export * from "./families/plots.js";

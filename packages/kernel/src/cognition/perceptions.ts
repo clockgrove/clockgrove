@@ -342,6 +342,8 @@ export interface SpeechObserver {
 }
 
 export interface SpeechSource {
+  /** Defaults to a visitor's words; a game's ending is told aloud too, and recorded under its own. */
+  readonly type?: string;
   readonly eventId: string;
   readonly commandId: string;
   readonly spaceId: string;
@@ -370,7 +372,7 @@ export function perceiveRecordedSpeech(
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
-        type: VISITOR_SPEECH_EVENT_TYPE,
+        type: source.type ?? VISITOR_SPEECH_EVENT_TYPE,
         simulationTime: state.simulationTime,
       },
       reason: { observerId, code: reasonCode, detailLevel: "full" },

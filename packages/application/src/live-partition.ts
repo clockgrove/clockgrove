@@ -171,6 +171,19 @@ export class LivePartition {
     return this.encode({ schedules, randomState: this.#document.randomState });
   }
 
+  /** The thing with this id as the world stands, read alone. */
+  thing(objectId: string): WorldState["entities"][number] | undefined {
+    return this.#world?.thing(objectId);
+  }
+
+  /** The partition as stored after `encode`, with what the act did to the world's own `fields`. */
+  amend(fields: Parameters<LiveWorld["amend"]>[0]): LivePartitionCommit {
+    if (this.#world === undefined || this.#next === undefined)
+      throw new TypeError("no act on a live world to amend");
+    this.#world.amend(fields);
+    return this.encode(this.#next);
+  }
+
   /**
    * The partition as stored after an act that changes none of it: a clock the act only passed is put
    * back. Its world need not be live, so a control of the clock or the rules leaves that, and the

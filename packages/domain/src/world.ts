@@ -90,6 +90,7 @@ import type { ContainmentEventData } from "./events/containment-events.js";
 import type { MovementEventData } from "./events/movement-events.js";
 import type { PortalEventData } from "./events/portal-events.js";
 import { worldEventVersion } from "./events/world-events.js";
+import { type GamesState, validateGamesState } from "./games.js";
 import {
   findLifecycleLife,
   LIFECYCLE_MAX_ENTRIES,
@@ -332,6 +333,8 @@ export interface WorldState {
   readonly trades?: readonly TradeOffer[];
   /** Visitor commons facts applied so far; absent until the first fact. */
   readonly commons?: CommonsState;
+  /** The games visitors play here ([games](../docs/games.md)); absent until the first starts. */
+  readonly games?: GamesState;
   readonly schemaVersion: 1;
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
@@ -738,6 +741,7 @@ function ownCanonicalCollection<K extends "spatialFrames" | "spatialRegions" | "
   return value !== undefined && known.has(value) ? value : undefined;
 }
 
+const validateStateGames: (value: unknown) => void = validateGamesState;
 const validateStateCommons = (value: unknown) => validateCommonsState(value, "state.commons");
 
 function validateOwnedPart<T>(value: T, validate: (value: T) => unknown): void {
@@ -790,6 +794,7 @@ export function validateWorldState(state: WorldState): void {
   if (Object.hasOwn(state, "plots")) validateOwnedPart(state.plots, validatePlotState);
   if (Object.hasOwn(state, "trades")) validateOwnedPart(state.trades, validateTradeState);
   if (Object.hasOwn(state, "commons")) validateOwnedPart(state.commons, validateStateCommons);
+  if (Object.hasOwn(state, "games")) validateOwnedPart(state.games, validateStateGames);
   if (Object.hasOwn(state, "processes"))
     validateOwnedPart(state.processes, validateWorldProcessState);
   if (Object.hasOwn(state, "surfaces")) validateOwnedPart(state.surfaces, validateSurfaceState);

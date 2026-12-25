@@ -64,6 +64,7 @@ export * from "./events/containment-events.js";
 export * from "./events/movement-events.js";
 export * from "./events/portal-events.js";
 export * from "./events/world-events.js";
+export * from "./games.js";
 export * from "./lifecycle/index.js";
 export * from "./plots.js";
 export * from "./promises.js";

@@ -666,12 +666,16 @@ export async function placeLights(
   });
 }
 
-/** An open physical command needs only shared flames and authorized hearing recipients. */
+/**
+ * An open physical command needs only shared flames and authorized hearing recipients, and in a world
+ * with games what each visitor holds.
+ */
 export async function lockedPhysicalSounds(
   client: PostgreSqlClient,
   scope: Route,
   authorization: RuntimeAuthorizationContext,
   physicalBranch: boolean,
+  policy: InstalledVisitorPolicy["policy"],
 ) {
   const cut = physicalBranch ? await parentCut(client, scope) : undefined;
   const values = [
@@ -688,12 +692,13 @@ export async function lockedPhysicalSounds(
   return {
     visitorSenses: (await readSenses(client, authorization, undefined, values)).senses,
     visitorListeners: await readListeners(client, values, []),
+    ...(policy.games?.length ? { hands: await readPossessions(client, scope, cut) } : {}),
   };
 }
 
 /**
- * Whether an act under `policy` reads where every visitor is: to tell who hears it, or, for a join,
- * whether the world has room.
+ * Whether an act under `policy` reads where every visitor is: to tell who hears it, to judge the
+ * world's games, or, for a join, whether the world has room.
  */
 export function readsEveryone(
   policy: InstalledVisitorPolicy["policy"] | undefined,
@@ -701,6 +706,7 @@ export function readsEveryone(
 ): boolean {
   return Boolean(
     policy?.standingSounds?.length ||
+      policy?.games?.length ||
       (type === "visitor.join" && policy?.maximumPlayers !== undefined),
   );
 }

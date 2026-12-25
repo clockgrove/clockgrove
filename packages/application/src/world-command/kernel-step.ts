@@ -459,12 +459,10 @@ export function runKernel(
     randomState: serializeNamedRandomState(result.updatedRandomState),
   };
   const commit = live?.encode(beside, unmoved);
-  const next =
-    commit?.state ??
-    encodePartitionState({
-      ...beside,
-      state: unmoved ? locked.document.state : result.state,
-    });
+  const stepped = commit
+    ? undefined
+    : { ...beside, state: unmoved ? locked.document.state : result.state };
+  const next = commit?.state ?? encodePartitionState(stepped!);
   if (!result.complete && result.continuation === undefined) {
     throw new TypeError("an incomplete kernel result omitted its continuation");
   }
@@ -517,6 +515,7 @@ export function runKernel(
       },
     },
     state: next,
+    ...(stepped && { after: stepped }),
     ...(commit === undefined ? {} : { rowChanges: commit.rowChanges }),
     schedules: scheduleChanges(locked.schedules, next.schedules),
     continuation,

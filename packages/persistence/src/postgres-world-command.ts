@@ -82,6 +82,7 @@ import {
 import {
   lockedGoneThing,
   lockedPhysicalSounds,
+  readsEveryone,
   lockedVisitorAnchor,
   possessionsAt,
   withVisitorEvidence,
@@ -527,12 +528,13 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               )
             : undefined;
         const physicalSounds =
-          !visitor && visitorPolicy?.standingSounds?.length
+          !visitor && visitorPolicy && readsEveryone(visitorPolicy, request.command.type)
             ? await lockedPhysicalSounds(
                 this.client,
                 { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId },
                 request.authorization,
                 physicalBranch,
+                visitorPolicy,
               )
             : undefined;
         const schedules = await readPendingSchedules(this.client, key);
