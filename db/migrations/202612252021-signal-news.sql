@@ -58,9 +58,9 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
                AND c.world_id = w AND c.timeline_id = tl AND c.space_id = p.space_id), p.looked_through) END
       FROM was WHERE p.tenant_id = t AND p.world_id = w AND p.timeline_id = tl AND p.principal_id = was.principal_id
   ), dropped AS (
-    DELETE FROM clockgrove.member_news_signals s USING was
+    DELETE FROM clockgrove.member_news_signals s
      WHERE (changed ->> 'on' = 'true') IS NOT TRUE AND s.tenant_id = t AND s.world_id = w AND s.timeline_id = tl
-       AND s.principal_id = was.principal_id AND s.decision ->> 'status' = 'delayed'
+       AND s.principal_id IN (SELECT was.principal_id FROM was) AND s.decision ->> 'status' = 'delayed'
   )
   UPDATE clockgrove.member_news n SET version = n.version + 1, agreement = changed
     FROM was WHERE n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl AND n.principal_id = was.principal_id
