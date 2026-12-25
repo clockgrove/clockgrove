@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Hashes a payload as sha256: plus the hex SHA-256 of its kernel canonical bytes
+
 import { createHash } from "node:crypto";
 
 import { canonicalBytes } from "@clockgrove/kernel";

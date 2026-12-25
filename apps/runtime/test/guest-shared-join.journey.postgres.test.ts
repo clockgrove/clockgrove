@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 7.5
+// test-claim: Guests with no token join an opted-in world's shared space through its /mcp, told its
+//   narrator and instructions, offered its event catalog, hear each other arrive and resume by
+//   token with what they missed and suggestions that work
+
 import { expect, it } from "vitest";
 import { guestWorlds, line, narrator } from "./guest-shared-world.js";
 

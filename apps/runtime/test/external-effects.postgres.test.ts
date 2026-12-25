@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: Verifies canonical Queue identity, executes once, records uncertainty and replays
+//   without resend
+
 import { McpReadFailure } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import {

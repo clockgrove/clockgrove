@@ -1,0 +1,79 @@
+import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
+import {
+  replayVisitorTransition,
+  type VisitorTransition,
+  visitorWitnesses,
+} from "@clockgrove/kernel";
+import { computePayloadHash } from "../journal-verification.js";
+import { PartitionStateIntegrityError } from "../partition-state.js";
+
+type WitnessedVisit = VisitorTransition & {
+  readonly arrivals: readonly string[];
+  readonly departures: readonly string[];
+};
+
+export function witnessedVisit(transition: VisitorTransition, state: WorldState): WitnessedVisit {
+  return {
+    ...transition,
+    ...visitorWitnesses(
+      state,
+      transition.spaceId,
+      transition.kind === "moved" ? transition.fromSpaceId : undefined,
+    ),
+  };
+}
+
+/** Whether `actorId` is a character a visitor in `spaceId` can address now. */
+export function characterPresent(state: WorldState, spaceId: SpaceId, actorId: string) {
+  return visitorWitnesses(state, spaceId).arrivals.includes(actorId);
+}
+
+/** The witnesses an event names, each a decoded object id. */
+export function witnessIds(value: unknown) {
+  if (!Array.isArray(value)) throw new PartitionStateIntegrityError("malformed-document");
+  return value.map((id) => decodeOpaqueId(id, "ObjectId"));
+}
+
+export function decodeVisitorTransition(event: unknown): WitnessedVisit {
+  if (typeof event !== "object" || !event || !("payload" in event) || !("payloadHash" in event))
+    throw new PartitionStateIntegrityError("malformed-document");
+  const { payload, payloadHash } = event;
+  if (
+    typeof payload !== "object" ||
+    !payload ||
+    !("kind" in payload) ||
+    !("spaceId" in payload) ||
+    !("arrivals" in payload) ||
+    !("departures" in payload) ||
+    computePayloadHash(payload) !== payloadHash
+  )
+    throw new PartitionStateIntegrityError("malformed-document");
+  const spaceId = decodeOpaqueId(payload.spaceId, "SpaceId");
+  const arrivals = witnessIds(payload.arrivals);
+  const departures = witnessIds(payload.departures);
+  if (payload.kind === "joined" && departures.length === 0)
+    return { kind: "joined", spaceId, arrivals, departures };
+  if (
+    payload.kind === "moved" &&
+    "exit" in payload &&
+    typeof payload.exit === "string" &&
+    "fromSpaceId" in payload
+  )
+    return {
+      kind: "moved",
+      arrivals,
+      departures,
+      spaceId,
+      exit: payload.exit,
+      fromSpaceId: decodeOpaqueId(payload.fromSpaceId, "SpaceId"),
+      ...("laden" in payload && payload.laden === true && { laden: true as const }),
+    };
+  throw new PartitionStateIntegrityError("malformed-document");
+}
+
+export function foldVisitorTransition(anchor: SpaceId | null, event: unknown): SpaceId {
+  const next = replayVisitorTransition(anchor, decodeVisitorTransition(event));
+  if (!next.ok) throw new PartitionStateIntegrityError("malformed-document");
+  return next.spaceId;
+}

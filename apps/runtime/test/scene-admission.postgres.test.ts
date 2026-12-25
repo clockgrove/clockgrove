@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 8.7
+// test-claim: A hibernatable scene socket is admitted only with current authenticated observe
+//   authority
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   CONNECTION_TICKET_ROUTE,

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 9
+// test-claim: An authenticated visitor and a guest play isolated private games over HTTP across a
+//   local server restart.
+
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";

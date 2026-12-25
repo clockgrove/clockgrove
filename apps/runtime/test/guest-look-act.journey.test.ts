@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 1.4
+// test-claim: A guest plays a cave over /mcp where look and act agree: a light says whether it is
+//   lit, redundant light or extinguish is refused without a turn, dark exits match, listed actions
+//   name only listed ids, authored listen refusals are offered, and take and put-out are not act
+//   verbs
+
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";

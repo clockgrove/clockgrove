@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 26.7
+// test-claim: Wickerfold guests trade their plots' food and water with each other and with a grower
+//   answering through its own Talk; an offer waits across a restart, a trade one side can no longer
+//   deliver moves nothing, and a restart rebuilds the same holdings.
+
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";

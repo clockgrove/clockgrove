@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 15.49
+// test-claim: Resident history reads authorized life history, own archived sessions and recorded
+//   death through dev:world, refusing foreign scopes and hidden biological state.
+
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

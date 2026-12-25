@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 3.1
+// test-claim: Owners compare private decisions and Talk previews with audited access and separate
+//   costs while preserving world history.
+
 import { encodeProvisioningSource } from "@clockgrove/application";
 import { decodeConversationSession } from "@clockgrove/contracts";
 import { withPersonalDetailsRule } from "@clockgrove/model-gateway";

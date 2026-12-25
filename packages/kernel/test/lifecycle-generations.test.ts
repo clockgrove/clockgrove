@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0.4
+// test-claim: At the population cap the dead move to the lineage instead of the birth being refused
+
 // Population over generations (#358): the 128 bound counts what a birth cannot free, not every
 // life so far, and the dead stay explainable from the lineage. The cap is proven from a state
 // built at it (one living founder and 127 dead), not by simulating up to it.

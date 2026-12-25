@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 12.3
+// test-claim: Wave 1 scenarios through the Journal match the pure simulator
+// test-reason: Nightly (question 3): the same claim on a second runtime or path; the single-path
+//   claim is proven in tier 0 or 1.
+
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";

@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 4.6
+// test-claim: Lists the journaled moments of a surface's zones newest first, bounded, read-only,
+//   and plays one as a flashback
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { resolve } from "node:path";
 import { executeWorldCommand } from "@clockgrove/application";
 import {

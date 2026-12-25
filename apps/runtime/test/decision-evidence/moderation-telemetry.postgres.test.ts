@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 3
+// test-claim: Exports each moderation judgement as contentless OTLP logs, counters and GenAI spans
+//   with per-world pseudonyms
+// test-reason: A real-stack journey (native owner, PostgreSQL, OTLP receiver): runs after each
+//   merge to main.
+
 import { createHash, createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";

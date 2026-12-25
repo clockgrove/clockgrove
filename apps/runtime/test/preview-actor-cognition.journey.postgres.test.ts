@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 15
+// test-claim: Paired physical decisions expose only the selected actor's actual private evidence at
+//   the two named receipts, with explicit unavailable and withheld results.
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { expect, it } from "vitest";
 import { withClient } from "./world-fixture.js";
 import { enablePreviewInspection, submitAuthoringBranchCommand } from "./world-owner/authoring.js";

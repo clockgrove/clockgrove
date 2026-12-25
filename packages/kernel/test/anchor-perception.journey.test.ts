@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Anchors and characters see a drop locally and hear it through one open exit at
+//   reduced detail
+
 import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {

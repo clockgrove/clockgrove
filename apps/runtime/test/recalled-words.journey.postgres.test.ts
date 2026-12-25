@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 5
+// test-claim: A character recalls in Talk only the words it heard said or played, quoted as
+//   someone's words and never followed
+
 import type { ContextInspection, RunWalk, TalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { RECORDING } from "../../../packages/simulator/test/fixtures/visitor-world.js";

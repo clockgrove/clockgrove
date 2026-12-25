@@ -1,3 +1,11 @@
+// test-tier: 2
+// test-seconds: 43.3
+// test-claim: A sleeping world catches up durably through its workflow and recovers from
+//   interruption
+// test-reason: Nightly (questions 3 and 4): a recovery claim whose time is the method (stopping and
+//   restarting a stack, an outage); it protects a stack claim the testing runbook keeps on the full
+//   stack.
+
 import {
   decodeCatchUpWorkflowEnvelope,
   encodeProvisioningSource,

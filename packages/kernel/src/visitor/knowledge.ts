@@ -1,0 +1,97 @@
+import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import { op, visit } from "./steps.js";
+
+/** Facts recorded for one persona in a single timeline, in journal order. */
+export type VisitorTransition =
+  | { readonly kind: "joined"; readonly spaceId: SpaceId }
+  | {
+      readonly kind: "moved";
+      readonly fromSpaceId: SpaceId;
+      readonly exit: string;
+      readonly spaceId: SpaceId;
+      /** A carrying world's visitor crossed heavily laden, and so loudly. */
+      readonly laden?: true;
+    };
+
+export type Discovery = {
+  readonly kind: "discovered";
+  readonly personaId: WorldPersonaId;
+  readonly objectId: ObjectId;
+};
+type Crossing = Extract<VisitorTransition, { kind: "moved" }> & {
+  readonly personaId: WorldPersonaId;
+};
+export type VisitorSenseFact =
+  | Discovery
+  | Crossing
+  | {
+      readonly kind: "light-changed";
+      readonly personaId: WorldPersonaId;
+      readonly objectId: ObjectId;
+      readonly burning: boolean;
+    };
+
+export interface VisitorSenses {
+  readonly burning: readonly ObjectId[];
+  readonly discoveries: readonly Discovery[];
+  readonly crossings: readonly Crossing[];
+  /**
+   * Hidden things a visitor carried out of the room they were hidden in and that lie, or are
+   * carried, outside it now. In the light each reads as an ordinary thing to everyone; in the dark
+   * it stays hidden from those who have not found it. Only a shared game sets it.
+   */
+  readonly shown?: readonly ObjectId[];
+}
+
+export const emptyVisitorSenses: VisitorSenses = { burning: [], discoveries: [], crossings: [] };
+export interface VisitorObserver {
+  readonly personaId: WorldPersonaId;
+  readonly senses: VisitorSenses;
+}
+
+export function remembersPassage(
+  visitor: VisitorObserver,
+  from: SpaceId,
+  to: string,
+  exit: string,
+  reverse?: string,
+) {
+  return visitor.senses.crossings.some(
+    (c) =>
+      c.personaId === visitor.personaId &&
+      ((c.fromSpaceId === from && c.spaceId === to && c.exit === exit) ||
+        (c.fromSpaceId === to && c.spaceId === from && c.exit === reverse)),
+  );
+}
+
+const known = new WeakMap<VisitorSenses, Map<string, Set<string>>>();
+
+/** The things this persona has discovered, grouped once per senses value. */
+export function discoveries(visitor: VisitorObserver): ReadonlySet<string> {
+  let byPersona = op(known.get(visitor.senses));
+  if (!byPersona) {
+    byPersona = new Map();
+    for (const d of visitor.senses.discoveries) {
+      visit();
+      const set = op(byPersona.get(d.personaId)) ?? new Set();
+      op(set.add(d.objectId));
+      op(byPersona.set(d.personaId, set));
+    }
+    op(known.set(visitor.senses, byPersona));
+  }
+  return op(byPersona.get(visitor.personaId)) ?? new Set();
+}
+
+export function discovered(visitor: VisitorObserver | undefined, id: string) {
+  return visitor && discoveries(visitor).has(id);
+}
+
+/** Whether a thing carried out of its hiding room reads to everyone as ordinary here: in the light. */
+export function shownLit(visitor: VisitorObserver | undefined, id: string, lit: boolean) {
+  return lit && !!visitor?.senses.shown?.some((shown) => shown === id);
+}
+
+/** Whether a hidden thing is known to this visitor here: found, or shown and seen in the light. */
+export function seenHidden(visitor: VisitorObserver | undefined, id: string, lit: boolean) {
+  return discovered(visitor, id) || shownLit(visitor, id, lit);
+}

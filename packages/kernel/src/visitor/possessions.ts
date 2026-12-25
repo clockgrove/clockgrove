@@ -1,0 +1,242 @@
+import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
+import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import type { VisitorSenses } from "./knowledge.js";
+import type { CarryingMap } from "./loads.js";
+
+type Holder =
+  | { readonly kind: "persona"; readonly personaId: WorldPersonaId }
+  | { readonly kind: "character"; readonly objectId: ObjectId };
+
+/** Only inventory roots have a holder. Descendants retain their physical parent. */
+export interface Possession {
+  readonly objectId: ObjectId;
+  readonly holder: Holder;
+}
+
+/** The caller resolves the route, frame and recipient presence in this timeline. */
+export type MobilityAction =
+  | { readonly kind: "pickup"; readonly objectId: ObjectId }
+  | { readonly kind: "drop"; readonly objectId: ObjectId }
+  | {
+      readonly kind: "placeInContainer" | "removeFromContainer";
+      readonly objectId: ObjectId;
+      readonly containerId: ObjectId;
+    }
+  | {
+      readonly kind: "give";
+      readonly objectId: ObjectId;
+      readonly recipient: Holder;
+      /**
+       * What the recipient already bears with another and how many hands they keep on ways they
+       * steady (together.md), counted against what they can carry. `hold`: they hold it for the
+       * giver, so a character takes it without accepting gifts.
+       */
+      readonly recipientShared?: readonly ObjectId[];
+      readonly recipientSteadying?: number;
+      readonly hold?: true;
+    }
+  | {
+      readonly kind: "crossSpace";
+      readonly spaceId: SpaceId;
+      readonly frameId: SpatialFrameId;
+      /** The exit taken from the visitor's room, whose way a carrying world reads. */
+      readonly exit?: string;
+    };
+
+type Rule = MobilityAction["kind"] | "moveWithinSpace";
+interface Binding {
+  readonly policyId: string;
+  readonly policyVersion: string;
+  readonly scopeType: "world" | "space" | "role" | "persona" | "archetype" | "object";
+  readonly scopeId: string;
+  readonly rules: Readonly<Partial<Record<Rule, "inherit" | "allow" | "deny">>>;
+}
+
+/** Structural subset of the installed visitor policy. */
+export interface VisitorMobility {
+  readonly bindings: readonly Binding[];
+  readonly archetypes: readonly {
+    readonly id: string;
+    readonly mobility: "anchored" | "space" | "world";
+    readonly container?: { readonly open: boolean };
+  }[];
+  readonly acceptsGifts: readonly string[];
+  /** Containers a fastening holds shut or has let open, by object id, whatever their archetype says. */
+  readonly lids?: readonly { readonly objectId: string; readonly open: boolean }[];
+  /** Things a fastened chain, nail or lock holds to another, as each tie's two ends. */
+  readonly ties?: readonly { readonly objectId: string; readonly to: string }[];
+}
+
+/** Whether `entity` is a container standing open: its lid's say, else its archetype's. */
+export function containerOpen(mobility: VisitorMobility | undefined, entity: WorldEntity) {
+  const container = mobility?.archetypes.find(({ id }) => id === archetype(entity))?.container;
+  if (!container) return false;
+  return (
+    mobility?.lids?.find(({ objectId }) => objectId === entity.objectId)?.open ?? container.open
+  );
+}
+
+/** Physical state and its matching branch-local inventory projection. */
+export interface MobilityState {
+  readonly state: WorldState;
+  readonly possessions: readonly Possession[];
+}
+
+interface SpaceReference {
+  readonly id: string;
+  readonly version: number;
+}
+
+interface InstalledSpace extends SpaceReference {
+  readonly parent: SpaceReference | null;
+}
+
+export type InstalledMap = CarryingMap & {
+  readonly spaceDefinitions: readonly InstalledSpace[];
+};
+
+export interface Visitor {
+  readonly senses?: VisitorSenses;
+  readonly spaceId: SpaceId;
+  readonly personaId: WorldPersonaId;
+  readonly roles: readonly string[];
+  readonly presentPersonas: readonly WorldPersonaId[];
+  /** Things this visitor bears with another person, held by either of them (together.md). */
+  readonly shared?: readonly ObjectId[];
+  /** How many of their hands are kept on ways they steady, which carry nothing else. */
+  readonly steadying?: number;
+  /** What others carry through a way at once with this visitor: the way bears it too. */
+  readonly alongside?: readonly ObjectId[];
+}
+
+const verbs = {
+  pickup: "pick up objects",
+  drop: "drop carried objects",
+  give: "give objects",
+  placeInContainer: "put objects in containers",
+  removeFromContainer: "take objects out of containers",
+  moveWithinSpace: "move objects within this room",
+  crossSpace: "carry objects between rooms",
+};
+
+export function archetype(entity: WorldEntity) {
+  return entity.archetypeId.split("@")[0]!;
+}
+
+/** List directly held objects in stable identity order. */
+export function visitorInventory(possessions: readonly Possession[], personaId: WorldPersonaId) {
+  return possessions
+    .flatMap(({ objectId, holder }) =>
+      holder.kind === "persona" && holder.personaId === personaId ? [objectId] : [],
+    )
+    .sort();
+}
+
+interface PlacedBinding {
+  readonly binding: Binding;
+  readonly position: number;
+}
+type BindingIndex = ReadonlyMap<
+  Binding["scopeType"],
+  ReadonlyMap<string, readonly PlacedBinding[]>
+>;
+const bindingIndexes = new WeakMap<readonly Binding[], BindingIndex>();
+
+/** A pack's bindings by scope, built once per pack, so an act reads only those on what it touches. */
+function bindingsOf(bindings: readonly Binding[]): BindingIndex {
+  const index = bindingIndexes.get(bindings);
+  if (index !== undefined) return index;
+  const built = new Map<Binding["scopeType"], Map<string, PlacedBinding[]>>();
+  for (const [position, binding] of bindings.entries()) {
+    const scopes = built.get(binding.scopeType) ?? new Map<string, PlacedBinding[]>();
+    built.set(binding.scopeType, scopes);
+    scopes.set(binding.scopeId, [...(scopes.get(binding.scopeId) ?? []), { binding, position }]);
+  }
+  bindingIndexes.set(bindings, built);
+  return built;
+}
+
+/** Builds the index of a pack's bindings; `indexVisitorMap` calls it. */
+export function indexVisitorBindings({ mobility }: Pick<InstalledMap, "mobility">): void {
+  if (mobility !== undefined) bindingsOf(mobility.bindings);
+}
+
+export function resolve(
+  policy: InstalledMap,
+  visitor: Visitor,
+  action: MobilityAction,
+  objects: readonly WorldEntity[],
+) {
+  const bindings = bindingsOf(policy.mobility?.bindings ?? []);
+  const spaces = new Map<string, Map<number, InstalledSpace>>();
+  for (const space of policy.spaceDefinitions) {
+    const versions = spaces.get(space.id) ?? new Map<number, InstalledSpace>();
+    versions.set(space.version, space);
+    spaces.set(space.id, versions);
+  }
+  const rooms = new Set<InstalledSpace>();
+  function includeAncestry(id: string): boolean {
+    // Visitor endpoints identify rooms by ID alone. Parent references pin a version.
+    const endpoints = spaces.get(id);
+    if (endpoints?.size !== 1) return false;
+    let room = endpoints.values().next().value;
+    const path = new Set<InstalledSpace>();
+    while (room && !rooms.has(room)) {
+      if (path.has(room)) return false;
+      path.add(room);
+      if (!room.parent) break;
+      room = spaces.get(room.parent.id)?.get(room.parent.version);
+    }
+    if (!room) return false;
+    for (const visited of path) rooms.add(visited);
+    return true;
+  }
+  const known =
+    includeAncestry(visitor.spaceId) &&
+    (action.kind !== "crossSpace" || includeAncestry(action.spaceId));
+  const matching = (type: Binding["scopeType"], ids: readonly string[]) =>
+    [...new Set(ids)]
+      .flatMap((id) => bindings.get(type)?.get(id) ?? [])
+      .sort((left, right) => left.position - right.position)
+      .map(({ binding }) => binding);
+  const chain = [
+    ...matching("world", [...(bindings.get("world")?.keys() ?? [])]),
+    ...matching(
+      "space",
+      [...rooms].map((room) => room.id),
+    ),
+    ...matching("role", visitor.roles),
+    ...matching("persona", [visitor.personaId]),
+    ...matching("archetype", objects.map(archetype)),
+    ...matching(
+      "object",
+      objects.map((o) => o.objectId),
+    ),
+  ];
+  const versions = chain.map(({ policyId, policyVersion, scopeType, scopeId }) => ({
+    policyId,
+    policyVersion,
+    scopeType,
+    scopeId,
+  }));
+  if (!known) return { versions, denial: "The room hierarchy is unavailable." };
+  const rules: Rule[] = [action.kind];
+  if (action.kind !== "crossSpace") rules.push("moveWithinSpace");
+  for (const binding of chain) {
+    const denied = rules.find((rule) =>
+      binding.scopeType === "world"
+        ? binding.rules[rule] !== "allow"
+        : binding.rules[rule] === "deny",
+    );
+    if (denied)
+      return {
+        versions,
+        denial: `Visitors cannot ${verbs[denied]} here under ${binding.policyId}@${binding.policyVersion}.`,
+      };
+  }
+  return {
+    versions,
+    denial:
+      chain[0]?.scopeType === "world" ? null : "No world mobility policy permits this action.",
+  };
+}

@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 15
+// test-claim: Forks before and after a native lifecycle random event inherit its exact stream state
+//   and advance independently.
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { restoreNamedRandomState } from "@clockgrove/kernel";

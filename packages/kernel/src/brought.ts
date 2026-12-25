@@ -1,6 +1,6 @@
 import { type BringingPolicy, decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { sha256Hex, type WorldState } from "@clockgrove/domain";
-import type { VisitorMap } from "./visitors.js";
+import type { VisitorMap } from "./visitor/map.js";
 
 /**
  * The archetypes of a thing a player brought into the world, a photo or a recording the media desk

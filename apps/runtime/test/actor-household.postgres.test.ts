@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 8
+// test-claim: Household facts and the speaker's relationship rank respect scope, authorization and
+//   privacy ceilings
+
 import { encodeCanonicalNode } from "@clockgrove/application";
 import {
   type ActorHouseholdCursor,

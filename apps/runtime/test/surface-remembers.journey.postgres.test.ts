@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 3.9
+// test-claim: Remembers a scratched cedar, heals it by band crossings, is repaired by its owner and
+//   replays exactly
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import {
   AuthorizationRefusedError,
   decodeCanonicalNode,

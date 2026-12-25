@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 8.7
+// test-claim: The test owner's journey: a short-lived shared-key token reaches the fixture world
+//   through the client SDK and is refused once it expires
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { randomBytes } from "node:crypto";
 import { expect, it } from "vitest";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";

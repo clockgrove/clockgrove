@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: Production authenticator membership reads carry validated request correlation in
+//   PostgreSQL and clear it on commit.
+
 import { readFile } from "node:fs/promises";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it, vi } from "vitest";

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: Journal authorized lighthouse visitor transitions and reconstruct an anchor by
+//   persona and partition sequence
+
 import {
   createPartitionSnapshot,
   decodeForkRequest,

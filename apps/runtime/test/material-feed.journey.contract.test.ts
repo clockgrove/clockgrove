@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: Pack-weighted deterministic feed owner preserves every grouped event citation and
+//   literal ranking
+
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { MaterialityPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";

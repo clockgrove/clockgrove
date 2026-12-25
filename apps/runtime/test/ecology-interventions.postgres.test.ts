@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 22
+// test-claim: Reports incomplete analysis and trips installed population, starvation and
+//   event-storm physical controls through attributed replayable native PostgreSQL commands, with
+//   retry and disabled-control evidence.
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import {
   decodeCanonicalDocument,
   decodeCanonicalNode,

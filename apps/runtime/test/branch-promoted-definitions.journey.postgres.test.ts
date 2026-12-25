@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 25
+// test-claim: Confirmed rule, schedule, policy and asset bindings use current live definitions,
+//   fresh command receipts and stable promotion retries.
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { worldRuleCommandEffects } from "@clockgrove/kernel";
 import { expect, it } from "vitest";

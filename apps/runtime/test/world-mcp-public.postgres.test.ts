@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 6.3
+// test-claim: Trusted-issuer tokens reach the public MCP application APIs only within current
+//   isolation
+// test-reason: Measured 9.8 s locally, over or within reach of tier 0's 15 s on CI's slower
+//   runners, so it runs after each merge to main.
+
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import { decodeConversationSession, type RunWalk } from "@clockgrove/contracts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";

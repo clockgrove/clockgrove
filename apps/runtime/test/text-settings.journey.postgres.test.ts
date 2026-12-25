@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 11.4
+// test-claim: Settings reads caller privacy/safety, own consent and authorized mute through real
+//   dev:world without writes or foreign access.
+
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
   decodeBrowserScope,

@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 1.4
+// test-claim: Journals scratches with a folding mark ring, actor attribution and refusals
+
 import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import {
   createWorldState,

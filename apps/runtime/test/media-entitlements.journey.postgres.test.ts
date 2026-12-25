@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 8
+// test-claim: Through dev:world, the Settings read allows a media kind only when the installed pack
+//   allows it and the game's token grants it, the same on replay, and a malformed or wider grant
+//   changes nothing
+
 // Issue 1482: a world pack declares the media kinds it allows, a game grants kinds to a visitor
 // through its trusted issuer's `media` claim, and the Settings read reports each kind as allowed
 // only when both agree, the same on replay; a grant never widens the world and a malformed claim

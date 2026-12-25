@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: Over the runtime's HTTP routes, through the client, a game that harms bodies admits
+//   only players who agree, over /mcp too; a claimed thing is hit only after its claimer's yes,
+//   breaks into pieces, mends another thing and is restored by the starter; and the history read
+//   tells each visitor only what they may know.
+
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

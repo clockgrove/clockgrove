@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 26
+// test-claim: With its database about 33 ms away each way, a place's owner steps work just fallen
+//   due on the place's memory, starts no catch-up Workflow for it and refuses no act, and a place
+//   left asleep catches up through its Workflow on that memory
+
 import type { RuntimeMetricPoint } from "@clockgrove/application";
 import { describe, expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";

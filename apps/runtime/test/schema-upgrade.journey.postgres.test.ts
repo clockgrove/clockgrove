@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 17
+// test-claim: A signed-in player resumes private games and reads the same journal and personal
+//   cursor after a deploy upgrades a populated database.
+
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

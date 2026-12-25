@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Compiles a governed skill to a pinned artifact, refuses unsafe tables, and evaluates
+//   a frozen situation without ports
+
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {

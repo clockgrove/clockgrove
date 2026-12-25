@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 1.5
+// test-claim: In a shared private game a visitor leaves and what they held lies where they stood,
+//   the earliest present joiner then invites and removes, a removed visitor's token is answered as
+//   a stranger's, the last visitor cannot leave, and a visitor calls back at the entry, only there,
+//   a thing another holds, whose feed says it left them.
+
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

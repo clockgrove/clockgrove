@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.4
+// test-claim: Executes declared process transfers after same-time weather with journaled identity,
+//   replay and advance-shape parity
+
 import {
   createWorldState,
   decodeWorldScenario,

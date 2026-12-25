@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 10
+// test-claim: A captured weather observation reaches the fixture scene through owner HTTP with no
+//   live credit.
+// test-reason: A real-stack journey through the local Worker, PostgreSQL command history and scene
+//   projection.
+
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";

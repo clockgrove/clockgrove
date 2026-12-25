@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.6
+// test-claim: Integrates occupants under old protection when a shelter leaves and locates them when
+//   it returns, with live/aggregate/replay parity
+
 import { decodeAttributionEnvelope } from "@clockgrove/contracts";
 import { replayWorldEvents, type WorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";

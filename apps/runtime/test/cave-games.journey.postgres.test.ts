@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 15
+// test-claim: Private cave games isolate inventories and replay live choices under the spend cap
+//   asking characters by the visitor's name, and the packed client decodes daylight, lantern and
+//   dark, all of it played on /v1/private-games.
+
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";

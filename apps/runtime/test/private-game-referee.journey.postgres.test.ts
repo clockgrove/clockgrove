@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 9
+// test-claim: The packed client gets AI referee rulings from a recorded gateway stand-in, refuses
+//   them with the referee off or out of budget, and replays them without a model.
+
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";

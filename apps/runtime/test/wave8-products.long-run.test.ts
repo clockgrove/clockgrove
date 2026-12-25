@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 180
+// test-claim: The Wave 8 finish command resumes a preview, checks deployed replay and Journal
+//   goldens and records four candidate-bound probes without awarding local staging credit
+// test-reason: The four fixture probes include the months-fast-forward Journal replay against
+//   PostgreSQL.
+
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

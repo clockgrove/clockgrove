@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 16.5
+// test-claim: Retained private shadow comparisons preserve the binding at five percent and retire
+//   it above the ceiling across a recovered public wake, without changing its action.
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlPolicyShadowRetirement } from "@clockgrove/persistence";
 import { expect, it } from "vitest";

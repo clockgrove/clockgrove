@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: Plant surface damage heals by growth while finite food yield is conserved across
+//   retry, catch-up and journal replay
+
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   createWorldState,

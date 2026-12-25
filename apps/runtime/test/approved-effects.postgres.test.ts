@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2.4
+// test-claim: Atomically binds one approval to one exact outbox effect and recovers without
+//   redispatch
+
 import { expect, it } from "vitest";
 import {
   type ApprovedEffectRequest,

@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 24.5
+// test-claim: World birth recovers at every commit boundary and reconciles lost workflow history
+//   without duplicate effects
+// test-reason: Nightly (question 4): its time is starting durable workflows to completion on the
+//   stack; tier 1 has no room within its 10 min.
+
 import { Socket } from "node:net";
 import {
   decodeCanonicalNode,

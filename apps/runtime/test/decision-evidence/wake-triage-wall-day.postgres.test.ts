@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0.7
+// test-claim: Spends the daily triage cap once per wall-clock day, whatever the world's day length
+
 import type { ConversationParticipant } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import {

@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 10.6
+// test-claim: An authorized child preview compares a retained compiled-policy wake, records
+//   branch-scoped evidence and withholds comparison after author revocation
+// test-reason: This authoring journey provisions a native world, commits a policy wake and a real
+//   fork, and checks the ordinary runtime route.
+
 import { decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { readCounterfactualOverMcp } from "./counterfactual-fixture.js";

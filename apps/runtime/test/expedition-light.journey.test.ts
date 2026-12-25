@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 5.3
+// test-claim: A guest plays the expedition fixture over /mcp: every answer carries how much light
+//   is left, the low warning and the light going out are said, a dark treasure pickup is refused as
+//   too dark, refill is offered by the light and the source's name, and the stone is brought home.
+
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";

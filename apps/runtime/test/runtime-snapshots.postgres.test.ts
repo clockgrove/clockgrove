@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 5.8
+// test-claim: Large artifacts spill to R2 and the cron sweep writes and verifies snapshots
+
 import { createHash } from "node:crypto";
 import { RUNTIME_METRIC_LABELS, WORLD_KERNEL_EVENT_TYPES } from "@clockgrove/application";
 import { describe, expect, it } from "vitest";

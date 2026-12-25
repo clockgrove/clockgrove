@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2.8
+// test-claim: Reads original routine receipts through the audited inspector and never mutates
+//   canonical state
+
 import {
   AuthorizationRefusedError,
   type CausalCommandView,

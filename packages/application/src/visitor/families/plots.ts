@@ -1,0 +1,140 @@
+import type { CommonsFact, VisitorPlotFact, VisitorTradeFact } from "@clockgrove/domain";
+import {
+  applyVisitorPlotFact,
+  decideVisitorPlot,
+  resolveVisitorSource,
+  type VisitorPlotAction,
+} from "@clockgrove/kernel";
+import { VISITOR_COMMONS } from "../events.js";
+import { recordFact, replayFact } from "../facts.js";
+import type { VisitorFamily } from "../family.js";
+import { decodeAction, fieldsOf, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    plots: { readonly commons: VisitorPlotAction };
+  }
+}
+
+const PLOT_ACTION_FIELDS: Readonly<Record<VisitorPlotAction["kind"], readonly string[]>> = {
+  "plot-claim": ["plotId"],
+  "plot-allow": ["plotId", "personaId", "uses"],
+  "plot-water": ["plotId", "quantity"],
+  "plot-harvest": ["plotId", "quantity"],
+  "plot-clear": ["plotId"],
+  "plot-plant": ["plotId"],
+  "plot-fill": ["plotId", "sourceObjectId"],
+};
+
+function plotField(field: string, value: unknown): boolean {
+  if (field === "uses") return isStringArray(value);
+  if (field === "quantity") return Number.isSafeInteger(value);
+  return typeof value === "string";
+}
+
+/** Plot actions share `visitor.commons` with the commons actions; their kinds start `plot-`. */
+export function isVisitorPlotAction(action: {
+  readonly kind: string;
+}): action is VisitorPlotAction {
+  return Object.hasOwn(PLOT_ACTION_FIELDS, action.kind);
+}
+
+const PLOT_FACT_FIELDS: Readonly<Record<VisitorPlotFact["action"], readonly string[]>> = {
+  "plot-claim": ["plotId"],
+  "plot-allow": ["plotId", "helperPersonaId", "uses"],
+  "plot-water": ["plotId", "plantId", "fromObjectId", "quantity", "wetness", "growth"],
+  "plot-harvest": ["plotId", "plantId", "toObjectId", "quantity"],
+  "plot-clear": ["plotId", "plantId", "growth"],
+  "plot-plant": ["plotId", "plantId", "growth"],
+  "plot-fill": ["plotId", "fromObjectId", "toObjectId", "quantity"],
+};
+
+/** The bigint fields of a plot fact's `growth.integrated` payload. */
+const GROWTH_BIGINTS = ["growingMs", "wetnessRemainder", "integratedAt"] as const;
+
+/**
+ * A visitor fact as its `visitor.commons` payload records it: journal payloads hold no bigint, so a
+ * watering's, clearing's or planting's `growth` carries its bigint fields as decimal strings. `replayCommons`
+ * restores them.
+ */
+export function recordedVisitorFact(
+  fact: CommonsFact | VisitorPlotFact | VisitorTradeFact,
+): CommonsFact | VisitorPlotFact | VisitorTradeFact | Record<string, unknown> {
+  if (!("growth" in fact) || fact.growth === null) return fact;
+  const growth: Record<string, unknown> = { ...fact.growth };
+  for (const field of GROWTH_BIGINTS) growth[field] = String(growth[field]);
+  return { ...fact, growth };
+}
+
+function restoredGrowth(growth: Record<string, unknown>): Record<string, unknown> | undefined {
+  const restored: Record<string, unknown> = { ...growth };
+  for (const field of GROWTH_BIGINTS) {
+    const value = growth[field];
+    if (typeof value !== "string" || !/^(0|[1-9][0-9]*)$/.test(value)) return undefined;
+    restored[field] = BigInt(value);
+  }
+  return restored;
+}
+
+function plotFact(record: unknown): VisitorPlotFact | undefined {
+  if (!isRecord(record)) return undefined;
+  const { action } = record;
+  const fields = fieldsOf(PLOT_FACT_FIELDS, action);
+  // A harvest names the seed it yielded only when it yielded some.
+  const seeds = action === "plot-harvest" && "seeds" in record;
+  if (
+    fields &&
+    typeof record.personaId === "string" &&
+    Object.keys(record).length === fields.length + (seeds ? 3 : 2) &&
+    (!seeds || Number.isSafeInteger(record.seeds)) &&
+    fields.every((field) =>
+      field === "growth"
+        ? record.growth === null ||
+          (typeof record.growth === "object" &&
+            !Array.isArray(record.growth) &&
+            Object.getPrototypeOf(record.growth) === Object.prototype)
+        : field === "wetness"
+          ? Number.isSafeInteger(record.wetness)
+          : plotField(field, record[field]),
+    )
+  ) {
+    if (!fields.includes("growth") || record.growth === null)
+      return record as unknown as VisitorPlotFact;
+    const growth = restoredGrowth(record.growth as Record<string, unknown>);
+    return growth && ({ ...record, growth } as unknown as VisitorPlotFact);
+  }
+  return undefined;
+}
+
+export const plotsFamily: VisitorFamily<"plots"> = {
+  id: "plots",
+  commands: [VISITOR_COMMONS],
+  events: [VISITOR_COMMONS],
+  decode({ payload }) {
+    if (!holdsOnly(payload, "action")) return undefined;
+    const commons = decodeAction<VisitorPlotAction>(PLOT_ACTION_FIELDS, payload.action, plotField);
+    return commons && joined({ commons });
+  },
+  // Plot actions need no commons policy or role: any joined visitor may farm an open plot.
+  run(act, { commons }) {
+    const { policy, current, personaId, spaceId } = act;
+    const decision = decideVisitorPlot(
+      act.behavior.policy,
+      act.state,
+      {
+        personaId,
+        spaceId,
+        sourceOf: (operand) => resolveVisitorSource(policy, current, act, operand),
+      },
+      commons,
+    );
+    return recordFact(
+      act,
+      decision.ok ? { ...decision, fact: recordedVisitorFact(decision.fact) } : decision,
+    );
+  },
+  replay: {
+    [VISITOR_COMMONS]: (state, payload) =>
+      replayFact(state, payload, plotFact, applyVisitorPlotFact),
+  },
+};

@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 7
+// test-claim: Counts suppressing a delivered reminder, a document write or a command as a miss
+
 import type { ConversationParticipant } from "@clockgrove/application";
 import { decodeBrowserScope, decodeConversationSession } from "@clockgrove/contracts";
 import { PostgreSqlGovernedDelivery } from "@clockgrove/persistence";

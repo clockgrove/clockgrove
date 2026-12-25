@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 28.6
+// test-claim: Omits only recordedAt while retaining exact semantic responses
+// test-reason: Nightly (question 3): the same claim on a second runtime or path; the single-path
+//   claim is proven in tier 0 or 1.
+
 import {
   decodeCanonicalNode,
   encodeCanonicalNode,

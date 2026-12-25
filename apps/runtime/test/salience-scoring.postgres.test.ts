@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 1.8
+// test-claim: A confident model score forms the episode the table missed, the validator accepts the
+//   recorded score and replay re-forms it with no model, while every fallback and a non-live
+//   timeline leave the table's answer.
+
 import { randomUUID } from "node:crypto";
 import {
   EpisodeRefusedError,

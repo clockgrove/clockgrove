@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: One snapshot per committed head is created idempotently and restores to a state equal
+//   to the live one
+
 import type {
   PartitionSnapshotPorts,
   RuntimeAuthorizationContext,

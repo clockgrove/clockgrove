@@ -1,3 +1,9 @@
+// test-tier: 1
+// test-seconds: 3
+// test-claim: The CLI keeps canonical actor, private Talk, public Say, retries and member isolation
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { resolve } from "node:path";
 import {
   decodeConversationSession,

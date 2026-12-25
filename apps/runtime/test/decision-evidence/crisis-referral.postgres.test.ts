@@ -1,3 +1,9 @@
+// test-tier: 1
+// test-seconds: 2.9
+// test-claim: Refers a stated self-harm intent in its turn, steers and checks the reply, shows
+//   nothing on a late judgement and counts without content
+// test-reason: A real-stack journey (native owner, PostgreSQL): runs after each merge to main.
+
 import {
   decodeConversationSession,
   decodeConversationTranscript,

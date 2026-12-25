@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Visitors navigate darkness, discover objects and hear attributed sound changes with
+//   replayable sensory state
+
 import type { CommandId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {

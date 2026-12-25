@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 9
+// test-claim: The local world streams private game starts, idle thresholds and wins through MCP
+//   only to the inspecting owner.
+
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

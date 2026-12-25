@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 26.43
+// test-claim: Measures the ten scripted product journeys across the SDK and plain text with
+//   isolated local roles.
+// test-reason: Qualification exercises three independent full showcase launches with PostgreSQL and
+//   native owners.
+
 import { writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { investigatorJourney } from "../../../scripts/product-eval/investigator.js";

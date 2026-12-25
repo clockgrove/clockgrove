@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 6.3
+// test-claim: Model failures and cumulative spend crossings push only scoped identifiers under
+//   current inspector authority
+
 import { decodeConversationSession } from "@clockgrove/contracts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";

@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 22
+// test-claim: Authorized journaled settings survive native owner replacement, use the first event
+//   cutoff across empty continuations, suppress one rule or the world, and record host-disabled
+//   triggers without commands
+
 import {
   decodeCanonicalNode,
   encodeCanonicalNode,

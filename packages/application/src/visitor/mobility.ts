@@ -1,0 +1,213 @@
+import {
+  decodeOpaqueId,
+  type ObjectId,
+  type PrincipalId,
+  type SpaceId,
+  type WorldMembershipId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
+import { createWorldState, type WorldState } from "@clockgrove/domain";
+import {
+  bodyOf,
+  carriedLoad,
+  decideVisitorMobility,
+  hidesVisitorItems,
+  type MobilityAction,
+  type MobilityState,
+  type Possession,
+  VISITOR_BODY_KIND,
+  type VisitorMap,
+  type VisitorObserver,
+  visitorDark,
+  visitorInventory,
+  visitorItem,
+  visitorItemById,
+} from "@clockgrove/kernel";
+import { PartitionStateIntegrityError } from "../partition-state.js";
+import type { WorldCommandAppend } from "../world-command/types.js";
+import { type Held, refused, settling, type VisitorAct } from "./act.js";
+import { VISITOR_TRANSITION } from "./events.js";
+
+export interface VisitorHoldings {
+  readonly possessions: readonly Possession[];
+  readonly presentPersonas: readonly WorldPersonaId[];
+  readonly presentRecipient?: {
+    readonly recipientPersonaId: WorldPersonaId;
+    readonly recipientPrincipalId: PrincipalId;
+    readonly recipientWorldMembershipId: WorldMembershipId;
+  };
+}
+
+/** A change of what a visitor holds, or what is inside what, within one room. */
+type LocalAction = Exclude<MobilityAction, { kind: "crossSpace" }>;
+
+/** The visitor a recorded act names, holding the thing it moved. */
+export function heldByActor(
+  objectId: ObjectId,
+  payload: Readonly<Record<string, unknown>>,
+): Possession {
+  const personaId = decodeOpaqueId(payload.personaId, "WorldPersonaId");
+  return { objectId, holder: { kind: "persona", personaId } };
+}
+
+/** Use the same public handles and lit groups for look and the committed mobility receipt. */
+export function publicVisitorInventory(
+  policy: VisitorMap,
+  current: MobilityState,
+  spaceId: SpaceId,
+  visitor: VisitorObserver,
+) {
+  const held = visitorInventory(current.possessions, visitor.personaId);
+  if (!held.length || !hidesVisitorItems(policy)) return held;
+  const lit = !visitorDark(policy, spaceId, current.state, visitor.senses);
+  const inventory = new Set(
+    held.flatMap((id) => {
+      const item = visitorItemById(policy, id);
+      if (!item?.discoverBy && !item?.group) return [id];
+      const view = visitorItem(policy, visitor, item, lit);
+      return view ? [view.id] : [];
+    }),
+  );
+  return [...inventory];
+}
+
+/** Moves what the visitor holds: one thing at hand, or all of it into another space. */
+export function movePossessions(
+  { installed, state, senses, personaId, request }: VisitorAct,
+  { holdings, anchor: spaceId }: Held,
+  action: LocalAction | SpaceId,
+  /** The exit a crossing takes, whose way a carrying world reads. */
+  exit?: string,
+) {
+  const { inputs } = request.authorityDecision;
+  const definitions = installed.spaceDefinitions;
+  if (!definitions) throw new TypeError("visitor mobility requires installed space definitions");
+  const rooms = definitions.filter((room) => room.id === action);
+  // Missing or ambiguous rooms must reach the kernel's hierarchy refusal, even without a frame.
+  const resolved: MobilityAction =
+    typeof action === "string"
+      ? {
+          kind: "crossSpace",
+          spaceId: action,
+          frameId: decodeOpaqueId(
+            rooms.length === 1 ? rooms[0]!.frame.frameId : action,
+            "SpatialFrameId",
+          ),
+          ...(exit !== undefined && { exit }),
+        }
+      : action;
+  const policy = {
+    ...installed.policy,
+    ...(installed.facts && { facts: installed.facts }),
+    spaceDefinitions: definitions,
+  };
+  // A heavily laden crossing is loud: its transition says so to those who witness it.
+  const laden =
+    resolved.kind === "crossSpace" &&
+    policy.carrying === true &&
+    carriedLoad(
+      policy,
+      state,
+      bodyOf(policy, VISITOR_BODY_KIND),
+      visitorInventory(holdings.possessions, personaId),
+    ).band !== "easy";
+  const result = decideVisitorMobility(
+    policy,
+    { state, possessions: holdings.possessions },
+    { spaceId, personaId, senses, roles: inputs.roles, presentPersonas: holdings.presentPersonas },
+    resolved,
+  );
+  const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
+  if (!result.ok) return { ...result, evidence };
+  const next = createWorldState({ ...result.state, revision: state.revision + 1n });
+  return {
+    ok: true as const,
+    evidence,
+    ...(laden && { laden: true as const }),
+    next,
+    inventory: publicVisitorInventory(
+      installed.policy,
+      { state: next, possessions: result.possessions },
+      resolved.kind === "crossSpace" ? resolved.spaceId : spaceId,
+      { personaId, senses },
+    ),
+    payload: {
+      action: resolved,
+      witnesses:
+        resolved.kind === "crossSpace"
+          ? []
+          : state.entities
+              .filter(
+                (actor) =>
+                  actor.spaceId === spaceId &&
+                  (actor.needs || actor.conversationMode) &&
+                  (!actor.lifecycle || actor.lifecycle.status === "active"),
+              )
+              .map((actor) => actor.objectId)
+              .sort(),
+      spaceId,
+      personaId,
+      revision: next.revision.toString(),
+      simulationTime: next.simulationTime.toString(),
+      ...evidence,
+    },
+  };
+}
+
+export type Movement = Extract<ReturnType<typeof movePossessions>, { ok: true }>;
+
+/** The world's refusal of a movement, with the evidence the journal keeps of it. */
+export function refusedMovement(
+  movement: Extract<ReturnType<typeof movePossessions>, { ok: false }>,
+): WorldCommandAppend {
+  return { ...refused(movement), mobility: movement.evidence };
+}
+
+/** Moves one thing within the visitor's room and records it. */
+export function moveThing(act: VisitorAct, held: Held, action: LocalAction): WorldCommandAppend {
+  const movement = movePossessions(act, held, action);
+  if (!movement.ok) return refusedMovement(movement);
+  return act.append(VISITOR_TRANSITION, null, {
+    movement,
+    settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
+  });
+}
+
+/** Apply only the recorded physical effects. Possessions fold separately by object and timeline. */
+export function replayMobility(state: WorldState, payload: unknown): WorldState {
+  const event = payload as Movement["payload"];
+  if (
+    event.revision !== (state.revision + 1n).toString() ||
+    BigInt(event.simulationTime) < state.simulationTime
+  )
+    throw new PartitionStateIntegrityError("revision-mismatch");
+  const { action } = event;
+  const moved = new Set(event.objectIds);
+  const entities = state.entities.map((entity) => {
+    if (!moved.delete(entity.objectId)) return entity;
+    if (action.kind === "crossSpace") {
+      const frame = state.spatialFrames.find((item) => item.frameId === action.frameId);
+      if (!frame) throw new PartitionStateIntegrityError("malformed-document");
+      const { locationId: _location, movement: _movement, ...rest } = entity;
+      return {
+        ...rest,
+        spaceId: action.spaceId,
+        pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },
+      };
+    }
+    if (entity.objectId !== action.objectId) return entity;
+    const { containerId: _parent, ...base } = entity.containment!;
+    return {
+      ...entity,
+      containment:
+        action.kind === "placeInContainer" ? { ...base, containerId: action.containerId } : base,
+    };
+  });
+  if (moved.size) throw new PartitionStateIntegrityError("malformed-document");
+  return createWorldState({
+    ...state,
+    entities,
+    revision: state.revision + 1n,
+    simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
+  });
+}
