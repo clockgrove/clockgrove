@@ -341,14 +341,18 @@ export function perceiveWorldEvent(
   return result;
 }
 
-/** One observer of a visitor's words, with how it took them in and why it was there. */
+/** One observer of a visitor's words or sound, with how it took them in and why it was there. */
 export interface SpeechObserver {
   readonly observerId: string;
   readonly modality: "sound" | "sight";
   readonly reasonCode: AudienceInclusionReason;
+  /** The room it stood in when it heard the sound only faintly; absent for a full perception. */
+  readonly faintlyIn?: string;
 }
 
 export interface SpeechSource {
+  /** Defaults to the visitor's speech event. */
+  readonly type?: string;
   readonly eventId: string;
   readonly commandId: string;
   readonly spaceId: string;
@@ -358,9 +362,9 @@ export interface SpeechSource {
 const VISITOR_SPEECH_RESOLVER_VERSION = "visitor-speech@1";
 
 /**
- * The full-detail perceptions of a visitor's recorded words by its recorded observers that `policy`
+ * The perceptions of a visitor's recorded words or sound by its recorded observers that `policy`
  * declares, in observer order, and the episodes they form, at `state`'s time. No resolver runs: the
- * journal already holds who perceived them.
+ * journal already holds who perceived them, and how clearly.
  */
 export function perceiveRecordedSpeech(
   state: WorldState,
@@ -373,19 +377,30 @@ export function perceiveRecordedSpeech(
   const observers = source.observers
     .filter(({ observerId }) => declared.has(observerId))
     .sort((left, right) => compareText(left.observerId, right.observerId));
-  for (const { observerId, modality, reasonCode } of observers) {
+  const { type = VISITOR_SPEECH_EVENT_TYPE } = source;
+  for (const { observerId, modality, reasonCode, faintlyIn } of observers) {
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
-        type: VISITOR_SPEECH_EVENT_TYPE,
+        type,
         simulationTime: state.simulationTime,
       },
-      reason: { observerId, code: reasonCode, detailLevel: "full" },
+      reason: {
+        observerId,
+        code: reasonCode,
+        detailLevel: faintlyIn === undefined ? "full" : "reduced",
+      },
       modality,
-      resolverVersion: VISITOR_SPEECH_RESOLVER_VERSION,
+      resolverVersion:
+        type === VISITOR_SPEECH_EVENT_TYPE ? VISITOR_SPEECH_RESOLVER_VERSION : `${type}@1`,
       revision: state.revision,
       policyVersion: policy.policyVersion,
-      perceived: { spaceId: source.spaceId, regionIds: [], actorId: null, targetId: null },
+      perceived: {
+        spaceId: faintlyIn ?? source.spaceId,
+        regionIds: [],
+        actorId: null,
+        targetId: null,
+      },
     });
     perceptions.push({ commandId: source.commandId, draft });
     const episode = formEpisode(draft);
