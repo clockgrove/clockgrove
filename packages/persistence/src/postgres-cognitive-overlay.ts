@@ -28,12 +28,12 @@ export const COGNITIVE_OVERLAY_CTE = `
   )`;
 
 /**
- * The rows of `cognitive_overlay` whose event ID is in `$4`, as `named_events`. Each is found by primary
+ * The rows of `cognitive_overlay` whose event ID is in the SQL array `ids`, as `named_events`. Each is found by primary
  * key and judged after: given the world or actor too, the planner may read their whole stream instead.
  */
-export const NAMED_COGNITIVE_EVENTS_CTE = `${COGNITIVE_OVERLAY_CTE},
+export const namedCognitiveEventsCte = (ids: string) => `${COGNITIVE_OVERLAY_CTE},
   named AS MATERIALIZED (
-    SELECT * FROM clockgrove.cognitive_events WHERE tenant_id = $1 AND event_id = ANY ($4::text[])
+    SELECT * FROM clockgrove.cognitive_events WHERE tenant_id = $1 AND event_id = ANY (${ids})
   ),
   named_events AS (
     SELECT named.*, named.actor_sequence

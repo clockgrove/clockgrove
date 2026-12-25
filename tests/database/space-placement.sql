@@ -61,6 +61,11 @@ INSERT INTO clockgrove.cognitive_events
             AND timeline_id = 'timeline-a' AND event_type = 'PerceptionRecorded' ORDER BY actor_sequence LIMIT 1) AS c,
          (VALUES ('timeline-a', 'actor-b2'), ('branch-a', 'actor-a'), ('branch-a', 'actor-b2'),
                  ('branch-a', 'actor-mv'), ('branch-a', 'branch-born')) AS x (timeline_id, actor_id);
+INSERT INTO clockgrove.cognitive_events
+  SELECT (jsonb_populate_record(NULL::clockgrove.cognitive_events, to_jsonb(c) || jsonb_build_object(
+    'event_id', 'sc-episode-a', 'event_type', 'EpisodeRecorded', 'actor_sequence', 900000,
+    'payload', c.payload || '{"episodeId":"sc-episode-a","sourceEventId":"sc-source"}'))).*
+    FROM clockgrove.cognitive_events AS c WHERE c.tenant_id = 'tenant-a' AND c.event_id = 'cognitive-a-1';
 INSERT INTO clockgrove.decision_utility_inputs (tenant_id, timeline_id, partition_id, command_id, draft_index,
     principal_id, authority_decision_id, document, input_hash)
   VALUES ('tenant-a', 'timeline-a', 'partition-a', 'command-a', 0, 'principal-a', 'authority:command-a', '[]', repeat('a', 64));
@@ -310,6 +315,24 @@ SELECT pg_temp.act('principal-sa');
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM clockgrove.activation_perceptions('tenant-a', 'world-a', 'timeline-a', 'actor-a', 0, 8)) THEN
     PERFORM pg_temp.fail('F7-own');
+  END IF;
+END $$;
+
+-- F8: the lookups that read past row security name no revision or episode of an actor whose events the
+-- caller may not read.
+CREATE FUNCTION pg_temp.named() RETURNS text[] LANGUAGE sql AS $$
+  SELECT ARRAY[clockgrove.actor_relationship_revision_at('tenant-a', 'world-a', 'timeline-a', 'actor-a',
+      'relationship:' || repeat('a', 64), 900000),
+    (SELECT id FROM clockgrove.actor_episodes_of('tenant-a', 'world-a', 'timeline-a', 'actor-a', 'sc-source') AS id)];
+$$;
+SELECT pg_temp.act('principal-sa2');
+DO $$ BEGIN
+  IF pg_temp.named() <> ARRAY[NULL, NULL]::text[] THEN PERFORM pg_temp.fail('F8'); END IF;
+END $$;
+SELECT pg_temp.act('principal-sa');
+DO $$ BEGIN
+  IF pg_temp.named() <> ARRAY['relationship-revision:' || repeat('a', 64), 'sc-episode-a'] THEN
+    PERFORM pg_temp.fail('F8-own');
   END IF;
 END $$;
 

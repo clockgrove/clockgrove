@@ -128,7 +128,7 @@ The generic cognitive append (`PostgreSqlCognitiveJournal.append`) refuses a ver
 
 An episode of an experience the actor already remembers (same ID or same source event) writes
 nothing. `PostgreSqlPerceptionStore.proposeEpisode` answers status `linked` with the first episode's
-ID. It looks up the offered ID and the hash above by primary key.
+ID, whatever ID that one was recorded under.
 
 ### Rebuild
 

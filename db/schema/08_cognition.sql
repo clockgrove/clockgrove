@@ -88,6 +88,43 @@ CREATE FUNCTION clockgrove.actor_cognition_head(t text, w text, tl text, a text)
    WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
 $$;
 
+-- The event ID of an actor's last revision of a relationship at `through` in its stream on a timeline, such
+-- as a fork's cut, however many follow it; and those of its episodes of one source event, under whatever ID
+-- each was recorded. Row-level security keeps a JSON field from using its index, so these read as the owner
+-- and give only IDs, only to a caller that `cognitive_event_reader` lets read them; the caller then reads
+-- each row by key (issue 2298).
+CREATE FUNCTION clockgrove.actor_relationship_revision_at(t text, w text, tl text, a text, r text, through bigint) RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT c.event_id FROM clockgrove.cognitive_events c
+   WHERE clockgrove.runtime_can_access(t,'private_cognition')
+     AND (clockgrove.runtime_principal_id()='system:world:'||w
+       OR (w,tl) IN (SELECT p.world_id,p.timeline_id FROM clockgrove.runtime_private_timelines() p)
+       OR (w,tl,a) IN (SELECT p.world_id,p.timeline_id,p.actor_id FROM clockgrove.runtime_private_actors() p))
+     AND c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
+     AND c.event_type='RelationshipRevised' AND c.schema_version=1
+     AND c.payload->>'relationshipId'=r AND c.actor_sequence <= through
+   ORDER BY c.actor_sequence DESC LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION clockgrove.actor_relationship_revision_at(text,text,text,text,text,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.actor_relationship_revision_at(text,text,text,text,text,bigint) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.actor_episodes_of(t text, w text, tl text, a text, source text) RETURNS SETOF text
+    LANGUAGE sql STABLE SECURITY DEFINER ROWS 1
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT c.event_id FROM clockgrove.cognitive_events c
+   WHERE clockgrove.runtime_can_access(t,'private_cognition')
+     AND (clockgrove.runtime_principal_id()='system:world:'||w
+       OR (w,tl) IN (SELECT p.world_id,p.timeline_id FROM clockgrove.runtime_private_timelines() p)
+       OR (w,tl,a) IN (SELECT p.world_id,p.timeline_id,p.actor_id FROM clockgrove.runtime_private_actors() p))
+     AND c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
+     AND c.event_type='EpisodeRecorded' AND c.payload->>'sourceEventId'=source
+$$;
+REVOKE ALL ON FUNCTION clockgrove.actor_episodes_of(text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.actor_episodes_of(text,text,text,text,text) TO clockgrove_runtime;
+
 -- A local path (including an archive) shadows its parent. Inherited versions come from
 -- the ordinary fork barrier under the reader's RLS and never follow a later parent edit.
 CREATE FUNCTION clockgrove.timeline_document_heads(t text, w text, tl text)
@@ -1822,7 +1859,7 @@ CREATE INDEX cognitive_events_episode_cadence ON clockgrove.cognitive_events USI
 -- The version of an actor's learned cognition: its newest event that changes what a decision reads.
 CREATE INDEX cognitive_events_learned_version ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, actor_sequence DESC) WHERE (event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text, 'EpisodeAccessibilityChanged'::text, 'EpisodeRecorded'::text]));
 
-CREATE INDEX cognitive_events_relationship_history ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'relationshipId'::text)), (((payload ->> 'revision'::text))::integer)) WHERE ((event_type = 'RelationshipRevised'::text) AND (schema_version = 1));
+CREATE INDEX cognitive_events_relationship_history ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'relationshipId'::text)), actor_sequence) WHERE ((event_type = 'RelationshipRevised'::text) AND (schema_version = 1));
 
 CREATE INDEX actor_relationships_retrieval ON clockgrove.actor_relationships (tenant_id, world_id, timeline_id, actor_id, to_actor_id) INCLUDE (magnitude) WHERE relationship_type IN ('familiarity', 'affection');
 

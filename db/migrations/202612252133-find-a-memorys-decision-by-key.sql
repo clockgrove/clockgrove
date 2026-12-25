@@ -42,3 +42,43 @@ ALTER POLICY actor_relationship_writer ON clockgrove.actor_relationships WITH CH
 ALTER POLICY cognitive_search_writer ON clockgrove.cognitive_search WITH CHECK ((clockgrove.runtime_can_access(tenant_id, privacy_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND COALESCE(( SELECT ((event.actor_sequence = cognitive_search.actor_sequence) AND (event.schema_version = 2) AND (event.world_id = cognitive_search.world_id) AND (event.timeline_id = cognitive_search.timeline_id) AND (event.actor_id = cognitive_search.actor_id) AND (event.principal_id = cognitive_search.principal_id) AND (((event.event_type = 'BeliefRevised'::text) AND (cognitive_search.source_kind = 'belief'::text) AND ((event.payload ->> 'beliefId'::text) = cognitive_search.source_id) AND (((event.payload ->> 'revision'::text))::integer = cognitive_search.revision)) OR ((event.event_type = 'EpisodeRecorded'::text) AND (cognitive_search.source_kind = 'episode'::text) AND ((event.payload ->> 'episodeId'::text) = cognitive_search.source_id) AND (cognitive_search.revision = 1))) AND (((event.payload -> 'provenance'::text) ->> 'epistemic'::text) = cognitive_search.epistemic) AND (clockgrove.cognitive_search_text(event.event_type, event.payload) = cognitive_search.content) AND (((event.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint)))
    FROM clockgrove.cognitive_events event
   WHERE ((event.tenant_id = cognitive_search.tenant_id) AND (event.event_id = cognitive_search.event_id))), false)));
+
+DROP INDEX clockgrove.cognitive_events_relationship_history;
+CREATE INDEX cognitive_events_relationship_history ON clockgrove.cognitive_events USING btree (tenant_id, world_id, timeline_id, actor_id, ((payload ->> 'relationshipId'::text)), actor_sequence) WHERE ((event_type = 'RelationshipRevised'::text) AND (schema_version = 1));
+
+-- The event ID of an actor's last revision of a relationship at `through` in its stream on a timeline, such
+-- as a fork's cut, however many follow it; and those of its episodes of one source event, under whatever ID
+-- each was recorded. Row-level security keeps a JSON field from using its index, so these read as the owner
+-- and give only IDs, only to a caller that `cognitive_event_reader` lets read them; the caller then reads
+-- each row by key (issue 2298).
+CREATE FUNCTION clockgrove.actor_relationship_revision_at(t text, w text, tl text, a text, r text, through bigint) RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT c.event_id FROM clockgrove.cognitive_events c
+   WHERE clockgrove.runtime_can_access(t,'private_cognition')
+     AND (clockgrove.runtime_principal_id()='system:world:'||w
+       OR (w,tl) IN (SELECT p.world_id,p.timeline_id FROM clockgrove.runtime_private_timelines() p)
+       OR (w,tl,a) IN (SELECT p.world_id,p.timeline_id,p.actor_id FROM clockgrove.runtime_private_actors() p))
+     AND c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
+     AND c.event_type='RelationshipRevised' AND c.schema_version=1
+     AND c.payload->>'relationshipId'=r AND c.actor_sequence <= through
+   ORDER BY c.actor_sequence DESC LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION clockgrove.actor_relationship_revision_at(text,text,text,text,text,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.actor_relationship_revision_at(text,text,text,text,text,bigint) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.actor_episodes_of(t text, w text, tl text, a text, source text) RETURNS SETOF text
+    LANGUAGE sql STABLE SECURITY DEFINER ROWS 1
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT c.event_id FROM clockgrove.cognitive_events c
+   WHERE clockgrove.runtime_can_access(t,'private_cognition')
+     AND (clockgrove.runtime_principal_id()='system:world:'||w
+       OR (w,tl) IN (SELECT p.world_id,p.timeline_id FROM clockgrove.runtime_private_timelines() p)
+       OR (w,tl,a) IN (SELECT p.world_id,p.timeline_id,p.actor_id FROM clockgrove.runtime_private_actors() p))
+     AND c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.actor_id=a
+     AND c.event_type='EpisodeRecorded' AND c.payload->>'sourceEventId'=source
+$$;
+REVOKE ALL ON FUNCTION clockgrove.actor_episodes_of(text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.actor_episodes_of(text,text,text,text,text) TO clockgrove_runtime;

@@ -3,7 +3,6 @@ import {
   ACTOR_RELATIONSHIP_READ_LIMIT,
   computePayloadHash,
   EpisodeRefusedError,
-  episodeIdOf,
   episodeRefusal,
   formEpisode,
   JOURNAL_EVENT_REGISTRY,
@@ -19,7 +18,7 @@ import type {
 } from "@clockgrove/contracts";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 
-import { COGNITIVE_OVERLAY_CTE, NAMED_COGNITIVE_EVENTS_CTE } from "./postgres-cognitive-overlay.js";
+import { COGNITIVE_OVERLAY_CTE, namedCognitiveEventsCte } from "./postgres-cognitive-overlay.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -378,9 +377,11 @@ export class PostgreSqlPerceptionStore {
    * most `ACTOR_RELATIONSHIP_READ_LIMIT` per actor, by relationship ID) and each named edge, its
    * revisions from the last one before `from` (or from revision 1), ascending. One statement, which
    * starts at the edge's current row and follows `previousRevisionId` back, each step one primary key
-   * lookup, so it reads the revisions it answers and none before them. A branch finds an edge it has
-   * not revised at the fork cut, back from the parent's current row. Each step names its row by ID
-   * alone and filters after: given the world or actor too, the planner may walk their whole stream.
+   * lookup, so it reads the revisions it answers and none before them. An edge a
+   * branch has not revised starts at the parent's revision at the fork cut, looked up there directly
+   * (`clockgrove.actor_relationship_revision_at`) however many the parent has added since. Each step
+   * names its row by ID alone and filters after: given the world or actor too, the planner may walk
+   * their whole stream.
    */
   async relationshipHistory(
     authorization: RuntimeAuthorizationContext,
@@ -403,8 +404,7 @@ export class PostgreSqlPerceptionStore {
              SELECT DISTINCT actor_id, relationship_id
                FROM unnest($5::text[], $6::text[]) AS named (actor_id, relationship_id)
            ), current AS (
-             SELECT edge.timeline_id, edge.actor_id, edge.relationship_id, edge.revision_event_id,
-                    edge.payload
+             SELECT edge.timeline_id, edge.actor_id, edge.relationship_id, edge.payload
                FROM clockgrove.actor_relationships AS edge
               WHERE edge.tenant_id = $1 AND edge.world_id = $2
                 AND edge.timeline_id IN ($3, (SELECT parent_timeline_id FROM cognitive_cut))
@@ -413,34 +413,24 @@ export class PostgreSqlPerceptionStore {
                   OR (edge.actor_id, edge.relationship_id) IN (SELECT * FROM touched))
            ), own AS (
              SELECT * FROM current WHERE timeline_id = $3 AND NOT $9::boolean
-           ), parent_revision AS (
-             SELECT edge.actor_id, edge.relationship_id, head.actor_sequence AS cut, at.*
+           ), inherited AS MATERIALIZED (
+             SELECT edge.actor_id, edge.relationship_id,
+                    clockgrove.actor_relationship_revision_at($1, $2, edge.timeline_id, edge.actor_id,
+                      edge.relationship_id, head.actor_sequence) AS event_id
                FROM current AS edge
                JOIN cognitive_heads AS head ON head.actor_id = edge.actor_id
-              CROSS JOIN LATERAL (
-                SELECT event.timeline_id, event.actor_sequence, event.payload,
-                       event.payload->>'previousRevisionId' AS previous_id
-                  FROM clockgrove.cognitive_events AS event
-                 WHERE event.tenant_id = $1 AND event.event_id = edge.revision_event_id LIMIT 1
-              ) AS at
               WHERE edge.timeline_id <> $3
                 AND (edge.actor_id, edge.relationship_id) NOT IN (
                   SELECT actor_id, relationship_id FROM own)
-             UNION ALL
-             SELECT later.actor_id, later.relationship_id, later.cut, at.*
-               FROM parent_revision AS later
-              CROSS JOIN LATERAL (
-                SELECT event.timeline_id, event.actor_sequence, event.payload,
-                       event.payload->>'previousRevisionId' AS previous_id
-                  FROM clockgrove.cognitive_events AS event
-                 WHERE event.tenant_id = $1 AND event.event_id = later.previous_id LIMIT 1
-              ) AS at
-              WHERE later.actor_sequence > later.cut
            ), known AS (
              SELECT timeline_id, actor_id, relationship_id, payload FROM own
              UNION ALL
-             SELECT timeline_id, actor_id, relationship_id, payload FROM parent_revision
-              WHERE actor_sequence <= cut
+             SELECT at.timeline_id, inherited.actor_id, inherited.relationship_id, at.payload
+               FROM inherited
+              CROSS JOIN LATERAL (
+                SELECT event.timeline_id, event.payload FROM clockgrove.cognitive_events AS event
+                 WHERE event.tenant_id = $1 AND event.event_id = inherited.event_id LIMIT 1
+              ) AS at
            ), edge AS (
              SELECT * FROM (
                SELECT known.*, held.asked,
@@ -802,7 +792,7 @@ export class PostgreSqlPerceptionStore {
         ? payload.perceptionIds.filter((id): id is string => typeof id === "string")
         : [];
       const held = await this.client.query(
-        `WITH ${NAMED_COGNITIVE_EVENTS_CTE}
+        `WITH ${namedCognitiveEventsCte("$4::text[]")}
          SELECT event_id, actor_id, payload FROM named_events
           WHERE event_type = 'PerceptionRecorded' AND schema_version = 2`,
         [scope.tenantId, scope.worldId, scope.timelineId, cited],
@@ -816,8 +806,13 @@ export class PostgreSqlPerceptionStore {
       const refused = episodeRefusal(draft.actorId, draft.payload, perceptions);
       if (refused !== undefined) throw new EpisodeRefusedError(refused);
       const linked = await this.client.query(
-        // The ID offered, and the one ID an actor's episode of the source event has (`episodeIdOf`).
-        `WITH ${NAMED_COGNITIVE_EVENTS_CTE}
+        // The ID offered, and those of the actor's episodes of the source event, whatever each is.
+        `WITH ${namedCognitiveEventsCte(`ARRAY(
+           SELECT $4::text
+           UNION ALL
+           SELECT clockgrove.actor_episodes_of($1, $2, stream.timeline_id, $5, $6)
+             FROM (SELECT $3::text UNION ALL SELECT parent_timeline_id FROM cognitive_cut)
+                    AS stream (timeline_id))`)}
          SELECT event_id FROM named_events
           WHERE actor_id = $5 AND event_type = 'EpisodeRecorded'
           ORDER BY read_sequence LIMIT 1`,
@@ -825,8 +820,9 @@ export class PostgreSqlPerceptionStore {
           scope.tenantId,
           scope.worldId,
           scope.timelineId,
-          [draft.eventId, episodeIdOf(String(payload.sourceEventId), draft.actorId)],
+          draft.eventId,
           draft.actorId,
+          String(payload.sourceEventId),
         ],
       );
       const first = (linked.rows[0] as { event_id?: string } | undefined)?.event_id;

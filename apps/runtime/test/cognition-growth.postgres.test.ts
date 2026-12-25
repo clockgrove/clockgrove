@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 7
 // test-claim: Reading relationships for a chunk and writing the chunk's cognitive events read no more
-//   stored rows after a long history than after a short one
+//   stored rows after a long history than after a short one, on a branch left idle too
 
 import { executeWorldCommand } from "@clockgrove/application";
 import { type CognitiveEventDraft, decodeOpaqueId } from "@clockgrove/contracts";
@@ -175,14 +175,55 @@ it("reads as few stored rows for a chunk of an old world as of a young one", asy
       );
       const written = await live();
       expect(written.answer).toBe("recorded");
-      return { read: history.rows, write: written.rows };
+      // A branch that has stood idle since the second chunk still reads its cut.
+      const inherited = await counted((store) =>
+        store.relationshipHistory(authorization, branch, {
+          actorIds: ACTORS,
+          touched: [],
+          from: 2 * CHUNK_MS,
+        }),
+      );
+      expect(inherited.answer.map(({ payload }) => payload.revision)).toEqual(
+        EDGES.flatMap(() => [1, 2]),
+      );
+      return { read: history.rows, write: written.rows, inherited: inherited.rows };
+    };
+    /** Offers an experience under one ID and then under its own: the rows the second offer read. */
+    const offeredTwice = async (n: number) => {
+      const [seen, own] = chunk(n) as [CognitiveEventDraft, CognitiveEventDraft];
+      const first = decodeOpaqueId(`growth-episode:${n}`, "EventId");
+      const payload = { ...own.payload, episodeId: first };
+      const other = draft("EpisodeRecorded", own.actorId, first, n * CHUNK_MS, payload);
+      await counted((store) =>
+        store.record(authorization, scope, 0n, 0n, [{ commandId, draft: seen }]),
+      );
+      const offer = (episode: CognitiveEventDraft) =>
+        counted((store) =>
+          store.proposeEpisode(authorization, scope, { commandId, draft: episode }),
+        );
+      expect((await offer(other)).answer).toEqual({ status: "recorded", episodeId: first });
+      const again = await offer(own);
+      expect(again.answer).toEqual({ status: "linked", episodeId: first });
+      return again.rows;
     };
 
     await live();
     await live();
+    const branch = { ...scope, timelineId: decodeOpaqueId("growth-branch", "TimelineId") };
+    // Only the cut is read here, so the fork's other records are left out.
+    await sql(`SET session_replication_role = replica;
+      INSERT INTO clockgrove.fork_manifests (tenant_id, world_id, parent_timeline_id, branch_timeline_id,
+        fork_request_id, command_id, schema_version, manifest, manifest_hash, barrier_pause_ms,
+        barrier_snapshot, physical_members, principal_id, authority_decision_id)
+      SELECT '${tenantId}', '${worldId}', '${timelineId}', '${branch.timelineId}', 'growth',
+        'trusted:fork:growth', 1, jsonb_build_object('cognitiveHeads', jsonb_agg(head)), repeat('f', 64), 0,
+        pg_current_snapshot(), '[]', '${authorization.principalId}', 'growth'
+        FROM (SELECT actor_id AS "actorId", max(actor_sequence)::text AS "actorSequence"
+                FROM clockgrove.cognitive_events WHERE actor_id LIKE 'growth.%' GROUP BY actor_id) AS head`);
     // The planner's statistics stay a young world's: what it then chooses must hold for an old one.
     await sql("ANALYZE");
     const young = await next();
+    const youngOffer = await offeredTwice(1001);
     await sql(`WITH copy AS (
         SELECT jsonb_build_object('command_id', 'growth-' || n, 'authority_decision_id', 'growth-' || n) AS ids
           FROM generate_series(1, 1000) AS n
@@ -196,9 +237,12 @@ it("reads as few stored rows for a chunk of an old world as of a young one", asy
        WHERE command_id = '${commandId}'`);
     while (chunks < 100) await live();
     const old = await next();
+    const oldOffer = await offeredTwice(1002);
 
     expect(young.read).toBe(EDGES.length);
     expect(old.read).toBe(EDGES.length);
+    expect(old.inherited).toBe(young.inherited);
+    expect(oldOffer).toBeLessThanOrEqual(youngOffer);
     expect(old.write).toBeLessThanOrEqual(young.write);
   });
 });
