@@ -65,6 +65,17 @@ const visitors = (dark: boolean) => ({
     acceptsGifts: ["keeper", "smith"],
   },
 });
+const theirs = (objectId: string, keeper: string) => ({
+  objectId,
+  owner: { kind: "character", objectId: keeper },
+});
+const ownership = {
+  schemaVersion: 1,
+  belongings: [
+    ...["flock", "jar", "logs"].map((id) => theirs(id, "keeper")),
+    theirs("mallet", "smith"),
+  ],
+};
 const senses = (dark: boolean) =>
   perceptionPolicyOf([
     {
@@ -93,18 +104,9 @@ const senses = (dark: boolean) =>
     },
     { id: "ways", version: 1, value: visitors(dark) },
     {
-      id: "deeds",
+      id: "rules",
       version: 1,
-      value: {
-        type: "clockgrove.deed-policy",
-        schemaVersion: 1,
-        belongings: [
-          { objectId: "flock", ownerId: "keeper" },
-          { objectId: "jar", ownerId: "keeper" },
-          { objectId: "logs", ownerId: "keeper" },
-          { objectId: "mallet", ownerId: "smith" },
-        ],
-      },
+      value: { type: "clockgrove.world-behavior-policy", policy: { ownership } },
     },
   ])!;
 const spaceDefinitions = ["hall", "yard"].map((id) => ({
@@ -210,7 +212,7 @@ async function acts(
         visitors: { policy: { ...visitors(dark), ...more }, contentHash: "pack", spaceDefinitions },
         behavior: {
           behaviorFor: async () =>
-            ({ contentHash: "pack", policy: { ...rates, ...rules } }) as never,
+            ({ contentHash: "pack", policy: { ...rates, ownership, ...rules } }) as never,
         },
         perception: { policyFor: async () => perception },
         journal: {
@@ -577,7 +579,7 @@ it("rebuilds a trade as agreed up to a cursor that stands between its two transf
     const drafts = await rebuild(
       {
         ...perception,
-        deeds: { ...perception.deeds!, owners: { crate: "keeper" } },
+        ownership: { schemaVersion: 1, belongings: [theirs("crate", "keeper")] } as never,
       },
       "smith",
       [start, start],

@@ -105,9 +105,15 @@ const goingBy = (input: WorldKernelInput, through: unknown, most?: number): read
 /**
  * What ends with the claims that lapse by `through`, at most the first `most` in the order they do: a
  * room that would clear is read whole, since one something lies in stays. A plot's crop, which may
- * start again, is among what time alone changes, and the rest of a claim is in the header.
+ * start again, is among what time alone changes, a claimed thing is read itself, and the rest of a
+ * claim is in the header.
  */
-const lapsingBy = (input: WorldKernelInput, through: unknown, most?: number): readonly string[] =>
+const lapsingBy = (
+  input: WorldKernelInput,
+  place: "space" | "thing",
+  through: unknown,
+  most?: number,
+): readonly string[] =>
   typeof through !== "bigint"
     ? []
     : (headerOf(input).claims ?? [])
@@ -117,8 +123,10 @@ const lapsingBy = (input: WorldKernelInput, through: unknown, most?: number): re
             Number(left.deadline > right.deadline) - Number(left.deadline < right.deadline),
         )
         .slice(0, most)
-        .flatMap(({ place, id, standing }) =>
-          place === "space" && standing === "clears" ? [id] : [],
+        .flatMap((claim) =>
+          claim.place === place && (place === "thing" || claim.standing === "clears")
+            ? [claim.id]
+            : [],
         );
 
 /**
@@ -133,8 +141,8 @@ export const movingScope: Scope = (payload, input) => {
       : simulationTime + input.pack.pack.policy.decisionIntervalMs;
   return {
     ...thingsScope("objectId", "portalId")(payload, input),
-    named: goingBy(input, through),
-    spaces: lapsingBy(input, through),
+    named: [...goingBy(input, through), ...lapsingBy(input, "thing", through)],
+    spaces: lapsingBy(input, "space", through),
     timed: true,
   };
 };
@@ -199,8 +207,8 @@ export const dueChoiceScope: Scope = (payload, input) => {
   ).find(({ id }) => id === scheduleId);
   return {
     ...choiceOf(payload, input, strings([item?.payload?.objectId])),
-    named: goingBy(input, item?.dueAt),
-    spaces: lapsingBy(input, item?.dueAt),
+    named: [...goingBy(input, item?.dueAt), ...lapsingBy(input, "thing", item?.dueAt)],
+    spaces: lapsingBy(input, "space", item?.dueAt),
   };
 };
 
@@ -230,8 +238,8 @@ export const passingScope: Scope = (payload, input) => {
     .map((item) => item.payload?.objectId);
   return {
     things: due,
-    named: goingBy(input, target, maxEvents),
-    spaces: lapsingBy(input, target, maxEvents),
+    named: [...goingBy(input, target, maxEvents), ...lapsingBy(input, "thing", target, maxEvents)],
+    spaces: lapsingBy(input, "space", target, maxEvents),
     timed: true,
     ...soughtBy(input, due),
   };

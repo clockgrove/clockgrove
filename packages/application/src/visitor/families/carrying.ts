@@ -1,7 +1,7 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
-import { holderFacts } from "../bodies.js";
+import { holderFacts, passingFacts } from "../bodies.js";
 import { recoverDeeds } from "../deeds.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
@@ -109,7 +109,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           : action.kind === "give"
             ? action.recipient
             : actorHolding(payload);
-      return holderFacts(state, action.objectId, holder);
+      return passingFacts(holderFacts(state, action.objectId, holder), payload);
     },
   },
 };

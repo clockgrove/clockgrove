@@ -10,7 +10,10 @@ import {
   createWorldState,
   goneTo,
   type Holder,
+  type OwnershipPass,
+  passedAlong,
   reduceWorldEvent,
+  type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -85,6 +88,8 @@ export interface MobilityPayload {
   readonly asked?: ObjectId;
   /** What it did to what is another's, when residents could perceive that. */
   readonly deeds?: readonly RecordedDeed[];
+  /** What a gift passed on: the giver's own things, which are the receiver's now. */
+  readonly passes?: readonly OwnershipPass[];
   readonly witnesses: readonly ObjectId[];
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
@@ -119,7 +124,7 @@ export function installedMap(installed: InstalledVisitorPolicy): ReturnType<type
 
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
-  { installed, state, senses, personaId, request }: VisitorAct,
+  { installed, state, senses, personaId, request, behavior }: VisitorAct,
   { holdings, anchor: spaceId }: Held,
   action: LocalAction | SpaceId,
   /** The exit a crossing takes, whose way a carrying world reads. */
@@ -156,6 +161,8 @@ export function movePossessions(
   const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
   if (!result.ok) return { ...result, evidence };
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
+  const giver = { kind: "persona", personaId } as const;
+  const passes = giftPasses(state, behavior.policy, giver, resolved);
   return {
     ok: true as const,
     evidence,
@@ -169,6 +176,7 @@ export function movePossessions(
     ),
     payload: {
       action: resolved,
+      ...(passes.length > 0 && { passes }),
       witnesses: resolved.kind === "crossSpace" ? [] : mobilityWitnesses(state, spaceId),
       spaceId,
       personaId,
@@ -177,6 +185,18 @@ export function movePossessions(
       ...evidence,
     } satisfies MobilityPayload as MobilityPayload,
   };
+}
+
+/** What passes to whoever is given a thing; nothing when they only hold it for the giver. */
+export function giftPasses(
+  state: WorldState,
+  { ownership }: Pick<WorldBehaviorPolicy, "ownership">,
+  giver: Holder,
+  action: MobilityAction,
+): readonly OwnershipPass[] {
+  return action.kind === "give" && !action.hold
+    ? passedAlong(state, ownership, action.objectId, giver, action.recipient, "gift")
+    : [];
 }
 
 export function mobilityWitnesses(state: WorldState, spaceId: SpaceId) {

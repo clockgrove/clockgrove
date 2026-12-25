@@ -13,9 +13,18 @@ import {
   type DeedPolicy,
   type DeedSource,
   decodeDeedPolicy,
+  type ObjectId,
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
-import type { WorldEntity, WorldEvent, WorldState } from "@clockgrove/domain";
+import {
+  hasSay,
+  ownerId as idOfOwner,
+  type OwnershipPolicy,
+  ownerOf,
+  type WorldEntity,
+  type WorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
 import { sha256Hex } from "../perception/sha256.js";
 import type { TellPayload } from "../world/input.js";
@@ -75,6 +84,19 @@ export const isSomeone = (entity: WorldEntity | undefined): boolean =>
 const entityOf = (state: WorldState, id: string | undefined): WorldEntity | undefined =>
   id === undefined ? undefined : state.entities.find(({ objectId }) => objectId === id);
 
+/**
+ * Whose a thing is, as a deed names them ([ownership](../../../domain/docs/ownership.md)): who the
+ * thing's own record or the pack says, else the character that has it on it. Undefined for nobody.
+ */
+export function ownerOfThing(
+  state: WorldState,
+  policy: OwnershipPolicy | undefined,
+  thingId: string,
+): string | undefined {
+  const owner = ownerOf(state, policy, thingId)?.owner;
+  return owner ? idOfOwner(owner) : undefined;
+}
+
 /** The character that has `id` on it, through whatever holds it; a character has itself. */
 function keeperOf(state: WorldState, id: string | undefined): string | undefined {
   const passed = new Set<string>();
@@ -84,20 +106,6 @@ function keeperOf(state: WorldState, id: string | undefined): string | undefined
     entity = entityOf(state, entity.containment?.containerId);
   }
   return isSomeone(entity) ? entity?.objectId : undefined;
-}
-
-/**
- * Whose a thing is: as the pack says of it, or of the amount it was divided from, else the character
- * that has it on it.
- */
-export function ownerOfThing(
-  state: WorldState,
-  policy: DeedPolicy,
-  thingId: string,
-): string | undefined {
-  for (const id of [thingId, entityOf(state, thingId)?.partOf])
-    if (id !== undefined && Object.hasOwn(policy.owners, id)) return policy.owners[id];
-  return keeperOf(state, thingId);
 }
 
 /** All that is inside `thingId`, however deep, through each container that `opens` lets one see in. */
@@ -146,7 +154,7 @@ export function agreedTransfers(
 export function deedsOfEvent(
   before: WorldState,
   event: WorldEvent,
-  policy: DeedPolicy,
+  policy: OwnershipPolicy | undefined,
 ): readonly DoneDeed[] {
   const whole = deedOfEvent(before, event, policy);
   const deeds = whole === undefined ? [] : [whole];
@@ -172,7 +180,7 @@ export function deedsOfEvent(
 function deedOfEvent(
   before: WorldState,
   event: WorldEvent,
-  policy: DeedPolicy,
+  policy: OwnershipPolicy | undefined,
   alongId?: string,
 ): DoneDeed | undefined {
   let doerId: string | undefined = event.attribution.effectiveActorId;
@@ -232,7 +240,11 @@ function deedOfEvent(
   thingId = alongId ?? thingId;
   if (doerId === undefined || !isSomeone(entityOf(before, doerId))) return undefined;
   if (thingId === doerId) return undefined;
-  const ownerId = ownerOfThing(before, policy, thingId);
+  const doer = { kind: "character", objectId: doerId as ObjectId } as const;
+  // What is its household's, or lent to it by its owner's yes, is its own to do as it likes with.
+  const ownerId = hasSay(before, policy, thingId, doer)
+    ? doerId
+    : ownerOfThing(before, policy, thingId);
   // What goes into anything the doer carries is with the doer, whosever the bag is.
   const kept = into !== undefined && keeperOf(before, into) === doerId;
   const taker = into === undefined ? undefined : kept ? doerId : ownerOfThing(before, policy, into);

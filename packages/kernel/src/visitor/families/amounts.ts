@@ -2,6 +2,7 @@ import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AmountRecipe,
   isBuiltInKind,
+  passTo,
   type WorldBehaviorPolicy,
   type WorldEntity,
 } from "@clockgrove/domain";
@@ -204,7 +205,15 @@ export function decideVisitorAmount(
         const kept = sources.find(theirs);
         return kept && making(sources).ok ? theirs(kept)! : ruled(made);
       }
-      return amountDecision(current, { personaId, changes: [made.change] });
+      const { change } = made;
+      const decision = amountDecision(current, { personaId, changes: [change] });
+      const id = change.type === "amount.made" ? change.payload.made.objectId : undefined;
+      if (id === undefined || state.entities.some(({ objectId }) => objectId === id))
+        return decision;
+      // A new thing is its maker's.
+      const maker = { kind: "persona", personaId } as const;
+      const pass = passTo(decision.state, world.ownership, id, maker, "made");
+      return amountDecision(current, { personaId, changes: [change], passes: [pass] });
     }
   }
 }

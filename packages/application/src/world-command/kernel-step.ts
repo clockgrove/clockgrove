@@ -34,6 +34,7 @@ import {
   thingsOf,
   type UtilityDecisionResolution,
   versionOf,
+  visitorsOf,
   WholeWorldRefused,
   type WorldKernelInput,
   withAmounts,
@@ -332,7 +333,18 @@ export function runKernel(
       live && visitorPlace(visit, request, behavior.policy, locked, state, perception?.policy);
     state = live && seeds ? live.place(seeds) : basis.state();
     const senses = locked.visitorSenses ?? emptyVisitorSenses;
-    return runVisit(visit, request, locked, attribution, behavior, state, senses, perception);
+    const shared = (live?.visitors ?? visitorsOf(state)).shared();
+    return runVisit(
+      visit,
+      request,
+      locked,
+      attribution,
+      behavior,
+      state,
+      senses,
+      perception,
+      shared,
+    );
   }
   const readPlace = (seeds: PlaceSeeds) => live?.glance(seeds) ?? basis.state();
   const going =

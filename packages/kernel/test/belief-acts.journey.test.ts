@@ -6,7 +6,6 @@
 
 import {
   type BeliefRevisedPayload,
-  DEFAULT_DEED_POLICY,
   type EpisodeRecordedPayload,
   type ObjectId,
   type SimTimeMs,
@@ -551,7 +550,15 @@ describe("acting on a belief", () => {
       ...perception,
       modalities: { "belief.acted": "sight" },
       policy: { ...perception.policy, modalities },
-      deeds: { ...DEFAULT_DEED_POLICY, owners: { [thing]: teller } },
+      ownership: {
+        schemaVersion: 1,
+        belongings: [
+          {
+            objectId: thing as ObjectId,
+            owner: { kind: "character", objectId: teller as ObjectId },
+          },
+        ],
+      },
     });
     const held = life.tell("shed").live(12).held();
     const owners = held.filter(({ provenance }) => provenance.ownerActorId === teller);

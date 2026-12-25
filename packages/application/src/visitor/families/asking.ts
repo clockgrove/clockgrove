@@ -19,6 +19,7 @@ import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import {
   frameOf,
+  giftPasses,
   installedMap,
   type MobilityPayload,
   mobilityWitnesses,
@@ -365,8 +366,11 @@ export const askingFamily: VisitorFamily<"asking"> = {
         ? ({ kind: "pickup", objectId: named.asked.objectId } as const)
         : action;
     const deeds = done.kind === "crossSpace" ? [] : deedsOfMove(act, held, done, characterId);
+    const giver = { kind: "character", objectId: characterId } as const;
+    const passes = giftPasses(state, act.behavior.policy, giver, action);
     const payload: MobilityPayload = {
       ...(deeds.length > 0 && { deeds }),
+      ...(passes.length > 0 && { passes }),
       ...evidence,
       ...stamp,
       action,

@@ -43,7 +43,12 @@ const doers = ({ personaId, asked }: Taker): readonly Holder[] =>
       ];
 
 /** Whose it is, told only as far as the visitor could know them. */
-function ownerInWords(policy: VisitorMap, state: WorldState, taker: Taker, owner: Owner): string {
+export function ownerInWords(
+  policy: VisitorMap,
+  state: WorldState,
+  taker: Taker,
+  owner: Owner,
+): string {
   if (owner.kind === "persona") return "another player";
   if (owner.kind === "household") return "a household here";
   const { spaceId, senses } = taker;

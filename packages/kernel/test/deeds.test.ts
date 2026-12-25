@@ -11,6 +11,7 @@ import {
   decodeBeliefRevised,
   decodeDeedPolicy,
   memorySearchText,
+  type ObjectId,
 } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
@@ -202,9 +203,14 @@ describe("perceiving", () => {
           ...{ version: 3, modalities: [{ modality, range: 1000 }], access, attention: [] },
           ...{ occlusions: [], subscribers: [], viewers: [] },
         },
-        deeds: policyOf({
-          belongings: ["crate", "jar"].map((objectId) => ({ objectId, ownerId: "keeper" })),
-        }),
+        deeds: policy,
+        ownership: {
+          schemaVersion: 1,
+          belongings: ["crate", "jar"].map((objectId) => ({
+            objectId: objectId as ObjectId,
+            owner: { kind: "character", objectId: "keeper" as ObjectId },
+          })),
+        },
       },
       { following: events.slice(events.length - following) },
     );

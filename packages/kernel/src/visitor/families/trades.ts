@@ -9,6 +9,7 @@ import {
   isVisitorTradeOffer,
   MAX_OPEN_TRADES,
   MAX_VISITOR_OFFERS,
+  passedAlong,
   reduceWorldEvent,
   type TradeAcceptPayload,
   type TradeDeclinePayload,
@@ -673,13 +674,21 @@ function acceptFromHands(
           },
     );
   }
-  const decision = amountDecision(current, { personaId, changes, tradeId: open.tradeId }, hands);
+  const settling = { personaId, changes, tradeId: open.tradeId };
+  const settled = amountDecision(current, settling, hands).state;
+  // What was each side's own is the other's now, by the trade.
+  const persona = (id: string) => ({ kind: "persona", personaId: id as WorldPersonaId }) as const;
+  const passes = givers.flatMap(({ objectId, from, to }) =>
+    passedAlong(settled, policy.ownership, objectId, persona(from), persona(to), "trade"),
+  );
+  const fact = { ...settling, ...(passes.length > 0 && { passes }) };
+  const decision = amountDecision(current, fact, hands);
   if (map !== undefined) {
     if (loosens(map, state, changes))
       return refuse("policy-denied", "Those must stay where they are.");
     // A part has the archetype its kind declares, which may have a rule of its own.
     for (const { objectId, from, to } of givers) {
-      const denied = denial(decision.state, objectId, from, to);
+      const denied = denial(settled, objectId, from, to);
       if (denied) return denied;
     }
   }

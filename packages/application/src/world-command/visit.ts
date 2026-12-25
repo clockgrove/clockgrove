@@ -1,6 +1,12 @@
 import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
-import { type PlaceSeeds, type VisitorSenses, visitorStops, withAmounts } from "@clockgrove/kernel";
+import {
+  type PlaceSeeds,
+  type VisitorSenses,
+  visitorStops,
+  withAmounts,
+  withOwners,
+} from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { withdrawal } from "../visitor/families.js";
@@ -89,6 +95,8 @@ export function runVisit(
   state: WorldState,
   senses: VisitorSenses,
   perception: ActPerception | undefined,
+  /** Whether more than one player has been in the world: then whose a thing is, is asked. */
+  shared: boolean,
 ): WorldCommandAppend {
   const { family } = admitted;
   if (from !== undefined && locked.visitorAnchor && locked.visitorAnchor !== from)
@@ -122,7 +130,8 @@ export function runVisit(
   const { commandId } = request.command;
   const { spaceId } = decided;
   // What acts divided off or made is named and handled like the pack's own things.
-  const policy = withAmounts(installed.policy, behavior.policy.amounts, state);
+  const named = withAmounts(installed.policy, behavior.policy.amounts, state);
+  const policy = withOwners(named, behavior.policy.ownership, shared);
   const act: VisitorAct = {
     request,
     locked,
