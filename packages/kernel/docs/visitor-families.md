@@ -32,7 +32,7 @@ then by id. Never rely on the place in the list.
 ## What the check refuses
 
 `scripts/check-visitor-families.mjs`, part of `pnpm check`, names the file when a list and its
-directory differ, two families share an id, a family is in one package only, a family imports another,
-or a rule goes into one of the three entry files.
+directory differ, families share an id, a family is in one package only, a family reaches another
+or an entry file, or a rule goes into an entry file.
 
 [word-budget]: # (314)

@@ -83,6 +83,12 @@ const entryPoints = {
   ],
 };
 
+/** The packages a family's file may name, by the index each name opens. */
+const packages = {
+  "@clockgrove/kernel": `${kernel}/index.ts`,
+  "@clockgrove/application": `${application}/index.ts`,
+};
+
 // The planted defects each change one file, so every other file's reading is kept.
 const kept = new Map();
 function once(key, file, text, read) {
@@ -100,6 +106,12 @@ function walk(node, visit) {
 }
 const idOf = (file) => path.basename(file, ".ts");
 
+/** The repository path a module specifier in `file` opens, or undefined outside what is read here. */
+const opened = (file, from) =>
+  from.startsWith(".")
+    ? path.posix.join(path.posix.dirname(file), from).replace(/\.js$/u, ".ts")
+    : packages[from];
+
 /** The files a file imports or exports from, as repository paths. */
 const sources = (file, ast) => once("from", file, ast.text, () => readSources(file, ast));
 function readSources(file, ast) {
@@ -113,11 +125,57 @@ function readSources(file, ast) {
           : ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)
             ? node.argument.literal
             : undefined;
-    if (from && ts.isStringLiteralLike(from) && from.text.startsWith("."))
-      found.push(path.posix.join(path.posix.dirname(file), from.text).replace(/\.js$/u, ".ts"));
+    const source = from && ts.isStringLiteralLike(from) && opened(file, from.text);
+    if (source) found.push(source);
   });
   return found;
 }
+
+/** The files whose names a file exports again, by `export … from` or by exporting an import. */
+const exportedAgain = (file, ast) =>
+  once("again", file, ast.text, () => {
+    const imported = new Map();
+    for (const node of ast.statements)
+      if (ts.isImportDeclaration(node))
+        walk(node, (part) => {
+          if (ts.isImportSpecifier(part) || ts.isNamespaceImport(part))
+            imported.set(part.name.text, opened(file, node.moduleSpecifier.text));
+        });
+    return ast.statements
+      .filter(ts.isExportDeclaration)
+      .flatMap(({ moduleSpecifier, exportClause }) =>
+        moduleSpecifier
+          ? [opened(file, moduleSpecifier.text)]
+          : exportClause.elements.map(({ propertyName, name }) =>
+              imported.get((propertyName ?? name).text),
+            ),
+      )
+      .filter(Boolean);
+  });
+
+/** `file` and every file whose names it hands on, however many modules they pass through. */
+function handedOn(file, asts) {
+  const found = new Set([file]);
+  for (const next of found)
+    if (asts.has(next)) for (const source of exportedAgain(next, asts.get(next))) found.add(source);
+  return [...found];
+}
+
+/** What a file takes from another package by name, as [package index, name]; `*` is all of it. */
+const takenByName = (file, ast) =>
+  once("names", file, ast.text, () =>
+    ast.statements.flatMap((node) => {
+      if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) || !node.moduleSpecifier)
+        return [];
+      const index = packages[node.moduleSpecifier.text];
+      if (!index) return [];
+      const names = ts.isImportDeclaration(node)
+        ? node.importClause?.namedBindings
+        : node.exportClause;
+      if (!names?.elements) return [[index, "*"]];
+      return names.elements.map(({ propertyName, name }) => [index, (propertyName ?? name).text]);
+    }),
+  );
 
 /** The members a file gives `name`, or undefined when it does not declare it. */
 const declaredMembers = (ast, name) =>
@@ -131,12 +189,30 @@ function readMembers(ast, name) {
   return members;
 }
 
-function topLevelNames(ast) {
+function topLevelNames(ast, exportedOnly = false) {
   return ast.statements.flatMap((statement) => {
+    if (
+      exportedOnly &&
+      !statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)
+    )
+      return [];
     if (ts.isVariableStatement(statement))
       return statement.declarationList.declarations.map(({ name }) => name.getText());
     return "name" in statement && statement.name ? [statement.name.text] : [];
   });
+}
+
+/** The file of a package's families or entry points that declares and exports `name`. */
+function ownerOf(index, name, asts) {
+  const source = path.posix.dirname(index);
+  for (const [file, ast] of asts)
+    if (
+      file.startsWith(`${source}/`) &&
+      (entryPoints[file] || file.startsWith(`${source}/visitor/families/`)) &&
+      once("exports", file, ast.text, () => new Set(topLevelNames(ast, true))).has(name)
+    )
+      return file;
+  return undefined;
 }
 
 /** The `id` strings of the constants a family's file exports for its place's list. */
@@ -183,9 +259,26 @@ function placeProblems(place, files, asts) {
     }
     if (families.length !== 1 || families[0].id !== id || families[0].name !== id + place.suffix)
       problems.push(`${file}: must export exactly ${id}${place.suffix}, whose id is "${id}"`);
-    for (const source of sources(file, ast))
-      if (source.startsWith(directory) || source === listFile || entryPoints[source])
-        problems.push(`${file}: imports ${source}; what families share is passed to them`);
+    for (const source of sources(file, ast)) {
+      // Another package's index hands on every family, so what is taken from it is read by name.
+      if (Object.values(packages).includes(source) && !place.root.startsWith(path.dirname(source)))
+        continue;
+      const barred = handedOn(source, asts).find(
+        (handed) => handed.startsWith(directory) || handed === listFile || entryPoints[handed],
+      );
+      if (barred)
+        problems.push(
+          `${file}: imports ${source}${barred === source ? "" : `, which exports ${barred} again`}; what families share is passed to them`,
+        );
+    }
+    for (const [index, name] of takenByName(file, ast)) {
+      if (place.root.startsWith(path.dirname(index))) continue;
+      const owner = name === "*" ? index : ownerOf(index, name, asts);
+      if (owner && (entryPoints[owner] || idOf(owner) !== id))
+        problems.push(
+          `${file}: takes ${name} from ${owner}; what families share is in a module of its own`,
+        );
+    }
   }
   for (const [file, ast] of asts) {
     if (!file.startsWith(`${place.root}/`)) continue;
@@ -291,6 +384,43 @@ function assertFixturesAreRejected(files) {
         `the visitor family check must refuse ${why} (${root})`,
       );
   }
+  for (const [name, index] of Object.entries(packages)) {
+    const source = path.posix.dirname(index);
+    const speech = `${source}/visitor/families/speech.ts`;
+    const refused = `${speech}: imports ${index}, which exports `;
+    for (const from of ["../../index.js", name])
+      assert(
+        visitorFamilyProblems(append(speech, `import { x } from "${from}";`)).some((found) =>
+          found.startsWith(refused),
+        ),
+        `the visitor family check must refuse a family that imports ${from} (${source})`,
+      );
+  }
+  const relay = `${application}/visitor/reading.ts`;
+  for (const code of [
+    'export { visitorCommandGrant } from "../visitor-command.js";',
+    'import { visitorCommandGrant as grant } from "../visitor-command.js";\nexport { grant };',
+  ])
+    assert(
+      visitorFamilyProblems(append(relay, code)).some((found) =>
+        found.includes(`imports ${relay}, which exports ${application}/visitor-command.ts again`),
+      ),
+      "the visitor family check must refuse an entry file that a shared module exports again",
+    );
+  const playing = `${application}/visitor/families/playing.ts`;
+  for (const [code, problem] of [
+    [
+      'import { witnessedSpeech } from "@clockgrove/kernel";',
+      `witnessedSpeech from ${kernel}/visitor/families/speech.ts`,
+    ],
+    ['import * as all from "@clockgrove/kernel";', `* from ${kernel}/index.ts`],
+  ])
+    assert(
+      visitorFamilyProblems(append(playing, code)).some((found) =>
+        found.startsWith(`${playing}: takes ${problem}`),
+      ),
+      "the visitor family check must refuse another family's rule taken from the kernel",
+    );
   const lone = new Map(files);
   lone.delete(`${application}/visitor/families/plots.ts`);
   assert(
