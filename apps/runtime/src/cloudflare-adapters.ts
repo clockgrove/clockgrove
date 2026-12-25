@@ -846,31 +846,50 @@ export class SpaceDO extends OwnerAdapter {
     return this.admit(entry, scope, async () => {
       const generation = await this.claimAlarmGeneration(scope);
       await this.retainAlarm(scope, generation);
-      return this.seat.give(scope, to, async (placements, authorization) => {
-        await placements.handOver(
-          authorization,
-          this.seat.owner(scope, scope.spaceId),
-          { ownerId: this.instanceId, generation },
-          to,
-        );
-        await this.handedOver();
-      });
+      return this.seat.give(
+        scope,
+        to,
+        async (placements, authorization) => {
+          await placements.handOver(
+            authorization,
+            this.seat.owner(scope, scope.spaceId),
+            { ownerId: this.instanceId, generation },
+            to,
+          );
+          await this.handedOver();
+        },
+        { ready: () => this.sendChoices(scope, next) },
+      );
     });
+  }
+  /**
+   * The model answers held here go to the object in `next` before the seat does: no step runs here any
+   * more, and the new owner's first may be a retry of one that took an answer. Without them, no move.
+   */
+  private async sendChoices(scope: RuntimeScope, next: string): Promise<true> {
+    const kept = await this.state.storage.list<HeldChoice | null>({ prefix: LATE_CHOICE });
+    const choices = new Map([...kept].filter(([, held]) => held !== null));
+    if (choices.size > 0) {
+      const target = await this.ownerIn(scope, next);
+      if (target.takeChoices === undefined) throw new Error("space owner hand-over unavailable");
+      await target.takeChoices(choices);
+    }
+    return true;
+  }
+  /** What the old owner held (`sendChoices`), in an object that isn't the owner yet and does no work. */
+  async takeChoices(choices: ReadonlyMap<string, HeldChoice | null>): Promise<void> {
+    for (const [key, held] of choices) await this.state.storage.put(key, held);
+    await this.state.storage.sync();
+  }
+  private async ownerIn(scope: RuntimeScope, seat: string) {
+    const name = ownerObjectName(await runtimeRouteName("space", scope), seat);
+    return durableObject(this.environment, this.environment.SPACE_DO, name);
   }
   /** Runs once the seat is given and before anything else; a test owner crashes here. */
   protected async handedOver(): Promise<void> {}
 
-  /**
-   * The new owner's first work: the model answers the old one held, unless this one has one for that
-   * character by now, then the clock's alarm, and the rules of what was last committed.
-   */
-  async takeOver(
-    scope: RuntimeScope,
-    choices: ReadonlyMap<string, HeldChoice | null> = new Map(),
-  ): Promise<void> {
-    for (const [key, held] of choices)
-      if (held !== null && (await this.state.storage.get(key)) === undefined)
-        await this.state.storage.put(key, held);
+  /** The new owner's first work: the clock's alarm, and the rules of what was last committed. */
+  async takeOver(scope: RuntimeScope): Promise<void> {
     await this.reconcileAlarm(scope);
     const generation = await this.claimAlarmGeneration(scope);
     const head = await this.withOwner((owner) =>
@@ -895,10 +914,9 @@ export class SpaceDO extends OwnerAdapter {
     if (scope !== undefined) {
       // A failure below leaves an alarm that tries again.
       await this.state.storage.setAlarm(toPlatform(clockNow() + RECOVERY_ALARM_MS));
-      const name = ownerObjectName(await runtimeRouteName("space", scope), seat);
-      const next = durableObject(this.environment, this.environment.SPACE_DO, name);
+      const next = await this.ownerIn(scope, seat);
       if (next.takeOver === undefined) throw new Error("space owner hand-over unavailable");
-      await next.takeOver(scope, await this.state.storage.list({ prefix: LATE_CHOICE }));
+      await next.takeOver(scope);
     }
     await this.writeAlarm(async (transaction) => {
       // An act that was still settling here finds no generation of its own, and sets no alarm.

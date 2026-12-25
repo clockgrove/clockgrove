@@ -2440,6 +2440,7 @@ export interface RuntimeEnvironment {
           | "mayRest"
           | "lookAround"
           | "withdrawGoneMedia"
+          | "takeChoices"
           | "takeOver"
           | "present"
         >

@@ -79,9 +79,10 @@ record, and asks the model again only then, so a step that failed finds the same
 tried again: its claim spent nothing (`held` in the receipt's `utility_dispatch`), so the next try
 takes it over. The owner marks an answer with the command of the step that takes it before that step can
 commit. After a crash it looks up that command's receipt, so an answer already on the record is not used
-again. A place that [moves to a new owner](../runbooks/runtime.md#where-owners-run) takes its held
-answers along. A restart or a move loses only a call still under way, as if the model had not answered. One step's calls
-are made one after another, so together they stay within its budget.
+again. A place that [moves to a new owner](../runbooks/runtime.md#where-owners-run) sends its
+held answers there before the new owner can take a step; if they can't be sent, the place doesn't
+move. A restart loses only a call still under way, as if the model had not answered, and a move only
+one still under way when the answers are sent. One step's calls are made one after another, so together they stay within its budget.
 
 ## The record
 

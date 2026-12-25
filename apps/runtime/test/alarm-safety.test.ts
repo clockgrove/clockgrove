@@ -10,6 +10,7 @@ import {
 } from "@clockgrove/application";
 import { decodeCommandEnvelope, decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { PostgreSqlOwnerPlacements } from "@clockgrove/persistence";
 import { afterEach, expect, it, vi } from "vitest";
 import { type DurableObjectState, SpaceDO } from "../src/cloudflare-adapters.js";
 import type { RuntimeEnvironment } from "../src/cloudflare-entry.js";
@@ -64,6 +65,7 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       look: clock.look,
       reader: clock.reader,
     }),
+  runtimeConnection: () => (work: (client: unknown) => unknown) => work({}),
   ruleExecutionEnabled: () => true,
   durableObject: (_env: unknown, objects: { get(id: unknown): unknown }, name: string) =>
     objects.get(name),
@@ -817,29 +819,44 @@ it("fences the native trusted continuation RPC with the cached owner generation"
   ]);
   expect(clock.plan.mock.calls.map((call) => call[2])).toEqual([1n, 1n]);
 });
-it("gives a place's held model answers to its new owner, which keeps any it has itself", async () => {
+it("gives a place's held model answers to its new owner before that owner can take a step", async () => {
   const next = await alarmFixture();
-  next.storage.get.mockImplementation(async (key) =>
-    key === "clock-alarm-generation"
-      ? 1n
-      : key === "late-choice:miller"
-        ? { choice: "newer" }
-        : undefined,
-  );
-  const held = new Map([
-    ["late-choice:baker", { choice: "rest", takenBy: "step-1" }],
-    ["late-choice:miller", { choice: "older" }],
-    ["late-choice:smith", null],
-  ]);
+  const seat = "123e4567-e89b-42d3-a456-426614174009";
+  const answers = () =>
+    next.storage.put.mock.calls.filter(([key]) => key.startsWith("late-choice:"));
+  const held = [["late-choice:baker", { choice: "rest", takenBy: "step-1" }]] as const;
   const { state } = await alarmFixture();
-  const listed = vi.spyOn(state.storage, "list").mockResolvedValue(held);
-  const old = new (class extends SpaceDO {
-    give = () => this.passOn(scope, "123e4567-e89b-42d3-a456-426614174009");
-  })(state, { ...environment, SPACE_DO: { ...namespace, get: () => next.owner } });
-  next.storage.put.mockClear();
-  await old.give();
-  expect(listed).toHaveBeenCalledWith({ prefix: "late-choice:" });
-  expect(next.storage.put.mock.calls.filter(([key]) => key.startsWith("late-choice:"))).toEqual([
-    ["late-choice:baker", { choice: "rest", takenBy: "step-1" }],
-  ]);
+  vi.spyOn(state.storage, "list").mockResolvedValue(
+    new Map<string, unknown>([...held, ["late-choice:smith", null]]),
+  );
+  const old = new SpaceDO(state, {
+    ...environment,
+    SPACE_DO: { ...namespace, get: () => next.owner },
+  });
+  let owned: string | null = null;
+  vi.spyOn(PostgreSqlOwnerPlacements.prototype, "seat").mockImplementation(async () => owned);
+  const published = vi
+    .spyOn(PostgreSqlOwnerPlacements.prototype, "handOver")
+    .mockImplementation(async () => {
+      // From this commit on, the new owner may run the retry of the step that took the answer.
+      expect(answers()).toEqual(held);
+      owned = seat;
+    });
+  const operator = constructTrustedExecutionContext({
+    ...context,
+    grants: [decodeOpaqueId("runtime:world-operate", "GrantRef")],
+  });
+  const move = () => old.handOver(scope, operator, null, seat, { colo: null, roundTripMs: 1 });
+  // Answers that can't be sent keep the place where it is.
+  const take = vi.spyOn(next.owner, "takeChoices").mockRejectedValueOnce(new Error("unreachable"));
+  await expect(move()).rejects.toThrow("unreachable");
+  expect(published).not.toHaveBeenCalled();
+  // The rest of the hand-over may fail and come later: it brings no answer a second time.
+  vi.spyOn(next.owner, "takeOver").mockRejectedValueOnce(new Error("unreachable"));
+  expect(await move()).toBe("replaced");
+  expect(published).toHaveBeenCalledOnce();
+  await old.alarm().catch(() => undefined);
+  expect(next.owner.takeOver).toHaveBeenCalledTimes(2);
+  expect(take).toHaveBeenCalledTimes(2);
+  expect(answers()).toEqual(held);
 });
