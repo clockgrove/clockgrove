@@ -162,6 +162,8 @@ const RESOURCE_TYPES = new Set([
   "resource.boundary-paid",
   "resource.purchase-granted",
   "resource.purchase-refunded",
+  "amount.made",
+  "amount.settled",
 ]);
 
 const big = (value: unknown): bigint => BigInt(value as number | bigint | string);
@@ -169,7 +171,7 @@ const big = (value: unknown): bigint => BigInt(value as number | bigint | string
 /**
  * The simulator's own ledger of resource quantity, kept apart from the kernel's conservation
  * invariant: per event type, the net signed quantity it added to the world's total of each resource
- * kind. Transfers move quantity between holders and net zero, so they are not recorded.
+ * kind. Transfers, and amounts divided and joined, move quantity between holders and net zero, so they are not recorded.
  */
 export class ResourceLedger {
   private readonly causes = new Map<string, Map<string, bigint>>();
@@ -220,6 +222,18 @@ export class ResourceLedger {
         kind = "water";
         delta = -big(payload.quantity);
         break;
+      case "amount.made": {
+        // One event uses up some kinds and makes another: each is a cause of its own kind.
+        const made = payload.made as Rec;
+        for (const used of payload.used as readonly Rec[])
+          this.count(event.type, used.kind as string, -big(used.quantity));
+        kind = made.kind as string;
+        delta = big(made.quantity);
+        break;
+      }
+      case "amount.settled":
+        delta = big(payload.quantity) * (payload.change === "make" ? 1n : -1n);
+        break;
       case "resource.boundary-exchanged":
         delta = big(payload.quantity) * (payload.direction === "import" ? 1n : -1n);
         break;
@@ -227,13 +241,20 @@ export class ResourceLedger {
         delta = big(payload.quantity);
     }
     if (kind === undefined || kind === null) return;
+    this.count(event.type, kind, delta);
+  }
+
+  private count(type: string, kind: string, delta: bigint): void {
     const byType = this.causes.get(kind) ?? new Map<string, bigint>();
-    byType.set(event.type, (byType.get(event.type) ?? 0n) + delta);
+    byType.set(type, (byType.get(type) ?? 0n) + delta);
     this.causes.set(kind, byType);
   }
 
   toRecords(): readonly Rec[] {
-    return RESOURCE_KINDS.map((kind) => ({
+    // Food and water first, as every world has them; then the kinds a pack declares, by name.
+    const declared = new Set([...Object.keys(this.initial), ...this.causes.keys()]);
+    for (const kind of RESOURCE_KINDS) declared.delete(kind);
+    return [...RESOURCE_KINDS, ...[...declared].sort(compareText)].map((kind) => ({
       kind,
       initial: this.initial[kind] ?? 0n,
       causes: [...(this.causes.get(kind) ?? [])]

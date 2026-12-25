@@ -11,7 +11,7 @@ import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { cancelSchedule, createScheduleQueue, upsertSchedule } from "../scheduler.js";
 import { impossibleSelections } from "../selection.js";
-import { dwellChanges } from "../spatial/dwell.js";
+import { dwellChanges, spentDwells } from "../spatial/dwell.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import type { ActCheckRegistries, WorldAct, WorldActs } from "./acts.js";
 import { boundaryExchangeActs } from "./boundary-exchange.js";
@@ -94,14 +94,16 @@ export function runContainmentCommand(
   act.run({ context, state, input, type, payload, emit, find, reconcile });
   const final = context.workingState();
   let schedules = createScheduleQueue(input.schedules);
-  const mutations =
-    act.dwellEvent === undefined
+  const mutations = [
+    ...(act.dwellEvent === undefined
       ? []
       : dwellChanges(schedules, final, {
           type: act.dwellEvent,
           simulationTime: state.simulationTime,
           payload: payload,
-        });
+        })),
+    ...spentDwells(schedules, final).map(({ id }) => ({ kind: "cancel", scheduleId: id }) as const),
+  ];
   for (const change of mutations)
     if (change.kind === "cancel") schedules = cancelSchedule(schedules, change.scheduleId);
   // A retired target, or food consumed or moved away (by a transfer, a harvest, watering or a

@@ -51,6 +51,7 @@ const ACTS_ON_A_PLACE: ReadonlyMap<string, readonly string[]> = new Map([
   ["containment.transfer", ["objectId", "fromContainerId", "toContainerId"]],
   ["resource.consume", ["objectId", "consumerId"]],
   ["resource.transfer", ["fromObjectId", "toObjectId"]],
+  ["amount.join", ["fromObjectId", "toObjectId"]],
 ]);
 
 /**

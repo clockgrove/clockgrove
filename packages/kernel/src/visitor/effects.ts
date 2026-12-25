@@ -6,6 +6,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { blowTakes } from "./amounts.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { ObjectUse, VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
@@ -19,6 +20,8 @@ export interface VisitorUseTransition {
   readonly targetId: ObjectId;
   readonly use: ObjectUse;
   readonly condition: UseCondition;
+  /** What a blow took from a group, which is not marked or broken as one thing is. */
+  readonly lost?: { readonly kind: string; readonly quantity: number };
 }
 
 function hardness(material: string) {
@@ -75,7 +78,16 @@ export function replayVisitorUse(
   if (!target || target.spaceId !== transition.spaceId)
     throw new Error("Missing visitor use target in recorded space.");
   const entities = [...state.entities];
-  entities[index] = { ...target, useCondition: transition.condition };
+  const { lost } = transition;
+  if (lost && (target.resource?.kind !== lost.kind || target.resource.quantity <= lost.quantity))
+    throw new Error("Missing units a recorded blow took.");
+  entities[index] = {
+    ...target,
+    useCondition: transition.condition,
+    ...(lost && {
+      resource: { kind: lost.kind, quantity: target.resource!.quantity - lost.quantity },
+    }),
+  };
   const next = { ...state, entities };
   validateWorldState(next);
   return next;
@@ -143,13 +155,11 @@ export function visitorUseLimit(
     return refuse("unusable", "Broken or consumed objects cannot be used.");
   if (use === "open" && target.useCondition?.opened)
     return refuse("already-opened", "The target has already been opened.");
-  const { condition, grade } = settle(
-    use,
-    tool.physics,
-    target.physics,
-    target.useCondition,
-    eventId,
-  );
+  const settled = settle(use, tool.physics, target.physics, target.useCondition, eventId);
+  const lost = use === "strike" ? blowTakes(policy, target) : undefined;
+  const { broken: _broken, ...marked } = settled.condition;
+  const condition = lost ? marked : settled.condition;
+  const { grade } = settled;
   const transition: VisitorUseTransition = {
     personaId,
     spaceId,
@@ -157,6 +167,7 @@ export function visitorUseLimit(
     targetId,
     use,
     condition,
+    ...(lost && { lost }),
   };
   return { ok: true, transition, grade, previous: target.useCondition } as const;
 }

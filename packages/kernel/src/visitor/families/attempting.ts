@@ -122,6 +122,8 @@ function ruleStrike(
   const previous = target?.useCondition;
   if (destructive === "destroy" && (!limit.transition.condition.broken || target?.needs))
     return unchanged("The tool cannot break this object.");
+  // A blow at a group takes some of it; only one alone is killed.
+  if (destructive === "kill" && limit.transition.lost) return unchanged("They are too many.");
   if (destructive === "kill") {
     const rule = visitorItemById(policy, targetId);
     if (
@@ -137,7 +139,7 @@ function ruleStrike(
     )
       return unchanged("This strike cannot end the target's life.");
   }
-  if (!destructive && mark <= (previous?.mark ?? 0))
+  if (!destructive && !limit.transition.lost && mark <= (previous?.mark ?? 0))
     return unchanged("The existing mark is at least that strong.");
   if (mark > (limit.grade ?? 0)) return unchanged("The tool cannot leave a mark that strong.");
   if (!destructive && mark === 3 && limit.transition.condition.broken)
@@ -147,10 +149,11 @@ function ruleStrike(
     spaceId: limit.transition.spaceId,
     toolId,
     targetId,
+    ...(limit.transition.lost && { lost: limit.transition.lost }),
     ...(destructive === "kill" && { killed: true }),
     condition: {
       ...previous,
-      mark,
+      mark: limit.transition.lost ? (Math.max(mark, previous?.mark ?? 0) as 1 | 2 | 3) : mark,
       ...(destructive === "destroy" && { broken: true }),
     },
   };

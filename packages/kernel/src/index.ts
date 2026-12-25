@@ -49,6 +49,7 @@ export {
   DWELL_SCHEDULE_KIND,
   type DwellPayload,
   dwellScheduleId,
+  spentDwells,
 } from "./spatial/dwell.js";
 export * from "./spatial/index-port.js";
 export { movementIdFor, planMovement } from "./spatial/movement.js";
@@ -62,6 +63,7 @@ export * from "./systems/wellbeing/index.js";
 export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
+export * from "./visitor/amounts.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";
 export * from "./visitor/effects.js";
 export * from "./visitor/families.js";
@@ -123,4 +125,5 @@ export {
   visitorItemsOf,
 } from "./visitor/things.js";
 export * from "./visitor/witnesses.js";
+export { heldBy } from "./world/things.js";
 export * from "./world.js";

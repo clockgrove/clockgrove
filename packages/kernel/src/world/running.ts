@@ -67,6 +67,7 @@ import {
   dwellHolds,
   isDwellItem,
   remainedPayload,
+  spentDwells,
 } from "../spatial/dwell.js";
 import { crossingEvent, movementIdFor } from "../spatial/movement.js";
 import { createQuadtreeSpatialIndex } from "../spatial/quadtree.js";
@@ -108,7 +109,7 @@ import {
   waterAt,
   wellbeingAt,
 } from "./continuous.js";
-import { handlerTypes } from "./events.js";
+import { handlerTypes, REPEATABLE_MOVING_TYPES } from "./events.js";
 import { executing } from "./executing.js";
 import type {
   ContainmentKernelInput,
@@ -363,6 +364,11 @@ export function runWorld(
         if (armedDue === undefined || change.dueAt < armedDue) armedDue = change.dueAt;
       }
     }
+    if (REPEATABLE_MOVING_TYPES.has(event.type))
+      for (const { id } of spentDwells(schedules, current())) {
+        schedules = cancelSchedule(schedules, id);
+        scheduleMutations.push(Object.freeze({ kind: "cancel", scheduleId: id }));
+      }
   }
   /** The earliest dwell armed since the last engine drain; a drain past it must restart there. */
   let armedDue: SimTimeMs | undefined;
@@ -447,6 +453,7 @@ export function runWorld(
         at,
         payload: canonicalSerialize(process.command.payload),
         refusal: nested.ok ? undefined : nested.error,
+        done: nested.ok ? nested.result.events[0] : undefined,
       });
       emit({
         ...event("process.command-attempted", at, {

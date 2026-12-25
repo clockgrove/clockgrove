@@ -1,4 +1,5 @@
 // One line per family of visitor act; `registered.ts` refuses to compile when one is missing.
+export * from "./families/amounts.js";
 export * from "./families/attempting.js";
 export * from "./families/bringing.js";
 export * from "./families/carrying.js";

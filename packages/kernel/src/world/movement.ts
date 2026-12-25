@@ -146,6 +146,13 @@ function passedTimeDisagreement(
     } else if (event.type === "resource.consumed") {
       quantities.set(objectId, (quantities.get(objectId) ?? 0) - event.payload.quantity);
       if (quantities.get(objectId) === 0 && arrived.has(objectId)) arrived.set(objectId, null);
+    } else if (event.type === "amount.settled") {
+      const { change, quantity } = event.payload;
+      const before = quantities.get(objectId) ?? 0;
+      const after = before + (change === "make" ? quantity : -quantity);
+      quantities.set(objectId, after);
+      if (arrived.has(objectId) && (before === 0 || after === 0))
+        arrived.set(objectId, after === 0 ? null : time);
     } else if (event.type === "growth.stage-changed" && event.payload.spoiled !== undefined) {
       quantities.set(objectId, 0);
     } else if (event.type === "growth.stage-changed" && event.payload.yield !== undefined) {
@@ -171,7 +178,9 @@ function movingEventAuthority(
   const index = events.findIndex((event, at) => {
     if (!WORLD_TIME_TYPES.includes(event.type)) return true;
     if (
-      (event.type === "resource.transferred" || event.type === "process.command-attempted") &&
+      (event.type === "resource.transferred" ||
+        event.type === "amount.settled" ||
+        event.type === "process.command-attempted") &&
       !isProcessCommandEvent(events, at)
     )
       return true;

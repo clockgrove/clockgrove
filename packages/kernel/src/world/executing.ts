@@ -1,6 +1,7 @@
 import type { CommandId, SimTimeMs } from "@clockgrove/contracts";
 import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import type { Refusal } from "../execute/refusal.js";
+import type { WorldSemanticEvent } from "./input.js";
 
 export interface ValidatedProcessVerdict {
   readonly scope: string;
@@ -8,6 +9,8 @@ export interface ValidatedProcessVerdict {
   readonly at: SimTimeMs;
   readonly payload: string;
   readonly refusal: Refusal | undefined;
+  /** What the command did, when it was not refused. */
+  readonly done: Pick<WorldSemanticEvent, "type" | "payload"> | undefined;
 }
 
 /** What the checks and handlers of the call being executed read of it. */

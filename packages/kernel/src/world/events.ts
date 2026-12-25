@@ -16,6 +16,7 @@ export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
   "surface.carried-drained",
   "process.command-attempted",
   "resource.transferred",
+  "amount.settled",
   "growth.integrated",
   "growth.stage-changed",
   "needs.changed",
@@ -111,6 +112,7 @@ export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof World
     "resource.weather-integrated": ["resource"],
     "growth.stage-changed": ["resource"],
     "resource.consumed": ["resource"],
+    "amount.settled": ["resource"],
     "routine.selected": ["selectedAction"],
     "location.changed": ["locationId"],
     "lifecycle.died": ["lifecycle"],
@@ -123,12 +125,13 @@ export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof World
     "movement.completed": ["movement", "pose"],
   });
 /**
- * Two actors may consume together, and two declared processes may transfer identical payloads.
+ * Two actors may consume together, and two declared processes may transfer or settle identical payloads.
  * Process transfer identity and adjacency are checked by `process.journaled-commands@1`.
  */
 export const REPEATABLE_MOVING_TYPES: ReadonlySet<string> = new Set([
   "resource.consumed",
   "resource.transferred",
+  "amount.settled",
 ]);
 /** The movement events that begin, change or end one mover's movement (not its crossings). */
 export const MOVEMENT_LIFECYCLE_TYPES: ReadonlySet<string> = new Set([

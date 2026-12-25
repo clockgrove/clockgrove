@@ -80,7 +80,7 @@ Crossings clear ended routes and refuse active ones or invalid references.
 
 - Quantity is a positive safe integer. Zero, negative, fractional, `-0`, bigint and oversized
   values are refused.
-- Kinds are `food` and `water`, and must match each holder's Resource.
+- Kinds are `food`, `water` and those the pack [declares](../../domain/docs/amounts.md), and must match each holder's Resource.
 - Consume subtracts from an active holder with enough quantity. Exhaustion keeps the zero-quantity
   holder.
 - Transfer moves equal units between distinct compatible active holders, atomically.

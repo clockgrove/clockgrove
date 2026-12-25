@@ -310,7 +310,14 @@ export function registerWorldChecks(
     preconditions.register({
       name: "world.entity-limit",
       version: 1,
-      commands: ["object.create", "world.entity.create", "world.portal.create"],
+      commands: [
+        "object.create",
+        "world.entity.create",
+        "world.portal.create",
+        "amount.divide",
+        "amount.single",
+        "amount.make",
+      ],
       check: ({ state, command, payload }) => {
         // A portal on an existing host adds no entity.
         if (

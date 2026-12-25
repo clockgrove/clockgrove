@@ -1,0 +1,292 @@
+import type { ObjectId } from "@clockgrove/contracts";
+import {
+  type AmountEventData,
+  type AmountKind,
+  amountKind,
+  type ContainmentPayload,
+  isBuiltInKind,
+  isMadeAmount,
+  madeAmountId,
+  type WorldBehaviorPolicy,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
+import { active, children } from "./things.js";
+
+/** Why an act on amounts may not be: where in a command it is wrong, and what a visitor is told. */
+export interface AmountRefusal {
+  readonly ok: false;
+  readonly path: string;
+  readonly reason: string;
+}
+type Ruled<Type extends AmountEventData["type"]> =
+  | AmountRefusal
+  | {
+      readonly ok: true;
+      readonly change: {
+        [T in Type]: Extract<AmountEventData, { type: T }>;
+      }[Type];
+    };
+
+const refuse = (path: string, reason: string): AmountRefusal => ({ ok: false, path, reason });
+
+interface Counted {
+  readonly entity: WorldEntity;
+  readonly kind: AmountKind;
+  readonly count: number;
+}
+
+function counted(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  objectId: string,
+): Counted | undefined {
+  const entity = state.entities.find((entry) => entry.objectId === objectId);
+  const kind = amountKind(policy, entity?.resource?.kind);
+  return entity !== undefined && kind !== undefined && active(entity)
+    ? { entity, kind, count: entity.resource!.quantity }
+    : undefined;
+}
+
+/** How many units may go: all of them, but of a group that acts for itself one always stays to act. */
+function spare(entity: WorldEntity): number {
+  const count = entity.resource?.quantity ?? 0;
+  const acts = entity.needs !== undefined && !isBuiltInKind(entity.resource?.kind ?? "food");
+  return acts ? Math.max(0, count - 1) : count;
+}
+
+/**
+ * The most things made by dividing and making that a world holds at once. Decision: under a tenth of
+ * `WORLD_MAX_THINGS`, so nobody who keeps dividing takes the room that births and buildings need.
+ */
+export const MADE_AMOUNTS_MAX = 1024;
+
+/** Whether one thing more can be made where `entity` is. */
+function roomBeside(state: WorldState, entity: WorldEntity): boolean {
+  const made = state.entities.filter(({ objectId }) => isMadeAmount(objectId)).length;
+  if (made >= MADE_AMOUNTS_MAX) return false;
+  const holder = state.entities.find((entry) => entry.objectId === entity.containment?.containerId);
+  return (
+    holder?.containment === undefined ||
+    children(state, holder.objectId).length < holder.containment.capacity
+  );
+}
+
+/** Part of an amount becomes a thing of its own, beside the rest. */
+export function divideAmount(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  { objectId, quantity }: { readonly objectId: string; readonly quantity: number },
+  nth = 0,
+): Ruled<"amount.divided"> {
+  const from = counted(policy, state, objectId);
+  if (from === undefined) return refuse("payload.objectId", "That does not come in an amount.");
+  const { entity, kind, count } = from;
+  if (!kind.splits) return refuse("payload.objectId", `The ${kind.many} cannot be split up.`);
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity >= count)
+    return refuse("payload.quantity", "Take a whole number, and fewer than there are.");
+  if (!roomBeside(state, entity))
+    return refuse("payload.objectId", "There is no room there to divide it.");
+  return {
+    ok: true,
+    change: {
+      type: "amount.divided",
+      payload: {
+        fromObjectId: entity.objectId,
+        objectId: madeAmountId(state, kind.kind, nth),
+        kind: kind.kind,
+        quantity,
+        archetypeId: kind.archetypeId,
+      },
+    },
+  };
+}
+
+/** One leaves its group, with a name nobody else in the world as it is read has. */
+export function singleOut(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  objectId: string,
+): Ruled<"amount.divided"> {
+  const divided = divideAmount(policy, state, { objectId, quantity: 1 });
+  if (!divided.ok)
+    return divided.path === "payload.quantity"
+      ? refuse("payload.objectId", "There is no group there to leave.")
+      : divided;
+  const kind = amountKind(policy, divided.change.payload.kind)!;
+  const taken = new Set(state.entities.map(({ individual }) => individual?.name));
+  // Decision: once every name is taken the last is given again; ids, not names, tell them apart.
+  const name = kind.names?.find((each) => !taken.has(each)) ?? kind.names?.at(-1) ?? kind.one;
+  const { type, payload } = divided.change;
+  return { ok: true, change: { type, payload: { ...payload, name } } };
+}
+
+/** All of one amount goes into another of its kind where it is. */
+export function joinAmounts(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  { fromObjectId, toObjectId }: { readonly fromObjectId: string; readonly toObjectId: string },
+): Ruled<"amount.joined"> {
+  const from = counted(policy, state, fromObjectId);
+  const to = counted(policy, state, toObjectId);
+  if (from === undefined || from.count === 0)
+    return refuse("payload.fromObjectId", "There is no amount there to add.");
+  if (to === undefined || fromObjectId === toObjectId || to.kind !== from.kind)
+    return refuse("payload.toObjectId", "Only an amount of the same kind can take it.");
+  if (from.entity.needs !== undefined || children(state, fromObjectId).length > 0)
+    return refuse("payload.fromObjectId", "That cannot be put in with others.");
+  if (from.entity.useCondition?.broken || from.entity.useCondition?.consumed)
+    return refuse("payload.fromObjectId", "It is not whole enough to go with the others.");
+  if (to.entity.individual !== undefined)
+    return refuse("payload.toObjectId", "One alone is not a group; join it to a group instead.");
+  if (to.entity.spaceId !== from.entity.spaceId)
+    return refuse("payload.toObjectId", "They are not in the same place.");
+  if (!Number.isSafeInteger(to.count + from.count))
+    return refuse("payload.toObjectId", "It can hold no more.");
+  const { individual } = from.entity;
+  return {
+    ok: true,
+    change: {
+      type: "amount.joined",
+      payload: {
+        fromObjectId: from.entity.objectId,
+        toObjectId: to.entity.objectId,
+        kind: from.kind.kind,
+        quantity: from.count,
+        ...(individual !== undefined && { name: individual.name }),
+      },
+    },
+  };
+}
+
+/** A recipe carried out `times` over, using up what is in `sources`, in their order. */
+export function makeAmount(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  {
+    actorId,
+    recipeId,
+    times,
+    sources,
+    into,
+  }: {
+    readonly actorId: string;
+    readonly recipeId: string;
+    readonly times: number;
+    readonly sources: readonly WorldEntity[];
+    readonly into?: WorldEntity | undefined;
+  },
+): Ruled<"amount.made"> {
+  const recipe = policy.amounts?.recipes?.find((entry) => entry.id === recipeId);
+  if (recipe === undefined)
+    return refuse("payload.recipeId", "Nobody here knows how to make that.");
+  const { kind } = recipe.makes;
+  const quantity = recipe.makes.quantity * times;
+  if (!Number.isSafeInteger(times) || times < 1 || !Number.isSafeInteger(quantity))
+    return refuse("payload.times", "Make it a whole number of times.");
+  const used: { objectId: ObjectId; kind: string; quantity: number }[] = [];
+  for (const need of recipe.uses) {
+    let lacking = need.quantity * times;
+    for (const source of sources) {
+      if (lacking === 0) break;
+      if (source.resource?.kind !== need.kind) continue;
+      const taken = Math.min(lacking, spare(source));
+      if (taken === 0) continue;
+      used.push({ objectId: source.objectId, kind: need.kind, quantity: taken });
+      lacking -= taken;
+    }
+    if (lacking > 0) {
+      const unit = amountKind(policy, need.kind)?.many ?? need.kind;
+      return refuse("payload.fromObjectIds", `${recipe.name} takes ${lacking} more ${unit}.`);
+    }
+  }
+  if (into !== undefined) {
+    if (into.resource?.kind !== kind || into.individual !== undefined)
+      return refuse("payload.intoObjectId", "That cannot hold what is made.");
+    if (!roomFor(state, into, quantity) || sources.includes(into))
+      return refuse("payload.intoObjectId", "That can take no more.");
+    const made = { objectId: into.objectId, kind, quantity };
+    return {
+      ok: true,
+      change: { type: "amount.made", payload: { actorId, recipeId, times, used, made } },
+    };
+  }
+  const declared = amountKind(policy, kind);
+  if (declared === undefined)
+    return refuse("payload.intoObjectId", `You need something to hold the ${kind}.`);
+  const beside = state.entities.find((entry) => entry.objectId === used[0]!.objectId)!;
+  if (!roomBeside(state, beside))
+    return refuse("payload.fromObjectIds", "There is no room there to make it.");
+  const objectId = madeAmountId(state, kind);
+  const made = { objectId, kind, quantity, archetypeId: declared.archetypeId };
+  return {
+    ok: true,
+    change: { type: "amount.made", payload: { actorId, recipeId, times, used, made } },
+  };
+}
+
+/** Whether `holder` can take the units: food kept to spoil takes one batch at a time. */
+function roomFor(state: WorldState, holder: WorldEntity, quantity: number): boolean {
+  const held = holder.resource?.quantity ?? 0;
+  return (
+    Number.isSafeInteger(held + quantity) &&
+    (held === 0 || !state.ecology?.perishables.some((entry) => entry.objectId === holder.objectId))
+  );
+}
+
+/** What a declared rule makes or uses up in the turn it has now. */
+export function settleAmount(
+  state: WorldState,
+  payload: ContainmentPayload<"amount.settle">,
+): Ruled<"amount.settled"> {
+  const { objectId, kind, change, quantity, perObjectId, when } = payload;
+  const holder = state.entities.find((entry) => entry.objectId === objectId);
+  if (holder === undefined || !active(holder))
+    return refuse("payload.objectId", "Nothing is there.");
+  if (holder.resource?.kind !== kind) return refuse("payload.kind", "That holds something else.");
+  const { phase, temperatureBand } = state.environment ?? {};
+  if (
+    (when?.phases && !when.phases.includes(phase ?? "")) ||
+    (when?.temperatures && !when.temperatures.includes(temperatureBand ?? ""))
+  )
+    return refuse("payload.when", "It is not the time for it.");
+  const per = state.entities.find((entry) => entry.objectId === perObjectId);
+  const units =
+    perObjectId === undefined ? 1 : per && active(per) ? (per.resource?.quantity ?? 0) : 0;
+  const due = quantity * units;
+  if (units === 0 || !Number.isSafeInteger(due))
+    return refuse("payload.perObjectId", "There is nobody to settle it for.");
+  if (change === "make" && (holder.individual || !roomFor(state, holder, 0)))
+    return refuse("payload.objectId", "That can take no more.");
+  const room =
+    change === "use" ? spare(holder) : Number.MAX_SAFE_INTEGER - holder.resource.quantity;
+  const settled = Math.min(due, room);
+  return {
+    ok: true,
+    change: {
+      type: "amount.settled",
+      payload: { objectId: holder.objectId, kind, change, quantity: settled, short: due - settled },
+    },
+  };
+}
+
+/**
+ * The path, among `fields`, that stops a declared kind passing from one holder to another as food and
+ * water may: a kind that cannot be split goes only whole, one who acts stays, and nothing goes into an
+ * individual.
+ */
+export function passAmountPath<Field extends string>(
+  policy: Pick<WorldBehaviorPolicy, "amounts">,
+  state: WorldState,
+  passed: { readonly from?: string; readonly to?: string; readonly quantity: number },
+  fields: { readonly from: Field; readonly to: Field; readonly quantity: Field },
+): Field | undefined {
+  const find = (id: string | undefined) => state.entities.find((entry) => entry.objectId === id);
+  const from = find(passed.from);
+  const kind = amountKind(policy, from?.resource?.kind);
+  if (from !== undefined && kind !== undefined) {
+    if (!kind.splits && passed.quantity !== from.resource!.quantity) return fields.quantity;
+    if (passed.quantity > spare(from)) return fields.quantity;
+  }
+  return find(passed.to)?.individual === undefined ? undefined : fields.to;
+}

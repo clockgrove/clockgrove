@@ -1,4 +1,9 @@
-import { LIFECYCLE_MAX_LINEAGE, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import {
+  isMadeAmount,
+  LIFECYCLE_MAX_LINEAGE,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
 
 /**
  * The needs actors that are still alive. Without lifecycle state nothing ever dies, so every needs
@@ -35,7 +40,8 @@ export function canRetire(state: WorldState, entity: WorldEntity) {
 /**
  * Whether `state` lost an entity of `initial` other than the way #358 lets one leave: a dead actor
  * moved to the lifecycle lineage, or, while that lineage is at its bound, gone altogether (one call
- * can move a dead actor at one birth and evict it from the full lineage at a later birth). Shared by
+ * can move a dead actor at one birth and evict it from the full lineage at a later birth), or an
+ * amount an act made that nothing is left of, whose units conservation accounts for. Shared by
  * `object.immutable-scope@1` and `movement.scope@5`.
  */
 export function removedEntityDisagreement(initial: WorldState, state: WorldState): boolean {
@@ -44,7 +50,10 @@ export function removedEntityDisagreement(initial: WorldState, state: WorldState
   for (const dead of lineage) kept.add(dead.objectId);
   const full = lineage.length >= LIFECYCLE_MAX_LINEAGE;
   return initial.entities.some(
-    (entity) => !kept.has(entity.objectId) && !(full && entity.lifecycle?.status === "dead"),
+    (entity) =>
+      !kept.has(entity.objectId) &&
+      !isMadeAmount(entity.objectId) &&
+      !(full && entity.lifecycle?.status === "dead"),
   );
 }
 /** The holder `objectId` when it is `actorId` itself or carried, through containment, by it. */

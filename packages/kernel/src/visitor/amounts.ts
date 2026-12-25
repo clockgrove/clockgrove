@@ -1,0 +1,225 @@
+import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  type AmountChange,
+  type AmountKind,
+  type AmountsPolicy,
+  amountInWords,
+  amountKind,
+  changeAmounts,
+  countInWords,
+  createWorldState,
+  DomainValidationError,
+  isMadeAmount,
+  type VisitorAmountFact,
+  type WorldBehaviorPolicy,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
+import { divideAmount } from "../world/amount-rules.js";
+import { bodyOf, type CarryingMap, carriedLoad, VISITOR_BODY_KIND } from "./loads.js";
+import type { VisitorMap } from "./map.js";
+import { type MobilityAction, type MobilityState, visitorInventory } from "./possessions.js";
+
+/** How many of a kind there look to be, for the end of a thing's description. */
+export function describeAmount(
+  policy: Pick<VisitorMap, "amounts">,
+  { objectId, resource, individual }: WorldEntity,
+): string | undefined {
+  const kind = amountKind(policy, resource?.kind);
+  // One alone is a thing like any other; an amount an act made says how many in its own words.
+  if (kind === undefined || individual !== undefined) return undefined;
+  return isMadeAmount(objectId) ? "" : ` ${amountInWords(kind, resource!.quantity)}`;
+}
+
+function heapItem(kind: AmountKind, entity: WorldEntity): VisitorMap["entities"][number] {
+  const { objectId, individual } = entity;
+  const count = entity.resource!.quantity;
+  const uses = kind.uses && { targetUses: kind.uses, visitorUses: kind.uses };
+  if (individual !== undefined)
+    return {
+      id: objectId,
+      name: individual.name,
+      ...(individual.name !== kind.one && { proper: true }),
+      description: [kind.description, `One ${kind.one}, apart from the others.`]
+        .filter(Boolean)
+        .join(" "),
+      ...uses,
+    };
+  return {
+    id: objectId,
+    name: count === 1 ? kind.one : kind.many,
+    article: countInWords(count),
+    description: [kind.description, amountInWords(kind, count)].filter(Boolean).join(" "),
+    ...uses,
+  };
+}
+
+const heapMaps = new WeakMap<readonly WorldEntity[], WeakMap<VisitorMap, VisitorMap>>();
+
+/**
+ * The visitor map with the world's kinds that come in amounts, and what acts divided off or made
+ * named in words beside the pack's own things, so a visitor sees, carries, hides, puts down and gives
+ * it as they do any other thing.
+ */
+export function withAmounts(
+  policy: VisitorMap,
+  amounts: AmountsPolicy | undefined,
+  { entities }: Pick<WorldState, "entities">,
+): VisitorMap {
+  if (amounts === undefined) return policy;
+  // One map per state and pack, so what is indexed of it is found again by the same act or look.
+  const maps = heapMaps.get(entities) ?? new WeakMap<VisitorMap, VisitorMap>();
+  heapMaps.set(entities, maps);
+  const known = maps.get(policy);
+  if (known) return known;
+  const heaps = entities.flatMap((entity) => {
+    const kind = isMadeAmount(entity.objectId)
+      ? amountKind({ amounts }, entity.resource?.kind)
+      : undefined;
+    return kind ? [heapItem(kind, entity)] : [];
+  });
+  const map = { ...policy, amounts, ...(heaps.length > 0 && { heaps }) };
+  maps.set(policy, map);
+  return map;
+}
+
+/** What one blow takes from a group; nothing from one alone, which is marked, broken or killed. */
+export function blowTakes(
+  policy: Pick<VisitorMap, "amounts">,
+  { resource, individual }: WorldEntity,
+): { readonly kind: string; readonly quantity: number } | undefined {
+  const kind = amountKind(policy, resource?.kind);
+  if (kind === undefined || individual !== undefined || resource!.quantity < 2) return undefined;
+  const quantity = Math.min(kind.lostPerBlow ?? 1, resource!.quantity - 1);
+  return { kind: kind.kind, quantity };
+}
+
+/** What `personaId` holds of `kind` in their hands, most first; an individual is not counted. */
+export function heldAmounts(
+  { state, possessions }: MobilityState,
+  personaId: string,
+  kind?: string,
+): readonly WorldEntity[] {
+  const held = new Set<string>(
+    possessions.flatMap(({ objectId, holder }) =>
+      holder.kind === "persona" && holder.personaId === personaId ? [objectId] : [],
+    ),
+  );
+  return state.entities
+    .filter(
+      ({ objectId, resource, individual }) =>
+        held.has(objectId) &&
+        resource !== undefined &&
+        individual === undefined &&
+        (kind === undefined || resource.kind === kind),
+    )
+    .sort(
+      (a, b) => b.resource!.quantity - a.resource!.quantity || (a.objectId < b.objectId ? -1 : 1),
+    );
+}
+
+/** What a visitor knows to the unit: the amounts in their own hands. */
+export function countedAmounts(
+  policy: Pick<VisitorMap, "amounts">,
+  current: MobilityState,
+  personaId: WorldPersonaId,
+): readonly { readonly id: ObjectId; readonly count: number; readonly unit: string }[] {
+  return heldAmounts(current, personaId).flatMap(({ objectId, resource }) => {
+    const kind = amountKind(policy, resource!.kind);
+    const count = resource!.quantity;
+    return kind ? [{ id: objectId, count, unit: count === 1 ? kind.one : kind.many }] : [];
+  });
+}
+
+/** What a visitor has enough of in their hands to make once. */
+export function makeableFrom(
+  { amounts }: Pick<VisitorMap, "amounts">,
+  current: MobilityState,
+  personaId: WorldPersonaId,
+): readonly { readonly id: string; readonly name: string }[] {
+  const recipes = amounts?.recipes ?? [];
+  if (recipes.length === 0) return [];
+  const held = new Map<string, number>();
+  for (const { resource } of heldAmounts(current, personaId))
+    held.set(resource!.kind, (held.get(resource!.kind) ?? 0) + resource!.quantity);
+  return recipes
+    .filter(({ uses }) => uses.every(({ kind, quantity }) => (held.get(kind) ?? 0) >= quantity))
+    .map(({ id, name }) => ({ id, name }));
+}
+
+/** What moved in or out of a visitor's hands beside a change of amounts. */
+export type HandMove = Extract<MobilityAction, { kind: "pickup" | "give" }>;
+
+export type VisitorAmountDecision =
+  | {
+      readonly ok: true;
+      readonly fact: VisitorAmountFact;
+      readonly state: WorldState;
+      /** Held things that nothing is left of: they are let go before the change. */
+      readonly spent: readonly ObjectId[];
+      /** Whose hands things are in after it. */
+      readonly hands: readonly HandMove[];
+    }
+  | { readonly ok: false; readonly code: string; readonly reason: string };
+
+/** Applies a recorded change of amounts by a visitor; revision and time stay as they were. */
+export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFact): WorldState {
+  const next = fact.changes.reduce((at, change) => changeAmounts(at, change), state);
+  const { tradeId } = fact;
+  if (tradeId === undefined) return createWorldState(next);
+  if (!state.trades?.some((open) => open.tradeId === tradeId))
+    throw new DomainValidationError("fact.tradeId", "unknown offer");
+  return createWorldState({
+    ...next,
+    trades: state.trades.filter((open) => open.tradeId !== tradeId),
+  });
+}
+
+/** The decision that makes `changes` and then puts things in `hands`. */
+export function amountDecision(
+  { state, possessions }: MobilityState,
+  fact: Omit<VisitorAmountFact, "action">,
+  hands: readonly HandMove[] = [],
+): Extract<VisitorAmountDecision, { ok: true }> {
+  const recorded = { action: "amounts", ...fact } as const;
+  const next = applyVisitorAmountFact(state, recorded);
+  const left = new Set(next.entities.map(({ objectId }) => objectId));
+  const spent = possessions.flatMap(({ objectId }) =>
+    !left.has(objectId) && state.entities.some((entity) => entity.objectId === objectId)
+      ? [objectId]
+      : [],
+  );
+  return { ok: true, fact: recorded, state: next, spent, hands };
+}
+
+/**
+ * What it takes for `quantity` units of `held` to be someone else's: all of it goes as the thing it
+ * is, and part of it as a new thing.
+ */
+export function partFor(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  held: WorldEntity,
+  quantity: number,
+  nth = 0,
+):
+  | { readonly ok: true; readonly objectId: ObjectId; readonly changes: readonly AmountChange[] }
+  | { readonly ok: false; readonly reason: string } {
+  if (held.resource?.quantity === quantity)
+    return { ok: true, objectId: held.objectId, changes: [] };
+  const part = divideAmount(policy, state, { objectId: held.objectId, quantity }, nth);
+  return part.ok
+    ? { ok: true, objectId: part.change.payload.objectId, changes: [part.change] }
+    : part;
+}
+
+/** Whether `personaId` could carry what they hold once the hands are as `possessions` says. */
+export function canCarry(
+  policy: CarryingMap,
+  { state, possessions }: MobilityState,
+  personaId: WorldPersonaId,
+): boolean {
+  if (!policy.carrying) return true;
+  const held = visitorInventory(possessions, personaId);
+  return carriedLoad(policy, state, bodyOf(policy, VISITOR_BODY_KIND), held).band !== "too-much";
+}
