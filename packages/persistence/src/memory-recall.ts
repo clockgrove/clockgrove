@@ -1,4 +1,4 @@
-import { perceivedWords } from "@clockgrove/application";
+import { perceivedWords, soundDoing } from "@clockgrove/application";
 import {
   describePerception,
   PERCEPTION_MODALITIES,
@@ -70,7 +70,12 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
  */
 export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
-  if (type !== "visitor.media" && type !== "visitor.use" && type !== "VisitorSpeech")
+  if (
+    type !== "visitor.media" &&
+    type !== "visitor.use" &&
+    type !== "visitor.sound" &&
+    type !== "VisitorSpeech"
+  )
     return indexed;
   const perception = object(recall.perception);
   const detailLevel = perception?.detailLevel;
@@ -92,6 +97,13 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     actorId: text(perceived?.actorId) ?? null,
     targetId: text(perceived?.targetId) ?? null,
   } as const;
+  if (type === "visitor.sound")
+    return soundText(
+      indexed,
+      object(recall.source),
+      detailLevel === "reduced",
+      text(recall.actor_id),
+    );
   if (detailLevel === "reduced")
     return `${indexed}. I perceived it only unclearly and caught no words: ${describePerception(policy, event)}`;
   if (type === "visitor.use")
@@ -113,6 +125,22 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
   const holder = policy.entities.find(({ id }) => id === objectId)?.name ?? "something";
   const from = brought ? "a visitor brought" : `at ${holder}`;
   return `${indexed}. I ${modality === "sound" ? "heard" : "saw"} a ${kind} ${from}; its words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
+}
+
+// The database returns the maker only to an actor who saw them.
+function soundText(
+  indexed: string,
+  source: Json | undefined,
+  faint: boolean,
+  actorId: string | undefined,
+): string {
+  const doing = soundDoing(source?.kind);
+  if (doing === undefined) return indexed;
+  const maker = text(source?.speakerPersonaId);
+  if (faint) return `${indexed}. I heard someone ${doing}, faintly, and could not tell who`;
+  if (!maker) return `${indexed}. I heard someone ${doing} and did not see who`;
+  const toMe = actorId !== undefined && object(source?.at)?.characterId === actorId;
+  return `${indexed}. I heard visitor ${maker} ${doing}${toMe ? " toward me" : ""}`;
 }
 
 const SPEECH_ACTS: Readonly<Record<string, (speaker: string) => string>> = {
