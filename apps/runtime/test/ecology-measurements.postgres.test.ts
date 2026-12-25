@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: Ecology sampling replays one exact committed partition cut and excludes later events
+//   and retries from its simulation window.
+
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { readEcologyMeasurements } from "../src/ecology-measurements.js";

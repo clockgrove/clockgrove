@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 28.2
+// test-claim: Learned belief and relationship scenarios through the native owner match the pure
+//   simulator
+// test-reason: Nightly (question 3): the same claim on a second runtime or path; the single-path
+//   claim is proven in tier 0 or 1.
+
 import { describe, expect, it } from "vitest";
 import {
   isNativeWorldOwnerChild,

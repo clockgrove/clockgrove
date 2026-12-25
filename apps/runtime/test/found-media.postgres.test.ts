@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 2.3
+// test-claim: A found recording that needs light refuses in the dark and out of reach, then plays
+//   without changing the world, and both visitors in its room perceive its transcript and asset id
+//   while a visitor in another room does not
+
 import {
   inspectCommand,
   JOURNAL_EVENT_REGISTRY,

@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 8
+// test-claim: A space member reads and writes private actor data only for actors placed in its
+//   spaces, through the routes and directly under the runtime role; a member of every space keeps
+//   world-wide reach
+
 import type { ActorHouseholdView } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {

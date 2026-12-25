@@ -1,0 +1,188 @@
+import {
+  BELIEF_RELATIONS,
+  type BeliefRelation,
+  decodeAttributionEnvelope,
+} from "@clockgrove/contracts";
+import {
+  distanceFloor,
+  entityIsActive,
+  positionAt,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
+import { canonicalSerialize } from "../canonical.js";
+import { invalid, type RegistrationResult } from "../execute/refusal.js";
+import type { HandlerOutput } from "../execute/registry.js";
+import { WORLD_OWNER } from "../reducers/world.js";
+import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
+import type {
+  TeachPayload,
+  TellPayload,
+  WorldCommandRegistry,
+  WorldContext,
+  WorldHandlerExtra,
+} from "./input.js";
+import { immediateCommandResult } from "./results.js";
+
+export function validateTeachPayload(payload: unknown): void {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const value = payload as Record<string, unknown>;
+  for (const key of Object.keys(value))
+    if (
+      ![
+        "schemaVersion",
+        "recipientId",
+        "subjectId",
+        "relation",
+        "topic",
+        "learningGoal",
+        "evidence",
+      ].includes(key)
+    )
+      invalid("payload");
+  validateTellPayload({
+    schemaVersion: value.schemaVersion,
+    recipientId: value.recipientId,
+    subjectId: value.subjectId,
+    relation: value.relation,
+  });
+  for (const key of ["topic", "learningGoal"] as const) {
+    const text = value[key];
+    if (typeof text !== "string" || text.length === 0 || text.length > 512 || text.trim() !== text)
+      invalid(`payload.${key}`);
+  }
+  if (!Array.isArray(value.evidence) || value.evidence.length === 0 || value.evidence.length > 32)
+    invalid("payload.evidence");
+  for (const id of value.evidence as unknown[])
+    if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
+      invalid("payload.evidence");
+}
+
+export const TELL_PRESENT = "social.tell-present";
+export const TELL_SUBJECT = "social.tell-subject";
+
+export function validateTellPayload(payload: unknown): void {
+  try {
+    canonicalSerialize(payload);
+  } catch {
+    invalid("payload");
+  }
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const value = payload as Record<string, unknown>;
+  for (const member of Object.keys(value)) {
+    if (!["schemaVersion", "recipientId", "subjectId", "relation"].includes(member))
+      invalid("payload");
+  }
+  if (value.schemaVersion !== 1) invalid("payload.schemaVersion");
+  for (const member of ["recipientId", "subjectId"] as const) {
+    const id = value[member];
+    if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
+      invalid(`payload.${member}`);
+  }
+  if (!BELIEF_RELATIONS.includes(value.relation as BeliefRelation)) invalid("payload.relation");
+}
+
+export function tellPresence({ state, input, command }: WorldPrecondition): string | undefined {
+  const speaker = state.entities.find(
+    (entity) => entity.objectId === input.attribution.effectiveActorId,
+  );
+  if (speaker?.needs === undefined || !entityIsActive(speaker)) return "input.attribution";
+  const { recipientId } = command.payload as TellPayload;
+  const recipient = state.entities.find((entity) => entity.objectId === recipientId);
+  if (
+    recipient?.needs === undefined ||
+    !entityIsActive(recipient) ||
+    recipient === speaker ||
+    recipient.spaceId !== speaker.spaceId ||
+    recipient.pose.frameId !== speaker.pose.frameId ||
+    recipient.pose.frameVersion !== speaker.pose.frameVersion
+  )
+    return "payload.recipientId";
+  const position = (entity: WorldEntity) =>
+    entity.movement?.status === "active"
+      ? positionAt(entity.movement.segment, state.simulationTime)
+      : entity.pose.coordinates;
+  return distanceFloor(position(speaker), position(recipient)) <=
+    (input.pack.pack.policy.utility?.perceptionRange ?? 0n)
+    ? undefined
+    : "payload.recipientId";
+}
+
+export function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { state, input } = context;
+  const { recipientId, subjectId, relation } = context.payload as TellPayload;
+  if (context.command.type === "social.teach") {
+    const { topic, learningGoal, evidence } = context.payload as TeachPayload;
+    context.emit({
+      type: "social.taught",
+      schemaVersion: 1,
+      tenantId: state.tenantId,
+      worldId: state.worldId,
+      timelineId: state.timelineId,
+      partitionId: state.partitionId,
+      simulationTime: state.simulationTime,
+      attribution: decodeAttributionEnvelope(input.attribution),
+      policyVersions: input.policies.policyVersions,
+      payload: { recipientId, subjectId, relation, topic, learningGoal, evidence },
+    });
+  } else {
+    context.emit({
+      type: "social.told",
+      schemaVersion: 1,
+      tenantId: state.tenantId,
+      worldId: state.worldId,
+      timelineId: state.timelineId,
+      partitionId: state.partitionId,
+      simulationTime: state.simulationTime,
+      attribution: decodeAttributionEnvelope(input.attribution),
+      policyVersions: input.policies.policyVersions,
+      payload: { recipientId, subjectId, relation },
+    });
+  }
+  return immediateCommandResult(context);
+}
+
+export function registerTeaching(commands: WorldCommandRegistry): RegistrationResult {
+  return commands.register({
+    type: "social.teach",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: validateTeachPayload,
+    handler: runTell,
+  });
+}
+
+export function registerTelling(
+  commands: WorldCommandRegistry,
+  preconditions: WorldCheckRegistry<WorldPrecondition>,
+): RegistrationResult {
+  const tell = commands.register({
+    type: "social.tell",
+    version: 1,
+    owner: WORLD_OWNER,
+    expectedRevision: "required",
+    validatePayload: validateTellPayload,
+    handler: runTell,
+  });
+  const tellPresent = preconditions.register({
+    name: TELL_PRESENT,
+    version: 1,
+    commands: ["social.tell", "social.teach"],
+    check: tellPresence,
+  });
+  const tellSubject = preconditions.register({
+    name: TELL_SUBJECT,
+    version: 1,
+    commands: ["social.tell", "social.teach"],
+    check: ({ state, command }) => {
+      const { subjectId } = command.payload as TellPayload;
+      return state.entities.some(
+        (entity) => entity.objectId === subjectId && entityIsActive(entity),
+      )
+        ? undefined
+        : "payload.subjectId";
+    },
+  });
+  return [tell, tellPresent, tellSubject].find((result) => !result.ok) ?? { ok: true };
+}

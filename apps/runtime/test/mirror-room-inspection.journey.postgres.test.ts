@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 0.5
+// test-claim: An authorized Mirror Room observer can inspect the tablet and replay its journaled
+//   scratch with exact marks and interaction mode.
+// test-reason: Requires the shipped pack, PostgreSQL journal and public observation routes
+//   together.
+
 import { executeWorldCommand } from "@clockgrove/application";
 import {
   decodeEntitySelection,

@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 4
+// test-claim: Automatically resumes quiet-hour delivery after actor replacement without another
+//   turn or duplicate send
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import type { ConversationParticipant } from "@clockgrove/application";
 import { decodeBrowserScope, decodeConversationSession } from "@clockgrove/contracts";
 import { PostgreSqlGovernedDelivery } from "@clockgrove/persistence";

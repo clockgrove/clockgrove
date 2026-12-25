@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 5.3
+// test-claim: Authenticates HTTP MCP install, OAuth callback, review, bind, refresh and revoke
+//   through PostgreSQL without exposing credentials
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";

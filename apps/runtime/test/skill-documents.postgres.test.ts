@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 9.9
+// test-claim: A turn adopts a governed skill whose saved version compiles; each refusal is typed
+//   and writes nothing, and an operator archives the skill
+
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {

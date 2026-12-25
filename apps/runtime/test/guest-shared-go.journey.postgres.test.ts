@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 4.9
+// test-claim: A shared guest moves to another place and back, leaving its stale suggestions
+//   refused, its departure seen and its round trip resumed from cursors, while a world command
+//   naming another guest as actor is refused
+
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { guestScope, guestWorlds, poster, visitor } from "./guest-shared-world.js";

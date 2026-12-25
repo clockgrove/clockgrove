@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 13.4
+// test-claim: Authored components change branch Talk, enable ordinary stock transfer and
+//   containment, and preserve grants, live state and finite stock
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { expect, it } from "vitest";
 import { applyBranchChangeset } from "../src/branch-changesets.js";
 import { interactionsOf } from "../src/interactions.js";

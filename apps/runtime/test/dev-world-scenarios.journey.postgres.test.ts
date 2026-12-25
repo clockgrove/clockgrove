@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 31.7
+// test-claim: Dev world scenarios run to a recorded run with the expected step sequence
+// test-reason: Nightly (question 2): it proves a developer command (dev:world) end to end, our own
+//   tooling, not the product.
+
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";

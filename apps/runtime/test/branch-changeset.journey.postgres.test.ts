@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 14.3
+// test-claim: Branch changeset commands use the immutable fork cut, current author grant and
+//   original ordered plan, and reject unfunded stock
+// test-reason: Exercises admission, receipt replay and payload checks through a real fork and a
+//   scoped PostgreSQL connection.
+
 import {
   appliedPreviewIntent,
   changesetAdmissionCommandId,

@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: A live visitor is weighed by the installed pack's facts: a heavy load cannot squeeze
+//   through a tight way, its crossing is recorded as laden, and a handless character's kind refuses
+//   a gift
+
 import type { PrincipalId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
 import { emptyVisitorSenses, type VisitorMap } from "@clockgrove/kernel";

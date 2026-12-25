@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: Declared rain thresholds narrow sight, sound and smell for exposed targets while
+//   shared shelter preserves perception
+
 import type { ObjectId } from "@clockgrove/contracts";
 import { createWorldState, fixedPoint, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";

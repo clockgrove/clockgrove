@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 3.9
+// test-claim: Settles a movable object under a participant grant, cites the mover's event in Why
+//   and replays exactly
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import {
   decodeCanonicalNode,
   encodeCanonicalNode,

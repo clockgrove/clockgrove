@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 5
+// test-claim: Each stateless MCP exchange is authenticated and held to native read and inspector
+//   authority
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeConversationSession, type RunWalk } from "@clockgrove/contracts";
 import { expect } from "vitest";

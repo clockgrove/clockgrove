@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 5.6
+// test-claim: The runtime disclosure boundary keeps policy-withheld memories out of Talk prompts
+//   and records their exclusions under PostgreSQL authorization
+
 import {
   encodeCanonicalNode,
   openConsolidation,

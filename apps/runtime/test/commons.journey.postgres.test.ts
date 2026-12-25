@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 14
+// test-claim: Two Tallowmere guests build connected rooms, make and name a lamp and pass a vote on
+//   the market's hours; replay reproduces the head.
+
 import { fileURLToPath } from "node:url";
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling, PRIVACY_CATEGORIES } from "@clockgrove/contracts";

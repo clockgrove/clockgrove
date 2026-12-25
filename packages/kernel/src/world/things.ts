@@ -1,0 +1,67 @@
+import { LIFECYCLE_MAX_LINEAGE, type WorldEntity, type WorldState } from "@clockgrove/domain";
+
+/**
+ * The needs actors that are still alive. Without lifecycle state nothing ever dies, so every needs
+ * actor is returned and non-lifecycle behavior is unchanged.
+ */
+export function livingActorsOf(state: WorldState): WorldEntity[] {
+  return state.entities.filter(
+    (entity) =>
+      entity.needs !== undefined &&
+      (state.lifecycle === undefined || entity.lifecycle?.status !== "dead"),
+  );
+}
+
+export function active(entity: WorldEntity): boolean {
+  return entity.lifecycle === undefined || entity.lifecycle.status === "active";
+}
+export function entityPath(state: WorldState, entity: WorldEntity): string {
+  return `state.entities[${state.entities.indexOf(entity)}]`;
+}
+/** Each object id's first entity, as `entities.find` would return it. */
+export function entitiesById(entities: readonly WorldEntity[]): ReadonlyMap<string, WorldEntity> {
+  const byId = new Map<string, WorldEntity>();
+  for (const entity of entities) if (!byId.has(entity.objectId)) byId.set(entity.objectId, entity);
+  return byId;
+}
+export function children(state: WorldState, id: string): readonly WorldEntity[] {
+  return state.entities.filter((entity) => entity.containment?.containerId === id);
+}
+
+export function canRetire(state: WorldState, entity: WorldEntity) {
+  return entity.needs === undefined && children(state, entity.objectId).length === 0;
+}
+
+/**
+ * Whether `state` lost an entity of `initial` other than the way #358 lets one leave: a dead actor
+ * moved to the lifecycle lineage, or, while that lineage is at its bound, gone altogether (one call
+ * can move a dead actor at one birth and evict it from the full lineage at a later birth). Shared by
+ * `object.immutable-scope@1` and `movement.scope@5`.
+ */
+export function removedEntityDisagreement(initial: WorldState, state: WorldState): boolean {
+  const kept = new Set(state.entities.map((entity) => entity.objectId));
+  const lineage = state.lifecycle?.lineage ?? [];
+  for (const dead of lineage) kept.add(dead.objectId);
+  const full = lineage.length >= LIFECYCLE_MAX_LINEAGE;
+  return initial.entities.some(
+    (entity) => !kept.has(entity.objectId) && !(full && entity.lifecycle?.status === "dead"),
+  );
+}
+/** The holder `objectId` when it is `actorId` itself or carried, through containment, by it. */
+export function heldBy(
+  state: WorldState,
+  objectId: string,
+  actorId: string,
+): WorldEntity | undefined {
+  const holder = state.entities.find((entry) => entry.objectId === objectId);
+  let ancestor: WorldEntity | undefined = holder;
+  const seen = new Set<string>();
+  while (ancestor !== undefined && ancestor.objectId !== actorId && !seen.has(ancestor.objectId)) {
+    if (!active(ancestor)) return undefined;
+    seen.add(ancestor.objectId);
+    ancestor = state.entities.find(
+      (entry) => entry.objectId === ancestor!.containment?.containerId,
+    );
+  }
+  return ancestor?.objectId === actorId && active(holder!) ? holder : undefined;
+}

@@ -373,7 +373,7 @@ takes the partition's locks. One statement reads, for each learning actor with a
 
 `worldLearnedCognition` folds them into the kernel's `learnedCognition` input. The read record values
 each `learned:<beliefId>@<revision>` or `learned:<episodeId>` ref
-(`packages/persistence/src/postgres-world-command.ts`, `packages/application/src/world-command.ts`).
+(`packages/persistence/src/postgres-world-command.ts`, `packages/application/src/world-command/run.ts`).
 
 The pass runs after commit, so a decision may read a belief revision a later episode will revise.
 Its record names the revision it read. A world with no projection rows reads nothing. A world with no

@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 8
+// test-claim: With the media desk on, the world signs a member's ticket for a kind its bringing
+//   rules allow, and link and erase requests, keeps only a desk-signed receipt's id, kind and words
+//   for that member and world, forgets an item only once the desk confirms its erase and never
+//   takes its receipt again, and erases an unregistered item on its expired receipt.
+
 // Issue 1926: with the media desk turned on, the world signs a member's upload ticket, link request
 // and erase request for a kind its bringing rules allow, accepts only a receipt the desk signed for
 // this world and this member, and keeps the item's id, kind and words, never the file; it forgets

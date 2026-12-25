@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: Native authoring workflow promotes a hand-authored pond exactly once through
+//   PostgreSQL fork, apply, compare and promotion owners.
+
 import { expect, it } from "vitest";
 import { authoringPhysicalState } from "./world-owner/authoring.js";
 import { nativeAuthoringFixture } from "./world-owner/authoring-workflow.js";

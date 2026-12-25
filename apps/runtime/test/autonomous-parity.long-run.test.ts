@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 542.2
+// test-claim: Every chosen scenario and variant gives identical results in native, pure and replay
+//   modes over a long run
+// test-reason: A long-horizon run (30 days or more): nightly, bounded by its own budget.
+
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";

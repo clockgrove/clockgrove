@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 9.14
+// test-claim: Residents lists a branch reader's own archived sessions only under its branch
+//   conversation membership, withholding them from a physical-read-only reader and never showing a
+//   parent-timeline or another principal's session.
+
 import { decodeConversationSession } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { truthOf } from "./world-fixture.js";

@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 20
+// test-claim: Two funded paired intervals link through genuine receipts and match the continuously
+//   advanced siblings' endpoint metrics.
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import type { ComparedCausalEvents } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand, withClient } from "./world-fixture.js";

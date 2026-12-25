@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Declared Personality preferences and aversions change equal-state routine targets
+//   with deterministic traces; absence stays neutral
+
 import { createWorldState, personalitySchema } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { canonicalSerialize } from "../src/index.js";

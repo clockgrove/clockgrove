@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.8
+// test-claim: Journals scoped operator MCP review, schema and protocol drift, and irreversible
+//   revocation
+
 import {
   type McpDiscoverySnapshot,
   type McpInstallationChange,

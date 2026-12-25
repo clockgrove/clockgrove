@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.7
+// test-claim: Private cognition stays out of public state and snapshots, and replay still reaches
+//   the live hash
+
 import type {
   PartitionSnapshotPorts,
   RuntimeAuthorizationContext,

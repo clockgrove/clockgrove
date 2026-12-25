@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 0.6
+// test-claim: Lists exactly the authenticated principal's observable scopes in byte order, after
+//   authentication only
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import type { BrowserScope } from "@clockgrove/contracts";
 import { decodeWorldDirectory, decodeWorldReadiness } from "@clockgrove/contracts";
 import { expect, it, vi } from "vitest";

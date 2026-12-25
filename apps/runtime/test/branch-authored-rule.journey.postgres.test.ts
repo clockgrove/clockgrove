@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 12.2
+// test-claim: Current author installs a rule on a fork, and only a later branch operation produces
+//   its recorded command
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodePreviewDecisionComparison } from "@clockgrove/contracts";
 import { worldRuleCommandEffects } from "@clockgrove/kernel";

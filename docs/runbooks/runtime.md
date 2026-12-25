@@ -611,7 +611,7 @@ ranges, not bounds.
 | --- | --- | --- | --- |
 | `OWNER_ACTIVATION_BUDGET.maxCommands` (`owner-activation.ts`) | 4 | Decision, from a ~75 ms kernel call | a 4-minute sleep (5 advances); a batch of 4 took 166 to 258 ms |
 | `OWNER_ACTIVATION_BUDGET.startWithinMs` | 250 | As above | varies, since 4 commands take about the bound: 2 to 4 worlds waking together, sometimes a lone world after hours asleep |
-| `DUE_WORK_ADVANCE_BUDGET.maxEvents` (`@clockgrove/application`) | 4096 | the kernel's per-call maximum (`packages/kernel/src/world.ts`) | not reached: at most 646 events per advance |
+| `DUE_WORK_ADVANCE_BUDGET.maxEvents` (`@clockgrove/application`) | 4096 | the kernel's per-call maximum (`packages/kernel/src/world/limits.ts`) | not reached: at most 646 events per advance |
 | `DUE_WORK_ADVANCE_BUDGET.maxInputs` | 16 | Decision, from the keepers sweep | 64 keepers; 16 inputs took 350 to 363 ms, 64 held the partition lock about 2 s |
 | `CATCH_UP_BUDGET_MS` (`world-commands.ts`) | 1,000 | Decision: twice the worst inline catch-up (7 steps, 462 ms) | a scripted 600 ms step: refused after one; a step on memory counts no database wait |
 | `CATCH_UP_BEHIND_MS` (`world-commands.ts`) | 60,000 | Decision: half the shortest storm sleep | due work a minute late starts a catch-up Workflow |

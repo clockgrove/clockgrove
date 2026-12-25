@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: Over /mcp a private game's character answers from what it perceived and remembers it
+//   across a restart, never sends a fact only the player saw, and answers the pack's line with
+//   models off, a failed call or a spent cap; each answer is journaled and scores nothing.
+
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";

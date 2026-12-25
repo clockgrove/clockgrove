@@ -1,7 +1,7 @@
 // Test tiers (docs/runbooks/testing.md, "Test tiers"). Every test file is described once, with its
 // tier, the one claim it protects, its measured seconds and, above tier 0, why it is not tier 0:
 // in a header at the top of the file itself (TIER_HEADER), or, for files listed before headers
-// existed (issue 2092; #2046 moves them), in the test-tiers.json of its package or app, or in
+// existed (issue 2092), in the test-tiers.json its package may still have, or in
 // tests/test-tiers.json for the root tests. A header lets two changes each add a test without
 // touching a common file. No Vitest import: the Vitest configs, the per-file limit and
 // scripts/check-test-file-limit.mjs all load this module.
@@ -14,11 +14,23 @@ export const TIERS = [0, 1, 2];
 /** A test file, as the tier lists and scripts/check-test-file-limit.mjs count them. */
 export const TEST_FILE = /\.test\.[cm]?[jt]sx?$/u;
 
-/** The directory whose tier list holds `file` (absolute): its nearest ancestor with a list. */
-export function tierListDirectory(file) {
+const PACKAGE_PARENTS = ["packages", "apps", "templates"];
+/** Whether `directory` holds tier entries: it has a tier list, or is a package of `checkout`. */
+function holdsTiers(directory, checkout = root) {
+  if (existsSync(path.join(directory, TIER_LIST))) return true;
+  const parent = path.dirname(directory);
+  return (
+    path.dirname(parent) === checkout &&
+    PACKAGE_PARENTS.includes(path.basename(parent)) &&
+    existsSync(path.join(directory, "package.json"))
+  );
+}
+
+/** The directory `file` (absolute) has its tier entry in: its nearest ancestor that holds tiers. */
+export function tierListDirectory(file, checkout = root) {
   for (let directory = path.dirname(file); ; directory = path.dirname(directory)) {
-    if (existsSync(path.join(directory, TIER_LIST))) return directory;
-    if (directory === root || directory === path.dirname(directory)) return undefined;
+    if (holdsTiers(directory, checkout)) return directory;
+    if (directory === checkout || directory === path.dirname(directory)) return undefined;
   }
 }
 
@@ -87,14 +99,14 @@ export function parseTierHeader(text) {
 }
 
 const SKIPPED = new Set(["node_modules", "dist", "coverage"]);
-/** Test files under `directory` whose nearest tier list directory is `directory`, as absolute paths. */
+/** Test files under `directory` that no nearer directory's tiers cover, as absolute paths. */
 function ownTestFiles(directory) {
   const files = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const full = path.join(directory, entry.name);
     if (entry.isDirectory()) {
       if (entry.name.startsWith(".") || SKIPPED.has(entry.name)) continue;
-      if (existsSync(path.join(full, TIER_LIST))) continue;
+      if (holdsTiers(full)) continue;
       files.push(...ownTestFiles(full));
     } else if (entry.isFile() && TEST_FILE.test(entry.name)) files.push(full);
   }
@@ -113,9 +125,10 @@ export function readListedTiers(directory) {
 
 const lists = new Map();
 /**
- * The tier entries of `directory`: its test-tiers.json and the header of each test file under it
- * that no nearer list covers, `{ [path relative to it]: { tier, claim, seconds, reason? } }`. A
- * file both list and header describe (which `pnpm check` refuses) keeps its list entry.
+ * The tier entries of `directory`: its test-tiers.json, if any, and the header of each test file
+ * under it that no nearer directory's tiers cover, `{ [path relative to it]: { tier, claim,
+ * seconds, reason? } }`. A file both list and header describe (which `pnpm check` refuses) keeps
+ * its list entry.
  */
 export function readTierList(directory) {
   if (!lists.has(directory)) {
@@ -152,7 +165,7 @@ export function selectedTiers(environment = process.env) {
 }
 
 /**
- * The listed files a Vitest config rooted at `configRoot` leaves out: those of every list in
+ * The files a Vitest config rooted at `configRoot` leaves out: those with an entry in
  * `directories` (the config's own root by default) whose tier the run does not select, relative to
  * `configRoot`. A run that names test files on its command line leaves out nothing, so one file of
  * any tier still runs on its own.
@@ -236,15 +249,14 @@ export function tierBudgetProblems(entries, budgets) {
   return problems;
 }
 
-/** The directories holding a tier list: each package, app and template, and tests/. */
+/** The directories holding tier entries: each package, app and template, and tests/. */
 export function tierListDirectories() {
-  return ["packages", "apps", "templates"]
-    .filter((parent) => existsSync(path.join(root, parent)))
+  return PACKAGE_PARENTS.filter((parent) => existsSync(path.join(root, parent)))
     .flatMap((parent) =>
       readdirSync(path.join(root, parent), { withFileTypes: true })
         .filter((entry) => entry.isDirectory())
         .map((entry) => path.join(root, parent, entry.name)),
     )
     .concat(path.join(root, "tests"))
-    .filter((directory) => existsSync(path.join(directory, TIER_LIST)));
+    .filter((directory) => holdsTiers(directory));
 }

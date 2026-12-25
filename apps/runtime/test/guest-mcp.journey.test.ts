@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 3.3
+// test-claim: An MCP client with no token plays a world's cave through start_game, look and act on
+//   both protocol versions to a win at 3 of 3, never challenged, guests kept apart, owner tools
+//   still refused; a shared guest's unanswered command keeps its identity for shared_retry and its
+//   outcome survives a failed observation
+
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";

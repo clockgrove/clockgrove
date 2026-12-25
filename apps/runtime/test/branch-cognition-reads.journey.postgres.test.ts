@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 18
+// test-claim: Public cognitive readers and live decisions isolate branch-private cognition
+
 import * as app from "@clockgrove/application";
 import * as contracts from "@clockgrove/contracts";
 import * as kernel from "@clockgrove/kernel";

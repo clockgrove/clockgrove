@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 20
+// test-claim: Wickerfold guests who claim, trade with each other and with a grower, and read their
+//   plot, read no name or report line holding an id when the visitor policy leaves the plot's
+//   things, their own holder and the grower unlisted.
+
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

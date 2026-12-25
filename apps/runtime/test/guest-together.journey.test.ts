@@ -1,3 +1,12 @@
+// test-tier: 0
+// test-seconds: 7
+// test-claim: Two guests play the cave over /mcp: they part, one lights the lantern by the hum
+//   three places away, the other hears it stop in her feed, both win, their recaps differ as their
+//   perceptions did, and a reopened Worker replays both. Three guests meet in the lighthouse: each
+//   sees the others by name and handle, speech is heard only in its place, a whisper's words reach
+//   only its recipient, a gift moves the hammer between them, and no answer names another guest's
+//   id or token subject.
+
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";

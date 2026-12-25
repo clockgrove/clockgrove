@@ -1,9 +1,11 @@
 export { validateWorldBehaviorPack, type WorldBehaviorPack } from "@clockgrove/domain";
+// Persistence reads visits without a dependency on the kernel.
 export {
   canonicalBytes,
   compileSkillPolicy,
   distillDecisionChoices,
   evaluateCompiledPolicy,
+  placeAfter,
   usesVisitorSenses,
 } from "@clockgrove/kernel";
 export * from "./activations.js";
@@ -77,17 +79,22 @@ export * from "./snapshots.js";
 export * from "./timeline-branches.js";
 export * from "./timeline-clock.js";
 export * from "./timeline-forks.js";
-export * from "./visitor-bring.js";
-export * from "./visitor-command.js";
+export * from "./visitor/events.js";
+export * from "./visitor/families.js";
 export {
   publicVisitorInventory,
   replayMobility,
   type VisitorHoldings,
-  visitorPossession,
-} from "./visitor-mobility.js";
-export * from "./visitor-referee.js";
-export * from "./visitor-senses.js";
-export { replayRecordedUse, type VisitorUsePayload } from "./visitor-use.js";
+} from "./visitor/mobility.js";
+export { MEDIA_ITEM_ID } from "./visitor/reading.js";
+export * from "./visitor/senses.js";
+export {
+  characterPresent,
+  decodeVisitorTransition,
+  foldVisitorTransition,
+  witnessedVisit,
+} from "./visitor/transitions.js";
+export * from "./visitor-command.js";
 export * from "./wake-triage.js";
 export * from "./wake-triage-cases.js";
 export * from "./world-birth.js";

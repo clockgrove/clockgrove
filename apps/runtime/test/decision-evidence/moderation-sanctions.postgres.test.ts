@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: Applies only the world operator's journaled, reversible sanctions on the ladder
+//   (probing steps up, suspension after review, a stated minor decided by a person, legal report
+//   for child exploitation, none for self-harm) and refuses the principal's next turn
+
 import { createHash } from "node:crypto";
 import {
   MODERATION_CATEGORY_CODES,

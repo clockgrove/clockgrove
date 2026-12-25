@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: Owner metrics record queued commands, late alarms continued by catch-up, catch-up
+//   steps and rehydration, and a running place's due work from its acts and alarm steps on its
+//   memory, read once, with an act that arrives during an alarm's or catch-up's write in the next
+//   batch
+
 import type { RuntimeMetricPoint } from "@clockgrove/application";
 import { describe, expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";

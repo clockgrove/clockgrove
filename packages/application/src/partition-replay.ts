@@ -1,15 +1,7 @@
 import { DomainValidationError, replayWorldEvents, type WorldState } from "@clockgrove/domain";
 
 import { decodeCanonicalNode } from "./canonical-node.js";
-import {
-  VISITOR_BROUGHT,
-  VISITOR_COMMONS,
-  VISITOR_MOBILITY,
-  VISITOR_REFEREE,
-  VISITOR_USE,
-  VISITOR_WITHDRAWN,
-  WORLD_KERNEL_EVENT_TYPES,
-} from "./event-registry.js";
+import { WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
 import type {
   JournalRangeReader,
   PartitionScope,
@@ -21,11 +13,7 @@ import { plainValue, worldStateHash, worldStateHashMatches } from "./partition-s
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { CommittedPartitionState, PartitionSnapshotPorts, SnapshotRef } from "./snapshots.js";
 import { isSnapshotCompatible, loadPartitionSnapshot, snapshotCompatibility } from "./snapshots.js";
-import { replayBrought, replayWithdrawn } from "./visitor-bring.js";
-import { replayCommons } from "./visitor-command.js";
-import { replayMobility } from "./visitor-mobility.js";
-import { replayRecordedReferee, type VisitorRefereePayload } from "./visitor-referee.js";
-import { replayRecordedUse } from "./visitor-use.js";
+import { changesWorld, replayVisitorEvent } from "./visitor/registered.js";
 import type { DecodeResource } from "./world-birth.js";
 import { reconstructBirthState, reconstructSeedProjectionHash } from "./world-birth.js";
 import type { WorldPartitionScope } from "./world-command.js";
@@ -151,16 +139,7 @@ export async function replayPartition(
     let first = 0;
     for (let cursor = 0; cursor <= page.length; cursor++) {
       const visitor = page[cursor];
-      if (
-        visitor &&
-        visitor.type !== VISITOR_MOBILITY &&
-        visitor.type !== VISITOR_COMMONS &&
-        visitor.type !== VISITOR_BROUGHT &&
-        visitor.type !== VISITOR_WITHDRAWN &&
-        visitor.type !== VISITOR_USE &&
-        visitor.type !== VISITOR_REFEREE
-      )
-        continue;
+      if (visitor && !changesWorld(visitor.type)) continue;
       const kernelEvents = page
         .slice(first, cursor)
         .filter((event) => event.payload !== undefined && KERNEL_EVENT_TYPES.has(event.type))
@@ -178,14 +157,7 @@ export async function replayPartition(
       }
       eventsApplied += kernelEvents.length;
       if (visitor) {
-        if (visitor.type === VISITOR_REFEREE)
-          state = replayRecordedReferee(state, (visitor.payload as VisitorRefereePayload).effect);
-        else if (visitor.type === VISITOR_USE) state = replayRecordedUse(state, visitor.payload);
-        else if (visitor.type === VISITOR_COMMONS) state = replayCommons(state, visitor.payload);
-        else if (visitor.type === VISITOR_BROUGHT) state = replayBrought(state, visitor.payload);
-        else if (visitor.type === VISITOR_WITHDRAWN)
-          state = replayWithdrawn(state, visitor.payload);
-        else state = replayMobility(state, visitor.payload);
+        state = replayVisitorEvent(state, visitor.type, visitor.payload);
         eventsApplied++;
       }
       first = cursor + 1;

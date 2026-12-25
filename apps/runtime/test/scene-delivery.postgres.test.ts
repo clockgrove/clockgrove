@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 47.5
+// test-claim: Scene delivery to sockets is bounded and recovers after the owner restarts
+// test-reason: Nightly: a stack claim over tier 1 room; tier 1 (10 min serial) cannot hold it
+//   beside the real-stack journeys.
+
 import { createHash } from "node:crypto";
 import {
   CONNECTION_TICKET_ROUTE,

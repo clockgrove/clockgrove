@@ -1,3 +1,9 @@
+// test-tier: 1
+// test-seconds: 23.1
+// test-claim: Each cognitive actor in an event's audience gets exactly one perception of it
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { readFile, writeFile } from "node:fs/promises";
 import {
   beliefPolicyOf,

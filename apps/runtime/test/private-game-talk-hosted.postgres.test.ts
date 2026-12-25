@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 5
+// test-claim: A hosted world's private-game character answers talk through the world's gateway,
+//   usage-admitted and settled as the world's system principal, never sending a fact only the
+//   player saw; models off, a failed call and a spent world budget answer the pack's line, play
+//   goes on and each answer is journaled.
+
 // Issue 1925: a hosted world's character answers talk through the world's gateway, each call
 // usage-admitted and settled in the world's PostgreSQL as the world's system principal. Models off,
 // a spent budget and a failed call answer the pack's line, and play goes on.

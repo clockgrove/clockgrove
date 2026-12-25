@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 8
+// test-claim: Promotion refuses preview installation and model credential references and preview
+//   approvals with denial audits before live writes or provider I/O; credential-free promotion
+//   commits.
+
 import { createHash } from "node:crypto";
 import { McpCredentialVault, type McpSealedCredential } from "@clockgrove/application";
 import { PostgreSqlEffectApprovals } from "@clockgrove/persistence";

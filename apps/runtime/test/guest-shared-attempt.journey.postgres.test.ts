@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 4.8
+// test-claim: A shared guest's attempt commits the referee's mark or no-effect ruling and is
+//   refused when the referee is over budget, unavailable or returns an invalid target
+
 import { expect, it } from "vitest";
 import { disclosure, gold, guestWorlds, mark, scratch } from "./guest-shared-world.js";
 

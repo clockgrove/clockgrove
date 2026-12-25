@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: Validates durable policy proposal authorization, exact action, actor, retry identity
+//   and private decision writer
+
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {

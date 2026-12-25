@@ -6,30 +6,14 @@ import {
 } from "@clockgrove/contracts";
 import { compareUtf16 } from "@clockgrove/domain";
 import { worldRegistryIdentity } from "@clockgrove/kernel";
+import { VISITOR_HEARING, VISITOR_SENSE } from "./visitor/events.js";
+import { VISITOR_EVENT_TYPES } from "./visitor/registered.js";
 
 export const WORLD_GENESIS_CREATED = "WorldGenesisCreated";
 export const WORLD_SEED_COMMAND_APPLIED = "WorldSeedCommandApplied";
 export const WORLD_PROJECTION_VERIFIED = "WorldProjectionVerified";
 export const WORLD_READY = "WorldReady";
 export const CLOCK_POLICY_CHANGED = "ClockPolicyChanged";
-export const VISITOR_SENSE = "visitor.sense";
-export const VISITOR_HEARING = "visitor.hearing";
-export const VISITOR_REFEREE = "visitor.referee";
-export const VISITOR_USE = "visitor.use";
-export const VISITOR_PLAY = "visitor.play";
-export const VISITOR_MEDIA = "visitor.media";
-export const VISITOR_MOBILITY = "visitor.mobility";
-/** The command that brings a desk-passed photo or recording into the world, and its event. */
-export const VISITOR_BRING = "visitor.bring";
-export const VISITOR_BROUGHT = "visitor.brought";
-/** The command that takes a deleted photo or recording out of the world, and its event. */
-export const VISITOR_WITHDRAW = "visitor.withdraw";
-export const VISITOR_WITHDRAWN = "visitor.withdrawn";
-export const VISITOR_COMMONS = "visitor.commons";
-/** A resident's spoken answer to a visitor; only the runtime's guest talk route builds one. */
-export const VISITOR_ANSWER = "visitor.answer";
-export const VISITOR_SPEECH = "VisitorSpeech";
-export const VISITOR_TRANSITION = "VisitorTransition";
 export const RULE_CONTROL_CHANGED = "RuleControlChanged";
 export const RUNTIME_NO_OP_ACCEPTED = "RuntimeNoOpAccepted";
 export const DECISION_SHADOW_RECORDED = "DecisionShadowRecorded";
@@ -63,17 +47,7 @@ export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry([
     "ModerationShadowRecorded",
     CLOCK_POLICY_CHANGED,
     RULE_CONTROL_CHANGED,
-    VISITOR_SENSE,
-    VISITOR_HEARING,
-    VISITOR_COMMONS,
-    VISITOR_MOBILITY,
-    VISITOR_BROUGHT,
-    VISITOR_WITHDRAWN,
-    VISITOR_REFEREE,
-    VISITOR_USE,
-    VISITOR_MEDIA,
-    VISITOR_SPEECH,
-    VISITOR_TRANSITION,
+    ...VISITOR_EVENT_TYPES,
     ...WORLD_KERNEL_EVENT_TYPES,
   ].map((type) => ({ type, schemaVersion: 2 })),
   ...COGNITIVE_EVENT_TYPES.map((type) => ({

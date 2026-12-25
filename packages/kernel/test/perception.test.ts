@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: The audience resolver covers every reason and refusal code the perception contract
+//   names
+
 import { describe, expect, it } from "vitest";
 import { perceptionEvidence } from "./perception.scenario.js";
 import { perceptionEvidenceProblems } from "./spatial-evidence.js";

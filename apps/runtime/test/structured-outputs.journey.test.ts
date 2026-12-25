@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Every structured-output schema the runtime sends names a type in each subschema and
+//   closes each object
+
 import { z } from "@clockgrove/model-gateway";
 import { expect, it } from "vitest";
 import { openSchemaPaths, STRUCTURED_OUTPUTS } from "./structured-outputs.js";

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 5
+// test-claim: World-wide summary interval waits for older transactions before advancing its
+//   checkpoint.
+
 import { decodeForkRequest, executeWorldCommand } from "@clockgrove/application";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { simulationTimeMs } from "@clockgrove/kernel";

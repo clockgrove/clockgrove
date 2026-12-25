@@ -1,0 +1,104 @@
+import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
+import type { VisitorFamily } from "../family.js";
+import {
+  discovered,
+  remembersPassage,
+  type VisitorSenseFact,
+  type VisitorSenses,
+} from "../knowledge.js";
+import { lighting } from "../light.js";
+import type { VisitorMap } from "../map.js";
+import type { MobilityState } from "../possessions.js";
+import {
+  conditionDenial,
+  type Here,
+  resolveVisitorTarget,
+  unknown,
+  visitorDiscoveryCandidates,
+} from "../reach.js";
+import { nameReading, visitorHandle, visitorItemById } from "../things.js";
+
+export function replayVisitorSense(senses: VisitorSenses, fact: VisitorSenseFact): VisitorSenses {
+  const visitor = { senses, personaId: fact.personaId };
+  switch (fact.kind) {
+    case "moved":
+      return remembersPassage(visitor, fact.fromSpaceId, fact.spaceId, fact.exit)
+        ? senses
+        : { ...senses, crossings: [...senses.crossings, fact] };
+    case "discovered":
+      return discovered(visitor, fact.objectId)
+        ? senses
+        : { ...senses, discoveries: [...senses.discoveries, fact] };
+    case "light-changed": {
+      if (senses.burning.includes(fact.objectId) === fact.burning) return senses;
+      return {
+        ...senses,
+        burning: fact.burning
+          ? [...senses.burning, fact.objectId]
+          : senses.burning.filter((id) => id !== fact.objectId),
+      };
+    }
+  }
+}
+
+type SensoryAction =
+  | { readonly kind: "listen" | "touch" }
+  | { readonly kind: "light" | "extinguish"; readonly target: string };
+
+export function decideVisitorSense(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  action: SensoryAction,
+) {
+  const { personaId, spaceId, senses } = visitor;
+  const facts: VisitorSenseFact[] = [];
+  const found: { id: ObjectId; name: string; proper?: true; article?: string }[] = [];
+  if ("target" in action) {
+    const resolved = resolveVisitorTarget(policy, current, visitor, action.target);
+    if (!resolved.ok) return resolved;
+    const { objectId } = resolved;
+    if (
+      current.state.entities.find((entity) => entity.objectId === objectId)?.containment
+        ?.containerId
+    )
+      return unknown;
+    if (!visitorItemById(policy, objectId)?.light)
+      return { ok: false, code: "not-light", reason: "That is not a light source." } as const;
+    const burning = action.kind === "light";
+    if (senses.burning.includes(objectId) !== burning)
+      facts.push({ kind: "light-changed", personaId, objectId, burning });
+  } else {
+    const candidates = visitorDiscoveryCandidates(policy, current, visitor);
+    if (!candidates) return unknown;
+    const applicable = candidates.filter(({ item, rule }) =>
+      rule?.actions ? rule.actions.includes(action.kind) : item.discoverBy === action.kind,
+    );
+    if (!applicable.length) {
+      const refusal = candidates.find(({ rule }) => rule)?.rule;
+      if (refusal) return { ok: false, code: "state-condition", reason: refusal.reason } as const;
+    }
+    const light = lighting(policy, current.state, senses);
+    for (const { item, fact, rule } of applicable) {
+      if (rule) {
+        const denial = conditionDenial(policy, current.state, spaceId, light, rule, action.kind);
+        if (denial) return denial;
+      }
+      facts.push(fact);
+      found.push({
+        id: decodeOpaqueId(visitorHandle(policy, item), "ObjectId"),
+        name: item.name,
+        ...nameReading(item),
+      });
+    }
+  }
+  return { ok: true, facts, found } as const;
+}
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    sensing: true;
+  }
+}
+
+export const sensingFamily: VisitorFamily<"sensing"> = { id: "sensing" };

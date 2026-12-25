@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 4.6
+// test-claim: A private game's outcome events reach only its own player without touching its
+//   activity, end with the game and replay from a cursor up to the win after a restart
+
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";

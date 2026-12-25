@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 2.5
+// test-claim: A shared guest's perception read reports speech from before the partition moved a
+//   scene feed's replay window and more, where a cursor read reports a gap, and a guest in the dark
+//   hears a phrased event's place as look shows it, never by name
+
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";

@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 8.6
+// test-claim: Keeper's unbacked offer and every ungranted command proposal are refused through the
+//   ordinary Journal
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";

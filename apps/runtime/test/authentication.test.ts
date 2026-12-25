@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Account relinking, revoked participation and unauthenticated or claimed identities
+//   are all refused, and a database-refused Settings mute read is logged as denied
+
 import { InMemoryRuntimeLogger } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { ActorMuteRefusedError, ActorMuteTargetNotFoundError } from "@clockgrove/persistence";

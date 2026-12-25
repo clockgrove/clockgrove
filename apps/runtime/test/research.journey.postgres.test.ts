@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 16
+// test-claim: Research resumes at both tool boundaries, replays recorded answers and visibly bounds
+//   the loop
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { ACTOR, CAPABILITY, seedResearch, withResearchFixture } from "./research-node-fixture.js";

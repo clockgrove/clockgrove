@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 0.3
+// test-claim: A visitor reads, works out, teaches, learns and rests through the client contract and
+//   the act route, and the hosted answer carries their know-how with its cause and their tiredness;
+//   they shove and hush a character there as the look offers
+
 import { createPrivateGameWorld } from "@clockgrove/simulator";
 import { expect, it } from "vitest";
 import {

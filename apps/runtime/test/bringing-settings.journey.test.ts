@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: A Settings read reports the installed pack's bringing rules lowered, never raised, by
+//   the deployment cap, and omits them when the pack declares none
+
 // Issue 1927: a world pack says what visitors may bring, the deployment's cap can only lower it,
 // and the Settings read reports the result. A real `RuntimeWorker` reads the installed fixture
 // pack's policies through the production `bringingOf`.

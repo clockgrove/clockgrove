@@ -1,3 +1,9 @@
+// test-tier: 1
+// test-seconds: 5.9
+// test-claim: A day of heartbeats rotates wake sessions and leaves the person free to talk
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { decodeConversationList, decodeConversationSession } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { truthOf } from "./world-fixture.js";

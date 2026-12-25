@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Reproduces the pinned format v1 bytes and decodes them to the recorded state hash
+
 import { readFile } from "node:fs/promises";
 import type { WorldState } from "@clockgrove/domain";
 import type { ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";

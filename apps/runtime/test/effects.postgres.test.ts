@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.6
+// test-claim: Claims once, preserves encrypted replay and unknown cost, and reconciles crash
+//   boundaries without resend
+
 import { expect, it } from "vitest";
 import { PostgreSqlEffects } from "../../../packages/persistence/src/postgres-effects.js";
 import {

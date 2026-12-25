@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.5
+// test-claim: A guest's MCP client is told the instructions, tools, schemas, descriptions and
+//   events main told it, byte for byte and in the same order, on both protocol versions
+
 import { readFile } from "node:fs/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";

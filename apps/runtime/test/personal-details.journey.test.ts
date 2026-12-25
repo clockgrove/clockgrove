@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: Heard text waits for the personal-details judge, asks once among invited players, is
+//   refused in an open space or for a password or id, and a correction ticket from its own sender
+//   lets it through
+
 // Issue 1889: heard text waits for the personal-details judge at the runtime's doors; text only its
 // sender sees does not. Through the runtime's HTTP surface with a scripted judge.
 

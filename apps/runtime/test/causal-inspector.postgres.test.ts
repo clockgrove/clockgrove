@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2.1
+// test-claim: A command's causal chain is walked, verified by replay, and hidden by tenant and
+//   privacy ceiling
+
 import {
   advanceDueWork,
   createPartitionSnapshot,

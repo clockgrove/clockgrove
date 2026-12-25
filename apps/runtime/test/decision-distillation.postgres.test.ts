@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 26
+// test-claim: Scoped recorded choices support a governed policy that skips a model on a matching
+//   wake and returns a changed feature to cognition.
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { openConsolidation } from "@clockgrove/application";
 import {
   type DistillationDecisionChoice,

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 3
+// test-claim: A Wickerfold guest discovers only the open plots the visitor policy shows, and a plot
+//   harvest replays at the time it was decided.
+
 import path from "node:path";
 import { recordedVisitorFact, replayCommons } from "@clockgrove/application";
 import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";

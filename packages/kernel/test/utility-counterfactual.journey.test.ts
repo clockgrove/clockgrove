@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Replays exact captured utility scoring before one need replacement and refuses
+//   mismatches without effects
+
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { DecisionTrace } from "@clockgrove/domain";
 import { expect, it } from "vitest";

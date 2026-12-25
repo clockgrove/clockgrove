@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Relationship revisions build familiarity from presence up to a cap, and policy
+//   breaches are refused at their path
+
 import {
   COGNITIVE_PRIVACY_CLASS,
   type CognitiveEventDraft,

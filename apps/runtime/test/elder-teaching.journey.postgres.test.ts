@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 34
+// test-claim: Real actor Talk commands produce the witnessed lesson, rainy choice and firsthand
+//   revision in the elder-teaches-young scenario
+// test-reason: The four enrolled age-cohort plans each provision a PostgreSQL world and replay
+//   their ordinary Talk and movement commands.
+
 import { expect, it } from "vitest";
 import {
   isNativeWorldOwnerChild,

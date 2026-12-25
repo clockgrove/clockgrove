@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 3
+// test-claim: Talk recalls only the recording words, visitor acts and visitor speech a character
+//   itself perceived, budgeted by the recalled text
+
 import { assembleContext, estimateTokens, memoryKey } from "@clockgrove/application";
 import { type ActorDisclosure, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { PostgreSqlActorDocuments, withClientTransaction } from "@clockgrove/persistence";

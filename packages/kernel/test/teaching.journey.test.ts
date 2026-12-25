@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Ordinary command validation and directed trust govern a private Tell belief and any
+//   later transmission
+
 import {
   decodeEpisodeRecorded,
   type ObjectId,

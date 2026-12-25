@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 24.2
+// test-claim: A funded preview talks through the fake channel with its scripted model and audits
+//   the unopened live provider binding; a live fixture turn still succeeds
+
 import {
   type ContextInspection,
   decodeBrowserScope,

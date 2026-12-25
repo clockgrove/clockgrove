@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 1.6
+// test-claim: Authorizes durable living-hall observations, redacts failures and logs reads without
+//   commands
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { CAPABILITY_REGISTRY, InMemoryRuntimeLogger } from "@clockgrove/application";
 import { type ConversationSession, decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
