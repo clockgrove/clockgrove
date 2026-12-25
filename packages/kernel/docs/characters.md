@@ -54,7 +54,7 @@ Clients cannot submit `character` commands.
 
 ## Exchanges
 
-A character stays while a player talks with it. An exchange is world state (`WorldState.exchanges`):
+A character stays while a [player](../../../docs/world-and-play.md#player) talks with it. An exchange is world state (`WorldState.exchanges`):
 
 - It opens when the character hears words said to it (`visitor.say` with `actorId`, or
   [guest talk](../../../docs/protocols/guest-talk.md)), or answers the player. The character stops walking.

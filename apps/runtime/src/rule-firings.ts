@@ -300,18 +300,21 @@ export async function recordCommittedRuleFirings(
   if (covered >= to && emptyChunk === undefined) return { continue: false };
 
   // The installed pack's rules (its content hash is the replay's); a pack without rules has no rows.
-  const installed = await new PostgreSqlWorldOwnerReader(client)
-    .installedResources(authorization, { tenantId, worldId, timelineId } as never, "rules")
-    .catch((error: unknown) => {
-      if (error instanceof JournalRouteNotFoundError) return undefined;
-      throw error;
-    });
+  const installedOf = (kind: "rules" | "policies") =>
+    new PostgreSqlWorldOwnerReader(client)
+      .installedResources(authorization, { tenantId, worldId, timelineId } as never, kind)
+      .catch((error: unknown) => {
+        if (error instanceof JournalRouteNotFoundError) return undefined;
+        throw error;
+      });
+  const installed = await installedOf("rules");
   const packRules = (installed?.resources ?? []).map((resource) =>
     decodeResource(resource.content, resource.path),
   ) as DeclaredRule[];
-  // Whether a character's rules wait on what it perceives: only then are perceptions worked out here,
-  // and the words of a room read, for whoever may answer them.
-  const answers = packRules.some(({ trigger }) => trigger.kind === "perception");
+  const answersPerception = ({ trigger }: DeclaredRule) => trigger.kind === "perception";
+  // Whether a character's rules may wait on what it perceives: only then are perceptions worked out
+  // here, and the words of a room read, for whoever may answer them.
+  const answers = hasAuthoredRules || packRules.some(answersPerception);
 
   // The next command's events: the run of events after the cursor that share its command ID.
   const events = new PostgreSqlRuleReplayReader(client, authorization, scope.worldId, answers);
@@ -391,16 +394,13 @@ export async function recordCommittedRuleFirings(
         decodeCanonicalNode((source.payload as { kernelEvent: never }).kernelEvent),
       ) as WorldEvent & { readonly eventId: string },
     }));
-  const perception = !answers
-    ? undefined
-    : (reached(covered, packHash)?.perception ??
-      installedPerceptionPolicy(
-        await new PostgreSqlWorldOwnerReader(client).installedResources(
-          authorization,
-          { tenantId, worldId, timelineId } as never,
-          "policies",
-        ),
-      ));
+  const policies =
+    rules.some(answersPerception) && reached(covered, packHash)?.perception === undefined
+      ? await installedOf("policies")
+      : undefined;
+  const perception = rules.some(answersPerception)
+    ? (reached(covered, packHash)?.perception ?? (policies && installedPerceptionPolicy(policies)))
+    : undefined;
   if (
     packHash === undefined ||
     rules.length === 0 ||
