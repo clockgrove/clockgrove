@@ -101,6 +101,8 @@ export async function startWorld(
   extra: {
     policy?: Record<string, unknown> | ((policy: VisitorPolicy) => Record<string, unknown>);
     dayLengthMs?: bigint;
+    /** The pack's plain facts, sorted by subject and fact. */
+    facts?: readonly object[];
     /** The things that come in amounts, by archetype. */
     stacks?: Parameters<typeof comeInAmounts>[1];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
@@ -119,7 +121,8 @@ export async function startWorld(
       ...(typeof extra.policy === "function" ? extra.policy(policy) : extra.policy),
     }));
     const { manifest, resources } = source;
-    const { dayLengthMs, stacks } = extra;
+    const { dayLengthMs, facts, stacks } = extra;
+    if (facts) manifest.facts = facts;
     if (stacks) await comeInAmounts(source, stacks);
     if (dayLengthMs !== undefined) {
       const path = "policies/behavior.json";

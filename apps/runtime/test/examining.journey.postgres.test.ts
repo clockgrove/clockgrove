@@ -1,0 +1,226 @@
+// test-tier: 1
+// test-seconds: 45
+// test-claim: Looking closely tells the same plain facts of a thing in a town and in a private world
+//  of its pack, by sense, know-how and state alone, and whoever sees the player sees them look.
+// test-reason: One answer crosses the pack's installed facts, two worlds' databases and the guest's tools.
+import { expect, it } from "vitest";
+import { decodeVisitorReceipt, visitorRequest } from "../../../packages/client/src/index.js";
+import { guestScope, guestWorlds, journalOf, poster, visitor } from "./guest-shared-world.js";
+
+const fact = (subject: string, name: string, value: unknown, secret?: true) => ({
+  subject,
+  fact: name,
+  status: "confirmed",
+  value,
+  ...(secret && { secret }),
+});
+const FACTS = [
+  fact("beacon.axe-01", "condition", "newly ground"),
+  fact("beacon.axe-01", "mass", 1800),
+  fact("beacon.axe-01", "material", "ash and iron"),
+  fact("beacon.axe-01", "script", "harbour hand"),
+  fact("beacon.axe-01", "writing", "Property of the light"),
+  fact("beacon.chair", "condition", "hollow", true),
+  fact("beacon.chair", "script", "old runes"),
+  fact("beacon.chair", "writing", "The stair is false"),
+  fact("beacon.chest", "restsOn", "a false floor", true),
+  fact("beacon.desk", "condition", "freshly planed"),
+  fact("visitor", "reads", ["harbour hand"]),
+  fact("visitor", "senses", ["sight", "touch"]),
+];
+const BOTH = ["sight", "touch"];
+const learned = (name: string, words: string, senses = BOTH) =>
+  expect.objectContaining({ fact: name, senses, words });
+const HEFT = learned("mass", "It has some weight to it.", ["touch"]);
+const DESK = "A chart desk bolted to the floor. It is made of wood.";
+const UNKNOWN = {
+  status: "refused",
+  code: "unknown-target",
+  reason: "Try listening or feeling around here.",
+};
+const WORDS = "What is that desk made of?";
+
+const lighthouse = async (onTestFinished: Parameters<typeof guestWorlds>[0]) =>
+  (await guestWorlds(onTestFinished))("facts", true, undefined, {
+    facts: FACTS,
+    policy: ({ spaces }) => ({
+      spaces: spaces.map((room) => (room.id === "beacon.gallery" ? { ...room, dark: true } : room)),
+    }),
+    refereeScript: {
+      [WORDS]: { kind: "act", act: { kind: "examine" }, answers: { first: "5" } },
+    },
+  });
+type Guest = { readonly token: string; readonly personaId: string };
+
+it("tells the same plain facts in a town and in a private world of its pack", {
+  timeout: 240_000,
+}, async ({ onTestFinished }) => {
+  const { call } = await lighthouse(onTestFinished);
+  /** The same examinations and changes in one world, and what `other` is told after them. */
+  const play = async (one: Guest, other: Guest) => {
+    const act = async ({ token }: Guest, name: string, args: object) =>
+      (await call(name, { token, ...args })).value.outcome;
+    const examine = async (who: Guest, target: string) => {
+      const { status, code, reason, examined } = await act(who, "shared_examine", { target });
+      return examined ?? { status, code, reason };
+    };
+    const lit = [];
+    for (const target of ["beacon.axe-01", "Chair", "beacon.chest", "beacon.desk"])
+      lit.push(await examine(one, target));
+    await act(one, "shared_use", {
+      toolId: "beacon.hammer",
+      targetId: "beacon.desk",
+      use: "strike",
+    });
+    const marked = [await examine(one, "beacon.desk"), await examine(other, "beacon.desk")];
+    await act(one, "shared_carry", { act: "pickup", thingId: "beacon.axe-01" });
+    await act(one, "shared_go", { exit: "north" });
+    const inHand = await examine(one, "beacon.axe-01");
+    await act(one, "shared_carry", { act: "drop", thingId: "beacon.axe-01" });
+    const lost = [await examine(one, "beacon.axe-01"), await examine(one, "beacon.no-such")];
+    return { lit, marked, inHand, lost };
+  };
+  const join = async (args = {}) => (await call("shared_join", args)).value as Guest;
+  const inTown = await play(await join(), await join());
+
+  const axe = {
+    targetId: "beacon.axe-01",
+    name: "Axe",
+    text: "A sharp axe with a red head. It has some weight to it. It is made of ash and iron. It is newly ground. It reads: “Property of the light”",
+    facts: [
+      HEFT,
+      learned("material", "It is made of ash and iron."),
+      learned("condition", "It is newly ground."),
+      learned("writing", "It reads: “Property of the light”", ["sight"]),
+    ],
+  };
+  const marked = {
+    targetId: "beacon.desk",
+    name: "Desk",
+    text: `${DESK} It bears a deep mark.`,
+    facts: [
+      learned("material", "It is made of wood."),
+      learned("condition", "It bears a deep mark."),
+    ],
+  };
+  expect(inTown).toEqual({
+    lit: [
+      axe,
+      // Its secret and the runes nobody here reads are in no part of the answer.
+      {
+        targetId: "beacon.chair",
+        name: "Chair",
+        text: "A high-backed oak chair. It is made of wood.",
+        facts: [learned("material", "It is made of wood.")],
+      },
+      // A thing with nothing but untold facts reads as one with none.
+      {
+        targetId: "beacon.chest",
+        name: "Chest",
+        text: "A sea chest with a hinged lid. You notice nothing more about it.",
+        facts: [],
+      },
+      {
+        targetId: "beacon.desk",
+        name: "Desk",
+        text: `${DESK} It is freshly planed.`,
+        facts: [
+          learned("material", "It is made of wood."),
+          learned("condition", "It is freshly planed."),
+        ],
+      },
+    ],
+    // What one player did to it is so for the next.
+    marked: [marked, marked],
+    inHand: {
+      targetId: "beacon.axe-01",
+      name: "Axe",
+      text: "It has some weight to it. It is made of ash and iron. It is newly ground.",
+      facts: [
+        HEFT,
+        learned("material", "It is made of ash and iron.", ["touch"]),
+        learned("condition", "It is newly ground.", ["touch"]),
+      ],
+    },
+    // In the dark a thing that lies there is refused as one that is not there.
+    lost: [UNKNOWN, UNKNOWN],
+  });
+
+  const mine = (await call("start_world", { entry: "invited" })).value;
+  const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+  expect(await play(mine, friend)).toEqual(inTown);
+});
+
+it("is seen by whoever could see the player, characters included, and takes no time", {
+  timeout: 240_000,
+}, async ({ onTestFinished }) => {
+  const running = await lighthouse(onTestFinished);
+  const { call, world } = running;
+  const join = async () => (await call("shared_join")).value as Guest;
+  const [looker, near, next] = [await join(), await join(), await join()];
+  await call("shared_go", { token: next.token, exit: "north" });
+  const { events, replays } = journalOf(running);
+  const post = poster(world.origin);
+  const scope = await guestScope(world.origin, looker.token);
+  const context = async () =>
+    (
+      await post("/v1/runtime/visitors/context", { version: 1, ...scope }, looker.token)
+    ).json() as Promise<Record<string, unknown>>;
+  const named = async (target: string) => {
+    const { body } = visitorRequest(scope as never, await context(), { kind: "examine", target });
+    return (await post("/v1/runtime/commands", body, looker.token)).json();
+  };
+  const saw = async ({ token }: Guest) =>
+    (await call("shared_wait", { token })).value.items.filter(
+      ({ category }: { category: string }) => category === "examine",
+    );
+  const { partitionRevision } = await context();
+  const before = (await events()).length;
+
+  const answer = await named("beacon.axe-01");
+  const receipt = decodeVisitorReceipt(answer);
+  expect(receipt.examined?.name).toBe("Axe");
+  const { outcome } = (await call("shared_attempt", { token: looker.token, text: WORDS })).value;
+  expect(outcome).toMatchObject({
+    status: "committed",
+    text: `You look closely at Desk. ${DESK} It is freshly planed.`,
+  });
+  // Neither moved the clock or the world, and who saw is kept from the one who looked.
+  expect(await context()).toMatchObject({ partitionRevision });
+  expect(decodeVisitorReceipt(await named("beacon.axe-01")).simulationTime).toBe(
+    receipt.simulationTime,
+  );
+  expect(JSON.stringify(answer)).not.toContain("beacon.master");
+  const seen = (thing: string) =>
+    expect.objectContaining({
+      text: `${visitor(looker.personaId).name} looks closely at ${thing}.`,
+      personId: looker.personaId,
+    });
+  expect(await saw(near)).toEqual([seen("Axe"), seen("Desk"), seen("Axe")]);
+  expect([await saw(next), await saw(looker)]).toEqual([[], []]);
+  const looks = async (from: number) =>
+    (await events()).slice(from).map(({ type, payload }) => ({ type, payload }));
+  const look = (objectId: string) => ({
+    type: "visitor.examined",
+    payload: {
+      objectId,
+      spaceId: "beacon.hall",
+      witnesses: expect.arrayContaining(["beacon.master"]),
+    },
+  });
+  expect(await looks(before)).toEqual(["beacon.axe-01", "beacon.desk", "beacon.axe-01"].map(look));
+
+  // Where it is dark nobody sees it, though they stand beside the player.
+  await call("shared_carry", { token: looker.token, act: "pickup", thingId: "beacon.axe-01" });
+  await call("shared_go", { token: looker.token, exit: "north" });
+  const count = (await events()).length;
+  await named("beacon.axe-01");
+  expect(await looks(count)).toEqual([
+    {
+      type: "visitor.examined",
+      payload: { objectId: "beacon.axe-01", spaceId: "beacon.gallery", witnesses: [] },
+    },
+  ]);
+  expect(await saw(next)).toEqual([]);
+  await replays();
+});
