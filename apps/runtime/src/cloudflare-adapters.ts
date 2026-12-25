@@ -1522,6 +1522,8 @@ export class SpaceDO extends OwnerAdapter {
 
   /** Whether a visitor's read must first live through the time this world rested (`liveThrough`). */
   private async rested(owner: PostgreSqlCommandOwner, scope: RuntimeScope): Promise<boolean> {
+    // A world still living through the time a player's act took is read once it has.
+    if (this.played !== undefined) return true;
     if (!this.mayHaveRested) return false;
     if ((await owner.unattended(scope)) === null) this.mayHaveRested = false;
     return this.mayHaveRested;
@@ -1541,6 +1543,15 @@ export class SpaceDO extends OwnerAdapter {
     return withTrace({ traceId, spanId }, () =>
       worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
         await this.assertAlarmRoute(scope);
+        const clock = await this.withOwner((owner) => owner.reader.clockOwner(scope));
+        if (clock?.policy.time === "play") {
+          // What an act left, perhaps before a restart, is lived through as the act's own time is.
+          this.restCheckAt = clockNow() + REST_CHECK_MS;
+          this.livePlayed(scope);
+          await this.lived();
+          this.mayHaveRested = false;
+          return null;
+        }
         await this.admit(requestEntry("resume", scope, context), scope, async () => {
           const generation = await this.claimAlarmGeneration(scope);
           this.restCheckAt = clockNow() + REST_CHECK_MS;
@@ -1558,10 +1569,13 @@ export class SpaceDO extends OwnerAdapter {
     );
   }
 
-  /** `rested`, for a visitor's read that PostgreSQL answers. */
+  /** Whether a visitor's read that PostgreSQL answers waits for `liveThrough` first. */
   async mayRest(scope: RuntimeScope): Promise<boolean> {
     await this.assertAlarmRoute(scope);
-    return this.mayHaveRested && this.withOwner((owner) => this.rested(owner, scope));
+    return (
+      this.played !== undefined ||
+      (this.mayHaveRested && this.withOwner((owner) => this.rested(owner, scope)))
+    );
   }
 
   async alarm(): Promise<void> {

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 50
 // test-claim: Where time moves with play, an accepted act and a try that fails take their lengths, refusals, looks and talk take none, a wait ends at its time or at what the pack marks as rousing, and the record alone gives the clock.
 // test-reason: An act's length passes from the guest's tool through the owner's steps to the stored clock and back into the answer.
 import { decodeCanonicalNode } from "@clockgrove/contracts";
@@ -126,6 +126,15 @@ it("moves time by each act's length and by nothing else", {
   await takes(0, "shared_sleep", { minutes: 600, key: "dusk" }, roused);
   await takes(0, "shared_sleep", { until: "teatime" }, { ...refused, code: "unknown-time" });
   await takes(DAY / 2, "shared_sleep", {}, { ...done, roused: nightfall.text });
+
+  // A look taken while the world lives through a wait shows it once it has.
+  const sleeping = takes(5 * MINUTE, "shared_sleep", { minutes: 5 }, done);
+  const asleepAt = String(now);
+  while ((await clockOf(worldId!)).now === asleepAt);
+  await call("shared_look", { token });
+  const seen = await clockOf(worldId!);
+  expect(BigInt(seen.now)).toBe(seen.clock!.simulationAnchor);
+  await sleeping;
 
   // Nothing else moves this clock: not the town's control, and not the time that passes outside.
   const moved = await post(

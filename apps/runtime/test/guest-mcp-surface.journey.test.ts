@@ -73,6 +73,7 @@ it("lets shared_retry resend exactly the commands the shared tools declare", () 
     "visitor.play",
     "visitor.referee",
     "visitor.say",
+    "visitor.wait",
     "visitor.whisper",
   ]);
 });
