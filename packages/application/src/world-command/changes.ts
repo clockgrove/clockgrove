@@ -1,5 +1,6 @@
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { isBuiltInKind, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import { type LiveWorld, type ThingLookup, visitorItemById } from "@clockgrove/kernel";
+import type { JournalExecuteRequest } from "../journal.js";
 import type { LivePartition } from "../live-partition.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
 import type { InstalledVisitorPolicy } from "../visitor-command.js";
@@ -52,6 +53,27 @@ function exceedsCeiling(
   );
 }
 
+/** Whether an act that is no visitor's own could change what is in a visitor's hands. */
+export function readsPossessions({
+  type,
+  payload,
+}: Pick<JournalExecuteRequest["command"], "type" | "payload">): boolean {
+  const kind = (payload as { kind?: unknown } | null)?.kind;
+  return (
+    type.startsWith("containment.") ||
+    type === "object.retire" ||
+    type === "object.create" ||
+    type === "world.space.move" ||
+    type.startsWith("world.component.") ||
+    type.startsWith("world.entity.") ||
+    // Units of a kind the pack declares; food and water are poured from hand to hand as ever.
+    type.startsWith("amount.") ||
+    ((type.startsWith("resource.") || type === "object.give" || type === "boundary.exchange") &&
+      typeof kind === "string" &&
+      !isBuiltInKind(kind))
+  );
+}
+
 type ThingChange = readonly [before: WorldEntity | undefined, after: WorldEntity | undefined];
 
 /** Every thing of either state, as it was and as it is. */
@@ -77,11 +99,22 @@ export function* possessionsAndChanges(
     yield [thing, thing];
 }
 
+/** Whether an amount of a declared kind is no longer as many; food and water are poured as ever. */
+function takesUnits({ resource }: WorldEntity, after: WorldEntity): boolean {
+  return (
+    resource !== undefined &&
+    !isBuiltInKind(resource.kind) &&
+    resource.quantity !== after.resource?.quantity
+  );
+}
+
 // Kernel parents stop at an inventory root. Only visitor commands may change that subtree.
 export function changesPossessions(
   things: Iterable<ThingChange>,
   before: ThingLookup,
   holdings: VisitorHoldings,
+  /** Whether the act may change how many of a declared kind are in the hands, as a rule's turn may. */
+  counts = false,
 ) {
   const held = new Set<string>(holdings.possessions.map(({ objectId }) => objectId));
   function possessed(id: string | undefined) {
@@ -99,6 +132,7 @@ export function changesPossessions(
         updated.spaceId !== entity.spaceId ||
         updated.containment?.kind !== entity.containment?.kind ||
         updated.containment?.containerId !== entity.containment?.containerId ||
+        (!counts && takesUnits(entity, updated)) ||
         (!entity.conversationMode && updated.conversationMode)) &&
       possessed(entity.objectId)
     )

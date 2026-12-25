@@ -616,9 +616,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
                 settlement: { ...settlement, action: { kind: "referee", after: next } },
               }),
           lifecycle,
-          ...("publicTargetId" in settled && {
-            receipt: { refereeTargetId: settled.publicTargetId },
-          }),
+          receipt: {
+            ...("publicTargetId" in settled && { refereeTargetId: settled.publicTargetId }),
+            ...(transition?.lost && { lost: transition.lost }),
+          },
           changed: next,
           remaining,
         },

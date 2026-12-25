@@ -269,7 +269,7 @@ export async function recordCommittedRuleFirings(
     return { continue: moved === "recorded" && through < to };
   }
   // A lethal referee strike precedes kernel lifecycle events in the same command.
-  const visitor = command.find(
+  const visited = command.filter(
     (event) =>
       event.type === VISITOR_BROUGHT ||
       event.type === VISITOR_WITHDRAWN ||
@@ -278,22 +278,28 @@ export async function recordCommittedRuleFirings(
       event.type === VISITOR_REFEREE ||
       event.type === VISITOR_USE,
   );
-  if (visitor && !command.some((event) => KERNEL_EVENT_TYPES.has(event.type))) {
+  const struck = visited.find(({ type }) => type === VISITOR_REFEREE);
+  if (visited.length > 0 && !command.some((event) => KERNEL_EVENT_TYPES.has(event.type))) {
     const cached = owner.reached?.state;
     const kept = reached(covered, cached?.packHash);
+    // One act may record several: what is let go, the act itself, and whose hands things are in.
     const after =
       kept &&
-      (visitor.type === VISITOR_REFEREE
-        ? replayRecordedReferee(kept.state, (visitor.payload as VisitorRefereePayload).effect)
-        : visitor.type === VISITOR_USE
-          ? replayRecordedUse(kept.state, visitor.payload)
-          : visitor.type === VISITOR_COMMONS
-            ? replayCommons(kept.state, visitor.payload)
-            : visitor.type === VISITOR_BROUGHT
-              ? replayBrought(kept.state, visitor.payload)
-              : visitor.type === VISITOR_WITHDRAWN
-                ? replayWithdrawn(kept.state, visitor.payload)
-                : replayMobility(kept.state, visitor.payload));
+      visited.reduce(
+        (state, { type, payload }) =>
+          type === VISITOR_REFEREE
+            ? replayRecordedReferee(state, (payload as VisitorRefereePayload).effect)
+            : type === VISITOR_USE
+              ? replayRecordedUse(state, payload)
+              : type === VISITOR_COMMONS
+                ? replayCommons(state, payload)
+                : type === VISITOR_BROUGHT
+                  ? replayBrought(state, payload)
+                  : type === VISITOR_WITHDRAWN
+                    ? replayWithdrawn(state, payload)
+                    : replayMobility(state, payload),
+        kept.state,
+      );
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     if (moved === "recorded" && kept && after) reach(through, kept.packHash, after);
     return { continue: moved === "recorded" && through < to };
@@ -377,8 +383,8 @@ export async function recordCommittedRuleFirings(
           decodeResource,
         }));
   const before =
-    visitor?.type === VISITOR_REFEREE
-      ? replayRecordedReferee(atCursor.state, (visitor.payload as VisitorRefereePayload).effect)
+    struck !== undefined
+      ? replayRecordedReferee(atCursor.state, (struck.payload as VisitorRefereePayload).effect)
       : atCursor.state;
   const after: WorldState = replayWorldEvents(
     before,

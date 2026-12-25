@@ -37,7 +37,8 @@ type VisitorVariant =
   | "pebble-day"
   | "pebble-dark"
   | "bringing"
-  | "two-players";
+  | "two-players"
+  | "amounts";
 
 /** The dark variant's carrying world: a hammer too heavy to lift, an axe too big for the chest and the way north. */
 const CARRYING_FACTS = [
@@ -53,7 +54,49 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
   const source = await buildVisitorWorldSource(variant === "sight" || variant === "sound");
   const pebble = variant === "pebble-day" || variant === "pebble-dark";
   const dark = variant === "dark" || variant === "media";
-  if (variant === "two-players") {
+  if (variant === "amounts") {
+    // The axe is a stack of twenty logs, and the hammer a purse of twelve coins.
+    const edit = async (list: "archetypes" | "policies", path: string, change: object) => {
+      const bytes = encodeResource({
+        ...(decodeResource(source.resources[path]!, path) as object),
+        ...change,
+      });
+      source.resources[path] = bytes;
+      source.manifest[list].find((entry: { path: string }) => entry.path === path).sha256 =
+        await sha256Hex(bytes);
+    };
+    const type = "clockgrove.resource";
+    for (const [name, kind, quantity] of [
+      ["axe-01", "log", 20],
+      ["hammer", "coin", 12],
+    ] as const) {
+      const path = `archetypes/${name}.json`;
+      const { components } = decodeResource(source.resources[path]!, path) as {
+        components: object;
+      };
+      const resource = { type, version: 1, state: { kind, quantity } };
+      await edit("archetypes", path, { components: { ...components, [type]: resource } });
+    }
+    const path = "policies/behavior.json";
+    const { policy } = decodeResource(source.resources[path]!, path) as { policy: object };
+    const kind = (one: string, archetype: string) => ({
+      kind: one,
+      one,
+      many: `${one}s`,
+      mass: 10,
+      splits: true,
+      archetypeId: `beacon.${archetype}-kind@1`,
+    });
+    await edit("policies", path, {
+      policy: {
+        ...policy,
+        trading: { schemaVersion: 1 },
+        amounts: { schemaVersion: 1, kinds: [kind("log", "axe-01"), kind("coin", "hammer")] },
+      },
+    });
+    source.manifest.expectedSeedProjectionHash =
+      "fc7b2bb7c4dfe00792be39bb7b1e21ee478078edf229c688ce22452b318ae9c7";
+  } else if (variant === "two-players") {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const bytes = encodeResource({ ...visitors, maximumPlayers: 2 });

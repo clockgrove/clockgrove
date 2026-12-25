@@ -170,21 +170,36 @@ export function putDownPossessions(
     state.entities.filter((entity) => entity.spaceId === spaceId).map(({ objectId }) => objectId),
   );
   const held = visitorInventory(possessions, personaId).filter((objectId) => here.has(objectId));
-  if (held.length === 0) return;
+  return handMoves(
+    state,
+    personaId,
+    spaceId,
+    held.map((objectId) => ({ kind: "drop", objectId })),
+  );
+}
+
+/** Things that change hands where the visitor stands, as one ordinary mobility event for each. */
+export function handMoves(
+  state: WorldState,
+  personaId: WorldPersonaId,
+  spaceId: SpaceId,
+  actions: readonly Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>[],
+) {
+  if (actions.length === 0) return;
   const witnesses = mobilityWitnesses(state, spaceId);
-  const payloads = held.map((objectId, index): Movement["payload"] => {
-    const moving = new Set([objectId]);
+  const payloads = actions.map((action, index): Movement["payload"] => {
+    const moving = new Set([action.objectId]);
     for (const id of moving)
       for (const entity of state.entities)
         if (entity.containment?.containerId === id) moving.add(entity.objectId);
     return {
-      action: { kind: "drop", objectId },
+      action,
       witnesses,
       spaceId,
       personaId,
       revision: (state.revision + BigInt(index + 1)).toString(),
       simulationTime: state.simulationTime.toString(),
-      kind: "drop",
+      kind: action.kind,
       objectIds: [...moving],
       versions: [],
     };
@@ -192,11 +207,11 @@ export function putDownPossessions(
   return {
     payloads,
     evidence: {
-      kind: "drop",
+      kind: actions[0]!.kind,
       objectIds: payloads.flatMap(({ objectIds }) => objectIds),
       versions: [],
     },
-    next: createWorldState({ ...state, revision: state.revision + BigInt(held.length) }),
+    next: createWorldState({ ...state, revision: state.revision + BigInt(actions.length) }),
   };
 }
 

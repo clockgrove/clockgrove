@@ -365,6 +365,7 @@ export function runKernel(
         : possessionsAndChanges(live, world, locked.holdings),
       thingsOf(basis),
       locked.holdings,
+      request.command.type === "world.advance",
     );
   if (
     possessionChange ||

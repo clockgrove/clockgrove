@@ -5,7 +5,7 @@ import {
   type VisitorTradeAction,
 } from "@clockgrove/kernel";
 import { VISITOR_COMMONS } from "../events.js";
-import { recordFact, replayFact } from "../facts.js";
+import { recordAmounts, recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 
@@ -15,7 +15,6 @@ declare module "../family.js" {
   }
 }
 
-const TRADE_KINDS: readonly unknown[] = ["food", "water"];
 const TRADE_ACTION_FIELDS: Readonly<Record<VisitorTradeAction["kind"], readonly string[]>> = {
   "trade-offer": ["to", "give", "giveQuantity", "want", "wantQuantity"],
   "trade-accept": ["tradeId"],
@@ -32,7 +31,6 @@ export function isVisitorTradeAction(action: {
 
 function tradeField(field: string, value: unknown): boolean {
   if (field.endsWith("Quantity")) return Number.isSafeInteger(value);
-  if (field === "give" || field === "want") return TRADE_KINDS.includes(value);
   return typeof value === "string";
 }
 
@@ -50,8 +48,12 @@ export const tradesFamily: VisitorFamily<"trades"> = {
     return commons && joined({ commons });
   },
   // Trade actions need no commons policy or role: any joined visitor may trade a plot's goods.
-  run: (act, { commons }) =>
-    recordFact(act, decideVisitorTrade(act.behavior.policy, act.state, act, commons)),
+  run(act, { commons }) {
+    const decision = decideVisitorTrade(act.behavior.policy, act.state, act, commons);
+    return decision.ok && "hands" in decision
+      ? recordAmounts(act, decision)
+      : recordFact(act, decision);
+  },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
       replayFact(state, payload, parseVisitorTradeFact, applyVisitorTradeFact),

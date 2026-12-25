@@ -181,6 +181,11 @@ function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): A
         },
       ];
     }
+    case "amounts":
+      // Food or water traded for something carried by hand goes between two plots as any other.
+      return (Array.isArray(fact.changes) ? fact.changes : [])
+        .filter(({ type }) => type === "resource.transferred")
+        .map(({ type, payload }) => ({ type, simulationTime, payload }));
     default:
       return [];
   }

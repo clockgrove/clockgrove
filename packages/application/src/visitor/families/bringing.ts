@@ -1,5 +1,5 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { createWorldState, type WorldState } from "@clockgrove/domain";
+import { createWorldState, type WorldState, withoutThing as without } from "@clockgrove/domain";
 import {
   type BroughtPayload,
   type BroughtThing,
@@ -10,7 +10,6 @@ import {
   type VisitorMap,
   type WithdrawnPayload,
   withdrawThing,
-  withoutThing as without,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import type { LockedPartitionState } from "../../world-command/types.js";

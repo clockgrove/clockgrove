@@ -95,6 +95,7 @@ import {
 import {
   burningSpaces,
   commonsVisitorMap,
+  countedAmounts,
   decideVisitorAction,
   emptyVisitorSenses,
   executeWorldKernel,
@@ -102,11 +103,13 @@ import {
   heardStandingSounds,
   indexVisitorMap,
   lookAsVisitor,
+  makeableFrom,
   sha256Hex,
   standingSoundHeard,
   usesVisitorSenses,
   type VisitorMap,
   visitorDark,
+  withAmounts,
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
@@ -188,6 +191,10 @@ export type VisitorLook = ReturnType<typeof lookAsVisitor> & {
   readonly watching?: true;
   /** In a world with commons: the objects visitors made in this space, by id. */
   readonly made?: readonly { id: string; name: string; description: string }[];
+  /** Exact counts of what the looker holds; every other amount is told in words. */
+  readonly counted?: ReturnType<typeof countedAmounts>;
+  /** What the looker has enough in hand to make. */
+  readonly makes?: ReturnType<typeof makeableFrom>;
   /** In a world with commons: the open proposals, town-wide, with the ids a vote names. */
   readonly proposals?: readonly {
     id: string;
@@ -648,7 +655,7 @@ function heardIn(
 /** The pack's map as this persona sees it, with what they know. */
 function sightOf(
   installed: InstalledVisitorPolicy["policy"],
-  { commons, simulationTime }: WorldState,
+  state: WorldState,
   {
     anchor,
     history,
@@ -661,10 +668,11 @@ function sightOf(
   personaId: WorldPersonaId,
   brought: Parameters<typeof withBrought>[1],
 ) {
+  const { commons, simulationTime } = state;
   // Built rooms, their exits and closures, as this persona's moves read them.
   // Brought things are seen like any other thing in the room or the visitor's hands.
   const policy = commonsVisitorMap(
-    withBrought(installed, brought),
+    withAmounts(withBrought(installed, brought), installed.amounts, state),
     commons,
     personaId,
     simulationTime,
@@ -1031,8 +1039,13 @@ export class PostgreSqlCommandOwner {
           no: no.length,
         }))
       : [];
+    const current = { state: state.document.state, possessions };
+    const counted = countedAmounts(policy, current, personaId);
+    const makes = makeableFrom(policy, current, personaId);
     return {
       ...view,
+      ...(counted.length > 0 && { counted }),
+      ...(makes.length > 0 && { makes }),
       ...(people.length > 0 && { people: people.map(publicVisitor) }),
       ...(residents.length > 0 && { residents }),
       ...(enterable && { enterable }),
