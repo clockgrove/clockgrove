@@ -18,10 +18,8 @@ it("gives all the words with no file, no desk, media off or a text-only app", as
     (await privateGameDefinition(await localWorldSource(await authoredLighthouse(files))))!
       .definition;
   const carrying = await definitionOf(await authorsFiles());
-  const off = {
-    ...carrying,
-    policy: { ...carrying.policy, guestMedia: [] },
-  } as PrivateGameDefinition;
+  const muted = { ...carrying.policy, guestMedia: [] };
+  const off = { ...carrying, policy: muted } as PrivateGameDefinition;
 
   /** A player views the lamp; what `act` says, then `media/open` and `media/file` for their app. */
   const viewed = async (definition: PrivateGameDefinition, withDesk: boolean, presents: string) => {

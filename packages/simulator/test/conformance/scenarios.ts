@@ -183,13 +183,14 @@ function earlyRun(
   return early !== undefined && sameRequest(early.request, request) ? early.run : undefined;
 }
 
-/** The same request, resources in the same order: what `JSON.stringify` of both would compare. */
+/** The same request, resources and media in the same order: what `JSON.stringify` of both would compare. */
 function sameRequest(left: WireRequest, right: WireRequest): boolean {
   const paths = Object.keys(left.resources);
   const others = Object.keys(right.resources);
   return (
     left.manifest === right.manifest &&
     left.scenario === right.scenario &&
+    JSON.stringify(left.media) === JSON.stringify(right.media) &&
     paths.length === others.length &&
     paths.every(
       (path, index) => path === others[index] && left.resources[path] === right.resources[path],
@@ -252,6 +253,7 @@ export async function checkScenarios(
     const request = toWireRequest({
       manifestBytes: pack.manifestBytes,
       resourceBytes: pack.resourceBytes,
+      media: pack.source.media,
       scenarioBytes: scenario.bytes,
     });
     const reused =

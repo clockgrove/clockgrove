@@ -9,6 +9,7 @@
   `Uint8Array` bytes, within the [size limits](#size-limits). Each resource must match its sole manifest entry’s `sha256`.
 - `media` maps paths to `{ bytes, type? }`, exactly the files the visitor policy's
   [found media](visitors.md#found-media) name (`namedMediaFiles`); their reader finds `type` from the bytes.
+  A copy others may read, as a pack artifact, holds `{ sha256, type }` in place of each file and builds the same pack.
 - `dependencyArtifacts` alone supply dependencies.
 
 Food and water come only from declared causes; the ecology `sources` field is refused
@@ -194,4 +195,4 @@ hash. Validation fills classified entries' `surface` into definitions and overri
 record as `materialClasses`; provisioning keeps it so installed definitions get the same surface.
 Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).
 
-[word-budget]: # (1480)
+[word-budget]: # (1505)

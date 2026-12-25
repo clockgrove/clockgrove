@@ -16,6 +16,7 @@ import {
   decodeResource,
   namedMediaFiles,
   type PackMedia,
+  type PackMediaRecord,
   parseVisitorPolicy,
   VISITOR_POLICY_TYPE,
   validateWorldPack,
@@ -51,7 +52,7 @@ const refusedFor = ({ code, path: at, message }: WorldPackIssue) =>
 interface PackSource {
   readonly manifest: Record<string, unknown>;
   readonly resources: Readonly<Record<string, Uint8Array>>;
-  readonly media?: Readonly<Record<string, PackMedia>>;
+  readonly media?: Readonly<Record<string, PackMedia | PackMediaRecord>>;
   readonly dependencyArtifacts: readonly unknown[];
 }
 
@@ -108,14 +109,13 @@ export async function localWorldSource(
 export async function packMediaFiles(directory: string) {
   const files = await readPackDirectory(directory);
   if (namedMediaFiles(files.resources).length === 0) return [];
-  const source = sdkSource(files);
-  const validated = await validateWorldPack(source, createSimulatorPackPorts(hashPorts));
+  const validated = await validateWorldPack(sdkSource(files), createSimulatorPackPorts(hashPorts));
   if (!validated.ok) throw new WorldRefusal(`the pack is invalid: ${refusedFor(validated.error)}`);
   return (validated.value.mediaFiles ?? []).map(({ assetId, path: file, mediaType }) => ({
     assetId,
     path: file,
     mediaType,
-    bytes: source.media![file]!.bytes,
+    bytes: files.media![file]!.bytes,
   }));
 }
 

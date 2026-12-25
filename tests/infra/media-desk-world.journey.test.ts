@@ -5,7 +5,7 @@
 // started with the command its image runs and the environment the deploy hands its container. The
 // world's signer, from what the deploy hands the world, gets a picture drawn through the client SDK.
 import { type ChildProcess, spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
@@ -25,6 +25,7 @@ import {
   MediaDeskRadio,
   MediaDeskSounds,
 } from "../../packages/client/src/index.ts";
+import { writeAuthoredLighthouse } from "../../packages/simulator/test/fixtures/authored-lighthouse.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 import {
   mediaDeskDeployment,
@@ -99,31 +100,12 @@ function boundDesk(deployment: ReturnType<typeof mediaDeskDeployment>, port: num
 
 /** The lighthouse as the scratch world's pack, its lamp's photograph a file the pack carries. */
 async function packWithPhoto(directory: string) {
-  const lighthouse = path.join(root, "examples/world-packs/shared-lighthouse");
-  const resources = path.join(directory, "resources");
-  await rm(resources, { recursive: true });
-  await cp(path.join(lighthouse, "resources"), resources, { recursive: true });
-  const visitors = "policies/visitors.json";
-  const policy = JSON.parse(await readFile(path.join(resources, visitors), "utf8"));
   const asset = { assetId: "asset.moons", file: "prints/moons.jpg" };
-  policy.entities.find((entity: { id: string }) => entity.id === "beacon.lamp").media = {
-    kind: "photograph",
-    description: "Two moons.",
-    ...asset,
-  };
-  const bytes = JSON.stringify(policy);
-  await writeFile(path.join(resources, visitors), bytes);
-  const manifest = JSON.parse(await readFile(path.join(lighthouse, "manifest.json"), "utf8"));
-  manifest.id = scratch.harbour.id;
-  manifest.policies.find((entry: { path: string }) => entry.path === visitors).sha256 = createHash(
-    "sha256",
-  )
-    .update(bytes)
-    .digest("hex");
-  await writeFile(path.join(directory, "manifest.json"), JSON.stringify(manifest));
-  await mkdir(path.join(directory, "media/prints"), { recursive: true });
-  await writeFile(path.join(directory, "media", asset.file), JPEG);
-  await writeFile(path.join(directory, "media/unnamed.jpg"), JPEG);
+  const photo = { kind: "photograph", description: "Two moons.", ...asset };
+  const files = { [asset.file]: JPEG, "unnamed.jpg": JPEG };
+  await writeAuthoredLighthouse(directory, { "beacon.lamp": photo }, files, {
+    id: scratch.harbour.id,
+  });
 }
 
 /** The scratch world's repository with the desk turned on in its environment. */

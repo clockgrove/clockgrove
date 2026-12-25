@@ -1,6 +1,6 @@
 import type { ConfrontationDeclaration } from "@clockgrove/domain";
 import { decodeCanonicalBytes } from "@clockgrove/simulator";
-import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource, type PackMediaRecord } from "@clockgrove/world-pack-sdk";
 import type { CueTable, Layout, TargetPack } from "./target.js";
 
 /** The built artifact envelope uses the existing CLI artifact format and base64 resource bytes. */
@@ -19,7 +19,7 @@ export async function loadPack(base: string): Promise<TargetPack> {
     source: {
       manifest: string;
       resources: Record<string, string>;
-      media?: Record<string, { bytes: string; type?: string }>;
+      media?: Record<string, PackMediaRecord>;
     };
     scenarios: { name: string; bytes: string }[];
   };
@@ -32,14 +32,7 @@ export async function loadPack(base: string): Promise<TargetPack> {
   const source = {
     manifest: decodeResource(bytes(artifact.source.manifest), "manifest"),
     resources: files(artifact.source.resources),
-    ...(artifact.source.media && {
-      media: Object.fromEntries(
-        Object.entries(artifact.source.media).map(([name, file]) => [
-          name,
-          { ...file, bytes: bytes(file.bytes) },
-        ]),
-      ),
-    }),
+    ...(artifact.source.media && { media: artifact.source.media }),
     dependencyArtifacts: [],
   };
   const quest = artifact.scenarios.find((entry: { name: string }) => entry.name === "quest");

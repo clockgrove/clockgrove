@@ -30,10 +30,13 @@ it("gives the author's picture or sound with its words to whoever viewed or play
   // The desk's files as the deploy stages them are proved in tests/infra/media-desk-world.
   const authored = {
     open: (assetId: string) => {
-      const bytes = files[assetId];
-      const contentType = types[assetId.replace("asset.", "") as keyof typeof types];
+      const [bytes, name] = [files[assetId], assetId.replace("asset.", "") as keyof typeof types];
       if (bytes === undefined) return undefined;
-      return { contentType, size: bytes.length, bytes: new Blob([bytes.slice()]).stream() };
+      return {
+        contentType: types[name],
+        size: bytes.length,
+        bytes: new Blob([bytes.slice()]).stream(),
+      };
     },
   };
   const desk = await startDesk("clear", { authored });
@@ -85,12 +88,8 @@ it("gives the author's picture or sound with its words to whoever viewed or play
       return JSON.parse(first!.text);
     };
     const post = poster(live.origin);
-    const request = (event: string, presents = "both") => ({
-      version: 1,
-      ...live.scope,
-      event,
-      presents,
-    });
+    const base = { version: 1, ...live.scope };
+    const request = (event: string, presents = "both") => ({ ...base, event, presents });
     const file = async (token: string, body: Body) => {
       const response = await post("/v1/runtime/media/file", body, token);
       const bytes = Buffer.from(await response.arrayBuffer()).toString("base64");
@@ -131,19 +130,11 @@ it("gives the author's picture or sound with its words to whoever viewed or play
 
     // A film fits no tool's answer; the client's own request streams it.
     const film = await tool("shared_play", { ...view, key: "film-1", target: "beacon.cistern" });
-    expect(film.media).toEqual({
-      kind: "video",
-      words: FILMED,
-      assetId: "asset.gull",
-      reason: expect.stringContaining("film"),
-    });
+    const gull = { kind: "video", words: FILMED, assetId: "asset.gull" };
+    expect(film.media).toEqual({ ...gull, reason: expect.stringContaining("film") });
     expect(carried).toBeUndefined();
-    const { eventId } = film.outcome;
-    expect(await file(bo.token, request(eventId))).toEqual([
-      200,
-      "video/mp4",
-      base64("asset.gull"),
-    ]);
+    const streamed = await file(bo.token, request(film.outcome.eventId));
+    expect(streamed).toEqual([200, "video/mp4", base64("asset.gull")]);
 
     // Only the player who viewed it, with their own credential, in an app that shows it.
     const bos = request(shown.outcome.eventId);
@@ -176,9 +167,8 @@ it("gives the author's picture or sound with its words to whoever viewed or play
       body: JSON.stringify({ version: 1, thing: "beacon.lamp", presents: "both" }),
     });
     expect(theirs.status).toBe(404);
-    expect(
-      (await tool("act", { ...cy, gameId: cy.gameId, token: di.token, ...played })).media,
-    ).toMatchObject({ file: "attached" });
+    const dis = await tool("act", { ...cy, token: di.token, ...played });
+    expect(dis.media).toMatchObject({ file: "attached" });
 
     // With the desk away, all the words, why, and the id a client with the files plays.
     await close();

@@ -1,5 +1,6 @@
-import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
+import { buildWorldPack, decodeResource, type PackMediaRecord } from "@clockgrove/world-pack-sdk";
 import { runScenario } from "../src/index.js";
+import { type MediaInventory, mediaRecords } from "./media-records.js";
 import { packPorts, ports } from "./ports.js";
 
 /**
@@ -10,6 +11,7 @@ import { packPorts, ports } from "./ports.js";
 export interface WireRequest {
   readonly manifest: string;
   readonly resources: Readonly<Record<string, string>>;
+  readonly media?: Readonly<Record<string, PackMediaRecord>>;
   readonly scenario: string;
 }
 
@@ -39,6 +41,8 @@ export function fromBase64(text: string): Uint8Array {
 export function toWireRequest(input: {
   readonly manifestBytes: Uint8Array;
   readonly resourceBytes: Readonly<Record<string, Uint8Array>>;
+  /** The pack's own `media`; `undefined` when it carries no file. */
+  readonly media: MediaInventory | undefined;
   readonly scenarioBytes: Uint8Array;
 }): WireRequest {
   return {
@@ -46,12 +50,18 @@ export function toWireRequest(input: {
     resources: Object.fromEntries(
       Object.entries(input.resourceBytes).map(([path, bytes]) => [path, toBase64(bytes)]),
     ),
+    ...(input.media && { media: mediaRecords(input.media) }),
     scenario: toBase64(input.scenarioBytes),
   };
 }
 
 export async function runWire(request: WireRequest): Promise<WireResponse> {
-  let source: { manifest: unknown; resources: Record<string, Uint8Array>; dependencyArtifacts: [] };
+  let source: {
+    manifest: unknown;
+    resources: Record<string, Uint8Array>;
+    media?: MediaInventory;
+    dependencyArtifacts: [];
+  };
   let scenario: unknown;
   try {
     source = {
@@ -59,6 +69,7 @@ export async function runWire(request: WireRequest): Promise<WireResponse> {
       resources: Object.fromEntries(
         Object.entries(request.resources).map(([path, text]) => [path, fromBase64(text)]),
       ),
+      ...(request.media && { media: request.media }),
       dependencyArtifacts: [],
     };
     scenario = decodeResource(fromBase64(request.scenario), "scenario");

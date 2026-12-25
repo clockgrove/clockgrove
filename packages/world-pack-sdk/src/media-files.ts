@@ -11,7 +11,19 @@ export const PACK_MEDIA_DIRECTORY = "media";
 /** One of a source's media files, as whoever read it from the pack gives it. */
 export interface PackMedia {
   readonly bytes: Uint8Array;
-  /** The media type the bytes themselves show; absent when it is none their reader knows. */
+  /**
+   * The media type the bytes themselves show, `audio/mp4` for an MP4 with sound and no picture;
+   * absent when it is none their reader knows.
+   */
+  readonly type?: string;
+}
+
+/**
+ * What stands for a media file in a copy of the source that others may read, such as a pack
+ * artifact: enough to rebuild the same pack, and never the file.
+ */
+export interface PackMediaRecord {
+  readonly sha256: string;
   readonly type?: string;
 }
 
@@ -24,28 +36,19 @@ export interface PackMediaFile {
   readonly sha256: string;
 }
 
-// The types a reader may give the formats each kind takes (`audio/x-m4a` is one name of M4A), and
-// the media type each is sent as.
+// The media types each kind takes.
 const FORMATS: Readonly<
-  Record<
-    FoundMedia["kind"],
-    { readonly types: Readonly<Record<string, string>>; readonly expected: string }
-  >
+  Record<FoundMedia["kind"], { readonly types: readonly string[]; readonly expected: string }>
 > = {
   photograph: {
-    types: { "image/jpeg": "image/jpeg", "image/png": "image/png", "image/webp": "image/webp" },
+    types: ["image/jpeg", "image/png", "image/webp"],
     expected: "JPEG, PNG or WebP",
   },
   recording: {
-    types: {
-      "audio/x-m4a": "audio/mp4",
-      "audio/mp4": "audio/mp4",
-      "audio/mpeg": "audio/mpeg",
-      "audio/wav": "audio/wav",
-    },
+    types: ["audio/mp4", "audio/mpeg", "audio/wav"],
     expected: "M4A, MP3 or WAV",
   },
-  film: { types: { "video/mp4": "video/mp4" }, expected: "MP4" },
+  film: { types: ["video/mp4"], expected: "MP4 with a picture" },
 };
 
 /**
@@ -66,7 +69,6 @@ const LARGEST: Readonly<Record<FoundMedia["kind"], number>> = {
 export function namedMediaFiles(resources: Readonly<Record<string, Uint8Array>>): string[] {
   const files = new Set<string>();
   for (const [path, bytes] of Object.entries(resources)) {
-    if (!new TextDecoder().decode(bytes).includes(VISITOR_POLICY_TYPE)) continue;
     let policy: unknown;
     try {
       policy = decodeResource(bytes, path);
@@ -90,7 +92,7 @@ export function namedMediaFiles(resources: Readonly<Record<string, Uint8Array>>)
 export async function checkMediaFiles(
   policy: VisitorPolicy | undefined,
   loc: string,
-  media: ReadonlyMap<string, PackMedia>,
+  media: ReadonlyMap<string, PackMedia | PackMediaRecord>,
   ports: WorldPackPorts,
 ): Promise<PackMediaFile[]> {
   const files = new Map<string, PackMediaFile>();
@@ -105,22 +107,23 @@ export async function checkMediaFiles(
       return fail("MISSING_MEDIA_FILE", at, `${names}, which the pack does not carry`);
     named.add(file);
     const { types, expected } = FORMATS[kind];
-    const { bytes, type } = carried;
-    const mediaType = type !== undefined && Object.hasOwn(types, type) ? types[type] : undefined;
-    if (mediaType === undefined)
+    const { type } = carried;
+    if (type === undefined || !types.includes(type))
       return fail(
         "WRONG_MEDIA_KIND",
         at,
         `${names}, which is ${type ?? "of no known type"}: a ${kind} is ${expected}`,
       );
-    if (bytes.byteLength > LARGEST[kind])
+    // The build that wrote a record measured the file.
+    if ("bytes" in carried && carried.bytes.byteLength > LARGEST[kind])
       fail(
         "LIMIT_EXCEEDED",
         at,
-        `${names}, which has ${bytes.byteLength} bytes: a ${kind} has at most ${LARGEST[kind]}`,
+        `${names}, which has ${carried.bytes.byteLength} bytes: a ${kind} has at most ${LARGEST[kind]}`,
       );
-    if (!files.has(assetId))
-      files.set(assetId, { assetId, path: file, mediaType, sha256: await ports.sha256(bytes) });
+    if (files.has(assetId)) continue;
+    const sha256 = "bytes" in carried ? await ports.sha256(carried.bytes) : carried.sha256;
+    files.set(assetId, { assetId, path: file, mediaType: type, sha256 });
   }
   for (const file of media.keys())
     if (!named.has(file))

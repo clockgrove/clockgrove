@@ -82,13 +82,13 @@ document:
 { kind: "clockgrove.pack-artifact", version: 1,
   artifact: WorldPackArtifactRef,
   source: { manifest: <base64>, resources: { <manifest path>: <base64> },
-            media?: { <path in media/>: { bytes: <base64>, type?: <its media type> } } },
+            media?: { <path in media/>: { sha256, type } } },
   scenarios: [{ name, bytes: <base64> }], goldens: [{ name, bytes: <base64> }],
   bundleHash }
 ```
 
 `artifact` holds the eight artifact reference fields. `source` holds the exact manifest and resource
-bytes, and the media files the pack's things name. `scenarios` and `goldens` hold the pack's `scenarios/*.json` and `goldens/*.json` bytes as
+bytes. Its `media` records the files the pack's things name, enough to rebuild the same pack, and never holds one: a game's page publishes its artifact. `scenarios` and `goldens` hold the pack's `scenarios/*.json` and `goldens/*.json` bytes as
 committed, in name order; a golden is the scenario's reference file of hashes, not its bundle.
 `bundleHash` is the SHA-256 of the canonical bytes without that field. Bytes that are not exactly the
 canonical encoding, another `kind`, or an open document are unreadable.
@@ -277,4 +277,4 @@ verify. The file is replaced only when the step is accepted; otherwise it is lef
    `BUNDLE_FIELD_MISMATCH` at `bundle.run`; a different `finalStateHash` is the same code at
    `bundle.finalStateHash`.
 
-[word-budget]: # (2400)
+[word-budget]: # (2410)

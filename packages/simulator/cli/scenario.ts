@@ -132,6 +132,7 @@ export async function runNamedScenario(request: ScenarioRequest): Promise<Scenar
   const wire = toWireRequest({
     manifestBytes: files.manifest,
     resourceBytes: files.resources,
+    media: files.media,
     scenarioBytes: scenario.bytes,
   });
 

@@ -69,7 +69,7 @@ import {
   freeTextMaterials,
   parseMaterialClasses,
 } from "../materials.js";
-import { checkMediaFiles, type PackMedia } from "../media-files.js";
+import { checkMediaFiles, type PackMedia, type PackMediaRecord } from "../media-files.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
 import { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "../visitor-policy.js";
 import { parseWorldGenerator, WORLD_GENERATOR_TYPE } from "../world-generator.js";
@@ -762,16 +762,21 @@ export async function validateWorldPackSource(
       fail("LIMIT_EXCEEDED", path, "resource exceeds the byte limit");
     resources.set(name, bytes);
   }
-  const media = new Map<string, PackMedia>();
+  const media = new Map<string, PackMedia | PackMediaRecord>();
   if (Object.hasOwn(top, "media")) {
     if (!isRecord(top.media))
       return fail("MALFORMED_SOURCE", "source.media", "expected a file inventory");
     for (const name of Object.keys(top.media).sort(compareText)) {
       const path = `media[${JSON.stringify(name)}]`;
-      const { bytes, type } = exact(top.media[name], ["bytes"], ["type"], path);
-      if (!(bytes instanceof Uint8Array) || (type !== undefined && typeof type !== "string"))
-        return fail("MALFORMED_SOURCE", path, "expected file bytes and their media type");
-      media.set(name, { bytes, ...(type !== undefined && { type }) });
+      const file = top.media[name];
+      const recorded = isRecord(file) && Object.hasOwn(file, "sha256");
+      const { bytes, sha256, type } = exact(file, [recorded ? "sha256" : "bytes"], ["type"], path);
+      if (type !== undefined && typeof type !== "string")
+        return fail("MALFORMED_SOURCE", `${path}.type`, "expected a media type");
+      const typed = type !== undefined && { type };
+      if (recorded) media.set(name, { sha256: hash(sha256, `${path}.sha256`), ...typed });
+      else if (bytes instanceof Uint8Array) media.set(name, { bytes, ...typed });
+      else return fail("MALFORMED_SOURCE", path, "expected file bytes and their media type");
     }
   }
 

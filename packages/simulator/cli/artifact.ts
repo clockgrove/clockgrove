@@ -1,6 +1,7 @@
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
-import type { PackMedia, WorldPackArtifactRef } from "@clockgrove/world-pack-sdk";
+import type { PackMediaRecord, WorldPackArtifactRef } from "@clockgrove/world-pack-sdk";
 import { UnreadableInput } from "./input.js";
+import { mediaRecords } from "./media-records.js";
 import { compareText, type NamedBytes, type PackFiles } from "./pack-source.js";
 
 export const PACK_ARTIFACT_KIND = "clockgrove.pack-artifact";
@@ -53,9 +54,8 @@ export function packArtifactDocument(
     source: {
       manifest: base64(files.manifest),
       resources: byPath(files.resources, base64),
-      ...(files.media && {
-        media: byPath(files.media, (file) => ({ ...file, bytes: base64(file.bytes) })),
-      }),
+      // Never the files: a game's page publishes its artifact, before anyone has played.
+      ...(files.media && { media: mediaRecords(files.media) }),
     },
     scenarios: named(files.scenarios),
     goldens: named(files.goldens),
@@ -111,10 +111,10 @@ function namedList(value: unknown): NamedBytes[] {
   });
 }
 
-function mediaFile(value: unknown): PackMedia {
+function mediaRecord(value: unknown): PackMediaRecord {
   const typed = Object.hasOwn(fields(value), "type");
-  const file = closedRecord(value, ["bytes", ...(typed ? ["type"] : [])]);
-  return { bytes: bytes(file.bytes), ...(typed && { type: text(file.type) }) };
+  const file = closedRecord(value, ["sha256", ...(typed ? ["type"] : [])]);
+  return { sha256: text(file.sha256), ...(typed && { type: text(file.type) }) };
 }
 
 /** Reads a decoded document as a pack artifact; anything else is `NOT_PACK_ARTIFACT`. */
@@ -151,7 +151,7 @@ export function readPackArtifact(document: unknown): PackArtifact {
     },
     manifest: bytes(source.manifest),
     resources: byPath(fields(source.resources), bytes),
-    ...(carries && { media: byPath(fields(source.media), mediaFile) }),
+    ...(carries && { media: byPath(fields(source.media), mediaRecord) }),
     scenarios: namedList(root.scenarios),
     goldens: namedList(root.goldens),
     bundleHash: text(bundleHash),

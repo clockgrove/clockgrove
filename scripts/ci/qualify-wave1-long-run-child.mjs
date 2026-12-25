@@ -22,6 +22,7 @@ const files = await readPackDirectory(packDirectory);
 const wire = toWireRequest({
   manifestBytes: files.manifest,
   resourceBytes: files.resources,
+  media: files.media,
   scenarioBytes: new Uint8Array(await readFile(scenarioFile)),
 });
 

@@ -153,6 +153,7 @@ export {
   PACK_MEDIA_DIRECTORY,
   type PackMedia,
   type PackMediaFile,
+  type PackMediaRecord,
 } from "./media-files.js";
 export type { MigrationPlanResult } from "./migrations.js";
 export { planWorldPackMigration } from "./migrations.js";

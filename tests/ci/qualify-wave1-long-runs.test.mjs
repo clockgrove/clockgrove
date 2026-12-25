@@ -395,6 +395,7 @@ it("dead-actors-inactive refuses an event the engine attributes to an actor afte
     toWireRequest({
       manifestBytes: files.manifest,
       resourceBytes: files.resources,
+      media: files.media,
       scenarioBytes: new TextEncoder().encode(JSON.stringify(document)),
     }),
   );

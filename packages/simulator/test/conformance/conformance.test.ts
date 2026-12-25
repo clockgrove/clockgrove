@@ -95,6 +95,7 @@ const workersRuns = new Map<string, Promise<ReadonlyMap<string, EarlyRun>>>();
         const request = toWireRequest({
           manifestBytes: pack.manifestBytes,
           resourceBytes: pack.resourceBytes,
+          media: pack.source.media,
           scenarioBytes: scenario.bytes,
         });
         const run = previousRun
@@ -132,6 +133,7 @@ async function startNodeRunsWhile(waiting: () => boolean): Promise<void> {
         const request = toWireRequest({
           manifestBytes: pack.manifestBytes,
           resourceBytes: pack.resourceBytes,
+          media: pack.source.media,
           scenarioBytes: scenario.bytes,
         });
         const run = runInNode(request);

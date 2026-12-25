@@ -8,6 +8,7 @@ import {
   WorldPackError,
 } from "@clockgrove/world-pack-sdk";
 import { isFileSystemError, readBytes, UnreadableInput } from "./input.js";
+import type { MediaInventory } from "./media-records.js";
 
 export interface NamedBytes {
   readonly name: string;
@@ -20,7 +21,7 @@ export interface PackFiles {
   /** Resource bytes by manifest path. */
   readonly resources: Readonly<Record<string, Uint8Array>>;
   /** The `media/` files its things name and it has, by their path there; absent when none. */
-  readonly media?: Readonly<Record<string, PackMedia>>;
+  readonly media?: MediaInventory;
   /** `scenarios/<name>.json`, by name. */
   readonly scenarios: readonly NamedBytes[];
   /** `goldens/<name>.json`, by name. */
@@ -30,8 +31,13 @@ export interface PackFiles {
 export interface SdkSource {
   readonly manifest: unknown;
   readonly resources: Readonly<Record<string, Uint8Array>>;
-  readonly media?: Readonly<Record<string, PackMedia>>;
+  readonly media?: MediaInventory;
   readonly dependencyArtifacts: readonly [];
+}
+
+/** A pack read from its own directory: its media files are whole. */
+export interface PackDirectoryFiles extends PackFiles {
+  readonly media?: Readonly<Record<string, PackMedia>>;
 }
 
 /** What of a pack its SDK source is made of. */
@@ -84,11 +90,26 @@ async function jsonFiles(directory: string, ignoredSuffix: string | null): Promi
 }
 
 /**
+ * The media type the bytes themselves show, by `file-type`. An MP4's own header names a film and a
+ * recording alike, so for one its tracks decide, by `music-metadata`: a film has a picture.
+ */
+async function mediaType(bytes: Uint8Array): Promise<string | undefined> {
+  // Both are loaded only for a pack that carries files.
+  const { fileTypeFromBuffer } = await import("file-type");
+  const type = (await fileTypeFromBuffer(bytes).catch(() => undefined))?.mime;
+  if (type === undefined || !["video/mp4", "audio/mp4", "audio/x-m4a"].includes(type)) return type;
+  const { parseBuffer } = await import("music-metadata");
+  const read = await parseBuffer(bytes, { mimeType: "video/mp4" }).catch(() => undefined);
+  if (read?.format.hasVideo) return "video/mp4";
+  return read?.format.hasAudio ? "audio/mp4" : undefined;
+}
+
+/**
  * The files the pack's things name, from its `media/` directory. One that isn't there is left out,
  * for the build to refuse by name; so is one reached through a symbolic link, which could give a
- * deploy any file of its machine. Each has the media type its own bytes show, by `file-type`.
+ * deploy any file of its machine.
  */
-async function mediaFiles(
+export async function mediaFiles(
   directory: string,
   resources: PackFiles["resources"],
 ): Promise<Record<string, PackMedia>> {
@@ -103,16 +124,14 @@ async function mediaFiles(
       throw error;
     }
     const bytes = await readBytes(file);
-    // Loaded only for a pack that carries files.
-    const { fileTypeFromBuffer } = await import("file-type");
-    const type = (await fileTypeFromBuffer(bytes).catch(() => undefined))?.mime;
+    const type = await mediaType(bytes);
     files[name] = { bytes, ...(type && { type }) };
   }
   return files;
 }
 
 /** Reads `manifest.json`, `resources/**`, the `media/` files its things name, `scenarios/*.json` and `goldens/*.json`; nothing is written. */
-export async function readPackDirectory(directory: string): Promise<PackFiles> {
+export async function readPackDirectory(directory: string): Promise<PackDirectoryFiles> {
   const manifest = await readBytes(join(directory, "manifest.json"));
   const resources: Record<string, Uint8Array> = {};
   await walk(join(directory, "resources"), "", resources);
