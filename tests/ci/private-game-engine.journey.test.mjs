@@ -341,7 +341,7 @@ it("lets nothing deleted come back, and the list only get shorter", async () => 
   ]);
   git("checkout", "-q", shrunk, "--", GAME, LIST);
   const text = await readFile(path.join(directory, LIST), "utf8");
-  await write(LIST, text.replace("{", `{${JSON.stringify(GAME)}: {},`));
+  await write(LIST, `{${JSON.stringify(GAME)}: {},${text.slice(1)}`);
   expect(await check(shrunk)).toEqual([`${LIST}: names a file or a kind twice`]);
   reset();
 });
