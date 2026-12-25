@@ -48,8 +48,9 @@ import { distantDatabase } from "./world-owner/database-distance.js";
 // An act is refused for time when the host is slow. Sent again beside later acts, it would go in
 // after them, which the old path, one act at a time, cannot show. So the clock that budget reads (in
 // world-commands.ts) stands still, on both paths; every other reader keeps the real one.
+const real = performance.now.bind(performance);
 beforeEach(() => {
-  const real = performance.now.bind(performance);
+  vi.restoreAllMocks();
   const at = real();
   vi.spyOn(performance, "now").mockImplementation(() =>
     (new Error().stack ?? "").includes("world-commands") ? at : real(),
