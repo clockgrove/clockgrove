@@ -1,8 +1,8 @@
 // test-tier: 0
 // test-seconds: 2.5
 // test-claim: A shared guest's perception read reports speech from before the partition moved a
-//   scene feed's replay window and more, where a cursor read reports a gap, and a guest in the dark
-//   hears a phrased event's place as look shows it, never by name
+//   scene feed's replay window and more, where a cursor read reports a gap, and another visitor's strike
+//   but not their own; a guest in the dark hears a phrased event's place as look shows it, never by name
 
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -77,9 +77,17 @@ it("reads a guest's speech past the scene feed's replay window", async () => {
       ...context,
       roles: ["member", "world-guest"],
     });
-    const recovered = await withClient(fixture.environment, (client) =>
-      readGuestPerceptions(client, new PostgreSqlWorldOwnerReader(client), undefined, scope, guest),
-    );
+    const readGuest = () =>
+      withClient(fixture.environment, (client) =>
+        readGuestPerceptions(
+          client,
+          new PostgreSqlWorldOwnerReader(client),
+          undefined,
+          scope,
+          guest,
+        ),
+      );
+    const recovered = await readGuest();
     expect(recovered.speech).toEqual([
       {
         speaker: { id: "alice-persona", name: "A visitor", kind: "visitor" },
@@ -87,6 +95,15 @@ it("reads a guest's speech past the scene feed's replay window", async () => {
         text: "Before",
       },
     ]);
+    // Another visitor's strike is heard from the record, once; the guest's own is their outcome.
+    const strike = (targetId: string) => ({ toolId: "beacon.hammer", targetId, use: "strike" });
+    await submit("theirs", strike("beacon.glass"), 0n, alice, "visitor.use");
+    const { items, perceived } = await readGuest();
+    expect(perceived).toEqual(["You hear a sound."]);
+    expect(items).toMatchObject([{ category: "sound", eventIds: ["theirs:event:0"] }]);
+    const own = await submit("own", strike("beacon.desk"), 1n, identity, "visitor.use");
+    expect(own.events).toHaveLength(1);
+    expect((await readGuest()).perceived).toEqual([]);
     // Move the partition a replay window and more past the speech without committing that many acts.
     const head = start + BigInt(SCENE_FEED_WINDOW) + 2n;
     await sql(`UPDATE clockgrove.timeline_partitions SET head_sequence=${head};
