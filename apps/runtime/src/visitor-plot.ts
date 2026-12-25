@@ -245,24 +245,28 @@ export function discoverableOpenPlots(
 
 /**
  * The growers' plots a visitor may read from their lane: like the open plots, only one whose crop
- * grows in a space of the visitor policy and whose crop and grower are its public entities.
+ * grows in a space of the visitor policy and whose crop and grower it lists and this visitor can tell
+ * apart, each by its public handle. One they have not found, or know only as one of a group, is left out.
  */
 export function visibleGrowersPlots(
   policy: WorldBehaviorPolicy | undefined,
   state: WorldState,
-  installed: InstalledVisitorPolicy,
+  { policy: map }: InstalledVisitorPolicy,
+  observer: VisitorObserver,
 ) {
-  const spaces = new Set(installed.policy.spaces.map((space) => space.id));
-  const entities = new Set(installed.policy.entities.map((entity) => entity.id));
+  const spaces = new Set(map.spaces.map((space) => space.id));
+  const known = (id: string) =>
+    visitorItemsOf(map, [id]).flatMap((item) => knownVisitorItem(map, observer, item) ?? [])[0]?.id;
   return (policy?.plots?.entries ?? []).flatMap((entry) => {
-    const grower = entry.ownerActorId;
+    if (entry.ownerActorId === undefined) return [];
+    const growerId = known(entry.ownerActorId);
+    const cropId = known(entry.plantId);
     const placeId = state.entities.find((value) => value.objectId === entry.plantId)?.spaceId;
-    return grower !== undefined &&
+    return growerId !== undefined &&
+      cropId !== undefined &&
       placeId !== undefined &&
-      spaces.has(placeId) &&
-      entities.has(entry.plantId) &&
-      entities.has(grower)
-      ? [{ id: entry.id, name: entry.name, placeId, growerId: grower }]
+      spaces.has(placeId)
+      ? [{ id: entry.id, name: entry.name, placeId, growerId, cropId }]
       : [];
   });
 }
@@ -325,7 +329,7 @@ export async function readVisitorPlot(
         (entry.holderPersonaId === personaId ||
           entry.helpers?.some((helper) => helper.personaId === personaId) === true),
   );
-  const growers = visibleGrowersPlots(policy, state, read.installed);
+  const growers = visibleGrowersPlots(policy, state, read.installed, read.sight.observer);
   const tended = cursor === undefined ? growers.find((entry) => entry.id === plotId) : undefined;
   if (tended !== undefined && tended.placeId !== read.sight.anchor) {
     const refusal: Refusal = {
@@ -351,15 +355,18 @@ export async function readVisitorPlot(
       ok: true as const,
       plot: null,
       open: discoverableOpenPlots(policy, state, read.installed),
-      growers,
+      growers: growers.map(({ cropId: _crop, ...grower }) => grower),
     };
   }
   const entities = new Map(read.installed.policy.entities.map((entry) => [entry.id, entry]));
   // A name only for a thing the visitor policy lists and this visitor can tell apart; never an id.
   // Each caller says something neutral for anything else.
-  const publicName = (id: string): string | undefined => {
+  const knownItem = (id: string) => {
     const entity = entities.get(id);
-    const known = entity && knownVisitorItem(read.installed.policy, read.sight.observer, entity);
+    return entity && knownVisitorItem(read.installed.policy, read.sight.observer, entity);
+  };
+  const publicName = (id: string): string | undefined => {
+    const known = knownItem(id);
     return known && named(known);
   };
   const objects = [plot.plantId, plot.waterObjectId, plot.foodObjectId].filter(
@@ -370,12 +377,22 @@ export async function readVisitorPlot(
   const growth = state.ecology?.plants.find((entry) => entry.objectId === plot.plantId);
   const stages = policy?.ecology?.plants.find((entry) => entry.objectId === plot.plantId)?.stages;
   const person = (id: string) => ({ id, name: read.personaName(id) });
-  // The open offers the caller made or was made; a grower is named as the visitor policy names it.
-  const grower = (id: string) => ({ id, name: publicName(id) ?? "Someone" });
+  // A grower goes by the handle and name this visitor knows it by. One they cannot tell apart is
+  // "Someone", with its id only when the policy leaves it out and the reader named it themselves.
+  const grower = (id: string, byReader: boolean) => {
+    const known = knownItem(id);
+    if (known !== undefined) return { id: known.id, name: named(known) };
+    return byReader && !entities.has(id) ? { id, name: "Someone" } : { name: "Someone" };
+  };
+  // The open offers the caller made or was made.
   const offers = (state.trades ?? []).flatMap((offer) => {
-    const from = isVisitorTradeOffer(offer) ? person(offer.personaId) : grower(offer.actorId);
-    const to = "toPersonaId" in offer ? person(offer.toPersonaId) : grower(offer.toActorId);
-    if (from.id !== personaId && to.id !== personaId) return [];
+    const byReader = isVisitorTradeOffer(offer) && offer.personaId === personaId;
+    if (!byReader && !("toPersonaId" in offer && offer.toPersonaId === personaId)) return [];
+    const from = isVisitorTradeOffer(offer)
+      ? person(offer.personaId)
+      : grower(offer.actorId, false);
+    const to =
+      "toPersonaId" in offer ? person(offer.toPersonaId) : grower(offer.toActorId, byReader);
     return [
       {
         id: offer.tradeId,
@@ -588,8 +605,8 @@ export async function readVisitorPlot(
       plot: {
         id: plot.id,
         name: plot.name,
-        grower: grower(plot.ownerActorId!),
-        crop: growing,
+        grower: grower(plot.ownerActorId!, false),
+        crop: { ...growing, id: tended!.cropId },
       },
       report: told,
     };
@@ -601,7 +618,10 @@ export async function readVisitorPlot(
       holder: person(holder),
       helpers: [
         ...(cursor.helpers ?? []).map(({ personaId: id, uses }) => ({ ...person(id), uses })),
-        ...cursor.grants.map(({ actorId: id, uses }) => ({ ...grower(id), uses })),
+        ...cursor.grants.map(({ actorId: id, uses }) => ({
+          ...grower(id, holder === personaId),
+          uses,
+        })),
       ],
       crop: growing,
       water: quantity(plot.waterObjectId!),

@@ -51,6 +51,11 @@ export interface PlotVisitor {
    * Without it, a `sourceObjectId` is canonical.
    */
   readonly sourceOf?: (operand: string) => string | undefined;
+  /**
+   * Whom this visitor names to help, undefined when they know no one by it. Without it, the helper's
+   * id is canonical.
+   */
+  readonly partyOf?: (operand: string) => string | undefined;
 }
 
 export type VisitorPlotRefusalCode =
@@ -139,9 +144,13 @@ function decide(
           "invalid-uses",
           "A helper may clear, harvest, plant or water, and nothing else.",
         );
-      const asked = entityOf(state, action.personaId);
+      const helperId =
+        visitor.partyOf === undefined ? action.personaId : visitor.partyOf(action.personaId);
+      if (helperId === undefined)
+        return refuse("invalid-helper", `No such grower lives where ${plot.name} grows.`);
+      const asked = entityOf(state, helperId);
       if (asked?.needs !== undefined) {
-        const helps: readonly string[] = workResident(policy, action.personaId)?.helps ?? [];
+        const helps: readonly string[] = workResident(policy, helperId)?.helps ?? [];
         // A grower helps only where it lives and only as it is willing to.
         if (uses.length > 0 && (!active(asked) || asked.spaceId !== crop.spaceId))
           return refuse("invalid-helper", `No such grower lives where ${plot.name} grows.`);
@@ -157,11 +166,7 @@ function decide(
         ...(cursor.helpers ?? []).map((entry) => entry.personaId),
         ...cursor.grants.map((entry) => entry.actorId),
       ];
-      if (
-        uses.length > 0 &&
-        helpers.length >= PLOT_MAX_HELPERS &&
-        !helpers.some((id) => id === action.personaId)
-      )
+      if (uses.length > 0 && helpers.length >= PLOT_MAX_HELPERS && !helpers.includes(helperId))
         return refuse(
           "helpers-full",
           `${plot.name} already has ${PLOT_MAX_HELPERS} helpers, the most a plot may have.`,
@@ -171,8 +176,8 @@ function decide(
         personaId,
         plotId: plot.id,
         ...(asked?.needs === undefined
-          ? { helperPersonaId: action.personaId }
-          : { helperActorId: action.personaId }),
+          ? { helperPersonaId: helperId }
+          : { helperActorId: helperId }),
         uses: uses as PlotUse[],
       };
     }

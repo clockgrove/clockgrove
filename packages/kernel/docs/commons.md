@@ -127,7 +127,9 @@ replay reads them back as bigints. Guests read their plot with `shared_plot {plo
 served by `POST /v1/runtime/visitors/plot`. Only the holder or a helper may read it; otherwise it
 answers `not-yours`. Without `plotId`, a persona holding no plot gets `{plot: null, open, growers}`:
 each open plot as `{id, name, placeId, free}`, so a guest learns the ids to claim, and each grower's
-plot the policy shows as `{id, name, placeId, growerId}`. Any visitor standing where a grower's plot
+plot whose crop and grower the policy lists and this visitor can tell apart as
+`{id, name, placeId, growerId}`, by [public handle](visitor-senses.md). `plot-allow` and `trade-offer` take
+that handle, and refuse a grower the visitor has not found. Any visitor standing where a grower's plot
 grows reads it by its id (`not-here` elsewhere): `{plot: {id, name, grower, crop}, report}`, reported
 since the day began. It lists only a plot
 whose crop grows in a space of the installed visitor policy and whose crop, can and basket are its
@@ -145,7 +147,8 @@ food", a holder the reader traded from or into as "one of your stores", any othe
 of sight", and a party as "Someone". It reads at most 4,096 events and keeps the last 64 lines.
 The answer also carries `offers`: each open trade offer the caller made or was made,
 as `{id, from, to, give, want}`, where `from` and `to` are `{id, name}` and `give` and `want` are
-`{kind, quantity}`; an unlisted grower's name is "Someone". It names no holder.
+`{kind, quantity}`; a grower the visitor cannot tell apart is `{name: "Someone"}`, with its `id` only when the policy does
+not list it and the reader named it. It names no holder.
 
 ## Visitor trades
 

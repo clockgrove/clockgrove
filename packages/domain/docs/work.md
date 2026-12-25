@@ -12,7 +12,7 @@ plot, draws water, stores food, helps a visitor and trades. The choice is part o
 | `schemaVersion` | `1` |
 | `weight` | basis points, 1 to 10000: weighs a task's need as `hungerWeight` weighs hunger |
 | `hours` | `{startMs, endMs}`, the working day as times of day, within the day |
-| `turnMs`, `restMs` | how long one act takes; how long a resident with nothing to do waits to look again |
+| `turnMs`, `restMs` | how long one act takes; how far apart, from the start of work, the times are when a resident with nothing to do looks again |
 | `reach` | positive spatial units: how near it works a thing. Drawing also keeps `plots.water.reach` |
 | `watering` | `{below, to, unlessRain}` in basis points: a crop drier than `below` is watered up to `to`, unless rain is at `unlessRain` or more |
 | `goods` | `{worth: {food, water}, keeps: {food, water}}`: what a unit is worth, and what a resident keeps |
@@ -52,10 +52,13 @@ and basket.
 ## Trading
 
 - It accepts an offer when what it gets is worth at least what it pays, and it can pay from what it
-  does not `keep`. A good it holds less of than it keeps is worth double to it.
+  neither `keep`s nor has promised in an open offer of its own. A good it holds less of than it keeps is worth double to it.
 - It lets an offer wait while only water is lacking and it can still draw some that day. It declines
   any other, and one whose goods have moved.
 - Within the market, a resident short of one good and with the other to spare offers a visitor an even
   swap by its own worths. It has one offer open at a time, and a visitor one resident's offer at a
-  time. It withdraws an offer it can no longer keep or no longer needs.
+  time, and only to one whose plot grows in its own space. It spends nothing it has offered, on its
+  plot or otherwise, and withdraws an offer it can no longer keep from its spare goods, no longer
+  needs, or whose visitor's goods are no longer in its space. The offer's id is
+  `resident-offer-<32 hex digits>`, a hash of the resident and the time, so it never shows a resident's id.
 - An offer is answered at the resident's next look: at most `restMs` after its last one, in `hours`.

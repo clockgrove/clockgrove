@@ -67,7 +67,8 @@ replays a `VisitorTradeFact` without policy.
 | `{kind: "trade-decline", tradeId}` | `{action: "trade-decline", personaId, tradeId}` |
 | `{kind: "trade-withdraw", tradeId}` | `{action: "trade-withdraw", personaId, tradeId}` |
 
-- `to` is a grower's actor id or a persona id. A grower's `want` holder is the first object of that
+- `to` is a grower, by the [public handle](../../kernel/docs/visitor-senses.md) the visitor knows it by
+  (its actor id unless the pack hides or groups it), or a persona id. A grower's `want` holder is the first object of that
   kind, by id, it carries; a visitor's is its plot's. Every party's plot, or the grower, must be in
   the space where the offerer's plot grows, and the visitor stands there.
 - An actor's `trade.offer` may name `toPersonaId` instead of `toActorId`: its `want` holder is then
@@ -78,7 +79,7 @@ replays a `VisitorTradeFact` without policy.
   as two `resource.transferred` reductions, or nothing.
 - A grower answers an offer made to it only with its own `trade.accept` or `trade.decline`, as its
   [work](work.md#trading) or through its Talk: the world command route refuses `trade.accept`,
-  `trade.decline` and `trade.withdraw`. The kernel checks the
+  `trade.decline`, `trade.withdraw`, and a `trade.offer` to a visitor. The kernel checks the
   visitor's holders as above, and `trade.settled@1` or `trade.declined@1` then names `offererPersonaId` instead of
   `offererActorId`. A grower cannot withdraw a visitor's offer.
 

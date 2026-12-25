@@ -19,6 +19,7 @@ import {
   type WorldState,
   workResident,
 } from "@clockgrove/domain";
+import { sha256Hex } from "../../perception/sha256.js";
 import { carriedHolder, ordinaryRefusal, vesselCapacity, worldContinuousAt } from "../../world.js";
 
 /** An ordinary actor command a resident's work comes to. */
@@ -71,11 +72,18 @@ const NEED = Object.freeze({
 type Kind = "food" | "water";
 const other = (kind: Kind): Kind => (kind === "food" ? "water" : "food");
 
-/** How long until a resident with nothing to do looks again: its rest, or the next working day. */
+/**
+ * How long until a resident with nothing to do looks again: the next of the marks `restMs` apart
+ * that every resident keeps from the start of work, or the next working day. Idle looks so fall
+ * together, one instant of due work for a whole village.
+ */
 export function workRest(policy: WorldBehaviorPolicy, work: WorkPolicy, time: bigint): bigint {
   const now = timeOfDayAt(policy, time);
   const { startMs, endMs } = work.hours;
-  if (now >= startMs && now + work.restMs < endMs) return work.restMs;
+  if (now >= startMs) {
+    const rest = work.restMs - ((now - startMs) % work.restMs);
+    if (now + rest < endMs) return rest;
+  }
   return now < startMs ? startMs - now : policy.environment!.dayLengthMs - now + startMs;
 }
 
@@ -146,6 +154,12 @@ export function workOptions(
   const basket = carriedHolder(state, actor.objectId, "food");
   const quantity = (id: string | undefined) =>
     id === undefined ? 0 : (byId.get(id)?.resource?.quantity ?? 0);
+  /** The offer it has open: one at a time. */
+  const offered = state.trades?.find(
+    (offer) => !isVisitorTradeOffer(offer) && offer.actorId === actor.objectId,
+  );
+  /** What its open offer may yet take from it, which no other act or trade may spend. */
+  const promised = (kind: Kind) => (offered?.give.kind === kind ? offered.give.quantity : 0);
   tendPlots();
   drawWater();
   storeFood();
@@ -204,8 +218,13 @@ export function workOptions(
     }
     const { below, to, unlessRain } = work!.watering;
     const fromObjectId = own ? can : plot.waterObjectId;
-    const held = quantity(fromObjectId);
-    if (!may("water") || held === 0 || state.weather.rainIntensity >= unlessRain) return;
+    // Its own can holds back what its open offer may take and the reserve it would leave.
+    const kept =
+      own && promised("water") > 0
+        ? promised("water") + (resident!.goods ?? work!.goods).keeps.water
+        : 0;
+    const held = quantity(fromObjectId) - kept;
+    if (!may("water") || held <= 0 || state.weather.rainIntensity >= unlessRain) return;
     const settled =
       worldContinuousAt(state, policy, time, new Set([plot.plantId])).plants.find(
         (entry) => entry.objectId === plot.plantId,
@@ -260,7 +279,7 @@ export function workOptions(
   /** Carries the food above what it keeps to its store, once the day's market is over. */
   function storeFood(): void {
     const store = resident!.storeObjectId;
-    const spare = quantity(basket) - (resident!.goods ?? work!.goods).keeps.food;
+    const spare = quantity(basket) - (resident!.goods ?? work!.goods).keeps.food - promised("food");
     if (store === undefined || basket === undefined || spare <= 0) return;
     if (work!.market !== undefined && now < work!.market.endMs) return;
     add("store-food", byId.get(store), NEED.store, {
@@ -295,17 +314,15 @@ export function workOptions(
       if (options.length === before) say(NEED.answer, "trade.decline", { tradeId: offer.tradeId });
       return;
     }
-    const open = state.trades?.find(
-      (offer) => !isVisitorTradeOffer(offer) && offer.actorId === actor.objectId,
-    );
-    if (open !== undefined) {
-      const wanting = held[open.want.kind] < interests.keeps[open.want.kind];
-      const keeping =
-        "toActorId" in open ||
-        visitorTradeHolder(policy, state, open.toPersonaId, open.want.kind)?.objectId ===
-          open.want.objectId;
-      if (held[open.give.kind] < open.give.quantity || !wanting || !keeping)
-        say(NEED.answer, "trade.withdraw", { tradeId: open.tradeId });
+    if (offered !== undefined) {
+      const { give, want } = offered;
+      const told = "toActorId" in offered;
+      const wanting = held[want.kind] < interests.keeps[want.kind];
+      // One it made of its own accord comes out of what it does not keep, wherever its goods went since.
+      const spare = held[give.kind] - (told ? 0 : interests.keeps[give.kind]);
+      const keeping = told || goodsHere(offered.toPersonaId, want.kind)?.objectId === want.objectId;
+      if (spare < give.quantity || !wanting || !keeping)
+        say(NEED.answer, "trade.withdraw", { tradeId: offered.tradeId });
       return;
     }
     const { market } = work!;
@@ -338,11 +355,12 @@ export function workOptions(
           )
         )
           continue;
-        const theirs = visitorTradeHolder(policy, state, holderPersonaId, want);
+        const theirs = goodsHere(holderPersonaId, want);
         if (theirs === undefined || quantity(theirs.objectId) < wanted) continue;
         const before = options.length;
         say(NEED.offer, "trade.offer", {
-          tradeId: `resident-offer-${actor.objectId}-${time}`,
+          // The visitor reads this id: it is short whatever the resident's id, and does not hold it.
+          tradeId: `resident-offer-${sha256Hex(new TextEncoder().encode(`${actor.objectId}\n${time}`)).slice(0, 32)}`,
           give: { objectId: giveObjectId, kind: give, quantity: given },
           receiveObjectId,
           toPersonaId: holderPersonaId,
@@ -352,9 +370,15 @@ export function workOptions(
       }
     }
   }
+  /** A visitor's can or basket, where the resident is: from anywhere else no trade would settle. */
+  function goodsHere(personaId: string, kind: Kind) {
+    const holder = visitorTradeHolder(policy, state, personaId, kind);
+    return holder?.spaceId === actor.spaceId ? holder : undefined;
+  }
   /**
    * Its answer to an offer, by its own interests: yes when what it gets is worth at least what it
-   * pays and it can pay from what it does not keep. A good it is short of is worth double. When only
+   * pays and it can pay from what it neither keeps nor has promised in its own open offer. A good it
+   * is short of is worth double. When only
    * the water is lacking, it waits for its next draw, until the day's end.
    */
   function answerTo(
@@ -375,11 +399,12 @@ export function workOptions(
     // Water that would not fit the can is no use to it.
     if (gets.kind === "water" && capacity !== undefined && held.water + gets.quantity > capacity)
       return "decline";
-    if (held[pays.kind] - keeps[pays.kind] >= pays.quantity) return "accept";
+    const kept = keeps[pays.kind] + promised(pays.kind);
+    if (held[pays.kind] - kept >= pays.quantity) return "accept";
     return pays.kind === "water" &&
       self.tasks.includes("draw") &&
       capacity !== undefined &&
-      capacity - keeps.water >= pays.quantity &&
+      capacity - kept >= pays.quantity &&
       now + work!.restMs < work!.hours.endMs
       ? "wait"
       : "decline";

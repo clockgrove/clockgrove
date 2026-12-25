@@ -39,6 +39,11 @@ export type VisitorTradeAction =
 export interface TradeVisitor {
   readonly personaId: string;
   readonly spaceId: string;
+  /**
+   * Whom this visitor names as `to`, undefined when they know no one by it. Without it, `to` is
+   * canonical.
+   */
+  readonly partyOf?: (operand: string) => string | undefined;
 }
 
 export type VisitorTradeRefusalCode =
@@ -114,17 +119,19 @@ function offer(
     "unknown-party",
     "Offer to a grower here, or to another visitor who holds a plot here.",
   );
+  const party = visitor.partyOf === undefined ? action.to : visitor.partyOf(action.to);
+  if (party === undefined) return unknown;
   let to: { toActorId: string } | { toPersonaId: string };
   let wantObjectId: string | undefined;
-  if (grower(state, action.to) !== undefined) {
-    if (entityOf(state, action.to)!.spaceId !== give.spaceId) return unknown;
-    to = { toActorId: action.to };
-    wantObjectId = carriedHolder(state, action.to, action.want);
+  if (grower(state, party) !== undefined) {
+    if (entityOf(state, party)!.spaceId !== give.spaceId) return unknown;
+    to = { toActorId: party };
+    wantObjectId = carriedHolder(state, party, action.want);
   } else {
-    const theirs = visitorTradeHolder(policy, state, action.to, action.want);
-    if (action.to === personaId || theirs === undefined || theirs.spaceId !== give.spaceId)
+    const theirs = visitorTradeHolder(policy, state, party, action.want);
+    if (party === personaId || theirs === undefined || theirs.spaceId !== give.spaceId)
       return unknown;
-    to = { toPersonaId: action.to };
+    to = { toPersonaId: party };
     wantObjectId = theirs.objectId;
   }
   if (wantObjectId === undefined)

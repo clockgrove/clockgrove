@@ -79,7 +79,7 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
       });
       expect(noon.offers).toMatchObject([
         {
-          from: { id: "wick.sorrel", name: "Sorrel Vane" },
+          from: { id: "wick.ansel", name: "Ansel Frith" },
           to: { id: personaId },
           give: { kind: "water", quantity: 3 },
           want: { kind: "food", quantity: 1 },
@@ -96,7 +96,7 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
         });
       expect(await offer("wick.corwin", 3)).toEqual(done);
       expect(await offer("wick.dellis", 9)).toEqual(done);
-      await advance(13.25 * HOUR);
+      await advance(13.5 * HOUR);
       expect(await commons({ kind: "trade-accept", tradeId: noon.offers[0].id })).toEqual(done);
       const answered = await read();
       expect(answered.plot).toMatchObject({ water: 6, food: 1 });
@@ -104,16 +104,16 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
       expect(answered.report.lines).toEqual([
         "Day 1 08:00 the Stile bed reached sprout.",
         "Day 1 12:00 the Stile bed ripened, yielding 3 food.",
-        "Day 1 12:25 3 food moved from the Stile bed to the Stile bed basket.",
-        "Day 1 12:25 Tamsin Rook gathered 3 seed from the Stile bed.",
-        "Day 1 12:40 Sorrel Vane offered you 3 water for 1 food.",
-        "Day 1 13:10 Dellis Marhew declined a trade offered by you.",
-        "Day 1 13:10 1 food moved from the Stile bed basket to a store out of sight.",
-        "Day 1 13:10 3 water moved from a store out of sight to the Stile bed watering can.",
-        "Day 1 13:10 Corwin Ashby traded with you.",
-        "Day 1 13:15 3 water moved from a store out of sight to the Stile bed watering can.",
-        "Day 1 13:15 1 food moved from the Stile bed basket to a store out of sight.",
-        "Day 1 13:15 You traded with Sorrel Vane.",
+        "Day 1 12:15 3 food moved from the Stile bed to the Stile bed basket.",
+        "Day 1 12:15 Tamsin Rook gathered 3 seed from the Stile bed.",
+        "Day 1 12:30 Ansel Frith offered you 3 water for 1 food.",
+        "Day 1 13:30 1 food moved from the Stile bed basket to a store out of sight.",
+        "Day 1 13:30 3 water moved from a store out of sight to the Stile bed watering can.",
+        "Day 1 13:30 Corwin Ashby traded with you.",
+        "Day 1 13:30 Dellis Marhew declined a trade offered by you.",
+        "Day 1 13:30 3 water moved from a store out of sight to the Stile bed watering can.",
+        "Day 1 13:30 1 food moved from the Stile bed basket to a store out of sight.",
+        "Day 1 13:30 You traded with Ansel Frith.",
       ]);
     });
   });

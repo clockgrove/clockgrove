@@ -62,9 +62,11 @@ policy's `unavailable` line is what a grower says when it cannot answer a guest.
   1 food and is declined. Bettany sells 1 at the Lowwater Exchange. Then the weathervane reads a
   cloudburst (rain 10000), which the rule records an intent to ease.
 - `wickerfold-month`: the growers live thirty days unasked. On the eleventh the quickcress growers each
-  sell 2 at the Exchange. Its replay must match. Its recording is summarised, since every grower
+  sell 2 at the Exchange. Its first step ends after two days, where the check of every way to deliver
+  time stops. Each kernel call takes at most 256 decisions, under half a day, so a native owner
+  answers each within its 30 s limit. Its replay must match. Its recording is summarised, since every grower
   perceives every act.
-- `long-runs/long-run-30-days`: thirty days of rain-only growth, in daily live steps and as one
+- `long-runs/long-run-30-days`: the growers live thirty days unasked, in daily live steps and as one
   aggregate, which must match.
 
 ## Authored numbers
@@ -84,7 +86,7 @@ All numbers are authored choices for this sample, not measurements of real crops
 | Seed | 1 per food harvested; 1 per grower's plot at the start | Enough to replant after any harvest, and once without one |
 | Draw reach | 5 m | Beside: the barrels are 4.2 m from Merrow and Ansel; no grower starts within 5 m of the well |
 | Working day, market | 06:00 to 18:00, 12:00 to 16:00 | Crops grow and ripen in the bright band |
-| One act, a rest | 5 min, 30 min | A grower answers an offer within half an hour |
+| One act, a rest | 5 min, 30 min | An idle grower looks up on the hour and half hour, so it answers an offer within half an hour |
 | Watering | below 3500 up to 5000, not in rain of 5000 or more | Above the growth threshold of 3000, and one can's worth |
 | Worth, keeps | food 3, water 1; 2 of each | The Exchange pays 3 water for a food |
 | Quickcress | sprout 2 h, ripe 6 h (yield 3), spoiled 30 h | A one-day crop for the day scenario |

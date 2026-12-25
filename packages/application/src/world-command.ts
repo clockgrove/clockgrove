@@ -71,6 +71,7 @@ import {
   RULE_FIRING_ID_PREFIX,
   requestSuccessorIntent,
   resolveLiveDecision,
+  resolveVisitorParty,
   resolveVisitorSource,
   resolveVisitorTarget,
   restoreNamedRandomState,
@@ -1941,6 +1942,8 @@ function runKernel(
     if (result.commons) {
       // Plot and trade actions need no commons policy or role: any joined visitor may farm an
       // open plot and trade its goods.
+      const here = { personaId, spaceId, senses };
+      const partyOf = (operand: string) => resolveVisitorParty(policy, current, here, operand);
       const decision = isVisitorPlotAction(result.commons)
         ? decideVisitorPlot(
             behavior.policy,
@@ -1948,13 +1951,18 @@ function runKernel(
             {
               personaId,
               spaceId,
-              sourceOf: (operand) =>
-                resolveVisitorSource(policy, current, { personaId, spaceId, senses }, operand),
+              sourceOf: (operand) => resolveVisitorSource(policy, current, here, operand),
+              partyOf,
             },
             result.commons,
           )
         : isVisitorTradeAction(result.commons)
-          ? decideVisitorTrade(behavior.policy, state, { personaId, spaceId }, result.commons)
+          ? decideVisitorTrade(
+              behavior.policy,
+              state,
+              { personaId, spaceId, partyOf },
+              result.commons,
+            )
           : decideCommons(
               policy,
               state.commons,

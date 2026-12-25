@@ -35,6 +35,12 @@ export interface RecordedPerceptionRow {
   readonly draft: CognitiveEventDraft;
 }
 
+/**
+ * Decision: at most this many perceptions and relationship revisions go to PostgreSQL in one statement,
+ * about half a megabyte of them. A village's working morning perceives thousands of events.
+ */
+const RECORD_BATCH = 500;
+
 function coveredSequence(rows: readonly unknown[]): bigint | undefined {
   const value = (rows[0] as Record<string, unknown> | undefined)?.covered_sequence;
   if (value === undefined || value === null) return undefined;
@@ -273,9 +279,10 @@ export class PostgreSqlPerceptionStore {
    * The relationship history the fold needs (`PerceptionStorePort.relationshipHistory`): for each edge
    * the actors hold, read from their current-relationship rows (`clockgrove.actor_relationships`, at
    * most `ACTOR_RELATIONSHIP_READ_LIMIT` per actor, by relationship ID) and each named edge, its
-   * revisions from the last one before `from` (or from revision 1), ascending. One statement; each
-   * edge is one probe of `cognitive_events_relationship_history` for its last revision before `from`
-   * and one range of it from there, so the read does not grow with the edge's age.
+   * revisions from the last one before `from` (or from revision 1), ascending. One statement, which
+   * reads those actors' revisions once (`cognitive_events_relationship_history`): under row-level
+   * security the index finds an actor's revisions but not one edge's, so a probe per edge or revision
+   * reads them all again each time.
    */
   async relationshipHistory(
     authorization: RuntimeAuthorizationContext,
@@ -318,24 +325,21 @@ export class PostgreSqlPerceptionStore {
                FROM unnest($5::text[], $6::text[]) AS touched (actor_id, relationship_id)
            )
            SELECT revision.timeline_id, revision.payload
-             FROM edge
-             CROSS JOIN LATERAL (
-               SELECT event.timeline_id, event.payload, (event.payload->>'revision')::integer AS number
-                 FROM cognitive_overlay AS event
-                WHERE (NOT $9::boolean OR event.timeline_id <> $3) AND event.actor_id = edge.actor_id
+             FROM (
+               SELECT event.timeline_id, event.payload, edge.relationship_id,
+                      (event.payload->>'revision')::integer AS number,
+                      max((event.payload->>'revision')::integer)
+                        FILTER (WHERE event.simulation_time < $7::bigint)
+                        OVER (PARTITION BY edge.actor_id, edge.relationship_id) AS base
+                 FROM edge
+                 JOIN cognitive_overlay AS event
+                   ON event.actor_id = edge.actor_id
                   AND event.payload->>'relationshipId' = edge.relationship_id
+                WHERE (NOT $9::boolean OR event.timeline_id <> $3)
                   AND event.event_type = 'RelationshipRevised' AND event.schema_version = 1
-                  AND (event.payload->>'revision')::integer >= coalesce((
-                    SELECT (before.payload->>'revision')::integer
-                      FROM cognitive_overlay AS before
-                     WHERE (NOT $9::boolean OR before.timeline_id <> $3) AND before.actor_id = edge.actor_id
-                       AND before.payload->>'relationshipId' = edge.relationship_id
-                       AND before.event_type = 'RelationshipRevised' AND before.schema_version = 1
-                       AND before.simulation_time < $7::bigint
-                     ORDER BY (before.payload->>'revision')::integer DESC
-                     LIMIT 1), 1)
              ) AS revision
-            ORDER BY edge.relationship_id, revision.number`,
+            WHERE revision.number >= coalesce(revision.base, 1)
+            ORDER BY revision.relationship_id, revision.number`,
           [
             scope.tenantId,
             scope.worldId,
@@ -424,17 +428,29 @@ export class PostgreSqlPerceptionStore {
         if (coveredSequence(locked.rows) !== from) return "moved";
 
         const lockedActors = new Set<string>();
+        // Perceptions and relationship revisions go in many to a statement, in order. An episode or a
+        // belief is judged against what is already recorded, so those before it are written first.
+        let batch: RecordedPerceptionRow[] = [];
+        const flush = async () => {
+          if (batch.length > 0) await this.insertBatch(authorization, scope, batch);
+          batch = [];
+        };
         for (const row of perceptions) {
           if (!lockedActors.has(row.draft.actorId)) {
             lockedActors.add(row.draft.actorId);
             await this.lockActor(scope, row.draft.actorId);
           }
+          if (row.draft.type === "PerceptionRecorded" || row.draft.type === "RelationshipRevised") {
+            batch.push(row);
+            if (batch.length === RECORD_BATCH) await flush();
+            continue;
+          }
+          await flush();
           const inserted = await this.insert(authorization, scope, row);
           if (inserted !== undefined && row.draft.type === "BeliefRevised")
             await this.projectBelief(authorization, scope, row.draft);
-          if (inserted !== undefined && row.draft.type === "RelationshipRevised")
-            await this.projectRelationship(authorization, scope, row.draft);
         }
+        await flush();
         await this.client.query(
           `UPDATE clockgrove.perception_cursors
               SET covered_sequence = $4::bigint, updated_at = DEFAULT
@@ -505,20 +521,97 @@ export class PostgreSqlPerceptionStore {
   }
 
   /**
-   * Moves the edge's current-relationship row to this revision, in the transaction that inserted the
-   * revision (the row policy admits no other); an older revision never moves it back.
+   * Inserts perceptions and relationship revisions once each, at their actors' next sequences in
+   * order, as `insert` does one. One already recorded takes no sequence number.
    */
-  private async projectRelationship(
+  private async insertBatch(
     authorization: RuntimeAuthorizationContext,
     scope: PerceptionCursorScope,
-    draft: CognitiveEventDraft,
+    rows: readonly RecordedPerceptionRow[],
   ): Promise<void> {
-    const payload = draft.payload as unknown as RelationshipRevisedPayload;
+    const drafts = new Map(rows.map((row) => [String(row.draft.eventId), row] as const).reverse());
+    const inserted = await this.client.query(
+      `WITH incoming AS MATERIALIZED (
+         SELECT item.value AS draft, item.value->>'actorId' AS actor_id, item.ordinality AS place
+           FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY AS item
+          WHERE NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_events AS recorded
+                             WHERE recorded.tenant_id = $1
+                               AND recorded.event_id = item.value->>'eventId')
+       ), head AS MATERIALIZED (
+         SELECT actor.actor_id, coalesce((
+                  SELECT max(event.actor_sequence) FROM clockgrove.cognitive_events AS event
+                   WHERE event.tenant_id = $1 AND event.world_id = $2 AND event.timeline_id = $3
+                     AND event.actor_id = actor.actor_id), 0) AS actor_sequence
+           FROM (SELECT DISTINCT actor_id FROM incoming) AS actor
+       ), decision AS MATERIALIZED (
+         SELECT command_id, authority_decision_id FROM clockgrove.authority_decisions
+          WHERE tenant_id = $1
+            AND command_id = ANY(ARRAY(SELECT DISTINCT draft->>'commandId' FROM incoming))
+       )
+       INSERT INTO clockgrove.cognitive_events (
+         tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
+         schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id,
+         command_id, authority_decision_id)
+       SELECT $1, $2, $3, incoming.actor_id,
+              head.actor_sequence + row_number() OVER (PARTITION BY incoming.actor_id ORDER BY place),
+              draft->>'eventId', draft->>'type', (draft->>'schemaVersion')::integer,
+              (draft->>'simulationTime')::bigint, draft->>'privacyClass', draft->'payload',
+              draft->>'payloadHash', $5, draft->>'commandId', decision.authority_decision_id
+         FROM incoming
+         JOIN head ON head.actor_id = incoming.actor_id
+         LEFT JOIN decision ON decision.command_id = draft->>'commandId'
+        ORDER BY place
+       ON CONFLICT (tenant_id, event_id) DO NOTHING
+       RETURNING event_id`,
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        // A draft named twice is recorded where it stands first, as one at a time would.
+        JSON.stringify(
+          rows
+            .filter((row) => drafts.get(row.draft.eventId) === row)
+            .map(({ commandId, draft }) => ({
+              ...draft,
+              commandId,
+              simulationTime: draft.simulationTime.toString(),
+            })),
+        ),
+        authorization.principalId,
+      ],
+    );
+    // Each edge moves to the last revision written: a statement may move a row only once.
+    const latest = new Map<string, CognitiveEventDraft>();
+    const written = new Set((inserted.rows as { event_id: string }[]).map((row) => row.event_id));
+    for (const { draft } of rows) {
+      if (draft.type !== "RelationshipRevised" || !written.has(draft.eventId)) continue;
+      const { relationshipId, revision } = draft.payload as unknown as RelationshipRevisedPayload;
+      const key = JSON.stringify([draft.actorId, relationshipId]);
+      const held = latest.get(key)?.payload as unknown as RelationshipRevisedPayload | undefined;
+      if (held === undefined || held.revision < revision) latest.set(key, draft);
+    }
+    if (latest.size > 0)
+      await this.projectRelationships(authorization, scope, [...latest.values()]);
+  }
+
+  /**
+   * Moves each edge's current-relationship row to its revision, in the transaction that inserted the
+   * revision (the row policy admits no other); an older revision never moves it back.
+   */
+  private async projectRelationships(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+    drafts: readonly CognitiveEventDraft[],
+  ): Promise<void> {
     await this.client.query(
       `INSERT INTO clockgrove.actor_relationships (
          tenant_id, world_id, timeline_id, actor_id, relationship_id, to_actor_id, relationship_type,
          revision, revision_event_id, magnitude, payload, principal_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)
+       SELECT $1, $2, $3, draft->>'actorId', draft->'payload'->>'relationshipId',
+              draft->'payload'->>'toActorId', draft->'payload'->>'type',
+              (draft->'payload'->>'revision')::integer, draft->>'eventId',
+              (draft->'payload'->>'magnitude')::integer, draft->'payload', $5
+         FROM jsonb_array_elements($4::jsonb) AS draft
        ON CONFLICT (tenant_id, timeline_id, actor_id, relationship_id) DO UPDATE
          SET revision = EXCLUDED.revision, revision_event_id = EXCLUDED.revision_event_id,
              magnitude = EXCLUDED.magnitude, payload = EXCLUDED.payload,
@@ -528,14 +621,9 @@ export class PostgreSqlPerceptionStore {
         scope.tenantId,
         scope.worldId,
         scope.timelineId,
-        draft.actorId,
-        payload.relationshipId,
-        payload.toActorId,
-        payload.type,
-        payload.revision,
-        draft.eventId,
-        payload.magnitude,
-        JSON.stringify(draft.payload),
+        JSON.stringify(
+          drafts.map(({ actorId, eventId, payload }) => ({ actorId, eventId, payload })),
+        ),
         authorization.principalId,
       ],
     );
