@@ -215,7 +215,8 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       const declared = await exchange(sendUrl, {
         headers: { authorization, "content-length": String(LIMIT + 1) },
         body: unfinished(0),
-      });
+        duplex: "half",
+      } as RequestInit);
       expect([declared.status, desk.intakes.length]).toEqual([413, 1]);
       const tooLarge = {
         error: "media_too_large",
