@@ -145,3 +145,15 @@ BEGIN
   ORDER BY e.partition_sequence;
 END
 $$;
+
+-- A visitor's act may be refused because the thing is another's.
+CREATE OR REPLACE FUNCTION clockgrove.visitor_denial_known(p_denial text) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$
+  SELECT p_denial = ANY (ARRAY['entry-denied','not-joined','policy-denied','not-yours','unavailable','anchored','space-only',
+    'invalid-input','invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent','group','unknown-target',
+    'unknown-use','same-object','tool-unreachable','target-unreachable','tool-unsupported','target-unsupported',
+    'missing-physics','unusable','already-opened','too-dark','not-light','state-condition',
+    'not-media','unplayable','no-player',
+    'too-much','does-not-fit','too-laden','too-wide','no-footing','too-heavy-for-way','out-of-reach','unsteady'])
+$$;

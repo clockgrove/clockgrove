@@ -5,7 +5,7 @@ import {
   resolveVisitorParty,
   type VisitorOwningAction,
 } from "@clockgrove/kernel";
-import { heldBy, refused, type VisitorAct } from "../act.js";
+import { refused, type VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
@@ -86,8 +86,7 @@ export const owningFamily: VisitorFamily<"owning"> = {
   },
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, { owning }) {
-    const held = heldBy(act);
-    if (!held.ok) return held.refusal;
+    // Whose hands it is in is read under the act's own lock, so it names no revision.
     const found = findOperands(act, decodeOpaqueId(owning.objectId, "ObjectId"));
     if (!found.ok) return refused(found);
     const named = { ...owning, objectId: found.first };

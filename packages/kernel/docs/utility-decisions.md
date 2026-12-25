@@ -107,9 +107,9 @@ Base policy supplies `hungerWeight` and `shelterWeight`.
 Personality traces `preferences`/`aversions`: matching target IDs contribute 10000, otherwise 0.
 Without Personality, omit both inputs; they contribute 0.
 
-First applicable exclusion: `outside-current-space-or-frame`,
+First applicable exclusion: `outside-current-space-or-frame`, [`anothers`](../../domain/docs/ownership.md),
 `not-perceived` (undetected and no effective entry), `believed-unavailable` (unseen food whose
-belief is contradicted, with no effective belief), `unavailable` (quantity 0), `no-rain-protection`,
+belief is contradicted, without effective belief), `unavailable` (quantity 0), `no-rain-protection`,
 `unreachable` (no plan). The shelter reflex limits the pool to eligible
 shelters when wetness is at least `environment.shelterReflexThreshold` (9000 when undeclared); the
 rule-based chooser uses the same threshold. Ties use `actionKey`. `seek-water` requires a target;
