@@ -16,21 +16,23 @@ export async function loadPack(base: string): Promise<TargetPack> {
     kind: string;
     version: number;
     artifact: unknown;
-    source: { manifest: string; resources: Record<string, string> };
+    source: {
+      manifest: string;
+      resources: Record<string, string>;
+      media?: Record<string, string>;
+    };
     scenarios: { name: string; bytes: string }[];
   };
   if (!artifact || artifact.kind !== "clockgrove.pack-artifact" || artifact.version !== 1)
     throw new Error("Expected a built pack artifact");
   const bytes = (value: string) =>
     Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+  const files = (encoded: Record<string, string>) =>
+    Object.fromEntries(Object.entries(encoded).map(([name, value]) => [name, bytes(value)]));
   const source = {
     manifest: decodeResource(bytes(artifact.source.manifest), "manifest"),
-    resources: Object.fromEntries(
-      Object.entries(artifact.source.resources as Record<string, string>).map(([name, value]) => [
-        name,
-        bytes(value),
-      ]),
-    ),
+    resources: files(artifact.source.resources),
+    ...(artifact.source.media && { media: files(artifact.source.media) }),
     dependencyArtifacts: [],
   };
   const quest = artifact.scenarios.find((entry: { name: string }) => entry.name === "quest");

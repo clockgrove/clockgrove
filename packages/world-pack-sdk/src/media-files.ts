@@ -1,0 +1,118 @@
+import { MAX_SHOWN_BYTES } from "@clockgrove/contracts";
+import { fail } from "./errors.js";
+import { decodeResource } from "./manifest/encoding.js";
+import type { WorldPackPorts } from "./manifest/types.js";
+import { compareText, isRecord } from "./validation/shape.js";
+import { type FoundMedia, VISITOR_POLICY_TYPE, type VisitorPolicy } from "./visitor-policy.js";
+
+/** The directory of a pack's own directory that `media.file` paths are in, as `resources/` is. */
+export const PACK_MEDIA_DIRECTORY = "media";
+
+/** The file a pack carries for the photograph, recording or film with this asset id. */
+export interface PackMediaFile {
+  readonly assetId: string;
+  /** Inside the pack's `media/` directory. */
+  readonly path: string;
+  readonly mediaType: string;
+  readonly sha256: string;
+}
+
+// `file-type`'s names for the formats each kind takes, and the media type each is sent as.
+const FORMATS: Readonly<
+  Record<
+    FoundMedia["kind"],
+    { readonly types: Readonly<Record<string, string>>; readonly expected: string }
+  >
+> = {
+  photograph: {
+    types: { "image/jpeg": "image/jpeg", "image/png": "image/png", "image/webp": "image/webp" },
+    expected: "JPEG, PNG or WebP",
+  },
+  recording: {
+    types: { "audio/x-m4a": "audio/mp4", "audio/mpeg": "audio/mpeg", "audio/wav": "audio/wav" },
+    expected: "M4A, MP3 or WAV",
+  },
+  film: { types: { "video/mp4": "video/mp4" }, expected: "MP4" },
+};
+
+/**
+ * The largest file of each kind. Decision: a photograph or recording is never larger than one
+ * tool's answer carries, so each opens in every app that shows its kind; a film, which no tool's
+ * answer carries, is at most the 25 MiB the media desk takes of a photo.
+ */
+const LARGEST: Readonly<Record<FoundMedia["kind"], number>> = {
+  photograph: MAX_SHOWN_BYTES,
+  recording: MAX_SHOWN_BYTES,
+  film: 25 * 1024 * 1024,
+};
+
+/**
+ * The files the visitor policy among `resources` names, for a reader of a pack's directory to add
+ * to the source as `media`. It judges nothing: what it can't read, validation refuses.
+ */
+export function namedMediaFiles(resources: Readonly<Record<string, Uint8Array>>): string[] {
+  const files = new Set<string>();
+  for (const [path, bytes] of Object.entries(resources)) {
+    if (!new TextDecoder().decode(bytes).includes(VISITOR_POLICY_TYPE)) continue;
+    let policy: unknown;
+    try {
+      policy = decodeResource(bytes, path);
+    } catch {
+      continue;
+    }
+    if (!isRecord(policy) || policy.type !== VISITOR_POLICY_TYPE) continue;
+    for (const entity of Array.isArray(policy.entities) ? policy.entities : []) {
+      const file = isRecord(entity) && isRecord(entity.media) ? entity.media.file : undefined;
+      if (typeof file === "string") files.add(file);
+    }
+  }
+  return [...files].sort(compareText);
+}
+
+/**
+ * Refuses a file the policy at `loc` names that `media` lacks, or that is no file of its thing's
+ * kind, naming the thing and the file; and one in `media` that no thing names. Returns the files
+ * by asset id.
+ */
+export async function checkMediaFiles(
+  policy: VisitorPolicy | undefined,
+  loc: string,
+  media: ReadonlyMap<string, Uint8Array>,
+  ports: WorldPackPorts,
+): Promise<PackMediaFile[]> {
+  const files = new Map<string, PackMediaFile>();
+  const named = new Set<string>();
+  for (const [i, { id, media: medium }] of (policy?.entities ?? []).entries()) {
+    if (medium?.file === undefined || medium.assetId === undefined) continue;
+    const { kind, assetId, file } = medium;
+    const at = `${loc}.entities[${i}].media.file`;
+    const names = `"${id}" names ${PACK_MEDIA_DIRECTORY}/${file}`;
+    const bytes = media.get(file);
+    if (bytes === undefined)
+      return fail("MISSING_MEDIA_FILE", at, `${names}, which the pack does not carry`);
+    named.add(file);
+    const { types, expected } = FORMATS[kind];
+    // Loaded only for a pack that carries files.
+    const { fileTypeFromBuffer } = await import("file-type");
+    const found = (await fileTypeFromBuffer(bytes).catch(() => undefined))?.mime;
+    const mediaType = found === undefined ? undefined : types[found];
+    if (mediaType === undefined)
+      return fail(
+        "WRONG_MEDIA_KIND",
+        at,
+        `${names}, which is ${found ?? "of no known type"}: a ${kind} is ${expected}`,
+      );
+    if (bytes.byteLength > LARGEST[kind])
+      fail(
+        "LIMIT_EXCEEDED",
+        at,
+        `${names}, which has ${bytes.byteLength} bytes: a ${kind} has at most ${LARGEST[kind]}`,
+      );
+    if (!files.has(assetId))
+      files.set(assetId, { assetId, path: file, mediaType, sha256: await ports.sha256(bytes) });
+  }
+  for (const file of media.keys())
+    if (!named.has(file))
+      fail("UNREFERENCED_RESOURCE", `media[${JSON.stringify(file)}]`, "no thing names this file");
+  return [...files.values()].sort((left, right) => compareText(left.assetId, right.assetId));
+}

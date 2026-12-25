@@ -69,6 +69,7 @@ import {
   freeTextMaterials,
   parseMaterialClasses,
 } from "../materials.js";
+import { checkMediaFiles } from "../media-files.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
 import { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "../visitor-policy.js";
 import { parseWorldGenerator, WORLD_GENERATOR_TYPE } from "../world-generator.js";
@@ -741,7 +742,7 @@ export async function validateWorldPackSource(
   readonly factSubjects: readonly FactSubject[];
 }> {
   const limits = resolveWorldPackLimits(ports);
-  const top = exact(input, ["manifest", "resources", "dependencyArtifacts"], [], "source");
+  const top = exact(input, ["manifest", "resources", "dependencyArtifacts"], ["media"], "source");
   if (!isRecord(top.manifest)) return fail("MALFORMED_SOURCE", "manifest", "expected a record");
   const artifacts = array(top.dependencyArtifacts, "source.dependencyArtifacts").map(
     (item, index) => artifactRef(item, `source.dependencyArtifacts[${index}]`),
@@ -760,6 +761,17 @@ export async function validateWorldPackSource(
     if (bytes.byteLength > limits.resourceBytes)
       fail("LIMIT_EXCEEDED", path, "resource exceeds the byte limit");
     resources.set(name, bytes);
+  }
+  const media = new Map<string, Uint8Array>();
+  if (Object.hasOwn(top, "media")) {
+    if (!isRecord(top.media))
+      return fail("MALFORMED_SOURCE", "source.media", "expected a file inventory");
+    for (const name of Object.keys(top.media).sort(compareText)) {
+      const bytes = top.media[name];
+      if (!(bytes instanceof Uint8Array))
+        fail("MALFORMED_SOURCE", `media[${JSON.stringify(name)}]`, "expected file bytes");
+      else media.set(name, bytes);
+    }
   }
 
   const manifest = exact(
@@ -897,6 +909,7 @@ export async function validateWorldPackSource(
   let visitorPolicySeen = false;
   let generatorSeen = false;
   let visitorPolicy: VisitorPolicy | undefined;
+  let visitorPolicyLoc = "";
   let deathPolicySeen = false;
   let ecologyEnvelopePolicySeen = false;
   let structural: { catalog: StructuralRelationshipCatalog; loc: string } | undefined;
@@ -1034,6 +1047,7 @@ export async function validateWorldPackSource(
       visitorPolicySeen = true;
       const visitor = parseVisitorPolicy(decoded, policy.loc);
       visitorPolicy = visitor;
+      visitorPolicyLoc = policy.loc;
       const holdings = visitor.game?.holdings;
       if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
         fail(
@@ -1468,6 +1482,7 @@ export async function validateWorldPackSource(
   const archetypeDocuments = archetypeDefinitions
     .map((item) => documentOf(item.record, item.located.entry))
     .sort(byIdentity);
+  const mediaFiles = await checkMediaFiles(visitorPolicy, visitorPolicyLoc, media, ports);
   const pack: ValidatedWorldPack = {
     schemaVersion: 2,
     id,
@@ -1498,6 +1513,7 @@ export async function validateWorldPackSource(
     ...(elementClasses.length
       ? { elementClasses: deepFreeze(elementClasses.map((entry) => ({ ...entry }))) }
       : {}),
+    ...(mediaFiles.length ? { mediaFiles: deepFreeze(mediaFiles) } : {}),
     definitions: deepFreeze({
       traits: applyMaterialClasses(traitDocuments, materialClasses),
       archetypes: applyMaterialClasses(archetypeDocuments, materialClasses),

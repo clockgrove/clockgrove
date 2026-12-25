@@ -33,6 +33,14 @@ function named(files: readonly NamedBytes[]) {
   return files.map(({ name, bytes }) => ({ name, bytes: base64(bytes) }));
 }
 
+function byPath(files: Readonly<Record<string, Uint8Array>>) {
+  return Object.fromEntries(
+    Object.entries(files)
+      .sort(([left], [right]) => compareText(left, right))
+      .map(([path, content]) => [path, base64(content)]),
+  );
+}
+
 /** The closed artifact document including its `bundleHash`, and that hash. */
 export function packArtifactDocument(
   artifact: WorldPackArtifactRef,
@@ -44,11 +52,8 @@ export function packArtifactDocument(
     artifact: { ...artifact },
     source: {
       manifest: base64(files.manifest),
-      resources: Object.fromEntries(
-        Object.entries(files.resources)
-          .sort(([left], [right]) => compareText(left, right))
-          .map(([path, content]) => [path, base64(content)]),
-      ),
+      resources: byPath(files.resources),
+      ...(files.media && { media: byPath(files.media) }),
     },
     scenarios: named(files.scenarios),
     goldens: named(files.goldens),
@@ -104,6 +109,15 @@ function namedList(value: unknown): NamedBytes[] {
   });
 }
 
+function bytesByPath(value: unknown): Record<string, Uint8Array> {
+  const document = fields(value);
+  return Object.fromEntries(
+    Object.keys(document)
+      .sort(compareText)
+      .map((path) => [path, bytes(document[path])]),
+  );
+}
+
 /** Reads a decoded document as a pack artifact; anything else is `NOT_PACK_ARTIFACT`. */
 export function readPackArtifact(document: unknown): PackArtifact {
   if (fields(document).kind !== PACK_ARTIFACT_KIND) return malformed();
@@ -118,11 +132,12 @@ export function readPackArtifact(document: unknown): PackArtifact {
   ]);
   if (root.version !== 1) return malformed();
   const reference = closedRecord(root.artifact, ARTIFACT_REF_FIELDS);
-  const source = closedRecord(root.source, ["manifest", "resources"]);
-  const resourceDocument = fields(source.resources);
-  const resources: Record<string, Uint8Array> = {};
-  for (const path of Object.keys(resourceDocument).sort(compareText))
-    resources[path] = bytes(resourceDocument[path]);
+  const carries = Object.hasOwn(fields(root.source), "media");
+  const source = closedRecord(root.source, [
+    "manifest",
+    "resources",
+    ...(carries ? ["media"] : []),
+  ]);
   const { bundleHash, ...withoutHash } = root;
   return {
     artifact: {
@@ -136,7 +151,8 @@ export function readPackArtifact(document: unknown): PackArtifact {
       buildToolVersion: text(reference.buildToolVersion),
     },
     manifest: bytes(source.manifest),
-    resources,
+    resources: bytesByPath(source.resources),
+    ...(carries && { media: bytesByPath(source.media) }),
     scenarios: namedList(root.scenarios),
     goldens: namedList(root.goldens),
     bundleHash: text(bundleHash),

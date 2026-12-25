@@ -137,6 +137,7 @@ async function assemble(
     ...(materialClasses.length ? { materialClasses } : {}),
     ...(facts.length ? { facts } : {}),
     ...(elementClasses.length ? { elementClasses } : {}),
+    ...(pack.mediaFiles ? { mediaFiles: pack.mediaFiles } : {}),
   });
   const artifact: WorldPackArtifactRef = Object.freeze({
     packId: pack.id,
